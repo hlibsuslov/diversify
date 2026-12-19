@@ -83,7 +83,7 @@ export default function WalletsPage() {
   const book = useAddressBook();
   const closed = useArchivedStrategies();
   const primary = usePrimaryWallets();
-  const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode } | null>(null);
+  const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode; note?: string } | null>(null);
   const [receiving, setReceiving] = useState<Wallet | null>(null);
   const [converting, setConverting] = useState<Wallet | null>(null);
   const [reclaiming, setReclaiming] = useState<Wallet | null>(null);
@@ -93,14 +93,20 @@ export default function WalletsPage() {
 
   const enabled = overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : null;
   const chains = usableChains(enabled, wallets.data ?? []);
-  const groups = groupWallets(wallets.data ?? [], strategies.data ?? []);
+  const groups = groupWallets(wallets.data ?? [], strategies.data ?? [], closed.data ?? []);
   const depositLinks = walletDepositLinks(strategies.data ?? []);
   const primaryIds = new Set(primary.data?.primary.map((entry) => entry.walletId));
   // The index-0 wallets older versions created at setup: those that never received anything stay out of the way.
   const empty = useEmptyUnused(groups.unassigned.filter((wallet) => isIndexZero(wallet) && !primaryIds.has(wallet.id) && !depositLinks.has(wallet.id)));
   const unassigned = showEmpty ? groups.unassigned : groups.unassigned.filter((w) => !empty.has(w.id));
   const failed = wallets.isError ? wallets : strategies.isError ? strategies : null;
-  const send = (wallet: Wallet) => setSending({ wallet, sweep: false, mode: "single" });
+  // A lane wallet holds its strategy's pot on that chain (and what is owed to its other lanes): the Send dialog says so.
+  const laneOf = (wallet: Wallet) => groups.strategies.find((g) => g.wallet.id === wallet.id)?.lanes ?? [];
+  const send = (wallet: Wallet) => {
+    const lanes = laneOf(wallet);
+    const note = lanes.length > 0 ? t("wallets.transfer.lanePotNote", { name: lanes.map((s) => s.name).join(" · ") }) : undefined;
+    setSending({ wallet, sweep: false, mode: "single", ...(note ? { note } : {}) });
+  };
   // Send all from a wallet no strategy uses is a sweep: it goes to where money is invested, or to a saved address.
   const sendAll = (wallet: Wallet) => setSending({ wallet, sweep: groups.unassigned.some((w) => w.id === wallet.id), mode: "all" });
   /** What the card needs besides the wallet: the same handlers everywhere, the closed strategies of that address. */
@@ -177,8 +183,8 @@ export default function WalletsPage() {
                   description={t("wallets.groups.strategiesDesc")}
                   count={groups.strategies.length}
                 >
-                  {groups.strategies.map(({ wallet, strategies: using }) => (
-                    <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} />
+                  {groups.strategies.map(({ wallet, strategies: using, lanes }) => (
+                    <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} lanes={lanes} />
                   ))}
                 </WalletGroup>
               )}
@@ -204,6 +210,13 @@ export default function WalletsPage() {
                   ))}
                 </WalletGroup>
               )}
+              {groups.closed.length > 0 && (
+                <WalletGroup id="closed" title={t("wallets.groups.closed")} description={t("wallets.groups.closedDesc")} count={groups.closed.length}>
+                  {groups.closed.map(({ wallet }) => (
+                    <WalletCard key={wallet.id} {...cardProps(wallet)} />
+                  ))}
+                </WalletGroup>
+              )}
               {groups.watch.length > 0 && (
                 <WalletGroup id="watch" title={t("wallets.groups.watch")} description={t("wallets.groups.watchDesc")} count={groups.watch.length}>
                   {groups.watch.map((w) => (
@@ -226,7 +239,13 @@ export default function WalletsPage() {
           <SecuritySummary />
         </>
       )}
-      <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} initialMode={sending?.mode} onClose={() => setSending(null)} />
+      <WithdrawDialog
+        wallet={sending?.wallet ?? null}
+        sweep={sending?.sweep}
+        initialMode={sending?.mode}
+        note={sending?.note}
+        onClose={() => setSending(null)}
+      />
       <ConvertDialog wallet={converting} onClose={() => setConverting(null)} />
       <ReclaimDialog wallet={reclaiming} onClose={() => setReclaiming(null)} />
       <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />

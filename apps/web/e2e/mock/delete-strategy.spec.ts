@@ -43,7 +43,7 @@ test("closing a strategy whose address holds funds asks first; sweep opens Send 
   await expect(send.getByRole("list", { name: t("wallets.transfer.addressBook") }).getByRole("radio")).toContainText("BNB hardware wallet");
 });
 
-test("keep: the closed strategy's address shows under Unassigned with its funds", async ({ page }) => {
+test("keep: the closed strategy's address shows under Closed strategies with its funds, never as unassigned", async ({ page }) => {
   await page.goto("/strategies");
   const dialog = await askToDelete(page, "Solana majors at $20");
   await choice(dialog, "fundsKeep").click();
@@ -53,10 +53,15 @@ test("keep: the closed strategy's address shows under Unassigned with its funds"
 
   // In-app navigation: a reload would start the dev mock over.
   await goTo(page, "wallets");
-  const unassigned = page.getByRole("region", { name: t("wallets.groups.unassigned") });
-  const card = unassigned.locator("[data-slot=card]").filter({ has: page.locator("[data-slot=card-title]", { hasText: "Solana deposits" }) });
+  const closed = page.getByRole("region", { name: t("wallets.groups.closed") });
+  const card = closed.locator("[data-slot=card]").filter({ has: page.locator("[data-slot=card-title]", { hasText: "Solana deposits" }) });
   await expect(card).toBeVisible();
   await expect(card.getByText("JUP")).toBeVisible();
+  await expect(card.getByText(t("wallets.card.roleArchived"), { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: t("wallets.card.attachAria", { label: "Solana deposits" }) })).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: t("wallets.groups.unassigned") }).locator("[data-slot=card-title]", { hasText: "Solana deposits" }),
+  ).toHaveCount(0);
 });
 
 test("a wallet another strategy still uses is not asked about", async ({ page }) => {

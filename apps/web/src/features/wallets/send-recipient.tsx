@@ -17,6 +17,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AddressScanner, ScanButton, useCanScanQr } from "./address-scanner";
 import { addressFromText, lacksChecksum, linkChainId, otherFamily, type AddressProblem } from "./send-model";
+import { usesWallet } from "./wallet-groups";
 
 export interface Destination {
   address: string;
@@ -54,7 +55,11 @@ export function useDestinations(wallet: Wallet, sweep: boolean): { own: Destinat
   const primary = usePrimaryWallets()
     .data?.primary.find((p) => p.chain === wallet.chain)
     ?.address.toLowerCase();
-  const others = (wallets.data ?? []).filter((w) => w.chain === wallet.chain && w.enabled && w.id !== wallet.id && w.hasKey && w.keySource !== "watch");
+  // A sweep goes where a strategy takes deposits; a lane wallet only counts stablecoins sent to it.
+  const takesDeposits = new Set((strategies.data ?? []).map((s) => s.walletId));
+  const others = (wallets.data ?? []).filter(
+    (w) => w.chain === wallet.chain && w.enabled && w.id !== wallet.id && w.hasKey && w.keySource !== "watch" && (!sweep || takesDeposits.has(w.id)),
+  );
   const balances = useBalancesOf(others.map((w) => w.id));
   const chain = CHAINS[wallet.chain];
   const rank = (d: Destination) => (d.primary ? 2 : d.strategies.length > 0 ? 1 : 0);
@@ -68,11 +73,10 @@ export function useDestinations(wallet: Wallet, sweep: boolean): { own: Destinat
         label: w.label,
         own: true,
         primary: w.address.toLowerCase() === primary,
-        strategies: (strategies.data ?? []).filter((s) => s.walletId === w.id).map((s) => s.name),
+        strategies: (strategies.data ?? []).filter((s) => usesWallet(s, w.id)).map((s) => s.name),
         balance: usd !== null ? formatUsd(usd) : coin ? `${formatUnits(coin.amount, coin.decimals, 6)} ${chain.nativeSymbol}` : null,
       };
     })
-    .filter((d) => !sweep || d.strategies.length > 0)
     .sort((a, b) => rank(b) - rank(a));
   const saved = (book.data ?? [])
     .filter((e) => e.chain === wallet.chain)

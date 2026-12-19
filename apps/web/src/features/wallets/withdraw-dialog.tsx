@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { CHAINS, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ interface Props {
   sweep?: boolean | undefined;
   /** Where "What" starts: one token, a few, or all of them. */
   initialMode?: SendMode | undefined;
+  /** One line about the wallet sent from, shown while it is the one sending (a lane wallet: its strategy's pot is there). */
+  note?: string | undefined;
   /** The wallet was picked for the owner, not by them: start with the From step so they can send from another one. */
   pickSource?: boolean | undefined;
   onClose: () => void;
@@ -38,7 +41,7 @@ interface Props {
  * Recipient (a wallet of yours, a saved address or a new one; skipped while the owner's own pick from a saved address's Send button
  * stands), Review (the numbers, the master password for a new address, and hold to send) and Result (followed until it settles).
  */
-export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, pickSource = false, onClose }: Props) {
+export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, note, pickSource = false, onClose }: Props) {
   const t = useT();
   // The wallet the owner switched to in the From step; it applies only to the wallet the dialog was opened for.
   const [switched, setSwitched] = useState<{ from: string; wallet: Wallet } | null>(null);
@@ -91,6 +94,7 @@ export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, 
             initialTo={initialTo}
             sweep={sweep}
             initialMode={initialMode}
+            note={source.id === wallet.id ? note : undefined}
             onClose={close}
           />
         ))}
@@ -226,10 +230,11 @@ interface FlowProps {
   initialTo: string | undefined;
   sweep: boolean;
   initialMode: SendMode | undefined;
+  note: string | undefined;
   onClose: () => void;
 }
 
-function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep, initialMode, onClose }: FlowProps) {
+function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep, initialMode, note, onClose }: FlowProps) {
   const t = useT();
   const balances = useWalletBalances(wallet.id);
   const settings = useSettings();
@@ -405,6 +410,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       {step === "amount" && (
         <>
           {sweep && <p className="text-sm text-muted-foreground">{t("wallets.transfer.sweepNote")}</p>}
+          {note && <Notice tone="warning" title={note} />}
           {balances.isError && !balances.data ? (
             <ErrorState error={balances.error} onRetry={() => void balances.refetch()} title={t("wallets.card.balancesUnavailable")} className="p-4" />
           ) : (
