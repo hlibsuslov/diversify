@@ -15,7 +15,10 @@ export const StepTiming = z.object({
   quote: z.number().int().nonnegative(),
   /** Of all phases: waiting for a turn at the DEX's rate limit (Jupiter: one request per 2.1 s keyless, 1.1 s with a key). */
   pacing: z.number().int().nonnegative(),
-  /** Of all phases: waiting at the RPC pool (an endpoint cooling after HTTP 429, a retry round, the queue to an endpoint). */
+  /**
+   * Waiting at the Solana RPC pool (an endpoint cooling after HTTP 429, a retry round, the queue to an endpoint), mostly inside the
+   * phases above and some in `other`. Approximate: a request shared by two steps counts for the one that started it.
+   */
   rpcWait: z.number().int().nonnegative(),
   simulate: z.number().int().nonnegative(),
   sign: z.number().int().nonnegative(),
@@ -25,7 +28,10 @@ export const StepTiming = z.object({
   confirm: z.number().int().nonnegative(),
   /** Between two steps, once the next was due: the executor's loop (the 1.5 s poll while a transaction is on the chain). */
   tick: z.number().int().nonnegative(),
-  /** Between two steps, before the next was due: a retry's pause after an error or a rate limit. */
+  /**
+   * Between two steps, before the next was due: a scheduled pause. A retry after an error or a rate limit, but also a stock buy
+   * waiting for the market's open and the spacing of expiry checks, so one stock leg can add hours here.
+   */
   retry: z.number().int().nonnegative(),
   /** The rest of `total`: the engine's own checks and writes. */
   other: z.number().int().nonnegative(),

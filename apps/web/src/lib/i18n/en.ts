@@ -3576,7 +3576,7 @@ export const en = {
         send: "Send",
         confirm: "Ask the chain",
         tick: "Between checks",
-        retry: "Retry pauses",
+        retry: "Scheduled pauses",
         other: "Engine checks",
         forward: "Forward to the destination",
       },

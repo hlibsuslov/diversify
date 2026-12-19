@@ -99,9 +99,9 @@ measured by `apps/server/src/engine/step-timing.ts`.
 | `simulate`, `sign`, `send` | the simulation, the signature, handing the transaction to the network (every re-send counts) | RPC latency |
 | `confirm` | asking the chain whether the transaction landed | RPC latency, a slow or limited endpoint |
 | `tick` | between two steps once the next was due: the poll interval while a transaction is on the chain | the 1.5 s poll; many polls = slow inclusion |
-| `retry` | between two steps before the next was due: a retry's pause after an error or a rate limit | errors; `RPC_RATE_LIMITED` waits |
+| `retry` | between two steps before the next was due: a scheduled pause | errors and `RPC_RATE_LIMITED` waits; also a stock buy waiting for the market and the spacing of expiry checks (hours on a stock leg) |
 | `other` | the rest of `total`: the engine's own checks and writes | should stay small |
-| `rpcWait` | of all the steps above: waiting at the Solana RPC pool (cooldown after HTTP 429, retry rounds, the queue) | public endpoints |
+| `rpcWait` | waiting at the Solana RPC pool (cooldown after HTTP 429, retry rounds, the queue), mostly inside the steps above, some in `other`; approximate | public endpoints |
 | `total` | first step to the end (`handoff` is before it) | |
 
 The phases, `tick`, `retry` and `other` add up to `total` for one transaction; medians per field need not. How to read a batch:
