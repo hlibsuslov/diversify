@@ -8,6 +8,7 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { fundingSources } from "../src/api/funding.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
@@ -263,6 +264,9 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal that took this strategy/);
     app.store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id LIKE 'ignored:%'").run();
 
+    // A funding of a strategy can't take it either: with it back, the credits would be more than the wallet holds.
+    const funding = (await fundingSources(app, app.store.getStrategy(s.id)!)).find((f) => f.asset === mUSD);
+    expect(funding?.available ?? "0").toBe("0");
     const plan = await call<RepairResult>("GET", "/api/diagnostics/reconciliation/repair-plan");
     expect(plan.body.skipped).toEqual([{ executionId: expired.id, reason: expect.stringMatching(/expiredVerified/) }]);
     const repair = (verified: boolean) =>
@@ -276,6 +280,8 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect((await repair(true)).body.applied).toBe(0);
     expect(openSum()).toBe(USD(6));
     expect(app.store.listEvents({ type: "withdraw.returned", limit: 5 })).toHaveLength(1);
+    // Funding and one-time runs read the same free balance: nothing of the stuck withdrawal was free to them either.
+    expect(openSum()).toBeLessThanOrEqual(USD(10));
     // Resolved: the 4 are free again.
     expect((await call("POST", "/api/withdraw", body(USD(4)))).status).toBe(200);
   });

@@ -10,8 +10,10 @@ import { HttpError } from "./http.ts";
 import { walletBalances } from "./routes-trading.ts";
 
 /**
- * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent or bridged
- * without touching another strategy's. Real money only (paper credits and trades are test money).
+ * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent, bridged, funded
+ * into a pot or run without touching another strategy's. Real money only (paper credits and trades are test money). Every place
+ * that spends a wallet's free money reads it here (withdrawals, convert, bridges, transfer requests, fundings and one-time runs), so
+ * what counts as claimed can't differ between them.
  */
 export async function walletResiduals(app: App, w: WalletRow, extra: readonly string[] = []): Promise<WalletResiduals> {
   // What is in flight is read before the balances and again after: an operation that settles in between (its money leaves the wallet
@@ -19,16 +21,16 @@ export async function walletResiduals(app: App, w: WalletRow, extra: readonly st
   const before = flyingOn(app, w);
   const balances = await walletBalances(app, w, extra);
   // A strategy with lanes has a wallet on each chain: only the credits on this wallet claim its balance, those owed to another lane
-  // included (they are money of the strategy on this wallet, never a residual).
-  const strategies = app.store.strategiesOnWallet(w.id);
+  // included (they are money of the strategy on this wallet, never a residual). Every open real credit on the wallet counts, whatever
+  // its strategy's state.
   const claims = new Map<string, Map<string, bigint>>(); // asset -> strategy -> amount
-  for (const s of strategies) {
-    for (const c of app.store.openCredits(s.id)) {
-      if (c.simulated || c.walletId !== w.id) continue;
-      const m = claims.get(c.asset) ?? new Map<string, bigint>();
-      m.set(s.id, (m.get(s.id) ?? 0n) + BigInt(c.amount));
-      claims.set(c.asset, m);
-    }
+  const credits = app.store.db
+    .prepare("SELECT strategy_id, asset, amount FROM credits WHERE wallet_id = ? AND batch_id IS NULL AND simulated = 0")
+    .all(w.id) as { strategy_id: string; asset: string; amount: string }[];
+  for (const c of credits) {
+    const m = claims.get(c.asset) ?? new Map<string, bigint>();
+    m.set(c.strategy_id, (m.get(c.strategy_id) ?? 0n) + BigInt(c.amount));
+    claims.set(c.asset, m);
   }
   const flying = flyingOn(app, w);
   for (const [asset, amount] of before) if (amount > (flying.get(asset) ?? 0n)) flying.set(asset, amount);
@@ -48,9 +50,9 @@ export async function walletResiduals(app: App, w: WalletRow, extra: readonly st
         inFlight: inFlight.toString(),
         free: (BigInt(b.amount) - claimed - inFlight).toString(),
         usdValue: b.usdValue,
-        strategies: [...m].map(([id, amount]) => {
-          const s = strategies.find((x) => x.id === id)!;
-          return { strategyId: id, name: s.name, lifecycle: lifecycleOf(app.store, s), amount: amount.toString() };
+        strategies: [...m].flatMap(([id, amount]) => {
+          const s = app.store.getStrategy(id);
+          return s ? [{ strategyId: id, name: s.name, lifecycle: lifecycleOf(app.store, s), amount: amount.toString() }] : [];
         }),
       };
     }),
