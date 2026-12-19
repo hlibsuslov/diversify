@@ -465,12 +465,18 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Execution",
     schema: Execution,
     input: Withdraw,
-    samples: (s) => {
+    samples: async (s, call) => {
       const w = keyWallet(s);
       const to = pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain).address;
+      // All of the free coin: the balance minus what the strategies claim and what the fee needs (ADR 0006). More than that is
+      // refused with 409 committed_funds, an error answer rather than a sample.
+      const estimate = (await call("GET", `/wallets/${w.id}/withdraw-estimate?${new URLSearchParams({ asset: NATIVE, to })}`)).body as WithdrawEstimate;
+      const coin = pick(((await call("GET", `/wallets/${w.id}/residuals`)).body as WalletResiduals).assets, "the coin's residual", (a) => a.asset === NATIVE);
+      const freeCoin = BigInt(coin.free) - (BigInt(estimate.balance) - BigInt(estimate.max));
+      if (freeCoin <= 0n) throw new Error("The mock seed's Ethereum wallet has no free coin beside the fee");
       return [
         { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "10000000000000000", to, confirm: true } },
-        // (More than the free balance is refused with 409 committed_funds, ADR 0006: an error answer, not a sample.)
+        { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: freeCoin.toString(), to, confirm: true } },
       ];
     },
   },
