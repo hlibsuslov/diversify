@@ -16,12 +16,12 @@ const on: GateSettings = {
 
 describe("laneMoveGate", () => {
   it("names the first switch that holds a move, in the server's order", () => {
-    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN } }, true)).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: false } }, true)).toBe("off");
     // Bridging off wins even when the lane switch was left on.
     expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, enabled: false } }, true)).toBe("off");
     expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, autoLanes: false } }, true)).toBe("lanesOff");
     expect(laneMoveGate({ ...on, killSwitch: true }, true)).toBe("stopped");
-    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN }, killSwitch: true }, true)).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: false }, killSwitch: true }, true)).toBe("off");
   });
 
   it("moves on paper unless live trading is on and allowed", () => {
@@ -30,11 +30,18 @@ describe("laneMoveGate", () => {
     expect(laneMoveGate({ ...on, liveAllowedByEnv: false }, true)).toBe("paper");
   });
 
+  it("the strategy's own switch holds its moves after the global switches and the stop (ADR 0005)", () => {
+    expect(laneMoveGate(on, true, false)).toBe("strategyOff");
+    expect(laneMoveGate({ ...on, killSwitch: true }, true, false)).toBe("stopped");
+    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, autoLanes: false } }, true, false)).toBe("lanesOff");
+    expect(laneMoveGate(on, false, false)).toBe("strategyOff");
+  });
+
   it("a paused or closed strategy is never funded, after the switches are read", () => {
     expect(laneMoveGate(on, false)).toBe("inactive");
     expect(laneMoveGate({ ...on, tradingMode: "paper" }, false)).toBe("inactive");
     expect(laneMoveGate({ ...on, killSwitch: true }, false)).toBe("stopped");
-    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN } }, false)).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: false } }, false)).toBe("off");
   });
 });
 

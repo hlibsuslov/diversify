@@ -196,8 +196,8 @@ test("basket: every row of a basket across chains names its chain and why; a tok
   });
 });
 
-test("settings: moving money between a strategy's chains is off, needs bridging first, asks before turning on, and keeps its caps", async ({ page }) => {
-  await page.goto("/settings");
+test("settings: moving money between a strategy's chains, once off, needs bridging first, asks before turning on, and keeps its caps", async ({ page }) => {
+  await page.goto("/settings?mock=lanes-off");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   const lanes = card.getByRole("switch", { name: t("settings.crossChain.autoLanes") });
   await expect(lanes).not.toBeChecked();

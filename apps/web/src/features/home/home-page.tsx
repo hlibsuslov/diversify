@@ -8,6 +8,7 @@ import { useOverview } from "@/hooks/use-overview";
 import { useT } from "@/lib/i18n";
 import { CustomizeHome } from "./customize-dialog";
 import { AttentionNotice } from "./attention-notice";
+import { LaneProposalNotice } from "@/features/strategies/lane-proposal";
 import { HeldCallout } from "./held-callout";
 import { arrange, useHomeLayout, type WidgetId } from "./layout";
 import { SetupChecklist } from "./setup-checklist";
@@ -46,6 +47,7 @@ export default function HomePage() {
       <PageTitle>{t("nav.home")}</PageTitle>
       <div className="flex flex-col empty:hidden">
         {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
+        <LaneProposalNotice />
         {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>
       <SetupChecklist />

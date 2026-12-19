@@ -26,6 +26,7 @@ import { onTargetText, speedWord } from "./holdings-table";
 import { deliveryTargets } from "./lane-model";
 import { LaneMap } from "./lane-map";
 import { LaneMoves } from "./lane-moves";
+import { LaneProposalNotice } from "./lane-proposal";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
@@ -192,6 +193,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
       <LaneState strategy={strategy} />
+      <LaneProposalNotice strategyId={strategy.id} />
       <LaneMoves strategy={strategy} />
       <StrategyTransfers strategy={strategy} />
       {(state.pot.length > 0 || state.waitingReason) && (

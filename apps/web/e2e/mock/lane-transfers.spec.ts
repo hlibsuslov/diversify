@@ -258,8 +258,8 @@ test("settings: the live lane transfers' use of the two caps, counted the way th
   });
 });
 
-test("?mock=empty: nothing moved yet, and no meters", async ({ page }) => {
-  await page.goto("/activity?transfers=1&mock=empty");
+test("?mock=empty: nothing moved yet, and no meters while moves are off", async ({ page }) => {
+  await page.goto("/activity?transfers=1&mock=empty,lanes-off");
   await expect(page.getByText(t("activity.transfers.empty"))).toBeVisible();
   await expect(page.getByText(t("activity.transfers.emptyDesc"))).toBeVisible();
 
