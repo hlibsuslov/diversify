@@ -452,7 +452,7 @@ const MIGRATIONS: string[] = [
   CREATE INDEX bridge_ops_strategy ON bridge_ops (strategy_id) WHERE strategy_id IS NOT NULL;
   `,
   // v22 (ADR 0005): lane transfers on by default. A strategy's own switch (on), and the owner's approvals: one per strategy, set of
-  // lanes and policy. Installs whose stored settings say off are turned on, unless the log holds the owner's own cross-chain choice.
+  // lanes and policy. Installs that still store the old defaults are turned on, unless the owner ever chose (the log, a bridge operation).
   `
   ALTER TABLE strategies ADD COLUMN lane_transfers INTEGER NOT NULL DEFAULT 1;
   CREATE TABLE lane_approvals (
@@ -466,7 +466,16 @@ const MIGRATIONS: string[] = [
   );
   UPDATE settings SET value = json_set(value, '$.crossChain.enabled', json('true'), '$.crossChain.autoLanes', json('true'))
    WHERE key = 'settings' AND json_type(value, '$.crossChain') = 'object'
-     AND NOT EXISTS (SELECT 1 FROM events WHERE type = 'settings.audit' AND message LIKE 'Cross-chain %');
+     -- Only the old defaults, field for field: any other value is the owner's (the audit log alone is pruned by its row cap).
+     AND IFNULL(json_extract(value, '$.crossChain.enabled'), 0) = 0
+     AND IFNULL(json_extract(value, '$.crossChain.autoLanes'), 0) = 0
+     AND IFNULL(json_extract(value, '$.crossChain.maxBridgeFeePct'), 0.5) = 0.5
+     AND IFNULL(json_extract(value, '$.crossChain.minGainPct'), 1) = 1
+     AND IFNULL(json_extract(value, '$.crossChain.maxInTransitUsd'), 500) = 500
+     AND IFNULL(json_extract(value, '$.crossChain.dailyTransferUsd'), 1000) = 1000
+     AND NOT EXISTS (SELECT 1 FROM events WHERE type = 'settings.audit' AND message LIKE 'Cross-chain %')
+     -- An install that ever bridged has chosen its switches, whatever the log still holds.
+     AND NOT EXISTS (SELECT 1 FROM bridge_ops);
   `,
 ];
 

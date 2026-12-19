@@ -185,9 +185,9 @@ Desktop dialog
 ```
 
 Every figure is the stored quote's, with its source and time (AGENTS.md: facts carry their source and date). Approving re-runs the
-checks before signing as today. Decided (ADR 0005): approving an expired quote records the approval, ends the proposal with nothing
-sent and the money owed again, and the funder's next quote starts by policy within the limits. "Not now" leaves the money owed; the
-funder proposes again 6 hours later.
+checks before signing as today. Decided (ADR 0005): an expired quote can't be approved: the proposal ends with nothing sent, the
+money is owed again, and a new proposal with a fresh quote follows. An unanswered proposal ends after 24 hours. "Not now" leaves the
+money owed; the funder proposes again 6 hours later.
 
 Where it appears: a "Needs you" item on Home and on the strategy (as a stopped transfer's Resolve does today), and a Telegram ping
 under "Buy failed or skipped" (the category that pings). MCP may read the proposal, never approve it (Money rule 2).

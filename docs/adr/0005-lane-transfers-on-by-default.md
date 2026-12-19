@@ -24,13 +24,16 @@ concrete transfer (what, from which wallet, to which, how much, at what fee, on 
 1. **On by default.** `crossChain.enabled` and `crossChain.autoLanes` default to true. They stay owner-only switches, re-read
    before every signature; an API key never changes them. Live trading stays a separate owner switch: without it, transfers are
    paper (point 7).
-2. **Existing installs (migration v22).** Both are set on in the stored settings, unless the event log has a `settings.audit` row
-   whose message starts with "Cross-chain " (the owner saved the cross-chain settings, and that choice is kept). An install that
-   never stored cross-chain settings reads the new defaults. Risk accepted: events are pruned, so an owner's choice older than the
-   log is not seen; the approval below still holds every first live transfer.
+2. **Existing installs (migration v22).** Both are set on in the stored settings only when the stored cross-chain settings are
+   still the old defaults in every field (off, off, fee limit 0.5%, min gain 1%, $500 in transit, $1000 a day), the event log has no
+   `settings.audit` row starting with "Cross-chain ", and the install has no bridge operation at all. Any of these means the owner
+   chose (the audit rows alone are pruned by a shared row cap, so they are not enough), and the stored settings are left as they
+   are. An install that never stored cross-chain settings reads the new defaults. Risk accepted: an owner who turned cross-chain on
+   and back off, never bridged, and whose audit rows were pruned, is turned on; the approval below still holds every first live
+   transfer.
 3. **A per-strategy switch**, "Moves between chains" (`strategies.lane_transfers`, on by default), owner session only
    (`PATCH /api/strategies/:id/lane-transfers`, audited `strategy.lane_transfers` with before and after). Off: no transfer of the
-   strategy starts and none that signed nothing is signed; a signed transaction is still sent and followed. The global switches
+   strategy starts and no new transaction of it is signed; a signed transaction is still sent and followed. The global switches
    still gate everything. No per-strategy limits: the global `maxInTransitUsd` and `dailyTransferUsd` bound the total.
 4. **One approval per strategy, of an exact quote.** A strategy's first live transfer, and the first after its policy changed
    (`policyHashOf`: either switch, the fee limit, either cap, the mode) or its set of lanes changed (`lanesHash`: its sorted
@@ -38,21 +41,29 @@ concrete transfer (what, from which wallet, to which, how much, at what fee, on 
    stores the transfer as a *proposal*: the existing lane transfer row in the existing `PLANNED` state, with the verified Relay
    quote, no new state and no second state machine. It is audited (`lanes.proposal`) and pinged on Telegram. While a strategy has
    an open proposal, the funder starts nothing else for it. The proposal's money is claimed on the source wallet like a started
-   transfer's (`lane-claims.ts`), and closing the strategy cancels it.
+   transfer's (`lane-claims.ts`), and closing the strategy cancels it. A proposal moves nothing, so it counts against neither cap
+   (`laneCapRefusal`): one strategy's unanswered proposal never holds another's transfers; the caps are checked when it is
+   approved. A proposal unanswered for 24 hours ends (its money is owed again, audited `lanes.proposal_expired`), and the next round
+   proposes afresh with a new quote.
 5. **Approve** (`POST /api/crosschain/bridges/:id/approve`, owner session only, the plan hash and `confirm: true`): the switches,
    live trading, the strategy's switch and its being active are read again; the stored policy and lanes hashes must equal the
    current ones (else the proposal ends, its money is owed again, and the answer is 409 `policy_changed`); the stored quote is
-   verified again (`verifyRelayQuote`). One transaction records the approval (`lane_approvals`: strategy, lanes hash, policy hash,
-   transfer, who, when) and approves the transfer with the usual 10-minute start deadline. Audited `lanes.approved` (who, address,
-   strategy, transfer, both hashes, quote time). If the quote has expired meanwhile, the approval is still recorded, the proposal
-   ends with nothing sent and its money is owed again (`lanes.proposal_expired`); the funder's next round reads a fresh quote and,
-   approved now, starts by policy within the limits. A quote that fails for any other reason is refused (409) and nothing is
-   recorded.
-6. **The gate before the signature.** The bridge stepper refuses to sign a live lane transfer that has signed nothing while no
-   approval row matches its strategy, lanes hash and policy hash, or while the strategy's switch is off. The check applies only
-   while nothing is signed: a stored signed transaction is always sent and re-sent. A transfer made by policy before this change
-   (no lanes hash) therefore never signs; it times out after 10 minutes with nothing sent, its money is owed again, and the next
-   round makes a proposal.
+   verified again (`verifyRelayQuote`). The owner approves an exact quote, so only a fresh one can be approved: a quote that has
+   expired (or is older than the quote age limit) records nothing, the proposal ends with nothing sent, its money is owed again
+   (`lanes.proposal_expired`), the answer is 409 `quote_expired`, and the funder's next round proposes afresh with a new quote for
+   the owner to approve. A quote that fails for any other reason is refused (409) and nothing is recorded. Otherwise one
+   transaction reads the switches, both hashes and the caps again (the quote check awaited the network), records the approval
+   (`lane_approvals`: strategy, lanes hash, policy hash, transfer, who, when) and approves the transfer with the usual 10-minute
+   start deadline. Audited `lanes.approved` (who, address, strategy, transfer, both hashes, quote time).
+   A strategy holds one approval: approving another pair drops its older one, and changing the cross-chain settings drops every
+   approval of another policy, so an old approval never revives (limits P1 -> P2 -> P1 ask again; so does turning a switch off and
+   on).
+6. **The gate before every signature.** The bridge stepper refuses every new signature of a live lane transfer (the token
+   approval and the deposit after it alike) while the strategy's switch is off, or while no approval row matches the strategy's
+   CURRENT lanes and policy, read from its lanes and the settings at that moment, not from the transfer's plan: a transfer made
+   under P1 does not sign after the limits became P2 until P2 is approved. A stored signed transaction is always sent and
+   re-sent. A transfer that cannot sign waits until its start deadline or its Relay order runs out, then ends with nothing
+   deposited and its money owed again.
 7. **Paper never moves real money's debts.** Before, with paper trading on, the funder consumed the credits real deposits owed to
    another lane and credited a simulated arrival there. Turned on by default, that would have quietly erased what real deposits
    owe their lanes on every install trading on paper. Now a transfer is made on paper only for test money (a simulated deposit);

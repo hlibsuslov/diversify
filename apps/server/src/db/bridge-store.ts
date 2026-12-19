@@ -7,6 +7,7 @@ import {
   type BridgePlan,
   type BridgeState,
   type ChainKey,
+  type CrossChainSettings,
   errorCodeOf,
   redactSecrets,
 } from "@diversify/shared";
@@ -331,6 +332,20 @@ export function transitionBridgeOp(store: Store, id: string, from: readonly Brid
   });
 }
 
+/** The hash stored in place of an owner's approval: what the owner had allowed when the transfer was made. */
+export function policyHashOf(cc: CrossChainSettings, mode: "live" | "paper"): string {
+  const { enabled, autoLanes, maxBridgeFeePct, maxInTransitUsd, dailyTransferUsd } = cc;
+  return createHash("sha256").update(JSON.stringify({ enabled, autoLanes, maxBridgeFeePct, maxInTransitUsd, dailyTransferUsd, mode })).digest("hex");
+}
+
+/**
+ * Approvals of another policy than the current one are dropped (Store.updateSettings): one made under P1 never revives when the
+ * limits go P1 -> P2 -> P1, the owner is asked again.
+ */
+export function dropStaleLaneApprovals(store: Pick<Store, "db">, cc: CrossChainSettings): void {
+  store.db.prepare("DELETE FROM lane_approvals WHERE policy_hash != ?").run(policyHashOf(cc, "live"));
+}
+
 /** A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted. A chain added or removed asks the owner again. */
 export function lanesHashOf(chains: readonly ChainKey[]): string {
   return createHash("sha256")
@@ -347,11 +362,14 @@ export function hasLaneApproval(store: Store, strategyId: string, lanesHash: str
   );
 }
 
-/** Records the owner's approval of a strategy's lanes and policy; approving the same pair again keeps the first record. */
+/** Records the owner's approval of a strategy's lanes and policy, the only one it holds: an older one never revives. */
 export function insertLaneApproval(
   store: Store,
   a: { strategyId: string; lanesHash: string; policyHash: string; opId: string; approvedBy: string; approvedAt: string },
 ): void {
+  store.db
+    .prepare("DELETE FROM lane_approvals WHERE strategy_id = ? AND NOT (lanes_hash = ? AND policy_hash = ?)")
+    .run(a.strategyId, a.lanesHash, a.policyHash);
   store.db
     .prepare(
       "INSERT INTO lane_approvals (strategy_id, lanes_hash, policy_hash, op_id, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",

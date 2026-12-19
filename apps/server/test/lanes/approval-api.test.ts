@@ -104,19 +104,21 @@ describe("approving a proposal", () => {
     expect(approvals()).toHaveLength(0);
   });
 
-  it("on an expired quote records the approval, ends the proposal with nothing sent, and the next round starts by policy", async () => {
+  it("on a stale quote records NO approval: the proposal ends with nothing sent, and a fresh quote is proposed again", async () => {
     const p = await proposal();
     clock.now += 11 * 60_000;
     store()
       .db.prepare("UPDATE bridge_ops SET plan = json_set(plan, '$.lane.quote.quotedAt', ?) WHERE id = ?")
       .run(Date.now() - 11 * 60_000, p.id);
     const res = await approve(p);
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toMatchObject({ state: "FAILED", sourceTxs: [] });
-    expect(approvals()).toHaveLength(1);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("quote_expired");
+    expect(op(p.id)).toMatchObject({ state: "FAILED", sourceTxs: [], approvedBy: null });
+    expect(approvals()).toHaveLength(0);
     expect(owed()).toHaveLength(1);
     expect(store().listEvents({ type: "lanes.proposal_expired", limit: 5 })).toHaveLength(1);
-    expect(await funder.tick()).toMatchObject([{ outcome: "started", paper: false }]);
+    // Not the owner's "Not now": the funder proposes again at once, with a fresh quote.
+    expect(await funder.tick()).toMatchObject([{ outcome: "proposed" }]);
   });
 
   it("is refused while live trading is off", async () => {

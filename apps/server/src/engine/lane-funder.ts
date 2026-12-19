@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { CASH, laneCoinAddress, laneRoutes, planOwed, StableCoin, type BridgePlan, type ChainKey, type CrossChainSettings } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
 import { errorMessage } from "../chains/registry.ts";
-import { hasLaneApproval, insertBridgeOp, laneBatchId, lanesHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { hasLaneApproval, insertBridgeOp, laneBatchId, lanesHashOf, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Config } from "../config.ts";
@@ -96,13 +96,59 @@ export function startBlocker(store: Store, config: Pick<Config, "allowLive">, va
   return null;
 }
 
-/** The hash stored in place of an owner's approval: what the owner had allowed when the transfer was made. */
-export function policyHashOf(cc: CrossChainSettings, mode: "live" | "paper"): string {
-  const { enabled, autoLanes, maxBridgeFeePct, maxInTransitUsd, dailyTransferUsd } = cc;
-  return createHash("sha256").update(JSON.stringify({ enabled, autoLanes, maxBridgeFeePct, maxInTransitUsd, dailyTransferUsd, mode })).digest("hex");
-}
+export { policyHashOf };
 
 class Refused extends Error {}
+
+/**
+ * Why `usd` more would break a cap over every live lane transfer of every strategy, or null. Paper ones count against nothing, and
+ * neither does an open proposal (PLANNED, ADR 0005): it has moved nothing, and its approval checks the caps again
+ * (lane-approval.ts), so one strategy's unanswered proposal never holds another's transfers.
+ */
+export function laneCapRefusal(store: Pick<Store, "db">, cc: CrossChainSettings, usd: number, nowMs: number): string | null {
+  const sum = (sql: string, ...args: string[]) => Number((store.db.prepare(sql).get(...args) as { v: number }).v);
+  const inTransit = sum(
+    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('PLANNED', 'DELIVERED', 'FAILED', 'SETTLED')",
+  );
+  if (inTransit + usd > cc.maxInTransitUsd + 1e-9)
+    return `$${usd.toFixed(2)} on top of $${inTransit.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`;
+  // A transfer that never signed its money transaction moved nothing and does not count against the day.
+  const dayStart = `${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const today = sum(
+    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND created_at >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
+    dayStart,
+  );
+  if (today + usd > cc.dailyTransferUsd + 1e-9)
+    return `$${usd.toFixed(2)} on top of $${today.toFixed(2)} moved today is over the $${cc.dailyTransferUsd} daily limit`;
+  return null;
+}
+
+/** An open proposal the owner hasn't answered in this long ends: its quote is long stale, and its money is owed again. */
+export const PROPOSAL_MAX_AGE_MS = 24 * 3_600_000;
+
+/** Ends the live lane proposals older than PROPOSAL_MAX_AGE_MS (nothing was signed for them); the next round proposes afresh. */
+export function expireProposals(store: Store, bus: Pick<EventBus, "log">, nowMs: number): number {
+  const cutoff = new Date(nowMs - PROPOSAL_MAX_AGE_MS).toISOString();
+  const old = store.db
+    .prepare("SELECT id, strategy_id FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state = 'PLANNED' AND created_at <= ?")
+    .all(cutoff) as { id: string; strategy_id: string }[];
+  let ended = 0;
+  for (const p of old) {
+    const failed = transitionBridgeOp(store, p.id, ["PLANNED"], {
+      state: "FAILED",
+      error: "No answer from the owner in 24 h; nothing was sent. A new proposal follows with a fresh quote",
+      note: null,
+    });
+    if (!failed) continue;
+    ended++;
+    bus.log("warn", "lanes.proposal_expired", `Lane proposal ${p.id} ended unanswered after 24 h: its money is owed again`, {
+      operationId: p.id,
+      strategyId: p.strategy_id,
+      reason: "unanswered",
+    });
+  }
+  return ended;
+}
 
 /**
  * Why a strategy's live transfers wait for the owner, or null: a proposal of it is open, or the owner said "Not now" to the last one
@@ -176,31 +222,8 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
       if (proposal && proposalHold(store, i.strategyId, i.nowMs)) throw new Refused("A proposal of this strategy waits for the owner");
 
       if (!i.paper) {
-        // Caps over every lane transfer of every strategy that is really moving money; paper ones count against nothing.
-        const dayStart = `${new Date(i.nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
-        const inTransit = Number(
-          (
-            store.db
-              .prepare(
-                "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('DELIVERED', 'FAILED', 'SETTLED')",
-              )
-              .get() as { v: number }
-          ).v,
-        );
-        if (inTransit + i.usd > cc.maxInTransitUsd + 1e-9)
-          throw new Refused(`$${i.usd.toFixed(2)} on top of $${inTransit.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`);
-        // A transfer that never signed its money transaction moved nothing and does not count against the day.
-        const today = Number(
-          (
-            store.db
-              .prepare(
-                "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND created_at >= ? AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
-              )
-              .get(dayStart) as { v: number }
-          ).v,
-        );
-        if (today + i.usd > cc.dailyTransferUsd + 1e-9)
-          throw new Refused(`$${i.usd.toFixed(2)} on top of $${today.toFixed(2)} moved today is over the $${cc.dailyTransferUsd} daily limit`);
+        const over = laneCapRefusal(store, cc, i.usd, i.nowMs);
+        if (over) throw new Refused(over);
       }
 
       // The credits are what was quoted: open, this strategy's, on this wallet and coin, owed to this lane, and adding up to the amount.
@@ -381,6 +404,12 @@ export class LaneFunder {
 
   private async run(): Promise<FunderOutcome[]> {
     const out: FunderOutcome[] = [];
+    try {
+      // A proposal unanswered for 24 h ends first, so this round can propose afresh (ADR 0005).
+      expireProposals(this.store, this.deps.bus, this.now());
+    } catch (err) {
+      this.deps.bus.logThrottled("lanes.expire", 60_000, "warn", "lanes.funder", `Ending stale proposals failed: ${errorMessage(err)}`);
+    }
     try {
       // Money held while a transfer was under way and has none now is released first, whatever the switches say.
       releaseHeldDeposits(this.store);

@@ -422,9 +422,11 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   open proposal, and proposes again 6 hours after the owner said "Not now" (the cancel of a `PLANNED` transfer). The owner approves
   it (`POST /api/crosschain/bridges/:id/approve`, owner session only): the switches, live trading, the strategy, both hashes and the
   stored quote are checked again, and one transaction records the approval and approves the transfer (10-minute start deadline). A
-  changed policy or lane set ends the proposal (409); an expired quote records the approval and ends the proposal with nothing sent,
-  and the next round starts by policy. The stepper never signs an unsigned live lane transfer without a matching approval, or while
-  the strategy's switch is off; a signed transaction is always sent and re-sent.
+  changed policy or lane set ends the proposal (409); a stale quote records nothing, ends the proposal with nothing sent (409
+  `quote_expired`), and the next round proposes afresh. An unanswered proposal ends after 24 hours; open proposals count against
+  no cap. A strategy keeps one approval, and a settings change drops those of another policy (no revival). The stepper never makes a
+  new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
+  switch is off; a signed transaction is always sent and re-sent.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,

@@ -8,7 +8,7 @@ import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { laneClaims } from "../../src/engine/lane-claims.ts";
 import { closeStrategy } from "../../src/engine/lifecycle.ts";
-import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { LaneFunder, laneCapRefusal } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
@@ -237,5 +237,62 @@ describe("before the signature", () => {
     laneSwitch(false);
     await engine.step(op(id));
     expect(op(id)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: expect.stringMatching(/off for this strategy/) });
+  });
+});
+
+describe("after the security review", () => {
+  it("an approved transfer made under one policy is not signed after the owner changes the limits (P1 -> P2)", async () => {
+    approveLanes(store(), w.strategy.id);
+    deposit();
+    const [r] = await funder.tick();
+    const id = (r as { opId: string }).opId;
+    cc({ maxInTransitUsd: 450 });
+    await engine.step(op(id));
+    expect(op(id)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: expect.stringMatching(/owner's approval/) });
+    expect(eth.labels()).toEqual([]);
+  });
+
+  it("every new signature is gated, not only the first: the deposit after a confirmed approve waits for the switch", async () => {
+    approveLanes(store(), w.strategy.id);
+    deposit();
+    const [r] = await funder.tick();
+    const id = (r as { opId: string }).opId;
+    await engine.step(op(id)); // the token approval: signed and sent
+    expect(eth.labels()).toEqual(["approve"]);
+    eth.confirm(eth.last().hash);
+    laneSwitch(false);
+    clock.now += 60_000;
+    await engine.step(op(id));
+    await engine.step(op(id));
+    expect(eth.labels()).toEqual(["approve"]);
+  });
+
+  it("an old approval never revives: P1 approved, the limits changed to P2 and back to P1 asks again", async () => {
+    approveLanes(store(), w.strategy.id);
+    const before = store().getSettings().crossChain.maxInTransitUsd;
+    cc({ maxInTransitUsd: before + 50 });
+    cc({ maxInTransitUsd: before });
+    deposit();
+    expect(await funder.tick()).toMatchObject([{ outcome: "proposed" }]);
+  });
+
+  it("a proposal with no answer ends after 24 hours: its money owed again, audited, and a fresh one is proposed", async () => {
+    deposit();
+    const [r] = await funder.tick();
+    const id = (r as { opId: string }).opId;
+    clock.now += 24 * HOUR + 1_000;
+    await funder.tick();
+    expect(op(id)).toMatchObject({ state: "FAILED", approvedBy: null, error: expect.stringMatching(/24 h/) });
+    expect(store().listEvents({ type: "lanes.proposal_expired", limit: 5 })).toHaveLength(1);
+    expect(ops().filter((o) => o.state === "PLANNED")).toHaveLength(1);
+  });
+
+  it("an open proposal moves nothing: it counts against no cap, until it is approved", async () => {
+    deposit();
+    await funder.tick();
+    const limits = { ...store().getSettings().crossChain, maxInTransitUsd: 20, dailyTransferUsd: 20 };
+    expect(laneCapRefusal(store(), limits, 16, clock.now)).toBeNull();
+    store().db.prepare("UPDATE bridge_ops SET state = 'APPROVED'").run();
+    expect(laneCapRefusal(store(), limits, 16, clock.now)).toMatch(/limit/);
   });
 });

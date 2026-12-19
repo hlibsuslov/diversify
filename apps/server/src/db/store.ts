@@ -41,6 +41,7 @@ import {
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
+import { dropStaleLaneApprovals } from "./bridge-store.ts";
 import { type Db, tx } from "./db.ts";
 import { relevanceOrderBy, STOCK_GROUP_KEY, tokenOrderBy } from "../tokens/order.ts";
 import { stablecoinCondition, tokenSearch, trustedCondition, type SqlPart } from "../tokens/search.ts";
@@ -148,6 +149,7 @@ export class Store {
   updateSettings(patch: Partial<Settings>): Omit<Settings, "liveAllowedByEnv"> {
     const next = { ...this.getSettings(), ...patch };
     this.setKv("settings", next);
+    if (patch.crossChain) dropStaleLaneApprovals(this, next.crossChain);
     return next;
   }
 
