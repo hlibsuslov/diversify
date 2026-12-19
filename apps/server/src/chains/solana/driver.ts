@@ -1101,10 +1101,13 @@ export class SolanaDriver implements ChainDriver {
     return BASE_FEE_LAMPORTS + (price * BigInt(closeComputeUnits(count)) + 999_999n) / 1_000_000n;
   }
 
-  /** Exact: the fee of the transaction variant sign() picks for `level` (signature fee plus its priority fee). */
+  /**
+   * Exact: the fee of the transaction variant sign() picks for `level` (signature fee plus its priority fee), and for a token the rent
+   * of the recipient's token account when the transfer has to open it (buildTransfer creates it, paid in SOL by the wallet).
+   */
   async estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee> {
     const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
-    const fee = messageFeeLamports(decodeWireTransaction(variantFor(readPayload(probe!), level)));
+    const fee = messageFeeLamports(decodeWireTransaction(variantFor(readPayload(probe!), level))) + (await this.accountSetupCost(to, asset));
     return { fee, maxFee: fee };
   }
 

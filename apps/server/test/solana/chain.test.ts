@@ -421,6 +421,24 @@ describe("buildTransfer", () => {
     expect(wire.includes(Buffer.from(getBase58Encoder().encode(TOKEN_PROGRAM)))).toBe(false);
   });
 
+  it("a token transfer to a recipient without its token account also costs that account's rent", async () => {
+    const RENT = 2_039_280;
+    const estimate = async (ataExists: boolean) => {
+      mockNetwork({
+        rpc: {
+          getLatestBlockhash: blockhash,
+          getAccountInfo: ([a]) => (a === USDC || ataExists ? mintAccount({ decimals: 6 }) : rpcContext(null)),
+          getMinimumBalanceForRentExemption: () => RENT,
+        },
+      });
+      return driver().estimateTransferFee(WALLET.address, USDC, addr(5), "standard");
+    };
+    const opened = await estimate(true);
+    const bare = await estimate(false);
+    expect(bare.fee - opened.fee).toBe(BigInt(RENT));
+    expect(bare.maxFee - opened.maxFee).toBe(BigInt(RENT));
+  });
+
   it("estimates a transfer's fee exactly: the fee of the transaction sign() picks for the level", async () => {
     mockNetwork({ rpc: { getLatestBlockhash: blockhash } });
     const d = driver();
