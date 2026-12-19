@@ -316,6 +316,30 @@ describe("a wallet that is a lane of another strategy", () => {
     await makeStrategy(rig, plain.id, single.id, { name: "Second" });
     expect(rig.app.store.strategiesOnWallet(plain.id)).toHaveLength(2);
   });
+
+  // Known gap, an open question for the owner (docs/design/wallet-model.md, "A shared wallet and lanes disagree"): the lane check
+  // runs only against strategies that already have lanes, so a shared wallet can gain them later, and then the other strategy on it
+  // can no longer be saved. This pins today's behaviour: the fix changes these expectations on purpose.
+  it("documents bug: a shared wallet that later gets lanes refuses every save of the other strategy on it (409 lane_wallet_taken)", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const one = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "One");
+    const two = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "Two");
+    await makeStrategy(rig, eth.id, one.id, { name: "First" });
+    const second = await makeStrategy(rig, eth.id, two.id, { name: "Second" });
+    const onTwoChains = {
+      name: "One",
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 6_000 },
+        { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+      ],
+    };
+    expect((await rig.call("PUT", `/api/baskets/${one.id}`, onTwoChains)).status).toBe(200);
+    const renamed = await rig.call<{ error?: string }>("PUT", `/api/strategies/${second.id}`, strategyBody(eth.id, two.id, { name: "Renamed" }));
+    expect(renamed.status).toBe(409);
+    expect(renamed.body.error).toBe("lane_wallet_taken");
+  });
 });
 
 describe("a strategy with lanes and its own wallet", () => {

@@ -4,11 +4,18 @@ export interface StrategyWallet {
   wallet: Wallet;
   /** The strategies that take deposits at this address: one, or several sharing it. */
   strategies: Strategy[];
+  /**
+   * Strategies whose basket spans chains and for which this is the wallet on another chain (a lane): it holds their pot and money
+   * owed to their other lanes, so it is never a spare address.
+   */
+  lanes: Strategy[];
 }
 
-/** How the Wallets page lists wallets: by strategy, then what no strategy uses, then the kinds that never run one. */
+/** How the Wallets page lists wallets: by strategy, then closed strategies, then what no strategy uses, then the kinds that never run one. */
 export interface WalletGroups {
   strategies: StrategyWallet[];
+  /** Wallets only closed strategies used (as their deposit wallet or a lane): their history, never spare addresses. */
+  closed: StrategyWallet[];
   /** Wallets with a key that no strategy uses: money there is not invested. */
   unassigned: Wallet[];
   watch: Wallet[];
@@ -16,13 +23,28 @@ export interface WalletGroups {
   vaults: Wallet[];
 }
 
-export function groupWallets(wallets: Wallet[], strategies: Strategy[]): WalletGroups {
-  const groups: WalletGroups = { strategies: [], unassigned: [], watch: [], vaults: [] };
+/** A strategy uses a wallet that takes its deposits and every wallet of its lanes (its basket's other chains). */
+export const usesWallet = (strategy: Pick<Strategy, "walletId" | "lanes">, walletId: string): boolean =>
+  strategy.walletId === walletId || strategy.lanes.some((l) => l.walletId === walletId);
+
+/** The strategies of `list` that take deposits at the wallet, and those for which it is a lane. */
+function users(list: Strategy[], walletId: string): Pick<StrategyWallet, "strategies" | "lanes"> {
+  return {
+    strategies: list.filter((s) => s.walletId === walletId),
+    lanes: list.filter((s) => s.walletId !== walletId && usesWallet(s, walletId)),
+  };
+}
+
+/** `closed`: the closed (archived) strategies, so their wallets are not mistaken for unused ones. */
+export function groupWallets(wallets: Wallet[], strategies: Strategy[], closed: Strategy[] = []): WalletGroups {
+  const groups: WalletGroups = { strategies: [], closed: [], unassigned: [], watch: [], vaults: [] };
   for (const wallet of wallets) {
-    const using = strategies.filter((s) => s.walletId === wallet.id);
-    if (using.length > 0) groups.strategies.push({ wallet, strategies: using });
+    const open = users(strategies, wallet.id);
+    const past = users(closed, wallet.id);
+    if (open.strategies.length > 0 || open.lanes.length > 0) groups.strategies.push({ wallet, ...open });
     else if (wallet.keySource === "watch") groups.watch.push(wallet);
     else if (wallet.keySource === "contract" || wallet.role === "vault") groups.vaults.push(wallet);
+    else if (past.strategies.length > 0 || past.lanes.length > 0) groups.closed.push({ wallet, ...past });
     else groups.unassigned.push(wallet);
   }
   return groups;
