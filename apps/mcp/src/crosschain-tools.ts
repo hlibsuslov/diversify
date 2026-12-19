@@ -50,7 +50,7 @@ export function lanesText(p: LanePreviewT): string {
     ...d.lanes.map((l) => `- ${l.chain}: ${(l.bps / 100).toFixed(2)}% = ${usd(l.usd)}${l.local ? " (stays: the money is already there)" : ""}`),
     ...d.transfers.map(
       (t) =>
-        `Move ${usd(t.usd)} ${t.from.chain} ${t.from.coin} -> ${t.to.chain} ${t.to.coin} via ${t.providers.join(" + ")}: ${usd(t.costUsd)} (${t.costPct.toFixed(2)}%), about ${mins(t.timeSec)}, ${t.executable ? "can run now" : "can't run on this engine yet"}`,
+        `Move ${usd(t.usd)} ${t.from.chain} ${t.from.coin} -> ${t.to.chain} ${t.to.coin} via ${t.providers.join(" + ")}: ${usd(t.costUsd)} (${t.costPct.toFixed(2)}%), about ${mins(t.timeSec)}, ${t.executable ? "runs only when cross-chain transfers are switched on" : "can't run on this engine yet"}`,
     ),
     ...d.waits.map((w) => `Waits: ${usd(w.usd)} ${w.from.chain} ${w.from.coin} -> ${w.toChain}. ${untrusted(w.reason, 200)}`),
     `Cost now: ${usd(d.costUsd)} (${d.costPct.toFixed(2)}% of the deposit).`,
