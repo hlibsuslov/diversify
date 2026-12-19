@@ -65,6 +65,8 @@ export const AssetLedger = z.object({
   released: BaseUnits,
   /** Bought by the pot's conversions into this asset for a stock buy (counted with deposited; absent from older servers). */
   convertedIn: BaseUnits.default("0"),
+  /** Sent off the wallet by a withdrawal the owner confirmed with the master password (ADR 0006); absent from older servers. */
+  withdrawn: BaseUnits.default("0"),
   unexplained: SignedUnits,
 });
 
@@ -116,6 +118,11 @@ export const RepairRequest = z.strictObject({
    * Without this an expired swap is never repaired: the RPC's "expired" is not a proof.
    */
   expiredVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
+  /**
+   * Withdrawals among executionIds that ended unconfirmed while a transfer of theirs may have gone, which the owner checked and found
+   * sent: the strategies' money they took stays taken and is no longer held (ADR 0006).
+   */
+  sentVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
   confirm: z.literal(REPAIR_CONFIRMATION),
 });
 

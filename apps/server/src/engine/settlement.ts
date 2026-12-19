@@ -1,5 +1,20 @@
+import { randomUUID } from "node:crypto";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { oweReturned } from "./owed.ts";
+import { NATIVE } from "@diversify/shared";
+import {
+  committedFeeOf,
+  committedOf,
+  withdrawBatchId,
+  withdrawChangeKey,
+  withdrawFeeChangeKey,
+  withdrawFeePaidBatchId,
+  withdrawFeeRefundKey,
+  withdrawFeeReturnKey,
+  withdrawReturnKey,
+  withdrawSentBatchId,
+  feeTakeOf,
+} from "./withdrawals.ts";
 
 /**
  * Where the pot money of a buy ends up. A batch takes money out of the pot (its credits are consumed) and hands each buy its
@@ -29,11 +44,17 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
-  const landed = e.txs.some((t) => t.label === "swap" && t.state === "confirmed");
-  if (landed) return { kind: "uncertain", reason: "a swap landed but the buy is not confirmed" };
+  // The transaction that moves the input: a buy's swap; every transaction of a withdrawal is its transfer.
+  const moves = (label: string) => label === "swap" || e.kind === "withdraw";
+  const landed = e.txs.some((t) => moves(t.label) && t.state === "confirmed");
+  if (landed)
+    return {
+      kind: "uncertain",
+      reason: `a ${e.kind === "withdraw" ? "transfer" : "swap"} landed but the ${e.kind === "withdraw" ? "withdrawal" : "buy"} is not confirmed`,
+    };
   // "Expired" is the RPC's answer, not a proof: a node without the transaction history answers a landed signature with nothing.
   // Its money is returned only once the owner checked the swap on an explorer (a repair with expiredVerified).
-  const expired = e.txs.find((t) => t.label === "swap" && t.state === "expired");
+  const expired = e.txs.find((t) => moves(t.label) && t.state === "expired");
   if (expired && !opts.expiredVerified) {
     return { kind: "uncertain", reason: `swap ${expired.signed.hash} was given up as expired; verify on an explorer that it never landed` };
   }
@@ -67,6 +88,7 @@ export function settleUnspent(
   reason: string,
   opts: { expiredVerified?: boolean /** Back as free money, not kept for the leg's token: its plan was superseded. */; free?: boolean } = {},
 ): Settlement {
+  if (committedOf(e) || committedFeeOf(e)) return settleWithdrawal(store, e, opts);
   if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
   if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
   const spend = spendState(e, opts);
@@ -93,4 +115,126 @@ export function settleUnspent(
   // A buy that bought nothing leaves its token owed (catch-up off, money not reserved for it); a partial one bought its token.
   if (spend.amount === 0n && reservedFor === null && !opts.free) oweReturned(store, e);
   return { returned: refund };
+}
+
+/**
+ * A withdrawal that took money credited to strategies (ADR 0006) and sent nothing gives it back, once: the credits it took are open
+ * again and its change is withdrawn, so the books are as they were. If the change was spent meanwhile, the part of the last credit
+ * that was taken comes back as one credit instead. A sent withdrawal keeps them taken: the money left the wallet. What a token's
+ * withdrawal took of strategies' coin for its fee stays taken if its transfer reached the chain (a revert pays the fee too).
+ */
+function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified?: boolean }): Settlement {
+  const committed = committedOf(e);
+  const fee = committedFeeOf(e);
+  // The owner's verdict on a withdrawal named in a repair (nothing sent) covers a landed transaction too; never an open one.
+  const open = e.txs.some((t) => t.state === "signed" || t.state === "submitted");
+  const spend: SpendState = opts.expiredVerified && !open && e.status !== "confirmed" ? { kind: "spent", amount: 0n } : spendState(e, opts);
+  if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
+  if (spend.amount > 0n) {
+    refundFeeExcess(store, e);
+    return { returned: 0n, held: "sent" };
+  }
+  const batch = withdrawBatchId(e.id);
+  const taken = store.db.prepare("SELECT COUNT(*) n FROM credits WHERE batch_id = ?").get(batch) as { n: number };
+  const refunded = store.db.prepare("SELECT 1 FROM credits WHERE source_execution_id IN (?, ?)").get(withdrawReturnKey(e.id), withdrawFeeReturnKey(e.id));
+  if (taken.n === 0 || refunded) return { returned: 0n, held: "already returned" };
+  const feePaid = fee !== null && e.txs.some((t) => t.state !== "expired");
+  if (feePaid) {
+    store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ? AND asset = ?").run(withdrawFeePaidBatchId(e.id), batch, NATIVE);
+    refundFeeExcess(store, e);
+  }
+  const parts = [
+    committed && { take: committed, asset: e.assetIn, change: withdrawChangeKey(e.id), back: withdrawReturnKey(e.id) },
+    fee && !feePaid && { take: fee, asset: NATIVE, change: withdrawFeeChangeKey(e.id), back: withdrawFeeReturnKey(e.id) },
+  ].filter((p) => !!p);
+  const partials = parts.map((p) => p.take.partial?.creditId ?? "");
+  store.db
+    .prepare(`UPDATE credits SET batch_id = NULL WHERE batch_id = ? AND id NOT IN (${partials.map(() => "?").join(", ") || "''"})`)
+    .run(batch, ...partials);
+  for (const { take, asset, change, back } of parts) {
+    const partial = take.partial;
+    if (!partial) continue;
+    const dropped = store.db.prepare("DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL").run(change).changes;
+    if (dropped > 0) {
+      store.db.prepare("UPDATE credits SET batch_id = NULL WHERE id = ? AND batch_id = ?").run(partial.creditId, batch);
+      continue;
+    }
+    const c = store.db.prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE id = ?").get(partial.creditId) as
+      | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
+      | undefined;
+    if (!c) continue;
+    store.db
+      .prepare(
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, reserved_for_lane, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?)",
+      )
+      .run(
+        randomUUID(),
+        c.strategy_id,
+        e.walletId,
+        back,
+        asset,
+        partial.used,
+        "Returned: the withdrawal sent nothing",
+        c.reserved_for,
+        c.reserved_for_lane,
+        new Date().toISOString(),
+      );
+  }
+  // In the withdrawal's own asset; a token's withdrawal that took only coin for its fee returns that coin.
+  const returned = committed ? BigInt(committed.amount) : feePaid ? 0n : BigInt(fee!.amount);
+  // Audited in the same write as the credits it gives back.
+  store.insertEvent("warn", "withdraw.returned", `Withdrawal ${e.id} sent nothing: the strategies' money it took is credited back`, {
+    executionId: e.id,
+    walletId: e.walletId,
+    asset: e.assetIn,
+    committed: committed?.amount ?? "0",
+    ...(fee ? { committedFee: fee.amount, feePaid } : {}),
+  });
+  return feePaid && !committed ? { returned: 0n, held: "its transfer reached the chain: the fee it took was paid" } : { returned };
+}
+
+/**
+ * A withdrawal the owner found sent after it ended unconfirmed (a reconciliation repair with sentVerified): its credits stay taken, under
+ * `withdraw-sent:<execution>` so it is no longer held as unresolved, and what it kept for its fee beyond the fee paid goes back.
+ */
+export function settleSentWithdrawal(store: Store, e: ExecutionRow): bigint | string {
+  if (e.txs.some((t) => t.state === "signed" || t.state === "submitted")) return "a transaction of it is still open";
+  const moved = store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ?").run(withdrawSentBatchId(e.id), withdrawBatchId(e.id)).changes;
+  if (moved === 0) return "already settled";
+  refundFeeExcess(store, e);
+  store.insertEvent("warn", "withdraw.resolved", `Withdrawal ${e.id} verified by the owner as sent: the strategies' money it took stays taken`, {
+    executionId: e.id,
+    walletId: e.walletId,
+  });
+  return 0n;
+}
+
+/**
+ * What strategies' coin paid toward a withdrawal's fee was the reserve (`feeTake`), not the fee: the fee paid (`feeNative`) is known
+ * once its transaction is mined, and the difference, up to what they paid, goes back to them once (to the strategy of the last coin
+ * credit taken).
+ */
+function refundFeeExcess(store: Store, e: ExecutionRow): void {
+  const take = feeTakeOf(e);
+  if (!take) return;
+  const excess = BigInt(take.reserve) - BigInt(e.feeNative ?? "0");
+  const back = excess <= 0n ? 0n : excess < BigInt(take.short) ? excess : BigInt(take.short);
+  if (back === 0n) return;
+  const last = store.db
+    .prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE batch_id IN (?, ?, ?) AND asset = ? ORDER BY created_at DESC LIMIT 1")
+    .get(withdrawBatchId(e.id), withdrawFeePaidBatchId(e.id), withdrawSentBatchId(e.id), NATIVE) as
+    | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
+    | undefined;
+  if (!last) return;
+  store.addCredit({
+    strategyId: last.strategy_id,
+    walletId: e.walletId,
+    depositId: null,
+    sourceExecutionId: withdrawFeeRefundKey(e.id),
+    asset: NATIVE,
+    amount: back.toString(),
+    note: "Returned: the withdrawal's network fee cost less than was kept for it",
+    reservedFor: last.reserved_for,
+    reservedForLane: last.reserved_for_lane as never,
+  });
 }

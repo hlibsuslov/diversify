@@ -11,6 +11,7 @@ import {
   receivedOf,
   remainingAfter,
   rowStatus,
+  sendableOf,
   typed,
 } from "../src/features/wallets/send-model.ts";
 import { addressGroups } from "../src/lib/address-check.ts";
@@ -54,6 +55,18 @@ describe("rowStatus", () => {
 
   it("the chain's coin can't go when the fee takes all of it", () => {
     expect(rowStatus(eth, typed(eth, "0.1"), "0.1", { ...ethEstimate, max: "0" })).toBe("fee");
+  });
+});
+
+describe("the free balance (ADR 0006)", () => {
+  it("presets go no further than what is free; typing above it takes strategies' money (live) or is refused (paper)", () => {
+    expect(sendableOf(usdc, undefined, 1_000_000_000n)).toBe(1_000_000_000n);
+    expect(sendableOf(usdc, undefined, 9_000_000_000n)).toBe(1_850_400_000n);
+    expect(entryText(usdc, { preset: 100, text: "" }, undefined, 500_000_000n)).toBe("500");
+    expect(rowStatus(usdc, typed(usdc, "500"), "500", undefined, 500_000_000n, true)).toBe("ready");
+    expect(rowStatus(usdc, typed(usdc, "600"), "600", undefined, 500_000_000n, true)).toBe("committed");
+    expect(rowStatus(usdc, typed(usdc, "600"), "600", undefined, 500_000_000n, false)).toBe("notFree");
+    expect(rowStatus(usdc, typed(usdc, "600"), "600", undefined)).toBe("ready");
   });
 });
 

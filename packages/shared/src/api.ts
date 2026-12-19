@@ -982,7 +982,8 @@ export type Deposit = z.infer<typeof Deposit>;
  * and gave it back to the pot; held: owed to another lane, kept on the chain it landed on until it moves (a transfer planned but not
  * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
  * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
- * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed.
+ * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed; withdrawn: sent off the wallet by a
+ * withdrawal the owner confirmed with the master password (ADR 0006).
  */
 export const DepositPartStatus = z.enum([
   "scheduled",
@@ -996,6 +997,7 @@ export const DepositPartStatus = z.enum([
   "cash",
   "ignored",
   "closed",
+  "withdrawn",
 ]);
 export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
 
@@ -1216,6 +1218,12 @@ export const Withdraw = z.object({
    * password (as adding it to the address book would), and may save it there under a name. Never accepted from an API key.
    */
   confirmNewAddress: z.object({ password: z.string().min(1), saveAs: z.string().min(1).max(64).optional() }).optional(),
+  /**
+   * A withdrawal takes only the wallet's free balance (ADR 0006). To take more, money credited to strategies or owed to lanes, the
+   * owner confirms it with the master password: the extra amount is taken from those credits, and given back if nothing was sent.
+   * Owner session only, live mode only.
+   */
+  spendCommitted: z.object({ password: z.string().min(1) }).optional(),
 });
 
 /** Several withdrawals sent together: each asset's transfer on its own, and how many went through. */

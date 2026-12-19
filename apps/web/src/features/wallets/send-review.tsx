@@ -66,6 +66,10 @@ interface Props {
   facts: ReviewFacts;
   live: boolean;
   newAddress: NewAddress;
+  /** Per asset, the part of the plan that is strategies' money (ADR 0006): taken only after the owner's explicit choice. */
+  committed: Planned[];
+  takeCommitted: boolean;
+  onTakeCommitted: () => void;
   onPassword: (password: string) => void;
   error: string | null;
   /** The hold is done and the transfer is being queued: "Signing…". */
@@ -82,14 +86,29 @@ interface Props {
  * emphasised), the network and the fee in one block, LIVE or PAPER beside the title, the master password for a new address, and the
  * hold-to-send button. The rest (transactions, what stays on the wallet) on request.
  */
-export function SendReview({ facts, live, newAddress, onPassword, error, pending, checking, onBack, onChangeRecipient, onConfirm }: Props) {
+export function SendReview({
+  facts,
+  live,
+  newAddress,
+  committed,
+  takeCommitted,
+  onTakeCommitted,
+  onPassword,
+  error,
+  pending,
+  checking,
+  onBack,
+  onChangeRecipient,
+  onConfirm,
+}: Props) {
   const t = useT();
   const { wallet, dest, plan } = facts;
   const { chain, received, clamped, fee, feeUsd, remaining, solanaRent } = reviewNumbers(facts);
-  const needsPassword = dest.isNew === true;
+  const takesCommitted = committed.length > 0;
+  const needsPassword = dest.isNew === true || (takesCommitted && takeCommitted);
   const single = plan.length === 1 ? plan[0] : undefined;
   const totalUsd = plan.every((p) => p.usd !== null) ? plan.reduce((n, p) => n + (p.usd ?? 0), 0) : null;
-  const ready = !needsPassword || newAddress.password.length > 0;
+  const ready = (!takesCommitted || takeCommitted) && (!needsPassword || newAddress.password.length > 0);
 
   // Enter in the password field must never send: only the hold does.
   const swallow = (event: FormEvent) => event.preventDefault();
@@ -221,11 +240,31 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
         </dl>
       </ExpandableDetails>
 
+      {takesCommitted && (
+        <div className="flex flex-col gap-2">
+          <Notice
+            tone="warning"
+            icon={ShieldAlertIcon}
+            title={t("wallets.transfer.committedTitle")}
+            detail={t("wallets.transfer.committedDetail", {
+              amount: committed.map((p) => `${formatUnits(p.amount, p.decimals, 6)} ${p.symbol}`).join(", "),
+            })}
+          />
+          {!takeCommitted && (
+            <Button type="button" variant="outline" className="self-start" onClick={onTakeCommitted} disabled={pending}>
+              {t("wallets.transfer.committedTake")}
+            </Button>
+          )}
+        </div>
+      )}
+
       {needsPassword && (
         <div className="flex flex-col gap-2">
-          <Notice tone="warning" icon={ShieldAlertIcon} title={t("wallets.transfer.newAddressCheckTitle")} detail={t("wallets.transfer.newAddressCheck")} />
+          {dest.isNew && (
+            <Notice tone="warning" icon={ShieldAlertIcon} title={t("wallets.transfer.newAddressCheckTitle")} detail={t("wallets.transfer.newAddressCheck")} />
+          )}
           <Field>
-            <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
+            <FieldLabel htmlFor="send-password">{t(dest.isNew ? "wallets.transfer.masterPassword" : "convert.masterPassword")}</FieldLabel>
             <Input
               id="send-password"
               type="password"

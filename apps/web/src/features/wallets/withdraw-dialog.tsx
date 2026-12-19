@@ -13,7 +13,22 @@ import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SendAssets, type AssetRow } from "./send-assets";
-import { addressProblem, entryText, MAX, plain, rowStatus, sendableOf, typed, type Entry, type Planned, type SendMode } from "./send-model";
+import { useWalletResiduals } from "@/hooks/use-convert";
+import {
+  addressProblem,
+  canGo,
+  committedOf,
+  entryText,
+  MAX,
+  plain,
+  rowStatus,
+  sendableOf,
+  typed,
+  usdOf,
+  type Entry,
+  type Planned,
+  type SendMode,
+} from "./send-model";
 import { SendRecipient, useDestinations, type Destination, type NewAddress } from "./send-recipient";
 import { SendResult, type Sent } from "./send-result";
 import { SendReview, type ReviewFacts } from "./send-review";
@@ -247,6 +262,8 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [to, setTo] = useState(initialTo ?? "");
   const [newAddress, setNewAddress] = useState<NewAddress>({ on: false, address: "", saveAs: "", password: "" });
+  // The owner chose, on Review, to take strategies' money with the master password (ADR 0006); asked again on every visit.
+  const [takeCommitted, setTakeCommitted] = useState(false);
   const [step, setStep] = useState<FlowStep>("amount");
   // The recipient step is shown unless the owner already picked one (a saved address's Send button) and has not asked to change it.
   const [recipientShown, setRecipientShown] = useState(initialTo === undefined);
@@ -278,6 +295,8 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       : undefined
     : [...own, ...saved].find((d) => sameAddress(d.address, to));
 
+  const residuals = useWalletResiduals(wallet.id);
+
   const held = balances.data ?? [];
   const tokens = held.filter((b) => b.asset !== NATIVE && b.amount !== "0");
   const native = held.find((b) => b.asset === NATIVE);
@@ -299,31 +318,52 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
   const estimates = useWithdrawEstimates(wallet.id, assets, dest?.address);
   const estimateOf = (a: string): WithdrawEstimate | undefined => estimates[assets.indexOf(a)]?.data;
   const estimating = (a: string) => estimates[assets.indexOf(a)]?.isPending ?? false;
+  // What no strategy, open buy or transfer claims, per asset: unknown until read (the server checks it again either way). The chain's
+  // coin pays its own fee, so what the engine keeps for it is not free either, as the server counts it.
+  const freeOf = (asset: string): bigint | undefined => {
+    if (!residuals.data) return undefined;
+    let free = BigInt(residuals.data.assets.find((a) => a.asset === asset)?.free ?? "0");
+    const estimate = estimateOf(asset);
+    const b = held.find((x) => x.asset === asset);
+    if (asset === NATIVE && estimate && b) free -= BigInt(b.amount) - BigInt(estimate.max);
+    return free > 0n ? free : 0n;
+  };
 
   const rows: AssetRow[] = listed.map((b) => {
     const selected = selectedAssets.includes(b.asset);
     const estimate = estimateOf(b.asset);
     const entry = entries[b.asset];
-    const text = !selected ? "" : mode === "all" ? plain(BigInt(b.amount), b.decimals) : entryText(b, entry, estimate);
-    const planned: Planned | null = !selected
-      ? null
-      : mode === "all"
-        ? { asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: BigInt(b.amount), usd: b.usdValue }
-        : typed(b, text);
+    const free = freeOf(b.asset);
+    // "All" sends what is free of each token: strategies' money stays unless the owner types it in.
+    const all = free !== undefined && free < BigInt(b.amount) ? free : BigInt(b.amount);
+    const text = !selected ? "" : mode === "all" ? plain(all, b.decimals) : entryText(b, entry, estimate, free);
+    const planned: Planned | null =
+      !selected || (mode === "all" && all === 0n)
+        ? null
+        : mode === "all"
+          ? { asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: all, usd: usdOf(b, all) }
+          : typed(b, text);
     return {
       balance: b,
       selected,
       text,
       preset: entry?.preset ?? null,
-      sendable: sendableOf(b, estimate),
+      sendable: sendableOf(b, estimate, free),
+      free,
       estimate,
       estimating: estimating(b.asset),
       planned,
-      status: planned ? rowStatus(b, planned, text, estimate) : "empty",
+      status: planned ? rowStatus(b, planned, text, estimate, free, live) : "empty",
     };
   });
   const plan = rows.flatMap((r) => (r.planned ? [r.planned] : []));
-  const ready = plan.length > 0 && rows.every((r) => !r.planned || r.status === "ready");
+  // What is free must be known first (or unreadable: the server checks it either way).
+  const ready = plan.length > 0 && !residuals.isPending && rows.every((r) => !r.planned || canGo(r.status));
+  // Per asset, the part that is strategies' money.
+  const committed = plan.flatMap((p) => {
+    const amount = committedOf(p.amount, freeOf(p.asset));
+    return amount > 0n ? [{ ...p, amount }] : [];
+  });
 
   const defaultEntry = (b: Balance): Entry => entries[b.asset] ?? { preset: MAX, text: "" };
   const setEntry = (asset: string, entry: Entry) => setEntries((e) => ({ ...e, [asset]: entry }));
@@ -354,7 +394,10 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     setMoved(true);
     if (next === "recipient") setRecipientShown(true);
     // The master password is asked for on Review only, and not kept once the owner leaves it.
-    if (next !== "review") setNewAddress((n) => (n.password ? { ...n, password: "" } : n));
+    if (next !== "review") {
+      setNewAddress((n) => (n.password ? { ...n, password: "" } : n));
+      setTakeCommitted(false);
+    }
     setStep(next);
   }
 
@@ -378,6 +421,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
             ...(dest.isNew
               ? { confirmNewAddress: { password: newAddress.password, ...(newAddress.saveAs.trim() ? { saveAs: newAddress.saveAs.trim() } : {}) } }
               : {}),
+            ...(committedOf(p.amount, freeOf(p.asset)) > 0n ? { spendCommitted: { password: newAddress.password } } : {}),
           }),
         });
       } catch (err) {
@@ -388,6 +432,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     if (queued.length > 0) {
       setSent(queued);
       setNewAddress((n) => ({ ...n, password: "" }));
+      setTakeCommitted(false);
       setMoved(true);
       setStep("result");
     }
@@ -474,6 +519,9 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
           facts={facts}
           live={live}
           newAddress={newAddress}
+          committed={committed}
+          takeCommitted={takeCommitted}
+          onTakeCommitted={() => setTakeCommitted(true)}
           onPassword={(password) => setNewAddress((n) => ({ ...n, password }))}
           error={error}
           pending={withdraw.isPending}

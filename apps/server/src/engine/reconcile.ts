@@ -3,7 +3,8 @@ import type { ChainRegistry } from "../chains/registry.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { isStable } from "./prices.ts";
-import { isPotFunded, potAmount, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
+import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
+import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";
 import { redactSecrets } from "../lib/redact.ts";
 
@@ -11,7 +12,7 @@ import { redactSecrets } from "../lib/redact.ts";
  * Reconciliation: checks every strategy's books (real money only) against the identity
  *
  *   deposited + transferred in = available + ignored + spent + in flight + kept as cash + unbacked + orphaned
- *                                + transferred out + released + unexplained
+ *                                + transferred out + released + withdrawn + unexplained
  *
  * per input asset, where deposited is what deposits and wallet fundings credited to the pot, available the open credits,
  * ignored the dust set aside, spent what confirmed buys paid, in flight what open buys hold, kept as cash the stablecoin share
@@ -61,6 +62,8 @@ export interface AssetLedger {
   released: string;
   /** Bought into this asset by the pot's conversions for a stock buy (see engine/conversion.ts). */
   convertedIn: string;
+  /** Sent off the wallet by withdrawals the owner confirmed with the master password (ADR 0006), net of their change. */
+  withdrawn: string;
   unexplained: string;
 }
 
@@ -169,6 +172,7 @@ interface Bucket {
   transferredOut: bigint;
   released: bigint;
   convertedIn: bigint;
+  withdrawn: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -185,6 +189,7 @@ const emptyBucket = (): Bucket => ({
   transferredOut: 0n,
   released: 0n,
   convertedIn: 0n,
+  withdrawn: 0n,
 });
 
 interface CreditDbRow {
@@ -223,10 +228,14 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     if (c.converted_from !== null) b.convertedIn += amount;
     else if (c.source_strategy_id !== null) b.transferredIn += amount;
     else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
+    // A withdrawal's change, or what one that sent nothing gave back: out of the withdrawn part again (ADR 0006).
+    if (c.source_execution_id?.startsWith("withdraw-")) b.withdrawn -= amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
     else if (c.batch_id.startsWith("released:")) b.released += amount;
+    else if (c.batch_id.startsWith("withdraw"))
+      b.withdrawn += amount; // withdraw:<id>, and withdraw-fee:<id> (a reverted transfer's fee)
     else b.consumed += amount;
   }
 
@@ -257,6 +266,27 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     }
   }
 
+  // A withdrawal that took this strategy's credits and ended unconfirmed without giving them back (ADR 0006): repaired like a buy,
+  // with expiredVerified when its transfer was given up as expired. It spans the strategies it took from; a repair settles it once.
+  const withdrawals = store.db
+    .prepare(`SELECT DISTINCT e.id FROM executions e JOIN credits c ON c.batch_id = 'withdraw:' || e.id WHERE c.strategy_id = ? AND ${UNRESOLVED_WITHDRAWAL}`)
+    .all(strategyId) as { id: string }[];
+  for (const { id } of withdrawals) {
+    const e = store.getExecution(id)!;
+    const spend = spendState(e);
+    const a = {
+      ...audit(store, e),
+      strategyId,
+      planned: (committedOf(e) ?? committedFeeOf(e))?.amount ?? "0",
+      returned: "0",
+      unbacked: "0",
+      inFlight: "0",
+      orphaned: "0",
+    };
+    if (spend.kind === "uncertain") uncertain.push({ ...a, uncertain: spend.reason });
+    else if (spend.amount === 0n) orphans.push({ ...a, uncertain: null, orphaned: a.planned });
+  }
+
   // What each batch consumed and did not hand to a buy: the stablecoin share kept as cash, worked out exactly as the batch split it.
   const batches = store.db.prepare("SELECT id FROM batches WHERE strategy_id = ?").all(strategyId) as { id: string }[];
   for (const { id } of batches) {
@@ -278,7 +308,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   const assets: AssetLedger[] = [];
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
-    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released;
+    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn;
     const unexplained = b.deposited + b.transferredIn + b.convertedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
@@ -296,6 +326,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       transferredOut: b.transferredOut.toString(),
       released: b.released.toString(),
       convertedIn: b.convertedIn.toString(),
+      withdrawn: b.withdrawn.toString(),
       unexplained: unexplained.toString(),
     });
   }
@@ -367,9 +398,10 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
 export function repairOrphans(
   store: Store,
   bus: EventBus | null,
-  opts: { dryRun: boolean; strategyId?: string; only?: readonly string[]; expiredVerified?: readonly string[] },
+  opts: { dryRun: boolean; strategyId?: string; only?: readonly string[]; expiredVerified?: readonly string[]; sentVerified?: readonly string[] },
 ): RepairResult {
   const verified = new Set(opts.expiredVerified ?? []);
+  const sentVerified = new Set(opts.sentVerified ?? []);
   const items: RepairItem[] = [];
   const skipped: { executionId: string; reason: string }[] = [];
   const ids = opts.strategyId ? [opts.strategyId] : store.listStrategies().map((s) => s.id);
@@ -380,10 +412,27 @@ export function repairOrphans(
     // A settled buy whose swap was given up as expired: returned only when the owner verified it never landed.
     for (const u of r.uncertain) {
       if (picked && !picked.has(u.executionId)) continue;
-      const settled = ["failed", "skipped", "cancelled"].includes(u.status) && u.uncertain?.includes("given up as expired");
+      // A withdrawal of strategies' money is also settled by the owner when one of its transactions landed but it isn't confirmed (a
+      // contract wallet's withdrawal of several): sent (its credits stay taken) or nothing sent (they come back).
+      const withdrawal = u.kind === "withdraw";
+      const settled =
+        ["failed", "skipped", "cancelled"].includes(u.status) &&
+        (u.uncertain?.includes("given up as expired") || (withdrawal && u.uncertain?.includes("landed")));
       if (!settled) continue;
-      if (!verified.has(u.executionId)) {
-        skipped.push({ executionId: u.executionId, reason: `${u.uncertain}; then repair it with expiredVerified` });
+      const sent = withdrawal && sentVerified.has(u.executionId);
+      if (!verified.has(u.executionId) && !sent) {
+        const how = withdrawal ? "expiredVerified (nothing was sent) or sentVerified (it was sent)" : "expiredVerified";
+        skipped.push({ executionId: u.executionId, reason: `${u.uncertain}; then repair it with ${how}` });
+        continue;
+      }
+      if (sent) {
+        items.push({
+          executionId: u.executionId,
+          strategyId: u.strategyId,
+          asset: u.asset,
+          amount: "0",
+          reason: `reconciliation: withdrawal ${u.executionId} verified by the owner as sent`,
+        });
         continue;
       }
       const left = BigInt(u.planned) - BigInt(u.unbacked) - BigInt(u.returned);
@@ -411,12 +460,16 @@ export function repairOrphans(
   if (opts.dryRun) return { dryRun: true, items, skipped, applied: 0 };
   let applied = 0;
   const done: RepairItem[] = [];
+  const once = new Set<string>();
   for (const item of items) {
+    if (once.has(item.executionId)) continue;
+    once.add(item.executionId);
     const result = store.transaction(() => {
       const e = store.getExecution(item.executionId);
       if (!e) return "the buy no longer exists";
       if (ACTIVE.has(e.status)) return `the buy is ${e.status} again`;
       if (store.hasReturnedCredit(e.id)) return "already returned";
+      if (e.kind === "withdraw" && sentVerified.has(e.id)) return settleSentWithdrawal(store, e);
       const settled = settleUnspent(store, e, item.reason, { expiredVerified: verified.has(e.id) });
       return settled.returned > 0n ? settled.returned : (settled.held ?? "nothing to return");
     });
