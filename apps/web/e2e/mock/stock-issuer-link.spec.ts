@@ -7,6 +7,7 @@ const opens = (symbol: string) => new RegExp(`^${t("tokens.table.open", { symbol
 
 for (const [symbol, issuer, href] of [
   ["NVDAx", "xStocks", "https://xstocks.fi"],
+  ["NVDAon", "Ondo", "https://ondo.finance/global-markets"],
   ["NVDAB", "bStocks", "https://www.binance.com/en/support/announcement/detail/2c0c92ed15ac42d1b14bb1eac00d22bb"],
 ] as const) {
   test(`a ${issuer} stock links to its issuer`, async ({ page }) => {

@@ -1,5 +1,16 @@
 # HANDOFF
 
+## 2026-12-19 07:50 — Claude Code (Opus 5.5), `feat/picker-multi`: e2e на ссылку Ondo (ревью PR #85)
+
+**Что сделано**
+- `stock-issuer-link.spec.ts` проверяет и ссылку Ondo (`https://ondo.finance/global-markets`) рядом с xStocks и bStocks.
+
+**Что дальше**
+- Ждёт merge владельца.
+
+**Открытые вопросы**
+- Как в записи ниже.
+
 ## 2026-12-19 01:20 — Claude Code (Opus 5.5), `feat/picker-multi`: остаток #28 — ссылка на эмитента акции
 
 **Что сделано**
