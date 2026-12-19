@@ -60,7 +60,14 @@ async function setup(): Promise<void> {
   await call("POST", "/api/address-book", { chain: "mock", address: COLD, label: "Cold", password: PASSWORD });
 }
 
-const openSum = () => app.store.openCredits(s.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+const sumOf = (asset: string) =>
+  app.store
+    .openCredits(s.id)
+    .filter((c) => c.asset === asset)
+    .reduce((n, c) => n + BigInt(c.amount), 0n);
+const openSum = () => sumOf(mUSD);
+/** What the mock chain charges for any transaction, and so what it keeps for a transfer's fee. */
+const FEE = 21_000n * 3_000_000_000n;
 const executions = () => app.store.listExecutions({ limit: 50, offset: 0 }).total;
 const body = (amount: bigint, extra: Record<string, unknown> = {}) => ({
   walletId: w.id,
@@ -293,6 +300,60 @@ describe("POST /api/withdraw takes only the free balance", () => {
       app.store.db.prepare("DELETE FROM bridge_ops WHERE id = ?").run(op.id);
     }
     expect((await call("POST", "/api/withdraw", body(1n))).status).toBe(200);
+  });
+
+  it("a token's network fee comes out of the free coin: strategies' coin pays it only when the owner takes it with the password", async () => {
+    live();
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: E18.toString() });
+    const plain = await call<Err>("POST", "/api/withdraw", body(USD(1)));
+    expect(plain.status).toBe(409);
+    expect(plain.body.error).toBe("fee_not_free");
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(1), { spendCommitted: { password: PASSWORD } }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(sumOf(NATIVE)).toBe(E18 - FEE);
+    expect(openSum()).toBe(USD(6));
+    expect(app.store.listEvents({ type: "withdraw.committed", limit: 5 })[0]!.data).toMatchObject({ committedFee: FEE.toString() });
+    expect((await call("POST", `/api/executions/${res.body.id}/cancel`)).status).toBe(200);
+    expect(sumOf(NATIVE)).toBe(E18);
+    expect(
+      app.store
+        .openCredits(s.id)
+        .filter((c) => c.asset === NATIVE)
+        .map((c) => c.id),
+    ).toEqual(["c-gas"]);
+  });
+
+  it("a transfer an agent asks for needs its fees in free coin too", async () => {
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 - FEE).toString() });
+    const hold = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Hold" })).body;
+    const ask = (assets: { asset: string; amount: string }[]) =>
+      call<Err>("POST", "/api/transfer-requests", { fromWalletId: w.id, toWalletId: hold.id, assets });
+    // One transfer's fee is free, two aren't.
+    expect((await ask([{ asset: mUSD, amount: "1" }])).status).toBe(200);
+    const two = await ask([
+      { asset: mUSD, amount: "1" },
+      { asset: NATIVE, amount: "1" },
+    ]);
+    expect(two.status).toBe(409);
+    expect(two.body.error).toBe("fee_not_free");
+  });
+
+  it("the coin with less free than its fee: what strategies' coin pays toward the fee is taken with the amount", async () => {
+    live();
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 - 1000n).toString() });
+    const res = await call<Execution>("POST", "/api/withdraw", { ...body(E18 / 10n), asset: NATIVE, spendCommitted: { password: PASSWORD } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const committed = E18 / 10n + FEE - 1000n;
+    expect(app.store.getExecution(res.body.id)!.params.committed).toMatchObject({ amount: committed.toString() });
+    expect(sumOf(NATIVE)).toBe(E18 - 1000n - committed);
+  });
+
+  it("a password the vault refuses is 'wrong', whatever the vault said", async () => {
+    live();
+    vi.spyOn(app.vault, "verifyPassword").mockRejectedValue(new Error("scrypt: N=2^17 header 0x01 mismatch"));
+    const res = await call<Err>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: "nope" } }));
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe("Wrong master password");
   });
 
   it("a manual buy spends only the free balance too", async () => {

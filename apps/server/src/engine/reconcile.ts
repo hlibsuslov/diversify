@@ -4,7 +4,7 @@ import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { isStable } from "./prices.ts";
 import { isPotFunded, potAmount, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
-import { committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
+import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";
 import { redactSecrets } from "../lib/redact.ts";
 
@@ -234,7 +234,8 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
     else if (c.batch_id.startsWith("released:")) b.released += amount;
-    else if (c.batch_id.startsWith("withdraw:")) b.withdrawn += amount;
+    else if (c.batch_id.startsWith("withdraw"))
+      b.withdrawn += amount; // withdraw:<id>, and withdraw-fee:<id> (a reverted transfer's fee)
     else b.consumed += amount;
   }
 
@@ -273,7 +274,15 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   for (const { id } of withdrawals) {
     const e = store.getExecution(id)!;
     const spend = spendState(e);
-    const a = { ...audit(store, e), strategyId, planned: committedOf(e)?.amount ?? "0", returned: "0", unbacked: "0", inFlight: "0", orphaned: "0" };
+    const a = {
+      ...audit(store, e),
+      strategyId,
+      planned: (committedOf(e) ?? committedFeeOf(e))?.amount ?? "0",
+      returned: "0",
+      unbacked: "0",
+      inFlight: "0",
+      orphaned: "0",
+    };
     if (spend.kind === "uncertain") uncertain.push({ ...a, uncertain: spend.reason });
     else if (spend.amount === 0n) orphans.push({ ...a, uncertain: null, orphaned: a.planned });
   }

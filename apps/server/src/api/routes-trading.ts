@@ -28,9 +28,9 @@ import {
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
-import { committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
+import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
 import { walletTurn } from "./funding.ts";
-import { walletResiduals } from "./residuals.ts";
+import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { isBlockedAddress } from "../engine/primary-wallet.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
@@ -229,7 +229,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
       // Its money credited to strategies went back to them when it failed: sending it now would take it without asking again.
-      if (committedOf(target)) {
+      if (committedOf(target) || committedFeeOf(target)) {
         throw new HttpError(
           409,
           "committed_returned",
@@ -253,6 +253,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return walletTurn(w.id, async () => {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
       if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
+      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
       return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
     });
   });
@@ -367,9 +368,13 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const spendCommitted = req.body.spendCommitted;
     if (spendCommitted) {
       requireOwner(req, "withdrawing money credited to strategies");
+      // What the vault says stays in the log: the caller learns only that the password was not accepted.
       await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", { walletId: w.id });
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
+          walletId: w.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw new HttpError(403, "bad_password", "Wrong master password");
       });
     }
     const a = asset(w.chain, req.body.asset);
@@ -377,12 +382,16 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const created = await walletTurn(w.id, async () => {
       // The same request again returns what it created, before the balance it already took is counted against it.
       const again = req.body.idempotencyKey ? withdrawalByKey(app.store, w.id, req.body.idempotencyKey) : null;
-      if (again) return { id: again, repeated: true, committed: 0n, taken: [] };
+      if (again) return again;
       // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
       const room = await roomOf(app, w, a, req.body.to);
-      const committed = amount > room.free ? amount - room.free : 0n;
+      const coin = a === NATIVE;
+      // The coin pays its own fee: what the free part can't pay of it is taken from strategies' coin with the amount. A token's fee is
+      // paid in coin too, taken apart (committedFee).
+      const committed = amount > room.free ? amount - room.free + (coin ? room.feeShort : 0n) : 0n;
+      const committedFee = coin ? 0n : room.feeShort;
       if (committed > 0n) {
-        if (amount > room.free + room.credited) {
+        if (committed > room.credited) {
           throw new HttpError(
             409,
             "not_available",
@@ -391,6 +400,19 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           );
         }
         if (!spendCommitted) throw committedFunds(room.free, a);
+      }
+      if (committedFee > 0n) {
+        if (!spendCommitted) throw feeNotFree(room);
+        if (committedFee > room.feeCredited) {
+          throw new HttpError(
+            409,
+            "not_available",
+            `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free, and only ${room.feeCredited} is on the wallet outside open operations`,
+            "Top up the wallet's coin, or wait for the open operations to settle.",
+          );
+        }
+      }
+      if (committed > 0n || committedFee > 0n) {
         const mode = app.store.getSettings().tradingMode;
         if (mode !== "live") {
           throw new HttpError(
@@ -410,29 +432,16 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
           ...(committed > 0n ? { committed } : {}),
+          ...(committedFee > 0n ? { committedFee } : {}),
+          audit: { by: req.principal?.address ?? req.principal?.kind ?? "unknown", ip: req.ip },
         });
-        return { ...queued, committed };
+        return queued.id;
       } catch (err) {
         if (err instanceof CommittedShortError) throw new HttpError(409, "plan_changed", err.message, "Check the wallet's balances and try again.");
         throw err;
       }
     });
-    if (created.committed > 0n) {
-      const strategies = [...new Set(created.taken.map((c) => c.strategyId))];
-      app.bus.log("warn", "withdraw.committed", `Withdrawal takes ${created.committed} of ${a} credited to strategies, confirmed by the owner`, {
-        by: req.principal?.address ?? req.principal?.kind ?? "unknown",
-        ip: req.ip,
-        walletId: w.id,
-        executionId: created.id,
-        asset: a,
-        amount: req.body.amount,
-        committed: created.committed.toString(),
-        strategies,
-        credits: created.taken.map((c) => c.id),
-      });
-    }
-    const e = app.store.getExecution(created.id)!;
-    if (created.repeated) return publicExecution(e);
+    const e = app.store.getExecution(created)!;
     void app.executor.tick();
     return publicExecution(e);
   });
@@ -499,25 +508,36 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 /**
  * What a withdrawal or a manual buy of `asset` may take from a wallet now: `free` (no strategy's credit, open buy or transfer claims
  * it, never below zero) and `credited`, the wallet's open credits of it that the owner may take on top with the master password
- * (ADR 0006), no more than the balance outside open operations holds. A withdrawal of the chain's coin (`to` given) pays its network
- * fee out of the same coin: what the engine keeps for that fee is not free either, so it never comes out of strategies' money.
+ * (ADR 0006), no more than the balance outside open operations holds. A withdrawal (`to` given) pays its network fee in the chain's
+ * coin: what the engine keeps for that fee comes out of the free coin, never out of strategies' money unless the owner takes it.
+ * `feeShort` is the part of the fee the free coin can't pay, `feeCredited` the strategies' coin that could (for the coin itself, the
+ * same as `credited`).
  */
-async function roomOf(app: App, w: WalletRow, asset: string, to?: string): Promise<{ free: bigint; credited: bigint }> {
-  const row = (await walletResiduals(app, w, [asset])).assets.find((r) => r.asset === asset);
-  if (!row) return { free: 0n, credited: 0n };
-  const raw = BigInt(row.free) > 0n ? BigInt(row.free) : 0n;
-  const outside = BigInt(row.balance) - BigInt(row.inFlight) - raw;
-  const claimed = BigInt(row.claimedByPots);
-  let reserve = 0n;
-  if (to !== undefined && asset === NATIVE && w.keySource !== "contract") {
-    try {
-      reserve = (await nativeFeeReserve(app.chains.get(w.chain), w.address, to, DEFAULT_FEE_LEVEL)).reserve;
-    } catch (err) {
-      throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
-    }
-  }
-  return { free: raw > reserve ? raw - reserve : 0n, credited: outside < 0n ? 0n : claimed < outside ? claimed : outside };
+async function roomOf(app: App, w: WalletRow, asset: string, to?: string): Promise<{ free: bigint; credited: bigint; feeShort: bigint; feeCredited: bigint }> {
+  const rows = (await walletResiduals(app, w, [asset])).assets;
+  const part = (a: string) => {
+    const row = rows.find((r) => r.asset === a);
+    if (!row) return { raw: 0n, credited: 0n };
+    const raw = BigInt(row.free) > 0n ? BigInt(row.free) : 0n;
+    const outside = BigInt(row.balance) - BigInt(row.inFlight) - raw;
+    const claimed = BigInt(row.claimedByPots);
+    return { raw, credited: outside < 0n ? 0n : claimed < outside ? claimed : outside };
+  };
+  const own = part(asset);
+  const coin = asset === NATIVE ? own : part(NATIVE);
+  const reserve = to === undefined ? 0n : await transferFeeReserve(app, w, asset, to);
+  const feeShort = reserve > coin.raw ? reserve - coin.raw : 0n;
+  const free = asset === NATIVE ? (own.raw > reserve ? own.raw - reserve : 0n) : own.raw;
+  return { free, credited: own.credited, feeShort, feeCredited: coin.credited };
 }
+
+const feeNotFree = (room: { feeShort: bigint }): HttpError =>
+  new HttpError(
+    409,
+    "fee_not_free",
+    `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free on this wallet; the rest of the coin is credited to strategies`,
+    "Top up the wallet's coin, or (owner, live mode) confirm paying the fee from strategies' coin with the master password (spendCommitted).",
+  );
 
 const committedFunds = (free: bigint, asset: string): HttpError =>
   new HttpError(

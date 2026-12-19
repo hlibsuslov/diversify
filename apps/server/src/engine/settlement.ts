@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { oweReturned } from "./owed.ts";
-import { committedOf, withdrawBatchId, withdrawChangeKey, withdrawReturnKey } from "./withdrawals.ts";
+import { NATIVE } from "@diversify/shared";
+import {
+  committedFeeOf,
+  committedOf,
+  withdrawBatchId,
+  withdrawChangeKey,
+  withdrawFeeChangeKey,
+  withdrawFeePaidBatchId,
+  withdrawFeeReturnKey,
+  withdrawReturnKey,
+} from "./withdrawals.ts";
 
 /**
  * Where the pot money of a buy ends up. A batch takes money out of the pot (its credits are consumed) and hands each buy its
@@ -75,7 +85,7 @@ export function settleUnspent(
   reason: string,
   opts: { expiredVerified?: boolean /** Back as free money, not kept for the leg's token: its plan was superseded. */; free?: boolean } = {},
 ): Settlement {
-  if (committedOf(e)) return settleWithdrawal(store, e, opts);
+  if (committedOf(e) || committedFeeOf(e)) return settleWithdrawal(store, e, opts);
   if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
   if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
   const spend = spendState(e, opts);
@@ -107,52 +117,67 @@ export function settleUnspent(
 /**
  * A withdrawal that took money credited to strategies (ADR 0006) and sent nothing gives it back, once: the credits it took are open
  * again and its change is withdrawn, so the books are as they were. If the change was spent meanwhile, the part of the last credit
- * that was taken comes back as one credit instead. A sent withdrawal keeps them taken: the money left the wallet.
+ * that was taken comes back as one credit instead. A sent withdrawal keeps them taken: the money left the wallet. What a token's
+ * withdrawal took of strategies' coin for its fee stays taken if its transfer reached the chain (a revert pays the fee too).
  */
 function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified?: boolean }): Settlement {
-  const committed = committedOf(e)!;
+  const committed = committedOf(e);
+  const fee = committedFeeOf(e);
   const spend = spendState(e, opts);
   if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
   if (spend.amount > 0n) return { returned: 0n, held: "sent" };
   const batch = withdrawBatchId(e.id);
   const taken = store.db.prepare("SELECT COUNT(*) n FROM credits WHERE batch_id = ?").get(batch) as { n: number };
-  const refunded = store.db.prepare("SELECT 1 FROM credits WHERE source_execution_id = ?").get(withdrawReturnKey(e.id));
+  const refunded = store.db.prepare("SELECT 1 FROM credits WHERE source_execution_id IN (?, ?)").get(withdrawReturnKey(e.id), withdrawFeeReturnKey(e.id));
   if (taken.n === 0 || refunded) return { returned: 0n, held: "already returned" };
-  const partial = committed.partial;
-  store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ? AND id != ?").run(batch, partial?.creditId ?? "");
-  if (partial) {
-    const dropped = store.db.prepare("DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL").run(withdrawChangeKey(e.id)).changes;
-    if (dropped > 0) store.db.prepare("UPDATE credits SET batch_id = NULL WHERE id = ? AND batch_id = ?").run(partial.creditId, batch);
-    else {
-      const c = store.db.prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE id = ?").get(partial.creditId) as
-        | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
-        | undefined;
-      if (c) {
-        store.db
-          .prepare(
-            "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, reserved_for_lane, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?)",
-          )
-          .run(
-            randomUUID(),
-            c.strategy_id,
-            e.walletId,
-            withdrawReturnKey(e.id),
-            e.assetIn,
-            partial.used,
-            "Returned: the withdrawal sent nothing",
-            c.reserved_for,
-            c.reserved_for_lane,
-            new Date().toISOString(),
-          );
-      }
+  const feePaid = fee !== null && e.txs.some((t) => t.state !== "expired");
+  if (feePaid) store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ? AND asset = ?").run(withdrawFeePaidBatchId(e.id), batch, NATIVE);
+  const parts = [
+    committed && { take: committed, asset: e.assetIn, change: withdrawChangeKey(e.id), back: withdrawReturnKey(e.id) },
+    fee && !feePaid && { take: fee, asset: NATIVE, change: withdrawFeeChangeKey(e.id), back: withdrawFeeReturnKey(e.id) },
+  ].filter((p) => !!p);
+  const partials = parts.map((p) => p.take.partial?.creditId ?? "");
+  store.db
+    .prepare(`UPDATE credits SET batch_id = NULL WHERE batch_id = ? AND id NOT IN (${partials.map(() => "?").join(", ") || "''"})`)
+    .run(batch, ...partials);
+  for (const { take, asset, change, back } of parts) {
+    const partial = take.partial;
+    if (!partial) continue;
+    const dropped = store.db.prepare("DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL").run(change).changes;
+    if (dropped > 0) {
+      store.db.prepare("UPDATE credits SET batch_id = NULL WHERE id = ? AND batch_id = ?").run(partial.creditId, batch);
+      continue;
     }
+    const c = store.db.prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE id = ?").get(partial.creditId) as
+      | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
+      | undefined;
+    if (!c) continue;
+    store.db
+      .prepare(
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, reserved_for_lane, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?)",
+      )
+      .run(
+        randomUUID(),
+        c.strategy_id,
+        e.walletId,
+        back,
+        asset,
+        partial.used,
+        "Returned: the withdrawal sent nothing",
+        c.reserved_for,
+        c.reserved_for_lane,
+        new Date().toISOString(),
+      );
   }
+  // In the withdrawal's own asset; a token's withdrawal that took only coin for its fee returns that coin.
+  const returned = committed ? BigInt(committed.amount) : feePaid ? 0n : BigInt(fee!.amount);
   // Audited in the same write as the credits it gives back.
-  store.insertEvent("warn", "withdraw.returned", `Withdrawal ${e.id} sent nothing: ${committed.amount} of ${e.assetIn} credited back to the strategies`, {
+  store.insertEvent("warn", "withdraw.returned", `Withdrawal ${e.id} sent nothing: the strategies' money it took is credited back`, {
     executionId: e.id,
     walletId: e.walletId,
     asset: e.assetIn,
-    committed: committed.amount,
+    committed: committed?.amount ?? "0",
+    ...(fee ? { committedFee: fee.amount, feePaid } : {}),
   });
-  return { returned: BigInt(committed.amount) };
+  return feePaid && !committed ? { returned: 0n, held: "its transfer reached the chain: the fee it took was paid" } : { returned };
 }

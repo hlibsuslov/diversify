@@ -7,7 +7,7 @@ import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { walletTurn } from "./funding.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
-import { walletResiduals } from "./residuals.ts";
+import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 
 /** How long the owner has to decide: past it the request lapses and the agent asks again with fresh balances. */
 const TTL_MS = 30 * 60_000;
@@ -82,6 +82,18 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
         `Only ${free > 0n ? free : 0n} of ${a.asset} is free on the source wallet (base units); the rest belongs to pots or open operations`,
       );
     }
+  }
+  // Each transfer's network fee is paid in the chain's coin, out of the free part (ADR 0006): with the coin sent, it has to cover both.
+  let coinNeeded = BigInt(assets.find((a) => a.asset === NATIVE)?.amount ?? "0");
+  for (const a of assets) coinNeeded += await transferFeeReserve(app, from, a.asset, to.address);
+  const coinFree = BigInt(residuals.assets.find((r) => r.asset === NATIVE)?.free ?? "0");
+  if (coinNeeded > (coinFree > 0n ? coinFree : 0n)) {
+    throw new HttpError(
+      409,
+      "fee_not_free",
+      `The transfers and their network fees need ${coinNeeded} of the chain's coin (base units); only ${coinFree > 0n ? coinFree : 0n} of it is free on the source wallet`,
+      "Top up the source wallet's coin, or move less of it.",
+    );
   }
   return { from, to, assets };
 }

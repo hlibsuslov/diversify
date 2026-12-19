@@ -1,10 +1,12 @@
-import type { WalletResiduals } from "@diversify/shared";
+import { NATIVE, type WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { WalletRow } from "../db/store.ts";
+import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { laneClaims } from "../engine/lane-claims.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { unresolvedWithdrawals } from "../engine/withdrawals.ts";
+import { HttpError } from "./http.ts";
 import { walletBalances } from "./routes-trading.ts";
 
 /**
@@ -75,4 +77,20 @@ export async function freeOf(app: App, w: WalletRow, asset: string): Promise<big
   if (!row) return 0n;
   const free = BigInt(row.free);
   return free > 0n ? free : 0n;
+}
+
+/**
+ * The chain's coin a transfer of `asset` to `to` needs kept for its network fee: for the coin, what the executor keeps when it sends it
+ * (nativeFeeReserve); for a token, its transfer's fee with the same margin. A contract wallet's operator pays its fees: nothing.
+ */
+export async function transferFeeReserve(app: App, w: WalletRow, asset: string, to: string): Promise<bigint> {
+  if (w.keySource === "contract") return 0n;
+  const driver = app.chains.get(w.chain);
+  try {
+    if (asset === NATIVE) return (await nativeFeeReserve(driver, w.address, to, DEFAULT_FEE_LEVEL)).reserve;
+    const { maxFee } = await driver.estimateTransferFee(w.address, asset, to, DEFAULT_FEE_LEVEL);
+    return driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee;
+  } catch (err) {
+    throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
+  }
 }
