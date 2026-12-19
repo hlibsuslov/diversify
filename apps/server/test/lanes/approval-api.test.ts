@@ -121,6 +121,19 @@ describe("approving a proposal", () => {
     expect(await funder.tick()).toMatchObject([{ outcome: "proposed" }]);
   });
 
+  it("on a quote that no longer passes for another reason ends the proposal unsent: its money owed again, a fresh proposal next round", async () => {
+    const p = await proposal();
+    // A quote whose transaction no longer matches the transfer (bent by the provider, or stale in another way).
+    store().db.prepare("UPDATE bridge_ops SET plan = json_set(plan, '$.lane.quote.raw', json('{}')) WHERE id = ?").run(p.id);
+    const res = await approve(p);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("quote_refused");
+    expect(op(p.id)).toMatchObject({ state: "FAILED", sourceTxs: [], approvedBy: null });
+    expect(approvals()).toHaveLength(0);
+    expect(owed()).toHaveLength(1);
+    expect(await funder.tick()).toMatchObject([{ outcome: "proposed" }]);
+  });
+
   it("is refused while live trading is off", async () => {
     const p = await proposal();
     store().updateSettings({ tradingMode: "paper" });

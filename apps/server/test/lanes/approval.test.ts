@@ -296,3 +296,24 @@ describe("after the security review", () => {
     expect(laneCapRefusal(store(), limits, 16, clock.now)).toMatch(/limit/);
   });
 });
+
+describe("review minors", () => {
+  it("the daily cap counts a transfer on the day it was approved, not the day it was proposed", async () => {
+    deposit();
+    const [r] = await funder.tick();
+    const id = (r as { opId: string }).opId;
+    // Proposed yesterday before midnight, approved today.
+    store()
+      .db.prepare("UPDATE bridge_ops SET state = 'APPROVED', created_at = ?, approved_at = ? WHERE id = ?")
+      .run(new Date(T0 - 13 * HOUR).toISOString(), new Date(T0).toISOString(), id);
+    const limits = { ...store().getSettings().crossChain, maxInTransitUsd: 1_000, dailyTransferUsd: 20 };
+    expect(laneCapRefusal(store(), limits, 16, clock.now)).toMatch(/daily limit/);
+  });
+
+  it("a change of the strategy's lanes drops its approvals of another lane set, so an old one never revives (L1 -> L2 -> L1)", () => {
+    approveLanes(store(), w.strategy.id);
+    expect(store().db.prepare("SELECT 1 FROM lane_approvals").all()).toHaveLength(1);
+    store().addLane(w.strategy.id, "solana", w.eth.id);
+    expect(store().db.prepare("SELECT 1 FROM lane_approvals").all()).toHaveLength(0);
+  });
+});

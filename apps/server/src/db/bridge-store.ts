@@ -346,6 +346,12 @@ export function dropStaleLaneApprovals(store: Pick<Store, "db">, cc: CrossChainS
   store.db.prepare("DELETE FROM lane_approvals WHERE policy_hash != ?").run(policyHashOf(cc, "live"));
 }
 
+/** The strategy's lane set changed: its approvals of any other set go (ADR 0005), so an old set's approval never revives. */
+export function dropOtherLaneSets(store: Pick<Store, "db">, strategyId: string): void {
+  const chains = (store.db.prepare("SELECT chain FROM strategy_lanes WHERE strategy_id = ?").all(strategyId) as { chain: ChainKey }[]).map((r) => r.chain);
+  store.db.prepare("DELETE FROM lane_approvals WHERE strategy_id = ? AND lanes_hash != ?").run(strategyId, lanesHashOf(chains));
+}
+
 /** A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted. A chain added or removed asks the owner again. */
 export function lanesHashOf(chains: readonly ChainKey[]): string {
   return createHash("sha256")

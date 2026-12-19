@@ -43,7 +43,7 @@ concrete transfer (what, from which wallet, to which, how much, at what fee, on 
    an open proposal, the funder starts nothing else for it. The proposal's money is claimed on the source wallet like a started
    transfer's (`lane-claims.ts`), and closing the strategy cancels it. A proposal moves nothing, so it counts against neither cap
    (`laneCapRefusal`): one strategy's unanswered proposal never holds another's transfers; the caps are checked when it is
-   approved. A proposal unanswered for 24 hours ends (its money is owed again, audited `lanes.proposal_expired`), and the next round
+   approved, and the daily cap counts a transfer on the day it was approved. A proposal unanswered for 24 hours ends (its money is owed again, audited `lanes.proposal_expired`), and the next round
    proposes afresh with a new quote.
 5. **Approve** (`POST /api/crosschain/bridges/:id/approve`, owner session only, the plan hash and `confirm: true`): the switches,
    live trading, the strategy's switch and its being active are read again; the stored policy and lanes hashes must equal the
@@ -51,13 +51,16 @@ concrete transfer (what, from which wallet, to which, how much, at what fee, on 
    verified again (`verifyRelayQuote`). The owner approves an exact quote, so only a fresh one can be approved: a quote that has
    expired (or is older than the quote age limit) records nothing, the proposal ends with nothing sent, its money is owed again
    (`lanes.proposal_expired`), the answer is 409 `quote_expired`, and the funder's next round proposes afresh with a new quote for
-   the owner to approve. A quote that fails for any other reason is refused (409) and nothing is recorded. Otherwise one
+   the owner to approve. A quote that fails for any other reason records nothing either: the proposal ends unsent, its money is
+   owed again, the answer is 409 `quote_refused` (audited `lanes.proposal_refused`), and the next round proposes afresh. Otherwise one
    transaction reads the switches, both hashes and the caps again (the quote check awaited the network), records the approval
    (`lane_approvals`: strategy, lanes hash, policy hash, transfer, who, when) and approves the transfer with the usual 10-minute
    start deadline. Audited `lanes.approved` (who, address, strategy, transfer, both hashes, quote time).
    A strategy holds one approval: approving another pair drops its older one, and changing the cross-chain settings drops every
    approval of another policy, so an old approval never revives (limits P1 -> P2 -> P1 ask again; so does turning a switch off and
-   on).
+   on). Adding a lane to a strategy drops its approvals of any other lane set, for the same reason.
+   A stored cross-chain setting saved before `autoLanes` existed reads it as off (its old default): only v22, which writes it,
+   turns it on.
 6. **The gate before every signature.** The bridge stepper refuses every new signature of a live lane transfer (the token
    approval and the deposit after it alike) while the strategy's switch is off, or while no approval row matches the strategy's
    CURRENT lanes and policy, read from its lanes and the settings at that moment, not from the transfer's plan: a transfer made
