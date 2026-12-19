@@ -19,8 +19,7 @@ import { HELD_NOTE } from "./lane-holds.ts";
  * A manual bridge (engine/bridge.ts) is counted the same way: it was approved with free money that no credit claims, so from its
  * approval until its burn is mined (or the owner settles it) that money is its own, not free (ADR 0006).
  */
-// PLANNED: a proposal waiting for the owner (ADR 0005); its credits are consumed, so its money is claimed here.
-const SOURCE_STATES = new Set(["PLANNED", "APPROVED", "SOURCE_SUBMITTED", "RECOVERY_REQUIRED"]);
+const SOURCE_STATES = new Set(["APPROVED", "SOURCE_SUBMITTED", "RECOVERY_REQUIRED"]);
 const DEST_STATES = new Set(["SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "RECOVERY_REQUIRED"]);
 
 export function laneClaims(store: Store, walletId: string): Map<string, bigint> {
@@ -31,10 +30,13 @@ export function laneClaims(store: Store, walletId: string): Map<string, bigint> 
 export function bridgeClaims(store: Store, walletId: string, exceptOpId: string | null): Map<string, bigint> {
   const claims = new Map<string, bigint>();
   const add = (asset: string, amount: bigint) => claims.set(asset, (claims.get(asset) ?? 0n) + amount);
-  const states = [...new Set([...SOURCE_STATES, ...DEST_STATES])] as BridgeState[];
+  const states = [...new Set(["PLANNED", ...SOURCE_STATES, ...DEST_STATES])] as BridgeState[];
   for (const op of listBridgeOps(store, { states, limit: 1_000 })) {
     if (op.mode !== "live" || op.id === exceptOpId) continue;
-    if (op.sourceWalletId === walletId && SOURCE_STATES.has(op.state)) add(op.sourceAsset, BigInt(op.amount));
+    // A lane proposal waiting for the owner (PLANNED, ADR 0005) consumed its credits, so its money is claimed; a manual bridge's
+    // plan claims nothing until it is approved.
+    const source = SOURCE_STATES.has(op.state) || (op.state === "PLANNED" && op.kind === "lane");
+    if (op.sourceWalletId === walletId && source) add(op.sourceAsset, BigInt(op.amount));
     if (op.destWalletId === walletId && DEST_STATES.has(op.state)) add(op.destAsset, BigInt(op.receivedAmount ?? op.plan.lane?.quote.minOut ?? "0"));
   }
   const held = store.db
