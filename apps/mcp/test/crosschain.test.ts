@@ -128,6 +128,20 @@ describe("preview_chain_lanes", () => {
     expect(text).toContain("not runnable yet");
   });
 
+  it("never says a runnable move happens now: it runs only with cross-chain transfers on", async () => {
+    const live = previewLanes(
+      { shares, deposit: { chain: "solana", coin: "USDT", usd: 100 }, sizesUsd: [100] },
+      [route("solana.USDT", "ethereum.USDT", true)],
+      0.5,
+    );
+    const { api } = fakeApi({ "POST /api/crosschain/lanes/preview": { body: live } });
+    const text = textOf(
+      await tool("preview_chain_lanes").call({ shares, depositChain: "solana", depositCoin: "USDT", depositUsd: 100 }, createToolContext(api)),
+    );
+    expect(text).toContain("runs only when cross-chain transfers are switched on");
+    expect(text).not.toContain("can run now");
+  });
+
   it("is read-only", () => {
     expect(tool("preview_chain_lanes").annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });

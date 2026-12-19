@@ -75,6 +75,9 @@ describe("POST /api/crosschain/lanes/preview", () => {
 });
 
 describe("the lane route model", () => {
+  it("calls only Relay runnable: the lane funder pays through Relay alone", () => {
+    expect([...LANE_RUNNABLE]).toEqual(["relay"]);
+  });
   const all = laneRoutes(() => true);
   it("lets only same-chain swaps run, and says why the others can't", () => {
     for (const r of all) {

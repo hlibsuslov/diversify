@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleDollarSignIcon, PlusIcon, SearchIcon, SplitIcon } from "lucide-react";
+import { CheckCircle2Icon, CircleDollarSignIcon, HistoryIcon, PlusIcon, SearchIcon, SplitIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   BasketInput,
@@ -27,6 +27,7 @@ import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { Modal } from "@/components/common/modal";
 import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
+import type { PickerTokenRef } from "@/components/common/token-picker-model";
 import { BasketChainField } from "./basket-chain-field";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
@@ -56,11 +57,21 @@ import {
   type BasketForm,
   type BasketSeed,
 } from "./basket-form";
-import { Alternatives, IssuerFallbacks, LiquidityAdviceLine, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import {
+  Alternatives,
+  IssuerFallbacks,
+  LiquidityAdviceLine,
+  PinButton,
+  RowChainField,
+  RowMenu,
+  WEIGHT_COLUMNS,
+  WeightInput,
+  WeightRowLayout,
+} from "./basket-rows";
 import { RowPlacement } from "./row-placement";
 import { useTypicalBatchUsd } from "./use-typical-batch";
 import { StockMixNote } from "./stock-mix-note";
-import { segmentColor, WeightBar } from "./weight-bar";
+import { allocationColor, WeightBar } from "./weight-bar";
 import {
   addAlternative,
   addRow,
@@ -85,7 +96,7 @@ export interface BasketTarget {
 const MAX_ITEMS = 20;
 /** From this many rows the list tightens up so a long basket still fits on a screen or two. */
 const LONG_BASKET = 8;
-const LABEL = "text-xs font-normal text-muted-foreground";
+const LABEL = "text-sm font-normal text-muted-foreground";
 const weightInputId = (i: number) => `b-w-${i}`;
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
@@ -118,6 +129,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   /** Discard the draft: on its own ("discard"), or because the window closes and no draft could be kept ("close"). */
   const [askDiscard, setAskDiscard] = useState<"discard" | "close" | null>(null);
   const [picking, setPicking] = useState(false);
+  const [pickingRow, setPickingRow] = useState<{ index: number; chain: ChainKey } | null>(null);
   /** The asset finder, opened from the basket: it can add a token of any chain. */
   const [finding, setFinding] = useState(false);
   /** The row an alternative is being picked for. */
@@ -141,6 +153,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     restored: autoRestore ? stored : null,
   });
   const atRisk = dirty && (autosave.status === "failed" || autosave.status === "conflict");
+  const draftState = draftNoticeState(offer, restored && dirty, autosave.status);
 
   /** The chain a row's token is on: its own when it names one, else the basket's. */
   const chainOf = (row: Pick<WeightRow, "chain">): ChainKey => row.chain ?? chain;
@@ -148,6 +161,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     rows.flatMap((r) => (r.token && r.token !== CASH ? [r.token, ...(r.alternatives ?? [])].map((address) => ({ chain: chainOf(r), address })) : [])),
   );
   const byAddressOn = (on: ChainKey) => new Map(known.filter((k) => k.chain === on).map((k) => [k.address.toLowerCase(), k]));
+  const includedNetworks = [...new Set(rows.filter((row) => row.token !== CASH).map(chainOf))];
   const metaOf = (row: WeightRow): Token | undefined => known.find((k) => k.chain === chainOf(row) && k.address.toLowerCase() === row.token.toLowerCase());
   /** A basket with a token on another chain: every row then says which chain it is on, and why. */
   const multi = rows.some((r) => r.chain);
@@ -276,6 +290,28 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     setForm((f) => ({ ...f, chain: next, rows: f.rows.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })) }));
   }
 
+  /** Picking a token on a different chain replaces the row's token and its same-chain alternatives together. */
+  const pickRow = (index: number, token: PickerTokenRef) => {
+    editRows((current) => {
+      const row = current[index];
+      if (!row) return current;
+      if (chainOf(row) === token.chain) return replaceToken(current, index, token.address);
+      return current.map((item, i) =>
+        i === index ? { token: token.address, bps: item.bps, pinned: item.pinned, ...(token.chain !== chain && { chain: token.chain }) } : item,
+      );
+    });
+  };
+
+  const chooseRowChain = (index: number, next: ChainKey) => {
+    const row = rows[index];
+    if (!row) return;
+    if (row.token) setPickingRow({ index, chain: next });
+    else pickRow(index, { chain: next, address: "" });
+  };
+
+  const addPicked = (tokens: PickerTokenRef[]) =>
+    editRows((current) => tokens.reduce((next, token) => addTokens(next, [token.address], token.chain === chain ? undefined : token.chain), current));
+
   /** An option of the asset finder joins the basket; on a chain other than the basket's own, the row names it. */
   const addFound = (option: PlacementOption) => {
     setFinding(false);
@@ -289,30 +325,51 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         open
         onOpenChange={(o) => !o && requestClose()}
         size="xl"
-        title={editing ? t("baskets.dialog.editTitle") : t("baskets.dialog.newTitle")}
+        title={<span className="text-xl font-semibold">{editing ? t("baskets.dialog.editTitle") : t("baskets.dialog.newTitle")}</span>}
         description={t("baskets.dialog.description")}
+        headerAside={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-live="polite">
+            {draftState === "restored" && (
+              <span className="inline-flex items-center gap-1.5" data-draft="restored" title={editing ? t("drafts.differs") : undefined}>
+                <HistoryIcon className="size-4 text-primary" aria-hidden="true" />
+                {t("drafts.restored")}
+                {editing && <span className="sr-only">{t("drafts.differs")}</span>}
+              </span>
+            )}
+            {dirty &&
+              !atRisk &&
+              (autosave.status === "saved" ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2Icon className="size-4 text-success" aria-hidden="true" />
+                  {t("drafts.saved")}
+                </span>
+              ) : (
+                <DraftStatusLine status={autosave.status} />
+              ))}
+          </div>
+        }
+        contentClassName="sm:max-w-6xl"
+        headerClassName="border-b-0 sm:px-6 sm:pt-5 sm:pr-14"
+        bodyClassName="p-4 sm:px-6 sm:pt-3 sm:pb-5"
+        footerClassName="flex-row flex-wrap justify-end gap-2 bg-popover max-sm:*:data-[control=button]:w-auto"
         footer={
           <>
-            <div className="mr-auto flex min-w-0 flex-col gap-1 text-sm sm:flex-1" aria-live="polite">
+            <div className="mr-auto flex min-w-0 flex-col gap-1 text-sm empty:hidden max-sm:basis-full sm:flex-1" aria-live="polite">
               {error && <FieldError role="alert">{error}</FieldError>}
               {!ready && (
                 <p id="b-save-reason" className="text-muted-foreground">
                   {t("baskets.dialog.saveNeedsShares")}
                 </p>
               )}
-              {ready && !error && dirty && <DraftStatusLine status={autosave.status} />}
             </div>
-            {/* One row on a phone too, so the footer leaves room for the rows. */}
-            <div className="flex gap-2 max-sm:w-full">
-              {dirty && (
-                <Button variant="ghost" className="max-sm:flex-1" onClick={() => setAskDiscard("discard")}>
-                  {t("drafts.discard")}
-                </Button>
-              )}
-              <Button variant="outline" className="max-sm:flex-1" onClick={requestClose}>
-                {atRisk ? t("common.cancel") : t("common.close")}
+            {dirty && (
+              <Button variant="ghost" onClick={() => setAskDiscard("discard")}>
+                {t("drafts.discard")}
               </Button>
-            </div>
+            )}
+            <Button variant="outline" onClick={requestClose}>
+              {atRisk ? t("common.cancel") : t("common.close")}
+            </Button>
             <Button onClick={() => void submit()} loading={save.isPending} disabled={!ready} aria-describedby={ready ? undefined : "b-save-reason"}>
               {editing ? t("baskets.dialog.save") : t("baskets.dialog.create")}
             </Button>
@@ -320,9 +377,9 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         }
       >
         <div ref={bodyRef}>
-          <FieldGroup className="gap-6">
+          <FieldGroup className="gap-4">
             <DraftNotice
-              state={draftNoticeState(offer, restored && dirty, autosave.status)}
+              state={draftState === "restored" ? null : draftState}
               hasSaved={Boolean(editing)}
               onUse={() => {
                 if (stored) fillFrom(stored.values);
@@ -335,8 +392,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 if (other) fillFrom(other.values);
               }}
             />
-            <div className="grid gap-x-3 gap-y-3 sm:grid-cols-3">
-              <Field className="gap-1.5 sm:col-span-2" data-invalid={Boolean(error && !name.trim()) || undefined}>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+              <Field className="gap-1.5" data-invalid={Boolean(error && !name.trim()) || undefined}>
                 <FieldLabel htmlFor="b-name" className={LABEL}>
                   {t("baskets.dialog.name")}
                 </FieldLabel>
@@ -372,13 +429,27 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </datalist>
               </Field>
             </div>
-            <BasketChainField chain={chain} fixed={Boolean(editing)} onChange={chooseChain} />
+            <Field className="gap-1.5">
+              <FieldLabel htmlFor="b-desc" className={LABEL}>
+                {t("baskets.dialog.descriptionLabel")}
+              </FieldLabel>
+              <Textarea
+                id="b-desc"
+                rows={1}
+                value={description}
+                maxLength={300}
+                onChange={(e) => patch({ description: e.target.value })}
+                placeholder={t("baskets.dialog.optional")}
+                className="max-h-40 min-h-11"
+              />
+            </Field>
+            <BasketChainField chain={chain} fixed={Boolean(editing)} included={includedNetworks} onChange={chooseChain} />
 
-            <section className="flex flex-col gap-3" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
+            <section className="flex flex-col gap-2.5" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
               {/* The total stays in view while a long basket scrolls under it. */}
-              <div className="sticky -top-4 z-10 -mx-4 flex flex-col gap-2 border-b bg-popover px-4 pt-4 pb-3">
+              <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-2 bg-popover px-4 pt-2 pb-1 sm:-mx-6 sm:px-6">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 id="b-alloc" className="flex items-baseline gap-2 text-sm font-medium">
+                  <h3 id="b-alloc" className="flex items-baseline gap-2 text-base font-semibold">
                     {t("baskets.dialog.weights")}
                     <span className="text-xs font-normal text-muted-foreground tabular-nums">
                       {t("baskets.dialog.itemsOf", { count: rows.length, max: MAX_ITEMS })}
@@ -388,7 +459,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="-mr-2 text-muted-foreground"
+                    className="-mr-2 text-foreground"
                     onClick={() => (summary.pinnedRows > 0 ? setAskSplit(true) : editRows(splitEqually))}
                     disabled={rows.length < 2}
                   >
@@ -396,23 +467,36 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                     {t("baskets.dialog.splitEqually")}
                   </Button>
                 </div>
-                <WeightBar
-                  chain={chain}
-                  items={entries.map(({ row }) => ({ token: row.token || null, bps: row.bps, ...(row.chain && { chain: row.chain }) }))}
-                  legend={false}
-                  labels={entries.map(({ row, i }) => rowName(row, i))}
-                  activeIndex={active}
-                  onSegmentHover={setActive}
-                  onSegmentClick={focusRow}
-                />
-                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-                  <span className={cn("font-medium", summary.total === TOTAL ? "text-foreground" : "text-destructive")}>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap">
+                  <WeightBar
+                    className="min-w-0 flex-1"
+                    showValues
+                    chain={chain}
+                    items={entries.map(({ row }) => ({ token: row.token || null, bps: row.bps, ...(row.chain && { chain: row.chain }) }))}
+                    legend={false}
+                    labels={entries.map(({ row, i }) => rowName(row, i))}
+                    activeIndex={active}
+                    onSegmentHover={setActive}
+                    onSegmentClick={focusRow}
+                  />
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tabular-nums",
+                      summary.total === TOTAL ? "text-success" : "text-destructive",
+                    )}
+                    aria-live="polite"
+                  >
                     {t("baskets.dialog.total", { pct: formatPct(summary.total / 100, { digits: 2 }) })}
+                    {summary.total === TOTAL && <CheckCircle2Icon className="size-4" aria-hidden="true" />}
                   </span>
-                  {summary.pinnedRows > 0 && <span>{t("baskets.dialog.pinnedShare", { pct: formatPct(summary.pinned / 100, { digits: 2 }) })}</span>}
-                  {summary.zeroRows > 0 && <span className="text-warning">{t.plural("baskets.dialog.zeroRows", summary.zeroRows)}</span>}
-                  {releasedNames.length > 0 && <span className="text-foreground">{t("baskets.dialog.unpinned", { list: releasedNames.join(", ") })}</span>}
-                </p>
+                </div>
+                {(summary.pinnedRows > 0 || summary.zeroRows > 0 || releasedNames.length > 0) && (
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums" aria-live="polite">
+                    {summary.pinnedRows > 0 && <span>{t("baskets.dialog.pinnedShare", { pct: formatPct(summary.pinned / 100, { digits: 2 }) })}</span>}
+                    {summary.zeroRows > 0 && <span className="text-warning">{t.plural("baskets.dialog.zeroRows", summary.zeroRows)}</span>}
+                    {releasedNames.length > 0 && <span className="text-foreground">{t("baskets.dialog.unpinned", { list: releasedNames.join(", ") })}</span>}
+                  </p>
+                )}
               </div>
               {multi && (
                 <SegmentedControl size="default" aria-label={t("baskets.byChain.view")} value={view} onValueChange={(v) => setView(v as "list" | "chain")}>
@@ -448,6 +532,13 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               </div>
 
               {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
+              {!byChain && (
+                <div aria-hidden="true" className={cn("hidden items-center gap-x-2 text-xs text-muted-foreground md:grid", WEIGHT_COLUMNS)}>
+                  <span className="pl-5">{t("pickers.dialog.colToken")}</span>
+                  <span>{t("pickers.dialog.colNetwork")}</span>
+                  <span className="col-span-2">{t("baskets.dialog.weightColumn")}</span>
+                </div>
+              )}
               {/* Kept mounted under By chain, so a row's open picker or typed weight survives switching views. */}
               <ul hidden={byChain} className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
                 {entries.map(({ row, i }, pos) => {
@@ -523,13 +614,9 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                       <WeightRowLayout
                         lead={
                           <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              aria-hidden="true"
-                              className="size-2.5 shrink-0 rounded-[3px] max-sm:hidden"
-                              style={{ background: row.token ? segmentColor(pos, entries.length) : "var(--muted)" }}
-                            />
+                            <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full max-sm:size-2" style={{ background: allocationColor(pos) }} />
                             {cash ? (
-                              <span className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border border-dashed px-2.5 text-sm font-medium">
+                              <span className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-sm font-medium">
                                 <CircleDollarSignIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                 <span className="truncate">{t("baskets.bar.stablecoins")}</span>
                               </span>
@@ -539,6 +626,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                                   chain={rowChain}
                                   value={row.token || null}
                                   onChange={(token) => editRows((r) => replaceToken(r, i, token))}
+                                  onPickRef={(token) => pickRow(i, token)}
+                                  className="h-9 bg-transparent max-sm:px-2 max-sm:text-xs max-sm:[&_[data-slot=token-name]]:hidden"
                                   invalid={Boolean(error) && !row.token}
                                   placeholder={t("baskets.dialog.chooseToken")}
                                   wrappedCoin
@@ -546,6 +635,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                               </div>
                             )}
                           </div>
+                        }
+                        network={
+                          <RowChainField
+                            chain={rowChain}
+                            label={t("baskets.dialog.rowNetwork", { name })}
+                            fixed={cash}
+                            onChange={(next) => chooseRowChain(i, next)}
+                          />
                         }
                         slider={
                           <Slider
@@ -584,20 +681,24 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 })}
               </ul>
 
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" disabled={full} onClick={() => setPicking(true)}>
+              <div className="-mx-2 flex flex-wrap items-center gap-x-1 gap-y-1">
+                <Button type="button" variant="ghost" disabled={full} onClick={() => setPicking(true)}>
                   <PlusIcon data-icon="inline-start" />
                   {t("baskets.dialog.addToken")}
                 </Button>
-                <Button type="button" variant="outline" disabled={full} onClick={() => setFinding(true)}>
+                <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />
+                <Button type="button" variant="ghost" disabled={full} onClick={() => setFinding(true)}>
                   <SearchIcon data-icon="inline-start" />
                   {t("baskets.finder.trigger")}
                 </Button>
                 {!cashEntry && (
-                  <Button type="button" variant="ghost" className="text-muted-foreground" disabled={full} onClick={() => editRows((r) => addRow(r, CASH))}>
-                    <CircleDollarSignIcon data-icon="inline-start" />
-                    {t("baskets.dialog.addStable")}
-                  </Button>
+                  <>
+                    <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />
+                    <Button type="button" variant="ghost" className="text-muted-foreground" disabled={full} onClick={() => editRows((r) => addRow(r, CASH))}>
+                      <CircleDollarSignIcon data-icon="inline-start" />
+                      {t("baskets.dialog.addStable")}
+                    </Button>
+                  </>
                 )}
               </div>
               <AssetPicker
@@ -608,12 +709,29 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 coin="wrapped"
                 selection={{
                   mode: "multi",
-                  taken: listedOn(rows, undefined).filter((token) => token && token !== CASH),
+                  taken: rows.flatMap((row) =>
+                    row.token && row.token !== CASH ? [row.token, ...(row.alternatives ?? [])].map((address) => ({ chain: chainOf(row), address })) : [],
+                  ),
                   room: roomFor(rows, MAX_ITEMS),
                   max: MAX_ITEMS,
-                  onAdd: (tokens) => editRows((r) => addTokens(r, tokens)),
+                  onAdd: addPicked,
                 }}
               />
+              {pickingRow && (
+                <AssetPicker
+                  open
+                  onOpenChange={(open) => !open && setPickingRow(null)}
+                  chain={pickingRow.chain}
+                  title={t("baskets.dialog.chooseToken")}
+                  coin="wrapped"
+                  selection={{
+                    mode: "single",
+                    value: null,
+                    onPick: (address) => pickRow(pickingRow.index, { chain: pickingRow.chain, address }),
+                    onPickRef: (token) => pickRow(pickingRow.index, token),
+                  }}
+                />
+              )}
               <AssetFinderDialog
                 open={finding}
                 onOpenChange={setFinding}
@@ -646,20 +764,6 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </>
               )}
             </section>
-            <Field className="gap-1.5">
-              <FieldLabel htmlFor="b-desc" className={LABEL}>
-                {t("baskets.dialog.descriptionLabel")}
-              </FieldLabel>
-              <Textarea
-                id="b-desc"
-                rows={2}
-                value={description}
-                maxLength={300}
-                onChange={(e) => patch({ description: e.target.value })}
-                placeholder={t("baskets.dialog.optional")}
-                className="max-h-40 min-h-11"
-              />
-            </Field>
           </FieldGroup>
         </div>
       </Modal>

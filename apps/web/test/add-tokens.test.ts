@@ -28,6 +28,14 @@ describe("adding picked tokens to a basket", () => {
     expect(allocated(rows)).toBe(10_000);
   });
 
+  it("fills a row already assigned to the picked network before reassigning another empty row", () => {
+    const empty = [row("", 6000, 1), { ...row("", 4000), chain: "solana" as const }];
+    const withSolana = addTokens(empty, ["mint"], "solana");
+    expect(withSolana).toEqual([empty[0], { ...row("mint", 4000), chain: "solana" }]);
+    expect(addTokens(withSolana, ["eth"])).toEqual([row("eth", 6000, 1), { ...row("mint", 4000), chain: "solana" }]);
+    expect(addTokens([{ ...row("", 10_000), chain: "solana" }], ["eth"])).toEqual([row("eth", 10_000)]);
+  });
+
   it("has room for the free places plus the rows still waiting for a token", () => {
     expect(roomFor([row("", 5000), row("", 5000)], 20)).toBe(20);
     expect(roomFor([row("0xa", 5000), row("cash", 5000)], 20)).toBe(18);
