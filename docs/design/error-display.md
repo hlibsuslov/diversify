@@ -1,6 +1,6 @@
 # Showing errors to the owner
 
-Status: design and implementation, 2026-12-19. Builds on the codes of `docs/design/error-codes.md` (#67).
+Status: built, 2026-12-19 (#96). Builds on the codes of `docs/design/error-codes.md` (#67).
 
 ## Problem
 

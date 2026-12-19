@@ -131,6 +131,10 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
           onOpenAutoFocus={(e) => {
             if (hovering.current) e.preventDefault();
           }}
+          // Escape closes it even while the pointer rests on the trigger.
+          onEscapeKeyDown={() => {
+            hovering.current = false;
+          }}
           data-testid="error-popover"
         >
           <p className="flex items-start gap-2 font-medium">
