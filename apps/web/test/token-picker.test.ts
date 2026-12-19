@@ -75,8 +75,8 @@ describe("the quick sections", () => {
     expect(sectionQuery("all", { ...base, q: "usdc", held: [] })).not.toHaveProperty("held");
   });
 
-  it("sort stocks by their company's market-cap rank, and test networks by liquidity, which have no rank", () => {
-    expect(sectionQuery("stocks", base)).toMatchObject({ assetClass: "stock", sort: "rank" });
+  it("sort stocks and test networks by liquidity, which have no rank", () => {
+    expect(sectionQuery("stocks", base)).toMatchObject({ assetClass: "stock", sort: "liquidity" });
     expect(sectionQuery("stocks", { ...base, sort: "symbol" })).toMatchObject({ sort: "symbol" });
     const testnet = { ...base, chain: "bsc-testnet" as ChainKey, ranked: false };
     expect(sectionQuery("all", testnet)).toEqual({ chain: "bsc-testnet", relevance: true, sort: "liquidity", limit: 50 });

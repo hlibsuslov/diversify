@@ -87,6 +87,8 @@ const SEEDS: Seed[] = [
     liq: 100e3,
     stock: { provider: "ondo", ticker: "AAPL" },
   },
+  // A memecoin with the company's name as its symbol, deeper than the stocks: on a curated list, nothing more.
+  { label: "APPLE.meme", chain: "bsc", address: evm(17), symbol: "APPLE", name: "Apple Meme", liq: 50e6 },
   { label: "PINE", chain: "bsc", address: evm(15), symbol: "PINE", name: "Pineapple", liq: 9e6 },
   {
     label: "XAUt",
@@ -124,9 +126,9 @@ const CASES: { q: string; expected: string[]; held?: string[] }[] = [
   // Every issuer and chain of the share together (bStocks included), deepest first.
   { q: "nvda", expected: ["NVDAB", "NVDAx.eth", "NVDAx.sol", "NVDAon"] },
   { q: "nvidia", expected: ["NVDAB", "NVDAx.eth", "NVDAx.sol", "NVDAon", "NVAI"] },
-  { q: "apple", expected: ["AAPLx", "AAPLon", "PINE"] },
-  // One letter: prefixes only, Apple's market cap before Aave's rank; then word prefixes ("Link Ape", "Nvidia AI Agent") by liquidity.
-  { q: "a", expected: ["AAPLx", "AAPLon", "AAVE", "LINKA", "NVAI"] },
+  { q: "apple", expected: ["AAPLx", "AAPLon", "APPLE.meme", "PINE"] },
+  // One letter: prefixes only, Apple's market cap before Aave's rank, the listed memecoin after them; then word prefixes by liquidity.
+  { q: "a", expected: ["AAPLx", "AAPLon", "AAVE", "APPLE.meme", "LINKA", "NVAI"] },
   // Gold tokens by their names; the look-alike with the exact symbol stays hidden.
   { q: "gold", expected: ["XAUt", "PAXG"] },
 ];

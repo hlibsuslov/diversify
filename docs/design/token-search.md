@@ -24,9 +24,10 @@ address allow-list.
 
 The order is **lexicographic**, not a weighted score, so liquidity and volume can never lift a weaker match or trust tier:
 
-1. **Match tier** (first that holds): 0 exact symbol, stock ticker, address, or the chain's coin ("bnb" is WBNB); 1 exact name or
-   company ("apple"); 2 symbol or ticker prefix; 3 name or company prefix; 4 prefix of a word of the name or company ("gold" in
-   "Tether Gold"); 5 substring, only from 3 characters. No match, not listed.
+1. **Match tier** (first that holds): 0 the chain's coin spelled out ("bnb" is WBNB); 1 exact symbol, stock ticker, address, or
+   the company named exactly ("apple" for every issuer's AAPL, so trust decides between it and a memecoin called APPLE); 2 exact
+   token name; 3 symbol or ticker prefix; 4 name or company prefix; 5 prefix of a word of the name or company ("gold" in "Tether
+   Gold"); 6 substring, only from 3 characters. No match, not listed. Unverified tokens, when listed at all, come after the rest.
 2. **Trust tier**: vouched (a stock from an issuer list — xStocks, Ondo, bStocks — not halted; a CoinGecko rank or id; an address
    pinned in code: wrapped coins, stablecoins, gold) > listed (a curated list, or the owner's favorite) > unverified. A search hides
    unverified tokens unless the exact address is typed (`unverified=true` lists them, last; the catalog page asks for that unless
@@ -49,6 +50,13 @@ Then every asset's tokens (one CoinGecko id; one stock's ticker across issuers a
 - Crypto rank and company rank share one scale (1 = largest of its kind). Mixed lists interleave them; a search is mostly one kind.
 - Gold tokens are a commodity (`assetKindOf`), never a crypto suggestion in Find an asset.
 - The server matches the stored name, the panel the readable one: a Binance-Peg token is found by "Binance-Peg …" only on the server.
+- Speed: a cheap match filter (LIKE / GLOB, address, coin, company tickers) runs before the tiers, tiers are computed once
+  (materialized), and the order is worked out over key columns before the page's rows are read. A perf test on a synthetic 50,000-token
+  catalog holds each search within 4× a plain substring search (`search-perf.test.ts`).
+- Placement is unchanged by the search order: it asks for liquidity order and starts from the deepest ranked exact symbol. A crypto
+  token on a curated list only is not "verified" for placement rule 1 (issuer list, pinned, CoinGecko-matched); Find an asset offers
+  only those.
+- The picker's sort control is unchanged: Stocks stay sorted by liquidity there (company rank applies in All and elsewhere).
 - `mainnet=true` keeps testnets out on the server. Wallet balances: the coin, vouched and listed tokens, then the rest.
 
 ## Sources (accessed 2026-12-19)

@@ -12,8 +12,11 @@ import type { Token, TokenQuery } from "./api.ts";
 import { COMMODITY_TOKENS } from "./placement.ts";
 import { STOCK_COMPANIES } from "./token-search.ts";
 
-/** How closely a token matches a search, best first. A pasted address is an exact match whatever the token is called. */
-export const MatchTier = { exact: 0, exactName: 1, symbolPrefix: 2, namePrefix: 3, wordPrefix: 4, contains: 5 } as const;
+/**
+ * How closely a token matches a search, best first. The chain's coin spelled out ("bnb" is WBNB) leads; a pasted address, an exact
+ * symbol or ticker, and a company named exactly ("apple" for every issuer's AAPL) are equally exact, so trust decides among them.
+ */
+export const MatchTier = { coin: 0, exact: 1, exactName: 2, symbolPrefix: 3, namePrefix: 4, wordPrefix: 5, contains: 6 } as const;
 /** Substring matches only from this many characters: shorter ones match nearly everything. */
 export const MIN_CONTAINS = 3;
 
@@ -94,12 +97,12 @@ const COMPANY_NAMES: ReadonlyMap<string, string[]> = new Map(
   Object.entries(STOCK_COMPANIES).map(([ticker, c]) => [ticker, [c.name, ...(c.aliases ?? [])].map(normalizeName)]),
 );
 
-/** How a search names a company behind a stock ticker: its exact name, the start of it, the start of one of its words; null if not. */
+/** How a search names a company behind a stock ticker: exactly, by the start of its name or of one of its words; null if not. */
 export function companyTier(ticker: string, query: string): number | null {
   const names = COMPANY_NAMES.get(ticker.toUpperCase());
   const q = normalizeName(query);
   if (!names || !q) return null;
-  if (names.some((n) => n === q)) return MatchTier.exactName;
+  if (names.some((n) => n === q)) return MatchTier.exact;
   if (names.some((n) => n.startsWith(q))) return MatchTier.namePrefix;
   if (names.some((n) => ` ${n}`.includes(` ${q}`))) return MatchTier.wordPrefix;
   return null;
@@ -136,8 +139,9 @@ export function matchTier(token: Matchable, query: string): number | null {
   const wrapped = WRAPPED_NATIVE[token.chain];
   const isCoin = wrapped !== undefined && wrapped.address === normalizeAsset(token.chain, token.address) && asciiLower(CHAINS[token.chain].nativeSymbol) === q;
   const company = token.stock ? companyTier(token.stock.ticker, query) : null;
-  if (isAddressMatch(token, query) || isCoin || symbol === q || ticker === q) return MatchTier.exact;
-  if (name === q || company === MatchTier.exactName) return MatchTier.exactName;
+  if (isCoin) return MatchTier.coin;
+  if (isAddressMatch(token, query) || symbol === q || ticker === q || company === MatchTier.exact) return MatchTier.exact;
+  if (name === q) return MatchTier.exactName;
   if (symbol.startsWith(q) || ticker?.startsWith(q)) return MatchTier.symbolPrefix;
   if (name.startsWith(q) || company === MatchTier.namePrefix) return MatchTier.namePrefix;
   if (wordsOf(token.name).includes(` ${q}`) || company === MatchTier.wordPrefix) return MatchTier.wordPrefix;

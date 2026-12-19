@@ -26,14 +26,17 @@ const SORT_EXPR: Record<Sort, string> = {
   pairAge: "-unixepoch(json_extract(market, '$.pairCreatedAt'))",
 };
 
+/** The value a sort orders by, as SQL over a token row (fixed text). */
+export const sortValueSql = (sort: Sort): string => SORT_EXPR[sort];
+
 /**
- * ORDER BY terms for the token list. The chosen sort alone decides the order: no pinned favorites or
+ * ORDER BY terms for the token list (`value`: the sort's value, when a query has it selected already). The chosen sort alone decides the order: no pinned favorites or
  * verified rows jumping ahead of it. Tokens with no value for the sort come last in either direction,
  * and ties fall back to symbol, chain and address so a page never reshuffles between requests.
  */
-export function tokenOrderBy(sort: Sort, dir: TokenQuery["dir"]): string {
+export function tokenOrderBy(sort: Sort, dir: TokenQuery["dir"], value = SORT_EXPR[sort]): string {
   const direction = (dir ?? TOKEN_SORT_DEFAULT_DIR[sort]) === "asc" ? "ASC" : "DESC";
-  return `${SORT_EXPR[sort]} ${direction} NULLS LAST, symbol COLLATE NOCASE ASC, chain ASC, address ASC`;
+  return `${value} ${direction} NULLS LAST, symbol COLLATE NOCASE ASC, chain ASC, address ASC`;
 }
 
 /**
@@ -49,7 +52,7 @@ export const ASSET_GROUP_KEY = `CASE
  * ORDER BY terms of the search order (orderTokens in token-rank.ts), over a query that selects `match_tier`, `trust_tier` and
  * `held`: unverified last, then closest match, most trusted, held, then the sort, then liquidity, then symbol A-Z, chain and address.
  */
-export function searchOrderBy(sort: Sort, dir: TokenQuery["dir"]): string {
+export function searchOrderBy(sort: Sort, dir: TokenQuery["dir"], value = SORT_EXPR[sort]): string {
   const direction = (dir ?? TOKEN_SORT_DEFAULT_DIR[sort]) === "asc" ? "ASC" : "DESC";
   return [
     // What nothing vouches for comes after everything else, whatever it matches (only listed when asked for).
@@ -57,7 +60,7 @@ export function searchOrderBy(sort: Sort, dir: TokenQuery["dir"]): string {
     "match_tier ASC",
     "trust_tier ASC",
     "held ASC",
-    `${SORT_EXPR[sort]} ${direction} NULLS LAST`,
+    `${value} ${direction} NULLS LAST`,
     ...(sort === "liquidity" ? [] : ["liquidity_usd DESC NULLS LAST"]),
     "symbol COLLATE NOCASE ASC, chain ASC, address ASC",
   ].join(", ");

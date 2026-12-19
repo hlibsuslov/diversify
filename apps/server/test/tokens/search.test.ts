@@ -3,7 +3,9 @@ import {
   CHAIN_STABLES,
   readableTokenName,
   stockCompany,
-  stockTickersFor,
+  companyTickersByTier,
+  companyTier,
+  MatchTier,
   WRAPPED_NATIVE,
   type ChainKey,
   type StockInfo,
@@ -14,22 +16,24 @@ import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
 
 describe("company names for stock tickers", () => {
-  it("finds a ticker by any word of its company's names, and the search itself when it looks like a ticker", () => {
-    expect(stockTickersFor("nvidia")).toEqual(["NVDA"]);
-    expect(stockTickersFor("NVDA")).toEqual(["NVDA"]);
-    expect(stockTickersFor("  Facebook ")).toEqual(["META"]);
-    expect(stockTickersFor("google").sort()).toEqual(["GOOG", "GOOGL"]);
-    expect(stockTickersFor("McDonalds")).toEqual(["MCD"]);
-    expect(stockTickersFor("s&p 500")).toEqual(["SPY"]);
-    expect(stockTickersFor("eli lilly")).toEqual(["LLY"]);
-    expect(stockTickersFor("brk.b")).toEqual(["BRK.B"]);
-    expect(stockTickersFor("micro")).toEqual(expect.arrayContaining(["AMD", "MSFT", "MSTR", "MU", "SMCI"]));
+  const tickers = (q: string) => [...companyTickersByTier(q).values()].flat().sort();
+
+  it("finds a ticker by any word of its company's names", () => {
+    expect(tickers("nvidia")).toEqual(["NVDA"]);
+    expect(tickers("  Facebook ")).toEqual(["META"]);
+    expect(tickers("google")).toEqual(["GOOG", "GOOGL"]);
+    expect(tickers("McDonalds")).toEqual(["MCD"]);
+    expect(tickers("s&p 500")).toEqual(["SPY"]);
+    expect(tickers("eli lilly")).toEqual(["LLY"]);
+    expect(tickers("micro")).toEqual(expect.arrayContaining(["AMD", "MSFT", "MSTR", "MU", "SMCI"]));
   });
 
-  it("does not take short searches for company names, nor words in the middle of one", () => {
-    expect(stockTickersFor("mi")).toEqual(["MI"]);
-    expect(stockTickersFor("crosoft")).toEqual([]);
-    expect(stockTickersFor("0x1234")).toEqual([]);
+  it("an exact name is as exact as a ticker; never a word in the middle of a name", () => {
+    expect(companyTier("AAPL", "apple")).toBe(MatchTier.exact);
+    expect(companyTier("AAPL", "app")).toBe(MatchTier.namePrefix);
+    expect(companyTier("META", "platforms")).toBe(MatchTier.wordPrefix);
+    expect(tickers("crosoft")).toEqual([]);
+    expect(tickers("0x1234")).toEqual([]);
     expect(stockCompany("nvda")).toBe("NVIDIA");
     expect(stockCompany("ZZZZ")).toBeNull();
   });
@@ -119,7 +123,7 @@ describe("searching the catalog", () => {
     add({ symbol: "WBNB", name: "Wrapped BNB", liq: 50_000_000, rank: 25 });
     add({ symbol: "BNB", name: "BNB look-alike", liq: 90_000_000 });
     add({ symbol: "BNBX", name: "Stader BNBx", liq: 70_000_000, rank: 20 });
-    add({ symbol: "ETH", name: "Binance-Peg Ethereum Token", liq: 80_000_000, rank: 150 });
+    add({ symbol: "ETH", name: "Binance-Peg Ethereum Token", liq: 80_000_000, rank: 30 });
     add({ symbol: "USDT", name: "Binance-Peg BSC-USD", liq: 100_000_000, rank: 3 });
     add({ symbol: "FUSD", name: "Fancy Dollar", tags: ["stablecoin"] });
     add({ symbol: "WETH", name: "Wrapped Ether", chain: "ethereum", rank: 30 });
@@ -139,7 +143,7 @@ describe("searching the catalog", () => {
     expect(query({ assetClass: "stock", sort: "liquidity", relevance: true, limit: 2, offset: 2 }).items.map((t) => t.symbol)).toEqual(["NVDAon", "TSLAx"]);
   });
 
-  it("matches the chain's coin as its wrapped token, exactly like its symbol, and pinned so it leads a look-alike", () => {
+  it("puts the chain's coin first as its wrapped token, before an exact symbol and anything ranked higher", () => {
     expect(symbols({ q: "bnb", relevance: true })).toEqual(["WBNB", "BNB", "BNBX"]);
     expect(symbols({ q: "BNB", relevance: true, sort: "liquidity" })).toEqual(["WBNB", "BNB", "BNBX"]);
     // Ethereum's coin is ETH, so on BNB Chain "eth" is just a symbol: the Binance-Peg copy.

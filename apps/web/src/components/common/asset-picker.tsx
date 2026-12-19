@@ -176,7 +176,7 @@ function Picker({
   const sections = sectionsFor(assetClass);
   const [search, setSearch] = useState("");
   const [section, setSection] = useState<PickerSection>("all");
-  const [sort, setSort] = useState<PickerSort>(ranked ? "rank" : "liquidity");
+  const [sort, setSort] = useState<PickerSort>(ranked && assetClass !== "stock" ? "rank" : "liquidity");
   const [trusted, setTrusted] = useState(trustedPreference);
   const [selected, setSelected] = useState<(PickerTokenRef & { symbol: string })[]>([]);
   const [active, setActive] = useState(0);
@@ -419,7 +419,7 @@ function Picker({
             <DropdownMenuContent align="end" className="min-w-40">
               <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("pickers.dialog.sortBy")}</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={sortNow} onValueChange={(v) => setSort(v as PickerSort)}>
-                <DropdownMenuRadioItem value="rank" disabled={!ranked}>
+                <DropdownMenuRadioItem value="rank" disabled={!ranked || section === "stocks" || assetClass === "stock"}>
                   {t("pickers.dialog.sortRank")}
                 </DropdownMenuRadioItem>
                 <DropdownMenuRadioItem value="liquidity">{t("pickers.dialog.sortLiquidity")}</DropdownMenuRadioItem>

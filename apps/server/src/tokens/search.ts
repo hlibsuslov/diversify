@@ -76,26 +76,27 @@ export function matchTierSql(text: string): SqlPart {
   const native: SqlPart = natives.length
     ? { sql: `(${natives.map(() => "(chain = ? AND address = ?)").join(" OR ")})`, args: natives.flatMap((n) => [n.chain, n.address]) }
     : { sql: "0", args: [] };
-  const exactName = tickerIn(companies.get(MatchTier.exactName));
+  const exactCompany = tickerIn(companies.get(MatchTier.exact));
   const namePrefix = tickerIn(companies.get(MatchTier.namePrefix));
   const wordPrefix = tickerIn(companies.get(MatchTier.wordPrefix));
   const contains = q.length >= MIN_CONTAINS ? `(symbol ${LIKE} OR name ${LIKE})` : "0";
   return {
     sql: `CASE
-      WHEN address = ? OR ${native.sql} OR lower(symbol) = ? OR lower(json_extract(stock, '$.ticker')) = ? THEN ${MatchTier.exact}
-      WHEN lower(name) = ? OR ${exactName.sql} THEN ${MatchTier.exactName}
+      WHEN ${native.sql} THEN ${MatchTier.coin}
+      WHEN address = ? OR lower(symbol) = ? OR lower(json_extract(stock, '$.ticker')) = ? OR ${exactCompany.sql} THEN ${MatchTier.exact}
+      WHEN lower(name) = ? THEN ${MatchTier.exactName}
       WHEN symbol ${LIKE} OR json_extract(stock, '$.ticker') ${LIKE} THEN ${MatchTier.symbolPrefix}
       WHEN name ${LIKE} OR ${namePrefix.sql} THEN ${MatchTier.namePrefix}
       WHEN ${NAME_WORDS} ${LIKE} OR ${wordPrefix.sql} THEN ${MatchTier.wordPrefix}
       WHEN ${contains} THEN ${MatchTier.contains}
     END`,
     args: [
-      exactAddress(text),
       ...native.args,
+      exactAddress(text),
       q,
       q,
+      ...exactCompany.args,
       q,
-      ...exactName.args,
       `${like}%`,
       `${like}%`,
       `${like}%`,
@@ -105,6 +106,53 @@ export function matchTierSql(text: string): SqlPart {
       ...(q.length >= MIN_CONTAINS ? [`%${like}%`, `%${like}%`] : []),
     ],
   };
+}
+
+/**
+ * A cheap test every token matchTierSql places passes (a superset of it), run first so only those tokens are scored: the address,
+ * the coin, the companies the search names, and the text inside the symbol, ticker or name. A search shorter than three characters
+ * only matches at the start of the symbol, ticker, name or one of its words, so it tests those starts instead.
+ */
+export function matchFilterSql(text: string): SqlPart {
+  const q = searchText(text);
+  const like = likeText(q);
+  const company = tickerIn([...companyTickersByTier(text).values()].flat());
+  const natives = ChainKey.options.flatMap((c) => {
+    const wrapped = WRAPPED_NATIVE[c];
+    return wrapped && asciiLower(CHAINS[c].nativeSymbol) === q ? [{ chain: c, address: wrapped.address }] : [];
+  });
+  const starts = [" ", ...WORD_SEPARATORS];
+  // A search with a space or separator in it can match a word start the plain name doesn't show ("foo bar" in "Foo(Bar)").
+  const spaced = starts.some((c) => q.includes(c));
+  const short = q.length < MIN_CONTAINS;
+  const ticker = `(asset_class = 'stock' AND json_extract(stock, '$.ticker') ${LIKE})`;
+  const parts: SqlPart[] = [
+    { sql: "address = ?", args: [exactAddress(text)] },
+    ...natives.map((n) => ({ sql: "(chain = ? AND address = ?)", args: [n.chain, n.address] })),
+    company,
+    ...(short
+      ? [{ sql: `symbol ${LIKE}`, args: [`${like}%`] }, { sql: ticker, args: [`${like}%`] }, { sql: `name ${LIKE}`, args: [`${like}%`] }, wordStart(q, starts)]
+      : [
+          { sql: `symbol ${LIKE}`, args: [`%${like}%`] },
+          { sql: ticker, args: [`%${like}%`] },
+          { sql: `name ${LIKE}`, args: [`%${like}%`] },
+        ]),
+    ...(spaced ? [{ sql: `${NAME_WORDS} ${LIKE}`, args: [`% ${like}%`] }] : []),
+  ];
+  return { sql: `(${parts.map((p) => p.sql).join(" OR ")})`, args: parts.flatMap((p) => p.args) };
+}
+
+/**
+ * A name with a word starting with q, for a short search: one GLOB with the word starts as a character class (case folded by hand,
+ * GLOB minds case) instead of a LIKE per separator. Letters and digits only; anything else takes the LIKE per separator.
+ */
+function wordStart(q: string, starts: readonly string[]): SqlPart {
+  if (/^[a-z0-9]+$/.test(q)) {
+    const cls = `[${starts.filter((c) => c !== "-").join("")}-]`;
+    const text = [...q].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join("");
+    return { sql: "name GLOB ?", args: [`*${cls}${text}*`] };
+  }
+  return { sql: `(${starts.map(() => `name ${LIKE}`).join(" OR ")})`, args: starts.map((c) => `%${likeText(c)}${likeText(q)}%`) };
 }
 
 /** The search as an address the catalog keys: EVM addresses are stored in lower case, Solana mints as they are. */

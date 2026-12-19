@@ -31,6 +31,8 @@ import {
   type StrategyLane,
   CHAIN_STABLES,
   keepsRepresentation,
+  trustTier,
+  TrustTier,
   orderTokens,
   searchMatches,
   TokenQuery,
@@ -1170,7 +1172,8 @@ route("POST", "/assets/placement", ({ body }) => {
       symbol: t.symbol,
       issuer: commodityToken(t.chain, t.address)?.issuer ?? t.stock?.provider ?? null,
       kind: assetKindOf(t),
-      verified: t.verified || Boolean(t.stock),
+      // Placement rule 1 as the server reads it: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
+      verified: Boolean(t.stock) || trustTier(t) === TrustTier.vouched,
       native: t.stock || commodity ? true : null,
       halted: t.stock?.halted ?? false,
       chainEnabled: true,

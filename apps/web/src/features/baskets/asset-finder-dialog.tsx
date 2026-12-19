@@ -11,6 +11,8 @@ import {
   type PlacementOption,
   type PlacementRequest,
   type StableCoin,
+  TrustTier,
+  trustTier,
 } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -143,7 +145,8 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
       if (q.length < 2) return [];
       const byAsset = new Map<string, AssetRow>();
       for (const token of coins.data?.items ?? []) {
-        if (assetKindOf(token) !== "crypto") continue;
+        // Only what placement rule 1 counts as verified: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
+        if (assetKindOf(token) !== "crypto" || trustTier(token) !== TrustTier.vouched) continue;
         const key = assetGroupKey(token);
         const row = byAsset.get(key) ?? {
           query: key,
