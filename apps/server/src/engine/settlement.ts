@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { oweReturned } from "./owed.ts";
+import { committedOf, withdrawBatchId, withdrawChangeKey, withdrawReturnKey } from "./withdrawals.ts";
 
 /**
  * Where the pot money of a buy ends up. A batch takes money out of the pot (its credits are consumed) and hands each buy its
@@ -29,11 +31,17 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
-  const landed = e.txs.some((t) => t.label === "swap" && t.state === "confirmed");
-  if (landed) return { kind: "uncertain", reason: "a swap landed but the buy is not confirmed" };
+  // The transaction that moves the input: a buy's swap; every transaction of a withdrawal is its transfer.
+  const moves = (label: string) => label === "swap" || e.kind === "withdraw";
+  const landed = e.txs.some((t) => moves(t.label) && t.state === "confirmed");
+  if (landed)
+    return {
+      kind: "uncertain",
+      reason: `a ${e.kind === "withdraw" ? "transfer" : "swap"} landed but the ${e.kind === "withdraw" ? "withdrawal" : "buy"} is not confirmed`,
+    };
   // "Expired" is the RPC's answer, not a proof: a node without the transaction history answers a landed signature with nothing.
   // Its money is returned only once the owner checked the swap on an explorer (a repair with expiredVerified).
-  const expired = e.txs.find((t) => t.label === "swap" && t.state === "expired");
+  const expired = e.txs.find((t) => moves(t.label) && t.state === "expired");
   if (expired && !opts.expiredVerified) {
     return { kind: "uncertain", reason: `swap ${expired.signed.hash} was given up as expired; verify on an explorer that it never landed` };
   }
@@ -67,6 +75,7 @@ export function settleUnspent(
   reason: string,
   opts: { expiredVerified?: boolean /** Back as free money, not kept for the leg's token: its plan was superseded. */; free?: boolean } = {},
 ): Settlement {
+  if (committedOf(e)) return settleWithdrawal(store, e, opts);
   if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
   if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
   const spend = spendState(e, opts);
@@ -93,4 +102,50 @@ export function settleUnspent(
   // A buy that bought nothing leaves its token owed (catch-up off, money not reserved for it); a partial one bought its token.
   if (spend.amount === 0n && reservedFor === null && !opts.free) oweReturned(store, e);
   return { returned: refund };
+}
+
+/**
+ * A withdrawal that took money credited to strategies (ADR 0006) and sent nothing gives it back, once: the credits it took are open
+ * again and its change is withdrawn, so the books are as they were. If the change was spent meanwhile, the part of the last credit
+ * that was taken comes back as one credit instead. A sent withdrawal keeps them taken: the money left the wallet.
+ */
+function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified?: boolean }): Settlement {
+  const committed = committedOf(e)!;
+  const spend = spendState(e, opts);
+  if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
+  if (spend.amount > 0n) return { returned: 0n, held: "sent" };
+  const batch = withdrawBatchId(e.id);
+  const taken = store.db.prepare("SELECT COUNT(*) n FROM credits WHERE batch_id = ?").get(batch) as { n: number };
+  const refunded = store.db.prepare("SELECT 1 FROM credits WHERE source_execution_id = ?").get(withdrawReturnKey(e.id));
+  if (taken.n === 0 || refunded) return { returned: 0n, held: "already returned" };
+  const partial = committed.partial;
+  store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ? AND id != ?").run(batch, partial?.creditId ?? "");
+  if (partial) {
+    const dropped = store.db.prepare("DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL").run(withdrawChangeKey(e.id)).changes;
+    if (dropped > 0) store.db.prepare("UPDATE credits SET batch_id = NULL WHERE id = ? AND batch_id = ?").run(partial.creditId, batch);
+    else {
+      const c = store.db.prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE id = ?").get(partial.creditId) as
+        | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
+        | undefined;
+      if (c) {
+        store.db
+          .prepare(
+            "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, reserved_for_lane, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?)",
+          )
+          .run(
+            randomUUID(),
+            c.strategy_id,
+            e.walletId,
+            withdrawReturnKey(e.id),
+            e.assetIn,
+            partial.used,
+            "Returned: the withdrawal sent nothing",
+            c.reserved_for,
+            c.reserved_for_lane,
+            new Date().toISOString(),
+          );
+      }
+    }
+  }
+  return { returned: BigInt(committed.amount) };
 }

@@ -3527,6 +3527,7 @@ export const en = {
       ignored: "Set aside: under the {min} minimum",
       ignoredNoMin: "Set aside",
       closed: "Moved out when the strategy closed",
+      withdrawn: "Withdrawn by you",
       paused: "Strategy paused: taken when it's turned on",
       pausedLost: "Strategy paused: not taken later",
     },

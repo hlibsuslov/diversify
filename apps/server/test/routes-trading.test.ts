@@ -691,6 +691,8 @@ describe("POST /api/trade/execute", () => {
 
   it("queues a pending manual buy that stays on the wallet, in the current mode, and starts the executor", async () => {
     const w = await watchWallet(STRANGER);
+    // A manual buy spends only what is free on the wallet (ADR 0006): this one holds the coin, no strategy claims it.
+    app.chains.mock.injectDeposit(STRANGER, NATIVE, E18);
     const res = await call<Execution>("POST", "/api/trade/execute", trade(w.id));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({
@@ -783,6 +785,8 @@ describe("POST /api/withdraw", () => {
   it("queues a pending withdrawal to an address-book entry and starts the executor", async () => {
     const w = await keyedWallet();
     await toBook(COLD);
+    // A withdrawal takes only the free balance (ADR 0006): the wallet holds it, no strategy claims it.
+    app.chains.mock.injectDeposit(w.address, mUSD, 10_000_000n);
     const res = await call<Execution>("POST", "/api/withdraw", withdraw(w.id, COLD, { asset: mUSD, amount: "5000000" }));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({
@@ -807,6 +811,7 @@ describe("POST /api/withdraw", () => {
   it("the same idempotency key (a second click, a retried request) returns the first withdrawal, never a second one", async () => {
     const w = await keyedWallet();
     await toBook(COLD);
+    app.chains.mock.injectDeposit(w.address, mUSD, 10_000_000n);
     const body = withdraw(w.id, COLD, { asset: mUSD, amount: "5000000", idempotencyKey: "send-123:usdt", groupId: "send-123" });
     const [a, b] = await Promise.all([call<Execution>("POST", "/api/withdraw", body), call<Execution>("POST", "/api/withdraw", body)]);
     expect(a.body.id).toBe(b.body.id);
@@ -849,6 +854,7 @@ describe("POST /api/withdraw", () => {
   it("reports a group of withdrawals as one operation; only a failed one can be retried, by the owner, within a day", async () => {
     const w = await keyedWallet();
     await toBook(COLD);
+    app.chains.mock.injectDeposit(w.address, mUSD, 10_000n);
     const ids: string[] = [];
     for (const asset of [mUSD, NATIVE]) {
       const res = await call<Execution>(

@@ -1,0 +1,213 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { loadConfig } from "../src/config.ts";
+import { reconcileStrategy } from "../src/engine/reconcile.ts";
+
+// ADR 0006: a withdrawal takes only a wallet's free balance; money credited to strategies or owed to lanes needs the owner's
+// session, the master password and an explicit confirmation, and goes back to the strategies if nothing was sent.
+
+const E18 = 10n ** 18n;
+const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+const PASSWORD = "correct horse battery staple";
+const COLD = "0x1111111111111111111111111111111111111111";
+const USD = (n: number) => BigInt(Math.round(n * 1_000_000));
+type Err = { error: string; message: string };
+
+let dir: string;
+let app: App;
+let server: FastifyInstance;
+
+async function call<T = unknown>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await server.inject({ method: method as "POST", url, payload: body as object, headers });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+let w: Wallet;
+let s: Strategy;
+
+/** A wallet holding 10 mUSD, 6 of it credited to a strategy: 3 to buy with here, 3 owed to its BSC lane. Free: 4. */
+async function setup(): Promise<void> {
+  expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
+  w = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Deposits" })).body;
+  app.chains.mock.injectDeposit(w.address, NATIVE, E18);
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Basket", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+  s = (
+    await call<Strategy>("POST", "/api/strategies", {
+      name: "Stack",
+      enabled: false,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.body.id },
+    })
+  ).body;
+  expect(s.id).toBeTruthy();
+  // The balance lands without a deposit scan: the credits below are the whole of the books.
+  app.chains.mock.injectDeposit(w.address, mUSD, USD(10));
+  app.store.addCredit({ id: "c-here", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: USD(3).toString() });
+  app.store.db.prepare("UPDATE credits SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = 'c-here'").run();
+  app.store.addCredit({ id: "c-lane", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: USD(3).toString(), reservedForLane: "bsc" });
+  await call("POST", "/api/address-book", { chain: "mock", address: COLD, label: "Cold", password: PASSWORD });
+}
+
+const openSum = () => app.store.openCredits(s.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+const executions = () => app.store.listExecutions({ limit: 50, offset: 0 }).total;
+const body = (amount: bigint, extra: Record<string, unknown> = {}) => ({
+  walletId: w.id,
+  asset: mUSD,
+  amount: amount.toString(),
+  to: COLD,
+  confirm: true,
+  ...extra,
+});
+const live = () => app.store.updateSettings({ tradingMode: "live" });
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "diversify-withdraw-guard-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  server = await buildServer(app);
+  vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+  await setup();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await server.close();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("POST /api/withdraw takes only the free balance", () => {
+  it("over the free amount (credits owed to a lane count as committed): 409 with the free amount, nothing queued", async () => {
+    const res = await call<Err>("POST", "/api/withdraw", body(USD(5)));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("committed_funds");
+    expect(res.body.message).toContain("4");
+    expect(executions()).toBe(0);
+    expect(openSum()).toBe(USD(6));
+  });
+
+  it("at or below the free amount: queued as before, no credit touched", async () => {
+    expect((await call<Execution>("POST", "/api/withdraw", body(USD(1)))).status).toBe(200);
+    // The first one is in flight now: 3 of the 4 are still free.
+    expect((await call<Err>("POST", "/api/withdraw", body(USD(3) + 1n))).body.error).toBe("committed_funds");
+    expect((await call<Execution>("POST", "/api/withdraw", body(USD(3)))).status).toBe(200);
+    expect(openSum()).toBe(USD(6));
+  });
+
+  it("more than the wallet holds outside open operations: refused even with the password", async () => {
+    live();
+    const res = await call<Err>("POST", "/api/withdraw", body(USD(11), { spendCommitted: { password: PASSWORD } }));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("not_available");
+    expect(openSum()).toBe(USD(6));
+  });
+
+  it("taking committed money: a wrong password is 403, an API key of any scope is 403, paper mode is 409", async () => {
+    live();
+    const wrong = await call<Err>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: "nope" } }));
+    expect(wrong.status).toBe(403);
+    expect(wrong.body.error).toBe("bad_password");
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "agent", scope: "admin" });
+    const byKey = await call<Err>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }), {
+      authorization: `Bearer ${key.body.secret}`,
+    });
+    expect(byKey.status).toBe(403);
+    app.store.updateSettings({ tradingMode: "paper" });
+    const paper = await call<Err>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    expect(paper.status).toBe(409);
+    expect(paper.body.error).toBe("paper_mode");
+    expect(executions()).toBe(0);
+    expect(openSum()).toBe(USD(6));
+  });
+
+  it("the owner with the master password: queued, audited, and the extra amount consumed in the same write (once per key)", async () => {
+    live();
+    const req = body(USD(5), { spendCommitted: { password: PASSWORD }, idempotencyKey: "send-1:musd" });
+    const res = await call<Execution>("POST", "/api/withdraw", req);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // 4 free + 1 committed: the oldest credit (3) is taken, 2 of it comes back as change.
+    expect(openSum()).toBe(USD(5));
+    expect(app.store.openCredits(s.id).map((c) => c.id)).not.toContain("c-here");
+    const audit = app.store.listEvents({ type: "withdraw.committed", limit: 5 });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.data).toMatchObject({ executionId: res.body.id, committed: USD(1).toString() });
+    // The same request again: the same withdrawal, nothing consumed twice.
+    const again = await call<Execution>("POST", "/api/withdraw", req);
+    expect(again.body.id).toBe(res.body.id);
+    expect(openSum()).toBe(USD(5));
+    expect(executions()).toBe(1);
+  });
+
+  it("nothing sent (cancelled): the credits are back exactly as they were, change included", async () => {
+    live();
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    expect((await call("POST", `/api/executions/${res.body.id}/cancel`)).status).toBe(200);
+    expect(openSum()).toBe(USD(6));
+    expect(
+      app.store
+        .openCredits(s.id)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual(["c-here", "c-lane"]);
+    // A cancel is final; a failed one that took committed money is never retried: a new withdrawal asks again.
+    expect((await call<Err>("POST", `/api/executions/${res.body.id}/retry`)).status).toBe(409);
+  });
+
+  it("nothing sent after its change was spent: what it took is credited back, the change is not counted twice", async () => {
+    live();
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    const change = app.store.openCredits(s.id).find((c) => c.id !== "c-lane")!;
+    expect(app.store.consumeCredits([change.id], "batch-later")).toBe(1);
+    app.chains.mock.injectDeposit(w.address, mUSD, 0n);
+    // The executor refuses it before signing: the wallet no longer holds the amount.
+    vi.spyOn(app.chains.mock, "getBalance").mockResolvedValue(USD(1));
+    const done = await app.executor.drive(res.body.id);
+    expect(done.status).toBe("failed");
+    expect(done.txs).toHaveLength(0);
+    // 3 owed to the lane + the 1 the withdrawal took back (the 2 of change went into a batch).
+    expect(openSum()).toBe(USD(4));
+  });
+
+  it("sent: the credits stay taken and the books still balance (withdrawn)", async () => {
+    live();
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    const done = await app.executor.drive(res.body.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(openSum()).toBe(USD(5));
+    const ledger = reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === mUSD)!;
+    expect(ledger).toMatchObject({ withdrawn: USD(1).toString(), unexplained: "0" });
+  });
+
+  it("the chain's coin: never sent as 'the balance minus the fee' when it took committed money; it fails and the money goes back", async () => {
+    live();
+    app.store.addCredit({ id: "c-coin", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 / 2n).toString() });
+    const res = await call<Execution>("POST", "/api/withdraw", { ...body(E18), asset: NATIVE, spendCommitted: { password: PASSWORD } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(app.store.openCredits(s.id).some((c) => c.id === "c-coin")).toBe(false);
+    const done = await app.executor.drive(res.body.id);
+    expect(done.status).toBe("failed");
+    expect(done.txs).toHaveLength(0);
+    expect(app.store.openCredits(s.id).some((c) => c.id === "c-coin")).toBe(true);
+  });
+
+  it("a manual buy spends only the free balance too", async () => {
+    const res = await call<Err>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: mUSD,
+      assetOut: mBTC,
+      amountIn: USD(5).toString(),
+      slippageBps: 100,
+      dex: "auto",
+      confirm: true,
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("committed_funds");
+  });
+});

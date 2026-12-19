@@ -11,7 +11,7 @@ import { redactSecrets } from "../lib/redact.ts";
  * Reconciliation: checks every strategy's books (real money only) against the identity
  *
  *   deposited + transferred in = available + ignored + spent + in flight + kept as cash + unbacked + orphaned
- *                                + transferred out + released + unexplained
+ *                                + transferred out + released + withdrawn + unexplained
  *
  * per input asset, where deposited is what deposits and wallet fundings credited to the pot, available the open credits,
  * ignored the dust set aside, spent what confirmed buys paid, in flight what open buys hold, kept as cash the stablecoin share
@@ -61,6 +61,8 @@ export interface AssetLedger {
   released: string;
   /** Bought into this asset by the pot's conversions for a stock buy (see engine/conversion.ts). */
   convertedIn: string;
+  /** Sent off the wallet by withdrawals the owner confirmed with the master password (ADR 0006), net of their change. */
+  withdrawn: string;
   unexplained: string;
 }
 
@@ -169,6 +171,7 @@ interface Bucket {
   transferredOut: bigint;
   released: bigint;
   convertedIn: bigint;
+  withdrawn: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -185,6 +188,7 @@ const emptyBucket = (): Bucket => ({
   transferredOut: 0n,
   released: 0n,
   convertedIn: 0n,
+  withdrawn: 0n,
 });
 
 interface CreditDbRow {
@@ -223,10 +227,13 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     if (c.converted_from !== null) b.convertedIn += amount;
     else if (c.source_strategy_id !== null) b.transferredIn += amount;
     else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
+    // A withdrawal's change, or what one that sent nothing gave back: out of the withdrawn part again (ADR 0006).
+    if (c.source_execution_id?.startsWith("withdraw-")) b.withdrawn -= amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
     else if (c.batch_id.startsWith("released:")) b.released += amount;
+    else if (c.batch_id.startsWith("withdraw:")) b.withdrawn += amount;
     else b.consumed += amount;
   }
 
@@ -278,7 +285,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   const assets: AssetLedger[] = [];
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
-    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released;
+    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn;
     const unexplained = b.deposited + b.transferredIn + b.convertedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
@@ -296,6 +303,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       transferredOut: b.transferredOut.toString(),
       released: b.released.toString(),
       convertedIn: b.convertedIn.toString(),
+      withdrawn: b.withdrawn.toString(),
       unexplained: unexplained.toString(),
     });
   }

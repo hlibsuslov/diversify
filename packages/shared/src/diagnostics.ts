@@ -65,6 +65,8 @@ export const AssetLedger = z.object({
   released: BaseUnits,
   /** Bought by the pot's conversions into this asset for a stock buy (counted with deposited; absent from older servers). */
   convertedIn: BaseUnits.default("0"),
+  /** Sent off the wallet by a withdrawal the owner confirmed with the master password (ADR 0006); absent from older servers. */
+  withdrawn: BaseUnits.default("0"),
   unexplained: SignedUnits,
 });
 

@@ -28,6 +28,7 @@ import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { committedOf } from "./withdrawals.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
 import { buyFee } from "./fees.ts";
@@ -1137,6 +1138,8 @@ export class Executor {
           throw new PermanentError(`The wallet holds ${coin(balance)}, not enough for this transfer's network fee (${coin(reserve)}); nothing was sent`);
         }
         if (amount > balance - reserve) {
+          // Money taken from strategies' credits is all of it or none: sending less would leave the rest out of every pot.
+          if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
           amount = balance - reserve;
           this.setParams(e, { note: "Sent balance minus the network fee" });
         }

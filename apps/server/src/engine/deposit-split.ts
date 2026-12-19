@@ -5,7 +5,7 @@ export interface SplitCredit {
   amount: string;
   /** null: the lane it landed on; `cash`; another lane's chain; `released:<x>`: a reservation given back to the lane it landed on. */
   reservedForLane: string | null;
-  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy). */
+  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy); `withdraw:<execution>`. */
   batchId: string | null;
 }
 
@@ -36,7 +36,20 @@ const NOT_SENT = "A transfer is planned; nothing sent yet";
 const UNSENT: readonly BridgeState[] = ["PLANNED", "APPROVED"];
 /** A transfer in these states waits for the owner: not moving, so not in transit. */
 const STOPPED: readonly BridgeState[] = ["RECOVERY_REQUIRED", "REQUOTE_REQUIRED"];
-const ORDER: DepositPartStatus[] = ["scheduled", "bought", "returned", "cash", "held", "in_transit", "stopped", "arrived", "refunded", "ignored", "closed"];
+const ORDER: DepositPartStatus[] = [
+  "scheduled",
+  "bought",
+  "returned",
+  "cash",
+  "held",
+  "in_transit",
+  "stopped",
+  "arrived",
+  "refunded",
+  "ignored",
+  "closed",
+  "withdrawn",
+];
 
 type Piece = { chain: ChainKey; status: DepositPartStatus; amount: bigint; reason?: string };
 
@@ -50,6 +63,8 @@ function piecesOf(c: SplitCredit, ctx: SplitContext): Piece[] {
   const chain = lane === null ? ctx.chain : (lane as ChainKey);
   if (batch === null) return one(chain, lane === null ? "scheduled" : "held");
   if (batch.startsWith("transfer:")) return one(chain, "closed");
+  // Taken by a withdrawal the owner confirmed (ADR 0006); the change of a credit it took in part is a credit of its own.
+  if (batch.startsWith("withdraw:")) return one(chain, "withdrawn");
   if (batch.startsWith(LANE_BATCH)) {
     const t = ctx.transfer(batch.slice(LANE_BATCH.length));
     if (t?.landed === "dest" || (t?.landed !== "source" && t?.state === "DELIVERED")) return one(chain, "arrived");

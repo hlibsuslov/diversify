@@ -313,7 +313,7 @@ describe("primary wallet, blocked addresses, withdrawals, benchmark edges", () =
     const t = { asset: mBTC, amount: "1", to: "0x00000000000000000000000000000000000000dd", idempotencyKey: "k-123456", mode: "paper" as const };
     const a = queueWithdrawal(app.store, app.bus, w, t);
     const b = queueWithdrawal(app.store, app.bus, w, t);
-    expect(b).toEqual({ id: a.id, repeated: true });
+    expect(b).toEqual({ id: a.id, repeated: true, taken: [] });
   });
 
   it("a benchmark over the whole catalog (any class) counts a failed assessment as an error, not a status", async () => {
