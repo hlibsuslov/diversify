@@ -14,7 +14,8 @@ export class ApiError extends Error {
   }
 }
 
-type Query = Record<string, string | number | boolean | null | undefined>;
+// A list goes as one comma-separated value (TokenQuery.held).
+type Query = Record<string, string | number | boolean | readonly string[] | null | undefined>;
 
 interface RequestOptions {
   query?: Query;

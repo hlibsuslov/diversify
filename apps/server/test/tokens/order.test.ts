@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { TokenQuery } from "@diversify/shared";
+import type { TokenQuery, TokenSort } from "@diversify/shared";
 import { openDb, type Db } from "../../src/db/db.ts";
 import { tokenOrderBy } from "../../src/tokens/order.ts";
 
@@ -32,7 +32,7 @@ function add(r: Row): void {
   );
 }
 
-const order = (sort: TokenQuery["sort"], dir?: TokenQuery["dir"], limit = 100) =>
+const order = (sort: TokenSort, dir?: TokenQuery["dir"], limit = 100) =>
   (db.prepare(`SELECT symbol FROM tokens ORDER BY ${tokenOrderBy(sort, dir)} LIMIT ${limit}`).all() as { symbol: string }[]).map((r) => r.symbol);
 
 beforeEach(() => {
@@ -102,7 +102,7 @@ describe("tokenOrderBy", () => {
       });
     }
     db.exec("COMMIT");
-    const sorts: TokenQuery["sort"][] = ["liquidity", "volume", "marketCap", "change24h", "rank", "symbol", "updated"];
+    const sorts: TokenSort[] = ["liquidity", "volume", "marketCap", "change24h", "rank", "symbol", "updated"];
     for (const sort of sorts) {
       for (const dir of ["asc", "desc"] as const) {
         const sql = `SELECT * FROM tokens ORDER BY ${tokenOrderBy(sort, dir)} LIMIT 50 OFFSET 0`;

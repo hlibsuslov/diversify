@@ -17,7 +17,7 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@diversify/shared";
+import { CHAINS, NATIVE, orderTokens, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -187,13 +187,13 @@ function Picker({
   );
   const q = useDebounced(search.trim(), 250);
 
-  const baseQuery = sectionQuery(section, { chain, q, sort, trusted, ranked, limit: PAGE_SIZE });
-  const query = baseQuery ? { ...baseQuery, ...(all && { chain: undefined }), ...(assetClass && { assetClass }) } : null;
+  const taken = selection.mode === "multi" ? selection.taken : [];
+  const heldKeys = useMemo(() => taken.map(tokenRefKey), [taken]);
+  const baseQuery = sectionQuery(section, { chain, q, sort, trusted, ranked, limit: PAGE_SIZE, held: heldKeys });
+  // Every network: the server keeps testnets out, so a page and its count hold only what is shown.
+  const query = baseQuery ? { ...baseQuery, ...(all && { chain: undefined, mainnet: true }), ...(assetClass && { assetClass }) } : null;
   const main = useInfiniteTokens(query ?? {}, { enabled: query !== null });
-  const mainItems = useMemo(
-    () => (main.data?.pages ?? []).flatMap((p) => p.items).filter((token) => (all ? !CHAINS[token.chain].testnet : token.chain === chain)),
-    [all, chain, main.data],
-  );
+  const mainItems = useMemo(() => (main.data?.pages ?? []).flatMap((p) => p.items).filter((token) => all || token.chain === chain), [all, chain, main.data]);
   const hiddenCount = section === "popular" ? 0 : (main.data?.pages[0]?.hidden ?? 0);
   // What "Top N only" hides, listed after the rest once every trusted match is loaded.
   const hidden = useInfiniteTokens(
@@ -201,8 +201,7 @@ function Picker({
     { enabled: query !== null && hiddenCount > 0 && !main.hasNextPage && !main.isPlaceholderData },
   );
   const hiddenItems = useMemo(
-    () =>
-      hiddenCount > 0 ? (hidden.data?.pages ?? []).flatMap((p) => p.items).filter((token) => (all ? !CHAINS[token.chain].testnet : token.chain === chain)) : [],
+    () => (hiddenCount > 0 ? (hidden.data?.pages ?? []).flatMap((p) => p.items).filter((token) => all || token.chain === chain) : []),
     [all, chain, hidden.data, hiddenCount],
   );
   const recentTokens = useTokensOnChains(recent);
@@ -212,18 +211,23 @@ function Picker({
     return coin === "native" ? coinMatch(chain, q) : coin === "wrapped" ? nativeMatch(chain, q) : null;
   }, [all, assetClass, section, coin, chain, q]);
   const nativeToken = useToken(chain, native && native.address !== NATIVE ? native.address : undefined);
-  const taken = selection.mode === "multi" ? selection.taken : [];
-  const takenKeys = useMemo(() => new Set(taken.map(tokenRefKey)), [taken]);
+  const takenKeys = useMemo(() => new Set(heldKeys), [heldKeys]);
   const room = selection.mode === "multi" ? selection.room : 1;
 
   const built = useMemo(() => {
     if (section === "recent")
       return buildEntries(
-        recentTokens.filter((tk) => matchesText(tk, q)),
+        // Newest first; a search ranks them as the catalog would.
+        q
+          ? orderTokens(
+              recentTokens.filter((tk) => matchesText(tk, q)),
+              { q, held: heldKeys },
+            )
+          : recentTokens,
         { acrossChains: all },
       );
     return buildEntries(mainItems, { native, acrossChains: all }).map((e) => (e.kind === "native" && !e.token ? { ...e, token: nativeToken.data ?? null } : e));
-  }, [all, section, recentTokens, q, mainItems, native, nativeToken.data]);
+  }, [all, section, recentTokens, q, heldKeys, mainItems, native, nativeToken.data]);
   // Everything at once is grouped by kind, what the owner picks first; a quick section is one kind or the owner's own list.
   const groups = useMemo(() => pickerGroups(built, { section, q }), [section, q, built]);
   const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups]);

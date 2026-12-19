@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
   AssetKind,
+  assetGroupKey,
+  assetKindOf,
   COMMODITY_TOKENS,
   ETF_TICKERS,
   type ChainKey,
@@ -9,6 +11,8 @@ import {
   type PlacementOption,
   type PlacementRequest,
   type StableCoin,
+  TrustTier,
+  trustTier,
 } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +27,7 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { Notice } from "@/components/common/notice";
 import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
-import { usePlacement, useRepresentations } from "@/hooks/use-tokens";
+import { usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -33,6 +37,8 @@ const ANYWHERE = "any";
 
 interface AssetRow {
   query: string;
+  /** A crypto suggestion: its best token, which the placement starts from (with the asset's other deployments). */
+  token?: { chain: ChainKey; address: string };
   ticker: string;
   name: string | null;
   issuers: string[];
@@ -120,6 +126,10 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
   const t = useT();
   const shares = kind === "stock" || kind === "etf";
   const groups = useRepresentations(search, { enabled: shares });
+  const q = search.trim();
+  // Crypto: the catalog's ranked search (the picker's), one row per asset (assetGroupKey), placed from its best token.
+  const coins = useTokens({ q, assetClass: "crypto", mainnet: true, limit: 30 }, { enabled: kind === "crypto" && q.length >= 2 });
+  const fetching = shares ? groups.isFetching : kind === "crypto" && coins.isFetching;
   const rows = useMemo<AssetRow[]>(() => {
     if (kind === "commodity") {
       const byUnderlying = new Map<string, AssetRow>();
@@ -132,8 +142,24 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
       return [...byUnderlying.values()];
     }
     if (kind === "crypto") {
-      const q = search.trim();
-      return q.length >= 2 ? [{ query: q, ticker: q.toUpperCase(), name: null, issuers: [], chains: [] }] : [];
+      if (q.length < 2) return [];
+      const byAsset = new Map<string, AssetRow>();
+      for (const token of coins.data?.items ?? []) {
+        // Only what placement rule 1 counts as verified: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
+        if (assetKindOf(token) !== "crypto" || trustTier(token) !== TrustTier.vouched) continue;
+        const key = assetGroupKey(token);
+        const row = byAsset.get(key) ?? {
+          query: key,
+          token: { chain: token.chain, address: token.address },
+          ticker: token.symbol.toUpperCase(),
+          name: token.name,
+          issuers: [],
+          chains: [],
+        };
+        row.chains = [...new Set([...row.chains, token.chain])];
+        byAsset.set(key, row);
+      }
+      return [...byAsset.values()].slice(0, 8);
     }
     return (groups.data ?? [])
       .filter((g) => ETF_TICKERS.has(g.underlying) === (kind === "etf"))
@@ -144,7 +170,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
         issuers: [...new Set(g.representations.map((r) => r.provider))],
         chains: [...new Set(g.representations.map((r) => r.chain as ChainKey))],
       }));
-  }, [kind, search, groups.data, t]);
+  }, [kind, q, coins.data, groups.data, t]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -157,7 +183,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
           autoFocus
         />
       )}
-      {shares && groups.isFetching && rows.length === 0 && <Skeleton className="h-14 w-full" />}
+      {fetching && rows.length === 0 && <Skeleton className="h-14 w-full" />}
       {rows.length > 0 ? (
         <ul className="flex flex-col">
           {rows.map((r) => (
@@ -185,7 +211,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
           ))}
         </ul>
       ) : (
-        shares && search.trim().length >= 2 && !groups.isFetching && <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>
+        kind !== "commodity" && q.length >= 2 && !fetching && <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>
       )}
     </div>
   );
@@ -201,7 +227,7 @@ function PlacementView({ asset, onBack, add }: { asset: AssetRow; onBack: () => 
   const req: PlacementRequest | null =
     Number.isFinite(buyUsd) && buyUsd > 0
       ? {
-          query: asset.query,
+          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query }),
           buyUsd,
           ...(deposit !== ANYWHERE && { deposit: DEPOSITS.find((d) => `${d.chain}:${d.coin}` === deposit) }),
         }
