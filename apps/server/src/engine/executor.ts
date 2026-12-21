@@ -500,7 +500,7 @@ export class Executor {
     if (this.simulatedFunds(e)) return "paper";
     if (e.parentId) return this.store.getExecution(e.parentId)?.mode ?? "paper";
     const live = this.config.allowLive && this.store.getSettings().tradingMode === "live";
-    // A one-time run's buys keep the mode they were confirmed in: paper stays paper; live goes live only while live is still on.
+    // A one-time run's buys, and what a person asked for, keep the mode they were confirmed in: paper stays paper; live goes live only while live is still on.
     if (e.params.runMode === "paper") return "paper";
     return live ? "live" : "paper";
   }
@@ -625,6 +625,10 @@ export class Executor {
     const settings = this.store.getSettings();
     if (!(this.config.allowLive && settings.tradingMode === "live" && e.mode === "live")) {
       throw new PermanentError("Live trading is not enabled");
+    }
+    // What a person confirmed is signed live only when it was confirmed live. One queued before that was stored can't tell.
+    if ((e.kind === "manual_buy" || e.kind === "withdraw" || isClose(e)) && e.params.runMode !== "live") {
+      throw new PermanentError("The mode this was confirmed in was not stored, so it is not sent live: start it again");
     }
   }
 

@@ -129,7 +129,9 @@ async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items = 
 }
 
 /** Queues an execution as the planner or the trade routes do (default: a manual buy of 0.1 coin of mBTC, $60). */
+/** What a person asked for keeps the mode it was confirmed in (runMode), as every route that queues one stores it. */
 function queue(w: { id: string; chain: ChainKey }, e: Partial<NewExecution> = {}): ExecutionRow {
+  const confirmed = ["manual_buy", "withdraw"].includes(e.kind ?? "manual_buy") ? { runMode: app.store.getSettings().tradingMode } : {};
   const row = app.store.insertExecution({
     kind: "manual_buy",
     mode: "paper",
@@ -143,8 +145,8 @@ function queue(w: { id: string; chain: ChainKey }, e: Partial<NewExecution> = {}
     assetOut: mBTC,
     amountIn: (E18 / 10n).toString(),
     toAddress: null,
-    params: {},
     ...e,
+    params: { ...confirmed, ...e.params },
   });
   expect(row).not.toBeNull();
   return row!;
@@ -1723,6 +1725,26 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
       expect(done).toMatchObject({ status: "confirmed", mode: "live" });
       expect(done.txs.map((t) => [t.label, t.state])).toEqual([["swap", "confirmed"]]);
       expect(await testnet!.getBalance(w.address, mBTC)).toBe(BigInt(done.actualOut!));
+    });
+
+    it.each(["manual_buy", "withdraw"] as const)("a %s confirmed on paper stays on paper after live was switched on", async (kind) => {
+      const w = await wallet("sepolia");
+      const e = queue(w, { kind, ...(kind === "withdraw" ? { assetOut: null, toAddress: COLD } : {}) });
+      live();
+      const sign = vi.spyOn(testnet!, "sign");
+      expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it.each(["manual_buy", "withdraw"] as const)("a %s queued before the mode was stored fails instead of signing live", async (kind) => {
+      const w = await wallet("sepolia");
+      const e = queue(w, { kind, params: { runMode: undefined }, ...(kind === "withdraw" ? { assetOut: null, toAddress: COLD } : {}) });
+      live();
+      const sign = vi.spyOn(testnet!, "sign");
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "failed", txs: [] });
+      expect(done.error).toMatch(/not stored.*start it again/i);
+      expect(sign).not.toHaveBeenCalled();
     });
 
     it("stops before the simulation when the switch goes off while the trade is quoted", async () => {

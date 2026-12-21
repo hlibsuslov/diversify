@@ -263,8 +263,9 @@ export function queueConvert(
           ...(leg.minOut !== null ? { floorOut: leg.minOut.toString(), floorIn: leg.amount.toString() } : {}),
           // A route that can't pay the recipient directly buys to the wallet and sends on: the money still ends up where the owner chose.
           ...(q.to ? { delivery: "direct_or_forward" } : {}),
-          // One a key confirmed in paper mode never goes out live, whatever the mode is when its turn comes.
-          ...(keySend ? { apiSend: keySend, runMode: mode } : {}),
+          // One confirmed on paper never goes out live, whatever the mode is when its turn comes.
+          runMode: mode,
+          ...(keySend ? { apiSend: keySend } : {}),
         },
       });
       if (e) executions.push(e);
