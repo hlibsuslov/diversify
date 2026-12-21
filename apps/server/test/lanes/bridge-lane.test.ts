@@ -10,6 +10,7 @@ import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
+import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 import { depositOf } from "./rig.ts";
@@ -675,5 +676,38 @@ describe("the owner settles a transfer that asked for recovery", () => {
     expect((await w.rig.call("POST", `/api/crosschain/bridges/${id}/resolve`, { confirm: true, outcome: "bogus" })).status).toBe(400);
     const done = await w.rig.call<{ state: string }>("POST", `/api/crosschain/bridges/${id}/resolve`, body);
     expect(done).toMatchObject({ status: 200, body: { state: "SETTLED" } });
+  });
+});
+
+describe("the books of a lane transfer", () => {
+  const books = () => reconcileStrategy(store(), w.strategy.id)!;
+  const line = (asset: string) => books().assets.find((a) => a.asset === asset);
+
+  it("agree at every step: the money that left is moved out, what arrived is moved in, and neither is a deposit", async () => {
+    const { id, amount, destAsset } = await started();
+    expect(books().balanced).toBe(true);
+    expect(line(ethUsdc())).toMatchObject({ deposited: usd(40).toString(), movedOut: amount, unexplained: "0" });
+    await toPending(id);
+    expect(books().balanced).toBe(true);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    const paid = fill(op(id));
+    await step(id);
+    await step(id);
+    expect(op(id).state).toBe("SETTLED");
+    expect(books().balanced).toBe(true);
+    expect(line(destAsset)).toMatchObject({ deposited: "0", movedIn: paid.amount, available: paid.amount, unexplained: "0" });
+  });
+
+  it("claim on each wallet only what is there: one asset of two lanes is never added up on one of them", async () => {
+    // Both chains' coin has the same asset name; the balance of a wallet covers its own lane's claim only.
+    store().addCredit({ strategyId: w.strategy.id, walletId: w.eth.id, depositId: null, asset: "native", amount: "5" });
+    store().addCredit({ strategyId: w.strategy.id, walletId: w.bsc.id, depositId: null, asset: "native", amount: "7" });
+    const report = await reconcile(store(), w.rig.app.chains);
+    expect(report.wallets.filter((c) => c.asset === "native").map((c) => [c.walletId, c.claimed])).toEqual(
+      expect.arrayContaining([
+        [w.eth.id, "5"],
+        [w.bsc.id, "7"],
+      ]),
+    );
   });
 });

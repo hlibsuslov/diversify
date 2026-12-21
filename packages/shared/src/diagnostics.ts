@@ -67,6 +67,9 @@ export const AssetLedger = z.object({
   convertedIn: BaseUnits.default("0"),
   /** Sent off the wallet by a withdrawal the owner confirmed with the master password (ADR 0006); absent from older servers. */
   withdrawn: BaseUnits.default("0"),
+  /** Brought from the strategy's other chains by lane transfers (arrivals and refunds; counted with deposited), and taken by them; absent from older servers. */
+  movedIn: BaseUnits.default("0"),
+  movedOut: BaseUnits.default("0"),
   unexplained: SignedUnits,
 });
 

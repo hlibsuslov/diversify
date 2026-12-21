@@ -1740,6 +1740,8 @@ export interface TxRecord {
   /** Consecutive "expired" answers so far; the tx is only given up on after several, spaced apart (see Executor.track). */
   expiredChecks?: number;
   lastExpiredCheckAt?: number;
+  /** Expired, and the chain proved it never landed and never can (engine/stuck.ts): its money is unspent, not uncertain. */
+  neverLanded?: true;
 }
 
 export interface ExecutionRow extends Execution {
