@@ -4,6 +4,7 @@ import { errorCodeInfo, errorCodePath, ErrorFamily } from "./error-codes.ts";
 import { ErrorFixOption, MONEY_IN_TRANSIT, suggestFixes, type FixContext } from "./error-fixes.ts";
 import { groupErrors } from "./error-groups.ts";
 import { FailureFacts, failureFactsOf } from "./failure-facts.ts";
+import type { LimitHit } from "./limits.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 
 const Seen = {
@@ -67,6 +68,8 @@ export interface FailureSeen {
   subject: string;
   /** The buy's size, when it was known. */
   usd: number | null;
+  /** The limit it ran into, in the engine's own numbers; absent on old rows and on the notes of single attempts. */
+  limitHit?: LimitHit | null;
 }
 export interface ReportStrategy {
   name: string;

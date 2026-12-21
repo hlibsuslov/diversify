@@ -1,5 +1,6 @@
 import { errorCodeInfo, errorCodeOf, UNKNOWN_ERROR_CODE } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
+import { slippageRevert } from "../src/chains/evm/errors.ts";
 import { MarketOffTwapError, NotTokenError, VaultPoolsNotAllowedError } from "../src/chains/evm/errors.ts";
 import { DirectUnsupportedError } from "../src/chains/types.ts";
 import { programFailure, SwapSimulationError } from "../src/chains/solana/program-error.ts";
@@ -12,6 +13,14 @@ import { VaultLockedError } from "../src/vault/vault.ts";
  * group); a new failure in one of these files gets a line here, so nothing the owner can meet reads "Unrecognised error".
  */
 const defer = (reason: string) => `Deferred: ${reason}; returned to the pot`;
+
+/** The text the driver records for a swap whose simulation logged these lines. */
+const swapText = (logs: string[], venue?: string) => {
+  const error = "Instruction 3: custom program error";
+  return new SwapSimulationError("Simulation failed (swap)", error, { ...programFailure(error, logs), ...(venue ? { venue } : {}) }).message;
+};
+const jupiter = (code: number) => `Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 failed: custom program error: 0x${code.toString(16)}`;
+const DLMM_6020 = "Program dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n failed: custom program error: 0x1784";
 
 const BUY: Record<string, readonly [string, string][]> = {
   "engine/buy-checks.ts": [
@@ -138,6 +147,22 @@ const BUY: Record<string, readonly [string, string][]> = {
     ],
     ["Jupiter quote failed (HTTP 400): The token IBMx is not tradable", "DVF-BUY-002"],
     ["Balance is within the gas reserve (SOL)", "DVF-FND-002"],
+  ],
+  "chains/solana/program-error.ts, engine/scheduler.ts (ADR 0008)": [
+    [swapText(["Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 failed: custom program error: 0x1771"]), "DVF-BUY-004"],
+    [`${swapText(["Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 failed: custom program error: 0x1771"])} (retrying)`, "DVF-BUY-004"],
+    [
+      defer(`the price kept moving past the quote: ${swapText(["Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 failed: custom program error: 0x1771"])}`),
+      "DVF-BUY-004",
+    ],
+    [swapText([DLMM_6020], "Meteora DLMM Pro"), "DVF-BUY-005"],
+    [defer(`a venue in the route kept failing: ${swapText([DLMM_6020], "Meteora DLMM Pro")}`), "DVF-BUY-005"],
+    ...[6016, 6020, 6022].map((code): [string, string] => [swapText([jupiter(code)]), "DVF-BUY-005"]),
+    ...[6015, 6021].map((code): [string, string] => [swapText([jupiter(code)]), "DVF-BUY-006"]),
+    // An EVM router's own word for the floor: no program and no number.
+    [new SwapSimulationError("Simulation failed (swap)", "Too little received", slippageRevert("Too little received")!).message, "DVF-BUY-004"],
+    [new SwapSimulationError("Simulation failed (swap)", "Return amount is not enough", slippageRevert("Return amount is not enough")!).message, "DVF-BUY-004"],
+    ["Paused until 14:05 UTC: Not enough SOL for network fees", "DVF-FND-002"],
   ],
   "chains/evm, chains/solana": [
     ["Uniswap's transaction fails the safety check: The swap takes a fee", "DVF-BUY-015"],

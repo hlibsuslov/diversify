@@ -28,6 +28,8 @@ export const FIX_SETTINGS = {
   "stockRules.maxPremiumPct": "pct",
   "stockRules.maxLastClosePremiumPct": "pct",
   pricingPolicy: null,
+  retryMinutes: "min",
+  protectionMode: null,
 } as const;
 export const FixSetting = z.enum(Object.keys(FIX_SETTINGS) as [keyof typeof FIX_SETTINGS, ...(keyof typeof FIX_SETTINGS)[]]);
 export type FixSetting = z.infer<typeof FixSetting>;
@@ -37,6 +39,8 @@ export const FIX_TEXT = {
   wait_retry: { title: "Wait", tradeoff: "The engine tries again by itself; your money stays put." },
   wait_session: { title: "Wait for the US session", tradeoff: "Prices usually come closest to the share then; the money waits in the pot." },
   wait_gather: { title: "Let the money gather", tradeoff: "One larger buy costs less than several small ones; it happens later." },
+  longer_retry: { title: "Keep trying longer", tradeoff: "Tries again within the same limits for up to {value}; the buy may come later." },
+  protection_mode: { title: "Choose a wider protection mode", tradeoff: "Sets the limits together; buys go through more often, sometimes at a worse price." },
   raise_slippage: { title: "Raise the slippage limit", tradeoff: "More buys go through, but each may fill up to {value} worse than quoted." },
   raise_impact: { title: "Raise the price impact limit", tradeoff: "The buy goes through, but may move the price against you by up to {value}." },
   smaller_buys: { title: "Buy in smaller parts", tradeoff: "Caps every token's buy, not only this one's; more network fees and more time." },
@@ -68,7 +72,7 @@ export const ErrorFixOption = z.object({
   setting: z
     .object({
       field: FixSetting,
-      unit: z.enum(["bps", "pct", "usd"]).nullable(),
+      unit: z.enum(["bps", "pct", "usd", "min"]).nullable(),
       current: z.number().nullable(),
       suggested: z.number().nullable(),
     })
@@ -100,6 +104,10 @@ export const MONEY_IN_TRANSIT = "DVF-BRG-005";
 /** From this many failed buys of one token on, waiting alone is no longer the first advice. */
 const REPEATED = 3;
 /** The highest limits a suggestion ever names; past them another token is the better answer. */
+/** In production 4 of 5 buys refused at their swap went through at the same limit 28 to 32 minutes later (docs/research/2026-12-21-execution.md). */
+const LONGEST_RETRY_MIN = 60;
+/** 0.5% covers ordinary drift only; below this the Balanced mode is wider (protection.ts). */
+const BALANCED_SLIPPAGE_BPS = 100;
 const CEILING = { slippageBps: 300, maxPriceImpactBps: 500, maxFeePct: 10, premiumPct: 10 } as const;
 
 /**
@@ -122,8 +130,11 @@ export function suggestionAllowed(field: FixSetting, value: number, current: num
       return current === null || value < current;
     case "minTradeUsd":
       return true;
+    case "retryMinutes":
+      return value <= LONGEST_RETRY_MIN;
     // Only ever opened, never filled in.
     case "dailyCapUsd":
+    case "protectionMode":
     case "pricingPolicy":
       return false;
   }
@@ -135,7 +146,7 @@ export const fixSettingsOf = (s: Pick<Strategy, (typeof OWN_SETTINGS)[number] | 
   "stockRules.maxPremiumPct": s.stockRules.maxPremiumPct,
   "stockRules.maxLastClosePremiumPct": s.stockRules.maxLastClosePremiumPct,
 });
-const OWN_SETTINGS = ["slippageBps", "maxPriceImpactBps", "maxFeePct", "maxTradeUsd", "minTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
+const OWN_SETTINGS = ["retryMinutes", "slippageBps", "maxPriceImpactBps", "maxFeePct", "maxTradeUsd", "minTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
 
 const SLIPPAGE_STEPS = [50, 100, 150, 200, 300] as const;
 
@@ -144,8 +155,8 @@ const editPath = (page: string, id: string) => `${page}?edit=${encodeURIComponen
 /** A limit the measured value passes with a little room, rounded up to `step` percent. */
 const roomFor = (measuredPct: number, step = 0.5) => Math.ceil(Number(((measuredPct * 1.1) / step).toFixed(6))) * step;
 /** "4.5%" or "$90": a value in the API's unit as a person reads it. */
-export const fixValueText = (value: number, unit: "bps" | "pct" | "usd" | null): string =>
-  unit === "usd" ? `$${value.toLocaleString("en-US")}` : `${unit === "bps" ? value / 100 : value}%`;
+export const fixValueText = (value: number, unit: "bps" | "pct" | "usd" | "min" | null): string =>
+  unit === "min" ? `${value} min` : unit === "usd" ? `$${value.toLocaleString("en-US")}` : `${unit === "bps" ? value / 100 : value}%`;
 /** Dollars rounded down (or up) to two leading digits, whole dollars below 100: 437 reads as 430 (440). */
 function roundUsd(usd: number, round: "floor" | "ceil"): number {
   const unit = 10 ** Math.max(0, Math.floor(Math.log10(usd)) - 1);
@@ -190,13 +201,20 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
   const repeated = ctx.repeats >= REPEATED;
   const measured = facts?.measured ?? null;
 
+  const longer = raise("longer_retry", "retryMinutes", LONGEST_RETRY_MIN);
+
   switch (info.code) {
     case "DVF-BUY-004": {
       const now = ctx.settings.slippageBps;
       const next = typeof now === "number" ? (SLIPPAGE_STEPS.find((s) => s > now) ?? null) : null;
       const higher = raise("raise_slippage", "slippageBps", next);
-      return choose(repeated ? [...higher, otherToken, wait()] : [wait(), ...higher]);
+      if (!repeated) return choose([wait(), ...higher]);
+      const tight = typeof now === "number" && now < BALANCED_SLIPPAGE_BPS;
+      return choose([...(tight ? [setting("protection_mode", "protectionMode", null), ...longer] : [...longer, ...higher]), otherToken, wait()]);
     }
+    // Tried again around the venue that failed: more time helps before another token does.
+    case "DVF-BUY-005":
+      return choose(repeated ? [...longer, otherToken, wait()] : [wait(), otherToken]);
     case "DVF-BUY-008": {
       const higher = raise("raise_impact", "maxPriceImpactBps", measured === null ? null : Math.round(roomFor(measured) * 100));
       const size = facts?.buyUsd && facts.allowed && measured ? roundUsd((facts.buyUsd * facts.allowed * 0.9) / measured, "floor") : null;
@@ -258,7 +276,6 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
     // The token or its route is the trouble: worth waiting for once or twice, not for weeks.
     case "DVF-BUY-001":
     case "DVF-BUY-002":
-    case "DVF-BUY-005":
     case "DVF-BUY-006":
     case "DVF-BUY-007":
     case "DVF-BUY-012":

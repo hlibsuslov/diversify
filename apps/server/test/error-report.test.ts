@@ -9,6 +9,7 @@ import { type App, createApp } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { getBridgeOp, insertBridgeOp, publicBridgeOp } from "../src/db/bridge-store.ts";
+import { publicExecution } from "../src/db/store.ts";
 import { errorReport } from "../src/engine/error-report.ts";
 
 const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address) as [string, string, string];
@@ -140,12 +141,13 @@ describe("GET /api/errors", () => {
       [mETH, 1],
     ]);
     expect(own.fixes[0]).toMatchObject({
-      id: "raise_slippage",
+      id: "longer_retry",
       best: true,
-      setting: { field: "slippageBps", current: 100, suggested: 150 },
-      href: `/strategies?edit=${strategyId}&set=slippageBps&value=150`,
+      setting: { field: "retryMinutes", unit: "min", current: 30, suggested: 60 },
+      href: `/strategies?edit=${strategyId}&set=retryMinutes&value=60`,
     });
-    expect(own.fixes[1]).toMatchObject({ id: "replace_token", href: `/strategies/baskets?edit=${basketId}` });
+    expect(own.fixes[1]).toMatchObject({ id: "raise_slippage", setting: { field: "slippageBps", current: 100, suggested: 150 } });
+    expect(own.fixes[2]).toMatchObject({ id: "replace_token", href: `/strategies/baskets?edit=${basketId}` });
     // The owner's own manual buy is listed, with no strategy to change.
     expect(codes[1]!.strategies).toMatchObject([{ strategyId: null, name: null, fixes: [] }]);
     expect(JSON.stringify(app.store.getStrategy(strategyId))).toBe(before);
@@ -210,6 +212,27 @@ describe("GET /api/errors", () => {
     execution("skipped", mBTC, SLIPPAGE);
     app.store.setStrategyLifecycle(strategyId, "archived");
     expect((await report()).codes[0]!.strategies[0]).toMatchObject({ name: "Weekly", fixes: [] });
+  });
+
+  it("reads the numbers and the failed program the engine kept with the buy", async () => {
+    const params = (id: string, p: object) => app.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(p), id);
+    const e = execution("skipped", mBTC, "Price impact is over the limit");
+    params(e.id, { errorCode: "price_impact", limitHit: { kind: "price_impact", measured: 4.2, limit: 3, unit: "pct" } });
+    const bare = 'On-chain failure (swap): {"InstructionError":[3,{"Custom":6020}]}';
+    const failure = { kind: "route", programId: "dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n", venue: null, code: 6020, name: null, venues: [], onChain: true };
+    const named = execution("failed", mETH, bare);
+    params(named.id, { swapFailure: failure });
+    // The program is not named, or it belongs to an earlier, simulated try: no cause is claimed.
+    params(execution("failed", mETH, bare).id, { swapFailure: { ...failure, programId: null } });
+    params(execution("failed", mETH, bare).id, { swapFailure: { ...failure, onChain: false } });
+    const { codes } = await report();
+    expect(codes.map((c) => [c.code, c.count]).sort()).toEqual([
+      ["DVF-BUY-005", 1],
+      ["DVF-BUY-008", 1],
+      ["DVF-TX-006", 2],
+    ]);
+    expect(codes.find((c) => c.code === "DVF-BUY-008")!.strategies[0]!.facts).toMatchObject({ limit: "price_impact", measured: 4.2, allowed: 3 });
+    expect(publicExecution(app.store.getExecution(named.id)!).dvfCode).toBe("DVF-BUY-005");
   });
 
   it("one buy that keeps retrying is one buy: no advice to loosen a limit, and nothing in the strategy's health", async () => {
@@ -330,6 +353,6 @@ describe("strategyHealth", () => {
     expect(strategyHealth(await report(), strategyId)).toEqual([]);
     // Settled every time, yet it keeps happening: a change is worth proposing.
     for (let i = 0; i < 3; i++) execution("skipped", mBTC, SLIPPAGE, 45_000 + i);
-    expect(strategyHealth(await report(), strategyId)).toMatchObject([{ resolved: true, best: { id: "raise_slippage" } }]);
+    expect(strategyHealth(await report(), strategyId)).toMatchObject([{ resolved: true, best: { id: "longer_retry" } }]);
   });
 });

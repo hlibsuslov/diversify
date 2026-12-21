@@ -41,7 +41,7 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
-  errorCodeOf,
+  executionErrorCode,
   LimitHit,
   SwapFailure,
   redactSecrets,
@@ -1841,6 +1841,7 @@ function lifecycleOf(
   attempts: number,
   kind: Execution["kind"],
 ): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit" | "swapFailure"> {
+  const swapFailure = SwapFailure.safeParse(params.swapFailure).data ?? null;
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1887,9 +1888,12 @@ function lifecycleOf(
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
     errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
     // A success or a cancel is not a failure, whatever text it kept.
-    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
+    dvfCode:
+      status === "confirmed" || status === "cancelled"
+        ? null
+        : executionErrorCode({ error, errorCode: typeof params.errorCode === "string" ? params.errorCode : null, swapFailure }),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
-    swapFailure: SwapFailure.safeParse(params.swapFailure).data ?? null,
+    swapFailure,
     limitHit: status === "confirmed" || status === "cancelled" ? null : (LimitHit.safeParse(params.limitHit).data ?? null),
   };
 }

@@ -5,6 +5,9 @@ import {
   type ChainKey,
   BRIDGE_TERMINAL,
   errorCodeOf,
+  executionErrorCode,
+  LimitHit,
+  SwapFailure,
   type ErrorReport,
   type ErrorReportQuery,
   type FailureSeen,
@@ -13,6 +16,7 @@ import {
   redactSecrets,
   type ReportStrategy,
 } from "@diversify/shared";
+import type { z } from "zod";
 import type { App } from "../app.ts";
 import { type BridgeOpRow, listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -44,6 +48,10 @@ interface FailedRow {
   usd_value: number | null;
 }
 
+/** An object the engine kept in a row's params; null when there is none, or it is from another version. */
+const kept = <T extends z.ZodType>(schema: T, json: string | null): z.output<T> | null =>
+  json === null ? null : (schema.safeParse(JSON.parse(json)).data ?? null);
+
 /** What a later success settles: the same strategy (or wallet) doing the same thing with the same token. */
 const subjectOf = (r: FailedRow) => [r.strategy_id ?? r.wallet_id, r.kind, r.chain, r.asset_out ?? r.asset_in].join("|");
 
@@ -53,8 +61,7 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   const since = new Date(now - q.days * DAY_MS).toISOString();
   const failures: FailureSeen[] = [];
   const columns = "e.id, e.kind, e.chain, e.strategy_id, e.wallet_id, e.asset_in, e.asset_out, e.usd_value";
-  const add = (r: FailedRow, text: string, at: string, hint: string | null): string | null => {
-    const code = errorCodeOf(text, hint);
+  const add = (r: FailedRow, text: string, at: string, code: string | null, limitHit: LimitHit | null = null): string | null => {
     if (code)
       failures.push({
         code,
@@ -66,6 +73,7 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
         token: r.asset_out ?? r.asset_in,
         subject: subjectOf(r),
         usd: r.usd_value,
+        limitHit,
       });
     return code;
   };
@@ -80,22 +88,31 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   const noted = new Map<string, number[]>();
   for (const r of attempts) {
     const text = r.message.replace(/^Attempt \d+ failed: /, "");
-    const key = `${r.id}|${errorCodeOf(text)}`;
+    const code = errorCodeOf(text);
+    const key = `${r.id}|${code}`;
     const times = noted.get(key) ?? [];
     if (r.waiting && times.includes(Number.POSITIVE_INFINITY)) continue;
-    if (add(r, text, r.at, null)) noted.set(key, [...times, r.waiting ? Number.POSITIVE_INFINITY : Date.parse(r.at)]);
+    if (add(r, text, r.at, code)) noted.set(key, [...times, r.waiting ? Number.POSITIVE_INFINITY : Date.parse(r.at)]);
   }
 
   const rows = store.db
     .prepare(
-      `SELECT ${columns}, e.error, e.updated_at AS at, json_extract(e.params, '$.errorCode') AS hint FROM executions e
+      `SELECT ${columns}, e.error, e.updated_at AS at, json_extract(e.params, '$.errorCode') AS hint,
+              json_extract(e.params, '$.limitHit') AS limit_hit, json_extract(e.params, '$.swapFailure') AS swap_failure FROM executions e
        WHERE e.created_at >= ? AND e.error IS NOT NULL AND e.status NOT IN ('confirmed', 'cancelled') AND (? IS NULL OR e.strategy_id = ?)
        ORDER BY e.created_at DESC LIMIT ${MAX_ROWS}`,
     )
-    .all(since, q.strategyId ?? null, q.strategyId ?? null) as unknown as (FailedRow & { error: string; at: string; hint: string | null })[];
+    .all(since, q.strategyId ?? null, q.strategyId ?? null) as unknown as (FailedRow & {
+    error: string;
+    at: string;
+    hint: string | null;
+    limit_hit: string | null;
+    swap_failure: string | null;
+  })[];
   for (const r of rows) {
-    const same = noted.get(`${r.id}|${errorCodeOf(r.error, r.hint)}`)?.some((t) => t === Number.POSITIVE_INFINITY || Math.abs(t - Date.parse(r.at)) <= SAME_MS);
-    if (!same) add(r, r.error, r.at, r.hint);
+    const code = executionErrorCode({ error: r.error, errorCode: r.hint, swapFailure: kept(SwapFailure, r.swap_failure) });
+    const same = noted.get(`${r.id}|${code}`)?.some((t) => t === Number.POSITIVE_INFINITY || Math.abs(t - Date.parse(r.at)) <= SAME_MS);
+    if (!same) add(r, r.error, r.at, code, kept(LimitHit, r.limit_hit));
   }
 
   const succeededAt = new Map<string, string>();

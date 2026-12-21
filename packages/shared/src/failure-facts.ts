@@ -1,7 +1,9 @@
 import { z } from "zod";
+import type { LimitHit, LimitKind } from "./limits.ts";
 
 /** The limit of the owner's that a buy ran into. `last_close_premium` is the one used while no current share price exists. */
 export const FailureLimit = z.enum([
+  "slippage",
   "price_impact",
   "below_market",
   "premium",
@@ -78,18 +80,42 @@ const READERS: readonly [RegExp, (m: RegExpMatchArray) => FailureFacts][] = [
   [new RegExp(`Global daily cap of ${USD}`, "i"), (m) => facts("global_daily_cap", "usd", { allowed: num(m[1]) })],
 ];
 
+const LIMIT_OF: Record<LimitKind, FailureLimit> = {
+  slippage: "slippage",
+  price_impact: "price_impact",
+  own_price: "below_market",
+  stock_premium: "premium",
+  last_close_premium: "last_close_premium",
+  network_fee: "fee",
+  liquidity: "liquidity",
+};
+
 /**
  * The facts of one failure: which limit, what was measured, what was allowed; null when no limit of the owner's was hit.
- * The ONE place that knows where they come from: today the recorded text. Once executions carry structured facts, read those here first
- * and nothing else changes.
+ * The ONE place that knows where they come from: the numbers the engine kept with the buy (`limitHit`), and the recorded text for what
+ * they leave out (the size, the smallest buy that would pass) and for rows from before they were kept.
  */
-export function failureFactsOf(failure: { text: string | null; usd?: number | null }): FailureFacts | null {
-  if (!failure.text) return null;
+export function failureFactsOf(failure: { text: string | null; usd?: number | null; limitHit?: LimitHit | null }): FailureFacts | null {
+  const said = factsInText(failure.text, failure.usd ?? null);
+  const hit = failure.limitHit;
+  if (!hit) return said;
+  const limit = LIMIT_OF[hit.kind];
+  const same = said?.limit === limit ? said : null;
+  return facts(limit, hit.unit, {
+    measured: hit.measured,
+    allowed: hit.limit,
+    buyUsd: same?.buyUsd ?? failure.usd ?? null,
+    passesFromUsd: same?.passesFromUsd ?? null,
+  });
+}
+
+function factsInText(text: string | null, usd: number | null): FailureFacts | null {
+  if (!text) return null;
   for (const [pattern, read] of READERS) {
-    const m = failure.text.match(pattern);
+    const m = text.match(pattern);
     if (!m) continue;
     const found = read(m);
-    return { ...found, buyUsd: found.buyUsd ?? failure.usd ?? null };
+    return { ...found, buyUsd: found.buyUsd ?? usd };
   }
   return null;
 }

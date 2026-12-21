@@ -15,6 +15,8 @@ const PLACES = {
   dailyCapUsd: ["dailyCapUsd", "limits", "s-daily", "strategies.costs.dailyCap"],
   "stockRules.maxPremiumPct": ["stockPremium", "timing", "s-stock-premium", "strategies.costs.premium"],
   "stockRules.maxLastClosePremiumPct": ["stockLastClosePremium", "timing", "s-stock-last-close", "strategies.stockPolicy.lastClose"],
+  retryMinutes: ["retryMinutes", "protection", "s-retry", "strategies.costs.retryMinutes"],
+  protectionMode: ["slippagePct", "protection", null, "strategies.protection.label"],
   pricingPolicy: ["pricingPolicy", "timing", null, "strategies.stockPolicy.title"],
 } as const satisfies Record<FixSetting, readonly [keyof StrategyDraft, StrategySettingsSection, string | null, MessageKey]>;
 

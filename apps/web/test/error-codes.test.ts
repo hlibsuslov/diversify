@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES, FIX_TEXT, FixSetting } from "@diversify/shared";
-import { ERROR_CODES_UK, FIX_TEXT_UK, errorCodeText } from "../src/features/help/error-code-text.ts";
+import { ERROR_CODES_UK, FIX_TEXT_UK, errorCodeText, localValue } from "../src/features/help/error-code-text.ts";
 import { codeFromHash } from "../src/features/help/error-codes-view.tsx";
 import { en } from "../src/lib/i18n/en.ts";
 import { uk } from "../src/lib/i18n/uk.ts";
@@ -49,6 +49,7 @@ describe("error codes in the panel", () => {
 describe("a suggestion's link into a strategy's settings", () => {
   const strategy = {
     slippageBps: 100,
+    retryMinutes: 30,
     maxPriceImpactBps: 300,
     maxFeePct: 2,
     maxTradeUsd: null,
@@ -64,6 +65,13 @@ describe("a suggestion's link into a strategy's settings", () => {
     expect(read("set=stockRules.maxPremiumPct&value=5")).toMatchObject({ draftField: "stockPremium", section: "timing", value: "5" });
     expect(read("set=maxTradeUsd&value=90")).toMatchObject({ draftField: "maxTradeUsd", section: "limits", value: "90", text: "$90", from: null });
     for (const field of FixSetting.options) expect(read(`set=${field}`), field).toMatchObject({ value: null });
+  });
+
+  it("the retry time opens filled in, a protection mode only opens; minutes are said in the panel's language", () => {
+    expect(read("set=retryMinutes&value=60")).toMatchObject({ draftField: "retryMinutes", section: "protection", value: "60", text: "60 min", from: "30 min" });
+    expect(read("set=protectionMode&value=60")).toMatchObject({ section: "protection", value: null });
+    expect(localValue("60 min", "uk")).toBe("60 хв");
+    expect(localValue("5%", "uk")).toBe("5%");
   });
 
   it("a crafted link fills in no value a suggestion would never name; the setting still opens", () => {

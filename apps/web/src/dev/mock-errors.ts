@@ -1,6 +1,7 @@
 import {
   buildErrorReport,
   errorCodeOf,
+  executionErrorCode,
   fixSettingsOf,
   type Basket,
   type ChainKey,
@@ -56,7 +57,7 @@ export function mockErrorReport(
   const succeededAt = new Map<string, string>();
   for (const e of db.executions) if (e.status === "confirmed" && e.updatedAt > (succeededAt.get(subject(e)) ?? "")) succeededAt.set(subject(e), e.updatedAt);
   const own = db.executions.flatMap((e): FailureSeen[] => {
-    const code = e.status === "confirmed" || e.status === "cancelled" ? null : errorCodeOf(e.error, e.errorCode);
+    const code = e.status === "confirmed" || e.status === "cancelled" ? null : executionErrorCode(e);
     if (!code) return [];
     return [
       {
@@ -69,6 +70,7 @@ export function mockErrorReport(
         token: e.assetOut ?? e.assetIn,
         subject: subject(e),
         usd: e.usdValue,
+        limitHit: e.limitHit ?? null,
       },
     ];
   });

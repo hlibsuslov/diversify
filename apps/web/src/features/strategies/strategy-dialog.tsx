@@ -19,7 +19,8 @@ import { useCreateWallet } from "@/hooks/use-wallets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
+import { localValue } from "@/features/help/error-code-text";
 import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
 import { LaneDeposits } from "./lane-deposits";
@@ -90,6 +91,7 @@ const withoutProposal = (draft: StrategyDraft, p: Proposal | null): StrategyDraf
 
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
   const t = useT();
+  const { locale } = useLocale();
   const editing = target.strategy;
   const suggested = editing ? target.suggested : undefined;
   const settings = useSettings();
@@ -547,8 +549,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                         <span className="font-medium">
                           {t("strategies.suggested.title", {
                             setting: t(proposal.label),
-                            from: proposal.from ?? t("strategies.suggested.none"),
-                            value: proposal.text ?? "",
+                            from: (proposal.from && localValue(proposal.from, locale)) ?? t("strategies.suggested.none"),
+                            value: localValue(proposal.text ?? "", locale),
                           })}
                         </span>{" "}
                         <span className="text-muted-foreground">{t("strategies.suggested.detail")}</span>

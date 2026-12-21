@@ -8,6 +8,7 @@ import {
   suggestFixes,
   suggestionAllowed,
   type FixContext,
+  type LimitHit,
 } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { applyLimits } from "../src/engine/limits.ts";
@@ -22,6 +23,7 @@ const ctx = (patch: Partial<FixContext> = {}): FixContext => ({
   ...patch,
   settings: {
     slippageBps: 100,
+    retryMinutes: 30,
     maxPriceImpactBps: 300,
     maxFeePct: 2,
     maxTradeUsd: null,
@@ -61,6 +63,25 @@ describe("failureFactsOf", () => {
     expect(failureFactsOf({ text: "Liquidity $12,000 is below the $50,000 minimum" })).toMatchObject({ limit: "liquidity", measured: 12_000, allowed: 50_000 });
     expect(failureFactsOf({ text: "Simulation failed" })).toBeNull();
     expect(failureFactsOf({ text: null })).toBeNull();
+  });
+
+  it("reads the engine's own numbers first, and the text only for what they leave out", () => {
+    const hit = (kind: LimitHit["kind"], measured: number | null, limit: number, unit: LimitHit["unit"] = "pct") =>
+      failureFactsOf({ text: "any wording", usd: 12, limitHit: { kind, measured, limit, unit } });
+    expect(hit("price_impact", 4.2, 3)).toEqual({ limit: "price_impact", unit: "pct", measured: 4.2, allowed: 3, buyUsd: 12, passesFromUsd: null });
+    expect(hit("own_price", 10, 3)).toMatchObject({ limit: "below_market", measured: 10, allowed: 3 });
+    expect(hit("stock_premium", 4, 2)).toMatchObject({ limit: "premium", measured: 4, allowed: 2 });
+    expect(hit("last_close_premium", 4, 2)).toMatchObject({ limit: "last_close_premium" });
+    expect(hit("network_fee", 5, 2)).toMatchObject({ limit: "fee", measured: 5, allowed: 2 });
+    expect(hit("liquidity", 12_000, 50_000, "usd")).toMatchObject({ limit: "liquidity", unit: "usd", measured: 12_000 });
+    expect(hit("slippage", null, 1)).toMatchObject({ limit: "slippage", measured: null, allowed: 1 });
+    // The smallest buy that would pass is only in the words.
+    expect(
+      failureFactsOf({
+        text: "fee ~$0.50 is too high for a $10.00 buy (over the 2% limit, $0.20)",
+        limitHit: { kind: "network_fee", measured: 5.01, limit: 2, unit: "pct" },
+      }),
+    ).toMatchObject({ measured: 5.01, buyUsd: 10, passesFromUsd: 25 });
   });
 
   it("the wording it reads is still the wording buy-checks.ts writes", () => {
@@ -114,10 +135,24 @@ describe("suggestFixes", () => {
     expect(ids("DVF-BUY-011", PREMIUM.replace("4.00%", "40.00%"))).toEqual(["*wait_retry", "replace_token"]);
   });
 
-  it("slippage: waiting is best once, a small step up when it repeats, never past 3%", () => {
+  it("slippage: waiting is best once; when it repeats, trying longer comes before a looser limit, never past 3%", () => {
     expect(ids("DVF-BUY-004", null)).toEqual(["*wait_retry", "raise_slippage=150"]);
-    expect(ids("DVF-BUY-004", null, { repeats: 6 })).toEqual(["*raise_slippage=150", "replace_token", "wait_retry"]);
-    expect(ids("DVF-BUY-004", null, { repeats: 6, settings: { slippageBps: 300 } })).toEqual(["*replace_token", "wait_retry"]);
+    expect(ids("DVF-BUY-004", null, { repeats: 6 })).toEqual(["*longer_retry=60", "raise_slippage=150", "replace_token"]);
+    expect(ids("DVF-BUY-004", null, { repeats: 6, settings: { retryMinutes: 60 } })).toEqual(["*raise_slippage=150", "replace_token", "wait_retry"]);
+    expect(ids("DVF-BUY-004", null, { repeats: 6, settings: { retryMinutes: 60, slippageBps: 300 } })).toEqual(["*replace_token", "wait_retry"]);
+    // Tighter than ordinary drift: a protection mode sets the limits together.
+    expect(ids("DVF-BUY-004", null, { repeats: 6, settings: { retryMinutes: 10, slippageBps: 50 } })).toEqual([
+      "*protection_mode",
+      "longer_retry=60",
+      "replace_token",
+    ]);
+  });
+
+  it("a venue that keeps failing: the engine tries around it, so trying longer comes before another token", () => {
+    expect(ids("DVF-BUY-005", null, { repeats: 6 })).toEqual(["*longer_retry=60", "replace_token", "wait_retry"]);
+    expect(ids("DVF-BUY-005", null, { repeats: 6, settings: { retryMinutes: 60 } })).toEqual(["*replace_token", "wait_retry"]);
+    expect(suggestionAllowed("retryMinutes", 61, 30)).toBe(false);
+    expect(suggestionAllowed("protectionMode", 1, null)).toBe(false);
   });
 
   it("price impact: a smaller buy sized from the measurement, inside the strategy's own bounds", () => {
