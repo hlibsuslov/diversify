@@ -1,5 +1,14 @@
 # Upgrading
 
+## Unreleased: protection modes, books check, full API scope
+
+Database migrations **v23** to **v25** run at the first start (market data, the liquidity queue, sign-in sessions). They only add;
+sessions, API keys and their scopes stay as they were. No configuration change is needed.
+
+- Update when nothing is queued. A live operation queued by an older version has no stored mode, so it is refused with "start it again"
+  instead of being signed; its money stays in the pot.
+- The vault is locked after the restart, as always: buys wait until it is unlocked.
+
 ## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
 Database migrations **v11** to **v16** run at the first start. All only add (v16: table `bridge_ops`, empty until the owner turns on cross-chain; v15: table `token_logos`, filled from the logos already stored, and an index on `tokens.coingecko_id`; v14: `events.count`, `events.last_ts`,
