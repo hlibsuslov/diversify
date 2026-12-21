@@ -27,10 +27,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Error index** at `/help/errors`: what happened, whether money is affected, and a link that prefills a safe fix.
 - **MCP scope `full`**: sends free balance to the owner's own wallets and address book only, $500 per rolling 24 hours by default.
   Existing keys keep their scope. ADR 0009.
+- **A daily limit on what API keys buy and put into strategies**: $500 per rolling 24 hours for all keys together, apart from the send
+  limit; raising it needs the master password. Existing keys fall under it too.
 - **Sign-in**: a shorter first run, the list of sessions and their revocation.
 
 ### Fixed
 
+- A stock token counts as the shares its issuer says (Ondo on Solana, bStocks), so its premium is no longer overstated. ADR 0010.
 - The chain's own coin under the gas reserve waits for more instead of being planned again and again.
 - A price's age is the age of the price itself; an old one still holds back a bad Jupiter quote.
 - A buy recorded by an older version never refunds on a guess.

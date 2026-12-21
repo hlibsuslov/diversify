@@ -7,6 +7,8 @@ sessions, API keys and their scopes stay as they were. No configuration change i
 
 - Update when nothing is queued. A live operation queued by an older version has no stored mode, so it is refused with "start it again"
   instead of being signed; its money stays in the pot.
+- API keys of any scope, existing ones included, can buy and fund for at most $500 per rolling 24 hours together. Change it in the
+  panel beside the send limit.
 - The vault is locked after the restart, as always: buys wait until it is unlocked.
 
 ## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
