@@ -125,12 +125,14 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     );
   }
 
-  // An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output with a matching minimum, and
-  // every later check would still pass. On-chain quoters (EVM) read the pools themselves and need no second opinion.
+  // Every quote is held to our own prices where there are any. An aggregator's is an answer from outside: a spoofed or faulty one can
+  // report a tiny output with a matching minimum. An on-chain quoter reads the pools themselves, but a pool's impact is measured against
+  // that same pool: a stale one paying half reads no impact, and it wins when the owner pinned its DEX or the better ones are left out.
   // An EVM venue (Uniswap Trading API, KyberSwap) reports its own output and USD figures too, and when the pinned route has no quote
   // nothing on-chain anchors its minimum: without a price of ours to hold it against, it is refused.
+  // An on-chain quote over the impact limit is refused below, by the pool's own number.
   const offChainVenue = quote.venue !== undefined && OFF_CHAIN_EVM_VENUES.has(quote.venue);
-  if (quote.dex === "jupiter" || offChainVenue) {
+  if (quote.dex === "jupiter" || offChainVenue || quote.priceImpactBps === null || quote.priceImpactBps <= i.maxImpactBps) {
     const [inUsd, outUsd] = await Promise.all([
       deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
       deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
@@ -309,18 +311,24 @@ export async function checkFee(
     transfers?: number;
     /** Swaps the buy needs: 2 for a conversion and the buy of the stock from what it converted. */
     swaps?: number;
+    /** The buy's approval already landed (its fee is in `paid`). */
+    approved?: boolean;
+    /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
+    paid?: bigint;
     maxFeePct: number;
     usdIn: number;
     /** A buy of a shared fee budget (feePolicy portfolio, hybrid): its share, USD, which takes the place of maxFeePct of it. */
     allowanceUsd?: number;
   },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
-  const fee = await buyFee(i.driver, i.level, i.assetIn, {
+  const next = await buyFee(i.driver, i.level, i.assetIn, {
     vault: i.vault,
     transfers: i.transfers,
     assetOut: i.assetOut ?? null,
     ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
+    approved: i.approved ?? false,
   }).catch(() => null);
+  const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
   const allowed = i.allowanceUsd ?? (i.maxFeePct / 100) * i.usdIn;
   // A fee that can't be estimated (or valued) is never taken for zero: the buy waits a little for an estimate.

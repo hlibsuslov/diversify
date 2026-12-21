@@ -52,7 +52,12 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
     expect(await run(quoteOf(venue, fair), null)).toMatchObject({ ok: false, code: "independent_price" });
   });
 
-  it("the pinned on-chain route reads the pools itself and needs no price of ours", async () => {
+  it("an on-chain route that pays half is refused too: a stale pool reads no impact against itself", async () => {
+    expect(await run(quoteOf(undefined, fair / 2n), 1)).toMatchObject({ ok: false, code: "independent_price", limitHit: { kind: "own_price", measured: 50 } });
+    expect(await run(quoteOf(undefined, fair), 1)).toMatchObject({ ok: true });
+  });
+
+  it("the pinned on-chain route is the best of every pool: without a price of ours it passes", async () => {
     expect(await run(quoteOf(undefined, fair), null)).toMatchObject({ ok: true });
   });
 });

@@ -1815,12 +1815,16 @@ export function publicExecution(e: ExecutionRow): Execution {
 /** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
 export interface MarketRetry {
   count: number;
-  /** Unix ms: past it the buy gives its money back. */
+  /** Unix ms: past it the buy gives its money back. Moves on by whatever the buy waited beyond its own pauses. */
   until: number;
+  /** Unix ms: when the next try was to start, or the last one started: what passes after it is a wait for something else. */
+  due?: number;
 }
 export function marketRetryOf(params: Record<string, unknown>): MarketRetry | null {
   const r = params.marketRetry as Partial<MarketRetry> | undefined;
-  return typeof r?.count === "number" && typeof r.until === "number" ? { count: r.count, until: r.until } : null;
+  return typeof r?.count === "number" && typeof r.until === "number"
+    ? { count: r.count, until: r.until, ...(typeof r.due === "number" ? { due: r.due } : {}) }
+    : null;
 }
 function retryStateOf(status: ExecutionStatus, params: Record<string, unknown>, nextAttemptAt: number): Execution["retry"] {
   const r = marketRetryOf(params);

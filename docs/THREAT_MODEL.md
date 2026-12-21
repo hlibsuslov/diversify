@@ -123,7 +123,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 
 - Quotes come from on-chain quoters (EVM: Uniswap/PancakeSwap QuoterV2 and V2 routers, addresses pinned in
   `chains/evm/dexes.ts`) or Jupiter. Third-party market data is used for display, USD limits and checks that can
-  only hold a buy back, never for amounts or `minOut`. One such check compares a Jupiter quote with our own prices:
+  only hold a buy back, never for amounts or `minOut`. One such check compares every quote with our own prices:
   an output worth less than the input minus the strategy's max price impact returns the money to the pot
   (`independentPriceGuard`).
 - `minOut` is derived from the quote and the strategy's slippage and enforced on-chain by the swap; stale quotes are

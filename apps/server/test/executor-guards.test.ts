@@ -897,9 +897,10 @@ describe("executor guards on the simulator chain", () => {
       const real = app.chains.mock.simulate.bind(app.chains.mock);
       vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => ({ ...(await real(tx, from)), amountOut: 1n }));
       const sign = vi.spyOn(app.chains.mock, "sign");
-      const done = await drive(queue(w).id);
-      expect(done.status).toBe("failed");
-      expect(done.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing$/);
+      const done = await drive(queue(w).id, 1);
+      // The price moved: tried again with a fresh quote (ADR 0008), never signed below the floor.
+      expect(done.status).toBe("pending");
+      expect(done.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing/);
       expect(sign).not.toHaveBeenCalled();
     });
 

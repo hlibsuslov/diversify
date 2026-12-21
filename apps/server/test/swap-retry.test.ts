@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Tradability, type Wallet } from "@diversify/shared";
+import { NATIVE, StrategyInput, type Strategy, type Tradability, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -11,6 +11,7 @@ import { JUPITER_V6, programFailure, type ProgramFailure } from "../src/chains/s
 import type { SwapQuote } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import { publicExecution, type ExecutionRow } from "../src/db/store.ts";
+import { sliceWaiting } from "../src/engine/liquidity-pace.ts";
 import { avoidedVenues, avoidVenues, nextStep, retryDelayMs, smallerSliceUsd } from "../src/engine/swap-retry.ts";
 
 /** ADR 0008: a buy the market refused at its swap is tried again within its window, each time differently, never above its limits. */
@@ -84,6 +85,7 @@ describe("a buy the market refuses", () => {
     app.chains.mock.failNextTxs = 0;
     app.chains.mock.pairDepthUsd.clear();
     for (const s of app.store.listStrategies()) app.store.setStrategyEnabled(s.id, false);
+    app.store.updateSettings({ killSwitch: false });
     app.store.db.exec("DELETE FROM asset_status; DELETE FROM settings WHERE key LIKE 'route-avoid:%' OR key LIKE 'tradability:%'");
   });
 
@@ -257,6 +259,216 @@ describe("a buy the market refuses", () => {
     expect(last.status, last.error ?? "").toBe("confirmed");
     // The simulator keeps no allowance and approves each time; a real chain's driver reads what is already approved.
     expect(last.txs.filter((t) => t.label === "swap")).toHaveLength(1);
+  });
+
+  /** Another venue answers while "mock" is left out: `share` of the best route's output, reading no impact of its own (one thin pool). */
+  const otherVenue = (share: number) => {
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    const scale = (v: bigint) => (v * BigInt(Math.round(share * 10_000))) / 10_000n;
+    return vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      const { excludeVenues, ...rest } = req;
+      const q = await real(rest);
+      if (!excludeVenues?.includes("mock")) return q;
+      return { ...q, dex: "uniswap-v2", venues: ["uniswap-v2"], expectedOut: scale(q.expectedOut), minOut: scale(q.minOut), priceImpactBps: 0 };
+    });
+  };
+  const unpriced = (asset: string) => {
+    const real = app.prices.valueUsd.bind(app.prices);
+    vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, a, amount) => (a === asset ? null : real(chain, a, amount)));
+  };
+
+  it.each([true, false])("buys through another venue that pays about as much (token priced: %s)", async (priced) => {
+    const { leg } = await setup();
+    if (!priced) unpriced(mBTC);
+    refuse({ ...VENUE_FAILED, venue: "mock" }, 1);
+    otherVenue(0.998);
+    await tryOnce(leg.id);
+    const done = await app.executor.drive(leg.id);
+    expect(done).toMatchObject({ status: "confirmed", dex: "uniswap-v2" });
+  });
+
+  it.each([true, false])("never takes another venue that pays half, whatever impact it reports (token priced: %s)", async (priced) => {
+    const { leg } = await setup();
+    if (!priced) unpriced(mBTC);
+    refuse({ ...VENUE_FAILED, venue: "mock" }, 1);
+    otherVenue(0.5);
+    await tryOnce(leg.id);
+    const done = await app.executor.drive(leg.id);
+    expect(done).toMatchObject({ status: "confirmed", dex: "mock" });
+  });
+
+  it("never takes another unpriced venue that pays half when a fresh quote is asked before the build", async () => {
+    const { leg } = await setup();
+    unpriced(mBTC);
+    refuse({ ...VENUE_FAILED, venue: "mock" }, 1);
+    const good = otherVenue(0.998);
+    await tryOnce(leg.id);
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 9_000);
+      good.mockRestore();
+      otherVenue(0.5);
+      return 1n;
+    });
+    const done = await app.executor.drive(leg.id);
+    expect(done).toMatchObject({ status: "confirmed", dex: "mock" });
+  });
+
+  it("makes the buy smaller once, however often the market refuses it", async () => {
+    const { leg } = await setup();
+    app.store.setKv(`tradability:mock:${mBTC}`, measured([PLACES(10, 0.1), PLACES(100, 1), PLACES(1_000, 2)]));
+    refuse(SLIPPED, 6);
+    const sizes: number[] = [];
+    for (let i = 0; i < 6; i++) sizes.push((await tryOnce(leg.id)).usdValue ?? 0);
+    const done = await app.executor.drive(leg.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect([...sizes, done.usdValue ?? 0].map(Math.round)).toEqual([600, 600, 600, 100, 100, 100, 100]);
+  });
+
+  it("a buy of a shared fee budget is not made so small that its fee passes the owner's cap for one buy", async () => {
+    const { leg } = await setup({ feePolicy: "hybrid", maxFeePct: 1, maxLegFeePct: 1 });
+    app.store.setKv(`tradability:mock:${mBTC}`, measured([PLACES(10, 0.1), PLACES(1_000, 2)]));
+    app.store.db.prepare("UPDATE executions SET params = json_set(params, '$.feeAllowanceUsd', 5) WHERE id = ?").run(leg.id);
+    // $0.50 a swap: 1% of $50.
+    const fee = await app.prices.valueUsd("mock", NATIVE, E18);
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(BigInt(Math.round((0.5 / fee!) * 1e18)));
+    refuse(SLIPPED, 3);
+    for (let i = 0; i < 3; i++) await tryOnce(leg.id);
+    const done = await app.executor.drive(leg.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(done.usdValue).toBeCloseTo(50, 0);
+  });
+
+  /** A buy of `usd` paid with a token, its approval confirmed, whose fee limit is `fees` network fees. */
+  const approvedThenRefused = async (fees: number) => {
+    const usdOne = (await app.prices.valueUsd("mock", NATIVE, await app.chains.mock.estimateSwapFee("economy")))!;
+    // Half of the $50 deposit is this strategy's.
+    const { leg } = await setup({ triggerAssets: [mUSD], maxFeePct: ((usdOne * fees) / 25) * 100 }, mUSD, 50_000_000n);
+    refuse(SLIPPED, 1);
+    await app.executor.drive(leg.id);
+    vi.setSystemTime(Date.now() + 60_000);
+    return leg;
+  };
+  it("counts the fees already paid: a second approval that would pass the fee limit is not sent", async () => {
+    const leg = await approvedThenRefused(2.5);
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    const done = await app.executor.drive(leg.id);
+    expect(done.status).toBe("skipped");
+    expect(done.error).toMatch(/fee ~\$.* is too high/);
+    expect(sign).not.toHaveBeenCalled();
+  });
+  it("does not charge a landed approval twice: the swap alone still fits the limit", async () => {
+    const real = app.chains.mock.buildSwap.bind(app.chains.mock);
+    let approved = false;
+    vi.spyOn(app.chains.mock, "buildSwap").mockImplementation(async (...a) => {
+      const txs = await real(...a);
+      const out = approved ? txs.filter((t) => t.label === "swap").map(({ dependsOnPrevious: _, ...t }) => t) : txs;
+      approved = true;
+      return out;
+    });
+    const leg = await approvedThenRefused(2.5);
+    const done = await app.executor.drive(leg.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(done.txs.map((t) => t.label)).toEqual(["approve", "swap"]);
+  });
+
+  it("a wait that is not the market's doesn't use the window up: the emergency stop", async () => {
+    const { leg } = await setup({ retryMinutes: 30 });
+    refuse(SLIPPED);
+    await tryOnce(leg.id);
+    app.store.updateSettings({ killSwitch: true });
+    await app.executor.tick();
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    app.store.updateSettings({ killSwitch: false });
+    const e = await app.executor.drive(leg.id, 1);
+    expect(e.status, e.error ?? "").toBe("pending");
+    expect(publicExecution(e).retry).toMatchObject({ count: 2, until: "2026-12-21T17:30:00.000Z" });
+  });
+  it("a wait that is not the market's doesn't use the window up: coin for fees missing in the middle of a try", async () => {
+    const { leg } = await setup({ retryMinutes: 30 });
+    const sim = refuse(SLIPPED, 1);
+    await tryOnce(leg.id);
+    sim.mockRestore();
+    const dry = vi.spyOn(app.chains.mock, "simulate").mockResolvedValue({ ok: false, error: "insufficient funds for gas", fee: null, amountOut: null });
+    for (let i = 0; i < 12; i++) await tryOnce(leg.id);
+    expect(Date.now()).toBeGreaterThan(Date.parse("2026-12-21T16:40:00Z"));
+    dry.mockRestore();
+    refuse(SLIPPED);
+    expect((await app.executor.drive(leg.id, 1)).status).toBe("pending");
+  });
+
+  it("a smaller buy whose fresh quote is refused leaves no pause for the next one", async () => {
+    const { s, leg } = await setup();
+    app.store.setKv(`tradability:mock:${mBTC}`, measured([PLACES(100, 1), PLACES(1_000, 9)]));
+    let estimates = 0;
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 9_000);
+      // The first estimate sizes the buy, the second is checked after its quote passed: the pool empties in between.
+      if (++estimates === 2) app.chains.mock.pairDepthUsd.set(`${NATIVE}>${mBTC}`, 100);
+      return 1n;
+    });
+    const done = await app.executor.drive(leg.id);
+    expect(done.status, done.error ?? "").toBe("skipped");
+    expect(done.error).toMatch(/impact|below our own prices/i);
+    expect(sliceWaiting(app.store, s.id, "mock", mBTC)).toBe(false);
+  });
+
+  it("a simulated output below the minimum is the market's: tried again, never signed below it", async () => {
+    const { leg } = await setup();
+    const real = app.chains.mock.simulate.bind(app.chains.mock);
+    const sim = vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => ({ ...(await real(tx, from)), amountOut: 1n }));
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    const e = await tryOnce(leg.id);
+    expect(e.status).toBe("pending");
+    expect(e.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing/);
+    expect(publicExecution(e).limitHit?.kind).toBe("slippage");
+    expect(sign).not.toHaveBeenCalled();
+    sim.mockRestore();
+    expect((await app.executor.drive(leg.id)).status).toBe("confirmed");
+  });
+
+  it("with refills on, a wallet without coin still refuses kept money once, and is warned about once until the coin is back", async () => {
+    const { s, w, leg } = await setup({ triggerAssets: [mUSD] }, mUSD, 50_000_000n);
+    await app.executor.drive(leg.id);
+    const warned = vi.spyOn(app.bus, "log");
+    const warnings = () => warned.mock.calls.filter(([level, type]) => level === "warn" && type === "executor.no_gas").length;
+    const dry = () => vi.spyOn(app.chains.mock, "getBalance").mockImplementation(async (_w, asset) => (asset === NATIVE ? 0n : 10n ** 12n));
+    const balance = dry();
+    app.store.updateSettings({ gasTopUp: { ...app.store.getSettings().gasTopUp, enabled: true } });
+    app.chains.mock.injectDeposit(w.address, mUSD, 5_000_000_000n);
+    await app.monitor.tick("mock");
+    const rounds = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        await app.scheduler.tick();
+        for (const e of app.store.executionsByStatus(["pending"]).filter((b) => b.strategyId === s.id)) await app.executor.drive(e.id);
+        vi.setSystemTime(Date.now() + 45 * 60_000);
+      }
+    };
+    await rounds(8);
+    const refused = buys(s).filter((e) => e.status === "skipped").length;
+    expect(refused).toBeLessThanOrEqual(2);
+    expect(warnings()).toBe(1);
+    balance.mockRestore();
+    await rounds(1);
+    expect(buys(s).filter((e) => e.status === "confirmed").length).toBeGreaterThan(1);
+    dry();
+    app.chains.mock.injectDeposit(w.address, mUSD, 5_000_000_000n);
+    await app.monitor.tick("mock");
+    await rounds(3);
+    expect(warnings()).toBe(2);
+    app.store.updateSettings({ gasTopUp: { ...app.store.getSettings().gasTopUp, enabled: false } });
+  });
+
+  it("an edit that doesn't name the retry time keeps it", async () => {
+    const { s } = await setup({ retryMinutes: 120 });
+    const input = Object.fromEntries(Object.keys(StrategyInput.shape).flatMap((k) => (k in s ? [[k, s[k as keyof Strategy]]] : [])));
+    const { retryMinutes: _, ...without } = input;
+    const put = async (body: object) => {
+      const res = await server.inject({ method: "PUT", url: `/api/strategies/${s.id}`, payload: body });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as Strategy).retryMinutes;
+    };
+    expect(await put(without)).toBe(120);
+    expect(await put({ ...without, retryMinutes: 45 })).toBe(45);
   });
 
   it("plans no more buys of kept money while the wallet can't pay network fees, instead of refusing one every ten minutes", async () => {
