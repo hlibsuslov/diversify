@@ -135,6 +135,7 @@ const BUY: Record<string, readonly [string, string][]> = {
       "Waiting for SOL: each token new to the wallet needs ~0.002 SOL of account rent (a refundable deposit), more than the wallet can spare above its gas reserve",
       "DVF-FND-002",
     ],
+    ["Waiting for more SOL: what the pot holds is within the gas reserve", "DVF-FND-002"],
     ["Waiting for the US market session: the pot's money is kept for NVDA; next check 2026-12-21 14:30 UTC", "DVF-BUY-010"],
     ["US market closed: the basket holds stocks, buying resumes 2026-12-21 14:30 UTC", "DVF-BUY-010"],
   ],

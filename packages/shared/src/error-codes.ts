@@ -435,7 +435,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     true,
     "No coin for network fees",
     "The wallet has too little of the network's own coin (SOL, BNB, ETH) to pay the fee.",
-    "Send a little of that coin to the wallet: one top-up clears every buy that waits for it.",
+    "Nothing is lost: what waits is bought once the wallet has more of that coin. One small top-up clears every buy that waits for it.",
   ),
   e(
     "DVF-FND-003",

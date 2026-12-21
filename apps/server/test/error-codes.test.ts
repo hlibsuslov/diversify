@@ -175,6 +175,8 @@ describe("classifyError: real errors as the engine records them", () => {
     expect(codeOf("too thin", "low_liquidity")).toBe("DVF-BUY-009");
     expect(codeOf("fee over limit", "fee_limit")).toBe("DVF-FND-003");
     expect(codeOf("Balance is within the gas reserve (SOL)")).toBe("DVF-FND-002");
+    expect(codeOf("Waiting for more SOL: what the pot holds is within the gas reserve")).toBe("DVF-FND-002");
+    expect(errorCodeInfo("DVF-FND-002").action).toMatch(/^Nothing is lost: what waits is bought once/);
   });
 
   it("the engine's own failure class and the public code agree on what a token can't do", () => {
