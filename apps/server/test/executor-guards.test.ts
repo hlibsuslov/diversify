@@ -15,7 +15,7 @@ import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } f
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
 import { walletAad } from "../src/vault/vault.ts";
-import { SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
+import { JUPITER_V6, SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
 
 /**
  * Every guard of the executor, each in both directions: one test where it fires (nothing is signed, or the money goes back to
@@ -1745,6 +1745,31 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
       expect(done).toMatchObject({ status: "failed", txs: [] });
       expect(done.error).toMatch(/not stored.*start it again/i);
       expect(sign).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the chain's coin", NATIVE, E18 / 10n],
+      ["a token, after its approval landed", mUSD, 50_000_000n],
+    ] as const)("a buy confirmed live and refused by the market is tried again live, with one swap in the end: %s", async (_, assetIn, amountIn) => {
+      const w = await wallet("sepolia");
+      if (assetIn !== NATIVE) testnet!.injectDeposit(w.address, assetIn, amountIn);
+      live();
+      const real = testnet!.simulate.bind(testnet!);
+      let refusals = 2;
+      vi.spyOn(testnet!, "simulate").mockImplementation(async (tx, from) => {
+        if (tx.label !== "swap" || refusals-- <= 0) return real(tx, from);
+        const failure = programFailure("custom program error: 0x1771", [`Program ${JUPITER_V6} failed: custom program error: 0x1771`]);
+        return { ok: false, error: "custom program error", fee: null, amountOut: null, failure };
+      });
+      let e = queue(w, { assetIn, amountIn: amountIn.toString() });
+      for (let i = 0; i < 6 && e.status !== "confirmed"; i++) {
+        app.store.db.prepare("UPDATE executions SET next_attempt_at = 0 WHERE id = ?").run(e.id);
+        e = await drive(e.id);
+        expect(e.params.runMode).toBe("live");
+      }
+      expect(e, e.error ?? "").toMatchObject({ status: "confirmed", mode: "live" });
+      expect(refusals).toBeLessThan(0);
+      expect(e.txs.filter((t) => t.label === "swap")).toHaveLength(1);
     });
 
     it("stops before the simulation when the switch goes off while the trade is quoted", async () => {
