@@ -115,8 +115,43 @@ describe("shares per Ondo token (ADR 0010)", () => {
     vi.setSystemTime(new Date("2026-12-20T15:00:00Z")); // Sunday: more than a day later, the close is still Friday's
     const weekend = { allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" };
     expect(await shares("solana", MINT, weekend)).toBeNull();
-    vi.setSystemTime(new Date("2026-12-21T14:00:00Z")); // Monday before the open, a day after the change was found is not over
-    expect(await shares("solana", MINT, weekend)).toBeNull();
     expect(catalog.referenceFailure("solana", MINT)?.code).toBe("corporate_action");
+    vi.setSystemTime(new Date("2026-12-21T14:00:00Z")); // Monday before the open: a current price again, over a day after the split
+    expect(await shares("solana", MINT, weekend)).toBe(10);
+  });
+
+  it("an announced change leaves the last close usable until it applies", async () => {
+    vi.setSystemTime(new Date("2026-12-18T15:00:00Z")); // Friday, in session
+    mint = settled(1.01);
+    await shares();
+    vi.setSystemTime(new Date("2026-12-19T15:00:00Z")); // Saturday
+    mint = { current: 1.01, next: 1.02, at: Date.now() + 240 * HOUR };
+    expect(await shares("solana", MINT, { allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })).toBe(1.01);
+  });
+
+  it("counts the wait from the mint's own time, unless that time can't be the change's", async () => {
+    mint = settled(1.01);
+    await shares();
+    vi.setSystemTime(Date.now() + 7 * 24 * HOUR);
+    mint = settled(1.02, Date.now() - 5 * 24 * HOUR); // a dividend five days ago, first check since
+    expect(await shares()).toBe(1.02);
+    vi.setSystemTime(Date.now() + HOUR);
+    mint = settled(1.03, LONG_AGO); // changed after the last reading, dated before it
+    expect(await shares()).toBeNull();
+  });
+
+  it("a later announcement doesn't end the wait after a split, and a cancelled one stops blocking", async () => {
+    const start = Date.now();
+    mint = settled(1);
+    await shares();
+    mint = settled(10, start);
+    expect(await shares()).toBeNull();
+    mint = { current: 10, next: 10.1, at: start + 48 * HOUR };
+    vi.setSystemTime(start + HOUR);
+    expect(await shares()).toBeNull();
+    vi.setSystemTime(start + 47 * HOUR);
+    expect(await shares()).toBeNull(); // the announced one is near
+    mint = settled(10, start);
+    expect(await shares()).toBe(10);
   });
 });

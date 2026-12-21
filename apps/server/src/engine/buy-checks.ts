@@ -56,11 +56,14 @@ export type Verdict =
 /** A buy this far under the share price is no bargain but a sign that one token is fewer shares than its multiplier says. */
 const UNBELIEVABLE_DISCOUNT_PCT = -10;
 
-/** A stock buy's price per share against the reference. A ratio above 1 that makes it look absurdly cheap is counted as 1. */
-function perShare(usdIn: number, tokens: number, ref: { priceUsd: number; unitsPerToken: number }): { premiumPct: number; unitsPerToken: number } {
-  const at = (units: number) => (usdIn / (tokens * units) / ref.priceUsd - 1) * 100;
-  const unitsPerToken = ref.unitsPerToken > 1 && at(ref.unitsPerToken) < UNBELIEVABLE_DISCOUNT_PCT ? 1 : ref.unitsPerToken;
-  return { premiumPct: at(unitsPerToken), unitsPerToken };
+/** A stock buy's price per share against the reference, in percent. */
+const premiumOf = (usdIn: number, tokens: number, ref: { priceUsd: number; unitsPerToken: number }): number =>
+  (usdIn / (tokens * ref.unitsPerToken) / ref.priceUsd - 1) * 100;
+
+/** Waits as a corporate action, the one refusal for a missing reference that ANY_TIME_DEX doesn't buy through. */
+function wrongShareCount(ticker: string, premiumPct: number, unitsPerToken: number): Verdict {
+  const reason = `${ticker}: the buy looks ${(-premiumPct).toFixed(1)}% under the share price at ${unitsPerToken} shares per token, so a corporate action may have changed that count; buys wait`;
+  return refuse("corporate_action", reason, { scope: "asset", code: "corporate_action", class: "market" }, reason, undefined, { check: "corporate_action" });
 }
 
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
@@ -260,7 +263,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
           );
         }
         if (close !== null) {
-          const { premiumPct } = perShare(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), close);
+          const premiumPct = premiumOf(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), close);
+          if (premiumPct < UNBELIEVABLE_DISCOUNT_PCT) return wrongShareCount(stock.ticker, premiumPct, close.unitsPerToken);
           const overClosePct = Math.round(premiumPct * 100) / 100;
           if (overClosePct > maxOverClose) {
             const reason = `${stock.ticker}: DEX price is ${overClosePct.toFixed(2)}% above the last close ($${close.priceUsd.toFixed(2)}), limit ${maxOverClose}% while no current share price exists`;
@@ -279,10 +283,11 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         }
       }
       if (ref !== null && maxPremium !== null) {
-        const { premiumPct, unitsPerToken } = perShare(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), ref);
+        const premiumPct = premiumOf(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), ref);
+        if (premiumPct < UNBELIEVABLE_DISCOUNT_PCT) return wrongShareCount(stock.ticker, premiumPct, ref.unitsPerToken);
         reference = {
           priceUsd: ref.priceUsd,
-          unitsPerToken,
+          unitsPerToken: ref.unitsPerToken,
           premiumPct: Math.round(premiumPct * 100) / 100,
           source: ref.quote?.source ?? null,
           quoteTime: ref.quote?.quoteTime ?? null,
