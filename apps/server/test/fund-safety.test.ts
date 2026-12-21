@@ -87,13 +87,15 @@ afterEach(async () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe("a transaction that looks expired (EVM false-expiry double buy)", () => {
-  async function submitted() {
+  /** `label`: which transaction is in flight, the swap of a coin or the approval before the swap of a token. */
+  async function submitted(label: "swap" | "approve" = "swap") {
     const w = await setupWallet();
     await strategy(w.id);
-    const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    const [e] = await deposit(w.id, label === "swap" ? NATIVE : mUSD, label === "swap" ? 2n * E18 : 100_000_000n);
     await app.executor.drive(e!.id, 1);
     const row = app.store.getExecution(e!.id)!;
     expect(row.status).toBe("submitted");
+    expect(row.txs.map((t) => t.label)).toEqual([label]);
     return { w, id: e!.id, first: row.txs[0]!.signed };
   }
   /** The nodes answer "expired" for these hashes; everything else is asked of the simulator chain. */
@@ -102,6 +104,8 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     const real = mock.getTxStatus.bind(mock);
     return vi.spyOn(mock, "getTxStatus").mockImplementation(async (signed, watch) => (hashes.has(signed.hash) ? { state: "expired" } : real(signed, watch)));
   }
+  /** The chain proves that none of them landed. */
+  const proven = () => vi.spyOn(app.chains.mock, "provesNeverLanded").mockResolvedValue(true);
   /** Signs like the EVM driver: with the nonce it is told to use (the simulator numbers its own). */
   function honouringNonce() {
     const mock = app.chains.mock;
@@ -124,9 +128,10 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     }
   };
 
-  it("is given up on only after three consecutive sightings, spaced apart", async () => {
+  it("is given up on only after three consecutive sightings, spaced apart, and a proof", async () => {
     const { id, first } = await submitted();
     expiring(new Set([first.hash]));
+    const proof = proven();
 
     await app.executor.drive(id, 1);
     expect(app.store.getExecution(id)).toMatchObject({ status: "submitted" });
@@ -139,6 +144,7 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     await app.executor.drive(id, 1);
     expect(app.store.getExecution(id)).toMatchObject({ status: "submitted" });
     expect(app.store.getExecution(id)!.txs[0]!.expiredChecks).toBe(2);
+    expect(proof).not.toHaveBeenCalled();
 
     later(id);
     await app.executor.drive(id, 1);
@@ -164,6 +170,7 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
   it("keeps counting across a restart", async () => {
     const { id, first } = await submitted();
     expiring(new Set([first.hash]));
+    proven();
     await app.executor.drive(id, 1);
     later(id);
     await app.executor.drive(id, 1);
@@ -186,8 +193,27 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     expect(app.store.getExecution(id)!.txs[0]!.state).toBe("expired");
   });
 
-  it("signs the replacement with the nonce of the tx it replaces, so only one of the two can be mined", async () => {
+  it("a swap without a proof is not replaced; with one its replacement takes a fresh nonce, the old one being used", async () => {
     const { id, first } = await submitted();
+    const lagging = expiring(new Set([first.hash]));
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    await giveUp(id);
+    await giveUp(id);
+    expect(app.store.getExecution(id)).toMatchObject({ status: "submitted", txs: [{ state: "submitted", expiredChecks: 6 }] });
+    expect(sign).not.toHaveBeenCalled();
+
+    proven();
+    later(id);
+    await app.executor.drive(id, 1);
+    expect(app.store.getExecution(id)!.status).toBe("pending");
+    await app.executor.drive(id, 1);
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(sign.mock.calls[0]![2]!.nonce).toBeUndefined();
+    lagging.mockRestore();
+  });
+
+  it("signs an approval's replacement with the nonce of the tx it replaces, so only one of the two can be mined", async () => {
+    const { id, first } = await submitted("approve");
     expiring(new Set([first.hash]));
     const sign = vi.spyOn(app.chains.mock, "sign");
     await giveUp(id);
@@ -199,8 +225,20 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     expect(app.store.getExecution(id)!.txs.map((t) => t.state)).toEqual(["expired", "submitted"]);
   });
 
-  it("tracks the original again, instead of replacing it, when it turns up on chain after being given up on", async () => {
+  it("a swap whose node catches up after many sightings counts, and nothing else is signed", async () => {
     const { id, first } = await submitted();
+    const lagging = expiring(new Set([first.hash]));
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    await giveUp(id);
+    lagging.mockRestore();
+    const done = await app.executor.drive(id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(sign).not.toHaveBeenCalled();
+    expect(done.txs).toHaveLength(1);
+  });
+
+  it("tracks an approval again, instead of replacing it, when it turns up on chain after being given up on", async () => {
+    const { id, first } = await submitted("approve");
     const lagging = expiring(new Set([first.hash]));
     const sign = vi.spyOn(app.chains.mock, "sign");
     await giveUp(id);
@@ -209,13 +247,14 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     lagging.mockRestore(); // the node that had not seen the block catches up
     const done = await app.executor.drive(id);
     expect(done.status, done.error ?? "").toBe("confirmed");
-    expect(sign).not.toHaveBeenCalled();
-    expect(done.txs).toHaveLength(1);
+    // Only the swap that follows it is signed.
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(done.txs.map((t) => t.label)).toEqual(["approve", "swap"]);
     expect(BigInt(done.actualOut!)).toBeGreaterThan(0n);
   });
 
-  it("uses a fresh nonce only once the replacement on the same nonce has also been given up on", async () => {
-    const { id, first } = await submitted();
+  it("uses a fresh nonce for an approval only once the replacement on the same nonce has also been given up on", async () => {
+    const { id, first } = await submitted("approve");
     const hashes = new Set([first.hash]);
     expiring(hashes);
     const sign = honouringNonce();

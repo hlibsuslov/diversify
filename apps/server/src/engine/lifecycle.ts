@@ -248,6 +248,17 @@ function finishIfSettled(store: Store, id: string): StrategyLifecycle {
   return "archived";
 }
 
+/**
+ * Money given back to a strategy that was archived already (a swap proven never to have landed, a repair): nothing spends that pot any
+ * more, so it goes where the owner chose when closing. Call it in the transaction that returned the money.
+ */
+export function releaseClosedPot(store: Store, strategyId: string): void {
+  const s = store.getStrategy(strategyId);
+  if (s?.lifecycle !== "archived") return;
+  const plan = ClosePotAction.safeParse(store.closePlanOf(strategyId));
+  movePot(store, s, plan.success ? plan.data : { action: "release" });
+}
+
 /** Run on every scheduler tick: closing strategies whose buys have settled are finished. */
 export function finishClosing(store: Store): string[] {
   const archived: string[] = [];

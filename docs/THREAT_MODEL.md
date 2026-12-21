@@ -177,10 +177,9 @@ taxes or freezes transfers, will be bought if the user chose it.
 ### Recovery
 
 - Every state change is persisted before the side effect that follows. The signed raw transaction is stored before
-  broadcast: after a crash it is re-broadcast or proven expired, never signed twice. `expired` is reported only when
-  provable (EVM nonce consumed, Solana blockhash past its last valid height), and the executor gives a transaction up
-  only after three such answers 15 seconds apart. Its replacement reuses the nonce, and a transaction that turns up
-  after all is tracked again instead of replaced.
+  broadcast: after a crash it is re-broadcast or proven dead, never signed twice. After three `expired` answers 15 seconds
+  apart (EVM nonce consumed, Solana blockhash past its last valid height) what moves money is replaced only with the proof that it
+  never landed (`engine/landing.ts`); without one it waits, then goes to the owner. An approval's replacement reuses the nonce.
 - Without `DIVERSIFY_MASTER_PASSWORD_FILE` the engine waits for the owner to unlock after a reboot.
 - Lost owner wallet: `pnpm cli reset-owner` (needs shell access to the box).
 

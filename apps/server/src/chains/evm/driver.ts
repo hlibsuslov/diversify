@@ -766,7 +766,7 @@ export class EvmDriver implements ChainDriver {
     if (receipt.status !== "success") {
       const error = await this.failureReason(hash, receipt);
       const failure = slippageRevert(error);
-      return { state: "failed", fee, error, ...(failure ? { failure } : {}) };
+      return { state: "failed", fee, error, height: receipt.blockNumber, ...(failure ? { failure } : {}) };
     }
     return { state: "confirmed", fee, height: receipt.blockNumber, amountOut: await this.receivedAmount(receipt, fee, watch) };
   }

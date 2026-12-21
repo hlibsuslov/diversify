@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Solana wallet idle for a few days stopped seeing deposits.** The deposit scan asks for signatures newer than the last one it
+  saw; public RPCs keep two or three days of history and refuse a request bounded by an older signature (-32020 "Transaction …
+  not found"), so the scan failed every time and the cursor never moved (seen live: a USDT deposit on 2026-12-17 was not detected,
+  cursor stuck since 2026-12-12). It now falls back to the cursor's slot height.
+
 ### Added
 
 - **Telegram reports lane transfers and any bridge that needs you.** A bridge that stopped with money possibly in transit

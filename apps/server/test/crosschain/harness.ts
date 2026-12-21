@@ -34,6 +34,7 @@ export class FakeChain {
     return {
       kind: "evm",
       getBalance: async () => this.native,
+      getSafeHeight: async () => 100n,
       estimateSwapFee: async () => 1_000n,
       simulate: async () => {
         if (this.simulateError) throw this.simulateError;

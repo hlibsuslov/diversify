@@ -33,7 +33,10 @@ import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
-import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { isPotFunded, movesMoney, settleUnspent } from "./settlement.ts";
+import { neverLanded } from "./landing.ts";
+import { NORMAL_AGE_MS } from "./stuck.ts";
+import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
@@ -78,7 +81,7 @@ const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "
 const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
 /** Before anything is signed an operator may still cancel; from "simulated" on, the engine owns the execution. */
 const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 /**
  * Before anything is signed, an RPC or network failure is not a failed attempt: the operation waits for the network (growing
  * waits from 15 s to 5 min) and its attempts stay for real failures. It gives up only after this long without a usable network.
@@ -112,6 +115,12 @@ const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
  */
 const EXPIRY_CHECKS = 3;
 const EXPIRY_GAP_MS = 15_000;
+/**
+ * The longest wait between two looks for the proof that a transaction never landed (engine/landing.ts); they double from EXPIRY_GAP_MS.
+ * Short, because the wallet waits meanwhile. Measured 2026-12-21 on publicnode + mainnet-beta: 1 look of 40 was not answered in full,
+ * 9 of 15 with 12 other requests a second beside it, which makes the average extra wait under a second and about 50 s.
+ */
+const PROOF_GAP_CAP_MS = 60_000;
 /** A preparation tx (a token account for the recipient) may send the buy back to quoting this many times; more means something keeps changing. */
 const MAX_REQUOTES = 2;
 /** What an execution signs at when neither it nor its strategy picks a fee level (manual withdrawals). */
@@ -487,22 +496,26 @@ export class Executor {
   /**
    * A tx given up on as expired may turn up on chain after all (the nodes that said "no receipt" were behind). Before
    * anything is signed again, ask once more about the txs on that nonce: if one landed, or is waiting again, it is tracked
-   * again instead of replaced.
+   * again instead of replaced. So is one that moves money and was given up on without a proof (an older engine, the operator's retry
+   * of a failed one): track() looks for the proof and decides.
    */
   private async reviveExpired(e: ExecutionRow, driver: ChainDriver): Promise<boolean> {
     const last = e.txs.findLast((t) => t.state === "expired");
     if (!last) return false;
     const nonce = last.signed.validity.nonce;
     for (const [index, t] of e.txs.entries()) {
-      if (t.state !== "expired" || t.signed.validity.nonce !== nonce) continue;
+      if (t.state !== "expired" || t.neverLanded) continue;
+      const unproven = movesMoney(e, t);
+      if (!unproven && t.signed.validity.nonce !== nonce) continue;
       const status = await driver.getTxStatus(t.signed);
-      if (status.state === "expired") continue;
-      const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, expiredChecks: undefined, lastExpiredCheckAt: undefined } : x));
+      if (status.state === "expired" && !unproven) continue;
+      const checks = status.state === "expired" ? { expiredChecks: EXPIRY_CHECKS - 1 } : { expiredChecks: undefined, lastExpiredCheckAt: undefined };
+      const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, ...checks } : x));
       if (!this.advance(e, PRE_SIGN, { status: "submitted", txs, error: null, nextAttemptAt: 0 })) return true; // cancelled meanwhile: nothing more to do
       this.bus.log(
         "warn",
         "executor.revived",
-        `${t.label} ${t.signed.hash} looked expired but is ${status.state}; tracking it again instead of signing a replacement`,
+        `${t.label} ${t.signed.hash} ${status.state === "expired" ? "looks expired, without a proof" : `looked expired but is ${status.state}`}; tracking it again instead of signing a replacement`,
         { executionId: e.id },
       );
       return true;
@@ -510,9 +523,9 @@ export class Executor {
     return false;
   }
 
-  /** The nonce a replacement must reuse; see Executor.track. */
+  /** The nonce a replacement must reuse; see Executor.track. Not one of a tx proven dead: another tx of ours is mined on it. */
   private reusableNonce(e: ExecutionRow, label: string): number | undefined {
-    const expired = e.txs.filter((t) => t.state === "expired" && t.label === label && t.signed.validity.nonce !== undefined);
+    const expired = e.txs.filter((t) => t.state === "expired" && !t.neverLanded && t.label === label && t.signed.validity.nonce !== undefined);
     const nonce = expired.at(-1)?.signed.validity.nonce;
     if (nonce === undefined) return undefined;
     // Two txs on one nonce have both looked expired through the full check: nothing of ours is on it, a fresh nonce is safe.
@@ -1358,7 +1371,10 @@ export class Executor {
     return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route: `Close ${closable.length} token account${closable.length === 1 ? "" : "s"}` } };
   }
 
-  /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
+  /**
+   * Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. A pot that claims
+   * more than that gets the rest back when the buy settles: one balance read writes nothing off, engine/books.ts tells a real shortfall.
+   */
   private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<{ amount: bigint; balance: bigint }> {
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
     const vault = this.vaultContext(wallet, driver);
@@ -1374,7 +1390,6 @@ export class Executor {
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
-      if (amount > available) this.noteUnbacked(e, available);
       return { amount: amount > available ? available : amount, balance: native };
     }
     if (native < reserve / 4n) {
@@ -1387,18 +1402,7 @@ export class Executor {
     if (e.strategyId) clearNoGas(this.store, e.strategyId, e.chain);
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
-    if (amount > balance) this.noteUnbacked(e, balance);
     return { amount: amount > balance ? balance : amount, balance };
-  }
-
-  /**
-   * The pot handed this buy more than the wallet holds (money left the wallet some other way). What is missing can't go back to
-   * the pot when the buy settles: it is recorded as unbacked, for the reconciliation report, instead of being credited again.
-   */
-  private noteUnbacked(e: ExecutionRow, available: bigint): void {
-    if (!isPotFunded(e)) return;
-    const missing = potAmount(this.store.getExecution(e.id) ?? e) - available;
-    if (missing > 0n) this.setParams(e, { unbackedAmount: missing.toString() });
   }
 
   // ------------------------------------------------------------------ paper mode
@@ -1508,6 +1512,8 @@ export class Executor {
       label: tx.label,
       signed,
       state: "signed",
+      signedAt: Date.now(),
+      ...(tx.label === "swap" && !isTransfer(e) ? { amountIn: e.amountIn } : {}),
       ...(tx.label === "swap" && !isTransfer(e) && e.delivery
         ? { delivery: e.delivery, recipient: e.delivery === "direct" ? e.toAddress! : wallet.address }
         : {}),
@@ -1617,7 +1623,7 @@ export class Executor {
       const now = Date.now();
       const last = record.lastExpiredCheckAt ?? 0;
       if (now - last < EXPIRY_GAP_MS) {
-        this.save(e, { nextAttemptAt: last + EXPIRY_GAP_MS });
+        this.save(e, { nextAttemptAt: Math.max(e.nextAttemptAt, last + EXPIRY_GAP_MS) });
         return;
       }
       const seen = (record.expiredChecks ?? 0) + 1;
@@ -1625,10 +1631,29 @@ export class Executor {
         this.save(e, { txs: mark({ expiredChecks: seen, lastExpiredCheckAt: now }), nextAttemptAt: now + EXPIRY_GAP_MS });
         return;
       }
-      // Given up on. Whatever replaces it reuses its nonce (signAndSend), so at most one of the two can ever be mined; if this
-      // one did land after all, begin() finds it again before signing anything.
-      const txs = mark({ state: "expired", expiredChecks: seen, lastExpiredCheckAt: now });
-      if (e.attempts >= MAX_ATTEMPTS) {
+      // Given up on. An approval or an opened account harms nothing done twice. What moves money is replaced only with the proof that it
+      // never landed: a node that pruned its history says "expired" of a swap that did. One that no node was ever sent needs none.
+      const proven =
+        movesMoney(e, record) && ((record.state === "signed" && record.sentAt === undefined) || (await neverLanded(this.store, driver, wallet, asked)));
+      const txs = mark({ state: "expired", expiredChecks: seen, lastExpiredCheckAt: now, ...(proven ? { neverLanded: true as const } : {}) });
+      if (movesMoney(e, record) && !proven) {
+        const sentAt = record.sentAt ?? record.signedAt ?? Date.parse(e.createdAt);
+        if (now - sentAt <= NORMAL_AGE_MS.sent) {
+          const wait = Math.min(PROOF_GAP_CAP_MS, EXPIRY_GAP_MS * 2 ** (seen - EXPIRY_CHECKS));
+          this.save(e, {
+            txs: mark({ expiredChecks: seen, lastExpiredCheckAt: now }),
+            error: `${record.label} looks expired; waiting for the proof that it never landed`,
+            nextAttemptAt: now + wait,
+          });
+          return;
+        }
+        // Too long: it ends without a replacement and without its money. engine/books.ts goes on looking, and tells the owner.
+        this.finish(
+          e,
+          { status: "failed", txs, error: "Transaction looks expired, but no node can prove that it never landed" },
+          "the transaction looks expired, without a proof",
+        );
+      } else if (e.attempts >= MAX_ATTEMPTS) {
         this.finish(
           e,
           { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" },
@@ -1692,7 +1717,9 @@ export class Executor {
       this.bus.log("info", "executor.requote", `${record.label} confirmed; quoting the buy again`, { executionId: e.id, txHash: record.signed.hash });
       return;
     }
-    const remaining = (e.params.remaining as PreparedTx[] | undefined) ?? [];
+    // The swap is the last transaction of a buy. One that turned up after being given up on may find the transactions of a later
+    // attempt still listed: signing those would buy twice.
+    const remaining = record.label === "swap" ? [] : ((e.params.remaining as PreparedTx[] | undefined) ?? []);
     if (remaining.length > 0) {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
@@ -1717,10 +1744,12 @@ export class Executor {
           error: null,
           // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
           ...(!isTransfer(confirmed) && record.delivery ? { delivery: record.delivery } : {}),
+          ...(record.amountIn ? { amountIn: record.amountIn } : {}),
         },
-        isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
+        // Money an older version wrote off was a later attempt's, not of the swap that landed.
+        isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined, unbackedAmount: undefined },
       );
-      settleUnspent(this.store, row, "left over after a smaller buy");
+      this.settle(row, "left over after a smaller buy");
       creditConversion(this.store, row, { simulated: false });
       return row;
     });
@@ -1982,6 +2011,13 @@ export class Executor {
     this.bus.logThrottled(`retry:${e.id}`, 30_000, "warn", "executor.retry", `Attempt ${e.attempts} failed: ${message}`, { executionId: e.id });
   }
 
+  /** Gives the pot back what the buy did not spend; a closed strategy's goes where its pot went. In the transaction that ends the buy. */
+  private settle(e: ExecutionRow, reason: string): bigint {
+    const { returned } = settleUnspent(this.store, e, reason);
+    if (returned > 0n && e.strategyId) releaseClosedPot(this.store, e.strategyId);
+    return returned;
+  }
+
   /**
    * Moves a buy to its final status and, in the same database transaction, gives the pot back whatever it did not spend (see
    * settlement.ts). A stop between the two writes would otherwise leave the money returned while the buy can still run.
@@ -1990,7 +2026,7 @@ export class Executor {
     let returned = 0n;
     const next = this.store.transaction(() => {
       const row = this.store.updateExecution(e.id, patch);
-      returned = settleUnspent(this.store, row, reason).returned;
+      returned = this.settle(row, reason);
       return row;
     });
     this.bus.publish({ type: "execution", execution: publicExecution(next) });

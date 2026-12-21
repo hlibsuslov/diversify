@@ -28,6 +28,10 @@ import {
   BasketChange,
   BasketInput,
   BatchPreview,
+  BooksReport,
+  REPAIR_CONFIRMATION,
+  RepairRequest,
+  RepairResult,
   BridgeOp,
   BridgeOpList,
   BridgeOpApprove,
@@ -306,6 +310,16 @@ export const ROUTES: Record<string, RouteContract> = {
 
   // ---------- overview and settings (routes-admin.ts) ----------
   "GET /overview": { declared: "Overview", schema: Overview, samples: () => [{ path: "/overview" }] },
+  "GET /diagnostics/books": { declared: "BooksReport", schema: BooksReport, flags: ["books"], samples: () => [{ path: "/diagnostics/books" }] },
+  "POST /diagnostics/reconciliation/repair": {
+    declared: "RepairResult",
+    schema: RepairResult,
+    input: RepairRequest,
+    flags: ["books"],
+    samples: () => [
+      { path: "/diagnostics/reconciliation/repair", body: { executionIds: ["ex_unknown"], expiredVerified: ["ex_unknown"], confirm: REPAIR_CONFIRMATION } },
+    ],
+  },
   "GET /settings": { declared: "Settings", schema: Settings, samples: () => [{ path: "/settings" }] },
   "PATCH /settings": {
     declared: "Settings",

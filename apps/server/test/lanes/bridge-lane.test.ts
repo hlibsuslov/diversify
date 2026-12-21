@@ -10,6 +10,7 @@ import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
+import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 import { depositOf } from "./rig.ts";
@@ -675,5 +676,145 @@ describe("the owner settles a transfer that asked for recovery", () => {
     expect((await w.rig.call("POST", `/api/crosschain/bridges/${id}/resolve`, { confirm: true, outcome: "bogus" })).status).toBe(400);
     const done = await w.rig.call<{ state: string }>("POST", `/api/crosschain/bridges/${id}/resolve`, body);
     expect(done).toMatchObject({ status: 200, body: { state: "SETTLED" } });
+  });
+});
+
+describe("the books of a lane transfer", () => {
+  const books = () => reconcileStrategy(store(), w.strategy.id)!;
+  const line = (asset: string) => books().assets.find((a) => a.asset === asset);
+
+  it("agree at every step: the money that left is moved out, what arrived is moved in, and neither is a deposit", async () => {
+    const { id, amount, destAsset } = await started();
+    expect(books().balanced).toBe(true);
+    expect(line(ethUsdc())).toMatchObject({ deposited: usd(40).toString(), movedOut: amount, unexplained: "0" });
+    await toPending(id);
+    expect(books().balanced).toBe(true);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    const paid = fill(op(id));
+    await step(id);
+    await step(id);
+    expect(op(id).state).toBe("SETTLED");
+    expect(books().balanced).toBe(true);
+    expect(line(destAsset)).toMatchObject({ deposited: "0", movedIn: paid.amount, available: paid.amount, unexplained: "0" });
+  });
+
+  it("don't agree when a transfer ended and its money came back nowhere", async () => {
+    const { id, amount, destAsset } = await started();
+    // Written past the state machine on purpose: a FAILED transfer opens its credits again in the same write.
+    const state = (v: string, received: string | null) =>
+      store().db.prepare("UPDATE bridge_ops SET state = ?, received_amount = ? WHERE id = ?").run(v, received, id);
+    state("FAILED", null);
+    expect(books().balanced).toBe(false);
+    expect(line(ethUsdc())).toMatchObject({ movedOut: "0", unexplained: amount });
+    // Settled with an amount received, and no credit for it.
+    state("SETTLED", amount);
+    expect(line(ethUsdc())).toMatchObject({ unexplained: amount });
+    expect(line(destAsset)).toBeUndefined();
+    // Settled as lost by the owner: it left, and nothing is expected back.
+    state("SETTLED", null);
+    expect(books().balanced).toBe(true);
+  });
+
+  it("claim on each wallet only what is there: one asset of two lanes is never added up on one of them", async () => {
+    // Both chains' coin has the same asset name; the balance of a wallet covers its own lane's claim only.
+    store().addCredit({ strategyId: w.strategy.id, walletId: w.eth.id, depositId: null, asset: "native", amount: "5" });
+    store().addCredit({ strategyId: w.strategy.id, walletId: w.bsc.id, depositId: null, asset: "native", amount: "7" });
+    const report = await reconcile(store(), w.rig.app.chains);
+    expect(report.wallets.filter((c) => c.asset === "native").map((c) => [c.walletId, c.claimed])).toEqual(
+      expect.arrayContaining([
+        [w.eth.id, "5"],
+        [w.bsc.id, "7"],
+      ]),
+    );
+  });
+});
+
+describe("a lane deposit that looks expired", () => {
+  /** The deposit is sent, and every node says it expired, three times. */
+  async function expiredDeposit(): Promise<string> {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    eth.statuses.set(eth.last().hash, { state: "expired" });
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    return id;
+  }
+  const reserved = () => open().filter((c) => c.reservedForLane === "bsc").length;
+
+  it("keeps its credits without a proof, and is never signed again: it waits for the owner", async () => {
+    const id = await expiredDeposit();
+    expect(op(id)).toMatchObject({ state: "RECOVERY_REQUIRED", resumeState: "SOURCE_SUBMITTED" });
+    expect(reserved()).toBe(0);
+    engine.resume(id, "owner");
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    expect(op(id).state).toBe("RECOVERY_REQUIRED");
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    // The owner looked it up and it isn't there: the pot gets its credits back. (Undone here, to go on below.)
+    store().db.exec("SAVEPOINT owner");
+    expect(engine.resolveLane(id, { confirm: true, outcome: "not_sent" }, "owner").state).toBe("FAILED");
+    expect(reserved()).toBe(1);
+    store().db.exec("ROLLBACK TO owner; RELEASE owner");
+    // It had landed after all: read again, the transfer goes on.
+    eth.confirm(eth.last().hash);
+    engine.resume(id, "owner");
+    await step(id);
+    expect(op(id).state).toBe("SOURCE_CONFIRMED");
+    expect(() => engine.resolveLane(id, { confirm: true, outcome: "not_sent" }, "owner")).toThrow();
+  });
+
+  it("gives its credits back when another mined transaction of the wallet took its nonce", async () => {
+    const id = await expiredDeposit();
+    const nonce = eth.last().validity.nonce!;
+    const other = store().insertExecution({
+      kind: "withdraw",
+      mode: "live",
+      status: "pending",
+      chain: "ethereum",
+      walletId: w.eth.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: ethUsdc(),
+      assetOut: null,
+      amountIn: "1",
+      toAddress: null,
+    })!;
+    store().updateExecution(other.id, {
+      status: "confirmed",
+      txs: [{ label: "transfer", signed: { hash: "0xother", raw: "0x", validity: { nonce } }, state: "confirmed" }],
+    });
+    // The node is asked about it again: stored as mined is not enough.
+    eth.statuses.set("0xother", { state: "confirmed", fee: 1n, height: 90n, amountOut: null });
+    engine.resume(id, "the engine");
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    expect(op(id).state).toBe("FAILED");
+    expect(reserved()).toBe(1);
+    expect(reconcileStrategy(store(), w.strategy.id)!.balanced).toBe(true);
+  });
+
+  it("ends when it only has its approval and its order runs out, whatever it was waiting for", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.native = 0n; // no gas for the deposit
+    await step(id);
+    expect(op(id).state).toBe("SOURCE_SUBMITTED");
+    clock.now += 2 * 3_600_000;
+    await step(id);
+    expect(op(id).state).toBe("FAILED");
+    expect(reserved()).toBe(1);
   });
 });

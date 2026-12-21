@@ -117,8 +117,10 @@ Owner commands (owner session only; each refuses API keys at the hook and in the
   same raw transaction is re-sent or read; the step is never signed a second time. Once a send has been tried the transaction is
   marked, because a node may hold it whatever the call answered.
 - **An unknown status is read again, never replaced.** `getTxStatus` errors back off and retry. A source transaction is signed
-  again only if the earlier one was proven expired: three consecutive answers at least 15 s apart, the same rule as the
-  executor's. A reverted burn burned nothing; an expired burn can never be mined.
+  again only if the earlier one was proven expired: three consecutive answers at least 15 s apart. Only an
+  approval is ever signed again, never the transaction that moves the money. A reverted burn burned nothing; an expired burn can never be mined. A lane transfer's deposit that looks expired
+  gives its credits back only with the proof of `engine/landing.ts`; without it the transfer waits in `RECOVERY_REQUIRED`, is read
+  again by itself, and the owner can settle it as `not_sent`.
 - **Circle's answers are checked byte for byte** (`chains/cctp/message.ts`): version, both domains, the sender (source
   TokenMessengerV2), the recipient (destination TokenMessengerV2), the destination caller, finality, the burn token, the mint
   recipient, the amount, the depositor, the fee ceiling and an empty hook must be exactly what the owner approved; the

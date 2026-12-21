@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { RouteName } from "./transfer-row";
 import { SignedAmount } from "./feed-parts";
 
-type Outcome = "arrived" | "refunded" | "lost";
+type Outcome = "arrived" | "refunded" | "not_sent" | "lost";
 
 /**
  * The owner settles a lane transfer that stopped for them (POST /api/crosschain/bridges/:id/resolve): what became of the money. A fill or
@@ -99,7 +99,7 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
     event.preventDefault();
     if (!outcome || resolve.isPending) return;
     setFailure(null);
-    if (outcome === "lost") return send({ outcome });
+    if (outcome === "lost" || outcome === "not_sent") return send({ outcome });
     const hash = txHash.trim();
     let base: string | null = null;
     try {
@@ -145,6 +145,10 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
             label: t("activity.transfers.resolve.refunded", { chain: chainShortName(op.sourceChain) }),
             hint: t("activity.transfers.resolve.refundedHint"),
           },
+          // Only while it is open whether the deposit itself landed.
+          ...(op.resumeState === "SOURCE_SUBMITTED"
+            ? [{ value: "not_sent" as const, label: t("activity.transfers.resolve.notSent"), hint: t("activity.transfers.resolve.notSentHint") }]
+            : []),
           { value: "lost", label: t("activity.transfers.resolve.lost"), hint: t("activity.transfers.resolve.lostHint") },
         ]}
       />

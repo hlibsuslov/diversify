@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  BooksMismatch,
   CASH,
   CHAINS,
   errorCodeInfo,
@@ -18,8 +19,10 @@ import {
   type TelegramStatus,
   redactSecrets,
   transferErrorCode,
+  StuckOperation,
   UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
+import { z } from "zod";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
 import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
@@ -32,6 +35,8 @@ import { VaultLockedError, type Vault } from "../vault/vault.ts";
 import {
   addressesMessages,
   batchMessage,
+  booksAgreeMessage,
+  booksMismatchMessage,
   bridgeRecoveryMessage,
   buysMessage,
   CB,
@@ -53,8 +58,10 @@ import {
   outcome,
   statusMessage,
   strategiesMessage,
+  stuckMessage,
   testMessage,
   toggleConfirmMessage,
+  uncheckedRangeMessage,
   unknownMessage,
   vaultLockedMessage,
   welcomeMessage,
@@ -911,6 +918,27 @@ export class TelegramBot {
       case "vault":
         if (ev.message.startsWith("Vault locked")) await this.notify(vaultLockedMessage(this.now()));
         return;
+      case "books.mismatch": {
+        const items = z.array(BooksMismatch).safeParse(data.mismatches);
+        if (on.failures && items.success) await this.notify(booksMismatchMessage(items.data, this.now()));
+        return;
+      }
+      case "books.agree":
+        if (on.failures) await this.notify(booksAgreeMessage(this.now()));
+        return;
+      case "operation.stuck": {
+        const items = z.array(StuckOperation).safeParse(data.stuck);
+        // A bridge that stopped was told the moment it did (bridge.state).
+        const news = (items.data ?? []).filter((s) => s.kind !== "bridge" || getBridgeOp(this.deps.store, s.id)?.state !== "RECOVERY_REQUIRED");
+        if (on.failures && news.length > 0) await this.notify(stuckMessage(news, this.now()));
+        return;
+      }
+      case "monitor.unchecked": {
+        const [wallet, from, to] = [this.deps.store.getWallet(id("walletId") ?? ""), id("from"), id("to")];
+        if (wallet && from && to)
+          await this.notify(uncheckedRangeMessage({ wallet: wallet.label, address: wallet.address, chain: CHAINS[wallet.chain].name, from, to }, this.now()));
+        return;
+      }
       case "monitor.unexplained":
         // Coin that arrived with no visible transfer is not invested by itself: the owner has to know it is sitting there.
         await this.notify({ silent: true, text: `<b>⚠️ Unexplained arrival</b>\n${esc(ev.message)}\n\n<i>${esc(hhmm(this.now()))}</i>` });

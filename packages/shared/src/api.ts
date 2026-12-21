@@ -1585,7 +1585,11 @@ export type EventCategory = z.infer<typeof EventCategory>;
 export function eventCategory(type: string, level: string): EventCategory {
   if (level === "debug") return "debug";
   if (/\.audit$|^auth|^api-?keys|^vault|^security|^session/.test(type)) return "security";
-  if (/^(withdraw|executor|deposit|monitor\.(deposit|unexplained|funding)|strategies|scheduler|runs|forward|basket|reconcile|lifecycle|trade|buy)/.test(type))
+  if (
+    /^(withdraw|executor|deposit|books|operation|monitor\.(deposit|unexplained|unchecked|funding)|strategies|scheduler|runs|forward|basket|reconcile|lifecycle|trade|buy)/.test(
+      type,
+    )
+  )
     return "financial";
   return "system";
 }

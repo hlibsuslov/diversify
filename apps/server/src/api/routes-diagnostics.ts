@@ -1,4 +1,4 @@
-import { AssetStatus, laneShares, ProviderStatus, ReconciliationReport, RepairRequest, RepairResult, StrategyReadiness } from "@diversify/shared";
+import { AssetStatus, BooksReport, laneShares, ProviderStatus, ReconciliationReport, RepairRequest, RepairResult, StrategyReadiness } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -92,6 +92,8 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
     })),
   );
 
+  r.get("/api/diagnostics/books", { schema: { response: { 200: BooksReport } } }, async () => app.books.last());
+
   r.get(
     "/api/diagnostics/reconciliation",
     { schema: { querystring: z.object({ onchain: z.enum(["true", "false"]).optional() }), response: { 200: ReconciliationReport } } },
@@ -106,12 +108,15 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/diagnostics/reconciliation/repair", { schema: { body: RepairRequest, response: { 200: RepairResult } } }, async (req) => {
     requireOwner(req, "returning money to the pots");
-    return repairOrphans(app.store, app.bus, {
+    const result = repairOrphans(app.store, app.bus, {
       dryRun: false,
       only: req.body.executionIds,
       ...(req.body.expiredVerified ? { expiredVerified: req.body.expiredVerified } : {}),
       ...(req.body.sentVerified ? { sentVerified: req.body.sentVerified } : {}),
     });
+    // The report the panel shows is of before the repair: checked again now, so what was just settled is gone from it.
+    await app.books.tick().catch(() => undefined);
+    return result;
   });
 
   r.get("/api/strategies/:id/readiness", { schema: { params: z.object({ id: z.string() }), response: { 200: StrategyReadiness } } }, async (req) => {

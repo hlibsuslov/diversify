@@ -88,6 +88,7 @@ describe("signing an order", () => {
   it("signs only the wallet's slot: the signature verifies, the market maker's is left empty, and the hash is the wallet's own", async () => {
     clock();
     const { tx } = await prepared();
+    mockNetwork({ rpc: { getSlot: () => 480 } });
     const signed = await driver().sign(tx, KEY.secret);
     const wire = getTransactionDecoder().decode(getBase64Encoder().encode(signed.raw));
     expect(Object.keys(wire.signatures)).toEqual([MAKER, A]);
@@ -95,7 +96,7 @@ describe("signing an order", () => {
     const mine = wire.signatures[A as keyof typeof wire.signatures]!;
     expect(ed25519.verify(mine, Uint8Array.from(wire.messageBytes), ed25519.getPublicKey(KEY.secret.slice(0, 32)))).toBe(true);
     expect(signed.hash).toBe(getBase58Decoder().decode(mine));
-    expect(signed.order).toEqual({ requestId: "req-1", signedAt: Math.floor(Date.now() / 1000), taker: A, takerSignature: signed.hash });
+    expect(signed.order).toEqual({ requestId: "req-1", signedAt: Math.floor(Date.now() / 1000), taker: A, takerSignature: signed.hash, afterSlot: "480" });
     expect(signed.validity).toEqual({ lastValidHeight: "0" });
   });
 
@@ -117,6 +118,7 @@ describe("handing an order to /execute", () => {
   const signedOrder = async (): Promise<SignedTx> => {
     clock();
     const { tx } = await prepared();
+    mockNetwork({ rpc: { getSlot: () => 480 } });
     return driver().sign(tx, KEY.secret);
   };
   const executeReply =
@@ -253,10 +255,66 @@ describe("following an order on the chain", () => {
           isBlockhashValid: () => rpcContext(alive),
         },
       });
-      const signed = await unresolved();
+      const signed: SignedTx = { ...(await unresolved()), order: { ...order, afterSlot: "505" } };
       expect(await driver().getTxStatus(signed, watch)).toEqual({ state: "pending" });
       alive = false;
       expect(await driver().getTxStatus(signed, watch)).toEqual({ state: "expired" });
+    });
+
+    it("stays pending when it was signed long ago and the node's list just ends: the rest may be pruned", async () => {
+      const signed: SignedTx = { ...(await unresolved()), order: { ...order, afterSlot: "505" } };
+      const at = (slot: number) => mockNetwork({ rpc: { getSignaturesForAddress: () => [], isBlockhashValid: () => ({ context: { slot }, value: false }) } });
+      at(1_505);
+      expect(await driver().getTxStatus(signed, watch)).toEqual({ state: "expired" });
+      at(1_000_000);
+      expect(await driver().getTxStatus(signed, watch)).toEqual({ state: "pending" });
+    });
+
+    describe("and this machine's clock is wrong", () => {
+      // Signed when slot 505 was finalized; it landed in slot 510, and the chain dates that block 10 or 70 s before the local time.
+      const skewed = async (aheadSec: number): Promise<SignedTx> => ({
+        ...(await unresolved()),
+        order: { ...order, signedAt: 1_900_000_000 + aheadSec, afterSlot: "505" },
+      });
+      const chain = (alive: boolean, landedThere = true) =>
+        mockNetwork({
+          rpc: {
+            getSignaturesForAddress: () => [
+              ...(landedThere ? [{ ...sigInfo(landed, 510), blockTime: 1_900_000_000 }] : []),
+              { ...sigInfo(sig(62), 400), blockTime: 1_899_999_000 },
+            ],
+            getTransaction: (params) => (params[0] === landed ? withSignatures([landed, taker]) : withSignatures([sig(62), sig(61)])),
+            getSignatureStatuses: ([h]) => rpcContext([(h as string[])[0] === landed && landedThere ? status() : null]),
+            isBlockhashValid: () => rpcContext(alive),
+            getEpochInfo: () => ({ absoluteSlot: 5000, blockHeight: 4000, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 }),
+          },
+        });
+      const from = { wallet: A };
+
+      it.each([-3600, -10, 0, 10, 70, 3600])("finds the landed order when the clock is %i s ahead: never expired, never refunded", async (ahead) => {
+        chain(false);
+        const signed = await skewed(ahead);
+        expect(await driver().getTxStatus(signed, watch)).toMatchObject({ state: "confirmed" });
+        expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+      });
+
+      it("is expired, and proven never landed, by slots alone", async () => {
+        chain(false, false);
+        expect(await driver().getTxStatus(await skewed(70), watch)).toEqual({ state: "expired" });
+        expect(await driver().provesNeverLanded(await skewed(70), from)).toBe(true);
+      });
+
+      it("an order signed before slots were stored is still found, and is never proven", async () => {
+        chain(false);
+        const old: SignedTx = { ...(await unresolved()), order: { ...order, signedAt: 1_900_000_070 } };
+        expect(await driver().getTxStatus(old, watch)).toMatchObject({ state: "confirmed" });
+        // A clock two days ahead looks in the wrong place and finds nothing: that is "can't tell", not "expired".
+        const lost: SignedTx = { ...old, order: { ...order, signedAt: 1_900_172_800 } };
+        expect(await driver().getTxStatus(lost, watch)).toEqual({ state: "pending" });
+        chain(false, false);
+        expect(await driver().getTxStatus(old, watch)).toEqual({ state: "pending" });
+        expect(await driver().provesNeverLanded(old, from)).toBe(false);
+      });
     });
   });
 });

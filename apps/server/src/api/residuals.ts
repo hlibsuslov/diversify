@@ -4,7 +4,7 @@ import type { WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { laneClaims } from "../engine/lane-claims.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
-import { potAmount } from "../engine/settlement.ts";
+import { potAmount, unbackedAmount, unsettledBuys } from "../engine/settlement.ts";
 import { unresolvedWithdrawals } from "../engine/withdrawals.ts";
 import { HttpError } from "./http.ts";
 import { walletBalances } from "./routes-trading.ts";
@@ -68,6 +68,8 @@ function flyingOn(app: App, w: WalletRow): Map<string, bigint> {
   }
   // A withdrawal of strategies' money whose transfer may or may not have gone: reserved until the owner resolves it (ADR 0006).
   for (const u of unresolvedWithdrawals(app.store, w.id)) flying.set(u.asset, (flying.get(u.asset) ?? 0n) + u.amount);
+  // The same for a buy given up on as expired: its swap may have spent the money, or left it on the wallet.
+  for (const e of unsettledBuys(app.store, w.id)) flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + potAmount(e) - unbackedAmount(e));
   // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
   for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
   return flying;

@@ -19,6 +19,7 @@ import { BridgeEngine } from "./engine/bridge.ts";
 import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
+import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
 import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
@@ -48,6 +49,7 @@ export interface App {
   bridge: BridgeEngine;
   bridgeAdapter: BridgeAdapter;
   /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
+  books: BooksWatch;
   laneFunder: LaneFunder;
   /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
   relay: RelayClient;
@@ -150,6 +152,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
 
   const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
+  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
+
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
     config,
@@ -166,6 +170,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bridge,
     bridgeAdapter,
     laneFunder,
+    books,
     relay,
     readiness,
     auth,
@@ -186,6 +191,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.start();
       bridge.start();
       laneFunder.start();
+      books.start();
       readiness.markStarted();
       let reported = false;
       const watchReady = setInterval(() => {
@@ -232,6 +238,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.stop();
       bridge.stop();
       laneFunder.stop();
+      books.stop();
       for (const t of timers) clearInterval(t);
       await Promise.all([
         monitor.drain(timeoutMs),
@@ -239,6 +246,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         scheduler.drain(timeoutMs),
         bridge.drain(timeoutMs),
         laneFunder.drain(timeoutMs),
+        books.drain(timeoutMs),
       ]);
     },
     stop() {
@@ -249,6 +257,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.stop();
       bridge.stop();
       laneFunder.stop();
+      books.stop();
       for (const t of timers) clearInterval(t);
       // Scan positions kept in memory go to the database, then the WAL is folded into the main file.
       try {

@@ -34,6 +34,11 @@ export function isPotFunded(e: ExecutionRow): boolean {
   return (e.kind === "auto_buy" || e.kind === "gas_topup") && e.strategyId !== null && e.parentId === null;
 }
 
+/** The transaction that moves the input: a buy's swap; every transaction of a withdrawal or a forward is its transfer. */
+export function movesMoney(e: ExecutionRow, t: { label: string }): boolean {
+  return t.label === "swap" || e.kind === "withdraw" || e.kind === "forward";
+}
+
 export type SpendState = { kind: "spent"; amount: bigint } | { kind: "uncertain"; reason: string };
 
 /**
@@ -44,17 +49,16 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
-  // The transaction that moves the input: a buy's swap; every transaction of a withdrawal is its transfer.
-  const moves = (label: string) => label === "swap" || e.kind === "withdraw";
-  const landed = e.txs.some((t) => moves(t.label) && t.state === "confirmed");
+  const landed = e.txs.some((t) => movesMoney(e, t) && t.state === "confirmed");
   if (landed)
     return {
       kind: "uncertain",
       reason: `a ${e.kind === "withdraw" ? "transfer" : "swap"} landed but the ${e.kind === "withdraw" ? "withdrawal" : "buy"} is not confirmed`,
     };
   // "Expired" is the RPC's answer, not a proof: a node without the transaction history answers a landed signature with nothing.
-  // Its money is returned only once the owner checked the swap on an explorer (a repair with expiredVerified).
-  const expired = e.txs.find((t) => moves(t.label) && t.state === "expired");
+  // Its money is returned only once the chain proved it never landed (engine/stuck.ts), or the owner checked it on an explorer (a
+  // repair with expiredVerified).
+  const expired = e.txs.find((t) => movesMoney(e, t) && t.state === "expired" && !t.neverLanded);
   if (expired && !opts.expiredVerified) {
     return { kind: "uncertain", reason: `swap ${expired.signed.hash} was given up as expired; verify on an explorer that it never landed` };
   }
@@ -70,6 +74,22 @@ export function potAmount(e: ExecutionRow): bigint {
 export function unbackedAmount(e: ExecutionRow): bigint {
   const v = e.params.unbackedAmount;
   return typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n;
+}
+
+/**
+ * Pot buys that ended without anybody knowing whether their swap landed, and whose money was not returned: it is not the pot's any
+ * more, and not free either (it may be back, or gone). Per wallet, or of every wallet.
+ */
+export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
+  const rows = store.db
+    .prepare(
+      `SELECT id FROM executions WHERE status IN ('failed', 'skipped', 'cancelled') AND txs != '[]' AND kind IN ('auto_buy', 'gas_topup')
+       AND parent_id IS NULL AND strategy_id IS NOT NULL ${walletId ? "AND wallet_id = ?" : ""}`,
+    )
+    .all(...(walletId ? [walletId] : [])) as { id: string }[];
+  return rows
+    .map((r) => store.getExecution(r.id)!) // read in the same synchronous call: the row can't be gone
+    .filter((e) => e.params.simulated !== true && spendState(e).kind === "uncertain" && !store.hasReturnedCredit(e.id));
 }
 
 export interface Settlement {
