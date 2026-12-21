@@ -309,16 +309,16 @@ export class TokenCatalog {
         multiplier = next;
         this.store.setTokenStock(chain, address, { ...(this.store.getToken(chain, address)?.stock ?? stock), multiplier });
       }
-      if (read) this.noteScheduledRatio(key, read);
-    }
-    if (stock.provider !== "xstocks" && multiplier !== null) this.noteRatio(key, multiplier);
+      if (read) this.noteMintRatio(key, read);
+    } else if (stock.provider !== "xstocks" && multiplier !== null) this.noteRatio(key, multiplier, Date.now());
     // Around a multiplier change the token is worth an unsure number of shares: the premium can't be checked, so the buy waits until
     // the change has applied (after a split a day, because the share's price source may lag it).
-    const action = this.store.getKv<RatioChange>(`refaction:${key}`);
-    const waitAfterMs = action?.split ? SPLIT_WINDOW_MS : CORPORATE_ACTION_WINDOW_MS;
-    // A last close from before the change is a price of the old share.
-    const oldClose = action && check.quote.source.startsWith("last_close:") && check.quote.fetchedAt < action.at;
-    if (action && (oldClose || (Date.now() >= action.at - CORPORATE_ACTION_WINDOW_MS && Date.now() <= action.at + waitAfterMs))) {
+    for (const action of [this.store.getKv<RatioChange>(`refaction:${key}`), this.store.getKv<RatioChange>(`refnext:${key}`)]) {
+      if (!action) continue;
+      const waitAfterMs = action.split ? SPLIT_WINDOW_MS : CORPORATE_ACTION_WINDOW_MS;
+      // A last close from before a change that applied is a price of the old share.
+      const oldClose = action.at <= Date.now() && check.quote.source.startsWith("last_close:") && check.quote.fetchedAt < action.at;
+      if (!oldClose && (Date.now() < action.at - CORPORATE_ACTION_WINDOW_MS || Date.now() > action.at + waitAfterMs)) continue;
       this.referenceFailures.set(key, {
         code: "corporate_action",
         check: "corporate_action",
@@ -348,20 +348,27 @@ export class TokenCatalog {
     }
   }
 
-  /** The ratio in use differs from the one used last: it changed since, at a moment nobody announced, so the wait counts from now. */
-  private noteRatio(key: string, ratio: number): void {
+  /** The ratio in use differs from the one used last (or, with `first`, from one share): it changed at `at`, and buys wait from then. */
+  private noteRatio(key: string, ratio: number, at: number, first: number | null = null): void {
     const known = this.store.getKv<number>(`refratio:${key}`);
     if (known === ratio) return;
-    if (known !== null) this.store.setKv(`refaction:${key}`, { next: ratio, at: Date.now(), reason: null, split: isSplit(known, ratio) } satisfies RatioChange);
+    const from = known ?? first;
+    if (from !== null) this.store.setKv(`refaction:${key}`, { next: ratio, at, reason: null, split: isSplit(from, ratio) } satisfies RatioChange);
     this.store.setKv(`refratio:${key}`, ratio);
   }
 
-  /** What the mint itself says: a change to come, or, for a ratio never read before, when it was last set. */
-  private noteScheduledRatio(key: string, read: UiMultiplier): void {
-    const toCome = read.next !== read.current;
-    if (!toCome && this.store.getKv<number>(`refratio:${key}`) !== null) return;
-    const change: RatioChange = { next: read.next, at: read.at, reason: null, split: isSplit(toCome ? read.current : 1, read.next) };
-    this.store.setKv(`refaction:${key}`, change);
+  /**
+   * What the mint itself says: the change to come, apart from the wait after one that applied and gone when it is cancelled; and the
+   * ratio now, dated by the mint. A date before the last reading can't be that of a change since: then it counts from now.
+   */
+  private noteMintRatio(key: string, read: UiMultiplier): void {
+    const now = Date.now();
+    const toCome: RatioChange | null =
+      read.next === read.current ? null : { next: read.next, at: read.at, reason: null, split: isSplit(read.current, read.next) };
+    this.store.setKv(`refnext:${key}`, toCome);
+    const dated = toCome === null && read.at <= now && read.at >= (this.store.getKv<number>(`refmult:${key}`) ?? 0);
+    this.noteRatio(key, read.current, dated ? read.at : now, dated ? 1 : null);
+    this.store.setKv(`refmult:${key}`, now);
   }
 
   /** Why the last stockReference of this token found none (session closed, sources disagree, …), or null. */

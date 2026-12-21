@@ -45,12 +45,16 @@ All 20 Ondo tokens on Solana with a share price came out between 0.9966 and 1.00
 1. **Ondo on Solana** counts as the mint's multiplier, read with every check, so no stale figure is used when a change applies.
 2. **bStocks** count as the multiplier of Binance's list, without the cap at 1.
 3. **Ondo on EVM stays at 1.** Liquid tokens there follow the same ratio (TLTon on BNB Chain 1.0608), but the contracts have no
-   `uiMultiplier()` and no documented source we can read without a key. Known gap: after a reverse split (SOXSon, ETHAon, ENLVon) 1 is
-   too many there, so the premium limit does not protect those three.
+   `uiMultiplier()` and no documented source we can read without a key. After a reverse split (SOXSon, ETHAon, ENLVon) 1 is too many
+   there; under a premium limit point 4 refuses those buys.
 4. **A wrong ratio must not pass an overpriced buy.** Unreadable: one share, or the known part of a share. Above 20: one share. No floor,
-   because a low ratio only holds back. A ratio above 1 that puts a buy over 10% under the share price is not believed and counts as 1.
+   because a low ratio only holds back. A buy that comes out over 10% under the share price (or the last close, where that is the guard)
+   is taken for a wrong share count, whatever the ratio: it is refused as a corporate action under every policy, and no other ratio is
+   tried instead. So a forward split waits too until the share's price source follows, and so does a real drop of over 10% since the
+   last close.
 5. **Changes wait.** Buys stop from 2 hours before a known change to 2 hours after it; for 24 hours after a move over 5% (Ondo's guide
-   accepts moves up to 5% unattended). A change nobody announced counts from when it is seen. A last close older than the change is not
-   used. Binance's list is read every 5 minutes, so there a change can go unseen that long.
+   accepts moves up to 5% unattended). A change counts from the mint's own time, or from when it is seen if nothing dates it. A last
+   close older than a change that applied is not used. An announced change waits beside a running one and is dropped when cancelled.
+   Binance's list is read every 5 minutes, so there a change can go unseen that long.
 
 Premium limits, token amounts and the books are untouched: the ratio is used only to compare prices.
