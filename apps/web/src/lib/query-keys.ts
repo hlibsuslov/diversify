@@ -30,6 +30,7 @@ export const qk = {
   activityTrace: (id: string) => ["executions", "trace", id] as const,
   // Under "executions" too: a buy or a transfer changes what became of a deposit.
   depositSplit: (id: string) => ["executions", "deposit-split", id] as const,
+  errors: (strategyId: string | null) => ["executions", "errors", strategyId] as const,
   analytics: (q: object) => ["analytics", q] as const,
   analyticsAll: ["analytics"] as const,
   events: (q: object) => ["events", q] as const,

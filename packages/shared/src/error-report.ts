@@ -159,7 +159,7 @@ export function strategyHealth(report: ErrorReport, strategyId: string, limit = 
     const own = c.strategies.find((s) => s.strategyId === strategyId);
     const best = own?.fixes.find((f) => f.best);
     if (!own || !best || c.code === "DVF-BUY-010") continue;
-    if (own.resolved ? own.count >= 3 && best.href !== null : own.count >= 2) found.push({ ...own, code: c.code, best });
+    if (own.resolved ? own.count >= 5 && best.href !== null : own.count >= 2) found.push({ ...own, code: c.code, best });
   }
   return found.sort((a, b) => Number(a.resolved) - Number(b.resolved) || b.count - a.count).slice(0, limit);
 }

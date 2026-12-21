@@ -1,0 +1,48 @@
+import { FIX_SETTINGS, FixSetting, fixValueText } from "@diversify/shared";
+import { bpsToPct } from "@/lib/format";
+import type { MessageKey } from "@/lib/i18n";
+import type { StrategyDraft } from "./strategy-draft";
+import type { StrategySettingsSection } from "./strategy-settings-panels";
+
+/** Where each setting a suggestion may open lives in the form. Only limits: a link never prefills a wallet or a destination. */
+const PLACES = {
+  slippageBps: ["slippagePct", "protection", "s-slippage", "strategies.costs.slippage"],
+  maxPriceImpactBps: ["maxImpactPct", "protection", "s-impact", "strategies.costs.maxImpact"],
+  minLiquidityUsd: ["minLiquidityUsd", "protection", "s-min-liq", "strategies.costs.minPool"],
+  maxFeePct: ["maxFeePct", "costs", "s-max-fee", "strategies.costs.maxFee"],
+  maxTradeUsd: ["maxTradeUsd", "limits", "s-max-trade", "strategies.costs.maxSwap"],
+  minTradeUsd: ["minTradeUsd", "limits", "s-min-trade", "strategies.costs.minSwap"],
+  dailyCapUsd: ["dailyCapUsd", "limits", "s-daily", "strategies.costs.dailyCap"],
+  "stockRules.maxPremiumPct": ["stockPremium", "timing", "s-stock-premium", "strategies.costs.premium"],
+  "stockRules.maxLastClosePremiumPct": ["stockLastClosePremium", "timing", "s-stock-last-close", "strategies.stockPolicy.lastClose"],
+  pricingPolicy: ["pricingPolicy", "timing", null, "strategies.stockPolicy.title"],
+} as const satisfies Record<FixSetting, readonly [keyof StrategyDraft, StrategySettingsSection, string | null, MessageKey]>;
+
+export interface SuggestedSetting {
+  section: StrategySettingsSection;
+  /** The field to focus, when it is a single one. */
+  fieldId: string | null;
+  label: MessageKey;
+  draftField: keyof StrategyDraft;
+  /** What the form is prefilled with; null when the link only opens the setting. */
+  value: string | null;
+  text: string | null;
+}
+
+/** ?set=<setting>&value=<number in the API's unit>; anything else opens nothing. The form checks the value like a typed one. */
+export function suggestedSetting(params: URLSearchParams): SuggestedSetting | null {
+  const field = FixSetting.safeParse(params.get("set"));
+  if (!field.success) return null;
+  const [draftField, section, fieldId, label] = PLACES[field.data];
+  const unit = FIX_SETTINGS[field.data];
+  const raw = params.get("value");
+  const value = raw !== null && /^\d{1,9}(\.\d{1,4})?$/.test(raw) && Number(raw) > 0 && unit !== null ? Number(raw) : null;
+  return {
+    section,
+    fieldId,
+    label,
+    draftField,
+    value: value === null ? null : String(unit === "bps" ? bpsToPct(value) : value),
+    text: value === null ? null : fixValueText(value, unit),
+  };
+}

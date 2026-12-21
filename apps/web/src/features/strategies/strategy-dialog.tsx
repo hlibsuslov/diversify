@@ -1,11 +1,12 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { classMix } from "@/features/baskets/stock-mix-note";
 import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
@@ -30,6 +31,7 @@ import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
 import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
+import type { SuggestedSetting } from "./suggested-setting";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
 
@@ -40,6 +42,8 @@ export interface SheetTarget {
   strategy?: Strategy;
   tab?: SheetTab;
   seed?: Partial<StrategyDraft>;
+  /** A setting to open on, with a suggested value filled in and not saved. */
+  suggested?: SuggestedSetting;
 }
 
 interface Props {
@@ -82,6 +86,7 @@ function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
   const t = useT();
   const editing = target.strategy;
+  const suggested = editing ? target.suggested : undefined;
   const settings = useSettings();
   // A new strategy starts on the owner's default stock pricing policy from Settings (the shared constant while those load).
   const defaultPolicy = settings.data?.defaultPricingPolicy ?? DEFAULT_PRICING_POLICY;
@@ -101,7 +106,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [restored, setRestored] = useState(autoRestore);
   /** A saved strategy is switched on and off from its header: a draft never carries that switch. */
   const fromStored = (values: StrategyDraft): StrategyDraft => (editing ? { ...values, enabled: initial.enabled } : values);
-  const [draft, setDraft] = useState<StrategyDraft>(() => (autoRestore && stored ? fromStored(stored.values) : initial));
+  const [draft, setDraft] = useState<StrategyDraft>(() => {
+    const start = autoRestore && stored ? fromStored(stored.values) : initial;
+    return suggested?.value ? { ...start, [suggested.draftField]: suggested.value } : start;
+  });
+  // A suggestion is only shown until the person edits something: opening its link must not leave a draft behind.
+  const [onlySuggested, setOnlySuggested] = useState(Boolean(suggested?.value));
   /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
   const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(() => (autoRestore ? changedFields(draft, initial) : new Set()));
   const [attempted, setAttempted] = useState(false);
@@ -110,8 +120,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [saved, setSaved] = useState<Strategy | undefined>(editing);
   /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
   const [created, setCreated] = useState<Wallet | undefined>();
-  const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
-  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(editing ? "source" : "general");
+  const [tab, setTab] = useState<HeaderTab>(
+    editing && !suggested ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings",
+  );
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(suggested?.section ?? (editing ? "source" : "general"));
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
@@ -194,7 +206,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     base: saved ? strategyBase(saved) : NEW_BASE,
     values: draft,
     dirty,
-    paused: offer !== null,
+    paused: offer !== null || onlySuggested,
     restored: autoRestore ? stored : null,
   });
   // The edit is kept as a draft, so leaving only needs a question when the browser would not keep it.
@@ -259,6 +271,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     // Review shows every error, the empty form's too.
     setAttempted(settingsSection === "review");
     setRestored(false);
+    setOnlySuggested(false);
     setOffer(null);
     setFormError(null);
   }
@@ -266,6 +279,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   function change(patch: Partial<StrategyDraft>) {
     // Editing instead of answering the draft question starts a new draft in its place.
     if (offer) setOffer(null);
+    setOnlySuggested(false);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     // An address is picked from the book of the chain the form shows now.
     if ("forwardTo" in patch || "forwardEvm" in patch || "forwardSolana" in patch) setForwardChain(chain);
@@ -344,6 +358,31 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     }, 150);
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
+
+  // Opened on a suggestion: its field is where the owner starts.
+  useEffect(() => {
+    if (!suggested) return;
+    // The stock fields appear once the basket's tokens are known, and what loads above them pushes them down: follow for a moment.
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      const field = suggested.fieldId ? document.getElementById(suggested.fieldId) : null;
+      if (++ticks > 20 || !suggested.fieldId) window.clearInterval(timer);
+      const body = bodyRef.current;
+      if (!field || !body) return;
+      if (document.activeElement !== field) field.focus({ preventScroll: true });
+      // Only the body scrolls: scrollIntoView would push the window's own header out of sight, too.
+      const at = field.getBoundingClientRect();
+      const view = body.getBoundingClientRect();
+      body.scrollBy({ top: at.top + at.height / 2 - (view.top + view.height / 2) });
+    }, 150);
+    const stop = () => window.clearInterval(timer);
+    // The person took over: a scroll, a tap or a key ends it.
+    for (const type of ["wheel", "pointerdown", "keydown"]) window.addEventListener(type, stop, { once: true });
+    return () => {
+      stop();
+      for (const type of ["wheel", "pointerdown", "keydown"]) window.removeEventListener(type, stop);
+    };
+  }, [suggested]);
 
   /** Opens a settings section. Review shows every error at once, as a first Save would. */
   function openSection(section: StrategySettingsSection) {
@@ -428,21 +467,31 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     gasTopUp,
     onChange: change,
     notice: (
-      <DraftNotice
-        state={draftNoticeState(offer, restored && dirty, autosave.status)}
-        hasSaved={Boolean(saved)}
-        changesRouting={routing}
-        onUse={() => {
-          if (stored) fillFrom(stored.values);
-          setOffer(null);
-        }}
-        onDiscard={discardDraft}
-        onKeepMine={autosave.keepMine}
-        onTakeOther={() => {
-          const other = autosave.takeOther(sanitizeStrategyDraft);
-          if (other) fillFrom(other.values);
-        }}
-      />
+      <>
+        {suggested?.value && onlySuggested && (
+          <Notice
+            data-testid="suggested-setting"
+            icon={LightbulbIcon}
+            title={t("strategies.suggested.title", { setting: t(suggested.label), value: suggested.text ?? suggested.value })}
+            detail={t("strategies.suggested.detail")}
+          />
+        )}
+        <DraftNotice
+          state={draftNoticeState(offer, restored && dirty, autosave.status)}
+          hasSaved={Boolean(saved)}
+          changesRouting={routing}
+          onUse={() => {
+            if (stored) fillFrom(stored.values);
+            setOffer(null);
+          }}
+          onDiscard={discardDraft}
+          onKeepMine={autosave.keepMine}
+          onTakeOther={() => {
+            const other = autosave.takeOther(sanitizeStrategyDraft);
+            if (other) fillFrom(other.values);
+          }}
+        />
+      </>
     ),
   };
   return (

@@ -322,7 +322,7 @@ type FixText = { title: string; tradeoff: string };
 /** What each fix does and costs, in Ukrainian; English comes with the suggestion itself (packages/shared/src/error-fixes.ts). */
 export const FIX_TEXT_UK: Record<FixId, FixText> = {
   wait_retry: { title: "Зачекати", tradeoff: "Рушій спробує знову сам; гроші лишаються на місці." },
-  wait_session: { title: "Дочекатися сесії в США", tradeoff: "Тоді ціна зазвичай найближча до акції; гроші чекають у банку." },
+  wait_session: { title: "Дочекатися сесії в США", tradeoff: "Тоді ціна зазвичай найближча до акції; гроші чекають у накопиченні." },
   wait_gather: { title: "Дати грошам накопичитися", tradeoff: "Одна більша покупка дешевша за кілька малих, але буде пізніше." },
   raise_slippage: { title: "Підняти ліміт прослизання", tradeoff: "Пройде більше покупок, але кожна може бути до {value} гірша за котирування." },
   raise_impact: { title: "Підняти ліміт впливу на ціну", tradeoff: "Покупка пройде, але може зрушити ціну проти вас до {value}." },

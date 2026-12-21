@@ -110,6 +110,7 @@ import {
   Withdraw,
   WithdrawEstimate,
   WithdrawEstimateQuery,
+  ErrorReport,
 } from "@diversify/shared";
 import { z } from "zod";
 import { LANE_STUCK_PAID_TX } from "../src/dev/mock-data.ts";
@@ -850,6 +851,11 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "ActivityFeedPage",
     schema: ActivityFeedPage,
     samples: () => [{ path: "/activity/feed" }, { path: "/activity/feed?type=batches&limit=5" }, { path: "/activity/feed?type=deposits&chain=ethereum" }],
+  },
+  "GET /errors": {
+    declared: "ErrorReport",
+    schema: ErrorReport,
+    samples: () => [{ path: "/errors" }, { path: "/errors?days=7&strategyId=s_sol" }],
   },
   "GET /activity/trace/:id": {
     declared: "ActivityTrace",

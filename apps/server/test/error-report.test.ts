@@ -226,7 +226,7 @@ describe("strategyHealth", () => {
     execution("confirmed", mBTC, null, 30_000);
     expect(strategyHealth(await report(), strategyId)).toEqual([]);
     // Settled every time, yet it keeps happening: a change is worth proposing.
-    execution("skipped", mBTC, SLIPPAGE, 45_000);
+    for (let i = 0; i < 3; i++) execution("skipped", mBTC, SLIPPAGE, 45_000 + i);
     expect(strategyHealth(await report(), strategyId)).toMatchObject([{ resolved: true, best: { id: "raise_slippage" } }]);
   });
 });
