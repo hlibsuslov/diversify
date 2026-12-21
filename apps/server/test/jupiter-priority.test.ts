@@ -5,10 +5,15 @@ import { withRpcPriority } from "../src/lib/rpc-priority.ts";
 // Real buys and the liquidity measurer share Jupiter's pace (one request per 2 s without a key): a buy's request never waits
 // behind measuring ones that queued before it (ADR 0007).
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("Jupiter's pace", () => {
   it("lets a buy's request go before background requests that are still waiting, and keeps the spacing", async () => {
+    // A controlled clock: on a busy machine real time between two starts says nothing about the pace.
+    vi.useFakeTimers();
     const order: string[] = [];
     const starts: number[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
@@ -18,12 +23,12 @@ describe("Jupiter's pace", () => {
     });
     const jupiter = new JupiterClient({ minIntervalMs: 40 });
     const measuring = ["m1", "m2", "m3"].map((q) => withRpcPriority(3, () => jupiter.findToken(q)));
-    await new Promise((r) => setTimeout(r, 5));
+    await vi.advanceTimersByTimeAsync(5);
     const buy = jupiter.findToken("buy");
+    await vi.advanceTimersByTimeAsync(200);
     await Promise.all([...measuring, buy]);
     expect(order).toEqual(["m1", "buy", "m2", "m3"]);
-    // Four requests 40 ms apart (a few ms of slack: the gap is kept when a turn is handed out, a hair before fetch runs).
-    expect(starts.at(-1)! - starts[0]!).toBeGreaterThanOrEqual(3 * 40 - 10);
+    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(40);
   });
 
   it("keeps first come, first served among requests of the same kind", async () => {
