@@ -46,6 +46,7 @@ import {
   Placement,
   PlacementRequest,
   CrossChainSettingsPatch,
+  KeySendChange,
   Deposit,
   EventEntry,
   Execution,
@@ -320,6 +321,15 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
       { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "PATCH /settings/key-sends": {
+    declared: "Settings",
+    schema: Settings,
+    input: KeySendChange,
+    samples: () => [
+      { path: "/settings/key-sends", body: { dailyUsd: 100 } },
+      { path: "/settings/key-sends", body: { dailyUsd: 900, password: "contract test password" } },
     ],
   },
   "POST /crosschain/preview": {
@@ -941,7 +951,10 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "ApiKeyCreated",
     schema: ApiKeyCreated,
     input: ApiKeyCreate,
-    samples: () => [{ path: "/api-keys", body: { name: "Agent", scope: "read" } }],
+    samples: () => [
+      { path: "/api-keys", body: { name: "Agent", scope: "read" } },
+      { path: "/api-keys", body: { name: "Sender", scope: "full", password: "contract test password" } },
+    ],
   },
   "DELETE /api-keys/:id": {
     declared: "Ok",
