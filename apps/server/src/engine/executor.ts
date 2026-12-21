@@ -50,7 +50,7 @@ import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
-import { startedByKey } from "./key-sends.ts";
+import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -378,7 +378,7 @@ export class Executor {
       this.advance(e, PRE_SIGN, { status: "skipped", error: "Not bought: its money was already returned to the pot" });
       return;
     }
-    if (this.superseded(e)) return;
+    if (this.superseded(e) || this.keyRevoked(e)) return;
     // Sending everything: the chain's coin goes last. The other assets of the same withdrawal pay their fees in it, so it waits
     // until none of them is still to be sent (and is then sent as what is left, after the fee).
     if (e.kind === "withdraw" && e.assetIn === NATIVE && typeof e.params.groupId === "string") {
@@ -650,6 +650,17 @@ export class Executor {
    */
   private stoppable(e: ExecutionRow): boolean {
     return e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup" || startedByKey(this.store, e);
+  }
+
+  /** A send whose API key was revoked: before anything (more) of it is signed it is cancelled, its money stays on the wallet. True when so. */
+  private keyRevoked(e: ExecutionRow): boolean {
+    if (!sendKeyRevoked(this.store, e)) return false;
+    const row = cancelRevokedSend(this.store, e.id, PRE_SIGN);
+    if (row) {
+      this.bus.publish({ type: "execution", execution: publicExecution(row) });
+      this.bus.log("warn", "executor.key-revoked", "Not signed: the API key that asked for it was revoked", { executionId: e.id });
+    }
+    return true;
   }
 
   private emergencyStopped(e: ExecutionRow): string | null {
@@ -1492,6 +1503,7 @@ export class Executor {
     if (opens) return this.waitForSession(e, ["simulated"], opens, Math.max(0, e.attempts - 1));
     // A cancel (or anything else) that took the execution out of "simulated" while the simulation ran wins over signing.
     if (this.store.getExecution(e.id)?.status !== "simulated") return;
+    if (this.keyRevoked(e)) return;
     // Last look at where the output goes, right before the key is used: the owner may have taken the recipient out of the
     // address book since the quote, and a transaction that was signed is never re-routed afterwards. The preparation of the
     // recipient's account (requoteAfter) belongs to the same delivery: nothing is opened for an address that is no longer allowed.

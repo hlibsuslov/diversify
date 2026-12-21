@@ -1484,15 +1484,17 @@ export class Store {
           .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
           .run(n).changes,
       );
-    let deleted = cap("type NOT IN ('apikey.audit', 'withdraw.apikey')", keep);
-    // What keys sent, apart from their other calls: neither a flood of those nor the operational log may push it out.
-    for (const type of ["apikey.audit", "withdraw.apikey"]) deleted += cap(`type = '${type}'`, Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
+    let deleted = cap("type NOT IN ('apikey.audit', 'withdraw.apikey', 'fund.apikey')", keep);
+    // What keys sent, and what they put into strategies, apart from their other calls and from each other: no flood pushes another out.
+    for (const type of ["apikey.audit", "withdraw.apikey", "fund.apikey"]) deleted += cap(`type = '${type}'`, Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
       const recent = this.db.prepare("SELECT id FROM events WHERE ts >= ? ORDER BY id LIMIT 1").get(cutoff) as Row | undefined;
       const below = recent ? Number(recent.id) : Number.MAX_SAFE_INTEGER;
-      deleted += Number(this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit' AND type != 'withdraw.apikey'").run(below).changes);
+      deleted += Number(
+        this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit' AND type NOT IN ('withdraw.apikey', 'fund.apikey')").run(below).changes,
+      );
     }
     return deleted;
   }

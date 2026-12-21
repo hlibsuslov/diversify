@@ -48,6 +48,7 @@ import {
   helpMessage,
   hhmm,
   killConfirmMessage,
+  keyFundMessage,
   keySendMessage,
   shortAddress,
   killSwitchMessage,
@@ -896,6 +897,26 @@ export class TelegramBot {
               usedUsd: Number(data.usedUsd),
               dailyUsd: Number(data.dailyUsd),
               paper: first.mode === "paper",
+            },
+            this.now(),
+          ),
+        );
+        return;
+      }
+      case "fund.apikey": {
+        const w = this.deps.store.getWallet(id("walletId") ?? "");
+        const s = this.deps.store.getStrategy(id("strategyId") ?? "");
+        const asset = id("asset");
+        if (!w || !s || !asset) return;
+        await this.notify(
+          keyFundMessage(
+            {
+              key: id("keyName") ?? "?",
+              wallet: w.label,
+              strategy: s.name,
+              item: { amount: this.amount(w.chain, asset, id("amount") ?? "0"), symbol: this.symbol(w.chain, asset) },
+              to: (Array.isArray(data.to) ? data.to : []).map((a) => shortAddress(String(a))),
+              paper: data.mode === "paper",
             },
             this.now(),
           ),

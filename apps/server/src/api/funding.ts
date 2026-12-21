@@ -1,13 +1,38 @@
-import { CHAINS, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
+import { CHAINS, destinationAddresses, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
+import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { redactSecrets } from "../lib/redact.ts";
+import { modeOf } from "./convert-preview.ts";
 import { HttpError } from "./http.ts";
 import { walletResiduals } from "./residuals.ts";
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Free money an API key puts into a strategy: the owner is told (Telegram) and it stays in the audit log, because what it buys may go to
+ * the strategy's destination and none of it counts toward the daily limit for sends (ADR 0009). Call it in the crediting transaction.
+ */
+export function auditKeyFunding(
+  app: App,
+  req: FastifyRequest,
+  s: StrategyRow,
+  money: { walletId: string; asset: string; amount: bigint; runId?: string },
+): void {
+  const p = req.principal;
+  if (p?.kind !== "apikey") return;
+  app.bus.log("warn", "fund.apikey", `API key '${p.keyName}' puts wallet money into ${s.name}`, {
+    keyId: p.keyId,
+    keyName: p.keyName,
+    strategyId: s.id,
+    ...money,
+    amount: money.amount.toString(),
+    to: destinationAddresses(s.destination),
+    mode: modeOf(app),
+  });
+}
 
 /**
  * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The

@@ -80,6 +80,12 @@ export function untrusted(value: string, max = 80): string {
   return `${UNTRUSTED_OPEN}${safeText(value.replace(/[\u00ab\u00bb]/g, "'"), max)}${UNTRUSTED_CLOSE}`;
 }
 
+/** What went wrong with an execution, marked, to put after its status; empty when nothing did. The result's own fields carry the same text. */
+export function failureText(e: { error: string | null; errorDetail?: string | null }): string {
+  const why = e.error ?? e.errorDetail;
+  return why ? `: ${untrusted(why, 160)}` : "";
+}
+
 /**
  * A whole server payload of unknown shape, as a delimited block. JSON escapes control characters and
  * newlines inside strings, and "<" is escaped so the payload can't close the block early.

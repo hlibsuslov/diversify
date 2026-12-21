@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConvertConfirmation, ConvertRecipient, ConvertResult, SendConfirmation, SendPreview, SendResult, formatUnits } from "@diversify/shared";
-import { safeText, untrusted, usd } from "./format.ts";
+import { failureText, safeText, untrusted, usd } from "./format.ts";
 import { READ_ONLY, SENDS, ToolError, amountFields, assetField, defineTool, findWallet, idField, toBaseUnits, type Tool } from "./toolkit.ts";
 
 /**
@@ -41,7 +41,7 @@ export function convertResultText(r: ConvertResult): string {
     `Conversion ${r.groupId}${r.repeated ? " (already requested before: nothing new was queued)" : ""}: ${r.done} of ${r.total} done, ${r.inFlight} in flight, ${r.waiting} waiting, ${r.failed} failed.${r.recipient ? ` Goes to ${r.recipient}.` : " Stays on the wallet."}`,
     ...r.legs.map(
       (l) =>
-        `- ${l.symbol ? untrusted(l.symbol, 24) : l.asset} ${l.amountIn} (base units): ${l.status}${l.received ? `, received ${l.received}` : ""}${l.error ? `: ${untrusted(l.error, 160)}` : ""} [id ${l.execution.id}]`,
+        `- ${l.symbol ? untrusted(l.symbol, 24) : l.asset} ${l.amountIn} (base units): ${l.status}${l.received ? `, received ${l.received}` : ""}${failureText({ error: l.error, errorDetail: l.execution.errorDetail })} [id ${l.execution.id}]`,
     ),
   ].join("\n");
 }
@@ -95,7 +95,7 @@ export function sendTools(): Tool[] {
         const r = await api.post("/api/send/execute", body, SendResult, { timeoutMs: 60_000 });
         const what = r.repeated ? "This send was already made: nothing new was queued" : "Send queued";
         return {
-          text: `${what} (${r.execution.mode.toUpperCase()}): ${r.execution.amountIn} base units of ${r.execution.assetIn} to ${r.execution.toAddress}, status ${r.execution.status}. ${limitText(r.limit)}. Follow it with get_transfer_status, group ${safeText(r.groupId, 100)}.`,
+          text: `${what} (${r.execution.mode.toUpperCase()}): ${r.execution.amountIn} base units of ${r.execution.assetIn} to ${r.execution.toAddress}, status ${r.execution.status}${failureText(r.execution)}. ${limitText(r.limit)}. Follow it with get_transfer_status, group ${safeText(r.groupId, 100)}.`,
           data: r,
         };
       },

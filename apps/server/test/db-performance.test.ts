@@ -444,9 +444,13 @@ describe("event retention", () => {
 
   it("the record of what API keys sent has a cap of its own, and no age limit", () => {
     add("withdraw.apikey", 90);
+    add("fund.apikey", 90);
+    // Funding is not capped: a flood of it can't push out the sends.
+    for (let i = 0; i < 30; i++) add("fund.apikey", 0);
     for (let i = 0; i < 30; i++) add("deposit", 0);
     store.pruneEvents(9, 30);
     expect(types()).toContain("withdraw.apikey");
+    expect(types().filter((t) => t === "fund.apikey")).toHaveLength(10);
     for (let i = 0; i < 30; i++) add("withdraw.apikey", 0);
     store.pruneEvents(9, 30);
     expect(types().filter((t) => t === "withdraw.apikey")).toHaveLength(10);

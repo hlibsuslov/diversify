@@ -426,6 +426,21 @@ export function keySendMessage(
   };
 }
 
+/** action-needed: an API key puts free money into a strategy, outside the daily limit for sends. As loud as a send. */
+export function keyFundMessage(
+  f: { key: string; wallet: string; strategy: string; item: { amount: string; symbol: string }; to: string[]; paper: boolean },
+  now: Date,
+): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("📥", "API key funds a strategy", paper(f.paper))}\n${esc(`${f.item.amount} ${f.item.symbol}`)}`,
+      `${esc(f.wallet)} → ${esc(f.strategy)}\n${f.to.length ? `What it buys goes to ${esc(f.to.join(", "))}\n` : ""}Key: ${esc(f.key)}`,
+      footer(`Not in the daily limit. Not you? Send /stop · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
 export function killSwitchMessage(on: boolean, by: string, now: Date): OutMessage {
   return on
     ? {

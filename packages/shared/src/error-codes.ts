@@ -840,7 +840,7 @@ const SPECIFIC: readonly Rule[] = [
 
 /** What an operation may note without anything having failed: a restart, a cancel, a wait for its turn, a pot still filling. */
 const NO_FAILURE =
-  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
+  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Its API key was revoked|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
 
 /**
  * Outside services named in the text: their HTTP failures are the provider's, not the RPC's. After the engine's own code (a

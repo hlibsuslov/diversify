@@ -629,10 +629,113 @@ describe("converting and sending", () => {
     expect(app.store.getExecution(forward!.id)!.status).toBe("cancelled");
   });
 
+  /** Steps the buy until it has a transaction with this label. */
+  async function until(id: string, label: string): Promise<void> {
+    for (let i = 0; i < 20 && !app.store.getExecution(id)!.txs.some((t) => t.label === label); i++) await app.executor.drive(id, 1);
+    expect(app.store.getExecution(id)!.txs.map((t) => t.label)).toContain(label);
+  }
+  const revoke = () => call("DELETE", `/api/api-keys/${encodeURIComponent("k-full agent")}`);
+
+  it("revoked while its approval is out: the swap is never signed, the money stays", async () => {
+    const id = (await run(await plannedConvert(100))).body.legs[0]!.execution.id;
+    await until(id, "approve");
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    expect((await revoke()).status).toBe(200);
+    const done = await app.executor.drive(id);
+    expect(done).toMatchObject({ status: "cancelled", error: "Its API key was revoked" });
+    expect(done.txs.map((t) => t.label)).toEqual(["approve"]);
+    expect(sign).not.toHaveBeenCalled();
+    expect(await app.chains.mock.getBalance(COLD, mBTC)).toBe(0n);
+    expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(USD(1_000));
+  });
+
+  it("revoked while its swap is out: the swap finishes, the transfer after it is never signed", async () => {
+    app.chains.mock.directUnsupported.add(mBTC.toLowerCase());
+    const id = (await run(await plannedConvert(100))).body.legs[0]!.execution.id;
+    await until(id, "swap");
+    await revoke();
+    expect((await app.executor.drive(id)).status).toBe("confirmed");
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    for (const c of app.store.childExecutions([id])) expect(await app.executor.drive(c.id)).toMatchObject({ status: "cancelled", txs: [] });
+    expect(sign).not.toHaveBeenCalled();
+    expect(await app.chains.mock.getBalance(COLD, mBTC)).toBe(0n);
+    expect(await app.chains.mock.getBalance(w.address, mBTC)).toBeGreaterThan(0n);
+  });
+
+  it.each(["goes through", "fails for now"])("revoked while its send is simulated, and the simulation %s: nothing is signed, then or later", async (how) => {
+    const id = (await execute(await planned(100))).body.execution.id;
+    const real = app.chains.mock.simulate.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "simulate").mockImplementationOnce(async (tx, from) => {
+      expect(app.store.getExecution(id)!.status).toBe("simulated");
+      await revoke();
+      if (how === "fails for now") throw new Error("fetch failed");
+      return real(tx, from);
+    });
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    await app.executor.drive(id, 1);
+    app.store.db.prepare("UPDATE executions SET next_attempt_at = 0 WHERE id = ?").run(id);
+    expect(await app.executor.drive(id)).toMatchObject({ status: "cancelled", txs: [] });
+    expect(sign).not.toHaveBeenCalled();
+    expect(await app.chains.mock.getBalance(COLD, mUSD)).toBe(0n);
+  });
+
+  it("a key that no longer has the full scope signs nothing more either", async () => {
+    const id = (await execute(await planned(100))).body.execution.id;
+    app.store.db.prepare("UPDATE api_keys SET scope = 'read' WHERE id = 'k-full agent'").run();
+    expect(await app.executor.drive(id)).toMatchObject({ status: "cancelled", txs: [] });
+  });
+
   it("a preview without a usable price says so instead of handing out a confirmation", async () => {
     vi.spyOn(app.prices, "limitValueUsd").mockResolvedValue(null);
     const p = await call<ConvertPreview>("POST", "/api/convert/preview", body(50), full);
     expect(p.body).toMatchObject({ ready: false, confirmation: null });
     expect(p.body.blockers.map((b) => b.code)).toContain("price_unknown");
   });
+});
+
+describe("free money put into a strategy by a key", () => {
+  beforeEach(async () => {
+    const res = await call("PUT", `/api/strategies/${s.id}`, { ...s, enabled: true, destination: { mode: "forward", address: COLD } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
+  const fund = (headers?: Headers) => call(`POST`, `/api/strategies/${s.id}/fund`, { asset: mUSD, amount: USD(50).toString() }, headers);
+
+  it("is outside the daily limit, so it leaves its own audit row: who, how much and where the buys go", async () => {
+    app.store.updateSettings({ keySends: { dailyUsd: 0 } });
+    for (const headers of [full, addKey("admin")]) expect((await fund(headers)).status).toBe(200);
+    expect(events("fund.apikey")).toHaveLength(2);
+    expect(events("fund.apikey")[1]).toMatchObject({
+      level: "warn",
+      data: { keyId: "k-full agent", keyName: "full agent", strategyId: s.id, walletId: w.id, asset: mUSD, amount: USD(50).toString(), to: [COLD] },
+    });
+  });
+
+  it("the owner's own funding leaves none", async () => {
+    expect((await fund()).status).toBe(200);
+    expect(events("fund.apikey")).toEqual([]);
+  });
+
+  it("a one-time run paid from the wallet is told the same way", async () => {
+    const plan = (await call<{ id: string; planHash: string } & Err>("POST", "/api/runs", { strategyId: s.id, asset: mUSD, amount: USD(50).toString() }, full))
+      .body;
+    expect((await call("POST", `/api/runs/${plan.id}/confirm`, { planHash: plan.planHash }, full)).status, JSON.stringify(plan)).toBe(200);
+    expect((await call("POST", `/api/runs/${plan.id}/execute`, undefined, full)).status).toBe(200);
+    expect(events("fund.apikey")).toHaveLength(1);
+    expect(events("fund.apikey")[0]).toMatchObject({ data: { strategyId: s.id, amount: USD(50).toString(), runId: plan.id } });
+  });
+});
+
+it("a key below admin sees neither what other keys moved nor the owner's settings changes; its own rows it does", async () => {
+  await execute(await planned(10));
+  app.bus.log("warn", "settings.audit", "API key 'x' created (full)", { keyId: "k-x", by: "0xowner", ip: "10.0.0.1" });
+  app.bus.log("warn", "fund.apikey", "API key adds", { keyId: "k-x" });
+  const read = addKey("read");
+  app.bus.log("warn", "withdraw.apikey", "own", { keyId: "k-read agent" });
+  const seen = async (headers: Headers) =>
+    (await call<{ type: string; message: string }[]>("GET", "/api/events?limit=100", undefined, headers)).body
+      .filter((e) => ["withdraw.apikey", "fund.apikey", "settings.audit"].includes(e.type))
+      .map((e) => e.message);
+  expect(await seen(read)).toEqual(["own"]);
+  expect((await seen(full)).length).toBeGreaterThanOrEqual(4);
+  expect((await seen({})).length).toBeGreaterThanOrEqual(4);
 });

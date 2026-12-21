@@ -3350,11 +3350,13 @@ export const en = {
       scopeFull: "Full",
       canRead: "See balances, strategies, activity, quotes and token analysis. Changes nothing.",
       canControl: "Everything Read can, plus pause or resume strategies and use the emergency stop.",
-      canAdmin: "Everything Control can, plus configure baskets, strategies, tokens and settings, derive wallets, simulate deposits and run batches.",
+      canAdmin:
+        "Everything Control can, plus configure baskets, strategies, tokens and settings, derive wallets, trade, fund strategies, simulate deposits and run batches.",
       neverAdmin:
         "Never: reveal keys or the recovery phrase, change or back up the vault, switch to live mode, withdraw, or send funds to an address outside your address book.",
-      canFull: "Everything Admin can, plus send or convert free balances to your own wallets and address book, up to your daily limit.",
-      neverFull: "Never: spend what strategies own, send to any other address, raise the limit, switch to live mode, or see keys and the recovery phrase.",
+      canFull:
+        "Everything Admin can, plus send or convert free balances to your own wallets and address book. The daily limit covers sends only, not trades or money put into strategies.",
+      neverFull: "Never: send anywhere else, raise the limit, switch to live mode, or see keys and the recovery phrase.",
       sendLimit: "Daily limit for sends",
       sendLimitHelp: "All Full keys together, in any 24 hours, fees included. 0 stops them.",
       sendLimitRange: "Enter an amount from 0 to 1,000,000.",

@@ -194,6 +194,37 @@ describe("notifications from engine events", () => {
     expect(m!.text).toContain("PAPER");
   });
 
+  it("reports free money an API key puts into a strategy, and where its buys go", async () => {
+    const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+    const w = await wallet();
+    h.app.chains.mock.injectDeposit(w.address, mUSD, 50_000_000n);
+    const key = (await h.call<{ secret: string }>("POST", "/api/api-keys", { name: "<laptop>", scope: "admin" })).body.secret;
+    const cold = "0x1111111111111111111111111111111111111111";
+    expect((await h.call("POST", "/api/address-book", { chain: "mock", address: cold, label: "Cold", password: PASSWORD })).status).toBe(200);
+    const basket = (await h.call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] })).body;
+    const s = await h.call<{ id: string }>("POST", "/api/strategies", {
+      name: "Stack <b>",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.id },
+      destination: { mode: "forward", address: cold },
+    });
+    expect(s.status, JSON.stringify(s.body)).toBe(200);
+    const res = await h.server.inject({
+      method: "POST",
+      url: `/api/strategies/${s.body.id}/fund`,
+      headers: { authorization: `Bearer ${key}` },
+      payload: { asset: mUSD, amount: "20000000" },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await vi.waitFor(() => expect(h.tg.sent().some((m) => m.text.includes("API key funds a strategy"))).toBe(true));
+    const m = h.tg.sent().find((x) => x.text.includes("API key funds a strategy"))!;
+    expect(m.params.disable_notification).toBe(false);
+    for (const part of ["20 mUSD", "→ Stack &lt;b&gt;", "0x1111…1111", "&lt;laptop&gt;", "Not in the daily limit"]) expect(m.text).toContain(part);
+  });
+
   it("reports an emergency stop from the admin panel, but not its own", async () => {
     await h.call("POST", "/api/settings/kill-switch", { on: true, reason: "<maintenance>" });
     await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Emergency stop is ON"))).toBe(true));
