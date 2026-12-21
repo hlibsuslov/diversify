@@ -97,6 +97,8 @@ describe("chip label", () => {
     const beyond = chipModel(view({ grade: "unknown", buyUsd: 50_000, buyCostPct: null }));
     expect(chipLabel(beyond, t)).toBe("Untested above $10K");
     expect(beyond.muted).toBe(true);
+    // A buy between a size that fits and one that doesn't is not above what was tested.
+    expect(chipLabel(chipModel(view({ grade: "unknown", buyUsd: 600, buyCostPct: null })), t)).toBe("Not measured at $600");
   });
 
   it("is quiet only when nothing is claimed", () => {

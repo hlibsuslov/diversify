@@ -20,6 +20,7 @@ const DOT: Record<ChipTone, string> = {
   unknown: "bg-muted-foreground/40",
   stale: "bg-muted-foreground/40",
   beyond: "bg-muted-foreground/40",
+  between: "bg-muted-foreground/40",
   failed: "bg-muted-foreground/40",
   measuring: "animate-pulse bg-muted-foreground/60 motion-reduce:animate-none",
 };

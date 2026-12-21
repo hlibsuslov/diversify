@@ -86,3 +86,33 @@ export function adviceText(a: LiquidityAdvice, t: Translate, issuers: boolean): 
       return "";
   }
 }
+
+/** What limits the batch: the first token not measured, over the cost limit or over comfortable, else the one that runs out first. */
+export type BatchLimit =
+  | { kind: "unmeasured"; count: number }
+  | { kind: "over"; row: WeightRow; severity: "limit" | "comfort" }
+  /** `atMax`: every size measured is comfortable, so the batch may go further. */
+  | { kind: "upTo"; row: WeightRow; batchUsd: number; atMax: boolean };
+
+/**
+ * How large a batch this basket takes comfortably, from the profiles the rows already show. A token over the limit is said first, then
+ * one over comfortable, then what isn't known: a figure for the whole basket is only given once every token is measured.
+ */
+export function batchLimit(
+  rows: readonly WeightRow[],
+  profileOf: (token: string, chain?: ChainKey) => LiquidityView | undefined,
+  batchUsd: number,
+): BatchLimit | null {
+  const bought = rows.filter((r) => lookedAt(r) && r.bps > 0).map((row) => ({ row, profile: profileOf(row.token, row.chain) }));
+  if (bought.length === 0) return null;
+  const known = bought.flatMap(({ row, profile }) => (profile && !profile.stale && profile.grade !== "unknown" ? [{ row, profile }] : []));
+  const over =
+    known.find(({ profile }) => profile.grade === "none" || profile.grade === "closed") ?? known.find(({ profile }) => profile.comfortableUsd === null);
+  if (over) return { kind: "over", row: over.row, severity: over.profile.grade === "none" || over.profile.grade === "closed" ? "limit" : "comfort" };
+  if (known.length < bought.length) return { kind: "unmeasured", count: bought.length - known.length };
+  const reach = known
+    .map(({ row, profile }) => ({ row, batchUsd: ((profile.comfortableUsd ?? 0) * 10_000) / row.bps, atMax: profile.comfortableUsd === profile.testedUpToUsd }))
+    .sort((a, b) => a.batchUsd - b.batchUsd)[0]!;
+  // The profile is read at this batch, so a comfortable one takes at least it.
+  return { kind: "upTo", ...reach, batchUsd: Math.max(batchUsd, reach.batchUsd) };
+}

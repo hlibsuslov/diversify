@@ -84,6 +84,7 @@ import {
   placementReason,
   rankPlacements,
   comparePlacements,
+  isBridgedCopy,
   isUsMarketOpen,
   type PlacementContext,
   previewLanes,
@@ -1175,7 +1176,7 @@ route("POST", "/assets/placement", ({ body }) => {
   const parsed = PlacementRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const req = parsed.data;
-  // One token and its other deployments (same issuer, same asset), as a basket row asks.
+  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
   const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
   if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
   const oneGold = one ? commodityToken(one.chain, one.address) : null;
@@ -1183,9 +1184,9 @@ route("POST", "/assets/placement", ({ body }) => {
   const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
   const tokens = db.tokens.filter((t) =>
     commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity && (!oneGold || commodityToken(t.chain, t.address)?.issuer === oneGold.issuer)
+      ? commodityToken(t.chain, t.address)?.underlying === commodity
       : t.stock
-        ? t.stock.ticker.toUpperCase() === q && (!one?.stock || t.stock.provider === one.stock.provider)
+        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
         : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
@@ -1198,6 +1199,7 @@ route("POST", "/assets/placement", ({ body }) => {
     chains.map((c) => [c, req.deposit ? fundingPctOf(routes, req.deposit, c, req.buyUsd, db.settings.crossChain.maxBridgeFeePct) : 0]),
   );
   const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct };
+  const nativeOf = (t: Token) => (t.stock ? true : (commodityToken(t.chain, t.address)?.native ?? (isBridgedCopy(t) ? false : null)));
   const ranked = rankPlacements(
     tokens.map((t) => ({
       chain: t.chain,
@@ -1207,7 +1209,7 @@ route("POST", "/assets/placement", ({ body }) => {
       kind: assetKindOf(t),
       // Placement rule 1 as the server reads it: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
       verified: Boolean(t.stock) || trustTier(t) === TrustTier.vouched,
-      native: t.stock ? true : (commodityToken(t.chain, t.address)?.native ?? null),
+      native: nativeOf(t),
       halted: t.stock?.halted ?? false,
       chainEnabled: true,
       liquidityUsd: t.market?.liquidityUsd ?? null,
@@ -1222,7 +1224,7 @@ route("POST", "/assets/placement", ({ body }) => {
     const queued = flags.has("measuring") && last === null;
     return {
       tradability: last,
-      native: t?.stock ? true : (commodityToken(chain, address)?.native ?? null),
+      native: t ? nativeOf(t) : null,
       stock: t?.stock ?? null,
       poolsUsd: t?.market?.poolsUsd ?? null,
       queued,

@@ -15,7 +15,6 @@ import {
   trustTier,
 } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -24,12 +23,11 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { Notice } from "@/components/common/notice";
-import { LiquidityChip } from "@/components/common/liquidity-chip";
-import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
+import { ChainComparison } from "@/components/common/chain-comparison";
+import { optionWho } from "@/components/common/chain-comparison-model";
 import { usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
-import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
+import { formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { issuerName } from "@/lib/stocks";
 
@@ -279,102 +277,26 @@ function PlacementView({ asset, onBack, add }: { asset: AssetRow; onBack: () => 
           <AlertDescription>{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</AlertDescription>
         </Alert>
       )}
-      {placement.data && <PlacementResult placement={placement.data} {...(add && { add })} />}
+      {placement.data && <PlacementResult placement={placement.data} moving={deposit !== ANYWHERE} {...(add && { add })} />}
     </div>
   );
 }
 
-function PlacementResult({ placement, add }: { placement: Placement; add?: FinderAdd }) {
+function PlacementResult({ placement, moving, add }: { placement: Placement; moving: boolean; add?: FinderAdd }) {
   const t = useT();
-  // One card per issuer: its best option (the ranking already put it first); the rest under "Other networks".
-  const byIssuer = new Map<string, PlacementOption>();
-  for (const o of placement.options) if (!byIssuer.has(o.issuer ?? o.address)) byIssuer.set(o.issuer ?? o.address, o);
-  const best = [...byIssuer.values()];
-  const others = placement.options.filter((o) => !best.includes(o));
   const recommended = placement.options.find((o) => o.recommended);
-  // One look at every option, at the buy size asked about: unmeasured ones are queued by looking, no button.
-  const liquidity = useLiquidity(placement.options.map((o) => ({ chain: o.chain, address: o.address, buyUsd: placement.buyUsd })));
-  const card = (o: PlacementOption) => (
-    <OptionCard
-      key={`${o.chain}:${o.address}`}
-      option={o}
-      liquidity={liquidity.profileOf(o.chain, o.address)}
-      loading={liquidity.loading}
-      {...(add && { add })}
-    />
-  );
   return (
     <div className="flex flex-col gap-3" data-testid="placement-result">
       <p className="text-sm">
         {recommended
           ? t("baskets.finder.why", {
-              what: `${issuerName(recommended.issuer) ?? recommended.symbol} · ${chainName(recommended.chain)}`,
+              what: `${optionWho(recommended)} · ${chainName(recommended.chain)}`,
               pct: formatPct(recommended.costPct.total ?? 0),
             })
           : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
       </p>
-      <ul className="flex flex-col">{best.map(card)}</ul>
-      {others.length > 0 && (
-        <details className="group text-sm">
-          <summary className="cursor-pointer text-muted-foreground select-none">{t("baskets.finder.otherNetworks", { count: others.length })}</summary>
-          <ul className="mt-2 flex flex-col">{others.map(card)}</ul>
-        </details>
-      )}
-      {placement.notes.map((n) => (
-        <Notice key={n} title={n} />
-      ))}
+      <ChainComparison placement={placement} moving={moving} {...(add && { action: (o: PlacementOption) => <AddOption option={o} add={add} /> })} />
     </div>
-  );
-}
-
-function OptionCard({
-  option: o,
-  liquidity,
-  loading,
-  add,
-}: {
-  option: PlacementOption;
-  liquidity: LiquidityView | undefined;
-  loading: boolean;
-  add?: FinderAdd;
-}) {
-  const t = useT();
-  const failed = o.checks.find((c) => c.ok === false);
-  // A token not measured yet is the chip's to say ("Measuring…"), not a second line.
-  const unknown = o.checks.find((c) => c.ok === null && c.code !== "liquidity" && c.code !== "assessed");
-  const deciding = o.checks.find((c) => c.code === "liquidity" && c.ok === true);
-  return (
-    <li className="flex flex-col gap-1.5 border-t border-border/70 py-3 first:border-t-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium">{issuerName(o.issuer) ?? o.symbol}</span>
-        <span className="text-sm text-muted-foreground">{o.symbol}</span>
-        <Badge variant="neutral" className="gap-1">
-          <ChainIcon chain={o.chain} size={12} />
-          {chainName(o.chain)}
-        </Badge>
-        <span className="ml-auto flex items-center gap-2">
-          {o.recommended ? (
-            <Badge variant="success">{t("baskets.finder.recommended")}</Badge>
-          ) : o.eligible === false ? (
-            <Badge variant="neutral">{t("baskets.finder.notEligible")}</Badge>
-          ) : null}
-          {add && <AddOption option={o} add={add} />}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
-        <LiquidityChip profile={liquidity} loading={loading} />
-        <span>
-          {t("baskets.finder.perBuy")}: {o.costPct.total === null ? "—" : formatPct(o.costPct.total)}
-        </span>
-        {o.liquidityUsd !== null && (
-          <span>
-            {t("baskets.finder.pools")}: {formatCompactUsd(o.liquidityUsd)}
-          </span>
-        )}
-        {deciding && !o.liquidityUsd && <span>{deciding.text}</span>}
-      </div>
-      {!o.recommended && (failed ?? unknown) && <p className="text-xs text-muted-foreground">{(failed ?? unknown)?.text}</p>}
-    </li>
   );
 }
 
@@ -385,7 +307,7 @@ function OptionCard({
 function AddOption({ option: o, add }: { option: PlacementOption; add: FinderAdd }) {
   const t = useT();
   const added = add.has(o);
-  const name = `${issuerName(o.issuer) ?? o.symbol} · ${chainName(o.chain)}`;
+  const name = `${optionWho(o)} · ${chainName(o.chain)}`;
   return (
     <Button
       type="button"

@@ -13,7 +13,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 /**
- * The recommendation against what a buy really got: 87 tokens of 15 assets quoted live on 2026-12-21 at $25, $100 and $1,000
+ * The recommendation against what a buy really got: 86 tokens of 15 assets quoted live on 2026-12-21 at $25, $100 and $1,000
  * (docs/research/2026-12-21-placement-check.md). "Really got" is the coins, ounces or shares bought, less the network fee.
  */
 interface Fixture {
