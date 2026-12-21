@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Placement, PlacementOption } from "@diversify/shared";
-import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
+import { liquidityKey, useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -27,8 +27,12 @@ export function ChainComparison({
   const t = useT();
   const { shown, folded } = splitOptions(placement.options, current);
   const best = placement.options.find((o) => o.state === "best");
-  // One look at every option at this buy's size: looking queues what isn't measured, and the ranking is read again once it is.
-  const liquidity = useLiquidity(placement.options.map((o) => ({ chain: o.chain, address: o.address, buyUsd: placement.buyUsd })));
+  // Every option's profile at this buy's size, only read: the placement queued the ones that can still pass, and is asked again once
+  // they are measured.
+  const liquidity = useLiquidity(
+    placement.options.map((o) => ({ chain: o.chain, address: o.address, buyUsd: placement.buyUsd })),
+    placement.options.filter((o) => o.queued).map((o) => liquidityKey(o.chain, o.address)),
+  );
   const line = (o: PlacementOption) => (
     <Line
       key={`${o.chain}:${o.address}`}
@@ -83,14 +87,17 @@ function Line({
           </span>
         </span>
         <span className={cn("text-right text-sm tabular-nums", o.eligible === true ? "font-medium" : "text-muted-foreground")}>
-          {costText(o.costPct.total)}
+          <span aria-hidden="true">{costText(o.costPct.total)}</span>
+          <span className="sr-only">{o.costPct.total === null ? t("compare.costUnknown") : t("compare.cost", { pct: costText(o.costPct.total) })}</span>
         </span>
-        {/* A second line where the container is narrow; two more columns where it is wide. */}
-        <span className="flex min-w-0 basis-full items-center justify-between gap-3 @lg:contents">
-          <span className="flex min-w-0">
+        {/* A second line where the container is narrow (the chip whole, the state beside or under it); two more columns where it is wide. */}
+        <span className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 @lg:contents">
+          <span className="flex max-w-full min-w-0 shrink-0">
             <LiquidityChip profile={liquidity} loading={loading} />
           </span>
-          <span className={cn("@max-lg:text-right", o.state === "best" ? "font-medium text-success" : "text-muted-foreground")}>{state}</span>
+          <span className={cn("@max-lg:min-w-28 @max-lg:flex-1 @max-lg:text-right", o.state === "best" ? "font-medium text-success" : "text-muted-foreground")}>
+            {state}
+          </span>
         </span>
         {note && <span className="col-span-full basis-full text-muted-foreground">{note}</span>}
       </div>

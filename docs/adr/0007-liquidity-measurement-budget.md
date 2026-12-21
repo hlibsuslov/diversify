@@ -31,7 +31,8 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    look queues at most 10 new tokens, and at most 10 looked-at tokens wait at once: a newer look takes the place of an older one.
    The catalog is never swept. Within a priority, tokens go first come, first served.
    *2026-12-21:* tokens cooling down keep at most half of the queue (the ones whose cooldown ends soonest go), and a token about to
-   be bought always gets a place: a cooling token, else the last least urgent one, gives way, never the one being measured.
+   be bought always gets a place: a cooling token, else the last least urgent one, gives way, never the one being measured. A
+   basket's token takes the place of a look in a full queue, never of another basket's.
 2. **Budget per provider.** The measurer uses at most 30% of keyless Jupiter (9 requests a minute; 0.5 requests a second is the
    limit, shared/buy-timing.ts) and 4,000 a day. With `DIVERSIFY_JUPITER_API_KEY` set (free tier: 1 request a second) that is 18 a
    minute and 12,000 a day. Uniswap's Trading API and KyberSwap together get 20 a minute and 5,000 a day. The cost of a
@@ -52,13 +53,14 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    measurements up to 24 h old) still has one. A measurement that doesn't cover the buy asked about is redone at once. One that
    stopped at a size that didn't fill covers every larger buy.
    *2026-12-21:* it doesn't cover a smaller one unless a still smaller size failed too. Own sizes are rounded up to two digits, so
-   buys that drift by cents share a measurement.
+   buys that drift by cents share a measurement. Every own size is checked, not only the largest, by the cost limit of whoever asks
+   (a strategy's own for its basket, the placement's rules for its options).
 5. **Stocks at any hour.** Tokenized stocks are measured whenever a DEX venue quotes them. The profile says whether the US regular
    session was open at the time (`session: open | closed`), and the chip's table shows "Measured outside US market hours". While
    the session runs, a stock last measured outside it is measured again.
 6. **Placement measures its two best options.** Of the ranked options that break no rule, the first two are queued when their
    class says it is time. *2026-12-21:* two at a time; one still fresh gives its turn to the next, so every option is measured in the
-   end. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,
+   end. They only take free places among the 10 looks and never push one out, and the chain comparison itself only reads. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,
    halted, no route for the money) is never quoted for liquidity, because it can never be recommended.
 7. **The panel shows what it has.** The last profile stays visible during a re-measure. Its age appears once it is older than
    6 h, and after 24 h it reads "Outdated" with no grade. "Measuring…" is shown only when there is no profile at all, together with

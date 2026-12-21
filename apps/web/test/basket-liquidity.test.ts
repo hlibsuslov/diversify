@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
 import { adviceText, batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
-import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, type LiquidityView } from "../src/hooks/use-liquidity.ts";
+import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, measurementEnded, type LiquidityView } from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -75,6 +75,16 @@ describe("polling", () => {
     expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(30_000);
     expect(liquidityPollMs({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
     expect(liquidityPollMs(undefined)).toBe(false);
+  });
+
+  it("a measurement ended: one waited, by the last answer or by the placement's, and none does now", () => {
+    const answer = (queued: boolean) => ({ profiles: [profile(A, { queued })], pending: 0 });
+    expect(measurementEnded(answer(true), answer(false))).toBe(true);
+    expect(measurementEnded(answer(true), answer(true))).toBe(false);
+    // Measured between the placement's answer and the first look: the placement is asked again, once.
+    expect(measurementEnded(undefined, answer(false), [`ethereum:${A}`])).toBe(true);
+    expect(measurementEnded(answer(false), answer(false), [`ethereum:${A}`])).toBe(false);
+    expect(measurementEnded(undefined, answer(false))).toBe(false);
   });
 });
 
@@ -236,6 +246,10 @@ describe("what limits the batch", () => {
       severity: "limit",
     });
     expect(limit({ stale: false, grade: "thin", comfortableUsd: null }, comfy(100))).toMatchObject({ kind: "over", row: rows[0], severity: "comfort" });
+    // A closed market is no verdict on the batch: it is said as such, after what is one.
+    const closed = { stale: false, grade: "closed" as const, comfortableUsd: null };
+    expect(limit(comfy(1_000), closed)).toMatchObject({ kind: "over", row: rows[1], severity: "closed" });
+    expect(limit(closed, { stale: false, grade: "thin", comfortableUsd: null })).toMatchObject({ row: rows[1], severity: "comfort" });
     expect(limit(comfy(1_000), null)).toEqual({ kind: "unmeasured", count: 1 });
     expect(limit(comfy(1_000), { ...comfy(100), stale: true })).toEqual({ kind: "unmeasured", count: 1 });
   });

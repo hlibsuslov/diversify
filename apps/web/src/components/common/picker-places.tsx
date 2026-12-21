@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PlacementOption } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
@@ -34,7 +35,20 @@ export function PickerPlaces({
   const settled = useDebounced(`${token.chain}|${token.address}|${symbol}`, 400);
   const [chain, address, name] = settled.split("|") as [TokenRef["chain"], string, string];
   const placement = usePlacement(address.length >= 20 ? compareRequest({ chain, address }, BUY_USD) : null);
-  if (!placement.data) return null;
+  if (!placement.data) {
+    if (!placement.isLoading && !placement.isError) return null;
+    return (
+      <div className="flex min-h-10 shrink-0 items-center border-t px-4 py-2 sm:px-6" data-testid="picker-places">
+        {placement.isError ? (
+          <p role="status" className="text-xs text-warning">
+            {t("compare.failed", { name })}
+          </p>
+        ) : (
+          <Skeleton aria-hidden="true" className="h-4 w-56 max-w-full" />
+        )}
+      </div>
+    );
+  }
   const { options } = placement.data;
   const best = options.find((o) => o.state === "best");
   const usd = sizeText(BUY_USD);

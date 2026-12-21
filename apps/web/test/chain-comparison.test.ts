@@ -95,3 +95,21 @@ it("a row's line: a cheaper chain of the same issuer warns; another issuer's tok
   expect(at({ ...best, issuer: "ondo" })).toEqual({ tone: "warning", text: "Cheaper on Solana: about 0.05% per buy" });
   expect(at(best)).toEqual({ tone: "muted", text: "Cheaper: xStocks on Solana, about 0.05% per buy" });
 });
+
+describe("a row's line says cheaper only when it is", () => {
+  const winner = { ...best, issuer: "ondo" };
+  const line = (mine: PlacementOption) => placementLine({ options: [winner, mine] } as Placement, "ethereum", mine.address, t);
+
+  it("the row's own failure comes first, however cheap the winner is", () => {
+    expect(line(fails("too_large", 100))).toEqual({ tone: "warning", text: "Fills up to $100" });
+  });
+
+  it("nothing for a row that costs less, costs the same, or isn't measured", () => {
+    const at = (total: number | null, eligible: boolean | null = true) => line(option({ eligible, costPct: { impact: total, network: 0, funding: 0, total } }));
+    expect(at(0.02)).toBeNull();
+    expect(at(0.05)).toBeNull();
+    expect(at(0.052)).toBeNull(); // the same to the two digits shown
+    expect(at(0.4, null)).toBeNull();
+    expect(at(null, null)).toBeNull();
+  });
+});

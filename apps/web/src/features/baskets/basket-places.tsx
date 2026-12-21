@@ -35,12 +35,14 @@ export function BasketPlaces({
   );
 }
 
+const OVER = { limit: "baskets.places.overLimit", comfort: "baskets.places.overComfort", closed: "baskets.places.closed" } as const;
+
 function limitText(limit: BatchLimit, nameOf: (row: WeightRow) => string, t: Translate): string {
   switch (limit.kind) {
     case "unmeasured":
       return t.plural("baskets.places.unmeasured", limit.count);
     case "over":
-      return t(limit.severity === "limit" ? "baskets.places.overLimit" : "baskets.places.overComfort", { name: nameOf(limit.row) });
+      return t(OVER[limit.severity], { name: nameOf(limit.row) });
     case "upTo":
       return t("baskets.places.upTo", { usd: `${sizeText(roundDown(limit.batchUsd))}${limit.atMax ? "+" : ""}`, name: nameOf(limit.row) });
   }

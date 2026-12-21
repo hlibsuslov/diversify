@@ -90,13 +90,13 @@ export function adviceText(a: LiquidityAdvice, t: Translate, issuers: boolean): 
 /** What limits the batch: the first token not measured, over the cost limit or over comfortable, else the one that runs out first. */
 export type BatchLimit =
   | { kind: "unmeasured"; count: number }
-  | { kind: "over"; row: WeightRow; severity: "limit" | "comfort" }
+  | { kind: "over"; row: WeightRow; severity: "limit" | "comfort" | "closed" }
   /** `atMax`: every size measured is comfortable, so the batch may go further. */
   | { kind: "upTo"; row: WeightRow; batchUsd: number; atMax: boolean };
 
 /**
  * How large a batch this basket takes comfortably, from the profiles the rows already show. A token over the limit is said first, then
- * one over comfortable, then what isn't known: a figure for the whole basket is only given once every token is measured.
+ * one over comfortable, then one whose market is closed (no verdict on the batch), then what isn't known: a figure for the whole basket is only given once every token is measured.
  */
 export function batchLimit(
   rows: readonly WeightRow[],
@@ -106,9 +106,13 @@ export function batchLimit(
   const bought = rows.filter((r) => lookedAt(r) && r.bps > 0).map((row) => ({ row, profile: profileOf(row.token, row.chain) }));
   if (bought.length === 0) return null;
   const known = bought.flatMap(({ row, profile }) => (profile && !profile.stale && profile.grade !== "unknown" ? [{ row, profile }] : []));
-  const over =
-    known.find(({ profile }) => profile.grade === "none" || profile.grade === "closed") ?? known.find(({ profile }) => profile.comfortableUsd === null);
-  if (over) return { kind: "over", row: over.row, severity: over.profile.grade === "none" || over.profile.grade === "closed" ? "limit" : "comfort" };
+  const first = (over: (p: LiquidityView) => boolean) => known.find(({ profile }) => over(profile))?.row;
+  const limit = first((p) => p.grade === "none");
+  if (limit) return { kind: "over", row: limit, severity: "limit" };
+  const comfort = first((p) => p.grade !== "closed" && p.comfortableUsd === null);
+  if (comfort) return { kind: "over", row: comfort, severity: "comfort" };
+  const closed = first((p) => p.grade === "closed");
+  if (closed) return { kind: "over", row: closed, severity: "closed" };
   if (known.length < bought.length) return { kind: "unmeasured", count: bought.length - known.length };
   const reach = known
     .map(({ row, profile }) => ({ row, batchUsd: ((profile.comfortableUsd ?? 0) * 10_000) / row.bps, atMax: profile.comfortableUsd === profile.testedUpToUsd }))

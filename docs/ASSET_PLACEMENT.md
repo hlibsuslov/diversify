@@ -91,7 +91,7 @@ never changes it.
 |---|---|
 | `state` | `best` (the engine's choice), `fine`, `fails`, `unmeasured` |
 | `why` | for the last two, the one deciding reason: a `code`, with `usd` or `pct` where it has a figure, and an English `text` |
-| `costPct.total` | impact + network fee + moving the money (counted only when `deposit` says where it lands) |
+| `costPct.total` | impact + network fee + moving the money (counted only when `deposit` says where it lands). It and `impact` are null unless a quote proves this buy's own cost: another size's figure appears only in `checks` and `why` |
 | `comfortableUsd`, `comfortableAtMax` | the largest size at 0.5% or less; `AtMax`: also the largest measured, so it may go further |
 | `premiumPct` | stocks: the buy against the share price. Context, not in the cost. Null for Ondo and for a bStock with a multiplier, where dividends can't be told from a premium |
 | `betterVenue` | a venue that is off here and pays at least 0.5% more, or is the only one that quotes |

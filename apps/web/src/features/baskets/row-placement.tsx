@@ -17,8 +17,8 @@ import { cn } from "@/lib/utils";
 type Line = { tone: "muted" | "warning"; text: string };
 
 /**
- * Why this chain, in one line: the best chain for this token (and what a buy costs there), a cheaper one on another chain, or
- * the rule it fails. Nothing when the placement can't tell yet: the chip alone says where it is.
+ * Why this chain, in one line: the best chain for this token (and what a buy costs there), the rule it fails, or a chain where the
+ * same buy costs less. Nothing when the placement can't tell yet: the chip alone says where it is.
  */
 export function placementLine(placement: Placement | undefined, chain: ChainKey, token: string, t: Translate): Line | null {
   if (!placement) return null;
@@ -26,15 +26,18 @@ export function placementLine(placement: Placement | undefined, chain: ChainKey,
   if (!mine) return null;
   if (mine.recommended && mine.costPct.total !== null) return { tone: "muted", text: t("baskets.lanes.best", { pct: formatPct(mine.costPct.total) }) };
   const best = placement.options.find((o) => o.recommended);
-  if (best && best !== mine && best.costPct.total !== null) {
-    const where = { chain: chainShortName(best.chain), pct: formatPct(best.costPct.total) };
-    // Another issuer's token is another instrument: named, and no fault of this chain.
-    return best.issuer === mine.issuer
-      ? { tone: "warning", text: t("baskets.lanes.cheaper", where) }
-      : { tone: "muted", text: t("baskets.lanes.cheaperIssuer", { ...where, issuer: optionWho(best) }) };
+  if (mine.state === "fails") {
+    const failed = stateText(mine, best, t);
+    return failed ? { tone: "warning", text: failed } : null;
   }
-  const failed = mine.state === "fails" ? stateText(mine, best, t) : null;
-  return failed ? { tone: "warning", text: failed } : null;
+  // Cheaper only when both costs are known and differ in the two digits shown.
+  if (mine.eligible !== true || !best || mine.costPct.total === null || best.costPct.total === null) return null;
+  if (mine.costPct.total - best.costPct.total < 0.005) return null;
+  const where = { chain: chainShortName(best.chain), pct: formatPct(best.costPct.total) };
+  // Another issuer's token is another instrument: named, and no fault of this chain.
+  return best.issuer === mine.issuer
+    ? { tone: "warning", text: t("baskets.lanes.cheaper", where) }
+    : { tone: "muted", text: t("baskets.lanes.cheaperIssuer", { ...where, issuer: optionWho(best) }) };
 }
 
 interface PlacedToken {

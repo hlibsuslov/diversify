@@ -1639,6 +1639,8 @@ export const en = {
     },
   },
   compare: {
+    cost: "{pct} in total",
+    costUnknown: "Cost not known",
     open: "Compare chains",
     best: "Engine's choice",
     fine: "Fits too",
@@ -1656,6 +1658,7 @@ export const en = {
     bestOn: "{name}: best on {chain} · {pct} for a {usd} buy",
     noneFits: "{name}: no chain fits a {usd} buy",
     noneYet: "{name}: not measured yet",
+    failed: "{name}: chains couldn't be compared",
     show: "Compare",
     hide: "Hide",
     pick: "Pick",
@@ -1809,6 +1812,7 @@ export const en = {
       upTo: "Comfortable up to a {usd} batch, limited by {name}",
       overComfort: "{name} costs over 0.5% at this batch",
       overLimit: "{name} doesn't fill at this batch",
+      closed: "{name}: market closed",
       unmeasured: "{count} token not measured yet | {count} tokens not measured yet",
     },
     card: {

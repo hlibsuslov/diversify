@@ -120,12 +120,12 @@ test("asset finder: a token being measured reads Measuring… and fills in by it
   // The same stock on the other network, already measured: no fill.
   await expect(chip(result, "Not buyable")).toBeVisible();
 
-  // One look every 30 s; only the first asks to measure, so a dialog left open never queues a token again.
+  // One look every 30 s, and none asks to measure: the placement queued the options that can still be bought, and only those.
   await expect(plainChip(result, "Not measured · pools $3.2M, not a quote")).toBeVisible({ timeout: 40_000 });
   await expect(plainChip(result, "Measuring…")).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => (window as unknown as { liquidityCalls: number }).liquidityCalls)).toBe(2);
-  expect(await page.evaluate(() => (window as unknown as { liquidityChecks: boolean[] }).liquidityChecks)).toEqual([true, false]);
+  expect(await page.evaluate(() => (window as unknown as { liquidityChecks: boolean[] }).liquidityChecks)).toEqual([false, false]);
 });
 
 test("a token measured again keeps its last profile, with its age; Measuring… only where nothing was measured", async ({ page }) => {

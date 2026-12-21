@@ -1641,6 +1641,8 @@ export const uk: typeof en = {
     },
   },
   compare: {
+    cost: "{pct} загалом",
+    costUnknown: "Вартість невідома",
     open: "Порівняти мережі",
     best: "Вибір рушія",
     fine: "Теж підходить",
@@ -1658,6 +1660,7 @@ export const uk: typeof en = {
     bestOn: "{name}: найкраще в {chain} · {pct} за покупку на {usd}",
     noneFits: "{name}: жодна мережа не підходить для покупки на {usd}",
     noneYet: "{name}: ще не виміряно",
+    failed: "{name}: не вдалося порівняти мережі",
     show: "Порівняти",
     hide: "Сховати",
     pick: "Обрати",
@@ -1815,6 +1818,7 @@ export const uk: typeof en = {
       upTo: "Комфортно до {usd} за раз, обмежує {name}",
       overComfort: "{name}: понад 0,5% за такої суми",
       overLimit: "{name}: такої суми ринок не бере",
+      closed: "{name}: ринок закритий",
       unmeasured: "{count} токен ще не виміряно | {count} токени ще не виміряно | {count} токенів ще не виміряно",
     },
     card: {
