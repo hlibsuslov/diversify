@@ -51,7 +51,11 @@ if (config.mode === "on_demand") {
   );
 }
 const code = app.auth.issueSetupCode();
-if (code) console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
+if (code) {
+  console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
+  // After "#", so the code never leaves the browser in a request line, a proxy's log or a Referer.
+  console.log(` Or open this link, the code is filled in: http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port}/#setup=${code}`);
+}
 if (config.authMode === "none") console.log(" WARNING: DIVERSIFY_AUTH=none — anyone with access to this port is an admin");
 console.log(`${line}\n`);
 

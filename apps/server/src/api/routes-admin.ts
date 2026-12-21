@@ -7,7 +7,9 @@ import {
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
+  AuthLinkChallengeRequest,
   AuthLinkRequest,
+  AuthSession,
   AuthVerifyRequest,
   ChainStatus,
   CrossChainSettingsPatch,
@@ -32,6 +34,7 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { errorMessage } from "../chains/registry.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
@@ -41,6 +44,8 @@ import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
 const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
+/** Routes that take the master password. */
+const passwordLimit = { rateLimit: { max: 5, timeWindow: "1 minute" } };
 
 /** RPC URLs often hold an API key: an API key client (an AI agent) sees only where they point. */
 export function settingsView(app: App, principal?: Principal | null): Settings {
@@ -100,7 +105,21 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   );
 
   r.post("/api/auth/verify", { config: authLimit, schema: { body: AuthVerifyRequest, response: { 200: Session } } }, async (req, reply) => {
-    const { token, address } = await app.auth.verify(req.body);
+    const { token, address } = await app.auth
+      .verify(req.body, { host: req.headers.host ?? "localhost", userAgent: req.headers["user-agent"] })
+      .catch((err: unknown) => {
+        // The address is only what the request claimed: its signature may be the thing that failed.
+        if (err instanceof AuthError)
+          app.bus.log("warn", "auth.refused", `Sign-in refused: ${err.message}`, {
+            address: req.body.address.slice(0, 64),
+            ip: req.ip,
+            groupKey: `auth.refused|${req.ip}|${err.message}`,
+          });
+        throw err;
+      });
+    // This browser's former session ends with the new one, instead of living on unseen until it expires.
+    app.auth.logout(req.cookies[SESSION_COOKIE]);
+    app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
     setSessionCookie(app, reply, token);
     app.bus.log("info", "auth", `Signed in: ${address}`);
     return { authenticated: true, address, kind: req.body.kind, authMode: app.auth.mode, setupRequired: false };
@@ -119,14 +138,22 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/auth/admins", { schema: { response: { 200: z.array(AuthAdmin) } } }, async (req) => app.auth.adminList(walletSession(req)));
 
-  r.post("/api/auth/link/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
+  r.post("/api/auth/link/challenge", { config: passwordLimit, schema: { body: AuthLinkChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
     const owner = walletSession(req);
+    // Another owner outlives this session, so the session alone is not enough. Asked before the wallet signs anything.
+    if (app.vault.initialized) {
+      if (!req.body.password) throw new HttpError(400, "password_required", "Enter the master password to add a sign-in wallet");
+      await app.vault.verifyPassword(req.body.password).catch((err: unknown) => {
+        app.bus.log("warn", "auth.refused", "Adding a sign-in wallet refused: wrong master password", { by: owner.address });
+        throw new HttpError(401, "wrong_password", errorMessage(err));
+      });
+    }
     return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost", owner));
   });
 
   r.post("/api/auth/link/verify", { config: authLimit, schema: { body: AuthLinkRequest, response: { 200: z.array(AuthAdmin) } } }, async (req) => {
     const owner = walletSession(req);
-    const added = await adminAction(() => app.auth.link(owner, req.body));
+    const added = await adminAction(() => app.auth.link(owner, req.body, req.headers.host ?? "localhost"));
     app.bus.log("warn", "auth.audit", "Sign-in wallet linked", { by: owner.address, kind: added.kind, address: added.address, ip: req.ip });
     return app.auth.adminList(owner);
   });
@@ -141,6 +168,24 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       return app.auth.adminList(owner);
     },
   );
+
+  // ---------------- signed-in browsers (owner session only) ----------------
+
+  r.get("/api/auth/sessions", { schema: { response: { 200: z.array(AuthSession) } } }, async (req) => app.auth.sessions(walletSession(req)));
+
+  r.delete("/api/auth/sessions", { schema: { response: { 200: z.array(AuthSession) } } }, async (req) => {
+    const owner = walletSession(req);
+    const ended = app.auth.endOtherSessions(owner);
+    if (ended > 0) app.bus.log("warn", "auth.audit", `Signed out of ${ended} other session${ended === 1 ? "" : "s"}`, { by: owner.address, ip: req.ip });
+    return app.auth.sessions(owner);
+  });
+
+  r.delete("/api/auth/sessions/:id", { schema: { params: z.object({ id: z.string().max(64) }), response: { 200: z.array(AuthSession) } } }, async (req) => {
+    const owner = walletSession(req);
+    if (!app.auth.endSession(req.params.id)) throw new HttpError(404, "not_found", "That session has already ended");
+    app.bus.log("warn", "auth.audit", "Signed out of another session", { by: owner.address, ip: req.ip });
+    return app.auth.sessions(owner);
+  });
 
   // ---------------- status ----------------
 
@@ -188,15 +233,26 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     reply.raw.write(
       `data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`,
     );
+    // The stream outlives the check that let it in, so it is asked again before anything is sent.
+    const ended = () => {
+      if (app.auth.stillValid(req.principal)) return false;
+      stop();
+      reply.raw.end();
+      return true;
+    };
     const unsubscribe = app.bus.subscribe((e) => {
+      if (ended()) return;
       if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
       reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
     });
-    const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
-    req.raw.on("close", () => {
+    const ping = setInterval(() => {
+      if (!ended()) reply.raw.write(": ping\n\n");
+    }, 20_000);
+    const stop = () => {
       clearInterval(ping);
       unsubscribe();
-    });
+    };
+    req.raw.on("close", stop);
   });
 
   // ---------------- settings ----------------

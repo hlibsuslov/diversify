@@ -506,6 +506,24 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (chain, token)
   );
   `,
+  // v25: what the owner's list of signed-in browsers shows, and an id to end one by (never the token's hash). A session from before
+  // this has no start time: it is worked out from its end.
+  `
+  ALTER TABLE sessions RENAME TO sessions_v24;
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    address TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER,
+    last_seen_at INTEGER,
+    user_agent TEXT
+  );
+  INSERT INTO sessions (token_hash, id, address, kind, expires_at)
+    SELECT token_hash, lower(hex(randomblob(12))), address, kind, expires_at FROM sessions_v24;
+  DROP TABLE sessions_v24;
+  `,
 ];
 
 export function openDb(path: string): Db {
