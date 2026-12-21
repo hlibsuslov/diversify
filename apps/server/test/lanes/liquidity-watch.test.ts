@@ -477,6 +477,20 @@ describe("errors", () => {
     expect(COOLDOWN_MAX_MS).toBe(24 * 3_600_000);
   });
 
+  it("tokens cooling down never fill the queue: a token about to be bought is still queued, and they are kept to half of it", async () => {
+    const w = watch(assessing(() => new Error("timed out")));
+    const dead = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xb000 + i)));
+    for (const t of dead) w.enqueue({ chain: "ethereum", address: t });
+    for (let n = 0; n < MAX_QUEUE * MAX_ATTEMPTS; n++) {
+      await w.step();
+      app.store.db.prepare("UPDATE liquidity_due SET not_before = 0").run();
+    }
+    expect(w.pending()).toBe(0);
+    const rows = (app.store.db.prepare("SELECT COUNT(*) n FROM liquidity_due").get() as { n: number }).n;
+    expect(rows).toBeLessThanOrEqual(MAX_QUEUE / 2);
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xc000)) }, { priority: PRIORITY.buySoon })).toBe("queued");
+  });
+
   it("a venue that answered nothing at any size is a failure, and the last good measurement stays", async () => {
     const t = token("ethereum", addr(33));
     const good = tradability("ethereum", t, ago(13), "TRADABLE", [10, 100]);
