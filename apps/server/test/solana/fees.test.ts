@@ -58,7 +58,10 @@ describe("buildSwap fee levels", () => {
   it.each(cases)("level %s asks Jupiter for %s capped at %i lamports", async (feeLevel, priorityLevel, maxLamports) => {
     const q = await quoted(JUP, "native", 5_000_000n);
     const swapTransaction = await unsignedFor(WALLET.address);
-    const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 1 }) });
+    const net = mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
+    });
 
     await driver().buildSwap(q, WALLET.address, WALLET.address, feeLevel ? { feeLevel } : undefined);
 
@@ -73,7 +76,10 @@ describe("buildSwap fee levels", () => {
     const capsFor = async (cap: number) => {
       const out: Record<string, number> = {};
       for (const level of ["economy", "standard", "fast"] as const) {
-        const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 1 }) });
+        const net = mockNetwork({
+          http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
+          rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
+        });
         await driver({ priorityFeeMaxLamports: cap }).buildSwap(q, WALLET.address, WALLET.address, { feeLevel: level });
         out[level] = swapBody(net).prioritizationFeeLamports.priorityLevelWithMaxLamports.maxLamports;
         vi.unstubAllGlobals();
@@ -98,14 +104,18 @@ describe("native output (gas top-up)", () => {
   it("asks Jupiter to unwrap into the wallet and remembers that the output is native", async () => {
     const q = await quoted(USDC, "native", 5_000_000n);
     const swapTransaction = await unsignedFor(WALLET.address);
-    const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 7 }) });
+    // Jupiter's height is not used: too low, it would declare the swap expired while it can still land.
+    const net = mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 7 }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
+    });
 
     const [tx] = await driver().buildSwap(q, WALLET.address, WALLET.address);
 
     const body = swapBody(net);
     expect(body.wrapAndUnwrapSol).toBe(true);
     expect(body.quoteResponse.outputMint).toBe(WSOL);
-    expect(tx!.payload).toMatchObject({ outAsset: "native", lastValidBlockHeight: 7 });
+    expect(tx!.payload).toMatchObject({ outAsset: "native", lastValidBlockHeight: 4242 });
   });
 
   it("measures the swap output, not the wSOL the wallet already held and which the unwrap sweeps in", () => {

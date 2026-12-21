@@ -179,14 +179,13 @@ describe("buildSwap", () => {
     const swapTransaction = await unsignedFor(WALLET.address);
     const net = mockNetwork({
       http: () => json({ swapTransaction, lastValidBlockHeight: 479_999_000, prioritizationFeeLamports: 9999, simulationError: null }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
     });
 
     const txs = await driver().buildSwap(q, WALLET.address, WALLET.address);
 
     // A swap to the wallet itself: no direct-delivery intent, no destination account, and the tx states who it pays.
-    expect(txs).toEqual([
-      { label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP }, recipient: WALLET.address },
-    ]);
+    expect(txs).toEqual([{ label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 4242, outAsset: JUP }, recipient: WALLET.address }]);
     const call = net.httpCalls[0]!;
     expect(call.url).toBe("https://api.jup.ag/swap/v1/swap");
     expect(call.init.method).toBe("POST");
@@ -205,7 +204,10 @@ describe("buildSwap", () => {
   it("caps the priority fee at the configured maximum", async () => {
     const q = await quoted();
     const swapTransaction = await unsignedFor(WALLET.address);
-    const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 1 }) });
+    const net = mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
+    });
     await driver({ priorityFeeMaxLamports: 12_345 }).buildSwap(q, WALLET.address, WALLET.address);
     const body = JSON.parse(String(net.httpCalls[0]!.init.body));
     expect(body.prioritizationFeeLamports.priorityLevelWithMaxLamports.maxLamports).toBe(12_345);

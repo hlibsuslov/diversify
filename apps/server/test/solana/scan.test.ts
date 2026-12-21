@@ -192,9 +192,12 @@ describe("scanDeposits", () => {
       expect(decodeCursor(cursor).height).toBe(500_000n);
     });
 
-    it("never gives it up while an endpoint does not answer: that one may have it", async () => {
+    it("waits three hours for an endpoint that does not answer, which may have it, then gives the range up without it", async () => {
       fakeNode(ledger());
-      expect(await follow(20, driver({ fallbackRpcUrls: ["https://archive.example/"] }))).toBeNull();
+      const end = await follow(40, driver({ fallbackRpcUrls: ["https://archive.example/"] }));
+      expect(end?.scans).toBeGreaterThan(18);
+      expect(end?.scans).toBeLessThan(26);
+      expect(end?.r.unchecked).toEqual({ from: 101n, to: 299_999n });
     });
 
     it("never gives it up for one failed answer about the first block, and finds the deposit when the node is back", async () => {
