@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { buysMessage, depositMessage, esc, failuresMessage, killSwitchMessage, link } from "../../src/notify/telegram-format.ts";
-import { callback, configureAndBind, harness, message, OWNER, type Harness } from "./helpers.ts";
+import { callback, configureAndBind, harness, message, OWNER, PASSWORD, type Harness } from "./helpers.ts";
 
 const E18 = 10n ** 18n;
 const NOW = new Date("2026-12-09T09:00:00Z");
@@ -161,6 +161,37 @@ describe("notifications from engine events", () => {
         .slice(count)
         .some((s) => s.text.includes("Deposit received")),
     ).toBe(false);
+  });
+
+  it("reports every send an API key makes, with sound", async () => {
+    const [mUSD] = MOCK_TOKENS.map((t) => t.address) as [string];
+    const w = await wallet();
+    h.app.chains.mock.injectDeposit(w.address, mUSD, 50_000_000n);
+    const key = (await h.call<{ secret: string }>("POST", "/api/api-keys", { name: "<laptop>", scope: "full", password: PASSWORD })).body.secret;
+    const to = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Savings" })).body;
+    const headers = { authorization: `Bearer ${key}` };
+    const preview = await h.server.inject({
+      method: "POST",
+      url: "/api/send/preview",
+      headers,
+      payload: { walletId: w.id, asset: mUSD, amount: "20000000", to: { kind: "wallet", walletId: to.id } },
+    });
+    const sent = await h.server.inject({
+      method: "POST",
+      url: "/api/send/execute",
+      headers,
+      payload: { ...preview.json().confirmation, idempotencyKey: "telegram-test", confirm: true },
+    });
+    expect(sent.statusCode, sent.body).toBe(200);
+    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("API key sends funds"))).toBe(true));
+    const [m, ...more] = h.tg.sent().filter((s) => s.text.includes("API key sends funds"));
+    expect(more).toEqual([]);
+    expect(m!.params.disable_notification).toBe(false);
+    expect(m!.text).toContain("20 mUSD");
+    // A key can rename a wallet: the address says where it really goes.
+    expect(m!.text).toContain(`→ Savings (${to.address.slice(0, 6)}…${to.address.slice(-4)})`);
+    expect(m!.text).toContain("&lt;laptop&gt;");
+    expect(m!.text).toContain("PAPER");
   });
 
   it("reports an emergency stop from the admin panel, but not its own", async () => {

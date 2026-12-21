@@ -1,16 +1,18 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { verifyMessage, isAddress, getAddress } from "viem";
-import type { AuthAdmin, AuthSession } from "@diversify/shared";
+import type { ApiKeyScope, AuthAdmin, AuthSession } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 
 export interface Principal {
   kind: "evm" | "solana" | "local" | "apikey";
   address: string | null;
-  scope: "admin" | "read" | "control";
-  /** The API key's id (never its secret), for the audit log. */
+  /** An owner's session is "admin"; what only the owner may do is told by `kind`, never by the scope. */
+  scope: ApiKeyScope;
+  /** The API key's id and name (never its secret), for the audit log. */
   keyId?: string;
+  keyName?: string;
   /** The session's id (never its token), for a wallet sign-in. */
   sessionId?: string;
 }
@@ -327,12 +329,12 @@ export class Auth {
   }
 
   apiKey(secret: string): Principal | null {
-    const row = this.store.db.prepare("SELECT id, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as
-      | { id: string; scope: "read" | "control" | "admin" }
+    const row = this.store.db.prepare("SELECT id, name, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as
+      | { id: string; name: string; scope: ApiKeyScope }
       | undefined;
     if (!row) return null;
     this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-    return { kind: "apikey", address: null, scope: row.scope, keyId: row.id };
+    return { kind: "apikey", address: null, scope: row.scope, keyId: row.id, keyName: row.name };
   }
 }
 

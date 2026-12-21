@@ -4,6 +4,7 @@ import {
   Whoami,
   ApiKeyCreate,
   ApiKeyCreated,
+  type ApiKeyScope,
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
@@ -16,6 +17,7 @@ import {
   CrossChainSettingsPatch,
   EventEntry,
   EventQuery,
+  KeySendChange,
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
   Overview,
@@ -40,7 +42,9 @@ import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
-import { NOT_CONVERSION } from "../db/store.ts";
+import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
+import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -297,11 +301,13 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       permissions: {
         read: true,
         control: scope !== "read",
-        manageStrategies: scope === "admin",
-        trade: scope === "admin",
+        manageStrategies: scope === "admin" || scope === "full",
+        trade: scope === "admin" || scope === "full",
         transfer: owner,
         withdraw: owner,
+        send: owner || scope === "full",
       },
+      sendLimit: scope === "full" ? keySendLimit(app.store, modeOf(app)) : null,
       vaultUnlocked: app.vault.unlocked,
       tradingMode: settings.tradingMode,
       killSwitch: settings.killSwitch,
@@ -366,6 +372,22 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     return settingsView(app, req.principal);
   });
 
+  // The most API keys may send in a day (ADR 0009). Owner only: a key that could raise it would have no limit.
+  r.patch("/api/settings/key-sends", { schema: { body: KeySendChange, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const { password, ...after } = req.body;
+    if (after.dailyUsd > app.store.getSettings().keySends.dailyUsd) await withPassword(req, password, "raise the limit for sends by API keys");
+    const before = app.store.getSettings().keySends;
+    app.store.updateSettings({ keySends: after });
+    app.bus.log("warn", "settings.audit", `Daily limit for sends by API keys: $${after.dailyUsd}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after,
+    });
+    return settingsView(app, req.principal);
+  });
+
   r.post(
     "/api/settings/sources/rpc-test",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } },
@@ -416,27 +438,54 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     ).map((k) => ({
       id: k.id!,
       name: k.name!,
-      scope: k.scope as "read" | "control" | "admin",
+      scope: k.scope as ApiKeyScope,
       createdAt: k.created_at!,
       lastUsedAt: k.last_used_at ?? null,
     }));
   });
 
   r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
-    requireAdmin(req);
+    requireOwner(req);
+    if (req.body.scope === "full") {
+      // It outlives the vault's set-up: made before there is a password, it would be a key nobody confirmed.
+      if (!app.vault.initialized) throw new HttpError(409, "not_initialized", "Set the master password first, then create a full key");
+      await withPassword(req, req.body.password, "create a full API key");
+    }
     const id = randomUUID();
     const secret = `acr_${randomBytes(24).toString("base64url")}`;
     const createdAt = new Date().toISOString();
     app.store.db
       .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
-    app.bus.log("info", "api-keys", `API key '${req.body.name}' created (${req.body.scope})`);
+    const [level, type] = req.body.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+    app.bus.log(level, type, `API key '${req.body.name}' created (${req.body.scope})`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      keyId: id,
+      scope: req.body.scope,
+    });
     return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
   });
 
   r.delete("/api/api-keys/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+    const { cancelled } = app.store.transaction(() => {
+      const key = app.store.db.prepare("SELECT name, scope FROM api_keys WHERE id = ?").get(req.params.id) as { name: string; scope: ApiKeyScope } | undefined;
+      app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+      const sends = cancelKeySends(app.store, req.params.id);
+      if (key) {
+        const [level, type] = key.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+        app.bus.log(level, type, `API key '${key.name}' revoked (${key.scope})`, {
+          by: req.principal?.address ?? "local",
+          ip: req.ip,
+          keyId: req.params.id,
+          cancelled: sends.cancelled.map((e) => e.id),
+          inFlight: sends.inFlight,
+        });
+      }
+      return sends;
+    });
+    for (const e of cancelled) app.bus.publish({ type: "execution", execution: publicExecution(e) });
     return { ok: true as const };
   });
 }

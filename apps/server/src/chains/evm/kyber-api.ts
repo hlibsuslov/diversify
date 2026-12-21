@@ -63,6 +63,8 @@ const RouteSummary = z.looseObject({
   amountOut: Amount,
   amountInUsd: z.string().nullish(),
   amountOutUsd: z.string().nullish(),
+  /** Gas units the route is expected to use, whole transaction. */
+  gas: z.string().nullish(),
   extraFee: z.looseObject({ feeAmount: z.string().nullish(), feeReceiver: z.string().nullish() }).nullish(),
   route: z.array(z.array(z.looseObject({ exchange: z.string().nullish() }))),
   routerAddress: Address.nullish(),

@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { BaseUnits } from "./api.ts";
+import { ApiKeyScope, BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { LimitHit } from "./limits.ts";
 import { StockBuyWindow } from "./pricing-policy.ts";
+import { KeySendLimit } from "./send.ts";
 
 /** Whether a token can be bought on its chain right now (the engine's per-token availability). */
 export const AssetStatus = z.object({
@@ -231,7 +233,15 @@ export const AssetReadiness = z.object({
    */
   route: z.enum(["direct", "via_hub", "alternative"]).optional(),
   /** Why it is set aside, in numbers where there are some: the premium found against the limit, the smallest buy that would pass. */
-  hold: z.object({ code: z.string(), premiumPct: z.number().optional(), limitPct: z.number().nullable().optional(), minUsd: z.number().optional() }).optional(),
+  hold: z
+    .object({
+      code: z.string(),
+      premiumPct: z.number().optional(),
+      limitPct: z.number().nullable().optional(),
+      minUsd: z.number().optional(),
+      limitHit: LimitHit.optional(),
+    })
+    .optional(),
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 
@@ -272,12 +282,12 @@ export const StrategyReadiness = z.object({
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
 
 /**
- * What the caller may do, so an agent can tell before it asks. Moving funds (withdrawals, transfers, convert and send) is the owner's
- * session's alone: an API key of any scope never may, and none is ever granted it by an upgrade.
+ * What the caller may do, so an agent can tell before it asks. `transfer` and `withdraw` (anywhere, any amount) are the owner's
+ * session's alone; `send` is a full key's bounded right (ADR 0009), and no existing key is ever granted it by an upgrade.
  */
 export const Whoami = z.object({
   kind: z.enum(["owner", "apikey"]),
-  scope: z.enum(["read", "control", "admin"]),
+  scope: ApiKeyScope,
   permissions: z.object({
     read: z.boolean(),
     /** Strategies on/off and the emergency stop. */
@@ -288,7 +298,11 @@ export const Whoami = z.object({
     trade: z.boolean(),
     transfer: z.boolean(),
     withdraw: z.boolean(),
+    /** Send free balances to the owner's wallets or the address book, within the daily cap. Absent on a server older than it. */
+    send: z.boolean().default(false),
   }),
+  /** What keys may still send today; null for a caller without that right. */
+  sendLimit: KeySendLimit.nullable().default(null),
   vaultUnlocked: z.boolean(),
   tradingMode: z.enum(["paper", "live"]),
   killSwitch: z.boolean(),

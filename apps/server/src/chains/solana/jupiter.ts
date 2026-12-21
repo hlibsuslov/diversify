@@ -17,6 +17,7 @@ export const JUPITER_TOKEN_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** /execute lands the transaction and polls its confirmation before it answers. */
 const EXECUTE_TIMEOUT_MS = 45_000;
+const LABELS_TTL_MS = 24 * 3_600_000;
 const NO_ROUTE_CODES = new Set(["NO_ROUTES_FOUND", "COULD_NOT_FIND_ANY_ROUTE", "TOKEN_NOT_TRADABLE"]);
 
 export class JupiterError extends Error {
@@ -136,6 +137,8 @@ export interface QuoteParams {
   outputMint: string;
   amount: bigint;
   slippageBps: number;
+  /** Venue labels the route must not use (`swapInfo.label`), the documented `excludeDexes`. */
+  excludeDexes?: readonly string[];
 }
 
 /**
@@ -173,6 +176,7 @@ export class JupiterClient {
   /** Requests waiting for their turn, in the order they came. */
   private readonly waiters: { background: boolean; go: () => void }[] = [];
   private pumping = false;
+  private labels: { at: number; byProgram: Record<string, string> } | null = null;
   private lastStart = 0;
 
   constructor(options: JupiterOptions = {}) {
@@ -189,8 +193,23 @@ export class JupiterClient {
       slippageBps: String(params.slippageBps),
       restrictIntermediateTokens: "true",
     });
+    if (params.excludeDexes?.length) query.set("excludeDexes", params.excludeDexes.join(","));
     const raw = await this.request(`${this.baseUrl}/quote?${query}`, { method: "GET" }, "quote");
     return { raw, data: parse(QuoteResponse, raw, "quote response") };
+  }
+
+  /** The label routes carry for a venue's program (GET /program-id-to-label), read once a day; null: not a venue, or not known now. */
+  async venueLabel(programId: string): Promise<string | null> {
+    if (!this.labels || Date.now() - this.labels.at > LABELS_TTL_MS) {
+      try {
+        const raw = await this.request(`${this.baseUrl}/program-id-to-label`, { method: "GET" }, "venue labels");
+        this.labels = { at: Date.now(), byProgram: parse(z.record(z.string(), z.string()), raw, "venue labels") };
+      } catch {
+        // Only narrows what a retry leaves out: without it every venue of the failed route is.
+        return this.labels?.byProgram[programId] ?? null;
+      }
+    }
+    return this.labels.byProgram[programId] ?? null;
   }
 
   async swap(params: SwapParams): Promise<JupiterSwap> {

@@ -169,7 +169,7 @@ export function registerTokenAccountRoutes(r: ZodApi, app: App): void {
             assetOut: null,
             amountIn: rentOf(part).toString(),
             toAddress: null,
-            params: { accounts: part.map((a) => a.account), idempotencyKey, part: i + 1, parts: sizes.length },
+            params: { accounts: part.map((a) => a.account), runMode: mode, idempotencyKey, part: i + 1, parts: sizes.length },
           });
           if (!e) throw new Error("The close execution was not stored");
           return e;

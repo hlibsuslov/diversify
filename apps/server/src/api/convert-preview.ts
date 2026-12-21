@@ -3,6 +3,7 @@ import {
   NATIVE,
   normalizeAsset,
   type BuyCheck,
+  type ChainKey,
   type ConvertLeg,
   type ConvertPreview,
   type ConvertRecipient,
@@ -42,12 +43,21 @@ export interface ConvertPlan {
   wallet: WalletRow;
 }
 
-const modeOf = (app: App): "paper" | "live" => (app.config.allowLive && app.store.getSettings().tradingMode === "live" ? "live" : "paper");
+export const modeOf = (app: App): "paper" | "live" => (app.config.allowLive && app.store.getSettings().tradingMode === "live" ? "live" : "paper");
 
 /** A recipient or asset problem of the request itself, as the error the API answers with. */
 export function asHttp(err: unknown): never {
   if (err instanceof ConvertError) throw new HttpError(err.status, err.code, err.message, err.nextAction);
   throw err;
+}
+
+/** A warning when what arrives on one of the owner's wallets is what a strategy there buys with. */
+export function spendersNote(app: App, walletId: string, chain: ChainKey, asset: string): string | null {
+  const spenders = app.store
+    .strategiesOnWallet(walletId)
+    .filter((s) => s.enabled && !isClosed(s) && (s.triggerAssets.includes("*") || s.triggerAssets.some((t) => t !== "*" && normalizeAsset(chain, t) === asset)))
+    .map((s) => s.name);
+  return spenders.length ? `${spenders.join(", ")} on that wallet buy with deposits of this asset: they may spend what arrives` : null;
 }
 
 const refused = (code: string, reason: string): BuyCheck => ({ ok: false, code, reason });
@@ -320,13 +330,8 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
     recipientWarnings.push("A new address: confirm it with the master password; it is saved to the address book under the name you give");
   }
   if (recipient.walletId && !recipient.same) {
-    const spenders = app.store
-      .strategiesOnWallet(recipient.walletId)
-      .filter(
-        (s) => s.enabled && !isClosed(s) && (s.triggerAssets.includes("*") || s.triggerAssets.some((t) => t !== "*" && normalizeAsset(chain, t) === target)),
-      )
-      .map((s) => s.name);
-    if (spenders.length) recipientWarnings.push(`${spenders.join(", ")} on that wallet buy with deposits of this asset: they may spend what arrives`);
+    const spenders = spendersNote(app, recipient.walletId, chain, target);
+    if (spenders) recipientWarnings.push(spenders);
   }
 
   // ---- totals, and what a confirmation covers

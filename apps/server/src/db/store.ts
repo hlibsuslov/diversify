@@ -5,6 +5,7 @@ import {
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
+  DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
   eventCategory,
   type EventCategory,
@@ -41,7 +42,9 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
-  errorCodeOf,
+  executionErrorCode,
+  LimitHit,
+  SwapFailure,
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -93,6 +96,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     defaultPricingPolicy: DEFAULT_PRICING_POLICY,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
+    keySends: { ...DEFAULT_KEY_SENDS },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -1480,13 +1484,15 @@ export class Store {
           .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
           .run(n).changes,
       );
-    let deleted = cap("type != 'apikey.audit'", keep) + cap("type = 'apikey.audit'", Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
+    let deleted = cap("type NOT IN ('apikey.audit', 'withdraw.apikey')", keep);
+    // What keys sent, apart from their other calls: neither a flood of those nor the operational log may push it out.
+    for (const type of ["apikey.audit", "withdraw.apikey"]) deleted += cap(`type = '${type}'`, Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
       const recent = this.db.prepare("SELECT id FROM events WHERE ts >= ? ORDER BY id LIMIT 1").get(cutoff) as Row | undefined;
       const below = recent ? Number(recent.id) : Number.MAX_SAFE_INTEGER;
-      deleted += Number(this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit'").run(below).changes);
+      deleted += Number(this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit' AND type != 'withdraw.apikey'").run(below).changes);
     }
     return deleted;
   }
@@ -1674,6 +1680,8 @@ function strategyRow(r: Row): StrategyRow {
     feePolicy: config.feePolicy ?? "individual",
     maxLegFeePct: config.maxLegFeePct ?? null,
     onClose: config.onClose ?? "ask",
+    // Saved before the setting existed. It loosens no limit: only how long a refused swap is tried again within them.
+    retryMinutes: config.retryMinutes ?? 30,
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,
@@ -1789,7 +1797,7 @@ function executionRow(r: Row): ExecutionRow {
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {
-  const { params, quote: _q, txs, nextAttemptAt: _n, notBefore: _b, ...rest } = e;
+  const { params, quote: _q, txs, nextAttemptAt, notBefore: _b, ...rest } = e;
   const sum = (values: (string | undefined)[]): string | null => {
     const known = values.filter((v): v is string => v !== undefined);
     return known.length ? known.reduce((a, v) => a + BigInt(v), 0n).toString() : null;
@@ -1804,6 +1812,31 @@ export function publicExecution(e: ExecutionRow): Execution {
     approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
     note: typeof params.note === "string" ? params.note : null,
     ...lifecycleOf(e.status, params, txs.length, e.error, e.attempts, e.kind),
+    retry: retryStateOf(e.status, params, nextAttemptAt),
+  };
+}
+
+/** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
+export interface MarketRetry {
+  count: number;
+  /** Unix ms: past it the buy gives its money back. Moves on by whatever the buy waited beyond its own pauses. */
+  until: number;
+  /** Unix ms: when the next try was to start, or the last one started: what passes after it is a wait for something else. */
+  due?: number;
+}
+export function marketRetryOf(params: Record<string, unknown>): MarketRetry | null {
+  const r = params.marketRetry as Partial<MarketRetry> | undefined;
+  return typeof r?.count === "number" && typeof r.until === "number"
+    ? { count: r.count, until: r.until, ...(typeof r.due === "number" ? { due: r.due } : {}) }
+    : null;
+}
+function retryStateOf(status: ExecutionStatus, params: Record<string, unknown>, nextAttemptAt: number): Execution["retry"] {
+  const r = marketRetryOf(params);
+  if (!r || status === "confirmed" || status === "cancelled") return null;
+  return {
+    count: r.count,
+    nextAt: status === "pending" ? new Date(nextAttemptAt).toISOString() : null,
+    until: new Date(r.until).toISOString(),
   };
 }
 
@@ -1815,7 +1848,8 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit" | "swapFailure"> {
+  const swapFailure = SwapFailure.safeParse(params.swapFailure).data ?? null;
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1862,8 +1896,13 @@ function lifecycleOf(
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
     errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
     // A success or a cancel is not a failure, whatever text it kept.
-    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
+    dvfCode:
+      status === "confirmed" || status === "cancelled"
+        ? null
+        : executionErrorCode({ error, errorCode: typeof params.errorCode === "string" ? params.errorCode : null, swapFailure }),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
+    swapFailure,
+    limitHit: status === "confirmed" || status === "cancelled" ? null : (LimitHit.safeParse(params.limitHit).data ?? null),
   };
 }
 
@@ -1939,6 +1978,7 @@ export interface AssetStatusRow {
 export interface AssetHoldDetail {
   premiumPct?: number;
   minUsd?: number;
+  limitHit?: LimitHit;
 }
 function holdDetail(v: unknown): AssetHoldDetail | null {
   if (typeof v !== "string" || v === "") return null;
@@ -1947,6 +1987,8 @@ function holdDetail(v: unknown): AssetHoldDetail | null {
     const out: AssetHoldDetail = {};
     if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
     if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    const hit = LimitHit.safeParse(o.limitHit);
+    if (hit.success) out.limitHit = hit.data;
     return out;
   } catch {
     return null;

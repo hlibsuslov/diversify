@@ -306,9 +306,9 @@ describe("POST /api/wallets/:id/close-token-accounts", () => {
       ["close_accounts", "pending", "paper", w.id, "mock", NATIVE, RENT.toString(), null],
     ]);
     expect(closeExecutions().map((e) => e.params)).toEqual([
-      { accounts: [hex(1), hex(2)], idempotencyKey: "close-all-0001", part: 1, parts: 3 },
-      { accounts: [hex(3), hex(4)], idempotencyKey: "close-all-0001", part: 2, parts: 3 },
-      { accounts: [hex(5)], idempotencyKey: "close-all-0001", part: 3, parts: 3 },
+      { accounts: [hex(1), hex(2)], runMode: "paper", idempotencyKey: "close-all-0001", part: 1, parts: 3 },
+      { accounts: [hex(3), hex(4)], runMode: "paper", idempotencyKey: "close-all-0001", part: 2, parts: 3 },
+      { accounts: [hex(5)], runMode: "paper", idempotencyKey: "close-all-0001", part: 3, parts: 3 },
     ]);
     expect(res.body.summary).toMatchObject({ accounts: 5, transactions: 3, rentLamports: (5n * RENT).toString(), feeLamports: (3n * FEE).toString() });
     expect(app.executor.tick).toHaveBeenCalled();

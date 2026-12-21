@@ -9,12 +9,15 @@ import {
   itemChain,
   NATIVE,
   type Analytics,
+  type BridgeState,
   type ChainKey,
+  type DvfCode,
   type StreamEvent,
   type TelegramBind,
   type TelegramNotifications,
   type TelegramStatus,
   redactSecrets,
+  transferErrorCode,
   UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
@@ -40,6 +43,8 @@ import {
   helpMessage,
   hhmm,
   killConfirmMessage,
+  keySendMessage,
+  shortAddress,
   killSwitchMessage,
   laneFinishedMessage,
   laneProposalMessage,
@@ -140,10 +145,15 @@ export interface TelegramOptions {
  * what happened first and can still look the code up; the code comes before the text, which a short line may cut. An unrecognised one stays as it was: DVF-GEN-000 would only
  * make the line longer.
  */
-function coded(stored: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
+function coded(stored: string, hint: string | null = null): string {
+  return withCode(stored, errorCodeOf(redactSecrets(stored), hint));
+}
+/** A transfer's: its state decides the code, since the same text means something else once the money has left. */
+const transferReason = (state: BridgeState, error: string): string => withCode(error, transferErrorCode({ state, error: redactSecrets(error) }));
+
+function withCode(stored: string, code: DvfCode | null): string {
   // Redacted here whatever was stored: a message leaves the server.
   const text = redactSecrets(stored);
-  const code = errorCodeOf(text, hint, area);
   return code && code !== UNKNOWN_ERROR_CODE ? `${errorCodeInfo(code).title} (${code}): ${text}` : text;
 }
 
@@ -863,6 +873,28 @@ export class TelegramBot {
         }
         return;
       }
+      case "withdraw.apikey": {
+        const sends = (Array.isArray(data.executionIds) ? data.executionIds : []).map((x) => this.execution(String(x))).filter((x) => x !== null);
+        const [first] = sends;
+        if (!first) return;
+        await this.notify(
+          keySendMessage(
+            {
+              key: id("keyName") ?? "?",
+              wallet: this.deps.store.getWallet(first.walletId)?.label ?? "Wallet",
+              // With the address: a key can rename a wallet, so a name alone doesn't say where it goes.
+              recipient: `${id("recipient") ? `${id("recipient")} ` : ""}(${shortAddress(id("to") ?? "")})`,
+              items: sends.map((x) => ({ amount: this.amount(x.chain, x.assetIn, x.amountIn), symbol: this.symbol(x.chain, x.assetIn) })),
+              usd: Number(data.usd),
+              usedUsd: Number(data.usedUsd),
+              dailyUsd: Number(data.dailyUsd),
+              paper: first.mode === "paper",
+            },
+            this.now(),
+          ),
+        );
+        return;
+      }
       case "kill-switch": {
         if (data.source === "telegram") return;
         const by = / by (.+?)(?::|$)/.exec(ev.message)?.[1] ?? "admin panel";
@@ -1026,7 +1058,7 @@ export class TelegramBot {
   private renderBridgeRecovery(opId: string, eventNote: string | null): OutMessage | null {
     const op = getBridgeOp(this.deps.store, opId);
     return op
-      ? bridgeRecoveryMessage(this.transferItem(op), op.error ? coded(op.error, null, "transfer") : (op.note ?? eventNote ?? "unknown reason"), this.now())
+      ? bridgeRecoveryMessage(this.transferItem(op), op.error ? transferReason(op.state, op.error) : (op.note ?? eventNote ?? "unknown reason"), this.now())
       : null;
   }
 
@@ -1035,7 +1067,7 @@ export class TelegramBot {
     const op = getBridgeOp(this.deps.store, opId);
     if (!op || op.kind !== "lane" || op.mode !== "live") return null;
     const item = this.transferItem(op);
-    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? coded(op.error, null, "transfer") : null }, this.now());
+    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? transferReason(op.state, op.error) : null }, this.now());
     // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
     const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as
       | { wallet_id: string; amount: string }

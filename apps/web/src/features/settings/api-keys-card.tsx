@@ -12,62 +12,66 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { useApiKeys, useCreateApiKey, useDeleteApiKey } from "@/hooks/use-api-keys";
+import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { keyRef, needsConfirmation } from "./integrations-model";
+import { KeySendLimit } from "./key-send-limit";
 import { ScopeBadge, SCOPES } from "./scope-badge";
 import { SettingsPanel, SettingsSection, SURFACE } from "./settings-section";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
 
-/** What a level may do, and (for Admin) what it never may: said before the key exists. */
+/** What a level may do, and (for Admin and Full) what it never may: said before the key exists. */
 function ScopeRights({ scope }: { scope: ApiKeyScope }) {
   const t = useT();
   const s = SCOPES.find((x) => x.value === scope) ?? SCOPES[0]!;
   return (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <p className="text-muted-foreground">{t(s.can)}</p>
+    <span className="flex flex-col gap-1.5 text-sm">
+      <span className="text-muted-foreground">{t(s.can)}</span>
       {s.never && (
-        <p className="flex items-start gap-2 text-foreground/80">
+        <span className="flex items-start gap-2 text-foreground/80">
           <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
           <span>{t(s.never)}</span>
-        </p>
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 
 /**
- * API keys for scripts and MCP clients. Apply model: a Read key is created at once; a key that can change things (Control,
- * Admin) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
+ * API keys for scripts and MCP clients. Full access is offered first: only the owner can create a key, and what it may send is bounded on
+ * the server (ADR 0009). Apply model: a Read key is created at once; a key that can change things (Control,
+ * Admin, Full) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
  * purpose, is never stored, and leaves memory when it closes; the list shows a masked key and a safe id. Revoking asks first
- * and names the key.
+ * and names the key. A Full key also takes the master password: it can send money and outlives the session.
  */
 export function ApiKeysCard() {
   const t = useT();
   const keys = useApiKeys();
-  const create = useCreateApiKey();
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<ApiKeyScope>("read");
-  const [confirming, setConfirming] = useState(false);
+  const [scope, setScope] = useState<ApiKeyScope>("full");
+  const create = useCreateApiKey({ silent: scope === "full" });
+  // The level being confirmed: the form itself goes back to Full as soon as the key exists.
+  const [confirming, setConfirming] = useState<ApiKeyScope | null>(null);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
 
-  async function createKey() {
-    const key = await create.mutateAsync({ name: name.trim(), scope });
+  async function createKey(password?: string) {
+    const key = await create.mutateAsync({ name: name.trim(), scope, ...(password ? { password } : {}) });
     setCreated(key);
     setName("");
-    setScope("read");
+    setScope("full");
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || create.isPending) return;
-    if (needsConfirmation(scope)) setConfirming(true);
+    if (needsConfirmation(scope)) setConfirming(scope);
     else void createKey().catch(() => undefined);
   }
 
@@ -115,12 +119,14 @@ export function ApiKeysCard() {
             </div>
           </Field>
           <div className="flex justify-end">
-            <Button type="submit" size="lg" loading={create.isPending && !confirming} disabled={!name.trim()}>
+            <Button type="submit" size="lg" loading={create.isPending && confirming === null} disabled={!name.trim()}>
               {t("settings.keys.create")}
             </Button>
           </div>
         </form>
       </SettingsPanel>
+
+      <KeySendLimit />
 
       {keys.isPending ? (
         <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.keys.loading")} />
@@ -187,15 +193,29 @@ export function ApiKeysCard() {
         </div>
       )}
 
+      <MasterPasswordDialog
+        open={confirming === "full"}
+        title={t("settings.keys.createConfirmTitle", { scope: scopeLabel("full") })}
+        description={
+          <span className="flex flex-col gap-3">
+            {t("settings.keys.createConfirmDesc", { name: name.trim() })}
+            <ScopeRights scope="full" />
+          </span>
+        }
+        action={t("settings.keys.create")}
+        onConfirm={createKey}
+        onClose={() => setConfirming(null)}
+      />
+
       <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
+        open={confirming !== null && confirming !== "full"}
+        onOpenChange={(open) => !open && setConfirming(null)}
         title={t("settings.keys.createConfirmTitle", { scope: scopeLabel(scope) })}
         description={t("settings.keys.createConfirmDesc", { name: name.trim() })}
         confirmLabel={t("settings.keys.create")}
         variant="warning"
         pending={create.isPending}
-        onConfirm={createKey}
+        onConfirm={() => createKey()}
       >
         <ScopeRights scope={scope} />
       </ConfirmDialog>

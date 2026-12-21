@@ -84,6 +84,8 @@ export interface StrategyDraft {
   minLiquidityUsd: string;
   slippagePct: string;
   maxImpactPct: string;
+  /** How long a buy the market refused is tried again, minutes. */
+  retryMinutes: string;
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
@@ -164,6 +166,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   minLiquidityUsd: "",
   slippagePct: "1",
   maxImpactPct: "3",
+  retryMinutes: "30",
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
@@ -233,6 +236,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     minLiquidityUsd: str(s.minLiquidityUsd),
     slippagePct: String(bpsToPct(s.slippageBps)),
     maxImpactPct: String(bpsToPct(s.maxPriceImpactBps)),
+    retryMinutes: String(s.retryMinutes),
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
@@ -302,6 +306,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   if (!Number.isFinite(slippage) || slippage < 0.01 || slippage > 50) errors.slippagePct = tNow("strategies.errors.slippage");
   const impact = Number(d.maxImpactPct);
   if (!Number.isFinite(impact) || impact < 0.01 || impact > 100) errors.maxImpactPct = tNow("strategies.errors.impact");
+  const retryMinutes = Number(d.retryMinutes);
+  if (!Number.isInteger(retryMinutes) || retryMinutes < 5 || retryMinutes > 360) errors.retryMinutes = tNow("strategies.errors.retryMinutes");
   const maxFee = Number(d.maxFeePct);
   if (!Number.isFinite(maxFee) || maxFee < 0.1 || maxFee > 50) errors.maxFeePct = tNow("strategies.errors.maxFee");
   const legFee = d.maxLegFeePct.trim() === "" ? null : Number(normalizeDecimal(d.maxLegFeePct));
@@ -369,6 +375,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     dailyCapUsd: usd.dailyCapUsd,
     slippageBps: pctToBps(slippage),
     maxPriceImpactBps: pctToBps(impact),
+    retryMinutes,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
     destination:

@@ -310,11 +310,13 @@ API with an API key from *Settings → API keys*:
 - `control`: enable or disable strategies, emergency stop and resume.
 - `admin`: create and change baskets and strategies, global settings, token import, new derived wallets, simulated
   deposits, running a strategy now.
+- `full` (offered first): all of that, plus sending or converting free balances to your own wallets and address book, up to a
+  daily limit you set ($500 by default).
 
 Strategies created through MCP start disabled, and enabling them is a separate step the bundled prompts tie to your
-explicit approval. There are no tools for live mode, trades, withdrawals, address-book changes or keys. The server
-refuses live mode, withdrawals, address-book changes, keys, watch-only and imported wallets, vaults and a strategy's
-destination for every key; an `admin` key could still place a manual buy into the wallet itself through the HTTP API. Setup and tool list:
+explicit approval. There are no tools for live mode, address-book changes or keys. The server
+refuses live mode, sends to any other address, address-book changes, keys, watch-only and imported wallets, vaults and a
+strategy's destination for every key; an `admin` key could still place a manual buy into the wallet itself through the HTTP API. Setup and tool list:
 [apps/mcp/README.md](apps/mcp/README.md).
 
 ### Telegram bot

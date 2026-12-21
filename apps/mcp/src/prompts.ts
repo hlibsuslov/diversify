@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { GUIDE, GUIDE_URI, LEGACY_GUIDE_URI, designStrategyText, diagnoseFailureText, reviewLanesText, reviewPortfolioText } from "./guide.ts";
+import {
+  GUIDE,
+  GUIDE_URI,
+  LEGACY_GUIDE_URI,
+  designStrategyText,
+  diagnoseFailureText,
+  rebalanceText,
+  reviewLanesText,
+  reviewPortfolioText,
+  sendAssetsText,
+} from "./guide.ts";
 
 /** Registers the guide resource and the workflow prompts. */
 export function registerPrompts(server: McpServer): void {
@@ -68,6 +78,35 @@ export function registerPrompts(server: McpServer): void {
     (args) => ({
       description: "Diagnose a diversify failure",
       messages: [{ role: "user", content: { type: "text", text: diagnoseFailureText(args) } }],
+    }),
+  );
+
+  server.registerPrompt(
+    "rebalance",
+    {
+      title: "Rebalance a strategy",
+      description: "Find how far a strategy's holdings are from their targets and propose the cheapest way back, for the owner to approve.",
+      argsSchema: { strategyId: z.string().optional().describe("The strategy to rebalance.") },
+    },
+    (args) => ({
+      description: "Rebalance a diversify strategy",
+      messages: [{ role: "user", content: { type: "text", text: rebalanceText(args) } }],
+    }),
+  );
+
+  server.registerPrompt(
+    "send_assets",
+    {
+      title: "Send an asset",
+      description: "Send a free balance to one of the owner's wallets or an address-book address: preview, the owner's yes, send, follow. Needs a full key.",
+      argsSchema: {
+        what: z.string().optional().describe('Asset and amount, e.g. "50 USDC on Solana".'),
+        to: z.string().optional().describe('The recipient by its label, e.g. "Cold wallet".'),
+      },
+    },
+    (args) => ({
+      description: "Send an asset with diversify",
+      messages: [{ role: "user", content: { type: "text", text: sendAssetsText(args) } }],
     }),
   );
 

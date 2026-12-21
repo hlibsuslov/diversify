@@ -1,4 +1,4 @@
-import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
+import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
@@ -47,12 +47,21 @@ export type Verdict =
       reference?: ReferenceRecord;
       /** A stock buy's pricing check that said no (market_session, reference_price, premium, …); absent for the other checks. */
       check?: PricingCheck;
+      /** The strategy's limit it ran into, in numbers; absent when it was none of them. */
+      limitHit?: LimitHit;
       /** Unix ms: when the refusal is worth looking at again, where it is known (the next session, the end of a corporate action). */
       nextCheckAt?: number;
     };
 
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
 const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+/** A refusal by one of the strategy's limits, said in numbers too: on the verdict and on the token's hold. */
+function overLimit(v: Verdict, limitHit: LimitHit): Verdict {
+  if (v.ok) return v;
+  return { ...v, limitHit, hold: v.hold.scope === "asset" ? { ...v.hold, detail: { ...v.hold.detail, limitHit } } : v.hold };
+}
 
 const refuse = (
   code: string,
@@ -98,12 +107,14 @@ export interface QuoteCheckInput {
    * stockRules value; without a strategy and without this, the premium isn't checked, as for a manual buy.
    */
   maxPremiumPct?: number | null;
+  /** Quoted with venues left out: held to the impact limit alone, since a refusal only means every venue is asked again. */
+  venuesExcluded?: boolean;
 }
 
 /**
- * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices (Jupiter), the
- * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), and the
- * pool's liquidity. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
+ * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices, the
+ * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), the
+ * pool's liquidity, and an on-chain quote against our own prices. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
  */
 export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
   const { quote } = i;
@@ -116,12 +127,13 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     );
   }
 
-  // An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output with a matching minimum, and
-  // every later check would still pass. On-chain quoters (EVM) read the pools themselves and need no second opinion.
+  // Every quote is held to our own prices where there are any. An aggregator's is an answer from outside: a spoofed or faulty one can
+  // report a tiny output with a matching minimum, so it is checked first, against the impact limit.
   // An EVM venue (Uniswap Trading API, KyberSwap) reports its own output and USD figures too, and when the pinned route has no quote
   // nothing on-chain anchors its minimum: without a price of ours to hold it against, it is refused.
   const offChainVenue = quote.venue !== undefined && OFF_CHAIN_EVM_VENUES.has(quote.venue);
-  if (quote.dex === "jupiter" || offChainVenue) {
+  const aggregator = quote.dex === "jupiter" || offChainVenue;
+  const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
     const [inUsd, outUsd] = await Promise.all([
       deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
       deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
@@ -130,23 +142,34 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
     }
-    if (inUsd !== null && outUsd !== null && inUsd > 0 && outUsd < inUsd * (1 - i.maxImpactBps / 10_000)) {
-      const minUsd = smallBuyMinimum(inUsd, outUsd, i.maxImpactBps);
-      const reason =
-        `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices` +
-        (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
-      return refuse("independent_price", reason, {
+    if (inUsd === null || outUsd === null || inUsd <= 0 || outUsd >= inUsd * (1 - allowedBps / 10_000)) return null;
+    const minUsd = smallBuyMinimum(inUsd, outUsd, allowedBps);
+    const reason =
+      `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(allowedBps / 100).toFixed(2)}% below our own prices` +
+      (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
+    return overLimit(
+      refuse("independent_price", reason, {
         scope: "asset",
         code: "independent_price",
         class: "market",
         ...(minUsd !== null ? { detail: { minUsd } } : {}),
-      });
-    }
+      }),
+      { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: allowedBps / 100, unit: "pct" },
+    );
+  };
+  if (aggregator) {
+    const refused = await ownPrice(i.maxImpactBps);
+    if (refused) return refused;
   }
 
   if (quote.priceImpactBps !== null && quote.priceImpactBps > i.maxImpactBps) {
     const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(i.maxImpactBps / 100).toFixed(2)}% limit`;
-    return refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" });
+    return overLimit(refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" }), {
+      kind: "price_impact",
+      measured: quote.priceImpactBps / 100,
+      limit: i.maxImpactBps / 100,
+      unit: "pct",
+    });
   }
 
   let reference: ReferenceRecord | undefined;
@@ -211,15 +234,16 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
           const overClosePct = Math.round((i.usdIn / shares / close.priceUsd - 1) * 10_000) / 100;
           if (overClosePct > maxOverClose) {
             const reason = `${stock.ticker}: DEX price is ${overClosePct.toFixed(2)}% above the last close ($${close.priceUsd.toFixed(2)}), limit ${maxOverClose}% while no current share price exists`;
-            return refuse(
-              "premium",
-              reason,
-              { scope: "asset", code: "last_close_premium", class: "market", detail: { premiumPct: overClosePct } },
-              reason,
-              undefined,
-              {
-                check: "premium",
-              },
+            return overLimit(
+              refuse(
+                "premium",
+                reason,
+                { scope: "asset", code: "last_close_premium", class: "market", detail: { premiumPct: overClosePct } },
+                reason,
+                undefined,
+                { check: "premium" },
+              ),
+              { kind: "last_close_premium", measured: overClosePct, limit: maxOverClose, unit: "pct" },
             );
           }
         }
@@ -238,15 +262,11 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         };
         if (premiumPct > maxPremium) {
           const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-          return refuse(
-            "premium",
-            reason,
-            { scope: "asset", code: "premium", class: "market", detail: { premiumPct: reference.premiumPct } },
-            reason,
-            reference,
-            {
+          return overLimit(
+            refuse("premium", reason, { scope: "asset", code: "premium", class: "market", detail: { premiumPct: reference.premiumPct } }, reason, reference, {
               check: "premium",
-            },
+            }),
+            { kind: "stock_premium", measured: reference.premiumPct, limit: maxPremium, unit: "pct" },
           );
         }
       }
@@ -267,8 +287,22 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     }
     if (liquidity < i.minLiquidityUsd) {
       const reason = `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${i.minLiquidityUsd.toLocaleString("en-US")} minimum`;
-      return refuse("low_liquidity", reason, { scope: "asset", code: "low_liquidity", class: "market" }, reason, reference);
+      return overLimit(refuse("low_liquidity", reason, { scope: "asset", code: "low_liquidity", class: "market" }, reason, reference), {
+        kind: "liquidity",
+        measured: round2(liquidity),
+        limit: i.minLiquidityUsd,
+        unit: "usd",
+      });
     }
+  }
+  // An on-chain quoter reads the pools themselves, but a pool's impact is measured against that same pool: a stale one paying half reads
+  // no impact, and it wins when the owner pinned its DEX or the better ones are left out. Impact leaves the pool's own fee out and this
+  // comparison has it in, so what is allowed is both of the owner's limits, impact and slippage; the impact limit alone would refuse
+  // every 1% pool of a careful strategy.
+  if (!aggregator) {
+    const slippageBps = quote.minOut < quote.expectedOut ? Number(((quote.expectedOut - quote.minOut) * 10_000n) / quote.expectedOut) : 0;
+    const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : slippageBps));
+    if (refused) return refused;
   }
   return reference ? { ok: true, reference } : { ok: true };
 }
@@ -290,18 +324,24 @@ export async function checkFee(
     transfers?: number;
     /** Swaps the buy needs: 2 for a conversion and the buy of the stock from what it converted. */
     swaps?: number;
+    /** The buy's approval already landed (its fee is in `paid`). */
+    approved?: boolean;
+    /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
+    paid?: bigint;
     maxFeePct: number;
     usdIn: number;
     /** A buy of a shared fee budget (feePolicy portfolio, hybrid): its share, USD, which takes the place of maxFeePct of it. */
     allowanceUsd?: number;
   },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
-  const fee = await buyFee(i.driver, i.level, i.assetIn, {
+  const next = await buyFee(i.driver, i.level, i.assetIn, {
     vault: i.vault,
     transfers: i.transfers,
     assetOut: i.assetOut ?? null,
     ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
+    approved: i.approved ?? false,
   }).catch(() => null);
+  const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
   const allowed = i.allowanceUsd ?? (i.maxFeePct / 100) * i.usdIn;
   // A fee that can't be estimated (or valued) is never taken for zero: the buy waits a little for an estimate.
@@ -314,5 +354,11 @@ export async function checkFee(
     i.allowanceUsd !== undefined
       ? `fee ~${usdText(feeUsd)} is over this ${usdText(i.usdIn)} buy's share of the batch's fee budget (${usdText(i.allowanceUsd)})`
       : `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit, ${usdText(allowed)})`;
-  return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd, fee };
+  const refused = overLimit(refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), {
+    kind: "network_fee",
+    measured: round2((feeUsd / i.usdIn) * 100),
+    limit: round2((allowed / i.usdIn) * 100),
+    unit: "pct",
+  });
+  return { ...refused, feeUsd, fee };
 }

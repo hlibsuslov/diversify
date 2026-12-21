@@ -8,7 +8,7 @@ import {
   type BridgeState,
   type ChainKey,
   type CrossChainSettings,
-  errorCodeOf,
+  transferErrorCode,
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -267,7 +267,10 @@ export function getBridgeOp(store: Store, id: string): BridgeOpRow | null {
   return row ? bridgeRow(row) : null;
 }
 
-export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; strategyId?: string; limit?: number } = {}): BridgeOpRow[] {
+export function listBridgeOps(
+  store: Store,
+  opts: { states?: readonly BridgeState[]; strategyId?: string; updatedSince?: string; limit?: number } = {},
+): BridgeOpRow[] {
   const where: string[] = [];
   const args: string[] = [];
   if (opts.states?.length) {
@@ -277,6 +280,10 @@ export function listBridgeOps(store: Store, opts: { states?: readonly BridgeStat
   if (opts.strategyId !== undefined) {
     where.push("strategy_id = ?");
     args.push(opts.strategyId);
+  }
+  if (opts.updatedSince !== undefined) {
+    where.push("updated_at >= ?");
+    args.push(opts.updatedSince);
   }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
   return (store.db.prepare(`SELECT * FROM bridge_ops ${clause} ORDER BY created_at DESC LIMIT ?`).all(...args, opts.limit ?? 200) as Row[]).map(bridgeRow);
@@ -417,8 +424,7 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     deadlineAt: op.deadlineAt,
     note: op.note === null ? null : redactSecrets(op.note),
     error: op.error === null ? null : redactSecrets(op.error),
-    // Waiting for the owner is the operation's state, whatever its last error says.
-    dvfCode: op.state === "RECOVERY_REQUIRED" ? "DVF-BRG-005" : errorCodeOf(op.error, null, "transfer"),
+    dvfCode: transferErrorCode(op),
     resumeState: op.resumeState,
     createdBy: op.createdBy,
     approvedBy: op.approvedBy,

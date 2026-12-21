@@ -1,0 +1,59 @@
+# ADR 0009: A `full` API key sends free balances to the owner's own addresses, within a daily limit
+
+- Status: accepted
+- Date: 2026-12-21
+- Amends: ADR 0006 point on API keys (a key still never takes committed money; a `full` key may now send free money)
+- Scope: `apps/server/src/api/http.ts`, `routes-send.ts`, `routes-convert.ts`, `engine/key-sends.ts`, `engine/executor.ts`
+  (emergency stop), `packages/shared/src/send.ts`, `apps/mcp`, the panel's API keys section
+- Decided by the owner, 2026-12-21
+
+## Context
+
+Only the owner can create an API key, and the owner wants an agent to manage assets, sending included, with the widest access by
+default. An agent also reads text that strangers write: token names, notes, web pages. A key that can send anywhere turns one
+poisoned description into a theft. So the key's reach grows, and the places money can go do not.
+
+## Decision
+
+1. **A new top scope, `full`**: everything `admin` may do, plus `POST /api/send/preview`, `/api/send/execute` and
+   `/api/convert/execute`. The panel offers it first when a key is created. Existing keys keep the scope they have.
+2. **What it may send**: a wallet's free balance (ADR 0006), on the same chain, to the owner's own wallets or an address already in
+   the address book. A non-custodial vault is never a source, and a recipient only when it is in the book, also when it is the primary wallet. Any other address is 403
+   at the preview and again at execute; the executor checks the recipient once more before signing.
+3. **What stays the owner's**, for every scope: `/api/withdraw` (it can confirm a new address and take committed money), the
+   address book, API keys, the vault and phrase, live mode, everything between chains, sign-in, provider keys, vaults, and the limit
+   below. Retrying a withdrawal, a buy paid to another address, or the transfer after such a buy, is the owner's too.
+4. **A daily limit** the owner sets (`settings.keySends.dailyUsd`, $500 by default, 0 stops sends): all keys together, any 24 hours,
+   paper and live counted apart. It counts the value and the network fee, and for a conversion that leaves the wallet every input,
+   its fees and the account rent. It is read in the transaction that queues the send, so parallel calls can't pass it. A send that
+   waits counts whatever its age, a finished one for 24 hours after its last change, and one that ended without a signed transaction
+   not at all. An asset or fee without a USD price above zero, read in the last 15 minutes, is refused.
+5. **Two steps.** The preview returns a confirmation: exact amount, resolved address, mode, a fee ceiling, an expiry (5 minutes) and a
+   hash bound to the key. Execute refuses anything else, and checks everything again in the wallet's turn. An idempotency key makes a
+   repeat return the first send; the same key with another request is refused, a
+   conversion and a plain send included.
+6. **Seen and stoppable.** Each send writes an audit row in the same transaction (`withdraw.apikey`) and a Telegram message with
+   sound. The emergency stop refuses new sends by keys and holds queued ones that aren't signed; the owner's own withdrawals go on.
+   Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row; what is already signed goes on.
+7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
+   session must not turn into a permanent key that sends money. Checked on the server; wrong ones are counted with every
+   other password check (five a minute, `api/password-gate.ts`). Refusals (`auth.refused`) and
+   creations (`settings.audit`) are logged. Narrower keys and lowering the limit need the session only.
+8. Everything a person or a key confirms (withdrawals, conversions, manual trades, a closed strategy's money, approved transfers,
+   closing token accounts) stores the mode it was confirmed in and is signed live only when that was live. One queued before this was
+   stored is not sent live: it fails, its money stays, and it can be started again.
+
+## Consequences
+
+- The worst an agent that was talked into sending can do is move up to the daily limit of free money between the owner's own
+  addresses, and pay the fees. An `admin` right can add to what is free (closing a strategy releases its pot): the limit still holds.
+- The limit trusts the engine's price of an asset. A price far too low would let more through, still only to the owner's addresses.
+- The approval in the conversation is the agent's word; the server can't see it. The recipient rule and the limit don't depend on it.
+- An MCP client older than this doesn't know the scope and lists only read tools for a `full` key: update it with the server.
+
+## Rejected
+
+- Opening `/api/withdraw` to keys: it carries the password paths; one mistake there would open both.
+- Widening `admin`: keys that exist would gain a right nobody gave them.
+- A limit per key: several keys would add up to more than the owner set.
+- The limit in the MCP client: a key works without it.

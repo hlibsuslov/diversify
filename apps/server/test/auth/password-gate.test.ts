@@ -81,6 +81,8 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "POST /api/wallets/:id/reveal": { url: () => `/api/wallets/${wallet.id}/reveal`, body: (password) => ({ password }) },
   "POST /api/auth/link/challenge": { body: (password) => ({ kind: "evm", address: address(), password }) },
   "DELETE /api/auth/admins/:kind/:address": { url: () => `/api/auth/admins/evm/${secondOwner}`, body: (password) => ({ password }) },
+  "POST /api/api-keys": { body: (password) => ({ name: "agent", scope: "full", password }) },
+  "PATCH /api/settings/key-sends": { body: (password) => ({ dailyUsd: 501, password }) },
   "DELETE /api/auth/sessions": { body: (password) => ({ password }) },
   "DELETE /api/auth/sessions/:id": { url: () => `/api/auth/sessions/${newest.id}`, body: (password) => ({ password }) },
 };

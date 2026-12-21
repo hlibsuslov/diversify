@@ -1,7 +1,7 @@
 import { NATIVE } from "@diversify/shared";
 import { z } from "zod";
 import type { ReadOnlyQuote, SwapQuote, SwapQuoteRequest } from "../types.ts";
-import { beatsBy, VenueUnavailableError, type VenueLog, type VenueSetting } from "../venue.ts";
+import { beatsBy, feeInOut, VenueUnavailableError, type VenueLog, type VenueSetting } from "../venue.ts";
 import type { EvmChainConfig } from "./dexes.ts";
 import { KYBER_NATIVE, KyberApiError, type KyberApiClient, type KyberRoute, type KyberRouteSummary } from "./kyber-api.ts";
 import { assertSafeKyberSwap, KYBER_ROUTER, KyberGuardError, type KyberSwapIntent, type KyberSwapTx } from "./kyber-guard.ts";
@@ -38,10 +38,13 @@ export interface KyberVenueDeps {
   log: VenueLog;
 }
 
-/** What the pinned route pays for the same swap, for the venue to measure itself against: null when it has no quote. */
+/** What the venue measures itself against. */
 export interface KyberAgainst {
+  /** What the pinned route pays for the same swap (after its network fee, when `gasPrice` is known): null when it has no quote. */
   pinnedOut: Promise<bigint | null>;
   marginBps: number;
+  /** Wei per gas, to compare after fees; null: outputs alone are compared. */
+  gasPrice?: bigint | null;
 }
 
 const same = (a: string | null | undefined, b: string) => a !== null && a !== undefined && a.toLowerCase() === b.toLowerCase();
@@ -152,7 +155,10 @@ export class KyberVenue {
     const expectedOut = BigInt(route.routeSummary.amountOut);
     const pinnedOut = await against.pinnedOut;
     // No transaction for a route that would not be chosen: a quote that does not win is not a reason to ask market makers to sign.
-    if (pinnedOut !== null && !beatsBy(expectedOut, pinnedOut, against.marginBps)) return null;
+    const gas = route.routeSummary.gas;
+    const gasEstimate = against.gasPrice && gas && /^\d+$/.test(gas) ? BigInt(gas) * against.gasPrice : null;
+    const net = expectedOut - (gasEstimate === null ? 0n : feeInOut(gasEstimate, req.outPerNative));
+    if (pinnedOut !== null && !beatsBy(net, pinnedOut, against.marginBps)) return null;
     const minOut = minOutFor(expectedOut, req.slippageBps);
 
     let tx: KyberSwapTx;
@@ -180,6 +186,7 @@ export class KyberVenue {
       // DexId names the on-chain DEXes; the Uniswap API venue's quotes carry the same placeholder, and `venue` says where this one came from.
       dex: "uniswap-v3",
       venue: "kyberswap",
+      venues: ["kyberswap"],
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,
@@ -188,7 +195,7 @@ export class KyberVenue {
       priceImpactBps: impactBps(route.routeSummary),
       route: `${symbols[0]} → ${symbols[1]} via KyberSwap (${exchangesOf(route.routeSummary)})`,
       liquidityUsd: null,
-      gasEstimate: null,
+      gasEstimate,
       payload,
       quotedAt: Date.now(),
     };

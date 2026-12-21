@@ -125,7 +125,7 @@ function serverBody(raw: string): { message: string; code: string | null; nextAc
 
 export function mapHttpError(status: number, raw: string, retryAfter: string | null): DiversifyApiError {
   const body = serverBody(raw);
-  const err = mapStatus(status, body.message, retryAfter);
+  const err = mapStatus(status, body.message, retryAfter, body.code);
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : null;
   return new DiversifyApiError(err.kind, err.message, err.status, {
     code: body.code,
@@ -156,7 +156,7 @@ function defaultNextAction(kind: ApiErrorKind, retryAfter: string | null): strin
   }
 }
 
-function mapStatus(status: number, message: string, retryAfter: string | null): DiversifyApiError {
+function mapStatus(status: number, message: string, retryAfter: string | null, code: string | null): DiversifyApiError {
   const detail = message ? `: ${message}` : "";
   if (status === 401) {
     return new DiversifyApiError(
@@ -165,10 +165,13 @@ function mapStatus(status: number, message: string, retryAfter: string | null): 
       status,
     );
   }
+  // A recipient outside the address book, or a decision that is the owner's: no scope would change it.
+  if (status === 403 && (code === "not_in_address_book" || code === "owner_required"))
+    return new DiversifyApiError("forbidden", `Refused (403)${detail}`, status);
   if (status === 403) {
     return new DiversifyApiError(
       "forbidden",
-      `Forbidden (403)${detail}. This API key's scope does not allow the action: set_strategy_enabled and emergency_stop need the "control" scope, and the create, update, delete, import, settings, wallet and run tools need the "admin" scope. Some actions are reserved for the owner and no key can do them.`,
+      `Forbidden (403)${detail}. This API key's scope does not allow the action: set_strategy_enabled and emergency_stop need the "control" scope, and the create, update, delete, import, settings, wallet and run tools need the "admin" scope, and the sending tools (preview_send, send_assets, execute_convert) need the "full" scope. Some actions are reserved for the owner and no key can do them.`,
       status,
     );
   }

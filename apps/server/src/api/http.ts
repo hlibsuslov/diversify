@@ -36,6 +36,7 @@ import { registerPrimaryRoutes } from "./routes-primary.ts";
 import { registerTransferRequestRoutes } from "./routes-transfer-requests.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
 import { registerConvertRoutes } from "./routes-convert.ts";
+import { registerSendRoutes } from "./routes-send.ts";
 import { registerCrossChainRoutes } from "./routes-crosschain.ts";
 
 declare module "fastify" {
@@ -61,11 +62,20 @@ export class HttpError extends Error {
 const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/auth/challenge", "/api/auth/verify", "/api/auth/logout"]);
 
 /**
+ * What only a `full` key may do on top of admin (ADR 0009): send a wallet's free balance, as it is or converted, to the owner's wallets
+ * or the address book, within the owner's daily cap. The routes enforce those bounds (requireSender); here is who gets to them.
+ */
+const FULL_ONLY: [RegExp, RegExp][] = [
+  [/.*/, /^\/api\/send(\/|$)/],
+  [/^POST$/, /^\/api\/convert\/execute$/],
+];
+
+/**
  * Owner-only, whatever the API key scope: keys and the phrase, the vault, live mode, moving funds
  * out, closing token accounts, the address book (the allowlist of destinations), API keys, integrations, deleting wallets,
  * who may sign in, and data sources (RPC nodes, explorers, checkers).
- * An AI agent with an admin key can configure everything else, but a poisoned token description
- * can never make it exfiltrate funds or secrets.
+ * An AI agent with a key can configure everything else, but a poisoned token description can never make it send funds to an
+ * address the owner did not allow, or read a secret.
  */
 const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/vault(\/|$)/],
@@ -74,8 +84,6 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],
-  // Converting balances into one asset and sending it off the wallet is a withdrawal; previewing it only quotes.
-  [/^POST$/, /^\/api\/convert\/execute$/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
   // An agent may ask for a transfer between the owner's wallets; carrying it out (or turning it down) is the owner's alone.
@@ -91,6 +99,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
   [/.*/, /^\/api\/auth\/(link|admins|sessions)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
+  // The cap on what keys may send: raising it is never a key's.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-sends$/],
   // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
@@ -101,8 +111,10 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
 /** POSTs that only read (quotes, previews, dry runs): open to every key scope, like GET. */
 const READ_POSTS: RegExp[] = [
   /^\/api\/trade\/quote$/,
-  // Convert and send: the plan only (quotes and checks); executing it is the owner's.
+  // Convert and send: the plan only (quotes and checks); executing it is the owner's or a full key's.
   /^\/api\/convert\/preview$/,
+  // A send's preview (full keys only, see FULL_ONLY): nothing moves.
+  /^\/api\/send\/preview$/,
   /^\/api\/strategies\/[^/]+\/preview$/,
   /^\/api\/strategies\/[^/]+\/next-split$/,
   // Tradability: quotes only, nothing moves.
@@ -127,13 +139,16 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * An API key below admin sees only its own API-key audit rows (another key's ids and calls are not its business); an admin key and
+ * An API key below admin (read, control) sees only its own API-key audit rows (another key's ids and calls are not its business); an admin key and
  * the owner see every row.
  */
 export function eventVisibleTo(principal: Principal | null, event: { type: string; data: unknown }): boolean {
-  if (event.type !== "apikey.audit" || principal?.kind !== "apikey" || principal.scope === "admin") return true;
+  if (event.type !== "apikey.audit" || principal?.kind !== "apikey" || configures(principal.scope)) return true;
   return (event.data as { keyId?: unknown } | null)?.keyId === principal.keyId;
 }
+
+/** The scopes that may configure: admin and everything above it. */
+const configures = (scope: Principal["scope"]): boolean => scope === "admin" || scope === "full";
 
 /** A request that changes nothing: what every key scope may send, and what the API-key audit leaves out. */
 export function isReadRequest(method: string, path: string): boolean {
@@ -142,13 +157,14 @@ export function isReadRequest(method: string, path: string): boolean {
 
 /**
  * read: reads, quotes and analysis. control: + strategy on/off and the kill switch (turning it ON; the route lets only the owner
- * turn it off). admin: + configuration.
+ * turn it off). admin: + configuration. full: + sends within their bounds.
  */
 export function apiKeyAllowed(scope: Principal["scope"], method: string, url: string): boolean {
   const path = url.split("?")[0]!;
   if (OWNER_ONLY.some(([m, p]) => m.test(method) && p.test(path))) return false;
+  if (FULL_ONLY.some(([m, p]) => m.test(method) && p.test(path))) return scope === "full";
   if (isReadRequest(method, path)) return true;
-  if (scope === "admin") return true;
+  if (configures(scope)) return true;
   if (scope !== "control") return false;
   return (method === "PATCH" && /^\/api\/strategies\/[^/]+$/.test(path)) || (method === "POST" && path === "/api/settings/kill-switch");
 }
@@ -251,6 +267,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerPrimaryRoutes(api, app);
   registerTransferRequestRoutes(api, app);
   registerConvertRoutes(api, app);
+  registerSendRoutes(api, app);
   registerProviderRoutes(api, app);
   registerTokenAccountRoutes(api, app);
   registerCrossChainRoutes(api, app);
@@ -324,7 +341,7 @@ function sameOrigin(req: FastifyRequest): boolean {
 }
 
 export function requireAdmin(req: FastifyRequest): void {
-  if (req.principal?.scope !== "admin") throw new HttpError(403, "forbidden", "Owner session required");
+  if (!req.principal || !configures(req.principal.scope)) throw new HttpError(403, "forbidden", "Owner session required");
 }
 
 /** Whether this is the owner's own session (a wallet sign-in, or the local no-login mode), never an API key of any scope. */
@@ -338,6 +355,15 @@ export function isOwner(req: FastifyRequest): boolean {
  */
 export function requireOwner(req: FastifyRequest, what: string): void {
   if (!isOwner(req)) throw new HttpError(403, "owner_required", `Owner session required: ${what}. An API key can't do this, whatever its scope.`);
+}
+
+/** A `full` API key, checked again in the route like every other money right. The owner has the panel's own dialog. */
+export function requireSender(req: FastifyRequest): { keyId: string; keyName: string } {
+  const p = req.principal;
+  if (p?.kind !== "apikey" || p.scope !== "full" || !p.keyId) {
+    throw new HttpError(403, "forbidden", "This needs an API key with the full scope. The owner sends from the panel (Wallets, Send).");
+  }
+  return { keyId: p.keyId, keyName: p.keyName ?? p.keyId };
 }
 
 export function setSessionCookie(app: App, reply: FastifyReply, token: string): void {

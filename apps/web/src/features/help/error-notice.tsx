@@ -1,7 +1,16 @@
 import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router";
 import { CircleSlashIcon, HandIcon, RotateCwIcon } from "lucide-react";
-import { errorCodeInfo, groupErrors, UNKNOWN_ERROR_CODE, type ChainKey, type ErrorNext, type ErrorOccurrence } from "@diversify/shared";
+import {
+  ERROR_FIX_PATH,
+  errorCodeInfo,
+  errorCodePath,
+  groupErrors,
+  UNKNOWN_ERROR_CODE,
+  type ChainKey,
+  type ErrorNext,
+  type ErrorOccurrence,
+} from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CopyButton } from "@/components/common/copy-button";
@@ -12,7 +21,7 @@ import { formatDateTime } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { errorCodeText } from "./error-code-text";
-import { FAMILY_ICON, FIX_ROUTE } from "./error-look";
+import { FAMILY_ICON } from "./error-look";
 
 /** How long the pointer rests before a hover opens the popover, and how long it may wander off before it closes. */
 const OPEN_DELAY_MS = 150;
@@ -301,7 +310,7 @@ function ErrorDetails({
           {text.action}
           {info.fixIn && (
             <Button asChild variant="outline" size="sm">
-              <Link to={FIX_ROUTE[info.fixIn]} onClick={() => onOpenChange(false)}>
+              <Link to={ERROR_FIX_PATH[info.fixIn]} onClick={() => onOpenChange(false)}>
                 {t(`help.errors.fixIn.${info.fixIn}`)}
               </Link>
             </Button>
@@ -325,7 +334,7 @@ function ErrorDetails({
               <CopyButton value={info.code} label={t("help.errors.copyCode")} />
             </span>
             <Link
-              to={`/help/errors#${info.code}`}
+              to={errorCodePath(info.code)}
               state={{ from: pathname + search + hash }}
               onClick={() => onOpenChange(false)}
               className="text-link underline-offset-4 outline-none hover:underline focus-visible:underline"

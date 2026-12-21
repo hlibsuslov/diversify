@@ -21,6 +21,7 @@ import {
   EventEntry,
   EventLevel,
   Execution,
+  ExecutionKind,
   ExecutionStatus,
   BuyFee,
   GasStatus,
@@ -44,6 +45,8 @@ import { assetAdminTools, assetReadTools, coverageTools, walletTools, withdrawal
 import { replanTools } from "./replan-tools.ts";
 import { laneTools } from "./lane-tools.ts";
 import { viewTools } from "./view-tools.ts";
+import { portfolioAdminTools, portfolioTools } from "./portfolio-tools.ts";
+import { sendTools } from "./send-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -71,6 +74,7 @@ import {
   tokenAccountsText,
   tokenDetailText,
   tokensText,
+  usd,
   walletsText,
 } from "./format.ts";
 import {
@@ -123,7 +127,7 @@ function readTools(): Tool[] {
       name: "get_permissions",
       title: "What this connection may do",
       description:
-        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade, transfer and withdraw. Moving funds off a wallet (withdrawals, transfers, convert and send) is only ever the owner's, in the panel; an API key never may. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
+        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade, send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api, onScope }) {
@@ -134,7 +138,8 @@ function readTools(): Tool[] {
         onScope?.(w.scope);
         const who = w.kind === "owner" ? "the owner" : `an API key (scope ${w.scope})`;
         const state = `Vault ${w.vaultUnlocked ? "unlocked" : "locked"}, ${w.tradingMode} mode${w.killSwitch ? ", emergency stop ON" : ""}.`;
-        return { text: `Connected as ${who}. ${allowed}. ${state}`, data: w };
+        const limit = w.sendLimit ? ` May still send ${usd(w.sendLimit.remainingUsd)} of ${usd(w.sendLimit.dailyUsd)} in 24 hours.` : "";
+        return { text: `Connected as ${who}. ${allowed}.${limit} ${state}`, data: w };
       },
     }),
 
@@ -464,11 +469,19 @@ function readTools(): Tool[] {
       name: "list_executions",
       title: "Recent executions",
       description:
-        "Recent buys, forwards and other executions with status (held, pending, submitted, confirmed, failed, skipped, cancelled), amounts, DEX, fees and errors. Optionally filter by status.",
-      inputSchema: { status: ExecutionStatus.optional().describe("Only executions in this status."), limit: limitField(20, 100) },
+        "Recent buys, forwards and other executions with status (held, pending, submitted, confirmed, failed, skipped, cancelled), amounts, DEX, fees and errors (with their DVF code: lookup_error_code says the fix). Newest first; filter by status, kind, chain, strategy or wallet.",
+      inputSchema: {
+        status: ExecutionStatus.optional().describe("Only executions in this status."),
+        kind: ExecutionKind.optional().describe("Only this kind, e.g. withdraw."),
+        chain: ChainKey.optional(),
+        strategyId: idField("Strategy").optional(),
+        walletId: idField("Wallet").optional(),
+        limit: limitField(20, 100),
+        offset: z.number().int().min(0).default(0).describe("Rows to skip, for the next page."),
+      },
       annotations: READ_ONLY,
-      async run({ status, limit }, { api, resolveAssets }) {
-        const page = await api.get("/api/executions", pageOf(Execution), { query: { status, limit } });
+      async run(query, { api, resolveAssets }) {
+        const page = await api.get("/api/executions", pageOf(Execution), { query });
         const refs = page.items.flatMap((e) => [{ chain: e.chain, asset: e.assetIn }, ...(e.assetOut ? [{ chain: e.chain, asset: e.assetOut }] : [])]);
         const lookup = await resolveAssets(refs);
         return { text: executionsText(page.items, page.total, lookup), data: { executions: page.items, total: page.total } };
@@ -743,7 +756,10 @@ export function createTools(): Tool[] {
     ...walletTools(),
     ...coverageTools(),
     ...replanTools(),
+    ...sendTools(),
+    ...portfolioTools(),
     ...adminTools(),
+    ...portfolioAdminTools(),
     ...runAdminTools(),
     ...assetAdminTools(),
   ];

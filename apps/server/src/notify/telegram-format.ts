@@ -331,6 +331,30 @@ export function lowGasMessage(g: LowGasInfo, now: Date): OutMessage {
   };
 }
 
+/** action-needed: an API key moves money out. Always sent, always with sound: the owner can stop it (it waits its turn, or the next one does). */
+export function keySendMessage(
+  s: {
+    key: string;
+    wallet: string;
+    recipient: string;
+    items: { amount: string; symbol: string }[];
+    usd: number;
+    usedUsd: number;
+    dailyUsd: number;
+    paper: boolean;
+  },
+  now: Date,
+): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("📤", "API key sends funds", paper(s.paper))}\n${esc(s.items.map((i) => `${i.amount} ${i.symbol}`).join(", "))} · ${esc(usd(s.usd))}`,
+      `${esc(s.wallet)} → ${esc(s.recipient)}\nKey: ${esc(s.key)}`,
+      footer(`${esc(usd(s.usedUsd))} of ${esc(usd(s.dailyUsd))} in 24 h. Not you? Send /stop · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
 export function killSwitchMessage(on: boolean, by: string, now: Date): OutMessage {
   return on
     ? {

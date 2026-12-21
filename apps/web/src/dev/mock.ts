@@ -10,6 +10,7 @@ import {
   basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
+  ErrorReportQuery,
   destinationImageProblem,
   destinationOn,
   CASH,
@@ -92,6 +93,7 @@ import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
+import { mockErrorReport } from "./mock-errors";
 import { createActivityMock } from "./mock-activity";
 
 type Json = Record<string, any>;
@@ -450,6 +452,12 @@ route("POST", "/settings/sources/rpc-test", ({ body }) => {
 });
 route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
+  return db.settings;
+});
+// As on the server: raising the limit takes the master password, lowering it doesn't.
+route("PATCH", "/settings/key-sends", ({ body }) => {
+  if (body.dailyUsd > db.settings.keySends.dailyUsd) requireMasterPassword(body.password);
+  db.settings.keySends = { dailyUsd: body.dailyUsd };
   return db.settings;
 });
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
@@ -2065,6 +2073,7 @@ route("POST", "/strategies/:id/fund", ({ params, body }) => {
 
 // Activity
 route("GET", "/activity/feed", ({ query: q }) => activity?.feed(q) ?? { items: [], total: 0 });
+route("GET", "/errors", ({ query: q }) => mockErrorReport(db, ErrorReportQuery.parse(Object.fromEntries(q)), flags.has("errors")));
 route("GET", "/activity/trace/:id", ({ params }) => {
   const trace = activity?.trace(params.id as string);
   if (!trace) throw new MockHttpError(404, "not_found", "No batch or transaction with this id");
@@ -2326,8 +2335,13 @@ route("GET", "/events", ({ query: q }) => {
     100,
   );
 });
+function requireMasterPassword(password: unknown): void {
+  if (!password) throw new MockHttpError(400, "password_required", "Enter the master password.");
+  if (password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
+}
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
+  if (body.scope === "full") requireMasterPassword(body.password);
   const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };

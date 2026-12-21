@@ -1,5 +1,5 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
@@ -19,7 +19,8 @@ import { useCreateWallet } from "@/hooks/use-wallets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
+import { localValue } from "@/features/help/error-code-text";
 import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
 import { LaneDeposits } from "./lane-deposits";
@@ -30,6 +31,7 @@ import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
 import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
+import type { SuggestedSetting } from "./suggested-setting";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
 
@@ -40,6 +42,8 @@ export interface SheetTarget {
   strategy?: Strategy;
   tab?: SheetTab;
   seed?: Partial<StrategyDraft>;
+  /** A setting to open on, with a suggested value filled in and not saved. */
+  suggested?: SuggestedSetting;
 }
 
 interface Props {
@@ -79,9 +83,17 @@ function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey
   return [...new Map(refs.map((r) => [`${r.chain}:${r.address}`, r])).values()];
 }
 
+interface Proposal extends SuggestedSetting {
+  before: StrategyDraft[keyof StrategyDraft];
+}
+/** The form without the value a suggestion filled in: what the person typed. */
+const withoutProposal = (draft: StrategyDraft, p: Proposal | null): StrategyDraft => (p ? { ...draft, [p.draftField]: p.before } : draft);
+
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
   const t = useT();
+  const { locale } = useLocale();
   const editing = target.strategy;
+  const suggested = editing ? target.suggested : undefined;
   const settings = useSettings();
   // A new strategy starts on the owner's default stock pricing policy from Settings (the shared constant while those load).
   const defaultPolicy = settings.data?.defaultPricingPolicy ?? DEFAULT_PRICING_POLICY;
@@ -101,7 +113,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [restored, setRestored] = useState(autoRestore);
   /** A saved strategy is switched on and off from its header: a draft never carries that switch. */
   const fromStored = (values: StrategyDraft): StrategyDraft => (editing ? { ...values, enabled: initial.enabled } : values);
-  const [draft, setDraft] = useState<StrategyDraft>(() => (autoRestore && stored ? fromStored(stored.values) : initial));
+  const [draft, setDraft] = useState<StrategyDraft>(() => {
+    const start = autoRestore && stored ? fromStored(stored.values) : initial;
+    return suggested?.value ? { ...start, [suggested.draftField]: suggested.value } : start;
+  });
+  // A suggested value is announced until its own field is edited or saved, and never goes into the kept draft: opening a link must not
+  // leave a value behind that nobody typed. `before` is what the field held.
+  const [proposal, setProposal] = useState<Proposal | null>(() =>
+    suggested?.value ? { ...suggested, before: (autoRestore && stored ? fromStored(stored.values) : initial)[suggested.draftField] } : null,
+  );
   /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
   const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(() => (autoRestore ? changedFields(draft, initial) : new Set()));
   const [attempted, setAttempted] = useState(false);
@@ -110,8 +130,22 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [saved, setSaved] = useState<Strategy | undefined>(editing);
   /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
   const [created, setCreated] = useState<Wallet | undefined>();
-  const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
-  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(editing ? "source" : "general");
+  const [tab, setTab] = useState<HeaderTab>(
+    editing && !suggested ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings",
+  );
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(suggested?.section ?? (editing ? "source" : "general"));
+  // A suggestion chosen inside the open window (Needs attention): only its field changes, every other unsaved edit stays.
+  const [shownTarget, setShownTarget] = useState(target);
+  if (shownTarget !== target) {
+    setShownTarget(target);
+    setTab("settings");
+    if (suggested) setSettingsSection(suggested.section);
+    if (suggested?.value) {
+      const kept = withoutProposal(draft, proposal);
+      setProposal({ ...suggested, before: kept[suggested.draftField] });
+      setDraft({ ...kept, [suggested.draftField]: suggested.value });
+    }
+  }
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
@@ -187,13 +221,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
   const pending = save.isPending || createWallet.isPending;
+  const ownDraft = withoutProposal(draft, proposal);
+  const ownDirty = JSON.stringify(ownDraft) !== JSON.stringify(baseline);
   const autosave = useDraftAutosave({
     scope,
     kind: "strategy",
     id: saved?.id ?? "new",
     base: saved ? strategyBase(saved) : NEW_BASE,
-    values: draft,
-    dirty,
+    values: ownDraft,
+    dirty: ownDirty,
     paused: offer !== null,
     restored: autoRestore ? stored : null,
   });
@@ -245,6 +281,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   function fillFrom(values: StrategyDraft) {
     const next = fromStored(values);
     setDraft(next);
+    setProposal(null);
     setForwardChain(namedChainOf(next));
     setTouched(changedFields(next, baseline));
     setRestored(true);
@@ -259,6 +296,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     // Review shows every error, the empty form's too.
     setAttempted(settingsSection === "review");
     setRestored(false);
+    setProposal(null);
     setOffer(null);
     setFormError(null);
   }
@@ -266,6 +304,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   function change(patch: Partial<StrategyDraft>) {
     // Editing instead of answering the draft question starts a new draft in its place.
     if (offer) setOffer(null);
+    if (proposal && proposal.draftField in patch) setProposal(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     // An address is picked from the book of the chain the form shows now.
     if ("forwardTo" in patch || "forwardEvm" in patch || "forwardSolana" in patch) setForwardChain(chain);
@@ -309,6 +348,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
+      setProposal(null);
       setRestored(false);
       const isNew = !saved;
       setSaved(result);
@@ -344,6 +384,31 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     }, 150);
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
+
+  // Opened on a suggestion: its field is where the owner starts.
+  useEffect(() => {
+    if (!suggested) return;
+    // The stock fields appear once the basket's tokens are known, and what loads above them pushes them down: follow for a moment.
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      const field = suggested.fieldId ? document.getElementById(suggested.fieldId) : null;
+      if (++ticks > 20 || !suggested.fieldId) window.clearInterval(timer);
+      const body = bodyRef.current;
+      if (!field || !body) return;
+      if (document.activeElement !== field) field.focus({ preventScroll: true });
+      // Only the body scrolls: scrollIntoView would push the window's own header out of sight, too.
+      const at = field.getBoundingClientRect();
+      const view = body.getBoundingClientRect();
+      body.scrollBy({ top: at.top + at.height / 2 - (view.top + view.height / 2) });
+    }, 150);
+    const stop = () => window.clearInterval(timer);
+    // The person took over: a scroll, a tap or a key ends it.
+    for (const type of ["wheel", "pointerdown", "keydown"]) window.addEventListener(type, stop, { once: true });
+    return () => {
+      stop();
+      for (const type of ["wheel", "pointerdown", "keydown"]) window.removeEventListener(type, stop);
+    };
+  }, [suggested]);
 
   /** Opens a settings section. Review shows every error at once, as a first Save would. */
   function openSection(section: StrategySettingsSection) {
@@ -392,12 +457,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     </p>
   ) : dirty && (autosave.status === "saving" || autosave.status === "saved") ? (
     <DraftStatusLine status={autosave.status} />
-  ) : dirty ? (
+  ) : ownDirty ? (
     <p className="flex items-center gap-2 text-muted-foreground">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
       {t("strategies.dialog.unsavedChanges")}
     </p>
-  ) : saved && !offer ? (
+  ) : saved && !offer && !dirty ? (
     <p className="flex items-center gap-2 text-muted-foreground">
       <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
       {t("strategies.dialog.noUnsavedChanges")}
@@ -428,21 +493,23 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     gasTopUp,
     onChange: change,
     notice: (
-      <DraftNotice
-        state={draftNoticeState(offer, restored && dirty, autosave.status)}
-        hasSaved={Boolean(saved)}
-        changesRouting={routing}
-        onUse={() => {
-          if (stored) fillFrom(stored.values);
-          setOffer(null);
-        }}
-        onDiscard={discardDraft}
-        onKeepMine={autosave.keepMine}
-        onTakeOther={() => {
-          const other = autosave.takeOther(sanitizeStrategyDraft);
-          if (other) fillFrom(other.values);
-        }}
-      />
+      <>
+        <DraftNotice
+          state={draftNoticeState(offer, restored && dirty, autosave.status)}
+          hasSaved={Boolean(saved)}
+          changesRouting={routing}
+          onUse={() => {
+            if (stored) fillFrom(stored.values);
+            setOffer(null);
+          }}
+          onDiscard={discardDraft}
+          onKeepMine={autosave.keepMine}
+          onTakeOther={() => {
+            const other = autosave.takeOther(sanitizeStrategyDraft);
+            if (other) fillFrom(other.values);
+          }}
+        />
+      </>
     ),
   };
   return (
@@ -472,7 +539,29 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         footer={
           tab === "settings" ? (
             <SettingsFooter
-              status={status}
+              status={
+                proposal ? (
+                  // Beside Save, in every section: this value goes out with it, and nobody typed it.
+                  <div className="flex flex-col gap-1">
+                    <p data-testid="suggested-setting" className="flex items-start gap-2">
+                      <LightbulbIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+                      <span>
+                        <span className="font-medium">
+                          {t("strategies.suggested.title", {
+                            setting: t(proposal.label),
+                            from: (proposal.from && localValue(proposal.from, locale)) ?? t("strategies.suggested.none"),
+                            value: localValue(proposal.text ?? "", locale),
+                          })}
+                        </span>{" "}
+                        <span className="text-muted-foreground">{t("strategies.suggested.detail")}</span>
+                      </span>
+                    </p>
+                    {status}
+                  </div>
+                ) : (
+                  status
+                )
+              }
               secondary={
                 dirty && (
                   <Button variant="ghost" onClick={() => setDiscardingDraft(true)}>

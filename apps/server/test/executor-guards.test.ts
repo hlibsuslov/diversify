@@ -15,7 +15,7 @@ import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } f
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
 import { walletAad } from "../src/vault/vault.ts";
-import { SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
+import { JUPITER_V6, SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
 
 /**
  * Every guard of the executor, each in both directions: one test where it fires (nothing is signed, or the money goes back to
@@ -129,7 +129,9 @@ async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items = 
 }
 
 /** Queues an execution as the planner or the trade routes do (default: a manual buy of 0.1 coin of mBTC, $60). */
+/** What a person asked for keeps the mode it was confirmed in (runMode), as every route that queues one stores it. */
 function queue(w: { id: string; chain: ChainKey }, e: Partial<NewExecution> = {}): ExecutionRow {
+  const confirmed = ["manual_buy", "withdraw"].includes(e.kind ?? "manual_buy") ? { runMode: app.store.getSettings().tradingMode } : {};
   const row = app.store.insertExecution({
     kind: "manual_buy",
     mode: "paper",
@@ -143,8 +145,8 @@ function queue(w: { id: string; chain: ChainKey }, e: Partial<NewExecution> = {}
     assetOut: mBTC,
     amountIn: (E18 / 10n).toString(),
     toAddress: null,
-    params: {},
     ...e,
+    params: { ...confirmed, ...e.params },
   });
   expect(row).not.toBeNull();
   return row!;
@@ -897,9 +899,10 @@ describe("executor guards on the simulator chain", () => {
       const real = app.chains.mock.simulate.bind(app.chains.mock);
       vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => ({ ...(await real(tx, from)), amountOut: 1n }));
       const sign = vi.spyOn(app.chains.mock, "sign");
-      const done = await drive(queue(w).id);
-      expect(done.status).toBe("failed");
-      expect(done.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing$/);
+      const done = await drive(queue(w).id, 1);
+      // The price moved: tried again with a fresh quote (ADR 0008), never signed below the floor.
+      expect(done.status).toBe("pending");
+      expect(done.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing/);
       expect(sign).not.toHaveBeenCalled();
     });
 
@@ -1723,6 +1726,51 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
       expect(done).toMatchObject({ status: "confirmed", mode: "live" });
       expect(done.txs.map((t) => [t.label, t.state])).toEqual([["swap", "confirmed"]]);
       expect(await testnet!.getBalance(w.address, mBTC)).toBe(BigInt(done.actualOut!));
+    });
+
+    it.each(["manual_buy", "withdraw"] as const)("a %s confirmed on paper stays on paper after live was switched on", async (kind) => {
+      const w = await wallet("sepolia");
+      const e = queue(w, { kind, ...(kind === "withdraw" ? { assetOut: null, toAddress: COLD } : {}) });
+      live();
+      const sign = vi.spyOn(testnet!, "sign");
+      expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it.each(["manual_buy", "withdraw"] as const)("a %s queued before the mode was stored fails instead of signing live", async (kind) => {
+      const w = await wallet("sepolia");
+      const e = queue(w, { kind, params: { runMode: undefined }, ...(kind === "withdraw" ? { assetOut: null, toAddress: COLD } : {}) });
+      live();
+      const sign = vi.spyOn(testnet!, "sign");
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "failed", txs: [] });
+      expect(done.error).toMatch(/not stored.*start it again/i);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the chain's coin", NATIVE, E18 / 10n],
+      ["a token, after its approval landed", mUSD, 50_000_000n],
+    ] as const)("a buy confirmed live and refused by the market is tried again live, with one swap in the end: %s", async (_, assetIn, amountIn) => {
+      const w = await wallet("sepolia");
+      if (assetIn !== NATIVE) testnet!.injectDeposit(w.address, assetIn, amountIn);
+      live();
+      const real = testnet!.simulate.bind(testnet!);
+      let refusals = 2;
+      vi.spyOn(testnet!, "simulate").mockImplementation(async (tx, from) => {
+        if (tx.label !== "swap" || refusals-- <= 0) return real(tx, from);
+        const failure = programFailure("custom program error: 0x1771", [`Program ${JUPITER_V6} failed: custom program error: 0x1771`]);
+        return { ok: false, error: "custom program error", fee: null, amountOut: null, failure };
+      });
+      let e = queue(w, { assetIn, amountIn: amountIn.toString() });
+      for (let i = 0; i < 6 && e.status !== "confirmed"; i++) {
+        app.store.db.prepare("UPDATE executions SET next_attempt_at = 0 WHERE id = ?").run(e.id);
+        e = await drive(e.id);
+        expect(e.params.runMode).toBe("live");
+      }
+      expect(e, e.error ?? "").toMatchObject({ status: "confirmed", mode: "live" });
+      expect(refusals).toBeLessThan(0);
+      expect(e.txs.filter((t) => t.label === "swap")).toHaveLength(1);
     });
 
     it("stops before the simulation when the switch goes off while the trade is quoted", async () => {

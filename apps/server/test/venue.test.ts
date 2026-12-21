@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatsBy, chooseAmong, chooseQuote, VenueUnavailableError } from "../src/chains/venue.ts";
+import { beatsBy, chooseAmong, chooseQuote, VenueUnavailableError, venueOf } from "../src/chains/venue.ts";
 import type { SwapQuote } from "../src/chains/types.ts";
 
 const quote = (out: bigint, venue?: string): SwapQuote => ({
@@ -48,6 +48,15 @@ describe("chooseAmong", () => {
   const pinned = ok(quote(1_000n));
   const venue = (result: PromiseSettledResult<SwapQuote | null>, marginBps = 0) => ({ result, marginBps });
 
+  it("weighs what is left after network fees when every quote knows its own, else the outputs", () => {
+    const fee = (q: SwapQuote, gasEstimate: bigint | null) => ok({ ...q, gasEstimate });
+    const base = fee(quote(10_000n), 100n);
+    expect(chooseAmong(base, [venue(fee(quote(10_050n, "v"), 400n))], 1).venue).toBeUndefined();
+    expect(chooseAmong(base, [venue(fee(quote(10_050n, "v"), 100n))], 1).venue).toBe("v");
+    expect(chooseAmong(base, [venue(fee(quote(10_050n, "v"), null))], 1).venue).toBe("v");
+    expect(chooseAmong(base, [venue(fee(quote(10_050n, "v"), 400n))]).venue).toBe("v");
+  });
+
   it("takes the venue paying most among those that beat the pinned route by their own margin, the earlier one on a tie", () => {
     const venues = (a: bigint, b: bigint) => [venue(ok(quote(a, "a")), 50), venue(ok(quote(b, "b")), 200)];
     expect(chooseAmong(pinned, venues(1_010n, 1_030n)).venue).toBe("b");
@@ -76,5 +85,11 @@ describe("chooseAmong", () => {
     // The pinned route's quote wins over an outage of a venue, and a venue that did quote over another one's outage.
     expect(chooseAmong(pinned, [venue(failed(down))]).venue).toBeUndefined();
     expect(chooseAmong(none, [venue(failed(down)), venue(ok(quote(2n, "ok")))]).venue).toBe("ok");
+  });
+});
+
+describe("the venue of a quote", () => {
+  it("tells two venues apart that report the same exchange", () => {
+    expect(venueOf({ dex: "jupiter", venue: "jupiter-order" })).not.toBe(venueOf({ dex: "jupiter" }));
   });
 });

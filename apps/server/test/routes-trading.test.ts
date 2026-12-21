@@ -718,7 +718,7 @@ describe("POST /api/trade/execute", () => {
       toAddress: null,
       deliveryPolicy: null,
     });
-    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000 });
+    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000, runMode: "paper" });
     expect(tick).toHaveBeenCalledTimes(1);
   });
 

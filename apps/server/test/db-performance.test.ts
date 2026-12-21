@@ -442,6 +442,17 @@ describe("event retention", () => {
     expect(types()).toHaveLength(10);
   });
 
+  it("the record of what API keys sent has a cap of its own, and no age limit", () => {
+    add("withdraw.apikey", 90);
+    for (let i = 0; i < 30; i++) add("deposit", 0);
+    store.pruneEvents(9, 30);
+    expect(types()).toContain("withdraw.apikey");
+    for (let i = 0; i < 30; i++) add("withdraw.apikey", 0);
+    store.pruneEvents(9, 30);
+    expect(types().filter((t) => t === "withdraw.apikey")).toHaveLength(10);
+    expect(types().filter((t) => t === "deposit")).toHaveLength(10);
+  });
+
   it("API-key audit entries have a cap of their own: a flood of them never pushes out another audit entry", () => {
     add("vault.audit", 0);
     add("auth.audit", 0);

@@ -24,6 +24,7 @@ import { DeleteStrategyDialog } from "./delete-strategy-dialog";
 import { StrategiesNav } from "./strategies-nav";
 import { StrategyCard } from "./strategy-card";
 import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dialog";
+import { suggestedSetting } from "./suggested-setting";
 import { FundDialog } from "./fund-dialog";
 
 /** Up to this many strategies the page shows the large cards. */
@@ -53,6 +54,16 @@ export default function StrategyListPage() {
     setTarget(walletId && wallets.data.some((w) => w.id === walletId) ? { seed: { addressMode: "existing", walletId } } : {});
     setParams({}, { replace: true });
   }, [params, wallets.data, setParams]);
+
+  // ?edit=<id> opens a strategy; with &set=<setting>&value=<n> its settings, on that field with the suggestion filled in, unsaved.
+  useEffect(() => {
+    const id = params.get("edit");
+    if (!id || !strategies.data || !wallets.data || !baskets.data) return;
+    const strategy = strategies.data.find((s) => s.id === id);
+    const suggested = strategy && suggestedSetting(params, strategy);
+    if (strategy) setTarget({ strategy, ...(suggested && { suggested }) });
+    setParams({}, { replace: true });
+  }, [params, strategies.data, wallets.data, baskets.data, setParams]);
 
   const walletTotals = useMemo(() => {
     const totals = new Map<string, number>();

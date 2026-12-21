@@ -6,7 +6,7 @@ import { erc20Abi, v2RouterAbi, v3FactoryAbi, v3QuoterAbi } from "../../src/chai
 import { createEvmClient } from "../../src/chains/evm/client.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";
 import type { V2Dex, V3Dex } from "../../src/chains/evm/dexes.ts";
-import { errorText, isExecutionFailure } from "../../src/chains/evm/errors.ts";
+import { errorText, isExecutionFailure, slippageRevert } from "../../src/chains/evm/errors.ts";
 import { EvmDriver, NoRouteError } from "../../src/chains/evm/index.ts";
 import { encodeV3Path } from "../../src/chains/evm/math.ts";
 import { fakeChain } from "./fake-chain.ts";
@@ -247,4 +247,12 @@ describe("simulate", () => {
     const driver = await driverOn({ eth_call: answer });
     expect(await onFakeClock(() => driver.simulate(transfer, WALLET))).toMatchObject({ ok: false, fee: null });
   });
+});
+
+describe("slippageRevert", () => {
+  it.each(["Too little received", "UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT", "V3TooLittleReceived()", "Return amount is not enough"])(
+    "reads %s as the price having moved",
+    (reason) => expect(slippageRevert(reason)?.kind).toBe("slippage"),
+  );
+  it.each(["STF", "TRANSFER_FROM_FAILED", "execution reverted", null])("never %s", (reason) => expect(slippageRevert(reason)).toBeUndefined());
 });

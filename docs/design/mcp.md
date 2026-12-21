@@ -1,5 +1,36 @@
 # MCP: more capabilities, stricter rules (#68)
 
+## Review of 2026-12-21: sending, portfolio, a `full` scope
+
+Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older text below differs, this section holds.
+
+- **Protocol and SDK, checked 2026-12-21.** The current specification is still `2026-07-28`
+  ([changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog)). SDK v1 (`@modelcontextprotocol/sdk`, installed
+  1.32.2, latest 1.32.3) implements up to `2025-11-25` and will not get the newer version; v2 (`@modelcontextprotocol/server` 2.6.0)
+  does, and v1 receives only bug and security fixes. This server stays on v1: clients negotiate down, and nothing below needs v2.
+  Migration is a task of its own (`npx @modelcontextprotocol/codemod@latest v1-to-v2 .`).
+- The newer version keeps no session state and has servers hand out handles that the client passes back as arguments. The
+  preview's confirmation and the idempotency key work that way already, so sending does not depend on the protocol version.
+- **Compared with the panel and the HTTP API**, these gaps are closed:
+
+| Tool | Scope | Closes |
+|---|---|---|
+| `get_portfolio` | read | balances, free money, cost, value, PnL and weights took a call per wallet and one for analytics |
+| `get_strategy_funding`, `fund_strategy` | read, admin | wallet money into a pot |
+| `manage_execution` | admin | retry, cancel, release a buy: one tool, not three |
+| `list_executions` filters | read | kind, chain, strategy, wallet, paging |
+| `get_convert_status` | read | how a conversion went |
+| `get_error_report` | read | what keeps failing, per strategy, with suggested fixes; `lookup_error_code` also searches by number and words |
+| `preview_send`, `send_assets`, `execute_convert` | full | sending |
+
+- No tool was renamed or removed: configured clients keep working. `preview_convert` now also returns the `confirmation`.
+- The guide says which tools a job takes; prompts `rebalance` and `send_assets` are new.
+- Left out: the activity feed (`list_executions` and `get_activity_trace` give the same facts), renaming a wallet, and a manual trade
+  tool (`execute_convert` with `self` swaps with a preview and bounds).
+- The proposal "Owner confirmation" at the end is still open. For sends the owner chose bounds on the server instead.
+
+# Review of 2026-12-18
+
 Status: design, 2026-12-18. Read tools, resources, prompts, annotations, error codes and the API-key audit are built in the same
 branch; the owner-confirmation part waits for the owner's decision (end of this file, and `docs/tasks/QUESTIONS.md`).
 

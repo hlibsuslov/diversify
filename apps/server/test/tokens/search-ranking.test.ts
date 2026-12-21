@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { CHAIN_STABLES, orderTokens, searchMatches, TokenQuery, WRAPPED_NATIVE, type ChainKey, type StockInfo, type Token } from "@diversify/shared";
+import {
+  CHAIN_STABLES,
+  orderTokens,
+  searchMatches,
+  AnalyticsQuery,
+  TokenQuery,
+  WRAPPED_NATIVE,
+  type ChainKey,
+  type StockInfo,
+  type Token,
+} from "@diversify/shared";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
 import { representationsOf } from "../../src/engine/representations.ts";
@@ -226,6 +236,8 @@ describe("search ranking: server SQL and the shared order agree", () => {
   it('reads the query-string flag "false" as false', () => {
     expect(TokenQuery.parse({ verified: "false", trusted: "0", relevance: "true" })).toMatchObject({ verified: false, trusted: false, relevance: true });
     expect(TokenQuery.parse({ verified: "False" }).verified).toBe(false);
+    expect(AnalyticsQuery.parse({ includePaper: "false" }).includePaper).toBe(false);
+    expect(AnalyticsQuery.parse({}).includePaper).toBe(true);
     // A basket's tokens with their fallbacks: 20 rows of up to 6 tokens each.
     expect(TokenQuery.parse({ held: Array.from({ length: 120 }, (_, i) => `bsc:${evm(i)}`).join(",") }).held).toHaveLength(120);
   });

@@ -19,7 +19,7 @@ export function lastUsedKey(keys: readonly ApiKey[]): ApiKey | null {
 
 /** How many keys hold each access level, lowest first, leaving out levels no key has (two keys are not "Admin" because one is). */
 export function keysByScope(keys: readonly ApiKey[]): { scope: ApiKeyScope; count: number }[] {
-  const order: ApiKeyScope[] = ["read", "control", "admin"];
+  const order: ApiKeyScope[] = ["read", "control", "admin", "full"];
   return order.map((scope) => ({ scope, count: keys.filter((k) => k.scope === scope).length })).filter((s) => s.count > 0);
 }
 

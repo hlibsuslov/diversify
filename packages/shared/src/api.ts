@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait } from "./lanes.ts";
+import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -652,6 +653,11 @@ export const StrategyInput = z.object({
   minBatchUsd: Usd.default(null),
   /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
   maxFeePct: z.number().min(0.1).max(50).default(2),
+  /**
+   * How long a buy the market refused at its swap (the price moved past the slippage, a venue failed) is tried again, always within the
+   * limits, before its money returns to the pot, minutes. Left out: 30 for a new strategy, an edit keeps the strategy's.
+   */
+  retryMinutes: z.number().int().min(5).max(360).optional(),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -726,6 +732,8 @@ export const StockWait = z.object({
   limitPct: z.number().nullable().optional(),
   /** independent_price on a small buy: about the smallest buy that would pass, USD. */
   minUsd: z.number().optional(),
+  /** The limit it ran into, with what was measured. Absent when no limit holds it, and from older servers. */
+  limitHit: LimitHit.optional(),
 });
 export type StockWait = z.infer<typeof StockWait>;
 
@@ -798,6 +806,7 @@ export const Strategy = StrategyInput.extend({
   pricingPolicy: PricingPolicy,
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
+  retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
@@ -1191,6 +1200,12 @@ export const Execution = z.object({
   dvfCode: z.string().nullable().optional(),
   /** Withdrawals sent together (one request of several assets) share this id; see GET /api/withdrawals/:groupId. */
   groupId: z.string().nullable().optional(),
+  /** The strategy's limit a waiting, skipped or failed buy ran into, with what was measured; null when it was none of them. */
+  limitHit: LimitHit.nullable().optional(),
+  /** A buy the market refused at the swap (slippage, a venue of the route): its tries. Null when it is not in that state. */
+  retry: RetryState.nullable().optional(),
+  /** The last swap of this buy that was refused, kept after a later try went through. */
+  swapFailure: SwapFailure.nullable().optional(),
   /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */
   rentNative: BaseUnits.nullable().optional(),
   /** The part of `feeNative` that paid for token approvals (EVM). */
@@ -1421,6 +1436,14 @@ export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
   dailyTransferUsd: 1_000,
 };
 
+/** Sends made with a full API key (ADR 0009): the most they may move in any 24 hours, USD, all keys together. 0 stops them. Owner-only. */
+export const KeySendSettings = z.strictObject({ dailyUsd: z.number().min(0).max(1_000_000) });
+export type KeySendSettings = z.infer<typeof KeySendSettings>;
+/** Raising the limit needs the master password (ADR 0009); lowering it doesn't. */
+export const KeySendChange = KeySendSettings.extend({ password: z.string().min(1).max(1024).optional() });
+export type KeySendChange = z.infer<typeof KeySendChange>;
+export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -1465,13 +1488,15 @@ export const Settings = z.object({
     uniswapApi: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
     kyberswap: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
   }),
+  /** Changed only through PATCH /api/settings/key-sends (owner session). */
+  keySends: KeySendSettings.default(DEFAULT_KEY_SENDS),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true })
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true, keySends: true })
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
@@ -1546,7 +1571,7 @@ export const Analytics = z.object({
 export type Analytics = z.infer<typeof Analytics>;
 export const AnalyticsQuery = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]).default("30d"),
-  includePaper: z.coerce.boolean().default(true),
+  includePaper: QueryFlag.default(true),
 });
 
 export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
@@ -1599,10 +1624,14 @@ export type StreamEvent =
  * read:    everything readable, quotes and token analysis.
  * control: + enable/disable strategies, emergency stop / resume.
  * admin:   + configure baskets, strategies, tokens, settings, derive wallets, simulate deposits,
- *          run batches. Never: reveal keys or the phrase, vault password/backup, live mode,
- *          withdrawals, or any destination outside the owner's address book.
+ *          run batches.
+ * full:    + send a wallet's free balance (as it is, or converted into one asset) to the owner's own wallets or the address
+ *          book, within the owner's daily cap (ADR 0009).
+ * Never, whatever the scope: reveal keys or the phrase, vault password/backup, live mode, moving money between chains, the
+ * address book, or any destination outside it.
  */
-export const ApiKeyScope = z.enum(["read", "control", "admin"]);
+export const ApiKeyScope = z.enum(["read", "control", "admin", "full"]);
+export type ApiKeyScope = z.infer<typeof ApiKeyScope>;
 
 // ---------- Address book (the only places funds may be sent) ----------
 
@@ -1672,7 +1701,8 @@ export const TelegramPatch = z.object({
   notifications: TelegramNotifications.partial().optional(),
 });
 export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
-export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope });
+/** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
+export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope, password: z.string().min(1).max(1024).optional() });
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 
