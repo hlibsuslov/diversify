@@ -1,16 +1,17 @@
 import { Link } from "react-router";
 import { ArrowRightIcon } from "lucide-react";
-import type { ErrorFixOption, ErrorReportStrategy } from "@diversify/shared";
+import { fixValueText, type ErrorFixOption, type ErrorReportStrategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { bpsToPct, formatPct, formatUsd } from "@/lib/format";
-import { useLocale, useT } from "@/lib/i18n";
+import { type Locale, useLocale, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { fixText } from "./error-code-text";
+import { fixText, localValue } from "./error-code-text";
 
 /** At most two decimals, none when there are none: 5% and 3.85%. */
 const pct = (value: number) => formatPct(value, { digits: Number.isInteger(value) ? 0 : Number.isInteger(value * 10) ? 1 : 2 });
-const valueText = (value: number, unit: "bps" | "pct" | "usd" | null) => (unit === "usd" ? formatUsd(value) : pct(unit === "bps" ? bpsToPct(value) : value));
+const valueText = (value: number, unit: "bps" | "pct" | "usd" | "min" | null, locale: Locale) =>
+  unit === "min" ? localValue(fixValueText(value, unit), locale) : unit === "usd" ? formatUsd(value) : pct(unit === "bps" ? bpsToPct(value) : value);
 
 function Fix({ fix, only = false }: { fix: ErrorFixOption; only?: boolean }) {
   const t = useT();
@@ -24,8 +25,8 @@ function Fix({ fix, only = false }: { fix: ErrorFixOption; only?: boolean }) {
           <span className="font-medium">{title}</span>
           {s && s.suggested !== null && (
             <span className="tabular-nums">
-              {s.current !== null && `${valueText(s.current, s.unit)} → `}
-              {valueText(s.suggested, s.unit)}
+              {s.current !== null && `${valueText(s.current, s.unit, locale)} → `}
+              {valueText(s.suggested, s.unit, locale)}
             </span>
           )}
           {fix.best && !only && <span className="text-xs text-success">{t("help.errors.best")}</span>}
@@ -68,13 +69,14 @@ export function FixList({ fixes, className }: { fixes: readonly ErrorFixOption[]
 /** "4.05%, limit 2%" and the tokens it happened to: the measured part of a problem in one line. */
 export function ProblemFacts({ problem }: { problem: Pick<ErrorReportStrategy, "facts" | "assets"> }) {
   const t = useT();
+  const { locale } = useLocale();
   const { facts, assets } = problem;
   const symbols = assets.slice(0, 3).map((a) => a.symbol ?? `${a.token.slice(0, 6)}…`);
   const more = assets.length - symbols.length;
   const parts = [
     symbols.join(", ") + (more > 0 ? ` +${more}` : ""),
     facts && facts.measured !== null && facts.allowed !== null
-      ? t("help.errors.measured", { measured: valueText(facts.measured, facts.unit), limit: valueText(facts.allowed, facts.unit) })
+      ? t("help.errors.measured", { measured: valueText(facts.measured, facts.unit, locale), limit: valueText(facts.allowed, facts.unit, locale) })
       : null,
   ];
   return <>{parts.filter(Boolean).join(" · ")}</>;

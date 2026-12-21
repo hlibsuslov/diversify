@@ -69,12 +69,21 @@ Public API (kept small for MCP, #68):
 - **Link.** `errorCodePath(code)` (`/help/errors#DVF-…`) is the stable address of an entry.
 - **Report.** `GET /api/errors?days=30&strategyId=` (`ErrorReport`): per code and strategy the count, chains, tokens, last time, whether it
   cleared since, the facts and one to three fixes. Read from executions, their attempts' events and transfers; an ongoing wait counts once
-  per operation, however long it lasts.
-- **Facts.** `failureFactsOf` (`failure-facts.ts`) is the one place that reads what was measured against which limit.
+  per operation, however long it lasts. `count` has every attempt, `operations` the different buys: advice and the strategy's health go by
+  `operations`. An answer is kept for 10 s.
+- **Money in transit.** `transferErrorCode` reads a transfer's code from its state: `DVF-BRG-005` waits for its owner (never hidden by age
+  or by another transfer's delivery, first in the strategy's health, one fix: open the transfer); a step failing after the money left is
+  `DVF-BRG-010`, not `DVF-BRG-007` ("nothing was sent").
+- **Facts.** `failureFactsOf` (`failure-facts.ts`) is the one place that reads what was measured against which limit: the engine's own
+  numbers (`limitHit`) first, the recorded text for old rows and for what the numbers leave out.
 - **Fixes.** `suggestFixes` (`error-fixes.ts`) is pure: it proposes and never applies. A higher premium limit comes last and states its
   cost; slippage is never suggested above 3%, impact above 5%, premium or fee above 10%. A setting link
-  (`/strategies?edit=&set=&value=`) fills in the field, unsaved.
-- **A custom code without its program** (6020 on 2026-12-21) is not explained: `DVF-TX-006` says the cause is not known.
+  (`/strategies?edit=&set=&value=`) fills in the field, unsaved; a value no suggestion may name (`suggestionAllowed`) only opens it. A
+  smaller buy is suggested only above twice the highest network fee the strategy's buys paid, over its fee limit: the cap holds for every token.
+- **A custom code without its program** (6020 on 2026-12-21) is not explained: `DVF-TX-006` says the cause is not known. With the
+  program (`swapFailure`, `executionErrorCode`) it reads as what it was: a venue's failure, slippage or a token account.
+- **Refused swaps** are tried again another way within the strategy's `retryMinutes` (ADR 0008), so for `DVF-BUY-004` and `DVF-BUY-005` trying
+  longer (up to 60 minutes) comes before a looser limit or another token; below 1% slippage a wider protection mode comes first.
 
 ### Classification
 

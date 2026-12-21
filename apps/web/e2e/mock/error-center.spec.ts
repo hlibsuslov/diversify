@@ -1,3 +1,4 @@
+import { chooseStrategySection } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 import { untranslatedKeys } from "../support/untranslated.ts";
@@ -70,6 +71,52 @@ test("a suggested limit opens on its field, filled in and unsaved; leaving keeps
   await expect(page.locator("#s-stock-premium")).toBeVisible();
   await expect(page.locator("#s-stock-premium")).not.toHaveValue("5");
   await expect(page.locator("[data-draft]")).toHaveCount(0);
+});
+
+test("a fix chosen in the open strategy goes to its field with the value, and keeps the edits made before", async ({ page }) => {
+  await page.goto("/strategies?edit=s_mix&mock=errors");
+  const dialog = page.getByRole("dialog");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await tab(t("strategies.dialog.tabSettings")).click();
+  await chooseStrategySection(dialog, "costs");
+  await page.locator("#s-max-fee").fill("3");
+  await tab(t("strategies.dialog.tabOverview")).click();
+
+  const premium = page.getByTestId("strategy-health").locator('[data-code="DVF-BUY-011"]');
+  await premium.getByText("2 other options").click();
+  await premium
+    .locator('[data-fix="raise_premium"]')
+    .getByRole("link", { name: new RegExp(t("help.errors.openFix")) })
+    .click();
+  await expect(tab(t("strategies.dialog.tabSettings"))).toHaveAttribute("aria-selected", "true");
+  const field = page.locator("#s-stock-premium");
+  await expect(field).toBeFocused();
+  const notice = page.getByTestId("suggested-setting");
+  await expect(field).toHaveValue("5");
+  await expect(notice).toContainText("2% → 5%");
+  await expect(notice).toBeInViewport();
+
+  // Editing another field keeps the notice; the kept draft has the person's edits, not the suggested value.
+  await chooseStrategySection(dialog, "costs");
+  await expect(page.locator("#s-max-fee")).toHaveValue("3");
+  await page.locator("#s-max-fee").fill("4");
+  await expect(notice).toBeInViewport();
+  const kept = () => page.evaluate(() => Object.entries(localStorage).find(([k]) => k.includes("draft") && k.includes("s_mix"))?.[1] ?? "{}");
+  await expect.poll(async () => JSON.parse(await kept()).values?.maxFeePct).toBe("4");
+  expect(JSON.parse(await kept()).values.stockPremium).not.toBe("5");
+
+  // Its own field edited: it is the person's value now.
+  await chooseStrategySection(dialog, "timing");
+  await field.fill("3");
+  await expect(notice).toHaveCount(0);
+  await expect.poll(async () => JSON.parse(await kept()).values?.stockPremium).toBe("3");
+});
+
+test("a crafted link cannot prefill a loose limit", async ({ page }) => {
+  await page.goto("/strategies?edit=s_sol&set=slippageBps&value=5000&mock=errors");
+  await expect(page.locator("#s-slippage")).toBeVisible();
+  await expect(page.locator("#s-slippage")).not.toHaveValue("50");
+  await expect(page.getByTestId("suggested-setting")).toHaveCount(0);
 });
 
 test("a strategy shows what keeps going wrong with its best fix, and nothing when all is well", async ({ page }) => {

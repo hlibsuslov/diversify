@@ -7,12 +7,21 @@
 
 export const JUPITER_V6 = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 
-/** Jupiter Swap program errors as Jupiter documents them (developers.jup.ag, Common Errors); others are not guessed. */
+/**
+ * Jupiter Swap program errors as Jupiter documents them (developers.jup.ag, Common Errors) and, for 6015, 6016 and 6020 to 6022, as the
+ * program's own IDL names them on chain (read 2026-12-21); others are not guessed. A 6020 seen in a swap was a venue's own error, not
+ * Jupiter's, in all 5 of 8,000 transactions read that day: Meteora DLMM Pro, NotConsumingFullAmountIn.
+ */
 const JUPITER_ERRORS: Record<number, { name: string; kind: SwapFailureKind }> = {
   6001: { name: "SlippageToleranceExceeded", kind: "slippage" },
   6008: { name: "NotEnoughAccountKeys", kind: "route" },
   6014: { name: "IncorrectTokenProgramID", kind: "token_account" },
+  6015: { name: "TokenProgramNotProvided", kind: "token_account" },
+  6016: { name: "SwapNotSupported", kind: "route" },
   6017: { name: "ExactOutAmountNotMatched", kind: "slippage" },
+  6020: { name: "InvalidProgramAuthority", kind: "route" },
+  6021: { name: "InvalidOutputTokenAccount", kind: "token_account" },
+  6022: { name: "InvalidFeeWallet", kind: "route" },
   6024: { name: "InsufficientFunds", kind: "funds" },
   6025: { name: "InvalidTokenAccount", kind: "token_account" },
 };
@@ -36,6 +45,8 @@ export interface ProgramFailure {
   /** The documented name of the error, when there is one. */
   name: string | null;
   kind: SwapFailureKind;
+  /** The failed program as the venue the aggregator names it ("Whirlpool"), when it is one. */
+  venue?: string;
 }
 
 const FAILED = /^Program (\w{32,44}) failed: (.*)$/;
@@ -76,10 +87,12 @@ export class SwapSimulationError extends Error {
   constructor(prefix: string, error: string, failure: ProgramFailure) {
     const who =
       failure.programId === null
-        ? "an unknown program"
+        ? failure.kind === "slippage"
+          ? "the swap"
+          : "an unknown program"
         : failure.programId === JUPITER_V6
           ? `Jupiter${failure.name ? ` (${failure.name})` : ""}`
-          : `the venue program ${failure.programId}`;
+          : `the venue program ${failure.venue ? `${failure.venue} ` : ""}${failure.programId}`;
     const code = failure.code === null ? "" : `, error ${failure.code} (0x${failure.code.toString(16)})`;
     super(`${prefix}: ${who} failed${code}. ${MEANING[failure.kind]} [${error}]`);
     this.name = "SwapSimulationError";

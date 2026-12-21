@@ -1,4 +1,4 @@
-import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ExecutionStatus } from "@diversify/shared";
+import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ChainKey, type ExecutionStatus, type SwapFailure } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { withWaitMeter } from "../lib/wait-meter.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
@@ -13,10 +13,12 @@ import {
   type PreparedTx,
   type SignOptions,
   type SwapBuildOptions,
+  type SimulationResult,
   type SwapQuote,
+  type SwapQuoteRequest,
   type VaultSupport,
 } from "../chains/types.ts";
-import { publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
+import { marketRetryOf, publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import type { EventBus } from "./events.ts";
@@ -24,7 +26,8 @@ import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, plannedTransfers, sameAddress, shortAddress, type DeliveryChoice } from "./delivery.ts";
 import { conversionFor, creditConversion } from "./conversion.ts";
-import { beatsBy } from "../chains/venue.ts";
+import { beatsBy, venueOf } from "../chains/venue.ts";
+import { SwapSimulationError, type ProgramFailure } from "../chains/solana/program-error.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
@@ -35,6 +38,7 @@ import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
 import { buyFee } from "./fees.ts";
 import { markSliceBought } from "./liquidity-pace.ts";
+import { avoidedVenues, avoidVenues, nextStep, retryDelayMs, retryWindowMs, smallerSliceUsd, type RetryStep } from "./swap-retry.ts";
 import { lastTradability } from "./tradability.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
@@ -94,6 +98,11 @@ const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed 
 const REBROADCAST_MS = 15_000;
 /** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
 const HURRY_MS = 50;
+/**
+ * A quote older than this when the swap is about to be built is asked for again (same request, same checks). The checks between a quote and
+ * its swap can wait behind other requests of a rate-limited aggregator (2.1 s apart without a key), up to the driver's 30-second refusal.
+ */
+const FRESH_QUOTE_MS = 5_000;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
  * A tx is only given up on after this many consecutive "expired" answers, at least EXPIRY_GAP_MS apart: nodes behind one
@@ -411,8 +420,15 @@ export class Executor {
     if (!quoted) return;
     e = quoted;
     // The network answered: a later wait for it starts its window afresh.
-    if (e.params.rpcWaitSince !== undefined || e.params.waitingFor !== undefined) {
-      this.noteError(e, { rpcWaitSince: undefined, rpcWaits: undefined, errorCode: undefined, errorDetail: undefined, waitingFor: undefined });
+    if (e.params.rpcWaitSince !== undefined || e.params.waitingFor !== undefined || e.params.limitHit !== undefined) {
+      this.noteError(e, {
+        limitHit: undefined,
+        rpcWaitSince: undefined,
+        rpcWaits: undefined,
+        errorCode: undefined,
+        errorDetail: undefined,
+        waitingFor: undefined,
+      });
     }
 
     const dryRun = mode === "paper" && e.chain !== "mock";
@@ -529,7 +545,12 @@ export class Executor {
     if (e.params.cash === true || conversionFor(e) || !isPotFunded(e)) return null;
     // A one-time run and a closing strategy's final investment spend what the owner chose now: no slices left for later.
     if (typeof e.params.runId === "string" || strategy.lifecycle === "closing") return null;
-    const cap = liquidityCapUsd(lastTradability(this.store, e.chain, assetOut), usdIn, strategy.maxPriceImpactBps / 100, new Date().toISOString());
+    const measured = lastTradability(this.store, e.chain, assetOut);
+    const limitPct = strategy.maxPriceImpactBps / 100;
+    const cap =
+      liquidityCapUsd(measured, usdIn, limitPct, new Date().toISOString()) ??
+      // The live market refused the whole buy although the measurement said it fits (ADR 0008): the next proven size down.
+      (e.params.smallerSlice === true ? smallerSliceUsd(measured, usdIn, limitPct) : null);
     if (cap === null) return null;
     // A buy of a shared fee budget carries its own allowance, whatever its size; no fee limit: nothing to keep a slice above.
     if (strategy.maxFeePct === null || typeof e.params.feeAllowanceUsd === "number") return cap;
@@ -632,11 +653,12 @@ export class Executor {
     }
   }
 
-  private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+  /** `again`: called by itself within one step, after it changed what is bought or how much; what an earlier try decided is kept. */
+  private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, again = false): Promise<Prepared> {
     // A conversion that never got a transaction out (its preparation failed and this is a retry) is the stock's buy again: whether
     // going through the hub still pays is decided anew, never assumed from an earlier quote.
     const stock = conversionFor(e);
-    if (stock && e.txs.length === 0 && e.attempts > 1) {
+    if (stock && e.txs.length === 0 && !again) {
       e = this.saveWithParams(
         e,
         { assetOut: stock },
@@ -730,17 +752,25 @@ export class Executor {
     let choice: DeliveryChoice = converting
       ? { mode: "none", policy: chooseDelivery(e, wallet, vault !== null).policy }
       : chooseDelivery(e, wallet, vault !== null);
-    let quote = await driver.quote({
+    const outPerNative = await this.outPerNative(e.chain, driver, assetOut);
+    const avoid = avoidedVenues(this.store, e.chain, assetOut);
+    const base: SwapQuoteRequest = {
       assetIn: e.assetIn,
       assetOut,
       amountIn,
       slippageBps,
       wallet: wallet.address,
+      ...(avoid.length > 0 ? { excludeVenues: avoid } : {}),
+      ...(outPerNative !== null ? { outPerNative } : {}),
+    };
+    // The request behind the quote in hand: what a fresh one asks again.
+    let ask: SwapQuoteRequest = {
+      ...base,
       // A venue whose transactions can't be proven to pay a third party is not offered to a buy that is to be delivered directly.
       directDelivery: choice.mode === "direct",
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
-    });
+    };
     const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
     // A conversion the owner confirmed (engine/convert.ts) carries the limits it was confirmed with; a plain manual buy has none of them.
@@ -759,16 +789,31 @@ export class Executor {
       minLiquidityUsd: minLiquidity,
       ...(confirmed?.maxPremiumPct !== undefined ? { maxPremiumPct: confirmed.maxPremiumPct } : {}),
     });
-    let verdict = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(quote));
+    const check = (q: SwapQuote) => checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(q));
+    let first: { quote: SwapQuote; verdict: Verdict } | null = null;
+    if (avoid.length > 0) {
+      const other = await driver.quote(ask).catch(() => null);
+      if (other) first = { quote: other, verdict: await check(other) };
+      // Nothing fair is left without the venues that failed: they are asked again, on a fresh quote.
+      if (!first?.verdict.ok) {
+        first = null;
+        delete base.excludeVenues;
+        ask = { ...ask, excludeVenues: undefined };
+      }
+    }
+    if (!first) {
+      const q = await driver.quote(ask);
+      first = { quote: q, verdict: await check(q) };
+    }
+    let { quote, verdict } = first;
     // A stock that only a venue left out of direct delivery fills well (Solana: JupiterZ) is bought to the wallet and sent on, where the
     // strategy allows forwarding: the venue's quote already had to beat the direct route by its margin, or the direct one is refused.
     if (choice.mode === "direct" && choice.policy === "direct_or_forward" && checked?.assetClass === "stock" && driver.directSkipsVenues?.()) {
-      const toWallet = await driver
-        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false })
-        .catch(() => null);
-      if (toWallet && (toWallet.dex !== quote.dex || !verdict.ok)) {
-        const walletVerdict = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(toWallet));
-        if (walletVerdict.ok && (toWallet.dex !== quote.dex || !verdict.ok)) {
+      const walletAsk = { ...base, directDelivery: false };
+      const toWallet = await driver.quote(walletAsk).catch(() => null);
+      if (toWallet && (venueOf(toWallet) !== venueOf(quote) || !verdict.ok)) {
+        const walletVerdict = await check(toWallet);
+        if (walletVerdict.ok) {
           this.bus.logThrottled(
             `venue-forward:${e.chain}:${assetOut}`,
             24 * 3_600_000,
@@ -778,6 +823,7 @@ export class Executor {
             { executionId: e.id, strategyId: e.strategyId },
           );
           quote = toWallet;
+          ask = walletAsk;
           verdict = walletVerdict;
           choice = { mode: "forward", policy: choice.policy };
         }
@@ -786,13 +832,13 @@ export class Executor {
     // A stock whose pinned route was refused by a check may still be filled by a venue that pays less than the owner's margin more:
     // with no buy as the alternative, any better quote of the venue will do. Bought to the wallet (the venue can't pay a third party).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode !== "direct" && driver.directSkipsVenues?.()) {
-      const anyBetter = await driver
-        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
-        .catch(() => null);
-      if (anyBetter && anyBetter.dex !== quote.dex) {
-        const venueVerdict = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(anyBetter));
+      const anyAsk = { ...base, directDelivery: false, venueMarginBps: 0 };
+      const anyBetter = await driver.quote(anyAsk).catch(() => null);
+      if (anyBetter && venueOf(anyBetter) !== venueOf(quote)) {
+        const venueVerdict = await check(anyBetter);
         if (venueVerdict.ok) {
           quote = anyBetter;
+          ask = anyAsk;
           verdict = venueVerdict;
         }
       }
@@ -800,10 +846,8 @@ export class Executor {
     // A strategy that never forwards (direct_or_defer) can't use a venue that can't pay its recipient. When only that venue fills the
     // stock fairly, the refusal says so and what would buy it; the hold applies to such strategies only (asset-health.ts venue_only).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode === "direct" && choice.policy === "direct_or_defer" && driver.directSkipsVenues?.()) {
-      const toWallet = await driver
-        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
-        .catch(() => null);
-      if (toWallet && toWallet.dex !== quote.dex && (await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(toWallet))).ok) {
+      const toWallet = await driver.quote({ ...base, directDelivery: false, venueMarginBps: 0 }).catch(() => null);
+      if (toWallet && venueOf(toWallet) !== venueOf(quote) && (await check(toWallet)).ok) {
         const reason = `only ${toWallet.route ?? toWallet.dex} fills ${checked.symbol} within the limits, and it can't pay ${shortAddress(e.toAddress ?? "")} directly; this strategy never forwards (delivery direct_or_defer): switch its delivery to "direct, else forward" to buy it now`;
         verdict = {
           ok: false,
@@ -851,7 +895,17 @@ export class Executor {
         `${checked?.symbol ?? shortAddress(assetOut)}: buying through ${through.hubSymbol} (${through.via}) ${through.why}`,
         { executionId: e.id, strategyId: e.strategyId },
       );
-      return this.prepareBuy(turned, wallet, driver);
+      return this.prepareBuy(turned, wallet, driver, true);
+    }
+    // Too much for the pool right now: the next proven size down is asked about at once (ADR 0008), one time per buy.
+    if (!verdict.ok && (verdict.code === "price_impact" || verdict.code === "independent_price") && e.params.smallerSlice !== true) {
+      const smaller = { ...e, params: { ...e.params, smallerSlice: true } };
+      const slice = await this.liquidityCap(smaller, strategy, limits.usdIn, driver, wallet);
+      if (slice !== null) {
+        this.setParams(e, { smallerSlice: true });
+        this.reserved.delete(e.id);
+        return this.prepareBuy(smaller, wallet, driver, true);
+      }
     }
     this.applyVerdict(e, strategy, verdict);
     // A conversion's confirmed fee share and stock premium are judged in dollars: when the buy can't be valued they can't be checked,
@@ -903,6 +957,22 @@ export class Executor {
       markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
     }
 
+    const refresh = async () => {
+      if (!realFunds || Date.now() - quote.quotedAt <= FRESH_QUOTE_MS) return;
+      // No answer now: the quote in hand is still inside the driver's own age limit, or refused by it.
+      const fresh = await driver.quote(ask).catch(() => null);
+      if (fresh) {
+        this.applyVerdict(e, strategy, await check(fresh));
+        if (belowFloor(fresh))
+          throw new SkipError(`Not bought: the price moved below what the owner confirmed (at least ${fresh.minOut} out for ${amountIn} in)`);
+        quote = fresh;
+      }
+      // What a refusal of this swap would leave out of the next quote (swap-retry.ts): kept before the build, which may be what refuses.
+      this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
+    };
+    this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
+    await refresh();
+
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
     let txs: PreparedTx[] = [];
@@ -939,6 +1009,8 @@ export class Executor {
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
           delivery = this.directFallback(e, strategy, choice.policy, err.reason);
+          // The refused direct build took its own requests: the quote is older by them.
+          await refresh();
           txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
           // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
           if (checkFees) await guardFees({ transfers: 1 });
@@ -1152,6 +1224,7 @@ export class Executor {
   private applyVerdict(e: ExecutionRow, strategy: StrategyRow | null, v: Verdict): void {
     if (v.reference) this.setParams(e, { reference: v.reference });
     if (v.ok) return;
+    this.noteError(e, { limitHit: v.limitHit });
     if (e.kind === "auto_buy" && strategy) this.deferToPot(e, v.reason, v.hold);
     throw new SkipError(v.message);
   }
@@ -1286,7 +1359,7 @@ export class Executor {
     // Simulated deposits and forwards of paper buys have no real balance behind them: quote only.
     if (first && !this.simulatedFunds(e) && !e.parentId) {
       const sim = await driver.simulate(first, first.from ?? wallet.address);
-      if (!sim.ok) throw new PermanentError(`Simulation failed: ${sim.error}`, "simulation_failed");
+      if (!sim.ok) throw simulationError("Simulation failed", sim);
       note =
         txs.length > 1
           ? `Paper trade: ${first.label} simulated, ${txs
@@ -1332,7 +1405,7 @@ export class Executor {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
         throw new WaitForGasError(`Waiting for ${CHAINS[e.chain].nativeSymbol} on the wallet to pay network fees and account rent`);
-      throw new PermanentError(`Simulation failed (${tx.label}): ${sim.error}`, "simulation_failed");
+      throw simulationError(`Simulation failed (${tx.label})`, sim);
     }
     // The simulated result must honour the quote's floor: a route that would deliver less than minOut is never signed.
     if (!isTransfer(e) && tx.label === "swap" && sim.amountOut !== null && e.minOut !== null && sim.amountOut < BigInt(e.minOut)) {
@@ -1404,7 +1477,9 @@ export class Executor {
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
     // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
-    const sent = await this.timed(e.id, "send", () => withRpcPriority(0, () => driver.broadcast(record.signed)));
+    const sent = await this.timed(e.id, "send", () =>
+      withRpcPriority(0, () => driver.broadcast(record.signed, { resend: record.lastBroadcastAt !== undefined })),
+    );
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
     const again = record.lastBroadcastAt !== undefined;
@@ -1419,7 +1494,15 @@ export class Executor {
         chain: e.chain,
         txHash: hash,
       });
-    else this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, { executionId: e.id, chain: e.chain, txHash: hash });
+    else {
+      const quotedAt = record.label === "swap" ? (e.quote as { quotedAt?: unknown } | null)?.quotedAt : undefined;
+      this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
+        executionId: e.id,
+        chain: e.chain,
+        txHash: hash,
+        ...(typeof quotedAt === "number" ? { quoteAgeMs: Date.now() - quotedAt } : {}),
+      });
+    }
   }
 
   private async track(e: ExecutionRow): Promise<void> {
@@ -1502,6 +1585,9 @@ export class Executor {
     const fee = (BigInt(e.feeNative ?? "0") + (status.fee ?? 0n)).toString();
     if (status.state === "failed") {
       const txs = mark({ state: "failed", fee: status.fee?.toString() });
+      const market = !isTransfer(e) && record.label === "swap" ? status.failure : undefined;
+      const step = market ? this.noteRefusal(e, market, 2, true) : null;
+      if (step?.limitHit) this.noteError(e, { limitHit: step.limitHit });
       // A reverted transaction spent its fee, never its input: the buy's money goes back to the pot with its final status.
       e = this.finish(
         e,
@@ -1509,7 +1595,16 @@ export class Executor {
         `${record.label} reverted on chain`,
       ).row;
       if (e.kind === "auto_buy" && record.label === "swap")
-        this.applyHold(e, { scope: "asset", code: "reverted", class: "market" }, `swap reverted: ${status.error}`);
+        this.applyHold(
+          e,
+          {
+            scope: "asset",
+            code: market ? `swap_${market.kind}` : "reverted",
+            class: "market",
+            ...(step?.limitHit ? { detail: { limitHit: step.limitHit } } : {}),
+          },
+          `swap reverted: ${status.error}`,
+        );
       this.bus.log("error", "executor.failed", `${record.label} reverted: ${status.error}`, { executionId: e.id, txHash: record.signed.hash });
       await this.recordFeeUsd(e);
       return;
@@ -1649,6 +1744,29 @@ export class Executor {
     this.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(params), e.id);
   }
 
+  /** Leaves out of the token's next quotes what refused this swap, and says what else its next try changes. */
+  private noteRefusal(e: ExecutionRow, failure: ProgramFailure, count: number, onChain = false): RetryStep {
+    const venues = Array.isArray(e.params.venues) ? e.params.venues.filter((v): v is string => typeof v === "string") : [];
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    const step = nextStep(failure, count, venues, strategy?.slippageBps ?? Number(e.params.slippageBps ?? 100));
+    if (e.assetOut) avoidVenues(this.store, e.chain, e.assetOut, step.avoid);
+    const { kind, programId, code, name, venue } = failure;
+    this.noteError(e, { swapFailure: { kind, programId, code, name, venue: venue ?? null, venues, onChain } satisfies SwapFailure });
+    return step;
+  }
+
+  /** What one base unit of the chain's coin is worth in base units of `assetOut` (SwapQuoteRequest.outPerNative); null when either has no price. */
+  private async outPerNative(chain: ChainKey, driver: ChainDriver, assetOut: string): Promise<number | null> {
+    // Solana's network fee is the same few thousand lamports whatever the route: only EVM routes differ in gas.
+    if (driver.kind !== "evm") return null;
+    const unit = 10n ** 18n;
+    const [coin, out] = await Promise.all([
+      this.prices.valueUsd(chain, NATIVE, unit).catch(() => null),
+      this.prices.valueUsd(chain, assetOut, unit).catch(() => null),
+    ]);
+    return coin !== null && out !== null && coin > 0 && out > 0 ? coin / out : null;
+  }
+
   private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {
     // A withdrawal of the chain's coin is short of the very coin it sends: its own amount (with the fee, or what a Solana account
     // must keep) is more than the wallet holds, and waiting for coin to arrive would keep it queued for ever. Not so for a vault,
@@ -1742,11 +1860,29 @@ export class Executor {
     }
     if (e.txs.length === 0) this.noteError(e, { errorCode: normalized.code, errorDetail: normalized.detail });
     const autoBuy = e.kind === "auto_buy" && isPotFunded(e) && e.assetOut !== null;
+    // The market refused the swap: tried again within its window, each time differently (swap-retry.ts). Nothing was sent, so it is not
+    // one of the attempts; only a buy that used those up on other failures stops earlier.
+    let exhausted: RetryStep | null = null;
+    if (err instanceof SwapSimulationError && failure.class === "market") {
+      const prev = marketRetryOf(e.params);
+      const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+      const count = (prev?.count ?? 0) + 1;
+      const until = prev?.until ?? Date.now() + retryWindowMs(strategy);
+      const step = this.noteRefusal(e, err.failure, count);
+      const nextAt = Date.now() + retryDelayMs(count);
+      this.setParams(e, { marketRetry: { count, until }, limitHit: step.limitHit ?? undefined, ...(step.smaller ? { smallerSlice: true } : {}) });
+      if (nextAt <= until && e.attempts < MAX_ATTEMPTS) {
+        this.save(e, { status: "pending", attempts: Math.max(0, e.attempts - 1), error: `${message} (retrying)`, nextAttemptAt: nextAt });
+        this.bus.logThrottled(`retry:${e.id}`, 30_000, "warn", "executor.retry", `Try ${count} refused by the market: ${message}`, { executionId: e.id });
+        return;
+      }
+      exhausted = step;
+    }
     // The token itself can't be bought (no route, not tradable): asking again in a few seconds can't change that. The buy goes back
     // to the pot at once, the token is set aside with a growing wait, and the rest of the basket goes on.
-    // A market failure (a swap's simulation failing on slippage or on a venue in its route) that outlived its attempts is the token's, too:
+    // A market failure (a swap's simulation failing on slippage or on a venue in its route) that outlived its window is the token's, too:
     // it waits with a growing delay instead of failing and pausing the whole strategy, whose next batch would plan the same buy again.
-    const marketExhausted = failure.class === "market" && e.attempts >= MAX_ATTEMPTS;
+    const marketExhausted = exhausted !== null;
     if (autoBuy && !(err instanceof PermanentError) && ((failure.class === "asset" && !failure.retryable) || marketExhausted)) {
       const why: Record<string, string> = {
         not_tradable: "the token is not tradable",
@@ -1757,11 +1893,15 @@ export class Executor {
       };
       const reason = `${why[failure.code] ?? "no route"}: ${message}`;
       this.finish(e, { status: "skipped", error: `Deferred: ${reason}; returned to the pot` }, reason);
-      this.applyHold(e, { scope: "asset", code: failure.code, class: failure.class }, reason);
+      this.applyHold(
+        e,
+        { scope: "asset", code: failure.code, class: failure.class, ...(exhausted?.limitHit ? { detail: { limitHit: exhausted.limitHit } } : {}) },
+        reason,
+      );
       this.bus.log("info", "executor.skipped", `Deferred: ${reason}`, { executionId: e.id, strategyId: e.strategyId });
       return;
     }
-    if (err instanceof PermanentError || !failure.retryable || e.attempts >= MAX_ATTEMPTS) {
+    if (err instanceof PermanentError || !failure.retryable || marketExhausted || e.attempts >= MAX_ATTEMPTS) {
       this.finish(e, { status: "failed", error: message }, message);
       if (autoBuy && err instanceof PermanentError && err.code) {
         this.applyHold(e, { scope: "asset", code: err.code, class: "asset" }, message);
@@ -1837,6 +1977,12 @@ export class Executor {
  */
 export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
+}
+
+/** A swap the market refused is tried again with a fresh quote; any other failed simulation is a broken trade. */
+function simulationError(prefix: string, sim: SimulationResult): Error {
+  const error = sim.error ?? "unknown error";
+  return sim.failure ? new SwapSimulationError(prefix, error, sim.failure) : new PermanentError(`${prefix}: ${error}`, "simulation_failed");
 }
 
 function msToNextUtcDay(now = new Date()): number {

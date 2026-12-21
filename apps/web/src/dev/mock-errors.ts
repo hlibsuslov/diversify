@@ -1,6 +1,8 @@
 import {
   buildErrorReport,
   errorCodeOf,
+  executionErrorCode,
+  fixSettingsOf,
   type Basket,
   type ChainKey,
   type ErrorReport,
@@ -17,6 +19,7 @@ function measured(tokenOf: (chain: ChainKey, symbol: string) => string): Failure
   const seen = (n: number, hoursApart: number, text: string, strategyId: string, chain: ChainKey, token: string, usd: number): FailureSeen[] =>
     Array.from({ length: n }, (_, i) => ({
       code: errorCodeOf(text)!,
+      operation: `${strategyId}|${token}|${i}`,
       at: new Date(Date.now() - (i + 1) * hoursApart * HOUR_MS).toISOString(),
       text,
       strategyId,
@@ -54,11 +57,12 @@ export function mockErrorReport(
   const succeededAt = new Map<string, string>();
   for (const e of db.executions) if (e.status === "confirmed" && e.updatedAt > (succeededAt.get(subject(e)) ?? "")) succeededAt.set(subject(e), e.updatedAt);
   const own = db.executions.flatMap((e): FailureSeen[] => {
-    const code = e.status === "confirmed" || e.status === "cancelled" ? null : errorCodeOf(e.error, e.errorCode);
+    const code = e.status === "confirmed" || e.status === "cancelled" ? null : executionErrorCode(e);
     if (!code) return [];
     return [
       {
         code,
+        operation: e.id,
         at: e.updatedAt,
         text: e.error ?? "",
         strategyId: e.strategyId,
@@ -66,6 +70,7 @@ export function mockErrorReport(
         token: e.assetOut ?? e.assetIn,
         subject: subject(e),
         usd: e.usdValue,
+        limitHit: e.limitHit ?? null,
       },
     ];
   });
@@ -84,17 +89,8 @@ export function mockErrorReport(
         name: s.name,
         gone: s.lifecycle === "closing" || s.lifecycle === "archived",
         basketOf: (_, token) => (db.baskets.find((b) => ids.includes(b.id) && b.items.some((i) => i.token === token))?.id ?? ids[0]) || null,
-        settings: {
-          slippageBps: s.slippageBps,
-          maxPriceImpactBps: s.maxPriceImpactBps,
-          maxFeePct: s.maxFeePct,
-          maxTradeUsd: s.maxTradeUsd,
-          minTradeUsd: s.minTradeUsd,
-          dailyCapUsd: s.dailyCapUsd,
-          minLiquidityUsd: s.minLiquidityUsd,
-          "stockRules.maxPremiumPct": s.stockRules.maxPremiumPct,
-          "stockRules.maxLastClosePremiumPct": s.stockRules.maxLastClosePremiumPct,
-        },
+        settings: fixSettingsOf(s),
+        feeFloorUsd: 10,
       };
     },
     token: (chain, address) => {

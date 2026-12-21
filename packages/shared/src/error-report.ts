@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { errorCodeInfo, errorCodePath, ErrorFamily } from "./error-codes.ts";
-import { ErrorFixOption, suggestFixes, type FixContext } from "./error-fixes.ts";
+import { ErrorFixOption, MONEY_IN_TRANSIT, suggestFixes, type FixContext } from "./error-fixes.ts";
 import { groupErrors } from "./error-groups.ts";
 import { FailureFacts, failureFactsOf } from "./failure-facts.ts";
+import type { LimitHit } from "./limits.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 
 const Seen = {
@@ -20,6 +21,8 @@ export const ErrorReportStrategy = z.object({
   strategyId: z.string().nullable(),
   name: z.string().nullable(),
   ...Seen,
+  /** How many different buys or transfers it happened to: `count` has every attempt. */
+  operations: z.number().int(),
   /** What it happened to, most often first. */
   assets: z.array(z.object({ chain: ChainKey, token: z.string(), symbol: z.string().nullable(), count: z.number().int() })),
   /** Up to three original texts, newest first. */
@@ -54,6 +57,8 @@ export type ErrorReportQuery = z.infer<typeof ErrorReportQuery>;
 
 export interface FailureSeen {
   code: string;
+  /** The execution or transfer that failed; its attempts share it. */
+  operation: string;
   at: string;
   text: string;
   strategyId: string | null;
@@ -63,11 +68,14 @@ export interface FailureSeen {
   subject: string;
   /** The buy's size, when it was known. */
   usd: number | null;
+  /** The limit it ran into, in the engine's own numbers; absent on old rows and on the notes of single attempts. */
+  limitHit?: LimitHit | null;
 }
 export interface ReportStrategy {
   name: string;
   basketOf: (chain: ChainKey, token: string) => string | null;
   settings: FixContext["settings"];
+  feeFloorUsd: number | null;
   /** Closing or archived: its failures are listed, with nothing to do about them. */
   gone: boolean;
 }
@@ -91,15 +99,18 @@ function by<T, K>(items: readonly T[], key: (item: T) => K): Map<K, T[]> {
   return out;
 }
 
+const operationsOf = (list: readonly FailureSeen[]) => new Set(list.map((f) => f.operation)).size;
+
 export function buildErrorReport(src: ReportSources): ErrorReport {
-  const resolved = (f: FailureSeen) => (src.succeededAt.get(f.subject) ?? "") > f.at;
+  const resolved = (f: FailureSeen) => f.code !== MONEY_IN_TRANSIT && (src.succeededAt.get(f.subject) ?? "") > f.at;
   const seen = (list: readonly FailureSeen[]) => {
     const g = groupErrors(list.map((f) => ({ code: f.code, chain: f.chain, at: f.at, detail: f.text })))[0]!;
     return { count: g.count, chains: g.chains, firstAt: g.firstAt!, lastAt: g.lastAt!, resolved: list.every(resolved), details: g.details };
   };
   const ofStrategy = (code: string, strategyId: string | null, list: readonly FailureSeen[]): ErrorReportStrategy => {
     const tokens = [...by(list, (f) => `${f.chain}:${f.token}`).values()].sort((a, b) => b.length - a.length);
-    const worst = tokens[0]!;
+    // Advice follows the token that fails in most buys, not the one buy that retried most.
+    const worst = tokens.reduce((a, b) => (operationsOf(b) > operationsOf(a) ? b : a));
     const latest = worst.reduce((a, b) => (b.at > a.at ? b : a));
     const s = strategyId === null ? null : src.strategy(strategyId);
     const token = src.token(latest.chain, latest.token);
@@ -109,18 +120,23 @@ export function buildErrorReport(src: ReportSources): ErrorReport {
       name: s?.name ?? null,
       ...seen(list),
       assets: tokens.map((t) => ({ chain: t[0]!.chain, token: t[0]!.token, symbol: src.token(t[0]!.chain, t[0]!.token).symbol, count: t.length })),
+      operations: operationsOf(list),
       facts,
-      fixes:
+      fixes: suggestFixes(
+        code,
+        facts,
         strategyId === null || !s || s.gone
-          ? []
-          : suggestFixes(code, facts, {
+          ? null
+          : {
               strategyId,
               basketId: s.basketOf(latest.chain, latest.token),
-              repeats: worst.length,
+              repeats: operationsOf(worst),
               outsideSession: token.stock && worst.filter((f) => !isUsMarketOpen(new Date(f.at))).length * 2 > worst.length,
               otherIssuers: token.otherIssuers,
+              feeFloorUsd: s.feeFloorUsd,
               settings: s.settings,
-            }),
+            },
+      ),
     };
   };
   const byTime = (a: { lastAt: string }, b: { lastAt: string }) => b.lastAt.localeCompare(a.lastAt);
@@ -150,8 +166,8 @@ export interface HealthProblem extends ErrorReportStrategy {
 }
 
 /**
- * The few problems of one strategy worth its owner's attention: still open and seen more than once, or solved each time but so often
- * that a change would help. Waiting for the market to open is the plan, not a problem. Empty when all is well.
+ * The few problems of one strategy worth its owner's attention: money in transit first and at once, then what is still open in more
+ * than one buy, or solved each time but so often that a change would help. Waiting for the market to open is the plan, not a problem. Empty when all is well.
  */
 export function strategyHealth(report: ErrorReport, strategyId: string, limit = 3): HealthProblem[] {
   const found: HealthProblem[] = [];
@@ -159,7 +175,9 @@ export function strategyHealth(report: ErrorReport, strategyId: string, limit = 
     const own = c.strategies.find((s) => s.strategyId === strategyId);
     const best = own?.fixes.find((f) => f.best);
     if (!own || !best || c.code === "DVF-BUY-010") continue;
-    if (own.resolved ? own.count >= 5 && best.href !== null : own.count >= 2) found.push({ ...own, code: c.code, best });
+    const worth = own.resolved ? own.operations >= 5 && best.href !== null : own.operations >= 2;
+    if (worth || c.code === MONEY_IN_TRANSIT) found.push({ ...own, code: c.code, best });
   }
-  return found.sort((a, b) => Number(a.resolved) - Number(b.resolved) || b.count - a.count).slice(0, limit);
+  const first = (p: HealthProblem) => Number(p.code === MONEY_IN_TRANSIT);
+  return found.sort((a, b) => first(b) - first(a) || Number(a.resolved) - Number(b.resolved) || b.count - a.count).slice(0, limit);
 }

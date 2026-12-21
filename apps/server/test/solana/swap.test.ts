@@ -73,6 +73,13 @@ describe("quote", () => {
     });
   });
 
+  it("leaves out the venues that just failed, by the labels its own quotes carry", async () => {
+    const net = mockNetwork({ http: quoteReply });
+    const q = await driver().quote({ ...REQUEST, excludeVenues: ["Meteora DLMM Pro", "BisonFi", "jupiter-order"] });
+    expect(new URL(net.httpCalls[0]!.url).searchParams.get("excludeDexes")).toBe("Meteora DLMM Pro,BisonFi");
+    expect(q.venues).toEqual(["Meteora DLMM", "Raydium"]);
+  });
+
   it("uses wSOL for native on either side", async () => {
     mockNetwork({
       http: () => json({ ...JUPITER_QUOTE, inputMint: JUP, outputMint: WSOL, inAmount: "5", routePlan: JUPITER_QUOTE.routePlan.slice(0, 1) }),
@@ -298,6 +305,13 @@ describe("sign / broadcast", () => {
       signed.raw,
       { encoding: "base64", skipPreflight: false, maxRetries: 0, preflightCommitment: "confirmed" },
     ]);
+  });
+
+  it("a resend of bytes a node already took skips preflight: the same bytes, not checked again", async () => {
+    const signed = await driver().sign(await transfer(WALLET.address), WALLET.secret);
+    const net = mockNetwork({ rpc: { sendTransaction: () => signed.hash } });
+    await driver().broadcast(signed, { resend: true });
+    expect(net.calls("sendTransaction")[0]!.params).toEqual([signed.raw, expect.objectContaining({ skipPreflight: true })]);
   });
 
   it("asks to be sent again at every look of the engine (1.5 s apart at least), and every send is the same signed bytes", async () => {

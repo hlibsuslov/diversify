@@ -40,6 +40,8 @@ const QuoteResponse = z.looseObject({
     swapper: z.string().nullish(),
     chainId: z.number().nullish(),
     priceImpact: z.number().nullish(),
+    /** The swap's network fee, wei. */
+    gasFee: z.string().nullish(),
     route: z.array(z.array(PoolInRoute)).nullish(),
   }),
   swapTransaction: SwapTx.nullish(),

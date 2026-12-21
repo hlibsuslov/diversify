@@ -1,14 +1,16 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ErrorReport, strategyHealth } from "@diversify/shared";
+import { ErrorReport, ErrorReportQuery, strategyHealth } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../src/api/http.ts";
 import { type App, createApp } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import { insertBridgeOp } from "../src/db/bridge-store.ts";
+import { getBridgeOp, insertBridgeOp, publicBridgeOp } from "../src/db/bridge-store.ts";
+import { publicExecution } from "../src/db/store.ts";
+import { errorReport } from "../src/engine/error-report.ts";
 
 const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address) as [string, string, string];
 let dir: string;
@@ -87,9 +89,29 @@ function execution(status: "skipped" | "failed" | "confirmed" | "cancelled" | "p
   return e;
 }
 async function report(query = "") {
-  const res = await server.inject({ method: "GET", url: `/api/errors${query}` });
-  expect(res.statusCode).toBe(200);
-  return ErrorReport.parse(res.json());
+  // Past the route, whose answers are kept for a few seconds.
+  const q = ErrorReportQuery.parse(Object.fromEntries(new URLSearchParams(query)));
+  return ErrorReport.parse(JSON.parse(JSON.stringify(errorReport(app, q))));
+}
+function transfer(state: string, error: string | null, agoMs: number, own = true) {
+  const row = insertBridgeOp(app.store, {
+    kind: own ? "lane" : "manual",
+    strategyId: own ? strategyId : null,
+    adapter: "relay",
+    sourceChain: "ethereum",
+    destChain: "bsc",
+    sourceWalletId: "a",
+    destWalletId: "b",
+    recipient: `0x${"3".repeat(40)}`,
+    sourceAsset: `0x${"4".repeat(40)}`,
+    destAsset: `0x${"5".repeat(40)}`,
+    amount: "1000000",
+    plan: { adapter: "relay", speed: "standard", minFinalityThreshold: 2000, maxFee: "0", minReceive: "990000", buy: null, maxWaitSec: 1800 },
+    createdBy: own ? "policy" : "owner",
+  } as never);
+  const at = new Date(Date.now() - agoMs).toISOString();
+  app.store.db.prepare("UPDATE bridge_ops SET state = ?, error = ?, created_at = ?, updated_at = ? WHERE id = ?").run(state, error, at, at, row.id);
+  return row.id;
 }
 const SLIPPAGE = 'Deferred: the price kept moving past the quote: Simulation failed (swap): {"InstructionError":[3,{"Custom":6001}]}; returned to the pot';
 
@@ -98,6 +120,7 @@ describe("GET /api/errors", () => {
     execution("confirmed", mBTC, null);
     execution("cancelled", mBTC, "Cancelled by the owner");
     expect((await report()).codes).toEqual([]);
+    expect((await server.inject({ method: "GET", url: "/api/errors" })).json()).toMatchObject({ days: 30, codes: [] });
   });
 
   it("counts per code and strategy, with the chains, the token, the facts and what to do; the settings are untouched", async () => {
@@ -118,12 +141,13 @@ describe("GET /api/errors", () => {
       [mETH, 1],
     ]);
     expect(own.fixes[0]).toMatchObject({
-      id: "raise_slippage",
+      id: "longer_retry",
       best: true,
-      setting: { field: "slippageBps", current: 100, suggested: 150 },
-      href: `/strategies?edit=${strategyId}&set=slippageBps&value=150`,
+      setting: { field: "retryMinutes", unit: "min", current: 30, suggested: 60 },
+      href: `/strategies?edit=${strategyId}&set=retryMinutes&value=60`,
     });
-    expect(own.fixes[1]).toMatchObject({ id: "replace_token", href: `/strategies/baskets?edit=${basketId}` });
+    expect(own.fixes[1]).toMatchObject({ id: "raise_slippage", setting: { field: "slippageBps", current: 100, suggested: 150 } });
+    expect(own.fixes[2]).toMatchObject({ id: "replace_token", href: `/strategies/baskets?edit=${basketId}` });
     // The owner's own manual buy is listed, with no strategy to change.
     expect(codes[1]!.strategies).toMatchObject([{ strategyId: null, name: null, fixes: [] }]);
     expect(JSON.stringify(app.store.getStrategy(strategyId))).toBe(before);
@@ -162,29 +186,9 @@ describe("GET /api/errors", () => {
   });
 
   it("a transfer that waits for the owner is its strategy's, and a delivered one settles an earlier failure", async () => {
-    const op = (state: string, error: string | null, agoMs: number) => {
-      const row = insertBridgeOp(app.store, {
-        kind: "lane",
-        strategyId,
-        adapter: "relay",
-        sourceChain: "ethereum",
-        destChain: "bsc",
-        sourceWalletId: "a",
-        destWalletId: "b",
-        recipient: `0x${"3".repeat(40)}`,
-        sourceAsset: `0x${"4".repeat(40)}`,
-        destAsset: `0x${"5".repeat(40)}`,
-        amount: "1000000",
-        plan: { adapter: "relay", speed: "standard", minFinalityThreshold: 2000, maxFee: "0", minReceive: "990000", buy: null, maxWaitSec: 1800 },
-        createdBy: "policy",
-      });
-      app.store.db
-        .prepare("UPDATE bridge_ops SET state = ?, error = ?, updated_at = ? WHERE id = ?")
-        .run(state, error, new Date(Date.now() - agoMs).toISOString(), row.id);
-    };
-    op("FAILED", "Not started in time; nothing was sent", 60_000);
+    transfer("FAILED", "Not started in time; nothing was sent", 60_000);
     expect((await report()).codes).toMatchObject([{ code: "DVF-BRG-009", resolved: false, strategies: [{ strategyId }] }]);
-    op("DELIVERED", null, 1_000);
+    transfer("DELIVERED", null, 1_000);
     expect((await report()).codes).toMatchObject([{ code: "DVF-BRG-009", resolved: true }]);
   });
 
@@ -210,6 +214,128 @@ describe("GET /api/errors", () => {
     expect((await report()).codes[0]!.strategies[0]).toMatchObject({ name: "Weekly", fixes: [] });
   });
 
+  it("reads the numbers and the failed program the engine kept with the buy", async () => {
+    const params = (id: string, p: object) => app.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(p), id);
+    const e = execution("skipped", mBTC, "Price impact is over the limit");
+    params(e.id, { errorCode: "price_impact", limitHit: { kind: "price_impact", measured: 4.2, limit: 3, unit: "pct" } });
+    const bare = 'On-chain failure (swap): {"InstructionError":[3,{"Custom":6020}]}';
+    const failure = { kind: "route", programId: "dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n", venue: null, code: 6020, name: null, venues: [], onChain: true };
+    const named = execution("failed", mETH, bare);
+    params(named.id, { swapFailure: failure });
+    // The program is not named, or it belongs to an earlier, simulated try: no cause is claimed.
+    params(execution("failed", mETH, bare).id, { swapFailure: { ...failure, programId: null } });
+    params(execution("failed", mETH, bare).id, { swapFailure: { ...failure, onChain: false } });
+    const { codes } = await report();
+    expect(codes.map((c) => [c.code, c.count]).sort()).toEqual([
+      ["DVF-BUY-005", 1],
+      ["DVF-BUY-008", 1],
+      ["DVF-TX-006", 2],
+    ]);
+    expect(codes.find((c) => c.code === "DVF-BUY-008")!.strategies[0]!.facts).toMatchObject({ limit: "price_impact", measured: 4.2, allowed: 3 });
+    expect(publicExecution(app.store.getExecution(named.id)!).dvfCode).toBe("DVF-BUY-005");
+  });
+
+  it("one buy that keeps retrying is one buy: no advice to loosen a limit, and nothing in the strategy's health", async () => {
+    const e = execution("skipped", mBTC, null, 0);
+    for (let i = 1; i <= 6; i++)
+      app.bus.log("warn", "executor.retry", `Attempt ${i} failed: Simulation failed (swap): SlippageToleranceExceeded`, { executionId: e.id });
+    const r = await report();
+    expect(r.codes[0]!.strategies[0]).toMatchObject({ count: 6, operations: 1, fixes: [{ id: "wait_retry", best: true }, { id: "raise_slippage" }] });
+    expect(strategyHealth(r, strategyId)).toEqual([]);
+  });
+
+  describe("money in transit", () => {
+    const STOPPED = "Stopped after 5 failed attempts: Simulation failed (mint): execution reverted";
+
+    it("a stopped transfer is a problem at once, and a sibling's delivery does not settle it", async () => {
+      transfer("RECOVERY_REQUIRED", STOPPED, 60_000);
+      transfer("DELIVERED", null, 1_000);
+      const r = await report();
+      expect(r.codes).toMatchObject([{ code: "DVF-BRG-005", count: 1, resolved: false }]);
+      expect(strategyHealth(r, strategyId)).toMatchObject([{ code: "DVF-BRG-005", best: { id: "open_transfer" } }]);
+    });
+
+    it("it stays however old it is, however many came after it, also for a closed strategy and for the owner's own bridge", async () => {
+      transfer("RECOVERY_REQUIRED", STOPPED, 200 * 86_400_000);
+      transfer("RECOVERY_REQUIRED", STOPPED, 200 * 86_400_000, false);
+      for (let i = 0; i < 1_001; i++) transfer("DELIVERED", null, 1_000);
+      app.store.setStrategyLifecycle(strategyId, "archived");
+      const [code] = (await report("?days=1")).codes;
+      expect(code).toMatchObject({ code: "DVF-BRG-005", count: 2, resolved: false });
+      expect(code!.strategies.map((s) => s.fixes[0]?.id)).toEqual(["open_transfer", "open_transfer"]);
+    });
+
+    it("comes before a problem that only happens more often", async () => {
+      transfer("RECOVERY_REQUIRED", STOPPED, 60_000);
+      for (let i = 1; i <= 9; i++) execution("skipped", mBTC, SLIPPAGE, i * 60_000);
+      expect(strategyHealth(await report(), strategyId).map((p) => p.code)).toEqual(["DVF-BRG-005", "DVF-BUY-004"]);
+    });
+
+    it("a mint that fails after the burn never reads as nothing sent, and is not settled by another transfer", async () => {
+      const code = (id: string) => publicBridgeOp(getBridgeOp(app.store, id)!).dvfCode;
+      const failed = "Simulation failed (mint): execution reverted";
+      const after = transfer("BRIDGE_PENDING", failed, 60_000);
+      expect(code(after)).toBe("DVF-BRG-010");
+      expect(code(transfer("DESTINATION_EXECUTION", failed, 200 * 86_400_000))).toBe("DVF-BRG-010");
+      expect(code(transfer("APPROVED", failed, 200 * 86_400_000))).toBe("DVF-BRG-007");
+      expect(code(transfer("FAILED", failed, 200 * 86_400_000))).toBe("DVF-BRG-007");
+      transfer("DELIVERED", null, 1_000);
+      expect((await report()).codes).toMatchObject([{ code: "DVF-BRG-010", resolved: false }]);
+    });
+
+    it("the newest thousand transfers of other strategies do not push one's own out", async () => {
+      transfer("FAILED", "Not started in time; nothing was sent", 60_000);
+      for (let i = 0; i < 1_001; i++) transfer("DELIVERED", null, 1_000, false);
+      expect((await report(`?strategyId=${strategyId}`)).codes).toMatchObject([{ code: "DVF-BRG-009" }]);
+    });
+  });
+
+  it("smaller buys are suggested above what this strategy's own buys cost in fees, and not before one has shown it", async () => {
+    const impact = "Price impact 6.00% exceeds the 3.00% limit";
+    for (let i = 1; i <= 4; i++) {
+      const e = execution("skipped", mBTC, impact, i * 60_000);
+      app.store.db.prepare("UPDATE executions SET usd_value = 200 WHERE id = ?").run(e.id);
+    }
+    const best = async () => (await report()).codes[0]!.strategies[0]!.fixes[0]!;
+    expect(await best()).toMatchObject({ id: "replace_token" });
+    const paid = execution("confirmed", mETH, null, 1_000);
+    const fee = (usd: number) => app.store.db.prepare("UPDATE executions SET fee_usd = ? WHERE id = ?").run(usd, paid.id);
+    fee(0.5); // 2% of $25; asked twice over: $50
+    expect(await best()).toMatchObject({ id: "smaller_buys", setting: { suggested: 90 } });
+    fee(1); // $100 with the room
+    expect(await best()).toMatchObject({ id: "replace_token" });
+  });
+
+  it("no secret of an RPC or provider URL reaches the details", async () => {
+    execution("failed", mBTC, "HTTP request failed. URL: https://user:hunter2@rpc.example.com/v2/abcdefghijklmnopqrstuvwxyz012345?api-key=topsecret123 (429)");
+    const text = JSON.stringify(await report());
+    expect(text).toContain("rpc.example.com");
+    for (const secret of ["hunter2", "topsecret123", "abcdefghijklmnopqrstuvwxyz012345"]) expect(text).not.toContain(secret);
+  });
+
+  it("is computed once for a burst of requests", async () => {
+    const prepare = vi.spyOn(app.store.db, "prepare");
+    const get = () => server.inject({ method: "GET", url: "/api/errors" });
+    await get();
+    const once = prepare.mock.calls.filter(([sql]) => String(sql).includes("json_extract(v.data")).length;
+    await get();
+    expect(once).toBe(1);
+    expect(prepare.mock.calls.filter(([sql]) => String(sql).includes("json_extract(v.data")).length).toBe(1);
+  });
+
+  it("refuses a caller without a key", async () => {
+    const closed = mkdtempSync(join(tmpdir(), "diversify-errors-auth-"));
+    const other = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: closed, DIVERSIFY_CHAINS: "mock" }));
+    const guarded = await buildServer(other);
+    try {
+      expect((await guarded.inject({ method: "GET", url: "/api/errors" })).statusCode).toBe(401);
+    } finally {
+      await guarded.close();
+      other.stop();
+      rmSync(closed, { recursive: true, force: true });
+    }
+  });
+
   it("answers a read key", async () => {
     const key = await server.inject({ method: "POST", url: "/api/api-keys", payload: { name: "reader", scope: "read" } });
     const headers = { authorization: `Bearer ${(key.json() as { secret: string }).secret}` };
@@ -227,6 +353,6 @@ describe("strategyHealth", () => {
     expect(strategyHealth(await report(), strategyId)).toEqual([]);
     // Settled every time, yet it keeps happening: a change is worth proposing.
     for (let i = 0; i < 3; i++) execution("skipped", mBTC, SLIPPAGE, 45_000 + i);
-    expect(strategyHealth(await report(), strategyId)).toMatchObject([{ resolved: true, best: { id: "raise_slippage" } }]);
+    expect(strategyHealth(await report(), strategyId)).toMatchObject([{ resolved: true, best: { id: "longer_retry" } }]);
   });
 });

@@ -808,7 +808,7 @@ export const en = {
   },
   strategies: {
     health: { title: "Needs attention", period: "Last 30 days" },
-    suggested: { title: "{setting}: {value} suggested", detail: "Nothing changes until you save." },
+    suggested: { title: "{setting}: {from} → {value} suggested.", none: "no limit", detail: "Nothing changes until you save." },
     fund: {
       title: "Use wallet balance",
       source: "Money on the wallet",
@@ -933,6 +933,7 @@ export const en = {
       maxTrade: "Must be at least the minimum trade.",
       percent: "Enter a share above 0% and up to 100%.",
       slippage: "Use between 0.01% and 50%.",
+      retryMinutes: "Use a whole number from 5 to 360.",
       impact: "Use between 0.01% and 100%.",
       maxFee: "Use between 0.1% and 50%.",
       legFee: "Use a share from the highest fee share up to 50%.",
@@ -1270,6 +1271,16 @@ export const en = {
       },
       label: "Stock buying",
     },
+    protection: {
+      label: "Protection mode",
+      mode: { careful: "Careful", balanced: "Balanced", persistent: "Persistent" },
+      help: {
+        careful: "Tight limits. More buys wait for a better price.",
+        balanced: "Covers ordinary price moves. Suits most strategies.",
+        persistent: "Wider limits and more tries. Buys go through more often, sometimes at a worse price.",
+        custom: "Custom: your own numbers.",
+      },
+    },
     costs: {
       maxFee: "Highest fee share",
       smallestBuy: "Smallest buy at your limit: {amount} (network fee ~{fee} a buy)",
@@ -1285,6 +1296,7 @@ export const en = {
       minBatch: "Smallest batch",
       slippage: "Slippage",
       maxImpact: "Highest price impact",
+      retryMinutes: "Keep trying, minutes",
       minPool: "Smallest pool",
       dex: "DEX",
       autoDex: "Auto (best quote)",
@@ -1597,6 +1609,7 @@ export const en = {
       minBatch: "Nothing is bought until the pot reaches this amount.",
       slippage: "How far the price may move while the swap confirms.",
       maxImpact: "Skips a swap that would move the pool price by more than this.",
+      retryMinutes: "A buy the market refuses is tried again another way for this long. Limits stay the same.",
       minPool: "Skips tokens whose pool holds less than this.",
       dex: "The exchange that runs the swaps. Auto picks the best quote.",
       closedMarket: "Outside the US session: wait for the open, or check against the last close.",

@@ -36,6 +36,7 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
     "maxLegFeePct",
     "slippagePct",
     "maxImpactPct",
+    "retryMinutes",
     "minLiquidityUsd",
     "dex",
     "minDepositUsd",

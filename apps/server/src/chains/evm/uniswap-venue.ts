@@ -140,6 +140,7 @@ export class UniswapVenue {
     return {
       dex: "uniswap-v3",
       venue: "uniswap-api",
+      venues: ["uniswap-api"],
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,
@@ -148,7 +149,7 @@ export class UniswapVenue {
       priceImpactBps: quote.priceImpact === undefined || quote.priceImpact === null ? null : Math.round(Math.max(0, quote.priceImpact) * 100),
       route: `${symbols[0]} → ${symbols[1]} via Uniswap API (${pools.join(", ") || "classic"})`,
       liquidityUsd: null,
-      gasEstimate: null,
+      gasEstimate: quote.gasFee && /^\d+$/.test(quote.gasFee) ? BigInt(quote.gasFee) : null,
       payload,
       quotedAt: Date.now(),
     };
