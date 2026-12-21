@@ -16,13 +16,18 @@ without SOL, asked again every ten minutes. Venues were compared by output alone
 
 1. **A market refusal is retried in place, for a time rather than a count.** Tries are 3 s, 15 s, 1 min, 3 min, then every 5 min apart, until
    the strategy's `retryMinutes` (5 to 360, default 30) have passed. Other failures keep their five attempts.
+   Waits for something else (emergency stop, locked vault, fee coin, a closed session) move the end of the window on.
 2. **Each try changes something**: a fresh quote; then without the venues that failed (at once when a venue failed by itself), left out for
-   30 minutes, never for good; from the third refusal a smaller size, where ADR 0004's measurement proves one.
+   30 minutes, never for good; from the third refusal a smaller size, where ADR 0004's measurement proves one. It is chosen once and kept, and never so small that
+   the fee passes its limit. Fees earlier tries paid count against that limit.
 3. **Never**: slippage above the strategy's, a second signature for a sent transaction, a credit spent twice. When the window ends the money
    goes back to the pot and the token waits; the strategy is not paused.
 4. **Premium and impact are waited out**, not counted as attempts: the token is held and checked again, 10 to 30 minutes at first, at most
    1 to 2 hours.
 5. **Quotes are compared net of their network fee** when every fee is known. A quote older than 5 s is asked again before it is built.
+   Every quote is held to our own prices, because a stale pool shows no impact against itself:
+   an aggregator's within the impact limit, a pool's within impact plus slippage (the comparison includes the pool's fee; impact does not). Where we have no price, a route found with
+   venues left out may pay at most the strategy's slippage (never over its impact limit) less than the best route of all venues.
 6. **Kept money waits for gas.** A batch of kept money alone is not planned while the wallet can't pay its fees.
 7. **Protection modes** fill in limits the strategy already has. The mode is not stored: it is read back from the numbers, and numbers that
    match none are Custom. Saved strategies keep theirs. Choosing a network fee level no longer changes the fee limit or slippage.

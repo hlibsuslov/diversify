@@ -16,6 +16,7 @@ import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
+import { clearNoGas, warnNoGas } from "./gas-warning.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
@@ -283,7 +284,14 @@ export class BatchScheduler {
       .get(s.chain)
       .getBalance(wallet.address, NATIVE)
       .catch(() => null);
-    return native !== null && native < reserve / 4n ? `Not enough ${CHAINS[s.chain].nativeSymbol} for network fees` : null;
+    if (native === null) return null;
+    if (native >= reserve / 4n) {
+      clearNoGas(this.store, s.id, s.chain);
+      return null;
+    }
+    const reason = `Not enough ${CHAINS[s.chain].nativeSymbol} for network fees`;
+    warnNoGas(this.store, this.bus, s.id, s.chain, reason);
+    return reason;
   }
 
   /**

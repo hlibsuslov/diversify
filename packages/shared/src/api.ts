@@ -655,9 +655,9 @@ export const StrategyInput = z.object({
   maxFeePct: z.number().min(0.1).max(50).default(2),
   /**
    * How long a buy the market refused at its swap (the price moved past the slippage, a venue failed) is tried again, always within the
-   * limits, before its money returns to the pot, minutes.
+   * limits, before its money returns to the pot, minutes. Left out: 30 for a new strategy, an edit keeps the strategy's.
    */
-  retryMinutes: z.number().int().min(5).max(360).default(30),
+  retryMinutes: z.number().int().min(5).max(360).optional(),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -806,6 +806,7 @@ export const Strategy = StrategyInput.extend({
   pricingPolicy: PricingPolicy,
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
+  retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */

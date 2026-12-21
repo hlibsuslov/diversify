@@ -14,7 +14,7 @@ export interface DirectRouteRequest {
   pinned: boolean;
   fee?: SwapBuildOptions;
   /** Whether a V2 quote passes the same guards as the first one (price impact, liquidity). Nothing is signed or recorded by asking. */
-  accept: (alternative: SwapQuote) => boolean;
+  accept: (alternative: SwapQuote) => boolean | Promise<boolean>;
 }
 
 export interface DirectRoute {
@@ -34,7 +34,7 @@ export async function buildDirectRoute(driver: ChainDriver, quote: SwapQuote, re
   } catch (err) {
     if (!(err instanceof DirectUnsupportedError) || req.pinned || !V3_DEXES.includes(quote.dex)) throw err;
     const alternative = await driver.quote({ ...req.quoteRequest, dexes: V2_DEXES }).catch(() => null);
-    if (!alternative || alternative.expectedOut <= 0n || !req.accept(alternative)) throw err;
+    if (!alternative || alternative.expectedOut <= 0n || !(await req.accept(alternative))) throw err;
     try {
       return { quote: alternative, txs: await driver.buildSwap(alternative, req.wallet, req.recipient, req.fee) };
     } catch (second) {
