@@ -47,6 +47,7 @@ import { toDepositView } from "../engine/trace.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
+import { registerErrorRoutes } from "./routes-errors.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -213,6 +214,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   };
 
   registerActivityRoutes(r, app);
+  registerErrorRoutes(r, app);
 
   r.post("/api/executions/:id/retry", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);

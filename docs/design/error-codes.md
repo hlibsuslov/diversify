@@ -62,6 +62,20 @@ Public API (kept small for MCP, #68):
 - `redactSecrets(text)`: moved here from `apps/server/src/lib/redact.ts` (which re-exports it) so the classifier and the server
   use one implementation.
 
+### Finding an error, and fixing it
+
+- **Aliases and notes.** An entry may carry `aliases` (what the original text says instead: `6001`, `0x1771`) and `notes` (what else is
+  worth knowing). `searchErrorCodes(query)` finds an entry by code, alias, pasted text (read by the classifier) or words.
+- **Link.** `errorCodePath(code)` (`/help/errors#DVF-…`) is the stable address of an entry.
+- **Report.** `GET /api/errors?days=30&strategyId=` (`ErrorReport`): per code and strategy the count, chains, tokens, last time, whether it
+  cleared since, the facts and one to three fixes. Read from executions, their attempts' events and transfers; an ongoing wait counts once
+  per operation, however long it lasts.
+- **Facts.** `failureFactsOf` (`failure-facts.ts`) is the one place that reads what was measured against which limit.
+- **Fixes.** `suggestFixes` (`error-fixes.ts`) is pure: it proposes and never applies. A higher premium limit comes last and states its
+  cost; slippage is never suggested above 3%, impact above 5%, premium or fee above 10%. A setting link
+  (`/strategies?edit=&set=&value=`) fills in the field, unsaved.
+- **A custom code without its program** (6020 on 2026-12-21) is not explained: `DVF-TX-006` says the cause is not known.
+
 ### Classification
 
 Rules are ordered, first match wins: provider- and program-specific texts first (`Jupiter ... 429` is the provider's limit,

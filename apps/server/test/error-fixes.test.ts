@@ -1,0 +1,173 @@
+import { readFileSync } from "node:fs";
+import { errorCodeInfo, ERROR_CODES, errorCodePath, failureFactsOf, searchErrorCodes, suggestFixes, type FixContext } from "@diversify/shared";
+import { describe, expect, it } from "vitest";
+import { applyLimits } from "../src/engine/limits.ts";
+
+const ctx = (patch: Partial<FixContext> = {}): FixContext => ({
+  strategyId: "s1",
+  basketId: "b1",
+  repeats: 1,
+  outsideSession: false,
+  otherIssuers: false,
+  ...patch,
+  settings: {
+    slippageBps: 100,
+    maxPriceImpactBps: 300,
+    maxFeePct: 2,
+    maxTradeUsd: null,
+    minTradeUsd: null,
+    dailyCapUsd: null,
+    minLiquidityUsd: 50_000,
+    "stockRules.maxPremiumPct": 2,
+    "stockRules.maxLastClosePremiumPct": null,
+    ...patch.settings,
+  },
+});
+const ids = (code: string, text: string | null, c: Partial<FixContext> = {}, usd: number | null = null) =>
+  suggestFixes(code, failureFactsOf({ text, usd }), ctx(c)).map((f) => `${f.best ? "*" : ""}${f.id}${f.setting?.suggested ? `=${f.setting.suggested}` : ""}`);
+
+const PREMIUM = "Deferred: NVDA: DEX price is 4.00% above the share price ($180.00), limit 2%; returned to the pot";
+
+describe("failureFactsOf", () => {
+  it("reads the measured value and the limit from the engine's own texts", () => {
+    expect(failureFactsOf({ text: PREMIUM })).toMatchObject({ limit: "premium", unit: "pct", measured: 4, allowed: 2 });
+    expect(failureFactsOf({ text: "Price impact 4.20% exceeds the 3.00% limit", usd: 50 })).toMatchObject({
+      limit: "price_impact",
+      measured: 4.2,
+      allowed: 3,
+      buyUsd: 50,
+    });
+    expect(
+      failureFactsOf({
+        text: "Quote pays $1.80 for $2.00, more than 3.00% below our own prices; on a buy this small that is the route's fixed cost: about $6.67 or more per buy would pass",
+      }),
+    ).toMatchObject({ limit: "below_market", measured: 10, allowed: 3, buyUsd: 2, passesFromUsd: 6.67 });
+    expect(failureFactsOf({ text: "fee ~$0.50 is too high for a $10.00 buy (over the 2% limit, $0.20)" })).toMatchObject({
+      limit: "fee",
+      measured: 5,
+      allowed: 2,
+      passesFromUsd: 25,
+    });
+    expect(failureFactsOf({ text: "Liquidity $12,000 is below the $50,000 minimum" })).toMatchObject({ limit: "liquidity", measured: 12_000, allowed: 50_000 });
+    expect(failureFactsOf({ text: "Simulation failed" })).toBeNull();
+    expect(failureFactsOf({ text: null })).toBeNull();
+  });
+
+  it("the wording it reads is still the wording buy-checks.ts writes", () => {
+    const source = readFileSync(new URL("../src/engine/buy-checks.ts", import.meta.url), "utf8");
+    for (const part of [
+      "% exceeds the ",
+      "% below our own prices",
+      " or more per buy would pass",
+      "% above the share price ($",
+      "% above the last close ($",
+      "), limit ",
+      " is too high for a ",
+      " buy (over the ",
+    ])
+      expect(source, part).toContain(part);
+  });
+
+  it("tells the strategy's daily cap from the global one, as limits.ts words them", () => {
+    const base = {
+      amountIn: 100n,
+      usdIn: 10,
+      depositUsd: null,
+      minDepositUsd: null,
+      minTradeUsd: null,
+      maxTradeUsd: null,
+      liquidityCapUsd: null,
+      globalMaxTradeUsd: null,
+    };
+    const own = applyLimits({ ...base, dailyCapUsd: 1_500, spentTodayUsd: 1_500, globalDailyCapUsd: null, globalSpentTodayUsd: 0 });
+    const global = applyLimits({ ...base, dailyCapUsd: null, spentTodayUsd: 0, globalDailyCapUsd: 50, globalSpentTodayUsd: 50 });
+    expect(own.ok ? null : failureFactsOf({ text: own.reason })).toMatchObject({ limit: "daily_cap", allowed: 1_500 });
+    expect(global.ok ? null : failureFactsOf({ text: global.reason })).toMatchObject({ limit: "global_daily_cap", allowed: 50 });
+  });
+});
+
+describe("suggestFixes", () => {
+  it("premium outside the session: wait first, then the limit, then the token", () => {
+    expect(ids("DVF-BUY-011", PREMIUM, { repeats: 9, outsideSession: true })).toEqual(["*wait_session", "replace_token", "raise_premium=5"]);
+    expect(ids("DVF-BUY-011", PREMIUM, { repeats: 9, outsideSession: true, otherIssuers: true })).toEqual(["*wait_session", "other_issuer", "raise_premium=5"]);
+  });
+
+  it("premium that repeats while the market is open: another issuer beats paying more", () => {
+    // Production, 2026-12 (IBMx, 12 times; in the end IBMon was bought): the limit comes last, and says what it costs.
+    const ibm = "Deferred: IBM: DEX price is 4.05% above the share price ($300.00), limit 2%; returned to the pot";
+    expect(ids("DVF-BUY-011", ibm, { repeats: 12, otherIssuers: true })).toEqual(["*other_issuer", "wait_retry", "raise_premium=5"]);
+    expect(suggestFixes("DVF-BUY-011", failureFactsOf({ text: ibm }), ctx()).at(-1)!.tradeoff).toBe("You buy sooner, but pay up to 5% above the share price.");
+  });
+
+  it("a premium limit raised since needs no raising, and a huge premium is never suggested as a limit", () => {
+    expect(ids("DVF-BUY-011", PREMIUM, { settings: { "stockRules.maxPremiumPct": 5 } })).toEqual(["*wait_retry", "replace_token"]);
+    expect(ids("DVF-BUY-011", PREMIUM.replace("4.00%", "40.00%"))).toEqual(["*wait_retry", "replace_token"]);
+  });
+
+  it("slippage: waiting is best once, a small step up when it repeats, never past 3%", () => {
+    expect(ids("DVF-BUY-004", null)).toEqual(["*wait_retry", "raise_slippage=150"]);
+    expect(ids("DVF-BUY-004", null, { repeats: 6 })).toEqual(["*raise_slippage=150", "replace_token", "wait_retry"]);
+    expect(ids("DVF-BUY-004", null, { repeats: 6, settings: { slippageBps: 300 } })).toEqual(["*replace_token", "wait_retry"]);
+  });
+
+  it("price impact: a smaller buy sized from the measurement, inside the strategy's own bounds", () => {
+    const text = "Price impact 6.00% exceeds the 3.00% limit";
+    expect(ids("DVF-BUY-008", text, { repeats: 4 }, 200)).toEqual(["*smaller_buys=90", "replace_token"]);
+    expect(ids("DVF-BUY-008", text, { repeats: 4, settings: { minTradeUsd: 100 } }, 200)).toEqual(["*replace_token"]);
+  });
+
+  it("a buy too small for the route or its fee: letting the money gather is best", () => {
+    const small = "Quote pays $1.80 for $2.00, more than 3.00% below our own prices; about $6.67 or more per buy would pass";
+    expect(ids("DVF-BUY-016", small, { repeats: 9 })).toEqual(["*wait_gather", "larger_buys=7"]);
+    expect(ids("DVF-FND-003", "fee ~$0.50 is too high for a $10.00 buy (over the 2% limit, $0.20)", { repeats: 9 })).toEqual(["*wait_gather", "raise_fee=5.5"]);
+  });
+
+  it("an on-chain failure of unknown cause never suggests more slippage", () => {
+    expect(ids("DVF-TX-006", 'On-chain failure (swap): {"InstructionError":[3,{"Custom":6020}]}', { repeats: 5 })).toEqual(["*replace_token", "wait_retry"]);
+  });
+
+  it("every code: at most three, exactly one best, and a setting link that names the strategy, the field and the value", () => {
+    for (const info of ERROR_CODES)
+      for (const repeats of [1, 5]) {
+        const fixes = suggestFixes(info.code, null, ctx({ repeats }));
+        expect(fixes.length, info.code).toBeLessThanOrEqual(3);
+        expect(fixes.filter((f) => f.best).length, info.code).toBe(fixes.length ? 1 : 0);
+      }
+    const link = suggestFixes("DVF-BUY-011", failureFactsOf({ text: PREMIUM }), ctx()).find((f) => f.id === "raise_premium")!.href;
+    expect(link).toBe("/strategies?edit=s1&set=stockRules.maxPremiumPct&value=5");
+  });
+});
+
+describe("searchErrorCodes", () => {
+  const first = (q: string) => searchErrorCodes(q)[0]?.code;
+  it.each([
+    ["DVF-BUY-004", "DVF-BUY-004"],
+    ["6001", "DVF-BUY-004"],
+    ["0x1771", "DVF-BUY-004"],
+    ["custom program error: 0x1771", "DVF-BUY-004"],
+    ["custom program error 6001", "DVF-BUY-004"],
+    ['Simulation failed (swap): {"InstructionError":[3,{"Custom":6001}]}', "DVF-BUY-004"],
+    ["InstructionError [3, Custom 6001]", "DVF-BUY-004"],
+    ["slippage", "DVF-BUY-004"],
+    ["6020", "DVF-TX-006"],
+    ["0x1784", "DVF-TX-006"],
+    ["custom program error: 0x1784", "DVF-TX-006"],
+    ["InstructionError [3, Custom 6020]", "DVF-TX-006"],
+    ["swap expired", "DVF-TX-004"],
+    ["transfer expired", "DVF-TX-004"],
+    ["code -32002", "DVF-TX-008"],
+    ["Quote is older than 30 seconds", "DVF-BUY-019"],
+    ["429", "DVF-RPC-001"],
+  ])("%s", (query, code) => expect(first(query)).toBe(code));
+
+  it("an empty query lists everything, nonsense nothing, and the reader's own language counts", () => {
+    expect(searchErrorCodes("  ")).toHaveLength(ERROR_CODES.length);
+    expect(searchErrorCodes("zzzz qqqq")).toEqual([]);
+    expect(searchErrorCodes("прослизання", (i) => (i.code === "DVF-BUY-004" ? "Ціна зрушила (прослизання)" : "")).map((i) => i.code)).toEqual(["DVF-BUY-004"]);
+  });
+
+  it("the entry of 6020 says its cause is unknown, and links are stable", () => {
+    expect(errorCodeInfo("DVF-TX-006").notes.join(" ")).toMatch(/cause is not known/);
+    expect(errorCodePath("DVF-BUY-004")).toBe("/help/errors#DVF-BUY-004");
+  });
+});

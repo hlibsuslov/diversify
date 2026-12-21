@@ -6,8 +6,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { ERROR_CODES, ErrorFamily, ErrorFix, errorCodeInfo } from "@diversify/shared";
-import { FAMILY_ICON, FIX_ROUTE } from "../src/features/help/error-look.ts";
+import { ERROR_CODES, ERROR_FIX_PATH, ErrorFamily, ErrorFix, errorCodeInfo } from "@diversify/shared";
+import { FAMILY_ICON } from "../src/features/help/error-look.ts";
 import { ErrorGroups, ErrorNotice, nextOf } from "../src/features/help/error-notice.tsx";
 import { I18nProvider } from "../src/lib/i18n/provider.tsx";
 
@@ -16,8 +16,8 @@ const render = (node: ReturnType<typeof createElement>) => renderToStaticMarkup(
 describe("error look", () => {
   it("has an icon for every family and a page for every fix", () => {
     for (const family of ErrorFamily.options) expect(FAMILY_ICON[family], family).toBeDefined();
-    for (const fix of ErrorFix.options) expect(FIX_ROUTE[fix], fix).toMatch(/^\/(settings|strategies|wallets)/);
-    for (const c of ERROR_CODES) if (c.fixIn) expect(FIX_ROUTE[c.fixIn], c.code).toBeDefined();
+    for (const fix of ErrorFix.options) expect(ERROR_FIX_PATH[fix], fix).toMatch(/^\/(settings|strategies|wallets)/);
+    for (const c of ERROR_CODES) if (c.fixIn) expect(ERROR_FIX_PATH[c.fixIn], c.code).toBeDefined();
   });
 });
 
@@ -62,7 +62,7 @@ describe("ErrorGroups", () => {
     expect(html).toContain("×3");
     expect(html).toContain("Solana, BNB Chain");
     expect(html).toContain("+1 more");
-    expect(html).not.toContain("Waiting for gas");
+    expect(html).not.toContain("No coin for network fees");
   });
 
   it("renders nothing without a coded failure", () => {
