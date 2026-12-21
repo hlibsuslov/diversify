@@ -799,7 +799,7 @@ export class Executor {
     const paysAsMuch = (q: SwapQuote, best: SwapQuote) =>
       q.expectedOut * 10_000n >= best.expectedOut * BigInt(10_000 - Math.min(slippageBps, maxImpact, 10_000));
     const check = async (q: SwapQuote, asked: SwapQuoteRequest = base): Promise<Verdict> => {
-      const v = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(q));
+      const v = await checkQuote({ prices: this.prices, catalog: this.catalog }, { ...checkInput(q), venuesExcluded: asked.excludeVenues !== undefined });
       if (!v.ok || !asked.excludeVenues || !(await unpriced(q))) return v;
       const best = await driver.quote({ ...asked, excludeVenues: undefined }).catch(() => null);
       if (best && paysAsMuch(q, best)) return v;

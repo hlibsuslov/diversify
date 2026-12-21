@@ -25,7 +25,8 @@ without SOL, asked again every ten minutes. Venues were compared by output alone
 4. **Premium and impact are waited out**, not counted as attempts: the token is held and checked again, 10 to 30 minutes at first, at most
    1 to 2 hours.
 5. **Quotes are compared net of their network fee** when every fee is known. A quote older than 5 s is asked again before it is built.
-   Every quote is held to our own prices, because a stale pool shows no impact against itself. Where we have no price, a route found with
+   Every quote is held to our own prices, because a stale pool shows no impact against itself:
+   an aggregator's within the impact limit, a pool's within impact plus slippage (the comparison includes the pool's fee; impact does not). Where we have no price, a route found with
    venues left out may pay at most the strategy's slippage (never over its impact limit) less than the best route of all venues.
 6. **Kept money waits for gas.** A batch of kept money alone is not planned while the wallet can't pay its fees.
 7. **Protection modes** fill in limits the strategy already has. The mode is not stored: it is read back from the numbers, and numbers that

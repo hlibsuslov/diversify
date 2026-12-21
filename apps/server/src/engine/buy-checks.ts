@@ -107,12 +107,14 @@ export interface QuoteCheckInput {
    * stockRules value; without a strategy and without this, the premium isn't checked, as for a manual buy.
    */
   maxPremiumPct?: number | null;
+  /** Quoted with venues left out: held to the impact limit alone, since a refusal only means every venue is asked again. */
+  venuesExcluded?: boolean;
 }
 
 /**
- * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices (Jupiter), the
- * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), and the
- * pool's liquidity. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
+ * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices, the
+ * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), the
+ * pool's liquidity, and an on-chain quote against our own prices. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
  */
 export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
   const { quote } = i;
@@ -126,13 +128,12 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   }
 
   // Every quote is held to our own prices where there are any. An aggregator's is an answer from outside: a spoofed or faulty one can
-  // report a tiny output with a matching minimum. An on-chain quoter reads the pools themselves, but a pool's impact is measured against
-  // that same pool: a stale one paying half reads no impact, and it wins when the owner pinned its DEX or the better ones are left out.
+  // report a tiny output with a matching minimum, so it is checked first, against the impact limit.
   // An EVM venue (Uniswap Trading API, KyberSwap) reports its own output and USD figures too, and when the pinned route has no quote
   // nothing on-chain anchors its minimum: without a price of ours to hold it against, it is refused.
-  // An on-chain quote over the impact limit is refused below, by the pool's own number.
   const offChainVenue = quote.venue !== undefined && OFF_CHAIN_EVM_VENUES.has(quote.venue);
-  if (quote.dex === "jupiter" || offChainVenue || quote.priceImpactBps === null || quote.priceImpactBps <= i.maxImpactBps) {
+  const aggregator = quote.dex === "jupiter" || offChainVenue;
+  const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
     const [inUsd, outUsd] = await Promise.all([
       deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
       deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
@@ -141,21 +142,24 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
     }
-    if (inUsd !== null && outUsd !== null && inUsd > 0 && outUsd < inUsd * (1 - i.maxImpactBps / 10_000)) {
-      const minUsd = smallBuyMinimum(inUsd, outUsd, i.maxImpactBps);
-      const reason =
-        `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices` +
-        (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
-      return overLimit(
-        refuse("independent_price", reason, {
-          scope: "asset",
-          code: "independent_price",
-          class: "market",
-          ...(minUsd !== null ? { detail: { minUsd } } : {}),
-        }),
-        { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: i.maxImpactBps / 100, unit: "pct" },
-      );
-    }
+    if (inUsd === null || outUsd === null || inUsd <= 0 || outUsd >= inUsd * (1 - allowedBps / 10_000)) return null;
+    const minUsd = smallBuyMinimum(inUsd, outUsd, allowedBps);
+    const reason =
+      `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(allowedBps / 100).toFixed(2)}% below our own prices` +
+      (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
+    return overLimit(
+      refuse("independent_price", reason, {
+        scope: "asset",
+        code: "independent_price",
+        class: "market",
+        ...(minUsd !== null ? { detail: { minUsd } } : {}),
+      }),
+      { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: allowedBps / 100, unit: "pct" },
+    );
+  };
+  if (aggregator) {
+    const refused = await ownPrice(i.maxImpactBps);
+    if (refused) return refused;
   }
 
   if (quote.priceImpactBps !== null && quote.priceImpactBps > i.maxImpactBps) {
@@ -290,6 +294,15 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         unit: "usd",
       });
     }
+  }
+  // An on-chain quoter reads the pools themselves, but a pool's impact is measured against that same pool: a stale one paying half reads
+  // no impact, and it wins when the owner pinned its DEX or the better ones are left out. Impact leaves the pool's own fee out and this
+  // comparison has it in, so what is allowed is both of the owner's limits, impact and slippage; the impact limit alone would refuse
+  // every 1% pool of a careful strategy.
+  if (!aggregator) {
+    const slippageBps = quote.minOut < quote.expectedOut ? Number(((quote.expectedOut - quote.minOut) * 10_000n) / quote.expectedOut) : 0;
+    const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : slippageBps));
+    if (refused) return refused;
   }
   return reference ? { ok: true, reference } : { ok: true };
 }
