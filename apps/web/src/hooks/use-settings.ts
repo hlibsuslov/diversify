@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   defaultSources,
   type CrossChainSettingsPatch,
-  type KeySendSettings,
+  type KeySendChange,
   type RpcTestRequest,
   type RpcTestResult,
   type Settings,
@@ -53,4 +53,4 @@ export const useTestRpc = () =>
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
 
 /** Owner-only: the most API keys may send in 24 hours. */
-export const useSetKeySends = () => useSettingsMutation((v: KeySendSettings) => api.patch("/settings/key-sends", v));
+export const useSetKeySends = () => useSettingsMutation((v: KeySendChange) => api.patch("/settings/key-sends", v));

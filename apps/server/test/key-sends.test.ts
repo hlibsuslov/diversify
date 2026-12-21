@@ -222,6 +222,59 @@ describe("who may do what", () => {
     expect(events("settings.audit")[0]!.data).toMatchObject({ before: { dailyUsd: 500 }, after: { dailyUsd: 50 } });
     expect((await call("PATCH", "/api/settings/key-sends", { dailyUsd: -1 })).status).toBe(400);
   });
+
+  it("raising the limit needs the master password; lowering it doesn't", async () => {
+    const set = (body: object) => call<Settings & Err>("PATCH", "/api/settings/key-sends", body);
+    const limit = () => app.store.getSettings().keySends;
+    expect(await set({ dailyUsd: 501 })).toMatchObject({ status: 400, body: { error: "password_required" } });
+    expect(await set({ dailyUsd: 501, password: "not the password" })).toMatchObject({ status: 401, body: { error: "wrong_password" } });
+    expect(limit()).toEqual({ dailyUsd: 500 });
+    expect(events("settings.audit")[0]!.message).toMatch(/refused: wrong master password/);
+    expect((await set({ dailyUsd: 0 })).status).toBe(200);
+    const raised = await set({ dailyUsd: 900, password: PASSWORD });
+    expect(raised.status).toBe(200);
+    // The password is checked, never stored or answered.
+    expect(limit()).toEqual({ dailyUsd: 900 });
+    expect(JSON.stringify([raised.body, app.store.listEvents({ limit: 100 })])).not.toContain(PASSWORD);
+  });
+
+  it("creating a full key needs the master password and leaves an audit row; narrower ones don't", async () => {
+    const create = (body: object) => call<{ id: string } & Err>("POST", "/api/api-keys", { name: "agent", ...body });
+    const fullKeys = () => app.store.db.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE scope = 'full' AND name = 'agent'").get();
+    expect(await create({ scope: "full" })).toMatchObject({ status: 400, body: { error: "password_required" } });
+    expect(await create({ scope: "full", password: "not the password" })).toMatchObject({ status: 401, body: { error: "wrong_password" } });
+    expect(fullKeys()).toEqual({ n: 0 });
+    expect(events("settings.audit")[0]!.message).toMatch(/refused: wrong master password/);
+    const made = await create({ scope: "full", password: PASSWORD });
+    expect(made.status).toBe(200);
+    expect(events("settings.audit")[0]!.data).toMatchObject({ keyId: made.body.id, scope: "full" });
+    expect(JSON.stringify(app.store.listEvents({ limit: 100 }))).not.toContain(PASSWORD);
+    expect((await create({ scope: "admin" })).status).toBe(200);
+  });
+
+  it("password guesses are limited to five a minute, on the key and on the limit", async () => {
+    const guess = async (method: string, url: string, body: object) => {
+      const codes: number[] = [];
+      for (let i = 0; i < 6; i++) codes.push((await call(method, url, { ...body, password: `guess ${i}` })).status);
+      return codes;
+    };
+    expect(await guess("POST", "/api/api-keys", { name: "agent", scope: "full" })).toEqual([401, 401, 401, 401, 401, 429]);
+    expect(await guess("PATCH", "/api/settings/key-sends", { dailyUsd: 501 })).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it("without a master password yet, a full key can't be created", async () => {
+    const empty = mkdtempSync(join(tmpdir(), "diversify-key-sends-"));
+    const other = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: empty, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+    const its = await buildServer(other);
+    try {
+      const res = await its.inject({ method: "POST", url: "/api/api-keys", payload: { name: "agent", scope: "full", password: PASSWORD } });
+      expect([res.statusCode, res.json().error]).toEqual([409, "not_initialized"]);
+    } finally {
+      await its.close();
+      other.stop();
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the preview", () => {

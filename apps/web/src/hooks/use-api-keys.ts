@@ -12,7 +12,7 @@ export function useCreateApiKey() {
   const qc = useQueryClient();
   return useMutation({
     gcTime: 0,
-    mutationFn: (v: { name: string; scope: ApiKeyScope }) => api.post<ApiKeyCreated>("/api-keys", v),
+    mutationFn: (v: { name: string; scope: ApiKeyScope; password?: string }) => api.post<ApiKeyCreated>("/api-keys", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });
 }

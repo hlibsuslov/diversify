@@ -14,7 +14,7 @@ import {
   CrossChainSettingsPatch,
   EventEntry,
   EventQuery,
-  KeySendSettings,
+  KeySendChange,
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
   Overview,
@@ -37,7 +37,7 @@ import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
-import { vaultStatus } from "./routes-keys.ts";
+import { toHttp, vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION } from "../db/store.ts";
 import { keySendLimit } from "../engine/key-sends.ts";
 import { modeOf } from "./convert-preview.ts";
@@ -45,6 +45,7 @@ import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
 const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
+const passwordLimit = { rateLimit: { max: 5, timeWindow: "1 minute" } };
 
 /** RPC URLs often hold an API key: an API key client (an AI agent) sees only where they point. */
 export function settingsView(app: App, principal?: Principal | null): Settings {
@@ -58,6 +59,15 @@ export function settingsView(app: App, principal?: Principal | null): Settings {
 function requireOwner(req: FastifyRequest): void {
   if (req.principal?.kind === "apikey") throw new HttpError(403, "forbidden", "Owner session required");
   requireAdmin(req);
+}
+
+/** For what outlives or exceeds a session: a stolen one alone must not be enough. A refusal is audited. */
+async function requirePassword(app: App, req: FastifyRequest, password: string | undefined, what: string): Promise<void> {
+  if (app.vault.initialized && !password) throw new HttpError(400, "password_required", `Enter the master password: ${what}`);
+  await app.vault.verifyPassword(password ?? "").catch((err: unknown) => {
+    app.bus.log("warn", "settings.audit", `${what} refused: wrong master password`, { by: req.principal?.address ?? "local", ip: req.ip });
+    throw toHttp(err);
+  });
 }
 
 const hostOf = (url: string) => {
@@ -291,15 +301,17 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   });
 
   // The most API keys may send in a day (ADR 0009). Owner only: a key that could raise it would have no limit.
-  r.patch("/api/settings/key-sends", { schema: { body: KeySendSettings, response: { 200: Settings } } }, async (req) => {
+  r.patch("/api/settings/key-sends", { config: passwordLimit, schema: { body: KeySendChange, response: { 200: Settings } } }, async (req) => {
     requireOwner(req);
+    const { password, ...after } = req.body;
+    if (after.dailyUsd > app.store.getSettings().keySends.dailyUsd) await requirePassword(app, req, password, "Raising the limit for sends by API keys");
     const before = app.store.getSettings().keySends;
-    app.store.updateSettings({ keySends: req.body });
-    app.bus.log("warn", "settings.audit", `Daily limit for sends by API keys: $${req.body.dailyUsd}`, {
+    app.store.updateSettings({ keySends: after });
+    app.bus.log("warn", "settings.audit", `Daily limit for sends by API keys: $${after.dailyUsd}`, {
       by: req.principal?.address ?? "local",
       ip: req.ip,
       before,
-      after: req.body,
+      after,
     });
     return settingsView(app, req.principal);
   });
@@ -360,15 +372,22 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     }));
   });
 
-  r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
-    requireAdmin(req);
+  r.post("/api/api-keys", { config: passwordLimit, schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
+    requireOwner(req);
+    if (req.body.scope === "full") await requirePassword(app, req, req.body.password, "Creating a full API key");
     const id = randomUUID();
     const secret = `acr_${randomBytes(24).toString("base64url")}`;
     const createdAt = new Date().toISOString();
     app.store.db
       .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
-    app.bus.log("info", "api-keys", `API key '${req.body.name}' created (${req.body.scope})`);
+    const [level, type] = req.body.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+    app.bus.log(level, type, `API key '${req.body.name}' created (${req.body.scope})`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      keyId: id,
+      scope: req.body.scope,
+    });
     return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
   });
 

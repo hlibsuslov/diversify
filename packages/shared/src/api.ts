@@ -1406,6 +1406,9 @@ export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
 /** Sends made with a full API key (ADR 0009): the most they may move in any 24 hours, USD, all keys together. 0 stops them. Owner-only. */
 export const KeySendSettings = z.strictObject({ dailyUsd: z.number().min(0).max(1_000_000) });
 export type KeySendSettings = z.infer<typeof KeySendSettings>;
+/** Raising the limit needs the master password (ADR 0009); lowering it doesn't. */
+export const KeySendChange = KeySendSettings.extend({ password: z.string().min(1).max(1024).optional() });
+export type KeySendChange = z.infer<typeof KeySendChange>;
 export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
 
 export const Settings = z.object({
@@ -1665,7 +1668,8 @@ export const TelegramPatch = z.object({
   notifications: TelegramNotifications.partial().optional(),
 });
 export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
-export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope });
+/** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
+export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope, password: z.string().min(1).max(1024).optional() });
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 

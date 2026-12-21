@@ -45,7 +45,7 @@ function ScopeRights({ scope }: { scope: ApiKeyScope }) {
  * the server (ADR 0009). Apply model: a Read key is created at once; a key that can change things (Control,
  * Admin, Full) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
  * purpose, is never stored, and leaves memory when it closes; the list shows a masked key and a safe id. Revoking asks first
- * and names the key.
+ * and names the key. A Full key also takes the master password: it can send money and outlives the session.
  */
 export function ApiKeysCard() {
   const t = useT();
@@ -54,13 +54,14 @@ export function ApiKeysCard() {
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
   const [scope, setScope] = useState<ApiKeyScope>("full");
+  const [password, setPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
 
   async function createKey() {
-    const key = await create.mutateAsync({ name: name.trim(), scope });
+    const key = await create.mutateAsync({ name: name.trim(), scope, ...(scope === "full" ? { password } : {}) });
     setCreated(key);
     setName("");
     setScope("full");
@@ -193,15 +194,25 @@ export function ApiKeysCard() {
 
       <ConfirmDialog
         open={confirming}
-        onOpenChange={setConfirming}
+        onOpenChange={(open) => {
+          setConfirming(open);
+          if (!open) setPassword("");
+        }}
         title={t("settings.keys.createConfirmTitle", { scope: scopeLabel(scope) })}
         description={t("settings.keys.createConfirmDesc", { name: name.trim() })}
         confirmLabel={t("settings.keys.create")}
         variant="warning"
         pending={create.isPending}
+        disabled={scope === "full" && !password}
         onConfirm={createKey}
       >
         <ScopeRights scope={scope} />
+        {scope === "full" && (
+          <Field>
+            <FieldLabel htmlFor="key-password">{t("settings.keys.password")}</FieldLabel>
+            <Input id="key-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          </Field>
+        )}
       </ConfirmDialog>
 
       <Dialog open={created !== null} onOpenChange={(o) => !o && closeSecret()}>

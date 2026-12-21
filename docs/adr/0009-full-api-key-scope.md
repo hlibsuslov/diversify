@@ -32,7 +32,10 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    repeat return the first send; the same key with another request is refused.
 6. **Seen and stoppable.** Each send writes an audit row in the same transaction (`withdraw.apikey`) and a Telegram message with
    sound. The emergency stop refuses new sends by keys and holds queued ones that aren't signed; the owner's own withdrawals go on.
-7. A send confirmed in paper mode stays paper if live mode is switched on before it runs.
+7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
+   session must not turn into a permanent key that sends money. Checked on the server, five tries a minute, refusals and creations
+   audited (`settings.audit`). Narrower keys and lowering the limit need the session only.
+8. A send confirmed in paper mode stays paper if live mode is switched on before it runs.
 
 ## Consequences
 

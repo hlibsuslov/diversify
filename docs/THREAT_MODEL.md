@@ -92,7 +92,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   wallet's free balance, only to an own wallet or the address book, never out of a non-custodial vault. A preview returns a
   confirmation bound by an HMAC to the key, amount, address, mode, fee ceiling and expiry; execute checks everything again in the
   wallet's turn. An owner-set limit ($500 in any 24 hours by default, all keys together, fees included) is read in the transaction
-  that queues the send and writes the `withdraw.apikey` audit row. Every send notifies Telegram.
+  that queues the send and writes the `withdraw.apikey` audit row. Every send notifies Telegram. Creating a `full` key and raising
+  the limit need the master password (`requirePassword` in `api/routes-admin.ts`), so a stolen session can do neither.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance

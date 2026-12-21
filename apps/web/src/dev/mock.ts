@@ -405,8 +405,10 @@ route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
   return db.settings;
 });
+// As on the server: raising the limit takes the master password, lowering it doesn't.
 route("PATCH", "/settings/key-sends", ({ body }) => {
-  Object.assign(db.settings.keySends, body);
+  if (body.dailyUsd > db.settings.keySends.dailyUsd) requireMasterPassword(body.password);
+  db.settings.keySends = { dailyUsd: body.dailyUsd };
   return db.settings;
 });
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
@@ -2283,8 +2285,13 @@ route("GET", "/events", ({ query: q }) => {
     100,
   );
 });
+function requireMasterPassword(password: unknown): void {
+  if (!password) throw new MockHttpError(400, "password_required", "Enter the master password.");
+  if (password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
+}
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
+  if (body.scope === "full") requireMasterPassword(body.password);
   const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
