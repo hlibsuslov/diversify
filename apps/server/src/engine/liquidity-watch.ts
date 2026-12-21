@@ -55,6 +55,8 @@ export const COOLDOWN_BASE_MS = 3_600_000;
 export const COOLDOWN_MAX_MS = 24 * 3_600_000;
 /** A read key can queue tokens: the queue stays this short (the rest isn't queued, and shows as not queued). */
 export const MAX_QUEUE = 200;
+/** Tokens cooling down keep their row (or a look would bring them back at once), but at most this many: the rest is for the living. */
+export const MAX_COOLING = MAX_QUEUE / 2;
 /** What a person looks at, queued at once: a basket of 30 rows doesn't hold the queue for half an hour. */
 export const MAX_LOOKED = 10;
 /** Placement measures only its best options this many (ADR 0007): the rest show "not measured" until someone picks them. */
@@ -222,11 +224,28 @@ export class LiquidityWatch {
     const stock = token.assetClass === "stock";
     if (!this.due(chain, address, { priority, stock, own: own === null ? [] : [own] })) return "fresh";
     const count = (this.db.prepare("SELECT COUNT(*) n FROM liquidity_due").get() as { n: number }).n;
-    if (count >= MAX_QUEUE) return "skipped";
+    // A token about to be bought never waits for room: it takes the place of the least urgent one.
+    if (count >= MAX_QUEUE && !(priority === PRIORITY.buySoon && this.makeRoom())) return "skipped";
     this.db
       .prepare("INSERT INTO liquidity_due (chain, token, priority, stock, sizes, queued_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(chain, address, priority, stock ? 1 : 0, JSON.stringify(own === null ? [] : [own]), this.now().getTime());
     return "queued";
+  }
+
+  /** Drops the least useful row: a cooling one nearest to its end, else the last of the lowest priority. False: all are as urgent. */
+  private makeRoom(): boolean {
+    const cooling = this.cooling()[0];
+    const least = cooling ?? this.waiting().findLast((r) => r.priority !== PRIORITY.buySoon && `${r.chain}:${r.token}` !== this.running);
+    if (!least) return false;
+    this.remove(least.chain, least.token);
+    return true;
+  }
+
+  /** Tokens cooling down after failures, the one whose cooldown ends first (the least forgotten by dropping it) first. */
+  private cooling(): Row[] {
+    return this.db
+      .prepare("SELECT * FROM liquidity_due WHERE cooldown_until > ? ORDER BY cooldown_until, rowid")
+      .all(this.now().getTime()) as unknown as Row[];
   }
 
   /**
@@ -403,6 +422,8 @@ export class LiquidityWatch {
     this.db
       .prepare("UPDATE liquidity_due SET attempts = 0, cooldowns = cooldowns + 1, not_before = 0, cooldown_until = ? WHERE chain = ? AND token = ?")
       .run(now + cooldown, row.chain, row.token);
+    const cooling = this.cooling();
+    for (const r of cooling.slice(0, Math.max(0, cooling.length - MAX_COOLING))) this.remove(r.chain, r.token);
     const message = err instanceof Error ? err.message : String(err);
     this.deps.log?.(
       `Liquidity of ${row.token} on ${CHAINS[row.chain].name} was not measured after ${attempts} tries: ${message}. Next try in ${Math.round(cooldown / 60_000)} min.`,

@@ -491,6 +491,19 @@ describe("errors", () => {
     expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xc000)) }, { priority: PRIORITY.buySoon })).toBe("queued");
   });
 
+  it("a full queue of waiting tokens gives a place to one about to be bought, never to a look", () => {
+    const w = watch(assessing());
+    const all = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xd000 + i)));
+    for (const t of all) w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.basket });
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xe000)) })).toBe("skipped");
+    const soon = token("ethereum", addr(0xe001));
+    expect(w.enqueue({ chain: "ethereum", address: soon }, { priority: PRIORITY.buySoon })).toBe("queued");
+    expect(w.position("ethereum", soon)).toBe(1);
+    expect(w.pending()).toBe(MAX_QUEUE);
+    expect(w.isQueued("ethereum", all.at(-1)!)).toBe(false);
+    expect(w.isQueued("ethereum", all[0]!)).toBe(true);
+  });
+
   it("a venue that answered nothing at any size is a failure, and the last good measurement stays", async () => {
     const t = token("ethereum", addr(33));
     const good = tradability("ethereum", t, ago(13), "TRADABLE", [10, 100]);
