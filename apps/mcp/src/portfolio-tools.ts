@@ -120,7 +120,7 @@ export function portfolioAdminTools(): Tool[] {
       name: "fund_strategy",
       title: "Put wallet money into a strategy's pot",
       description:
-        "Adds money already on the strategy's wallet (get_strategy_funding) to its pot, and with runNow buys with the pot at once. In live mode that trades real funds: ask the owner first, naming the amount and the mode. The strategy must be enabled. Needs the admin scope.",
+        "Adds money already on the strategy's wallet (get_strategy_funding) to its pot, and with runNow buys with the pot at once. In live mode that trades real funds: ask the owner first, naming the amount and the mode. The strategy must be enabled. Counts toward the owner's daily limit for buying by keys (get_permissions shows what is left); if the rest of the pot is more than that, runNow adds the money, buys nothing and says so. Needs the admin scope.",
       inputSchema: {
         strategyId: idField("Strategy"),
         asset: assetField("What to add"),
@@ -135,7 +135,7 @@ export function portfolioAdminTools(): Tool[] {
       async run({ strategyId, ...body }, { api }) {
         const r = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/fund`, body, StrategyFundResult, { timeoutMs: 90_000 });
         return {
-          text: `Added ${r.added} base units to the pot; ${r.executions} buy(s) queued.${r.waitingReason ? ` Waiting: ${untrusted(r.waitingReason, 200)}` : ""}`,
+          text: `Added ${r.added} base units to the pot; ${r.executions} buy(s) queued.${r.waitingReason ? ` Waiting: ${untrusted(r.waitingReason, 400)}` : ""}`,
           data: { strategyId, ...r },
         };
       },
@@ -144,7 +144,7 @@ export function portfolioAdminTools(): Tool[] {
       name: "manage_execution",
       title: "Retry, cancel or release a buy",
       description:
-        "Acts on one execution (list_executions): retry a failed or skipped one, cancel one that is pending, held or quoted (a batch buy's money returns to the pot), or release a held one. Retrying can spend real funds in live mode: read its error first (lookup_error_code) and ask the owner. Retrying a withdrawal, or a buy paid to another address or the transfer after it, is the owner's alone. Needs the admin scope.",
+        "Acts on one execution (list_executions): retry a failed or skipped one, cancel one that is pending, held or quoted (a batch buy's money returns to the pot), or release a held one. Retrying can spend real funds in live mode: read its error first (lookup_error_code) and ask the owner. Retrying a withdrawal, or a buy paid to another address or the transfer after it, is the owner's alone. A buy started again counts toward the owner's daily limit for buying by keys. Needs the admin scope.",
       inputSchema: { executionId: idField("Execution"), action: z.enum(["retry", "cancel", "release"]) },
       outputSchema: { action: z.string(), execution: Execution },
       annotations: { ...ADDS, destructiveHint: true, openWorldHint: true },

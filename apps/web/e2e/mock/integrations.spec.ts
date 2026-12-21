@@ -91,7 +91,7 @@ test("integrations: an Admin key asks first and lists what it may and may never 
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E admin" })).toContainText(t("settings.keys.scopeAdmin"));
 });
 
-test("integrations: Full is offered first, says what it may and never may, and its daily limit is saved", async ({ page }) => {
+test("integrations: Full is offered first, says what it may and never may, and both daily limits are saved", async ({ page }) => {
   await page.goto("/settings/integrations");
   await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByText(t("settings.keys.canFull"))).toBeVisible();
@@ -101,10 +101,10 @@ test("integrations: Full is offered first, says what it may and never may, and i
   await expect(limit).toHaveValue("500");
   await limit.fill("-1");
   await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
-  await expect(page.getByText(t("settings.keys.sendLimitRange"))).toBeVisible();
+  await expect(page.getByText(t("settings.keys.limitRange"))).toBeVisible();
   await limit.fill("250");
   await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
-  await expect(page.getByText(t("settings.keys.sendLimitSaved"))).toBeVisible();
+  await expect(page.getByText(t("settings.keys.limitSaved"))).toBeVisible();
   await expect(limit).toHaveValue("250");
 
   // Raising it asks for the master password; lowering it, above, did not.
@@ -112,8 +112,20 @@ test("integrations: Full is offered first, says what it may and never may, and i
   await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
   const raise = page.getByRole("dialog");
   await raise.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
-  await raise.getByRole("button", { name: t("settings.keys.sendLimitRaiseAction") }).click();
+  await raise.getByRole("button", { name: t("settings.keys.limitRaiseAction") }).click();
   await expect(raise).toHaveCount(0);
+  await expect(limit).toHaveValue("300");
+
+  // The limit for buying is its own: saving it leaves the other as it was.
+  const buying = page.getByLabel(t("settings.keys.buyLimit"), { exact: true });
+  await expect(buying).toHaveValue("500");
+  await buying.fill("600");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(raise).toContainText(t("settings.keys.buyLimitRaiseDesc"));
+  await raise.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await raise.getByRole("button", { name: t("settings.keys.limitRaiseAction") }).click();
+  await expect(raise).toHaveCount(0);
+  await expect(buying).toHaveValue("600");
   await expect(limit).toHaveValue("300");
 
   await page.getByLabel(t("settings.keys.name")).fill("E2E full");

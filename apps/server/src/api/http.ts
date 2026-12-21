@@ -1,3 +1,4 @@
+import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import cookie from "@fastify/cookie";
@@ -99,8 +100,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
   [/.*/, /^\/api\/auth\/(link|admins|sessions)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
-  // The cap on what keys may send: raising it is never a key's.
-  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-sends$/],
+  // The limits on what keys may send and buy: raising them is never a key's.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-(sends|buys)$/],
   // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
@@ -242,6 +243,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   server.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError)
       return reply.code(err.status).send({ error: err.code, message: err.message, ...(err.nextAction ? { nextAction: err.nextAction } : {}) });
+    if (err instanceof KeyBuyLimitError) return reply.code(409).send({ error: err.code, message: err.message, nextAction: err.nextAction });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
     if (err instanceof TooManyPasswordsError) return reply.code(429).send({ error: "too_many_attempts", message: err.message });
     if (err instanceof VaultLockedError)

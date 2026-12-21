@@ -43,6 +43,7 @@ import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, t
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { keyBuyLimit } from "../engine/key-buys.ts";
 import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
 import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -308,6 +309,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         send: owner || scope === "full",
       },
       sendLimit: scope === "full" ? keySendLimit(app.store, modeOf(app)) : null,
+      buyLimit: !owner && (scope === "admin" || scope === "full") ? keyBuyLimit(app.store, modeOf(app)) : null,
       vaultUnlocked: app.vault.unlocked,
       tradingMode: settings.tradingMode,
       killSwitch: settings.killSwitch,
@@ -372,21 +374,26 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     return settingsView(app, req.principal);
   });
 
-  // The most API keys may send in a day (ADR 0009). Owner only: a key that could raise it would have no limit.
-  r.patch("/api/settings/key-sends", { schema: { body: KeySendChange, response: { 200: Settings } } }, async (req) => {
-    requireOwner(req);
-    const { password, ...after } = req.body;
-    if (after.dailyUsd > app.store.getSettings().keySends.dailyUsd) await withPassword(req, password, "raise the limit for sends by API keys");
-    const before = app.store.getSettings().keySends;
-    app.store.updateSettings({ keySends: after });
-    app.bus.log("warn", "settings.audit", `Daily limit for sends by API keys: $${after.dailyUsd}`, {
-      by: req.principal?.address ?? "local",
-      ip: req.ip,
-      before,
-      after,
+  // The most API keys may send, and may spend on buying, in a day (ADR 0009). Owner only: a key that could raise them would have no limit.
+  for (const { path, setting, what } of [
+    { path: "/api/settings/key-sends", setting: "keySends", what: "sends" },
+    { path: "/api/settings/key-buys", setting: "keyBuys", what: "buying" },
+  ] as const) {
+    r.patch(path, { schema: { body: KeySendChange, response: { 200: Settings } } }, async (req) => {
+      requireOwner(req);
+      const { password, ...after } = req.body;
+      if (after.dailyUsd > app.store.getSettings()[setting].dailyUsd) await withPassword(req, password, `raise the limit for ${what} by API keys`);
+      const before = app.store.getSettings()[setting];
+      app.store.updateSettings({ [setting]: after });
+      app.bus.log("warn", "settings.audit", `Daily limit for ${what} by API keys: $${after.dailyUsd}`, {
+        by: req.principal?.address ?? "local",
+        ip: req.ip,
+        before,
+        after,
+      });
+      return settingsView(app, req.principal);
     });
-    return settingsView(app, req.principal);
-  });
+  }
 
   r.post(
     "/api/settings/sources/rpc-test",

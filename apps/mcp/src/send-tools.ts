@@ -104,7 +104,7 @@ export function sendTools(): Tool[] {
       name: "execute_convert",
       title: "Convert balances into one asset, as previewed",
       description:
-        "Executes exactly the plan preview_convert returned: swaps the listed free balances into one asset and leaves it on the wallet or sends it to the previewed recipient (the owner's wallets or the address book only). Sells what is listed; in live mode this moves real funds. Call it only after the owner said yes to that plan and mode in this conversation. A price or fee outside the previewed bounds answers plan_changed: preview again and ask again. What leaves the wallet counts toward the owner's daily limit for keys. Follow it with get_convert_status. Needs the full scope.",
+        "Executes exactly the plan preview_convert returned: swaps the listed free balances into one asset and leaves it on the wallet or sends it to the previewed recipient (the owner's wallets or the address book only). Sells what is listed; in live mode this moves real funds. Call it only after the owner said yes to that plan and mode in this conversation. A price or fee outside the previewed bounds answers plan_changed: preview again and ask again. What is swapped counts toward the owner's daily limit for buying by keys, and what leaves the wallet toward the one for sends. Follow it with get_convert_status. Needs the full scope.",
       inputSchema: {
         confirmation: ConvertConfirmation.describe("The confirmation of preview_convert, unchanged."),
         idempotencyKey: idempotencyField,

@@ -524,6 +524,18 @@ const MIGRATIONS: string[] = [
     SELECT token_hash, lower(hex(randomblob(12))), address, kind, expires_at FROM sessions_v24;
   DROP TABLE sessions_v24;
   `,
+  // v26 (ADR 0009): free money API keys put into strategies, by the credit it became: what the daily limit for buying by keys counts, and
+  // what tells that money from the rest when a key spends the pot.
+  `
+  CREATE TABLE key_funding (
+    credit_id TEXT PRIMARY KEY,
+    key_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    usd REAL NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX key_funding_created ON key_funding (created_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

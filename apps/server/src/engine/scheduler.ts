@@ -17,6 +17,7 @@ import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
@@ -98,6 +99,13 @@ export interface TokenMinimums {
 
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
 export type RunForce = false | "owner" | "agent";
+
+/** A batch planned and not yet committed. */
+interface PlannedBatch {
+  s: StrategyRow;
+  group: PotGroup;
+  plan: BatchPlan;
+}
 
 /**
  * Retry storm: this many buys planned within the window and none confirmed means the strategy keeps planning money that can't be
@@ -211,16 +219,25 @@ export class BatchScheduler {
    * owner forces also buys stock legs outside the US session; one an API key forces keeps them waiting for the open, so an
    * agent can't move a stock buy out of the session the owner chose.
    */
-  async run(s: StrategyRow, force: RunForce): Promise<string[]> {
+  async run(s: StrategyRow, force: RunForce, key: KeyBuyer | null = null): Promise<string[]> {
+    if (!key) return this.runLanes(s, force, null);
+    // A key's run is held to the limit as a whole: every lane is planned first, then all of it is queued, or nothing.
+    const planned: PlannedBatch[] = [];
+    await this.runLanes(s, force, planned);
+    return this.commitForKey(planned, force === "owner", key);
+  }
+
+  /** With `planned`, the batches are collected there instead of committed. */
+  private async runLanes(s: StrategyRow, force: RunForce, planned: PlannedBatch[] | null): Promise<string[]> {
     // A strategy with lanes runs once per lane, each on its own view (engine/lanes.ts); one on a single chain runs as it always did.
     const views = s.lane ? [] : laneViews(this.store, s);
-    if (views.length === 0) return this.runLane(s, force);
+    if (views.length === 0) return this.runLane(s, force, planned);
     // One lane failing doesn't hold back the others; the first failure is reported once every lane has had its turn.
     const created: string[] = [];
     let failure: unknown = null;
     for (const view of views) {
       try {
-        created.push(...(await this.runLane(view, force)));
+        created.push(...(await this.runLane(view, force, planned)));
       } catch (err) {
         // The lane says why it waits (the strategy's state names its chain), instead of the primary lane carrying a reason that isn't its own.
         this.wait(view, errorMessage(err));
@@ -234,7 +251,47 @@ export class BatchScheduler {
     return created;
   }
 
-  private async runLane(s: StrategyRow, force: RunForce): Promise<string[]> {
+  /** Queues what a key's run planned, if the limit for buying by keys has room for all of it (ADR 0009). */
+  private async commitForKey(planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
+    const spends = planned.map(({ s, group, plan }) => ({ s, group, plan, usdPerUnit: new Map<string, number>() }));
+    for (const { s, group, plan, usdPerUnit } of spends) {
+      if (group.simulated) continue;
+      for (const asset of new Set([...plan.pot.keys(), ...[...plan.reserved.values()].flat().map((c) => c.asset)])) {
+        const unit = 10n ** BigInt(await this.catalog.decimals(s.chain, asset));
+        const usd = await this.prices.limitValueUsd(s.chain, asset, unit).catch(() => null);
+        if (usd === null) throw noBuyPrice();
+        usdPerUnit.set(asset, usd / Number(unit));
+      }
+    }
+    // Nothing is awaited from here on: the limit read now still holds when the last batch is queued.
+    let total = 0;
+    const batches = spends.map(({ s, group, plan, usdPerUnit }) => {
+      const counted = countedShare(this.store, key.mode, [...plan.credits, ...[...plan.reserved.values()].flat()]);
+      const usdOf = (asset: string, amount: bigint) => Number(amount) * (usdPerUnit.get(asset) ?? 0) * (1 - (counted.get(asset) ?? 0));
+      const stable = STABLECOINS[s.chain]?.[0];
+      for (const b of batchBuys(plan)) {
+        const stays = b.leg.token === CASH && (!stable || isStable(s.chain, b.assetIn));
+        if (!b.kept && !stays) total += usdOf(b.assetIn, b.amount);
+      }
+      if (plan.gasTopUp) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
+      return { s, group, plan, mark: group.simulated ? null : (asset: string, amount: bigint): KeyBuy => ({ ...key, usd: usdOf(asset, amount) }) };
+    });
+    assertKeyBuyLimit(this.store, key.mode, total);
+    const created: string[] = [];
+    let failure: unknown = null;
+    for (const { s, group, plan, mark } of batches) {
+      try {
+        created.push(...this.commitBatch(s, group.simulated, plan, forced, null, mark).ids);
+        this.wait(s, null);
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+    if (failure !== null) throw failure;
+    return created;
+  }
+
+  private async runLane(s: StrategyRow, force: RunForce, planned: PlannedBatch[] | null): Promise<string[]> {
     // Book-keeping only (nothing is bought or signed), so no pause, wallet switch or schedule holds it back.
     await this.keepCash(s);
     // A cooldown or a retry storm holds back the scheduled run, not one the owner or an agent forces; on a strategy with lanes it holds
@@ -267,6 +324,10 @@ export class BatchScheduler {
         const until = Date.now() + NO_GAS_PAUSE_MS;
         this.store.setKv(cooldownKey(s.id, s.lane), { until, reason: noGas });
         this.wait(s, `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${noGas}`);
+        continue;
+      }
+      if (planned) {
+        planned.push({ s, group, plan });
         continue;
       }
       created.push(...this.commit(s, group, plan, force === "owner"));
@@ -1181,6 +1242,8 @@ export class BatchScheduler {
     plan: BatchPlan,
     forced: boolean,
     run: { id: string; mode: "paper" | "live" } | null,
+    /** Started by an API key: what each swap counts toward the limit for buying by keys. */
+    keyBuy: ((asset: string, amount: bigint) => KeyBuy) | null = null,
   ): { batchId: string; ids: string[] } {
     const group = { simulated };
     const batchId = randomUUID();
@@ -1272,7 +1335,11 @@ export class BatchScheduler {
           assetIn: plan.gasTopUp.asset,
           assetOut: NATIVE,
           amountIn: plan.gasTopUp.amount.toString(),
-          params: { feeLevel: s.feeLevel, slippageBps: Math.max(s.slippageBps, 100) },
+          params: {
+            feeLevel: s.feeLevel,
+            slippageBps: Math.max(s.slippageBps, 100),
+            ...(keyBuy ? { apiBuy: keyBuy(plan.gasTopUp.asset, plan.gasTopUp.amount) } : {}),
+          },
         });
         if (e) ids.push(e.id);
       }
@@ -1374,6 +1441,7 @@ export class BatchScheduler {
               // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.
               // …in the mode it was confirmed for: a run confirmed on paper never trades live after a switch, and the reverse.
               ...(run ? { runId: run.id, runMode: run.mode } : {}),
+              ...(keyBuy ? { apiBuy: keyBuy(asset, buy.amount) } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
               ...(forced ? { forced: true } : {}),
             },

@@ -30,8 +30,10 @@ import {
   TrustTier,
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
+import type { FastifyRequest } from "fastify";
+import { assertKeyBuyLimit, countedShareOf, isKeyCountedBuy, type KeyBuy, keyBuyOf, setKeyBuy } from "../engine/key-buys.ts";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
-import { assertSameMode, walletTurn } from "./funding.ts";
+import { assertSameMode, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { feeReserveOf, transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { isBlockedAddress } from "../engine/primary-wallet.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
@@ -182,7 +184,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return { items: page.items.map(publicExecution), total: page.total };
   });
 
-  const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string) => {
+  /** What starting this again by a key counts toward the limit for buying by keys; null when it doesn't: the owner's, or not a buy. */
+  const buyAgain = async (req: FastifyRequest, e: ExecutionRow | null): Promise<KeyBuy | null> => {
+    const key = keyBuyer(app, req);
+    if (!key || !e || !isKeyCountedBuy(e)) return null;
+    const usd = await keyBuyUsd(app, e.chain, e.assetIn, BigInt(e.amountIn));
+    return { ...key, usd: usd * (1 - countedShareOf(app.store, key.mode, e)) };
+  };
+  const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string, buy: KeyBuy | null = null) => {
     const e = app.store.getExecution(id);
     if (!e) throw new HttpError(404, "not_found", "Execution not found");
     if (!from.includes(e.status)) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that is ${e.status}`);
@@ -203,6 +212,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         nextAttemptAt: 0,
         ...(verb === "retry" ? { attempts: 0 } : {}),
       });
+      if (moved && to === "pending" && (buy || keyBuyOf(moved))) setKeyBuy(app.store, id, buy);
       // Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one.
       if (moved && verb === "retry") {
         app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
@@ -262,13 +272,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     }
     const retryable = target && (target.status === "failed" || target.status === "skipped");
     const w = retryable && ["withdraw", "manual_buy", "forward"].includes(target.kind) ? app.store.getWallet(target.walletId) : undefined;
-    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    const buy = retryable ? await buyAgain(req, target) : null;
+    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
       if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
       if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
-      return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+      return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
@@ -277,12 +288,18 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   });
   r.post("/api/executions/:id/release", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
-    return transition(req.params.id, ["held"], "pending", "release");
+    return transition(req.params.id, ["held"], "pending", "release", await buyAgain(req, app.store.getExecution(req.params.id)));
   });
   r.post("/api/executions/release-all", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
     requireAdmin(req);
     const held = app.store.executionsByStatus(["held"]);
-    for (const e of held) transition(e.id, ["held"], "pending", "release");
+    const buys = new Map<string, KeyBuy | null>();
+    for (const e of held) buys.set(e.id, await buyAgain(req, e));
+    // All of them or none: no await from here on.
+    const usd = [...buys.values()].reduce((sum, b) => sum + (b?.usd ?? 0), 0);
+    const key = keyBuyer(app, req);
+    if (key) assertKeyBuyLimit(app.store, key.mode, usd);
+    for (const e of held) transition(e.id, ["held"], "pending", "release", buys.get(e.id));
     return { count: held.length };
   });
   r.post("/api/executions/cancel-held", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
@@ -325,7 +342,11 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
       if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      const key = keyBuyer(app, req);
+      const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
       assertSameMode(app, mode);
+      // No await between the limit and the insert: two at once can't both take the last of it.
+      if (buy) assertKeyBuyLimit(app.store, buy.mode, buy.usd);
       return app.store.insertExecution({
         kind: "manual_buy",
         mode,
@@ -345,6 +366,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           maxPriceImpactBps: 1_000,
           runMode: mode,
           ...(to ? { delivery: req.body.delivery } : {}),
+          ...(buy ? { apiBuy: buy } : {}),
         },
       })!;
     });

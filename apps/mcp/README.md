@@ -10,9 +10,9 @@ flowchart LR
     mcp -- "HTTP + API key" --> api{"diversify API<br>checks the key's scope"}
     api --> read["read: overview, wallets, balances,<br>address book, strategies, tokens,<br>activity, quotes, batch previews"]
     api --> control["control: + strategy on and off,<br>emergency stop and resume"]
-    api --> admin["admin: + baskets, strategies, settings,<br>token import, new derived wallets,<br>simulated deposits, run a strategy now"]
-    api --> full["full: + send or convert free balances<br>to own wallets and the address book,<br>within the owner's daily limit"]
-    api -. "403 for every key" .-> owner["Owner only: live mode, any other withdrawal,<br>the limit for keys, address-book changes, keys and the vault,<br>watch-only and imported wallets, vaults,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
+    api --> admin["admin: + baskets, strategies, settings,<br>token import, new derived wallets,<br>simulated deposits, run a strategy now,<br>buying within the owner's daily limit"]
+    api --> full["full: + send or convert free balances<br>to own wallets and the address book,<br>within its own daily limit"]
+    api -. "403 for every key" .-> owner["Owner only: live mode, any other withdrawal,<br>the limits for keys, address-book changes, keys and the vault,<br>watch-only and imported wallets, vaults,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
 ```
 
 Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `requireOwner` in
@@ -24,8 +24,8 @@ Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `r
 2. In the admin panel open **Settings > API keys** and create a key. Copy the secret when it is shown: it is displayed once. The panel offers `full`; pick a narrower scope for a client that needs less:
    - `read`: every read tool, quotes, previews and token analysis.
    - `control`: also enable or disable strategies, emergency stop and resume.
-   - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now.
-   - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within the daily limit you set next to the keys ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have.
+   - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now. What keys spend on buying and funding strategies stays within the daily limit you set next to the keys.
+   - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within its own daily limit ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have.
 3. Register the server with your client (below).
 
 Environment:
@@ -181,7 +181,7 @@ There is no tool to switch between paper and live mode, send anywhere outside th
 
 Reasons:
 
-- An assistant reads untrusted text all the time: token names and symbols, event messages, web pages. Anything that can move funds from a chat is a path for prompt injection to move funds. That is why sending (scope `full`) is bounded on the server: free balances only, to addresses the owner already chose, under a daily limit, each with a preview, an audit row and a Telegram message. The worst a poisoned token description can do by sending is move money between the owner's own addresses. The limit doesn't cover trading or funding a strategy (`admin` and up): a misled agent could buy a worthless token with free money and pots, or fund a strategy that forwards to an address you chose. Each funding by a key is audited and sent to Telegram.
+- An assistant reads untrusted text all the time: token names and symbols, event messages, web pages. Anything that can move funds from a chat is a path for prompt injection to move funds. That is why sending (scope `full`) is bounded on the server: free balances only, to addresses the owner already chose, under a daily limit, each with a preview, an audit row and a Telegram message. The worst a poisoned token description can do by sending is move money between the owner's own addresses. Buying and funding strategies (`admin` and up) has a daily limit of its own ($500 by default), all keys together: a misled agent can lose that much a day on a worthless token. It does not cover what the engine buys later on its schedule with a basket or limits a key changed. Each funding by a key is audited and sent to Telegram.
 - What else remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book, and only the owner sets a strategy's destination. Going live needs a human, `DIVERSIFY_ALLOW_LIVE` on the server and a typed confirmation in the panel.
 - Strategies are created disabled and `create_strategy` and `update_strategy` cannot enable them. The guide and prompts require the agent to show the plan and get explicit approval before `set_strategy_enabled`.
 - Keys never leave the server, so a leaked MCP config cannot leak them. A leaked `read` key exposes balances and history; an `admin` key can also change configuration and a `full` key can move free money between your own addresses, so give it only to a client you trust and revoke any key in Settings > API keys.
@@ -195,7 +195,7 @@ Failures come back as tool errors (`isError`) with a message the model can act o
 - `401` bad or revoked key: check `DIVERSIFY_API_KEY`.
 - `403` key scope too low, or an action reserved for the owner.
 - `404` unknown id or token; `400` or `422` invalid input, with the server's message; `409` refused by the engine's state (kill switch on, empty pot, basket in use).
-- `409` `plan_mismatch`, `plan_expired`, `plan_changed`: preview again. `send_limit`: over the owner's daily limit. `idempotency_conflict`: that id was used for another request.
+- `409` `plan_mismatch`, `plan_expired`, `plan_changed`: preview again. `send_limit`, `buy_limit`: over the owner's daily limit for sends or for buying by keys; only the owner raises it. `idempotency_conflict`: that id was used for another request.
 - A write that can't be repeated safely and timed out or met a 5xx may have gone through: it answers `retryable: false` and asks to read the state first.
 - Cannot reach the server or timeout (15 s, up to 90 s for token analysis and previews): check that diversify is running and `DIVERSIFY_URL`.
 - Unexpected response shape: the MCP server and the diversify API are out of sync; update both.
