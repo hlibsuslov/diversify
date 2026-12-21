@@ -84,6 +84,15 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
     expect(await at(16 * 60_000).limitValueUsd("ethereum", TOKEN, fair)).toBeNull();
   });
 
+  it("Jupiter is still held to an old price of ours: nothing else vouches for its quote", async () => {
+    const old = { limitValueUsd: async () => null, valueUsd: prices(1).limitValueUsd } as unknown as PriceService;
+    const jupiter = (out: bigint) => ({ ...quoteOf(undefined, out), dex: "jupiter" }) as SwapQuote;
+    expect(await run(jupiter(fair / 2n), null, {}, old)).toMatchObject({ ok: false, code: "independent_price", limitHit: { limit: 3 } });
+    expect(await run(jupiter(fair), null, {}, old)).toMatchObject({ ok: true });
+    // An on-chain route has the comparison with every venue instead (executor.ts).
+    expect(await run(quoteOf(undefined, fair / 2n), null, {}, old)).toMatchObject({ ok: true });
+  });
+
   it("the pinned on-chain route is the best of every pool: without a price of ours it passes", async () => {
     expect(await run(quoteOf(undefined, fair), null)).toMatchObject({ ok: true });
   });

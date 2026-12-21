@@ -424,8 +424,9 @@ describe("retrying a deferred buy", () => {
   it("a plain skip of a batch buy gives its money back too, once, and pauses the strategy instead of planning it again at once", async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, { percentBps: 10_000, triggerAssets: [NATIVE] });
-    app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: (5n * E18).toString() } });
     const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    // Raised after the batch was planned: the planner leaves out what is under the reserve (swap-retry.test.ts), the executor checks again.
+    app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: (5n * E18).toString() } });
     expect((await app.executor.drive(e!.id)).status).toBe("skipped"); // balance within the gas reserve
     expect(app.store.returnedCredit(e!.id)).toMatchObject({ asset: NATIVE, amount: e!.amountIn });
     expect((await call("POST", `/api/executions/${e!.id}/retry`)).status).toBe(409);

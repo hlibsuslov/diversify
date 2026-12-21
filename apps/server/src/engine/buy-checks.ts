@@ -140,11 +140,12 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   // nothing on-chain anchors its minimum: without a price of ours to hold it against, it is refused.
   const offChainVenue = quote.venue !== undefined && OFF_CHAIN_EVM_VENUES.has(quote.venue);
   const aggregator = quote.dex === "jupiter" || offChainVenue;
+  // Nothing else vouches for a Jupiter quote, so an old price of ours still holds it: that can only keep a buy back.
+  const ourUsd = async (asset: string, amount: bigint): Promise<number | null> =>
+    (await deps.prices.limitValueUsd(i.chain, asset, amount).catch(() => null)) ??
+    (quote.dex === "jupiter" ? await deps.prices.valueUsd(i.chain, asset, amount).catch(() => null) : null);
   const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
-    const [inUsd, outUsd] = await Promise.all([
-      deps.prices.limitValueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
-      deps.prices.limitValueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
-    ]);
+    const [inUsd, outUsd] = await Promise.all([ourUsd(quote.assetIn, quote.amountIn), ourUsd(quote.assetOut, quote.expectedOut)]);
     if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0)) {
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
