@@ -34,10 +34,8 @@ const quoteResponse = (inputMint: string, outputMint: string, inAmount: string) 
   routePlan: [{ swapInfo: { ammKey: addr(20), label: "Raydium CLMM", inputMint, outputMint, inAmount, outAmount: "80611927" }, percent: 100, bps: null }],
 });
 
-/** A real unsigned transaction (from buildTransfer) stands in for the one Jupiter would return. */
-async function unsignedFor(wallet: string): Promise<string> {
-  return jupiterLikeTx(wallet);
-}
+/** What Jupiter would return for the quote below: 5 units of `inputMint` into SOL. */
+const swapOf = (inputMint: string) => jupiterLikeTx(WALLET.address, [], 1_000n, { inputMint, outputMint: WSOL, inAmount: 5_000_000n, quotedOut: 80_615_000n });
 
 async function quoted(assetIn: string, assetOut: string, amountIn: bigint): Promise<SwapQuote> {
   mockNetwork({ http: () => json(quoteResponse(assetIn === "native" ? WSOL : assetIn, assetOut === "native" ? WSOL : assetOut, amountIn.toString())) });
@@ -57,7 +55,7 @@ describe("buildSwap fee levels", () => {
   ];
   it.each(cases)("level %s asks Jupiter for %s capped at %i lamports", async (feeLevel, priorityLevel, maxLamports) => {
     const q = await quoted(JUP, "native", 5_000_000n);
-    const swapTransaction = await unsignedFor(WALLET.address);
+    const swapTransaction = await swapOf(JUP);
     const net = mockNetwork({
       http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
       rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
@@ -72,7 +70,7 @@ describe("buildSwap fee levels", () => {
 
   it("derives the caps from the configured standard cap: economy never exceeds it, fast is five times it", async () => {
     const q = await quoted(JUP, "native", 5_000_000n);
-    const swapTransaction = await unsignedFor(WALLET.address);
+    const swapTransaction = await swapOf(JUP);
     const capsFor = async (cap: number) => {
       const out: Record<string, number> = {};
       for (const level of ["economy", "standard", "fast"] as const) {
@@ -103,7 +101,7 @@ describe("native output (gas top-up)", () => {
 
   it("asks Jupiter to unwrap into the wallet and remembers that the output is native", async () => {
     const q = await quoted(USDC, "native", 5_000_000n);
-    const swapTransaction = await unsignedFor(WALLET.address);
+    const swapTransaction = await swapOf(USDC);
     // Jupiter's height is not used: too low, it would declare the swap expired while it can still land.
     const net = mockNetwork({
       http: () => json({ swapTransaction, lastValidBlockHeight: 7 }),
@@ -337,7 +335,7 @@ describe("transfer fee levels", () => {
   });
 
   it("leaves a swap alone: its priority fee was fixed by Jupiter when it was built", async () => {
-    const swapTransaction = await unsignedFor(WALLET.address);
+    const swapTransaction = await swapOf(JUP);
     const tx: PreparedTx = { label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 1, outAsset: JUP } };
     const d = driver();
     const economy = await d.sign(tx, WALLET.secret, { feeLevel: "economy" });

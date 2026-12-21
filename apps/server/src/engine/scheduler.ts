@@ -255,7 +255,7 @@ export class BatchScheduler {
         this.wait(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot");
         continue;
       }
-      const plan = await this.plan(s, group, force !== false, force === "owner");
+      const plan = await this.planSpendable(s, group, force !== false, force === "owner");
       if (typeof plan === "string") {
         this.wait(s, plan);
         continue;
@@ -335,7 +335,7 @@ export class BatchScheduler {
     const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated) ?? groups[0];
     if (!group) return "The pot is empty";
-    return this.plan(s, group, true, true, true);
+    return this.planSpendable(s, group, true, true, true);
   }
 
   /** Forgets why a strategy waited: its configuration changed, or it was switched off (the next tick says it again). */
@@ -353,7 +353,7 @@ export class BatchScheduler {
     const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated);
     if (!group) return "The pot is empty";
-    return this.plan(s, group, false, false);
+    return this.planSpendable(s, group, false, false);
   }
 
   /**
@@ -506,6 +506,54 @@ export class BatchScheduler {
     }
     const usd = usdByAsset ? [...usdByAsset.values()].reduce((sum, v) => sum + v, 0) : null;
     return { simulated, credits, byAsset, usdByAsset, usd };
+  }
+
+  /**
+   * The plan, without the chain's coin the wallet can't spare above its gas reserve: the executor would refuse that part and give it back,
+   * and the next tick would plan it again. It stays open in the pot, whole, until more coin arrives.
+   */
+  private async planSpendable(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational = false): Promise<BatchPlan | string> {
+    const plan = await this.plan(s, group, force, ownerForced, informational);
+    if (typeof plan === "string" || group.simulated) return plan;
+    const spent = new Set([...plan.credits, ...[...plan.reserved.values()].flat()].filter((c) => c.asset === NATIVE).map((c) => c.id));
+    const room = spent.size > 0 ? await this.spareCoin(s) : null;
+    if (room === null) return plan;
+    let left = room;
+    let cut = false;
+    const credits: CreditRow[] = [];
+    for (const c of group.credits) {
+      if (!spent.has(c.id)) {
+        credits.push(c);
+        continue;
+      }
+      const amount = BigInt(c.amount);
+      const part = amount < left ? amount : left;
+      left -= part;
+      if (part < amount) cut = true;
+      if (part > 0n) credits.push({ ...c, amount: part.toString() });
+    }
+    if (!cut) return plan;
+    if (credits.length === 0) return `Waiting for more ${CHAINS[s.chain].nativeSymbol}: what the pot holds is within the gas reserve`;
+    return this.plan(s, await this.potOf(s, credits, false), force, ownerForced, informational);
+  }
+
+  /** The chain's coin the lane's wallet can spend above its gas reserve and what is already planned from it; null: unknown, or a vault (its operator pays gas). */
+  private async spareCoin(s: StrategyRow): Promise<bigint | null> {
+    const wallet = this.store.getWallet(s.walletId);
+    if (!wallet || wallet.keySource === "contract") return null;
+    const balance = await this.chains
+      .get(s.chain)
+      .getBalance(wallet.address, NATIVE)
+      .catch(() => null);
+    if (balance === null) return null;
+    const planned = this.store.db
+      .prepare(
+        "SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') AND COALESCE(json_extract(params, '$.simulated'), 0) = 0",
+      )
+      .all(wallet.id, NATIVE) as { amount_in: string }[];
+    const reserve = BigInt(this.store.getSettings().gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
+    const spare = planned.reduce((rest, e) => rest - BigInt(e.amount_in), balance - reserve);
+    return spare > 0n ? spare : 0n;
   }
 
   /**
@@ -1157,6 +1205,24 @@ export class BatchScheduler {
         throw new Error("Strategy changed while planning; will retry");
       const reservedCredits = [...plan.reserved.values()].flat();
       const spent = [...plan.credits, ...reservedCredits];
+      // A credit the plan spends only a part of (planSpendable): the rest is a credit of this batch's, still the same money's.
+      const open = new Map(this.potCredits(s).map((c) => [c.id, c]));
+      for (const c of spent) {
+        const whole = open.get(c.id);
+        const rest = whole ? BigInt(whole.amount) - BigInt(c.amount) : 0n;
+        if (rest <= 0n) continue;
+        this.store.addCredit({
+          strategyId: s.id,
+          walletId: s.walletId,
+          depositId: null,
+          asset: c.asset,
+          amount: rest.toString(),
+          note: "Left in the pot: within the wallet's gas reserve",
+          simulated: group.simulated,
+          reservedFor: c.reservedFor,
+          sourceBatchId: batchId,
+        });
+      }
       const taken = this.store.consumeCredits(
         spent.map((c) => c.id),
         batchId,

@@ -35,7 +35,8 @@ const TTL_MS = 5 * 60_000;
 const LIMIT_MAX_AGE_MS = 15 * 60_000;
 
 export class PriceService {
-  private cache = new Map<string, { price: number | null; at: number }>();
+  /** `readAt`: when the market price in the entry was read, kept with it so that no limit takes an old price for a fresh one. */
+  private cache = new Map<string, { price: number | null; readAt: number | null; at: number }>();
   private catalog: TokenCatalog;
 
   constructor(catalog: TokenCatalog) {
@@ -49,9 +50,10 @@ export class PriceService {
     if (!lookup) return null; // testnets: no meaningful USD price
     const k = `${chain}:${lookup}`;
     const hit = this.cache.get(k);
-    if (hit && Date.now() - hit.at < TTL_MS) return hit.price;
+    // A newer price stored since (another refresh) replaces the entry.
+    if (hit && Date.now() - hit.at < TTL_MS && hit.readAt === this.catalog.marketReadAt(chain, lookup)) return hit.price;
     const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
-    this.cache.set(k, { price, at: Date.now() });
+    this.cache.set(k, { price, readAt: this.catalog.marketReadAt(chain, lookup), at: Date.now() });
     return price;
   }
 

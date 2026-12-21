@@ -398,6 +398,8 @@ export class Executor {
     }
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
+    // Written by an older version after one low balance read: a refused buy gives all of its money back now (clampToBalance).
+    if (e.params.unbackedAmount !== undefined) this.setParams(e, { unbackedAmount: undefined });
     // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
     // back to the pot, so one token that can't be bought costs no quotes and holds up nothing else.
     const blocked =

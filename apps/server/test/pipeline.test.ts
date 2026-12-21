@@ -214,8 +214,9 @@ describe("deposit → buy pipeline (simulator)", () => {
   it("never spends the gas reserve", async () => {
     const w = await setupWallet();
     await strategy(w.id, { percentBps: 10_000, triggerAssets: [NATIVE] }); // named explicitly: native is money to invest, not gas
+    const [e] = await deposit(w.id, NATIVE, 2n * E18); // balance 3
+    // Raised after the batch was planned: the planner leaves out what is under the reserve (swap-retry.test.ts), the executor checks again.
     app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: (5n * E18).toString() } });
-    const [e] = await deposit(w.id, NATIVE, 2n * E18); // balance 3 < reserve 5
     const done = await app.executor.drive(e!.id);
     expect(done.status).toBe("skipped");
     expect(done.error).toMatch(/gas reserve/);
