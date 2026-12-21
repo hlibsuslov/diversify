@@ -250,10 +250,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
     }
-    // A manual buy paid to another address moves money out, and its cap was counted when it was asked for: retrying is the owner's.
+    // A manual buy paid to another address moves money out, by itself or with the transfer after it; its cap was counted when it was
+    // asked for: retrying either is the owner's.
     if (target?.kind === "manual_buy" && target.toAddress) requireOwner(req, "retrying a buy paid to another address");
+    if (target?.kind === "forward" && target.parentId && app.store.getExecution(target.parentId)?.kind === "manual_buy") {
+      requireOwner(req, "retrying the transfer after a buy paid to another address");
+    }
     const retryable = target && (target.status === "failed" || target.status === "skipped");
-    const w = retryable && (target.kind === "withdraw" || target.kind === "manual_buy") ? app.store.getWallet(target.walletId) : undefined;
+    const w = retryable && ["withdraw", "manual_buy", "forward"].includes(target.kind) ? app.store.getWallet(target.walletId) : undefined;
     if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
@@ -316,9 +320,10 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
       if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      const mode = app.store.getSettings().tradingMode;
       return app.store.insertExecution({
         kind: "manual_buy",
-        mode: app.store.getSettings().tradingMode,
+        mode,
         status: "pending",
         chain: w.chain,
         walletId: w.id,
@@ -329,7 +334,13 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         assetOut,
         amountIn: req.body.amountIn,
         toAddress: to,
-        params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
+        params: {
+          slippageBps: req.body.slippageBps,
+          dex: req.body.dex,
+          maxPriceImpactBps: 1_000,
+          runMode: mode,
+          ...(to ? { delivery: req.body.delivery } : {}),
+        },
       })!;
     });
     app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CHAINS, ConvertExecuteRequest, ConvertPreview, ConvertRequest, ConvertResult } from "@diversify/shared";
+import { CHAINS, NATIVE, ConvertExecuteRequest, ConvertPreview, ConvertRequest, ConvertResult } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
@@ -24,14 +24,23 @@ import { auditKeySend, keyRecipient, keySource, limitAsHttp } from "./routes-sen
  * Closing a strategy with the pot action convert_send queues the same buys for exactly the pot it released (routes-lifecycle.ts).
  */
 /** What each input of a conversion that leaves the wallet counts toward the keys' cap: its value, its fees, and (once) the account rent. */
-function countedUsd(view: ConvertPreview): Map<string, number> | null {
+async function countedUsd(app: App, view: ConvertPreview): Promise<Map<string, number> | null> {
   const out = new Map<string, number>();
+  const value = (asset: string, amount: bigint) => app.prices.limitValueUsd(view.chain, asset, amount).catch(() => null);
+  // The fees and the rent were priced with the coin's price: it must be usable too.
+  if ((await value(NATIVE, 1n)) === null) return null;
   for (const [i, leg] of view.legs.entries()) {
-    if (leg.usdValue === null || leg.feeUsd === null || view.totals.rentUsd === null) return null;
-    out.set(leg.asset, leg.usdValue + leg.feeUsd + (i === 0 ? view.totals.rentUsd : 0));
+    const usd = await value(leg.asset, BigInt(leg.amount));
+    if (usd === null || leg.feeUsd === null || view.totals.rentUsd === null) return null;
+    out.set(leg.asset, usd + leg.feeUsd + (i === 0 ? view.totals.rentUsd : 0));
   }
   return out;
 }
+const NO_PRICE = {
+  code: "price_unknown",
+  message: "No current USD price for an input or its network fee: the daily limit can't be checked",
+  nextAction: "Leave that input out, or the owner converts it in the panel.",
+};
 const total = (m: ReadonlyMap<string, number>): number => [...m.values()].reduce((a, v) => a + v, 0);
 
 export function registerConvertRoutes(r: ZodApi, app: App): void {
@@ -47,7 +56,8 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
       if (!(err instanceof HttpError)) throw err;
       blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction ?? "" });
     }
-    const usd = plan.view.legs.length ? countedUsd(plan.view) : null;
+    const usd = await countedUsd(app, plan.view);
+    if (!usd) blockers.push(NO_PRICE);
     const over = usd && limitProblem(keySendLimit(app.store, plan.view.mode), total(usd));
     if (over) blockers.push({ code: "send_limit", message: over, nextAction: new KeySendLimitError().nextAction });
     if (blockers.length === plan.view.blockers.length) return plan.view;
@@ -183,14 +193,9 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
       if (!sender) return queueConvert(app.store, app.bus, w, queue, mode);
 
       const leaves = queue.to !== null;
-      const usd = leaves ? countedUsd(plan.view) : new Map<string, number>();
+      const usd = leaves ? await countedUsd(app, plan.view) : new Map<string, number>();
       if (!usd) {
-        throw new HttpError(
-          409,
-          "price_unknown",
-          "No USD price for an input or its network fee: the daily limit can't be checked",
-          "Leave that input out, or the owner converts it in the panel.",
-        );
+        throw new HttpError(409, NO_PRICE.code, NO_PRICE.message, NO_PRICE.nextAction);
       }
       try {
         // One transaction: the cap is read, the operation queued and the audit row written together, or none of it.

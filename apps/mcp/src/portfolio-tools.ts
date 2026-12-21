@@ -144,7 +144,7 @@ export function portfolioAdminTools(): Tool[] {
       name: "manage_execution",
       title: "Retry, cancel or release a buy",
       description:
-        "Acts on one execution (list_executions): retry a failed or skipped one, cancel one that is pending, held or quoted (a batch buy's money returns to the pot), or release a held one. Retrying can spend real funds in live mode: read its error first (lookup_error_code) and ask the owner. Retrying a withdrawal, or a buy paid to another address, is the owner's alone. Needs the admin scope.",
+        "Acts on one execution (list_executions): retry a failed or skipped one, cancel one that is pending, held or quoted (a batch buy's money returns to the pot), or release a held one. Retrying can spend real funds in live mode: read its error first (lookup_error_code) and ask the owner. Retrying a withdrawal, or a buy paid to another address or the transfer after it, is the owner's alone. Needs the admin scope.",
       inputSchema: { executionId: idField("Execution"), action: z.enum(["retry", "cancel", "release"]) },
       outputSchema: { action: z.string(), execution: Execution },
       annotations: { ...ADDS, destructiveHint: true, openWorldHint: true },

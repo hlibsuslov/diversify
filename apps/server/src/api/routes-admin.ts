@@ -38,8 +38,8 @@ import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { toHttp, vaultStatus } from "./routes-keys.ts";
-import { NOT_CONVERSION } from "../db/store.ts";
-import { keySendLimit } from "../engine/key-sends.ts";
+import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
 import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -393,7 +393,23 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.delete("/api/api-keys/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+    const { cancelled } = app.store.transaction(() => {
+      const key = app.store.db.prepare("SELECT name, scope FROM api_keys WHERE id = ?").get(req.params.id) as { name: string; scope: ApiKeyScope } | undefined;
+      app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+      const sends = cancelKeySends(app.store, req.params.id);
+      if (key) {
+        const [level, type] = key.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+        app.bus.log(level, type, `API key '${key.name}' revoked (${key.scope})`, {
+          by: req.principal?.address ?? "local",
+          ip: req.ip,
+          keyId: req.params.id,
+          cancelled: sends.cancelled.map((e) => e.id),
+          inFlight: sends.inFlight,
+        });
+      }
+      return sends;
+    });
+    for (const e of cancelled) app.bus.publish({ type: "execution", execution: publicExecution(e) });
     return { ok: true as const };
   });
 }

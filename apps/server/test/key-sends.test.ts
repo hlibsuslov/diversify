@@ -55,6 +55,8 @@ function addKey(scope: ApiKeyScope, name = `${scope} agent`): Headers {
   return { authorization: `Bearer ${secret}` };
 }
 
+const addKeyHeaders = (name: string): Headers => ({ authorization: `Bearer test-${name}` });
+
 const toCold = { kind: "address", address: COLD };
 const request = (usd: number | "max", extra: Record<string, unknown> = {}) => ({
   walletId: w.id,
@@ -310,7 +312,11 @@ describe("the preview", () => {
     const vault = app.store.insertWallet({ id: "vault-1", chain: "mock", address, label: "Vault", role: "deposit", secret, keySource: "contract" });
     expect((await preview(request(1, { walletId: vault.id }))).body.error).toBe("owner_required");
     expect((await preview(request(1, { to: { kind: "wallet", walletId: vault.id } }))).body.error).toBe("not_in_address_book");
+    // Chosen as the primary wallet it is still a vault.
+    expect((await call("PUT", "/api/primary-wallets/mock", { walletId: vault.id })).status).toBe(200);
+    expect((await preview(request(1, { to: { kind: "primary" } }))).body.error).toBe("not_in_address_book");
     await call("POST", "/api/address-book", { chain: "mock", address, label: "My vault", password: PASSWORD });
+    expect((await preview(request(1, { to: { kind: "primary" } }))).body.ready).toBe(true);
     expect((await preview(request(1, { to: { kind: "address", address } }))).body).toMatchObject({ ready: true, recipient: { kind: "address_book" } });
   });
 
@@ -323,9 +329,9 @@ describe("the preview", () => {
 
   it("blocks over the limit, without a price, and under the emergency stop", async () => {
     expect((await preview(request(501))).body.blockers.map((b) => b.code)).toEqual(["send_limit"]);
-    vi.spyOn(app.prices, "valueUsd").mockResolvedValue(null);
+    vi.spyOn(app.prices, "limitValueUsd").mockResolvedValue(null);
     expect((await preview(request(1))).body.blockers.map((b) => b.code)).toEqual(["price_unknown"]);
-    vi.mocked(app.prices.valueUsd).mockRestore();
+    vi.mocked(app.prices.limitValueUsd).mockRestore();
     app.store.updateSettings({ killSwitch: true });
     expect((await preview(request(1))).body).toMatchObject({ ready: false, blockers: [{ code: "kill_switch" }] });
   });
@@ -434,9 +440,66 @@ describe("execute", () => {
     expect((await preview(request(150))).body.blockers.map((b) => b.code)).toEqual(["send_limit"]);
     app.store.transitionExecution(first.body.execution.id, ["pending"], { status: "failed", error: "no gas" });
     expect((await preview(request(150))).body.ready).toBe(true);
-    app.store.transitionExecution(first.body.execution.id, ["failed"], { status: "pending" });
+    app.store.transitionExecution(first.body.execution.id, ["failed"], { status: "confirmed" });
+    expect(keySendLimit(app.store, "paper").usedUsd).toBeGreaterThan(399);
     vi.setSystemTime(Date.now() + 25 * 3_600_000);
     expect(keySendLimit(app.store, "paper").usedUsd).toBe(0);
+  });
+
+  it("a send that still waits counts whatever its age, and for 24 hours after it went out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const waiting = await execute(await planned(400));
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    expect((await preview(request(150))).body.blockers.map((b) => b.code)).toEqual(["send_limit"]);
+    await app.executor.drive(waiting.body.execution.id);
+    expect(app.store.getExecution(waiting.body.execution.id)!.status).toBe("confirmed");
+    expect((await preview(request(150))).body.blockers.map((b) => b.code)).toEqual(["send_limit"]);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    expect((await preview(request(150))).body.ready).toBe(true);
+  });
+
+  it("an idempotency key used for a conversion is refused for a send", async () => {
+    const p = await call<ConvertPreview>(
+      "POST",
+      "/api/convert/preview",
+      { walletId: w.id, asset: mBTC, to: toCold, inputs: [{ asset: mUSD, amount: USD(50).toString() }] },
+      full,
+    );
+    const same = "shared-key-abcdefgh";
+    expect((await call("POST", "/api/convert/execute", { ...p.body.confirmation!, groupId: same, confirm: true }, full)).status).toBe(200);
+    expect(await execute({ ...(await planned(10)), idempotencyKey: same })).toMatchObject({ status: 409, body: { error: "idempotency_conflict" } });
+    expect(withdrawals()).toEqual([]);
+  });
+
+  it("without a price above zero, read lately, a key sends nothing", async () => {
+    vi.spyOn(app.prices, "priceUsd").mockImplementation(async (_chain, asset) => (asset === mUSD ? 0 : 1));
+    expect((await preview(request(1))).body.blockers.map((b) => b.code)).toEqual(["price_unknown"]);
+    vi.restoreAllMocks();
+    vi.spyOn(app.prices, "priceUsd").mockImplementation(async (_chain, asset) => (asset === NATIVE ? 0 : 1));
+    expect((await preview(request(1))).body.blockers.map((b) => b.code)).toEqual(["price_unknown"]);
+    vi.restoreAllMocks();
+    const token = "0x00000000000000000000000000000000000000aa";
+    app.store.updateSettings({ marketData: { ...app.store.getSettings().marketData, dexscreener: false } });
+    const seen = (minutes: number) =>
+      vi
+        .spyOn(app.store, "getToken")
+        .mockReturnValue({ decimals: 18, market: { priceUsd: 2, updatedAt: new Date(Date.now() - minutes * 60_000).toISOString() } } as never);
+    seen(16);
+    expect(await app.prices.priceUsd("ethereum", token)).toBe(2);
+    expect(await app.prices.limitValueUsd("ethereum", token, E18)).toBeNull();
+    seen(4);
+    expect(await app.prices.limitValueUsd("ethereum", token, E18)).toBe(2);
+  });
+
+  it("revoking a key cancels what it queued and has not signed, with an audit row", async () => {
+    const sent = await execute(await planned(100));
+    const other = await execute(await planned(50, {}, addKey("full", "other")), addKeyHeaders("other"));
+    expect((await call("DELETE", `/api/api-keys/${encodeURIComponent("k-full agent")}`)).status).toBe(200);
+    expect(app.store.getExecution(sent.body.execution.id)!.status).toBe("cancelled");
+    expect(app.store.getExecution(other.body.execution.id)!.status).toBe("pending");
+    expect(events("settings.audit")[0]).toMatchObject({ data: { keyId: "k-full agent", cancelled: [sent.body.execution.id] } });
+    await app.executor.drive(sent.body.execution.id);
+    expect(await app.chains.mock.getBalance(COLD, mUSD)).toBe(0n);
   });
 
   it("a limit of 0 stops keys from sending", async () => {
@@ -534,5 +597,40 @@ describe("converting and sending", () => {
     app.store.transitionExecution(id, ["pending"], { status: "failed", error: "x" });
     for (const headers of [full, addKey("admin")]) expect((await call("POST", `/api/executions/${id}/retry`, undefined, headers)).status).toBe(403);
     expect((await call("POST", `/api/executions/${id}/retry`)).status).toBe(200);
+  });
+
+  it("the transfer after a conversion is part of the send: only the owner retries it, and only from free money", async () => {
+    app.chains.mock.directUnsupported.add(mBTC.toLowerCase());
+    const buy = (await run(await plannedConvert(50))).body.legs[0]!.execution.id;
+    await app.executor.drive(buy);
+    const [forward] = app.store.childExecutions([buy]);
+    expect(forward).toMatchObject({ kind: "forward", status: "pending" });
+    app.store.transitionExecution(forward!.id, ["pending"], { status: "skipped", error: "Wallet is disabled" });
+    const retry = (headers?: Headers) => call("POST", `/api/executions/${forward!.id}/retry`, undefined, headers);
+    for (const headers of [full, addKey("admin")]) expect(await retry(headers)).toMatchObject({ status: 403, body: { error: "owner_required" } });
+    const held = await app.chains.mock.getBalance(w.address, mBTC);
+    app.store.addCredit({ id: "c-btc", strategyId: s.id, walletId: w.id, depositId: null, asset: mBTC, amount: held.toString() });
+    expect(await retry()).toMatchObject({ status: 409, body: { error: "committed_funds" } });
+    app.store.db.prepare("DELETE FROM credits WHERE id = 'c-btc'").run();
+    expect((await retry()).status).toBe(200);
+  });
+
+  it("the waiting transfer after a conversion still counts, and is cancelled when the key is revoked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    app.chains.mock.directUnsupported.add(mBTC.toLowerCase());
+    const buy = (await run(await plannedConvert(400))).body.legs[0]!.execution.id;
+    await app.executor.drive(buy);
+    const [forward] = app.store.childExecutions([buy]);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    expect(keySendLimit(app.store, "paper").usedUsd).toBeGreaterThan(399);
+    await call("DELETE", `/api/api-keys/${encodeURIComponent("k-full agent")}`);
+    expect(app.store.getExecution(forward!.id)!.status).toBe("cancelled");
+  });
+
+  it("a preview without a usable price says so instead of handing out a confirmation", async () => {
+    vi.spyOn(app.prices, "limitValueUsd").mockResolvedValue(null);
+    const p = await call<ConvertPreview>("POST", "/api/convert/preview", body(50), full);
+    expect(p.body).toMatchObject({ ready: false, confirmation: null });
+    expect(p.body.blockers.map((b) => b.code)).toContain("price_unknown");
   });
 });

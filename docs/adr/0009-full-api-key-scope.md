@@ -18,24 +18,29 @@ poisoned description into a theft. So the key's reach grows, and the places mone
 1. **A new top scope, `full`**: everything `admin` may do, plus `POST /api/send/preview`, `/api/send/execute` and
    `/api/convert/execute`. The panel offers it first when a key is created. Existing keys keep the scope they have.
 2. **What it may send**: a wallet's free balance (ADR 0006), on the same chain, to the owner's own wallets or an address already in
-   the address book. A non-custodial vault is never a source, and a recipient only when it is in the book. Any other address is 403
+   the address book. A non-custodial vault is never a source, and a recipient only when it is in the book, also when it is the primary wallet. Any other address is 403
    at the preview and again at execute; the executor checks the recipient once more before signing.
 3. **What stays the owner's**, for every scope: `/api/withdraw` (it can confirm a new address and take committed money), the
    address book, API keys, the vault and phrase, live mode, everything between chains, sign-in, provider keys, vaults, and the limit
-   below. Retrying a withdrawal, or a buy paid to another address, is the owner's too.
+   below. Retrying a withdrawal, a buy paid to another address, or the transfer after such a buy, is the owner's too.
 4. **A daily limit** the owner sets (`settings.keySends.dailyUsd`, $500 by default, 0 stops sends): all keys together, any 24 hours,
    paper and live counted apart. It counts the value and the network fee, and for a conversion that leaves the wallet every input,
    its fees and the account rent. It is read in the transaction that queues the send, so parallel calls can't pass it. A send that
-   ended without a signed transaction doesn't count. An asset or fee without a USD price is refused.
+   waits counts whatever its age, a finished one for 24 hours after its last change, and one that ended without a signed transaction
+   not at all. An asset or fee without a USD price above zero, read in the last 15 minutes, is refused.
 5. **Two steps.** The preview returns a confirmation: exact amount, resolved address, mode, a fee ceiling, an expiry (5 minutes) and a
    hash bound to the key. Execute refuses anything else, and checks everything again in the wallet's turn. An idempotency key makes a
-   repeat return the first send; the same key with another request is refused.
+   repeat return the first send; the same key with another request is refused, a
+   conversion and a plain send included.
 6. **Seen and stoppable.** Each send writes an audit row in the same transaction (`withdraw.apikey`) and a Telegram message with
    sound. The emergency stop refuses new sends by keys and holds queued ones that aren't signed; the owner's own withdrawals go on.
+   Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row; what is already signed goes on.
 7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
    session must not turn into a permanent key that sends money. Checked on the server, five tries a minute, refusals and creations
    audited (`settings.audit`). Narrower keys and lowering the limit need the session only.
-8. A send confirmed in paper mode stays paper if live mode is switched on before it runs.
+8. Everything a person or a key confirms (withdrawals, conversions, manual trades, a closed strategy's money, approved transfers,
+   closing token accounts) stores the mode it was confirmed in and is signed live only when that was live. One queued before this was
+   stored is not sent live: it fails, its money stays, and it can be started again.
 
 ## Consequences
 

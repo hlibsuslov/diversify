@@ -92,8 +92,9 @@ rails that protect funds and keys hold even if that operator is careless, compro
   wallet's free balance, only to an own wallet or the address book, never out of a non-custodial vault. A preview returns a
   confirmation bound by an HMAC to the key, amount, address, mode, fee ceiling and expiry; execute checks everything again in the
   wallet's turn. An owner-set limit ($500 in any 24 hours by default, all keys together, fees included) is read in the transaction
-  that queues the send and writes the `withdraw.apikey` audit row. Every send notifies Telegram. Creating a `full` key and raising
-  the limit need the master password (`requirePassword` in `api/routes-admin.ts`), so a stolen session can do neither.
+  that queues the send and writes the `withdraw.apikey` audit row (kept apart from the other events, so a flood can't push it out). Every send notifies Telegram. Creating a `full` key and raising
+  the limit need the master password (`requirePassword` in `api/routes-admin.ts`), so a stolen session can do neither. Revoking a key cancels its
+  unsigned sends.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
@@ -106,6 +107,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   (owner session only, the exact confirmation phrase, an unlocked vault). The executor re-checks both before a buy is
   marked `simulated` and right before signing (`assertLiveAllowed`), and again before the first broadcast of a signed
   transaction (`firstSendBlocked`). A start without the flag switches the panel back to paper.
+- What a person or a key confirmed keeps its mode (`params.runMode`): confirmed on paper, or with no mode stored, it is never signed
+  live (`assertLiveAllowed`).
 - Simulated deposits and the simulator chain are always paper.
 - Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope; on only), Telegram. Only the owner turns it off. It stops new buys and gas
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy

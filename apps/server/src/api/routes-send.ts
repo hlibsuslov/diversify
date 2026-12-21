@@ -11,10 +11,19 @@ import {
 } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { publicExecution, type ExecutionRow, type WalletRow } from "../db/store.ts";
-import { CONVERT_FEE_HEADROOM, CONVERT_PLAN_TTL_MS, planHolds, resolveRecipient, signPlan, type ResolvedRecipient } from "../engine/convert.ts";
+import {
+  CONVERT_FEE_HEADROOM,
+  CONVERT_PLAN_TTL_MS,
+  groupExecutions,
+  planHolds,
+  resolveRecipient,
+  signPlan,
+  type ResolvedRecipient,
+} from "../engine/convert.ts";
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { assertKeySendLimit, keyOperationId, keySendLimit, keySendOf, KeySendLimitError, limitProblem, requestPrint } from "../engine/key-sends.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { inAddressBook, isOwnWallet } from "../engine/address-book.ts";
 import { asHttp, modeOf, spendersNote } from "./convert-preview.ts";
 import { walletTurn } from "./funding.ts";
 import { HttpError, requireSender, type ZodApi } from "./http.ts";
@@ -32,11 +41,9 @@ import { roomOf } from "./routes-trading.ts";
 const LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 const EMPTY_WALLET_NOTE = "Pick a smaller amount, or another wallet (list_wallet_residuals shows what is free).";
 
+/** What this idempotency key created, a conversion included: one key never stands for two requests. */
 function sendByOperation(app: App, groupId: string): ExecutionRow | null {
-  const row = app.store.db.prepare("SELECT id FROM executions WHERE kind = 'withdraw' AND json_extract(params, '$.idempotencyKey') = ?").get(groupId) as
-    | { id: string }
-    | undefined;
-  return row ? app.store.getExecution(row.id) : null;
+  return groupExecutions(app.store, groupId)[0] ?? null;
 }
 
 /** What the hash vouches for. Bound to the key: another key can't execute this one's preview. */
@@ -62,8 +69,9 @@ export function keyRecipient(app: App, w: WalletRow, to: ConvertRecipient): Allo
   } catch (err) {
     return asHttp(err);
   }
-  const vault = r.kind === "own_wallet" && r.walletId !== null && app.store.getWallet(r.walletId)?.keySource === "contract";
-  if (r.kind === "new_address" || vault) {
+  // Judged by the address, not by how it was named: the primary wallet may be a vault, or a wallet removed since.
+  const vault = app.store.listWallets().some((x) => x.chain === w.chain && x.keySource === "contract" && normalizeAsset(w.chain, x.address) === r.address);
+  if (!r.same && !inAddressBook(app.store, w.chain, r.address) && (vault || !isOwnWallet(app.store, w.chain, r.address))) {
     throw new HttpError(
       403,
       "not_in_address_book",
@@ -134,8 +142,8 @@ async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "a
   const { fee } = await d.estimateTransferFee(w.address, asset, to.address, DEFAULT_FEE_LEVEL).catch((err: unknown) => {
     throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${err instanceof Error ? err.message : String(err)}`);
   });
-  const amountUsd = amount > 0n ? await app.prices.valueUsd(chain, asset, amount).catch(() => null) : 0;
-  const feeUsd = await app.prices.valueUsd(chain, NATIVE, fee).catch(() => null);
+  const amountUsd = await app.prices.limitValueUsd(chain, asset, amount).catch(() => null);
+  const feeUsd = await app.prices.limitValueUsd(chain, NATIVE, fee).catch(() => null);
   const limit = keySendLimit(app.store, mode);
 
   const blockers: { code: string; message: string; nextAction: string }[] = [];
@@ -153,7 +161,7 @@ async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "a
     block("fee_not_free", `The network fee needs ${room.feeShort} more base units of the chain's coin than is free`, "Top up the wallet's coin.");
   }
   if (amountUsd === null || feeUsd === null) {
-    block("price_unknown", "No USD price for this asset or its network fee: the daily limit can't be checked", "The owner sends it from the panel.");
+    block("price_unknown", "No current USD price for this asset or its network fee: the daily limit can't be checked", "The owner sends it from the panel.");
   } else {
     const over = limitProblem(limit, amountUsd + feeUsd);
     if (over) block("send_limit", over, new KeySendLimitError().nextAction);

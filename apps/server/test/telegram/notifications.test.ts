@@ -188,7 +188,8 @@ describe("notifications from engine events", () => {
     expect(more).toEqual([]);
     expect(m!.params.disable_notification).toBe(false);
     expect(m!.text).toContain("20 mUSD");
-    expect(m!.text).toContain("→ Savings");
+    // A key can rename a wallet: the address says where it really goes.
+    expect(m!.text).toContain(`→ Savings (${to.address.slice(0, 6)}…${to.address.slice(-4)})`);
     expect(m!.text).toContain("&lt;laptop&gt;");
     expect(m!.text).toContain("PAPER");
   });

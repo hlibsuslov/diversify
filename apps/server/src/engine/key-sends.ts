@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_KEY_SENDS, type Execution, type KeySendLimit } from "@diversify/shared";
-import type { Store } from "../db/store.ts";
+import type { ExecutionRow, Store } from "../db/store.ts";
+import { settleUnspent } from "./settlement.ts";
 
 /**
  * Sends made with an API key of the `full` scope (ADR 0009). They are ordinary withdrawals and conversions; what marks them is
@@ -42,18 +43,47 @@ export const requestPrint = (parts: unknown[]): string => createHash("sha256").u
 
 /**
  * What keys sent in the last 24 hours in this mode, all keys together, and what is left. A rolling day: a calendar one would let twice
- * the cap out around midnight. A send that ended without a signed transaction moved nothing and does not count.
+ * the cap out around midnight. A send that still waits counts whatever its age (it may go out any minute), and a finished one for 24
+ * hours after its last change, the transfer after a conversion included. One that ended without a signed transaction moved nothing
+ * and does not count.
  */
 export function keySendLimit(store: Store, mode: Execution["mode"]): KeySendLimit {
   const { dailyUsd } = store.getSettings().keySends ?? DEFAULT_KEY_SENDS;
   const row = store.db
     .prepare(
-      `SELECT COALESCE(SUM(json_extract(params, '$.apiSend.usd')), 0) AS used FROM executions
-       WHERE kind IN ('withdraw', 'manual_buy') AND mode = ? AND created_at >= ? AND json_extract(params, '$.apiSend.usd') IS NOT NULL
-         AND NOT (status IN ('failed', 'skipped', 'cancelled') AND json_array_length(txs) = 0)`,
+      `SELECT COALESCE(SUM(json_extract(e.params, '$.apiSend.usd')), 0) AS used FROM executions e
+       WHERE e.kind IN ('withdraw', 'manual_buy') AND e.mode = ? AND json_extract(e.params, '$.apiSend.usd') IS NOT NULL
+         AND NOT (e.status IN ('failed', 'skipped', 'cancelled') AND json_array_length(e.txs) = 0)
+         AND EXISTS (SELECT 1 FROM executions x WHERE (x.id = e.id OR (x.parent_id = e.id AND x.kind = 'forward'))
+           AND (x.updated_at >= ? OR x.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))`,
     )
     .get(mode, new Date(Date.now() - WINDOW_MS).toISOString()) as { used: number };
   return { dailyUsd, usedUsd: row.used, remainingUsd: Math.max(0, dailyUsd - row.used) };
+}
+
+/**
+ * Cancels what a revoked key queued and the engine has not signed, the transfer after a conversion included: that money stays on the
+ * wallet. `inFlight` is what was already being signed or sent. Call it in the transaction that revokes the key.
+ */
+export function cancelKeySends(store: Store, keyId: string): { cancelled: ExecutionRow[]; inFlight: string[] } {
+  const rows = store.db
+    .prepare(
+      `SELECT x.id FROM executions e JOIN executions x ON x.id = e.id OR (x.parent_id = e.id AND x.kind = 'forward')
+       WHERE e.kind IN ('withdraw', 'manual_buy') AND json_extract(e.params, '$.apiSend.keyId') = ?
+         AND x.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')`,
+    )
+    .all(keyId) as { id: string }[];
+  const cancelled: ExecutionRow[] = [];
+  const inFlight: string[] = [];
+  for (const { id } of rows) {
+    const moved = store.transitionExecution(id, ["pending", "held", "quoted"], { status: "cancelled", error: "Its API key was revoked", nextAttemptAt: 0 });
+    if (!moved) inFlight.push(id);
+    else {
+      settleUnspent(store, moved, "its API key was revoked");
+      cancelled.push(moved);
+    }
+  }
+  return { cancelled, inFlight };
 }
 
 /** Call it in the transaction that queues the send: two at once can't both take the last of the cap. */

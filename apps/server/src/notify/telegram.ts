@@ -41,6 +41,7 @@ import {
   hhmm,
   killConfirmMessage,
   keySendMessage,
+  shortAddress,
   killSwitchMessage,
   laneFinishedMessage,
   laneProposalMessage,
@@ -873,7 +874,8 @@ export class TelegramBot {
             {
               key: id("keyName") ?? "?",
               wallet: this.deps.store.getWallet(first.walletId)?.label ?? "Wallet",
-              recipient: id("recipient") ?? this.recipientName(first.chain, id("to") ?? ""),
+              // With the address: a key can rename a wallet, so a name alone doesn't say where it goes.
+              recipient: `${id("recipient") ? `${id("recipient")} ` : ""}(${shortAddress(id("to") ?? "")})`,
               items: sends.map((x) => ({ amount: this.amount(x.chain, x.assetIn, x.amountIn), symbol: this.symbol(x.chain, x.assetIn) })),
               usd: Number(data.usd),
               usedUsd: Number(data.usedUsd),
