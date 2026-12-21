@@ -2,7 +2,7 @@
 
 ## Unreleased: protection modes, books check, full API scope
 
-Database migrations **v23** to **v25** run at the first start (market data, the liquidity queue, sign-in sessions). They only add;
+Database migrations **v23** to **v26** run at the first start (market data, the liquidity queue, sign-in sessions, funding by API keys). They only add;
 sessions, API keys and their scopes stay as they were. No configuration change is needed.
 
 - Update when nothing is queued. A live operation queued by an older version has no stored mode, so it is refused with "start it again"
