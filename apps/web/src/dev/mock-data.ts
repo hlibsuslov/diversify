@@ -902,7 +902,16 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
     {
       chain: "bsc",
       symbol: "NVDAon",
-      sizes: [size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }), size(10, "TRADABLE_WITH_LIMITS"), size(100, "TRADABLE_WITH_LIMITS")],
+      sizes: [
+        size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }),
+        // A venue that is off here pays more: the comparison names it.
+        ...[10, 100].map((usd) =>
+          size(usd, "TRADABLE_WITH_LIMITS", {
+            buy: { ...WAY, amountOut: "1000" },
+            alternatives: [{ ...WAY, source: "kyberswap", executable: false, amountOut: "1014" }],
+          }),
+        ),
+      ],
     },
     { chain: "bsc", symbol: "NVDAB", sizes: [size(1, "MARKET_CLOSED"), size(10, "MARKET_CLOSED")] },
     { chain: "ethereum", symbol: "NVDAon", sizes: [size(1, "HALTED")] },

@@ -118,15 +118,14 @@ test("asset finder: a token being measured reads Measuring… and fills in by it
   await expect(result.getByText("Needs a check")).toHaveCount(0);
   await expect(result.getByText("Not assessed yet")).toHaveCount(0);
   // The same stock on the other network, already measured: no fill.
-  await result.getByText(/^Other networks/).click();
   await expect(chip(result, "Not buyable")).toBeVisible();
 
-  // One look every 30 s; only the first asks to measure, so a dialog left open never queues a token again.
+  // One look every 30 s, and none asks to measure: the placement queued the options that can still be bought, and only those.
   await expect(plainChip(result, "Not measured · pools $3.2M, not a quote")).toBeVisible({ timeout: 40_000 });
   await expect(plainChip(result, "Measuring…")).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => (window as unknown as { liquidityCalls: number }).liquidityCalls)).toBe(2);
-  expect(await page.evaluate(() => (window as unknown as { liquidityChecks: boolean[] }).liquidityChecks)).toEqual([true, false]);
+  expect(await page.evaluate(() => (window as unknown as { liquidityChecks: boolean[] }).liquidityChecks)).toEqual([false, false]);
 });
 
 test("a token measured again keeps its last profile, with its age; Measuring… only where nothing was measured", async ({ page }) => {
@@ -204,8 +203,13 @@ test("basket editor: a token that can't take its share says so, and the chip fol
   await expect(chip(basketRow(dialog, 1), "Thin · $100 max")).toBeVisible();
   await expect(plainChip(basketRow(dialog, 2), "Not measured · pools $18.3M, not a quote")).toBeVisible();
 
+  // $600 lies between $100, which fits, and $1,000, which doesn't: nothing is claimed until it is measured at its own size.
   await batch.fill("1000");
-  await expect(basketRow(dialog, 1).getByText(t("liquidity.advice.aboveLimit", { buy: "$600" }))).toBeVisible();
+  await expect(chip(basketRow(dialog, 1), "Not measured at $600")).toBeVisible();
+  await expect(dialog.getByText(/^One buy ≈|^Can't take/)).toHaveCount(0);
+
+  await batch.fill("2000");
+  await expect(basketRow(dialog, 1).getByText(t("liquidity.advice.aboveLimit", { buy: "$1.2K" }))).toBeVisible();
   await expect(chip(basketRow(dialog, 1), "Not buyable")).toBeVisible();
   // Nothing is said about a token that was never measured, and the weights stay as they were.
   await expect(dialog.getByText(/^One buy ≈|^Can't take/)).toHaveCount(1);

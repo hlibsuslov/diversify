@@ -45,7 +45,9 @@ import { addTokens, roomFor } from "./add-tokens";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
-import { DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
+import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
+import { BasketPlaces } from "./basket-places";
+import { useBasketDeposit } from "./use-basket-deposit";
 import {
   basketBase,
   basketPayload,
@@ -172,6 +174,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
   const liquidity = useLiquidity(looked);
   const advice = rowAdvice(rows, (token, on) => liquidity.profileOf(on ?? chain, token), batch);
+  const deposit = useBasketDeposit(editing?.id, chain);
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
   const rankedOn = (on: ChainKey) => !CHAINS[on].testnet;
 
@@ -531,6 +534,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 )}
               </div>
 
+              {looked.length > 0 && batch !== null && (
+                <BasketPlaces
+                  chain={chain}
+                  rows={rows}
+                  limit={batchLimit(rows, (token, on) => liquidity.profileOf(on ?? chain, token), batch)}
+                  nameOf={(row) => rowName(row, rows.indexOf(row))}
+                />
+              )}
+
               {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
               {!byChain && (
                 <div aria-hidden="true" className={cn("hidden items-center gap-x-2 text-xs text-muted-foreground md:grid", WEIGHT_COLUMNS)}>
@@ -564,10 +576,19 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   const alternatives = row.alternatives ?? [];
                   const lookedAt = looked.some((l) => l.chain === rowChain && l.address === row.token);
                   const tip = advice.get(rowKey(row));
-                  const placed = multi && !cash && row.token.length >= 20;
+                  const placed = !cash && row.token.length >= 20 && !CHAINS[rowChain].testnet;
                   const notes = (placed || lookedAt || flags || alternatives.length > 0) && (
                     <>
-                      {placed && <RowPlacement chain={rowChain} token={row.token} buyUsd={(batch ?? DEFAULT_BATCH_USD) * (row.bps / 10_000)} />}
+                      {placed && (
+                        <RowPlacement
+                          named={multi}
+                          chain={rowChain}
+                          token={row.token}
+                          buyUsd={(batch ?? DEFAULT_BATCH_USD) * (row.bps / 10_000)}
+                          deposit={deposit}
+                          onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
+                        />
+                      )}
                       {lookedAt && <LiquidityChip profile={liquidity.profileOf(rowChain, row.token)} loading={liquidity.loading} />}
                       {flags}
                       {tip && (

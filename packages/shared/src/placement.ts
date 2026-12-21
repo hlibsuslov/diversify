@@ -196,7 +196,57 @@ export function buyCostPct(s: Pick<z.infer<typeof SizeAssessment>, "roundTripCos
  * nothing, so issuance stays unknown. Bridges' naming read on 2026-12-18 from the tokens in the catalog and CoinGecko.
  */
 export function bridgedByName(name: string): boolean {
-  return /\b(binance-peg|wormhole|portal|bridged|axelar|multichain|allbridge|celer)\b/i.test(name);
+  return /\b(binance[- ]peg(ged)?|wormhole|portal|bridged|axelar|multichain|allbridge|celer)\b/i.test(name);
+}
+
+/**
+ * Bridged copies whose name doesn't say so ("ChainLink Token" on BNB Chain is Binance's peg of LINK), by address. Read on-chain on
+ * 2026-12-21 for every ranked token of the catalog: BNB Chain contracts owned by one of the two accounts that own Binance's pegs of
+ * ETH and SOL (0xf68a4b64162906eff0ff6ae34e2bb1cd42fef62d, 0xa6ca52ee6bc23329860c8943631d767b001ad2aa) or by the Wormhole token
+ * bridge (0xb6f6d86a8f9879a9c87f643768d9efc38c1da6e7), and Solana mints whose mint authority is that bridge's
+ * (BCD75RNBHrJJpW4dXVagL5mPjzRLnVZq4YirJdjEYMV7).
+ *
+ * Not listed on purpose: Binance's pegs of BTC (BTCB), ADA, XRP and DOT. The catalog had no CoinGecko match and no rank for them that
+ * day, so they weren't read, and rule 1 already refuses them as not vouched for. BTCB's name ("Binance Pegged Bitcoin") marks it a
+ * copy as well; the names of the other three don't, so whoever gives them a rank adds them here.
+ */
+const BRIDGED_COPIES: Partial<Record<ChainKey, ReadonlySet<string>>> = {
+  bsc: new Set([
+    // Binance-Peg
+    "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd", // LINK
+    "0xfb6115445bff7b52feb98650c87f44907e58f802", // AAVE
+    "0x0eb3a705fc54725037cc9e008bdede697f62f335", // ATOM
+    "0xa2b726b1145a4773f68593cf171187d8ebe4d495", // INJ
+    "0x52ce071bd9b1c4b00a0b92d298c512478cad67e8", // COMP
+    "0x947950bcc74888a40ffa2593c5798f11fc9124c4", // SUSHI
+    "0xa3f020a5c92e15be13caf0ee5c95cf79585eecc9", // ELF
+    "0xb86abcb37c3a4b64f74f59301aff131a1becc787", // ZIL
+    "0x8da443f84fea710266c8eb6bc34b71702d033ef2", // CTSI
+    "0x715d400f88c167884bbcc41c5fea407ed4d2f8a0", // AXS
+    "0x1ba8d3c4c219b124d351f603060663bd1bcd9bbf", // TORN
+    "0xfe56d5892bdffc7bf58f2e84be1b2c32d21c308b", // KNC
+    "0x13ab6739368a4e4abf24695bf52959224367391f", // YGG
+    "0x3019bf2a2ef8040c242c9a4c5c4bd4c81678b2a1", // GMT
+    // Wormhole
+    "0xa697e272a73744b343528c3bc4702f2565b2f422", // Bonk
+    "0xb3ed0a426155b79b898849803e3b36552f7ed507", // PENDLE
+    "0x7324c7c0d95cebc73eea7e85cbaac0dbdf88a05b", // XCN
+    "0xfebfa339e44c28e2aa9e62ea1027c9cb4e378605", // NPC
+    "0x6e88056e8376ae7709496ba64d37fa2f8015ce3e", // DEXE
+    "0x30117e4bc17d7b044194b76a38365c53b72f7d49", // GWEI
+    "0x7427bd9542e64d1ac207a540cfce194b7390a07f", // XAN
+    "0x75a5863a19af60ec0098d62ed8c34cc594fb470f", // MPLX
+    "0x94162acc63812d53ac2bcf1f4aef65863273e63b", // Neiro
+    "0x595deaad1eb5476ff1e649fdb7efc36f1e4679cc", // BSB
+    "0x46f2564e0fa8248d15125e7e54173cfbdef91be7", // GRVT
+  ]),
+  solana: new Set([
+    "9gaCDFUN1Kvz1YfocbcowtzZq8PCebdfgT5AmJz5yEVY", // TREE
+  ]),
+};
+
+export function isBridgedCopy(t: { chain: ChainKey; address: string; name: string }): boolean {
+  return bridgedByName(t.name) || (BRIDGED_COPIES[t.chain]?.has(CHAINS[t.chain].kind === "evm" ? t.address.toLowerCase() : t.address) ?? false);
 }
 
 /** Venues that are market makers quoting a firm price (RFQ), not pools: their depth isn't in any pool figure. */
@@ -204,13 +254,52 @@ export function isMarketMakerVenue(venue: string | null): boolean {
   return venue !== null && /jupiterz|jupiter-order|rfq|pmm|market.?maker/i.test(venue);
 }
 
-/** The executable quote at the smallest assessed size that covers one buy (else the largest), as the rules read it. */
-export function placementQuote(t: Tradability | null, buyUsd: number): PlacementCandidate["quote"] {
+/**
+ * The size a buy is measured at: rounded up to two significant digits, so a basket's buys that drift by cents share a measurement.
+ */
+export function ownSizeUsd(buyUsd: number): number {
+  const step = 10 ** (Math.floor(Math.log10(buyUsd)) - 1);
+  return Math.round(Math.ceil(buyUsd / step - 1e-9) * step * 100) / 100;
+}
+
+/**
+ * Whether a covering size that doesn't fill, or costs too much, proves the buy fails too. A size well above the buy says nothing about
+ * it ($1,000 of SPYon on BNB Chain lost 65% where $150 fitted the limit, 2026-12-21): then only a smaller size that already fails does.
+ * Unproven, the buy is measured at its own size. Buys under $1 are never measured on their own.
+ */
+export function provesFailure(sizeUsd: number, buyUsd: number, smallerFails: boolean): boolean {
+  return smallerFails || buyUsd < 1 || sizeUsd <= ownSizeUsd(buyUsd);
+}
+
+/**
+ * The executable quote the rules read for one buy: the smallest assessed size that covers it (else the largest). When that size fails
+ * without proving that the buy does and the next smaller size fails as well, that smaller one is the proof.
+ */
+export function placementQuote(
+  t: Tradability | null,
+  buyUsd: number,
+  maxCostPct: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct,
+): PlacementCandidate["quote"] {
   if (!t || t.sizes.length === 0) return null;
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
-  const s = sizes.find((x) => x.usd >= buyUsd) ?? sizes[sizes.length - 1];
-  if (!s) return null;
+  const covering = sizes.find((x) => x.usd >= buyUsd) ?? sizes.at(-1)!;
+  const below = sizes.filter((x) => x.usd < buyUsd).at(-1);
+  const s = below && sizeFails(covering, maxCostPct) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, maxCostPct) ? below : covering;
   return { sizeUsd: s.usd, status: s.status, oneWayCostPct: buyCostPct(s), venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+}
+
+/** The quote's cost is this buy's: its size covers the buy, and either fits or is close enough to prove that the buy doesn't. */
+export function quotesBuy(q: PlacementCandidate["quote"], buyUsd: number, maxCostPct: number): boolean {
+  if (!q || q.sizeUsd < buyUsd) return false;
+  const fits = !NO_FILL_STATUSES.has(q.status) && (q.oneWayCostPct === null || q.oneWayCostPct <= maxCostPct);
+  return fits || provesFailure(q.sizeUsd, buyUsd, false);
+}
+
+/** A measured size that doesn't fill, or fills over the cost limit. One that wasn't answered fails nothing. */
+export function sizeFails(s: z.infer<typeof SizeAssessment>, maxCostPct: number): boolean {
+  if (NO_FILL_STATUSES.has(s.status)) return true;
+  const cost = s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS" ? buyCostPct(s) : null;
+  return cost !== null && cost > maxCostPct;
 }
 
 // ---------- rules ----------
@@ -275,7 +364,8 @@ export interface PlacementContext {
   fundingPct: Partial<Record<ChainKey, number | null>>;
 }
 
-export const PlacementOption = z.object({
+/** An option as the rules rank it. */
+export const RankedPlacement = z.object({
   chain: ChainKey,
   address: z.string(),
   symbol: z.string(),
@@ -289,6 +379,65 @@ export const PlacementOption = z.object({
   costPct: z.object({ impact: z.number().nullable(), network: z.number().nullable(), funding: z.number().nullable(), total: z.number().nullable() }),
   recommended: z.boolean(),
 });
+export type RankedPlacement = z.infer<typeof RankedPlacement>;
+
+/** best: the engine's choice; fine: passes every rule, costs more; fails: breaks a rule; unmeasured: can't be told yet, never a guess. */
+export const PlacementState = z.enum(["best", "fine", "fails", "unmeasured"]);
+export type PlacementState = z.infer<typeof PlacementState>;
+
+/** The one fact that decides an option that fails or can't be told, as a code a client can word itself. */
+export const PlacementWhyCode = z.enum([
+  // fails
+  "unverified",
+  "halted",
+  "chain_off",
+  "bridged",
+  "unreachable",
+  "no_market",
+  "no_sale_back",
+  "too_large",
+  "small_pools",
+  "costly",
+  "network_fee",
+  // can't be told yet
+  "not_measured",
+  "outdated",
+  "market_closed",
+  "no_share_price",
+  "venue_down",
+  "pools_unknown",
+  "fee_unknown",
+]);
+export type PlacementWhyCode = z.infer<typeof PlacementWhyCode>;
+
+/** One line of the chain comparison: the ranking, and what the owner needs to see why (docs/ASSET_PLACEMENT.md, "The comparison"). */
+export const PlacementOption = RankedPlacement.extend({
+  state: PlacementState,
+  /**
+   * Null for best and fine. `usd`: too_large, the largest size that fills within the limit; network_fee, the smallest buy that fits the
+   * fee limit; small_pools, the pools; costly and the rest, null. `pct`: costly, what the buy costs one way.
+   */
+  why: z.object({ code: PlacementWhyCode, usd: z.number().nullable(), pct: z.number().nullable(), text: z.string() }).nullable(),
+  /** false: a bridged or wrapped copy; null: not known (most crypto). */
+  native: z.boolean().nullable(),
+  /** The largest measured size, from this buy up, that costs at most COMFORT_COST_PCT; null when this buy doesn't, or isn't measured. */
+  comfortableUsd: z.number().nullable(),
+  /** Whether `comfortableUsd` is the largest size measured: it may go further. */
+  comfortableAtMax: z.boolean(),
+  checkedAt: z.string().nullable(),
+  /** A tokenized stock: whether the US session was open when it was measured; null for anything else, or never measured. */
+  session: z.enum(["open", "closed"]).nullable(),
+  /**
+   * A tokenized stock: this buy's price against the share price then, %. Context: it is not part of the cost or the ranking. Null
+   * without a share price, or when the issuer doesn't say how many shares one token is.
+   */
+  premiumPct: z.number().nullable(),
+  /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
+  betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
+  /** Waits for a measurement, and its place in the queue (1 is next). */
+  queued: z.boolean(),
+  position: z.number().int().nullable(),
+});
 export type PlacementOption = z.infer<typeof PlacementOption>;
 
 const pct = (n: number) => `${n.toFixed(n < 1 ? 2 : 1)}%`;
@@ -300,7 +449,7 @@ const statusWords = (status: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: PlacementOption["costPct"] } {
+function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: RankedPlacement["costPct"] } {
   const r = ctx.rules;
   const checks: PlacementCheck[] = [];
   checks.push(
@@ -320,10 +469,12 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const q = c.quote;
   const fresh = q !== null && Date.parse(ctx.now) - Date.parse(q.checkedAt) <= r.maxQuoteAgeHours * 3_600_000;
   const tradable = q !== null && (q.status === "TRADABLE" || q.status === "TRADABLE_WITH_LIMITS");
+  // Too much at a size above one buy: the buy itself is not measured, which is not a failure.
+  const above = q !== null && !provesFailure(q.sizeUsd, ctx.buyUsd, false);
   if (!q) checks.push({ code: "assessed", ok: null, text: "Not assessed yet" });
   else if (!fresh) checks.push({ code: "assessed", ok: null, text: "The assessment is old" });
   else if (!tradable)
-    checks.push({ code: "assessed", ok: NO_FILL_STATUSES.has(q.status) ? false : null, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
+    checks.push({ code: "assessed", ok: NO_FILL_STATUSES.has(q.status) && !above ? false : null, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
 
   // Liquidity: proven by a quote at the buy's size (any venue: pools, proprietary AMMs, market makers), with a trust floor on top.
@@ -336,9 +487,11 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   if (!q || !fresh) checks.push({ code: "liquidity", ok: null, text: "Liquidity not measured yet" });
   else if (!tradable)
     checks.push(
-      NO_FILL_STATUSES.has(q.status)
-        ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
-        : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
+      NO_FILL_STATUSES.has(q.status) && above
+        ? { code: "liquidity", ok: null, text: `No fill at ${usd(q.sizeUsd)}; not measured at ${usd(ctx.buyUsd)} yet` }
+        : NO_FILL_STATUSES.has(q.status)
+          ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
+          : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
     );
   else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
   else if (!trusted)
@@ -349,13 +502,21 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
     });
   else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
 
-  const impact = tradable && fresh ? q.oneWayCostPct : null;
-  if (impact === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });
+  const quoted = tradable && fresh ? q.oneWayCostPct : null;
+  // Another size's cost is no price for this buy: it can fail the buy, never stand for what it costs.
+  const sized = quotesBuy(q, ctx.buyUsd, r.maxOneWayCostPct);
+  const impact = sized ? quoted : null;
+  const at = sized || !q ? "" : ` at ${usd(q.sizeUsd)}`;
+  if (quoted === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });
   else
     checks.push(
-      impact <= r.maxOneWayCostPct
-        ? { code: "impact", ok: true, text: `Impact and venue fees ${pct(impact)}` }
-        : { code: "impact", ok: false, text: `Impact and venue fees ${pct(impact)}, over ${pct(r.maxOneWayCostPct)}` },
+      quoted <= r.maxOneWayCostPct
+        ? { code: "impact", ok: sized ? true : null, text: `Impact and venue fees ${pct(quoted)}${at}` }
+        : {
+            code: "impact",
+            ok: above ? null : false,
+            text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(r.maxOneWayCostPct)}`,
+          },
     );
 
   const fee = ctx.networkFeeUsd[c.chain];
@@ -386,7 +547,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
  * chain); then options whose data is incomplete; then those that fail a rule. Only an option that passes every rule is
  * recommended: a cheap option that breaks a rule is never chosen for its price.
  */
-export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementContext): PlacementOption[] {
+export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementContext): RankedPlacement[] {
   const options = candidates.map((c) => {
     const { checks, cost } = checksOf(c, ctx);
     const eligible = checks.some((x) => x.ok === false) ? false : checks.some((x) => x.ok === null) ? null : true;
@@ -418,7 +579,7 @@ export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementC
 }
 
 /** Why the recommendation, in one line; or why there is none. */
-export function placementReason(options: PlacementOption[]): string {
+export function placementReason(options: RankedPlacement[]): string {
   const best = options.find((o) => o.recommended);
   if (best) {
     const c = best.costPct;
@@ -474,5 +635,7 @@ export const Placement = z.object({
   options: z.array(PlacementOption),
   reason: z.string(),
   notes: z.array(z.string()),
+  /** The stock's market now (US regular session); null for crypto and commodities. */
+  session: z.enum(["open", "closed"]).nullable(),
 });
 export type Placement = z.infer<typeof Placement>;

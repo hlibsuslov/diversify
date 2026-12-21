@@ -17,7 +17,7 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { CHAINS, NATIVE, orderTokens, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@diversify/shared";
+import { CHAINS, NATIVE, orderTokens, TRUSTED_RANK_MAX, type ChainKey, type PlacementOption, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 import { useLiquidityLookup, type LiquidityView, type LookupState } from "@/hooks/use-liquidity";
 import { ChainIcon, ChainLabel } from "./chain-icon";
 import { LiquidityLabel } from "./liquidity-chip";
+import { PickerPlaces } from "./picker-places";
 import { contractNotes, useNoteLabel } from "./status-badges";
 import { TokenIcon } from "./token-icon";
 import {
@@ -180,6 +181,8 @@ function Picker({
   const [trusted, setTrusted] = useState(trustedPreference);
   const [selected, setSelected] = useState<(PickerTokenRef & { symbol: string })[]>([]);
   const [active, setActive] = useState(0);
+  /** The person searched, moved or picked: only then is the row they are on worth asking about. */
+  const [touched, setTouched] = useState(false);
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const recent = useMemo(
     () => (section === "recent" ? (all ? MAINNET_KEYS : [chain]).flatMap((key) => safeRecent(key).map((address) => ({ chain: key, address }))) : []),
@@ -320,6 +323,7 @@ function Picker({
     const last = options.length - 1;
     const move = (to: number) => {
       e.preventDefault();
+      setTouched(true);
       setActive(Math.max(0, Math.min(last, to)));
     };
     if (e.key === "ArrowDown") move(activeIndex + 1);
@@ -350,6 +354,7 @@ function Picker({
       taken: isTaken,
       disabled: isTaken || (multi && !picked && full),
       onPick: () => {
+        setTouched(true);
         setActive(index);
         choose(ref, option.symbol);
       },
@@ -570,6 +575,17 @@ function Picker({
           </div>
         )}
       </div>
+
+      {(touched || q !== "") && current && current.address !== NATIVE && ranked && (
+        <PickerPlaces
+          token={refOf(current)}
+          symbol={current.symbol}
+          {...(acrossNetworks && {
+            onPick: (o: PlacementOption) => choose({ chain: o.chain, address: o.address }, o.symbol),
+            picked: (o: PlacementOption) => takenKeys.has(tokenRefKey(o)) || selectedKeys.has(tokenRefKey(o)),
+          })}
+        />
+      )}
 
       {selection.mode === "multi" && (
         <>

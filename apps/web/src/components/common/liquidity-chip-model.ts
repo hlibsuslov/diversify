@@ -10,11 +10,11 @@ import type { Translate } from "@/lib/i18n";
 
 /** A grade, or a state with none: its measurement waits, it is old, or the buy is above the largest size tested. */
 /** "failed": the profile couldn't be read (refused, offline), which says nothing about the token. */
-export type ChipTone = "deep" | "ok" | "thin" | "none" | "closed" | "unknown" | "measuring" | "stale" | "beyond" | "failed";
+export type ChipTone = "deep" | "ok" | "thin" | "none" | "closed" | "unknown" | "measuring" | "stale" | "beyond" | "between" | "failed";
 
 export interface ChipModel {
   tone: ChipTone;
-  /** The size the label names: deep and ok, up to which it is comfortable; thin, the most it takes; beyond, the largest size tested. */
+  /** The size the label names: deep and ok, up to which it is comfortable; thin, the most it takes; beyond, the largest size tested; between, the buy. */
   usd: number | null;
   /** Shown quieter: nothing is claimed yet. */
   muted: boolean;
@@ -69,7 +69,9 @@ function graded(profile: LiquidityView): ChipModel {
     case "closed":
       return { tone: profile.grade, usd: null, muted: false };
     case "unknown":
-      // Fresh and measured, but one buy is above the largest size: say how far it was tested, claim nothing past it.
+      // Fresh, but not at this buy: a larger size failed and a smaller one didn't, which says nothing about the buy between them.
+      if (profile.testedUpToUsd !== null && profile.testedUpToUsd >= profile.buyUsd) return { tone: "between", usd: profile.buyUsd, muted: true };
+      // Above the largest size measured: say how far it was tested, claim nothing past it.
       return profile.testedUpToUsd !== null ? { tone: "beyond", usd: profile.testedUpToUsd, muted: true } : { tone: "unknown", usd: null, muted: true };
     default: {
       const never: never = profile.grade;
@@ -101,6 +103,8 @@ function words(model: ChipModel, t: Translate): { name: string; detail: string |
       return { name: t("liquidity.thin"), detail: usd && t("liquidity.max", { usd }) };
     case "beyond":
       return { name: t("liquidity.beyond", { usd: usd ?? "" }), detail: null };
+    case "between":
+      return { name: t("liquidity.notAtSize", { usd: usd ?? "" }), detail: null };
     case "unknown":
       return {
         name: t("liquidity.unknown"),

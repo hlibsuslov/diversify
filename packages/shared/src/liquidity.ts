@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
-import { buyCostPct, isMarketMakerVenue } from "./placement.ts";
+import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, provesFailure, sizeFails } from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**
@@ -76,6 +76,13 @@ export interface LiquidityProfileOptions {
 
 const FILLS = new Set(["TRADABLE", "TRADABLE_WITH_LIMITS"]);
 
+const stepFails = (s: LiquidityStep, limitPct: number) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
+/** The measured size just below the buy already fails: so does the buy. */
+function smallerStepFails(steps: readonly LiquidityStep[], buyUsd: number, limitPct: number): boolean {
+  const below = steps.filter((s) => s.usd < buyUsd).at(-1);
+  return below !== undefined && stepFails(below, limitPct);
+}
+
 /** The largest measured size up to which every size from the smallest costs at most `limitPct`; a gap ends it. */
 function capacity(steps: LiquidityStep[], limitPct: number): number | null {
   let ok: number | null = null;
@@ -126,12 +133,15 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
 
   // The cost at the buy: the smallest measured size that covers it. Above the largest measured size nothing is claimed.
   const at = steps.find((s) => s.usd >= buyUsd) ?? null;
-  const cost = at?.costPct ?? null;
+  // A larger size that doesn't fit says nothing about this buy: it is measured at its own size.
+  const unproven = at !== null && stepFails(at, limit) && !provesFailure(at.usd, buyUsd, smallerStepFails(steps, buyUsd, limit));
+  const cost = unproven ? null : (at?.costPct ?? null);
   let grade: LiquidityGrade;
   if (stale) grade = "unknown";
   else if (filled.length === 0 && steps.some((s) => s.status === "MARKET_CLOSED")) grade = "closed";
   else if (!at) grade = "unknown";
   // A size that didn't fill is "none" only when the token itself is the reason; a venue that didn't answer is not a measurement.
+  else if (unproven) grade = "unknown";
   else if (cost === null) grade = at.status === "MARKET_CLOSED" ? "closed" : NO_FILL_STATUSES.has(at.status) ? "none" : "unknown";
   else if (cost <= DEEP_COST_PCT && comfortableUsd !== null && comfortableUsd >= 10 * buyUsd) grade = "deep";
   else if (cost <= COMFORT_COST_PCT) grade = "ok";
@@ -156,12 +166,16 @@ export function liquidityRefreshMs(t: Tradability): number {
 }
 
 /**
- * The measurement says something about a buy of `buyUsd`: a size at least as large was answered, or the ladder stopped at a size
- * that didn't fill (anything larger doesn't either).
+ * The measurement says something about a buy of `buyUsd`: a size at least as large fills within the placement limit, the buy's own
+ * size was answered, or a smaller size already failed (anything larger does too). A larger size that
+ * doesn't fit proves nothing about a smaller buy. `limit`: the most the asker lets the buy cost, one way, %.
  */
-export function measurementCovers(t: Tradability, buyUsd: number): boolean {
+export function measurementCovers(t: Tradability, buyUsd: number, limit: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct): boolean {
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
-  if (sizes.some((s) => s.usd >= buyUsd && s.status !== "PROVIDER_UNAVAILABLE")) return true;
+  const below = sizes.filter((s) => s.usd < buyUsd).at(-1);
+  const smallerFails = below !== undefined && sizeFails(below, limit);
+  const covering = sizes.find((s) => s.usd >= buyUsd && s.status !== "PROVIDER_UNAVAILABLE");
+  if (covering) return !sizeFails(covering, limit) || provesFailure(covering.usd, buyUsd, smallerFails);
   const last = sizes.at(-1);
   return last !== undefined && NO_FILL_STATUSES.has(last.status);
 }
@@ -246,8 +260,13 @@ export function basketLiquidityAdvice(
     }
     // The largest smaller size that is comfortable: what one buy could be capped at.
     const smaller = p.steps.filter((s) => s.usd < covering.usd && s.costPct !== null && s.costPct <= COMFORT_COST_PCT).at(-1)?.usd ?? null;
-    if (covering.costPct === null || covering.costPct > p.limitPct) out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: smaller });
-    else if (covering.costPct > COMFORT_COST_PCT) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: smaller });
+    if (covering.costPct === null || covering.costPct > p.limitPct) {
+      if (!provesFailure(covering.usd, buyUsd, smallerStepFails(p.steps, buyUsd, p.limitPct))) {
+        out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
+        continue;
+      }
+      out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: smaller });
+    } else if (covering.costPct > COMFORT_COST_PCT) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: smaller });
   }
   return out;
 }

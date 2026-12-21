@@ -45,23 +45,32 @@ export function liquidityPollMs(answer: LiquidityAnswer | undefined): number | f
   return answer?.profiles.some((p) => p.queued) ? POLL_MS : false;
 }
 
+/** Something waited, by the last answer or (before the first one) by the caller's, and nothing does now. */
+export function measurementEnded(before: LiquidityAnswer | undefined, answer: LiquidityAnswer, waiting: readonly string[] = []): boolean {
+  const waited = before ? liquidityPollMs(before) !== false : waiting.length > 0;
+  return waited && liquidityPollMs(answer) === false;
+}
+
 /**
  * The liquidity profile of each token (what a buy costs at $10 to $10k, and the grade at its buy size). Looking is enough to
  * measure: the first look at a list asks the server to queue what it hasn't measured lately; the polls after it only read, so a
  * token the server gave up on isn't queued again every 30 s by an open dialog.
+ *
+ * `waiting`: only read, because the caller's own answer (a placement) already queued what it needs, and these tokens of it wait.
  */
-export function useLiquidity(tokens: readonly LiquidityToken[]) {
+export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readonly string[]) {
   const qc = useQueryClient();
   const settled = useDebounced(JSON.stringify(liquidityTokens(tokens)), SETTLE_MS);
   const list = useMemo(() => JSON.parse(settled) as LiquidityToken[], [settled]);
-  const key = qk.liquidity(list);
+  // A new set of waiting tokens is a new look: a placement measures its options two at a time.
+  const key = waiting ? [...qk.liquidity(list), "read", ...waiting] : qk.liquidity(list);
   const query = useQuery({
     queryKey: key,
     queryFn: async () => {
       const before = qc.getQueryData<LiquidityAnswer>(key);
-      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: before === undefined });
+      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && before === undefined });
       // A measurement just ended. Placement reads the same quotes, so it looks again.
-      if (liquidityPollMs(before) !== false && liquidityPollMs(answer) === false) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
+      if (measurementEnded(before, answer, waiting)) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
       return answer;
     },
     enabled: list.length > 0,
