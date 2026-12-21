@@ -11,6 +11,13 @@ import type { ProgramFailure } from "./solana/program-error.ts";
  * - Secrets are passed in per call as `SecretKey` and must never be logged, stored or sent anywhere
  *   except as a signature inside a signed transaction.
  */
+/** `current` applies now; `next` is what the mint applies from `at` (ms), or has applied since then. */
+export interface UiMultiplier {
+  current: number;
+  next: number;
+  at: number;
+}
+
 export interface ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind;
@@ -51,6 +58,8 @@ export interface ChainDriver {
    */
   getWalletBalances?(wallet: string): Promise<Map<string, bigint>>;
   getTokenMeta(asset: string): Promise<TokenMeta>;
+  /** Solana: the mint's Token-2022 display multiplier, read now; null when the mint has none that can be read. */
+  getUiMultiplier?(asset: string): Promise<UiMultiplier | null>;
 
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;

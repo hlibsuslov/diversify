@@ -53,6 +53,19 @@ export type Verdict =
       nextCheckAt?: number;
     };
 
+/** A buy this far under the share price is no bargain but a sign that one token is fewer shares than its multiplier says. */
+const UNBELIEVABLE_DISCOUNT_PCT = -10;
+
+/** A stock buy's price per share against the reference, in percent. */
+const premiumOf = (usdIn: number, tokens: number, ref: { priceUsd: number; unitsPerToken: number }): number =>
+  (usdIn / (tokens * ref.unitsPerToken) / ref.priceUsd - 1) * 100;
+
+/** Waits as a corporate action, the one refusal for a missing reference that ANY_TIME_DEX doesn't buy through. */
+function wrongShareCount(ticker: string, premiumPct: number, unitsPerToken: number): Verdict {
+  const reason = `${ticker}: the buy looks ${(-premiumPct).toFixed(1)}% under the share price at ${unitsPerToken} shares per token, so a corporate action may have changed that count; buys wait`;
+  return refuse("corporate_action", reason, { scope: "asset", code: "corporate_action", class: "market" }, reason, undefined, { check: "corporate_action" });
+}
+
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
 export const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
 
@@ -237,9 +250,22 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         const close = await deps.catalog
           .stockReference(i.chain, i.token.address, { allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })
           .catch(() => null);
+        const unsure = close === null ? deps.catalog.referenceFailure(i.chain, i.token.address) : null;
+        if (unsure?.code === "corporate_action") {
+          const reason = `${stock.ticker}: ${unsure.reason}`;
+          return refuse(
+            "corporate_action",
+            reason,
+            { scope: "asset", code: "corporate_action", class: "market", ...(unsure.untilMs !== undefined ? { untilMs: unsure.untilMs } : {}) },
+            reason,
+            undefined,
+            { check: unsure.check, nextCheckAt: unsure.untilMs },
+          );
+        }
         if (close !== null) {
-          const shares = toFloat(quote.expectedOut, i.token.decimals) * close.unitsPerToken;
-          const overClosePct = Math.round((i.usdIn / shares / close.priceUsd - 1) * 10_000) / 100;
+          const premiumPct = premiumOf(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), close);
+          if (premiumPct < UNBELIEVABLE_DISCOUNT_PCT) return wrongShareCount(stock.ticker, premiumPct, close.unitsPerToken);
+          const overClosePct = Math.round(premiumPct * 100) / 100;
           if (overClosePct > maxOverClose) {
             const reason = `${stock.ticker}: DEX price is ${overClosePct.toFixed(2)}% above the last close ($${close.priceUsd.toFixed(2)}), limit ${maxOverClose}% while no current share price exists`;
             return overLimit(
@@ -257,8 +283,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         }
       }
       if (ref !== null && maxPremium !== null) {
-        const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
-        const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
+        const premiumPct = premiumOf(i.usdIn, toFloat(quote.expectedOut, i.token.decimals), ref);
+        if (premiumPct < UNBELIEVABLE_DISCOUNT_PCT) return wrongShareCount(stock.ticker, premiumPct, ref.unitsPerToken);
         reference = {
           priceUsd: ref.priceUsd,
           unitsPerToken: ref.unitsPerToken,

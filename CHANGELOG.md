@@ -9,7 +9,34 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Security
+
+- **A swap's facts come from our own node, not from Jupiter.** Expiry is judged by our node's block height and blockhash; an order id
+  Jupiter returns counts only if that transaction carries the wallet's signature; a plain Jupiter swap is held to the exact input, the
+  wallet's own accounts and the approved minimum, and its simulation must show nothing else leaving the wallet.
+- **Revoking an API key stops what it started**: the key is checked before every signature. The master password, asked for again on
+  sensitive actions, goes through one shared attempt limiter.
+
+### Added
+
+- **Protection modes and retries** (Careful, Balanced, Persistent, Custom): a refused swap is tried again within `retryMinutes` with a
+  fresh quote, other venues and then a fixed smaller slice, never with a higher slippage. ADR 0008.
+- **Books check** every five minutes (`GET /api/diagnostics/books`, MCP `get_books_status`): wallet balances against what the strategies
+  hold. Money returns to a pot only with proof that its transaction never landed.
+- **Where to buy an asset**: chains and issuers compared by cost, depth and rules in the finder, picker and basket.
+- **Error index** at `/help/errors`: what happened, whether money is affected, and a link that prefills a safe fix.
+- **MCP scope `full`**: sends free balance to the owner's own wallets and address book only, $500 per rolling 24 hours by default.
+  Existing keys keep their scope. ADR 0009.
+- **A daily limit on what API keys buy and put into strategies**: $500 per rolling 24 hours for all keys together, apart from the send
+  limit; raising it needs the master password. Existing keys fall under it too.
+- **Sign-in**: a shorter first run, the list of sessions and their revocation.
+
 ### Fixed
+
+- A stock token counts as the shares its issuer says (Ondo on Solana, bStocks), so its premium is no longer overstated. ADR 0010.
+- The chain's own coin under the gas reserve waits for more instead of being planned again and again.
+- A price's age is the age of the price itself; an old one still holds back a bad Jupiter quote.
+- A buy recorded by an older version never refunds on a guess.
 
 - **A Solana wallet idle for a few days stopped seeing deposits.** The deposit scan asks for signatures newer than the last one it
   saw; public RPCs keep two or three days of history and refuse a request bounded by an older signature (-32020 "Transaction …
