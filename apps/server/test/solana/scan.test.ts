@@ -162,6 +162,36 @@ describe("scanDeposits", () => {
       expect(r.behind).toMatch(/history/);
     });
 
+    it("one look whose first-block answers all came from the long node decides nothing: the next look finds the deposit", async () => {
+      const l = ledger();
+      l.firstAvailable = 0; // every answer from the long node, the list from the short one
+      fakeNode(l);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const r = await driver().scanDeposits(WALLET, previous, 500_000n);
+      expect(decodeCursor(r.cursor).height).toBe(100n);
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      l.sigs[WALLET]!.push(sigInfo(sig(41), 5_000));
+      l.txs[sig(41)] = nativeDeposit(5_000);
+      const next = await driver().scanDeposits(WALLET, r.cursor, 500_100n);
+      expect(next.deposits.map((d) => d.txHash)).toEqual([sig(41), sig(31)]);
+    });
+
+    it("goes on without a report when six looks agree that every block is there and only the list is short", async () => {
+      const l = ledger();
+      l.firstAvailable = 0;
+      fakeNode(l);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let cursor = previous;
+      for (let i = 0; i < 6; i++) {
+        expect(decodeCursor(cursor).height).toBe(100n);
+        const r = await driver().scanDeposits(WALLET, cursor, 500_000n);
+        expect(r.unchecked).toBeUndefined();
+        cursor = r.cursor;
+        vi.setSystemTime(Date.now() + 11 * 60_000);
+      }
+      expect(decodeCursor(cursor).height).toBe(500_000n);
+    });
+
     it("never gives it up while an endpoint does not answer: that one may have it", async () => {
       fakeNode(ledger());
       expect(await follow(20, driver({ fallbackRpcUrls: ["https://archive.example/"] }))).toBeNull();
@@ -179,7 +209,8 @@ describe("scanDeposits", () => {
       vi.setSystemTime(Date.now() + 11 * 60_000);
       l.firstError = false;
       l.firstAvailable = 0;
-      l.sigs[WALLET]!.push(sigInfo(sig(41), 5_000));
+      l.sigs[WALLET]!.push(sigInfo(sig(41), 5_000), sigInfo(sig(11), 90));
+      l.sigs[WALLET_ATA]!.push(sigInfo(sig(21), 80));
       l.txs[sig(41)] = nativeDeposit(5_000);
       const next = await driver().scanDeposits(WALLET, r.cursor, 500_100n);
       expect(next.deposits.map((d) => d.txHash)).toEqual([sig(41), sig(31)]);

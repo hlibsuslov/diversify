@@ -129,7 +129,8 @@ Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
 - exclude transfers initiated by the wallet itself (our own swap outputs are not deposits);
 - return the hash from `sign()` before broadcast, accept re-broadcasts, and report `expired` only when a
-  transaction can provably never land (EVM nonce consumed by another tx, Solana blockhash expired).
+  transaction can no longer land (EVM nonce consumed, Solana blockhash over) and the node doesn't show it. That is one node's
+  answer, not the proof that it never landed (`engine/landing.ts`, "Books" below).
 
 The monitor also drops what the engine itself delivered to a watched wallet (a direct buy or a forward), so one
 strategy's delivery never becomes another strategy's deposit.
@@ -143,7 +144,7 @@ strategy's delivery never becomes another strategy's deposit.
 | Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
 | Settle | final status and the unspent rest of the buy's pot share as one credit, one transaction (`engine/settlement.ts`) | planned = spent + returned + unbacked; the money returns once: UNIQUE(source_execution_id); never while a tx may still land; a buy whose money is back never runs, and a retry is refused |
 | Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it |
-| Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; the replacement reuses the nonce, and a tx that turns up after all is tracked again |
+| Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; a swap, forward or withdrawal is replaced only with the proof that it never landed ("Books" below), looked for at growing intervals (15 s to 1 min); without one after 30 minutes it ends `failed`, its money withheld, and goes to the owner. An approval's replacement needs no proof and reuses the nonce |
 | Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
 
 ### Execution states
@@ -196,8 +197,8 @@ stateDiagram-v2
     quoted --> cancelled: cancel, or the token left the basket
     held --> cancelled: cancel, or the token left the basket
     pending --> submitted: an expired tx turned up after all
-    submitted --> pending: expired 3 times, or a preparation tx landed
-    submitted --> failed: reverted, expired at the 5th attempt, or preparation repeats
+    submitted --> pending: proven never landed, or a preparation tx landed
+    submitted --> failed: reverted, expired at the 5th attempt or without a proof, or preparation repeats
     failed --> pending: retry
     skipped --> pending: retry, unless the money went back to the pot
 ```
@@ -221,10 +222,11 @@ The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pn
 1. Settles what the chain proves. An operation given up on as expired is asked about again: found on the chain, it goes back to the
    executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana, at
    finalized commitment and from every configured endpoint: the blockhash is over, and one list of the wallet's transactions goes
-   back to one older than this transaction could be, without it. A Jupiter order is bounded by the finalized slot stored when it was
+   back to one older than this transaction could be, without it. A Jupiter order is bounded by the slot stored when it was
    signed, every other transaction by its last valid block height; no step uses the local clock. One endpoint that fails, limits or
    pruned that time, or an order without a stored slot, leaves it unknown. On EVM the proof is another transaction of ours on the
-   same nonce, read again as mined at confirmation depth. Without a proof nothing moves. Money returned to an archived strategy goes where its pot went at closing.
+   same nonce, read again as mined at confirmation depth. Without a proof nothing moves. Money returned to an archived strategy goes
+   where its pot went at closing.
 2. Checks every strategy's identity, and hourly the wallets' balances (a shortfall counts from the second sighting in a row).
 3. Lists operations older than is normal for their state, with the money they claim and the owner's one action (`engine/stuck.ts`).
 
@@ -233,7 +235,8 @@ once when it clears, and one that comes and goes is not told again for six hours
 on the wallet than its pot claims is made smaller and the rest returns to the pot: only the check in step 2 calls it a shortfall.
 
 When a Solana cursor is older than the history of the nodes, the scan credits what it can read and keeps the cursor. It gives the
-range up only after six looks, ten minutes apart, that every endpoint answered, and tells the wallet and the range
+range up only after six looks, ten minutes apart, that every endpoint answered (a list that goes back past the cursor settles it at
+once; what a node says of its first block counts only at the end of those looks), and tells the wallet and the range
 (`monitor.unchecked`).
 
 ### One deposit, from detection to delivery

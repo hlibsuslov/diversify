@@ -972,6 +972,7 @@ describe("executor guards on the simulator chain", () => {
       expect((await drive(e.id, 1)).status).toBe("submitted");
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "expired" });
+      vi.spyOn(app.chains.mock, "provesNeverLanded").mockResolvedValue(true);
       app.store.updateExecution(e.id, { attempts: 5 });
       const sign = vi.spyOn(app.chains.mock, "sign");
       for (let i = 0; i < 3; i++) {

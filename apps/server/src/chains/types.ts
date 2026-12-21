@@ -524,7 +524,7 @@ export interface SignedTx {
     /** The wallet, and the signature it made: the same signature is in the landed transaction, which is how it is found without /execute's answer. */
     taker: string;
     takerSignature: string;
-    /** A finalized slot read before signing: it can only land after it. Absent on orders signed before 2026-12-21. */
+    /** A slot read before signing: it can only land after it. Absent on orders signed before 2026-12-21. */
     afterSlot?: string;
   };
 }

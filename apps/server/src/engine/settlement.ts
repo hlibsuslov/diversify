@@ -34,6 +34,11 @@ export function isPotFunded(e: ExecutionRow): boolean {
   return (e.kind === "auto_buy" || e.kind === "gas_topup") && e.strategyId !== null && e.parentId === null;
 }
 
+/** The transaction that moves the input: a buy's swap; every transaction of a withdrawal or a forward is its transfer. */
+export function movesMoney(e: ExecutionRow, t: { label: string }): boolean {
+  return t.label === "swap" || e.kind === "withdraw" || e.kind === "forward";
+}
+
 export type SpendState = { kind: "spent"; amount: bigint } | { kind: "uncertain"; reason: string };
 
 /**
@@ -44,9 +49,7 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
-  // The transaction that moves the input: a buy's swap; every transaction of a withdrawal is its transfer.
-  const moves = (label: string) => label === "swap" || e.kind === "withdraw";
-  const landed = e.txs.some((t) => moves(t.label) && t.state === "confirmed");
+  const landed = e.txs.some((t) => movesMoney(e, t) && t.state === "confirmed");
   if (landed)
     return {
       kind: "uncertain",
@@ -55,7 +58,7 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
   // "Expired" is the RPC's answer, not a proof: a node without the transaction history answers a landed signature with nothing.
   // Its money is returned only once the chain proved it never landed (engine/stuck.ts), or the owner checked it on an explorer (a
   // repair with expiredVerified).
-  const expired = e.txs.find((t) => moves(t.label) && t.state === "expired" && !t.neverLanded);
+  const expired = e.txs.find((t) => movesMoney(e, t) && t.state === "expired" && !t.neverLanded);
   if (expired && !opts.expiredVerified) {
     return { kind: "uncertain", reason: `swap ${expired.signed.hash} was given up as expired; verify on an explorer that it never landed` };
   }

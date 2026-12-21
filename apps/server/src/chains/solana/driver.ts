@@ -173,8 +173,8 @@ const LANDED_LOOKUP_PAGES = 20;
 /** At most this many transactions are opened to find an order among them; more than that is "unknown". */
 const ORDER_LOOKUP_MAX = 200;
 const LEGACY_ORDER_SLACK_SEC = 86_400;
-/** Several times a blockhash's life, in slots. */
-const ORDER_SETTLED_SLOTS = 1_000n;
+/** Two minutes: a blockhash known at signing is finalized long before, so a finalized node that calls it invalid means it is over. */
+const ORDER_SETTLED_SLOTS = 300n;
 const BLOCKHASH_LIFE_BLOCKS = 150n;
 /** All single-endpoint questions of one proof or one look for lost history. */
 const SINGLE_ENDPOINTS_MS = 30_000;
@@ -442,14 +442,16 @@ export class SolanaDriver implements ChainDriver {
         cursor.height,
       );
       lists = lists.map((l) => ({ ...l, entries: mergeEntries(l.entries, wide.entries.get(l.addr) ?? []) }));
-      const missing = lists.some((l) => l.doubtful && !wide.complete.has(l.addr));
+      // Only a list that goes back past the cursor settles it at once. What an endpoint says of its first block may be another node's
+      // word, and an address without an older transaction has nothing better: that is believed only when the last of several looks agrees.
+      const missing = lists.some((l) => l.doubtful && !wide.covered.has(l.addr));
       // Only a look every endpoint answered counts: one that did not may be the one that has the blocks.
       const tries = (gap?.tries ?? 0) + (wide.answered ? 1 : 0);
       if (missing && tries < GAP_TRIES) {
         keep = true;
         gap = { tries, nextAt: Date.now() + GAP_RETRY_MS };
       } else {
-        if (missing) unchecked = { from: cursor.height + 1n, to: wide.firstBlock - 1n };
+        if (lists.some((l) => l.doubtful && !wide.covered.has(l.addr) && !wide.hasBlocks)) unchecked = { from: cursor.height + 1n, to: wide.firstBlock - 1n };
         gap = undefined;
       }
     }
@@ -505,13 +507,13 @@ export class SolanaDriver implements ChainDriver {
   }
 
   /**
-   * The addresses' signatures above `height` from every endpoint. An address is complete when one list goes back past `height`, or its
-   * endpoint has every block since. A URL can be several nodes that answer in turn, so that is asked several times in a row before and
-   * after the list, and the latest block said counts. `firstBlock`: the earliest any endpoint has.
+   * The addresses' signatures above `height` from every endpoint. `covered`: the addresses with a list that goes back past `height`.
+   * `hasBlocks`: an endpoint has every block since. A URL can be several nodes that answer in turn, so that is asked several times in a
+   * row before and after the lists, and the latest block said counts. `firstBlock`: the earliest any endpoint has.
    */
   private async listEverywhere(addrs: string[], height: bigint) {
     const entries = new Map<string, SignatureEntry[]>();
-    const complete = new Set<string>();
+    const covered = new Set<string>();
     let answered = true;
     let firstBlock: bigint | null = null;
     for (const rpc of this.singleEndpoints()) {
@@ -521,21 +523,19 @@ export class SolanaDriver implements ChainDriver {
           for (let i = 0; i < FIRST_BLOCK_SAMPLES; i++) firsts.push(await send(rpc.getFirstAvailableBlock()));
         };
         await askFirst();
-        const lists: { addr: string; covered: boolean }[] = [];
         for (const addr of addrs) {
           const list = await this.listSignatures(addr, { afterSlot: height }, rpc);
           entries.set(addr, mergeEntries(entries.get(addr) ?? [], list.entries));
-          lists.push({ addr, covered: list.covered });
+          if (list.covered) covered.add(addr);
         }
         await askFirst();
         const first = firsts.reduce(max);
-        for (const l of lists) if (l.covered || first <= height + 1n) complete.add(l.addr);
         if (firstBlock === null || first < firstBlock) firstBlock = first;
       } catch {
         answered = false;
       }
     }
-    return { entries, complete, answered, firstBlock: firstBlock ?? height + 1n };
+    return { entries, covered, answered, hasBlocks: firstBlock !== null && firstBlock <= height + 1n, firstBlock: firstBlock ?? height + 1n };
   }
 
   /** The wallet plus its token accounts: a transfer into an existing token account never mentions the owner. */
@@ -1499,8 +1499,9 @@ export class SolanaDriver implements ChainDriver {
       nowSec: Math.floor(Date.now() / 1000),
       minTtlSec: SIGN_TIME_MIN_TTL_SEC,
     }).catch(refuseToSign);
-    // Whatever this machine's clock says, the transaction lands after this slot: how it is looked for if /execute's answer is lost.
-    const afterSlot = await send(this.rpc.getSlot({ commitment: "finalized" }));
+    // Whatever this machine's clock says, the transaction lands after this slot: how it is looked for if /execute's answer is lost. Not
+    // the finalized slot, 13 s older: the deposit it spends may be the wallet's only older transaction, which a proof has to see.
+    const afterSlot = await send(this.rpc.getSlot({ commitment: this.commitment }));
     const partial = await partiallySignTransaction([signer.keyPair], unsigned);
     const takerSignature = getBase58Decoder().decode(partial.signatures[signer.address]!);
     return {
@@ -1725,7 +1726,7 @@ export class SolanaDriver implements ChainDriver {
     if (tip.blockHeight <= lastValid + EXPIRY_MARGIN_BLOCKS) return "unknown";
     // A blockhash lives 150 blocks: before this one the transaction could not exist. Lists carry slots, so the block's slot is estimated
     // (a tenth of the slots skipped is more than ever is) and the height of the transaction found there is then read.
-    const bornAfter = lastValid - 2n * BLOCKHASH_LIFE_BLOCKS;
+    const bornAfter = lastValid - BLOCKHASH_LIFE_BLOCKS - EXPIRY_MARGIN_BLOCKS;
     const slot = tip.absoluteSlot - ((tip.blockHeight - bornAfter) * 11n) / 10n;
     const { entries, older, ended } = await this.walletHistory(wallet, (e) => e.slot <= slot, at);
     if (entries.some((e) => e.signature === signed.hash) || older?.signature === signed.hash) return "landed";

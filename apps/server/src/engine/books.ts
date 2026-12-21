@@ -8,7 +8,7 @@ import { MAX_ATTEMPTS, type Executor } from "./executor.ts";
 import { neverLanded } from "./landing.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { reconcile, type ReconciliationReport } from "./reconcile.ts";
-import { isPotFunded, settleUnspent } from "./settlement.ts";
+import { isPotFunded, movesMoney, settleUnspent } from "./settlement.ts";
 import { lastSentAt, stuckOperations, type ScanHealth } from "./stuck.ts";
 import { committedFeeOf, committedOf } from "./withdrawals.ts";
 
@@ -191,7 +191,7 @@ export class BooksWatch {
       return true;
     }
     if (!ENDED.some((s) => s === e.status) || store.hasReturnedCredit(id)) return true;
-    const unknown = e.txs.filter((t) => t.state === "expired" && !t.neverLanded && (t.label === "swap" || e.kind === "withdraw" || e.kind === "forward"));
+    const unknown = e.txs.filter((t) => t.state === "expired" && !t.neverLanded && movesMoney(e, t));
     if (unknown.length === 0) return true;
     const claims = isPotFunded(e) || committedOf(e) !== null || committedFeeOf(e) !== null;
     if (!claims && this.now() - lastSentAt(e) > NO_POT_WINDOW_MS) return true;

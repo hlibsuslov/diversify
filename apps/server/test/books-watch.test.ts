@@ -96,22 +96,34 @@ async function sentIntoNowhere(): Promise<ExecutionRow> {
 }
 const isSwap = (signed: SignedTx) => (JSON.parse(Buffer.from(signed.raw, "base64").toString()) as { type: string }).type === "swap";
 
-/** The nodes say the swap expired until the executor gives up on it and wants to buy again. */
+/** As an engine from before 2026-12-21 left it: three "expired" answers were enough to give the swap up and plan it anew. */
 async function givenUp(): Promise<ExecutionRow> {
   const e = await sentIntoNowhere();
+  return app.store.updateExecution(e.id, {
+    status: "pending",
+    txs: e.txs.map((t) => (t.label === "swap" ? { ...t, state: "expired" as const, expiredChecks: 3, lastExpiredCheckAt: 1 } : t)),
+    nextAttemptAt: 0,
+  });
+}
+/** Runs the executor's next `n` steps on it, each when it is due. */
+async function due(id: string, n = 1): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    app.store.updateExecution(id, { txs: row(id).txs.map((t) => (t.lastExpiredCheckAt ? { ...t, lastExpiredCheckAt: 1 } : t)), nextAttemptAt: 0 });
+    await app.executor.drive(id, 1);
+  }
+}
+/** A node that knows nothing of the transactions of this kind and says they expired; it can't prove it. */
+function prunedNode() {
   const mock = app.chains.mock;
   const real = mock.getTxStatus.bind(mock);
-  const status = vi.spyOn(mock, "getTxStatus").mockImplementation(async (signed, watch) => (isSwap(signed) ? { state: "expired" } : real(signed, watch)));
-  for (let i = 0; i < 3; i++) {
-    const cur = row(e.id);
-    app.store.updateExecution(e.id, { txs: cur.txs.map((t) => (t.lastExpiredCheckAt ? { ...t, lastExpiredCheckAt: 1 } : t)), nextAttemptAt: 0 });
-    await app.executor.drive(e.id, 1);
-  }
-  status.mockRestore();
-  expect(row(e.id)).toMatchObject({ status: "pending" });
-  expect(row(e.id).txs.at(-1)).toMatchObject({ label: "swap", state: "expired" });
-  return row(e.id);
+  const moves = (signed: SignedTx) => ["swap", "transfer"].includes((JSON.parse(Buffer.from(signed.raw, "base64").toString()) as { type: string }).type);
+  const spies = [
+    vi.spyOn(mock, "getTxStatus").mockImplementation(async (signed, watch) => (moves(signed) ? { state: "expired" } : real(signed, watch))),
+    vi.spyOn(mock, "provesNeverLanded").mockResolvedValue(false),
+  ];
+  return () => spies.forEach((x) => x.mockRestore());
 }
+const sentAgo = (id: string, ms: number) => app.store.updateExecution(id, { txs: row(id).txs.map((t) => (t.sentAt ? { ...t, sentAt: Date.now() - ms } : t)) });
 const cancel = async (id: string) => expect((await call<Execution>("POST", `/api/executions/${id}/cancel`)).body.status).toBe("cancelled");
 
 describe("a buy cancelled while its swap was thought expired", () => {
@@ -254,6 +266,7 @@ describe("a transfer given up on as expired", () => {
     const expired = vi.spyOn(mock, "getTxStatus").mockResolvedValue({ state: "expired" });
     vi.spyOn(mock, "broadcast").mockRejectedValue(new Error("-32002"));
     app.store.updateExecution(e.id, { attempts: 5 });
+    sentAgo(e.id, 60 * MIN);
     for (let i = 0; i < 3; i++) {
       app.store.updateExecution(e.id, {
         txs: row(e.id).txs.map((t) => ({ ...t, lastExpiredCheckAt: t.lastExpiredCheckAt ? 1 : undefined })),
@@ -266,6 +279,122 @@ describe("a transfer given up on as expired", () => {
     clock += 11 * MIN;
     await books.tick();
     expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+  });
+});
+
+describe("a replacement is signed only with a proof", () => {
+  const swaps = (id: string) => row(id).txs.filter((t) => t.label !== "approve");
+
+  it("after days of downtime a pruned node says expired, but the swap landed: no second swap, the owner is told, the first one counts", async () => {
+    const e = await sentIntoNowhere();
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    await app.chains.mock.broadcast(e.txs.at(-1)!.signed);
+    sentAgo(e.id, 3 * 24 * 60 * MIN);
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100)); // other money of the wallet, which a second swap would spend
+    const restore = prunedNode();
+    await due(e.id, 12);
+    expect(swaps(e.id)).toHaveLength(1);
+    expect(row(e.id).status).toBe("failed");
+    expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    expect(stuckOperations(app.store, clock + 60 * MIN, { vaultUnlocked: true })).toMatchObject([
+      { id: e.id, reason: "outcome_unknown", action: "return_to_pot" },
+    ]);
+    restore();
+    clock += 11 * MIN;
+    await books.tick();
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(swaps(e.id)).toHaveLength(1);
+    expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, uncertain: [] });
+  });
+
+  it("waits with paced checks while there is no proof, and buys again as soon as there is one", async () => {
+    const e = await sentIntoNowhere();
+    const restore = prunedNode();
+    const waits: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      await due(e.id);
+      waits.push(Math.round((row(e.id).nextAttemptAt - Date.now()) / 1000));
+    }
+    expect(row(e.id).status).toBe("submitted");
+    expect(swaps(e.id)).toHaveLength(1);
+    expect(waits).toEqual([15, 15, 15, 30, 60, 60, 60, 60, 60, 60]);
+    restore();
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    await due(e.id);
+    expect(row(e.id)).toMatchObject({ status: "pending" });
+    expect(swaps(e.id)).toMatchObject([{ state: "expired", neverLanded: true }]);
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(swaps(e.id).map((t) => t.state)).toEqual(["expired", "confirmed"]);
+    expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, uncertain: [] });
+  });
+
+  it("one an older engine gave up on is followed again before anything is signed", async () => {
+    const e = await givenUp();
+    sentAgo(e.id, 60 * MIN);
+    prunedNode();
+    await due(e.id, 6);
+    expect(swaps(e.id)).toHaveLength(1);
+    expect(row(e.id).status).toBe("failed");
+    expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    // The operator's retry is no proof either.
+    await call("POST", `/api/executions/${e.id}/retry`);
+    await due(e.id, 6);
+    expect(swaps(e.id)).toHaveLength(1);
+  });
+
+  it.each(["withdraw", "forward"] as const)("a %s follows the same rule", async (kind) => {
+    const mock = app.chains.mock;
+    mock.injectDeposit(w.address, mUSD, usd(100));
+    const real = mock.broadcast.bind(mock);
+    vi.spyOn(mock, "broadcast").mockImplementation(async (signed) => {
+      await real(signed); // it lands, and no node of ours shows it
+    });
+    prunedNode();
+    const to = "0x00000000000000000000000000000000000000aa";
+    expect((await call("POST", "/api/address-book", { chain: "mock", address: to, label: "Cold", password: PASSWORD })).status).toBeLessThan(300);
+    const e = app.store.insertExecution({
+      kind,
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: mUSD,
+      assetOut: null,
+      amountIn: usd(10).toString(),
+      toAddress: to,
+    })!;
+    await app.executor.drive(e.id, 1);
+    expect(row(e.id).txs).toHaveLength(1);
+    await due(e.id, 8);
+    expect(row(e.id)).toMatchObject({ status: "submitted" });
+    sentAgo(e.id, 60 * MIN);
+    await due(e.id, 3);
+    expect(row(e.id)).toMatchObject({ status: "failed" });
+    expect(row(e.id).txs).toHaveLength(1);
+    expect(await mock.getBalance(to, mUSD)).toBe(usd(10));
+  });
+
+  it("a buy made smaller by the balance and by the market, whose first swap expired, returns the rest once", async () => {
+    const e = await sentIntoNowhere();
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    // The next try finds 40 on the wallet and keeps the slice of 25 an earlier refusal chose (ADR 0008).
+    app.store.db
+      .prepare("UPDATE executions SET params = ?, fee_native = '7' WHERE id = ?")
+      .run(JSON.stringify({ ...row(e.id).params, smallerSlice: true, sliceUsd: 25 }), e.id);
+    await due(e.id, 3);
+    expect(row(e.id)).toMatchObject({ status: "pending" });
+    const mock = app.chains.mock;
+    const real = mock.getBalance.bind(mock);
+    vi.spyOn(mock, "getBalance").mockImplementation(async (a, asset) => (asset === mUSD ? usd(40) : real(a, asset)));
+    const done = await app.executor.drive(e.id);
+    expect(done).toMatchObject({ status: "confirmed", amountIn: usd(25).toString() });
+    expect(BigInt(done.feeNative!)).toBeGreaterThan(7n);
+    expect(app.store.returnedCredit(e.id)?.amount).toBe(usd(75).toString());
+    expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, uncertain: [] });
   });
 });
 
