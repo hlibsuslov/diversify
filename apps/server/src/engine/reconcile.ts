@@ -323,7 +323,8 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   const assets: AssetLedger[] = [];
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
-    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn + b.movedOut;
+    const accounted =
+      b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn + b.movedOut;
     const unexplained = b.deposited + b.transferredIn + b.convertedIn + b.movedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({

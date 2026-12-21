@@ -370,7 +370,9 @@ export class DepositMonitor {
     // Moving past a range nobody can read any more is written at once, with the event that says so: never only in memory.
     const writeDue =
       result.unchecked !== undefined ||
-      result.deposits.length > 0 || stored === null || Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
+      result.deposits.length > 0 ||
+      stored === null ||
+      Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
     if (!writeDue) {
       if (result.cursor !== cursor || nextProbe !== probe) this.pending.set(wallet.id, { base: stored, cursor: result.cursor, probe: nextProbe });
       this.warnUnexplained(wallet, result);

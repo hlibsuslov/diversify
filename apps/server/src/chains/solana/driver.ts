@@ -415,7 +415,8 @@ export class SolanaDriver implements ChainDriver {
     let byHeight = false;
     const listAbove = async (addr: string) => {
       byHeight = true;
-      const node = old ? await (deepest ??= this.deepestNode()) : null;
+      if (old) deepest ??= this.deepestNode();
+      const node = await deepest;
       return this.listSignatures(addr, { afterSlot: cursor.height }, node?.rpc);
     };
     const lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
@@ -1585,7 +1586,11 @@ export class SolanaDriver implements ChainDriver {
     if (value[0]) return "landed";
     const tip = await send(rpc.getEpochInfo({ commitment: "finalized" }));
     const lastValid = signed.order || signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
-    if (lastValid === null ? await this.blockhashAlive(signed.raw, { rpc, minContextSlot: tip.absoluteSlot }) : tip.blockHeight <= lastValid + EXPIRY_MARGIN_BLOCKS)
+    if (
+      lastValid === null
+        ? await this.blockhashAlive(signed.raw, { rpc, minContextSlot: tip.absoluteSlot })
+        : tip.blockHeight <= lastValid + EXPIRY_MARGIN_BLOCKS
+    )
       return "unknown";
     // Block times are the validators' estimate: a minute of slack before the send.
     const sinceSec = Math.floor(from.sentAtMs / 1000) - 60;

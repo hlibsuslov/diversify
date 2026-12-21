@@ -56,7 +56,15 @@ beforeEach(async () => {
     })
   ).body;
   clock = Date.now();
-  books = new BooksWatch({ store: app.store, chains: app.chains, executor: app.executor, bridge: app.bridge, bus: app.bus, vault: app.vault, now: () => clock });
+  books = new BooksWatch({
+    store: app.store,
+    chains: app.chains,
+    executor: app.executor,
+    bridge: app.bridge,
+    bus: app.bus,
+    vault: app.vault,
+    now: () => clock,
+  });
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -246,7 +254,10 @@ describe("a transfer given up on as expired", () => {
     vi.spyOn(mock, "broadcast").mockRejectedValue(new Error("-32002"));
     app.store.updateExecution(e.id, { attempts: 5 });
     for (let i = 0; i < 3; i++) {
-      app.store.updateExecution(e.id, { txs: row(e.id).txs.map((t) => ({ ...t, lastExpiredCheckAt: t.lastExpiredCheckAt ? 1 : undefined })), nextAttemptAt: 0 });
+      app.store.updateExecution(e.id, {
+        txs: row(e.id).txs.map((t) => ({ ...t, lastExpiredCheckAt: t.lastExpiredCheckAt ? 1 : undefined })),
+        nextAttemptAt: 0,
+      });
       await app.executor.drive(e.id, 1);
     }
     expect(row(e.id).status).toBe("failed");
@@ -305,7 +316,9 @@ describe("what waits", () => {
 
   it("a failing deposit scan is listed after an hour", () => {
     const scan = { chain: "solana" as const, lastOkAt: clock - NORMAL_AGE_MS.scan - 1, error: "HTTP 429" };
-    expect(stuckOperations(app.store, clock, { vaultUnlocked: true, scans: [scan] })).toMatchObject([{ kind: "scan", chain: "solana", reason: "scan_failing" }]);
+    expect(stuckOperations(app.store, clock, { vaultUnlocked: true, scans: [scan] })).toMatchObject([
+      { kind: "scan", chain: "solana", reason: "scan_failing" },
+    ]);
     expect(stuckOperations(app.store, clock, { vaultUnlocked: true, scans: [{ ...scan, error: null }] })).toEqual([]);
   });
 });
