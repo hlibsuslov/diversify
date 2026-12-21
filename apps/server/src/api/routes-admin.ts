@@ -4,6 +4,7 @@ import {
   Whoami,
   ApiKeyCreate,
   ApiKeyCreated,
+  type ApiKeyScope,
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
@@ -13,6 +14,7 @@ import {
   CrossChainSettingsPatch,
   EventEntry,
   EventQuery,
+  KeySendSettings,
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
   Overview,
@@ -37,6 +39,8 @@ import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, t
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION } from "../db/store.ts";
+import { keySendLimit } from "../engine/key-sends.ts";
+import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -215,11 +219,13 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       permissions: {
         read: true,
         control: scope !== "read",
-        manageStrategies: scope === "admin",
-        trade: scope === "admin",
+        manageStrategies: scope === "admin" || scope === "full",
+        trade: scope === "admin" || scope === "full",
         transfer: owner,
         withdraw: owner,
+        send: owner || scope === "full",
       },
+      sendLimit: scope === "full" ? keySendLimit(app.store, modeOf(app)) : null,
       vaultUnlocked: app.vault.unlocked,
       tradingMode: settings.tradingMode,
       killSwitch: settings.killSwitch,
@@ -284,6 +290,20 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     return settingsView(app, req.principal);
   });
 
+  // The most API keys may send in a day (ADR 0009). Owner only: a key that could raise it would have no limit.
+  r.patch("/api/settings/key-sends", { schema: { body: KeySendSettings, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const before = app.store.getSettings().keySends;
+    app.store.updateSettings({ keySends: req.body });
+    app.bus.log("warn", "settings.audit", `Daily limit for sends by API keys: $${req.body.dailyUsd}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after: req.body,
+    });
+    return settingsView(app, req.principal);
+  });
+
   r.post(
     "/api/settings/sources/rpc-test",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } },
@@ -334,7 +354,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     ).map((k) => ({
       id: k.id!,
       name: k.name!,
-      scope: k.scope as "read" | "control" | "admin",
+      scope: k.scope as ApiKeyScope,
       createdAt: k.created_at!,
       lastUsedAt: k.last_used_at ?? null,
     }));

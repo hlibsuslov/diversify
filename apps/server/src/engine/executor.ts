@@ -41,6 +41,7 @@ import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
+import { startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -243,7 +244,7 @@ export class Executor {
     const heldByOthers = this.walletsHeldByOthers();
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
-      if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
+      if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
       if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
@@ -596,10 +597,16 @@ export class Executor {
     this.advance(e, from, { status: "pending", error: stockLegWaits(opens), attempts, nextAttemptAt: opens.getTime(), notBefore: opens.toISOString() });
   }
 
-  /** The emergency stop halts buys (and gas top-ups); withdrawals and forwards of what was already bought stay possible. */
+  /**
+   * The emergency stop halts buys (and gas top-ups) and everything an API key sends: a key gone wrong is a reason to press it. The owner's
+   * own withdrawals and forwards of what was already bought stay possible.
+   */
+  private stoppable(e: ExecutionRow): boolean {
+    return e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup" || startedByKey(this.store, e);
+  }
+
   private emergencyStopped(e: ExecutionRow): string | null {
-    const stops = e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup";
-    return stops && this.store.getSettings().killSwitch ? "emergency stop is on" : null;
+    return this.stoppable(e) && this.store.getSettings().killSwitch ? "emergency stop is on" : null;
   }
 
   /** Why a signed-but-never-sent tx must not go out now, or null. */

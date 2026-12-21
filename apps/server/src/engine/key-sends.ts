@@ -1,0 +1,69 @@
+import { createHash } from "node:crypto";
+import { DEFAULT_KEY_SENDS, type Execution, type KeySendLimit } from "@diversify/shared";
+import type { Store } from "../db/store.ts";
+
+/**
+ * Sends made with an API key of the `full` scope (ADR 0009). They are ordinary withdrawals and conversions; what marks them is
+ * `params.apiSend`, which the daily cap adds up, a repeated request is compared with, and the emergency stop reads.
+ */
+export interface KeySend {
+  keyId: string;
+  /** What it counts toward the cap: its value and its network fee, USD. 0 for a conversion that stays on the wallet. */
+  usd: number;
+  /** What was asked for, so the same idempotency key with another request is refused instead of answered with the first one. */
+  request: string;
+}
+
+const WINDOW_MS = 24 * 3_600_000;
+
+export class KeySendLimitError extends Error {
+  readonly code = "send_limit";
+  readonly nextAction = "Send less, wait until earlier sends are more than 24 hours old, or ask the owner to raise the limit in Settings.";
+}
+
+export function keySendOf(e: { params: Record<string, unknown> }): KeySend | null {
+  const s = e.params.apiSend as KeySend | undefined;
+  return s && typeof s.keyId === "string" ? s : null;
+}
+
+/** Whether an API key started this: the send itself, or the transfer that follows a key's conversion. */
+export function startedByKey(store: Store, e: { params: Record<string, unknown>; parentId: string | null }): boolean {
+  if (keySendOf(e)) return true;
+  const parent = e.parentId ? store.getExecution(e.parentId) : null;
+  return parent !== null && keySendOf(parent) !== null;
+}
+
+/** The group and idempotency key a key's send is stored under: its own per key, so one never meets another key's, the panel's or a close's. */
+export const keyOperationId = (keyId: string, idempotencyKey: string): string =>
+  `send-${createHash("sha256").update(`${keyId}\n${idempotencyKey}`).digest("hex").slice(0, 40)}`;
+
+/** What identifies a request, to tell a repeat of it from another one under the same idempotency key. */
+export const requestPrint = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+/**
+ * What keys sent in the last 24 hours in this mode, all keys together, and what is left. A rolling day: a calendar one would let twice
+ * the cap out around midnight. A send that ended without a signed transaction moved nothing and does not count.
+ */
+export function keySendLimit(store: Store, mode: Execution["mode"]): KeySendLimit {
+  const { dailyUsd } = store.getSettings().keySends ?? DEFAULT_KEY_SENDS;
+  const row = store.db
+    .prepare(
+      `SELECT COALESCE(SUM(json_extract(params, '$.apiSend.usd')), 0) AS used FROM executions
+       WHERE kind IN ('withdraw', 'manual_buy') AND mode = ? AND created_at >= ? AND json_extract(params, '$.apiSend.usd') IS NOT NULL
+         AND NOT (status IN ('failed', 'skipped', 'cancelled') AND json_array_length(txs) = 0)`,
+    )
+    .get(mode, new Date(Date.now() - WINDOW_MS).toISOString()) as { used: number };
+  return { dailyUsd, usedUsd: row.used, remainingUsd: Math.max(0, dailyUsd - row.used) };
+}
+
+/** Call it in the transaction that queues the send: two at once can't both take the last of the cap. */
+export function assertKeySendLimit(store: Store, mode: Execution["mode"], usd: number): void {
+  const problem = limitProblem(keySendLimit(store, mode), usd);
+  if (problem) throw new KeySendLimitError(problem);
+}
+
+export function limitProblem(limit: KeySendLimit, usd: number): string | null {
+  // Written so that a value that is not a number is refused too.
+  if (usd >= 0 && limit.usedUsd + usd <= limit.dailyUsd) return null;
+  return `This would move $${usd.toFixed(2)} (network fee included); API keys may send $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
+}

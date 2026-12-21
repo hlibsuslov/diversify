@@ -1,6 +1,7 @@
 import { type Execution, NATIVE } from "@diversify/shared";
 import type { CreditRow, Store, WalletRow } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
+import type { KeySend } from "./key-sends.ts";
 
 /**
  * What a withdrawal writes into `credits.batch_id` of the credits it takes (money credited to strategies or owed to lanes that the
@@ -117,6 +118,8 @@ export function queueWithdrawal(
     /** The fee reserve and the part of it strategies' coin pays (with committed or committedFee). */
     feeTake?: { reserve: bigint; short: bigint };
     audit?: Record<string, unknown>;
+    /** Asked for by an API key (ADR 0009). It keeps the mode it was confirmed in: one confirmed in paper never goes out live. */
+    keySend?: KeySend;
   },
 ): { id: string; repeated: boolean; taken: CreditRow[] } {
   const created = store.transaction(() => {
@@ -143,6 +146,7 @@ export function queueWithdrawal(
         ...(t.idempotencyKey ? { idempotencyKey: t.idempotencyKey } : {}),
         ...(t.groupId ? { groupId: t.groupId } : {}),
         ...(t.note ? { note: t.note } : {}),
+        ...(t.keySend ? { apiSend: t.keySend, runMode: t.mode } : {}),
         ...(main.take ? { committed: main.take } : {}),
         ...(fee.take ? { committedFee: fee.take } : {}),
         ...(t.feeTake && t.feeTake.short > 0n && (main.take || fee.take)

@@ -40,6 +40,7 @@ import {
   helpMessage,
   hhmm,
   killConfirmMessage,
+  keySendMessage,
   killSwitchMessage,
   laneFinishedMessage,
   laneProposalMessage,
@@ -861,6 +862,27 @@ export class TelegramBot {
           if (end) await this.flushBurst(LANE_STARTS);
           await this.notify(end);
         }
+        return;
+      }
+      case "withdraw.apikey": {
+        const sends = (Array.isArray(data.executionIds) ? data.executionIds : []).map((x) => this.execution(String(x))).filter((x) => x !== null);
+        const [first] = sends;
+        if (!first) return;
+        await this.notify(
+          keySendMessage(
+            {
+              key: id("keyName") ?? "?",
+              wallet: this.deps.store.getWallet(first.walletId)?.label ?? "Wallet",
+              recipient: id("recipient") ?? this.recipientName(first.chain, id("to") ?? ""),
+              items: sends.map((x) => ({ amount: this.amount(x.chain, x.assetIn, x.amountIn), symbol: this.symbol(x.chain, x.assetIn) })),
+              usd: Number(data.usd),
+              usedUsd: Number(data.usedUsd),
+              dailyUsd: Number(data.dailyUsd),
+              paper: first.mode === "paper",
+            },
+            this.now(),
+          ),
+        );
         return;
       }
       case "kill-switch": {

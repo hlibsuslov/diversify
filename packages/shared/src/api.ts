@@ -1403,6 +1403,11 @@ export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
   dailyTransferUsd: 1_000,
 };
 
+/** Sends made with a full API key (ADR 0009): the most they may move in any 24 hours, USD, all keys together. 0 stops them. Owner-only. */
+export const KeySendSettings = z.strictObject({ dailyUsd: z.number().min(0).max(1_000_000) });
+export type KeySendSettings = z.infer<typeof KeySendSettings>;
+export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -1447,13 +1452,15 @@ export const Settings = z.object({
     uniswapApi: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
     kyberswap: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
   }),
+  /** Changed only through PATCH /api/settings/key-sends (owner session). */
+  keySends: KeySendSettings.default(DEFAULT_KEY_SENDS),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true })
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true, keySends: true })
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
@@ -1581,10 +1588,14 @@ export type StreamEvent =
  * read:    everything readable, quotes and token analysis.
  * control: + enable/disable strategies, emergency stop / resume.
  * admin:   + configure baskets, strategies, tokens, settings, derive wallets, simulate deposits,
- *          run batches. Never: reveal keys or the phrase, vault password/backup, live mode,
- *          withdrawals, or any destination outside the owner's address book.
+ *          run batches.
+ * full:    + send a wallet's free balance (as it is, or converted into one asset) to the owner's own wallets or the address
+ *          book, within the owner's daily cap (ADR 0009).
+ * Never, whatever the scope: reveal keys or the phrase, vault password/backup, live mode, moving money between chains, the
+ * address book, or any destination outside it.
  */
-export const ApiKeyScope = z.enum(["read", "control", "admin"]);
+export const ApiKeyScope = z.enum(["read", "control", "admin", "full"]);
+export type ApiKeyScope = z.infer<typeof ApiKeyScope>;
 
 // ---------- Address book (the only places funds may be sent) ----------
 

@@ -248,6 +248,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
     }
+    // A manual buy paid to another address moves money out, and its cap was counted when it was asked for: retrying is the owner's.
+    if (target?.kind === "manual_buy" && target.toAddress) requireOwner(req, "retrying a buy paid to another address");
     const retryable = target && (target.status === "failed" || target.status === "skipped");
     const w = retryable && (target.kind === "withdraw" || target.kind === "manual_buy") ? app.store.getWallet(target.walletId) : undefined;
     if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
@@ -521,7 +523,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
  * `feeShort` is the part of the fee the free coin can't pay, `feeCredited` the strategies' coin that could (for the coin itself, the
  * same as `credited`).
  */
-async function roomOf(
+export async function roomOf(
   app: App,
   w: WalletRow,
   asset: string,
