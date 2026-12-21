@@ -1,11 +1,11 @@
 # Does the recommended token give the most for the money? (2026-12-21)
 
 Fifteen assets, 86 tokens on Ethereum, BNB Chain and Solana, quoted at $25, $100 and $1,000 with the engine's own
-`assessTradability` (USDC in, straight back out; nothing signed), 20:57 to 21:15 UTC. The US market closed at 21:00, so NVDA, SPY
-and part of TSLA are session quotes and the rest are after-hours. KyberSwap and the Jupiter order venue were off, as by default.
+`assessTradability` (USDC in, straight back out; nothing signed), 21:00 to 21:15 UTC. The US market had just closed (21:00),
+so every stock figure here is after-hours, and none is from the session. KyberSwap and the Jupiter order venue were off, as by default.
 Data: `apps/server/test/fixtures/placement/quotes-2026-12-21.json`; `placement-live.test.ts` replays it through the ranking.
 
-"Got" is the coins, ounces or shares a buy received, less the network fee; for stocks, against the share price seconds apart, with
+"Got" is the coins, ounces or shares a buy received, less the network fee; for stocks, against the share price the engine read with the quote, with
 Ondo's real shares per token (`scaledUiAmountConfig` of its Solana mints: SPY 1.0118, QQQ 1.0053, NVDA 1.0028). Moving money is
 not counted here.
 
@@ -45,12 +45,13 @@ In 45 cases the recommended token gave the most among those that pass the rules 
 
 - **Stocks: the issuer decides the chain.** xStocks trade on Solana only, bStocks on BNB Chain. On Ethereum only some Ondo tokens
   fill, at 0.4 to 1.5%. xStocks on Ethereum and BNB Chain have no usable market.
-- **Ondo on Solana needs the order venue.** Pools lose 20 to 86%; JupiterZ quotes near 0%. The comparison says so on the line.
-- **Premium.** TSLAB got 0.40% fewer shares than TSLAx, half of it a price above the share that a round trip can't see. xStocks
+- **Ondo on Solana needs the order venue.** Pools lost 8 to 99% there and back at $25 (GOOGLon excepted); JupiterZ quoted near 0%. The comparison says so on the line.
+- **Premium.** TSLAB got 0.40% fewer shares than TSLAx while its cost says 0.25%: the rest is a price above the share, which a
+  round trip can't see. xStocks
   were within 0.1% of the share up to $100 except COIN and MSTR (0.1 to 0.2%).
 - **Gold.** The bridged copies were cheaper to trade at $25 (XAUt0 on Solana 0.03%) and stay out by rule 3.
 - **Crypto.** At $25 Ethereum's fee (about $0.05 that evening) is most of the cost; from $100 depth decides.
 
 ## Not covered
 
-One evening, one hour. No quote during a weekend, and none from USDT (0.08 to 0.09% dearer than USDC on Solana that evening).
+One quarter of an hour, after the close: no quote from the US session, from a weekend, or from a pot in USDT.

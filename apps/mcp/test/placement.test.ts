@@ -1,10 +1,18 @@
-import { DEFAULT_PLACEMENT_RULES, placementReason, rankPlacements } from "@diversify/shared";
+import { comparePlacements, DEFAULT_PLACEMENT_RULES, type PlacementContext, placementReason, rankPlacements } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { fakeApi, textOf, tool } from "./helpers.ts";
 
 const now = "2026-12-17T20:00:00.000Z";
-const options = rankPlacements(
+const ctx: PlacementContext = {
+  buyUsd: 50,
+  maxFeePct: 2,
+  now,
+  rules: DEFAULT_PLACEMENT_RULES,
+  networkFeeUsd: { solana: 0.001, bsc: 0.01 },
+  fundingPct: { solana: 0, bsc: 0.2 },
+};
+const ranked = rankPlacements(
   [
     {
       chain: "solana",
@@ -33,8 +41,9 @@ const options = rankPlacements(
       quote: null,
     },
   ],
-  { buyUsd: 50, maxFeePct: 2, now, rules: DEFAULT_PLACEMENT_RULES, networkFeeUsd: { solana: 0.001, bsc: 0.01 }, fundingPct: { solana: 0, bsc: 0.2 } },
+  ctx,
 );
+const options = comparePlacements(ranked, ctx, () => ({ tradability: null, native: true, stock: null, poolsUsd: null, queued: false, position: null }));
 const placement = {
   kind: "stock",
   underlying: "NVDA",
@@ -44,6 +53,7 @@ const placement = {
   options,
   reason: placementReason(options),
   notes: [],
+  session: null,
 };
 
 describe("recommend_asset_placement", () => {
