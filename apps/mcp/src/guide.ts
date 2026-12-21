@@ -90,7 +90,7 @@ Tradability: get_tradability quotes a token both ways at sizes (buy, then sell b
 ## Which tools for which job
 
 - What do I own, what did it cost: get_portfolio; for a period or the daily series, get_analytics.
-- Why did it fail or wait: list_executions (status failed or skipped), lookup_error_code, get_strategy_readiness, get_activity_trace; then manage_execution to retry or cancel, with the owner's yes. The prompt diagnose_failure has the order.
+- Why did it fail or wait: get_error_report (what repeats, with fixes), list_executions (status failed or skipped), lookup_error_code, get_strategy_readiness, get_activity_trace; then manage_execution to retry or cancel, with the owner's yes. The prompt diagnose_failure has the order.
 - Set up something new: the workflow below, or the prompt design_strategy.
 - Bring holdings back to their targets: the prompt rebalance. The engine only buys, so the weights and what is bought next do the work; selling is a conversion the owner chooses.
 - Put idle money to work: get_strategy_funding, then fund_strategy, or a one-time run.
@@ -187,7 +187,7 @@ What failed
 Read the resource ${GUIDE_URI} first if you have not. This is read-only: change nothing.
 
 1. Orient with get_overview: mode, emergency stop, chain health.
-2. Find the failure. With an id: get_activity_trace (a batch or a buy) or get_lane_transfer (a transfer between chains). Without one: list_executions with status failed and skipped, list_lane_transfers with openOnly, list_events with level error.
+2. Find the failure. With an id: get_activity_trace (a batch or a buy) or get_lane_transfer (a transfer between chains). Without one: get_error_report (what repeats, with fixes), list_executions with status failed and skipped, list_lane_transfers with openOnly, list_events with level error.
 3. For each distinct code call lookup_error_code with it (or with the error text when there is no code) and read what it means and whether the engine retries by itself.
 4. Check what the code points at: a token (get_token, get_liquidity, get_tradability), the wallet's gas (get_wallet_gas), the provider (get_provider_status), the strategy's limits (get_strategy_readiness).
 5. Report: what failed (tool, ids, code), why, whether it fixes itself, and the one thing the owner should do. A transfer that waits for the owner, or anything the guide calls the owner's, is the owner's to act on in the panel: say so, do not attempt it.`;

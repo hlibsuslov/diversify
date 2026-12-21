@@ -65,6 +65,7 @@ const READ_TOOLS = [
   "get_lane_transfer",
   "get_cross_chain_capabilities",
   "lookup_error_code",
+  "get_error_report",
   "preview_next_split",
   "get_activity_trace",
   "list_basket_changes",
