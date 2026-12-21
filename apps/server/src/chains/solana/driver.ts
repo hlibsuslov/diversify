@@ -276,8 +276,11 @@ const TxPayload = z.object({
   close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
   /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
   order: OrderTxPayload.optional(),
-  /** Program calls that move a coin (a Relay deposit): simulate() proves the wallet gives exactly `amount` of `mint` and nothing else. */
-  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/) }).optional(),
+  /**
+   * Transactions of a provider that move a coin: simulate() proves the wallet gives exactly `amount` of `mint` (a Relay deposit), or
+   * `atMost` that (a swap to the wallet itself), and nothing else.
+   */
+  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/), atMost: z.boolean().optional() }).optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -831,12 +834,20 @@ export class SolanaDriver implements ChainDriver {
     const decoded = decodeWireTransaction(swap.swapTransaction);
     const signers = Object.keys(decoded.signatures);
     if (signers.length !== 1 || signers[0] !== wallet) throw new Error("Jupiter returned a transaction that needs signers other than the wallet; refusing it");
-    // Never sign what isn't a plain swap: no transfers, approvals or authority changes towards anyone else.
-    await assertSafeSwap(swap.swapTransaction, { wallet, maxPriorityLamports: priority.maxLamports }).catch((err: unknown) => {
+    // Never sign what isn't the swap that was asked for: its own amounts and accounts, and no transfers, approvals or authority changes.
+    const inputMint = toMint(quote.assetIn);
+    const plain = { inputMint, outputMint: toMint(quote.assetOut), amountIn: quote.amountIn, minOut: quote.minOut };
+    await assertSafeSwap(swap.swapTransaction, { wallet, maxPriorityLamports: priority.maxLamports, plain }).catch((err: unknown) => {
       throw new Error(`Jupiter returned a transaction that fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
     });
 
-    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut };
+    const payload: TxPayload = {
+      txBase64: swap.swapTransaction,
+      lastValidBlockHeight: swap.lastValidBlockHeight,
+      outAsset: quote.assetOut,
+      // Jupiter wraps the wallet's SOL whenever the input is wSOL.
+      spend: { mint: inputMint === WSOL_MINT ? NATIVE : inputMint, amount: quote.amountIn.toString(), atMost: true },
+    };
     return [{ label: "swap", payload, recipient: wallet }];
   }
 
@@ -1301,7 +1312,7 @@ export class SolanaDriver implements ChainDriver {
               },
               wallet,
               0,
-              { mint: payload.spend.mint, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
+              { ...payload.spend, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
             )
           : "the RPC did not return the simulation's balances";
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };

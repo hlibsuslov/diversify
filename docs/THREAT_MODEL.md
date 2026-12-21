@@ -270,8 +270,10 @@ taxes or freezes transfers, will be bought if the user chose it.
    and accepts only the instruction shapes a Jupiter swap uses (compute budget within the requested priority cap,
    token accounts created for the wallet, SOL wrapped only into the wallet's own wSOL account, unwraps back to the
    wallet, the Jupiter program); transfers, approvals, authority changes and unknown programs are refused. The
-   executor also refuses to sign when the simulated output is below `minOut`. Remaining: inner (CPI) behaviour of the
-   Jupiter program itself is trusted.
+   executor also refuses to sign when the simulated output is below `minOut`. Since 2026-12-22 a swap to the wallet
+   itself is held to what was asked like a direct one: one route instruction whose accounts, input amount, minimum and
+   platform fee are decoded and compared, and a simulation showing at most the input, no other token, and SOL only for
+   the fee and account rent. Remaining: the Jupiter program could behave differently on chain than in that simulation.
 5. ~~Watch-only wallets count as "own" wallets.~~ **Fixed:** manual transfers may go to the address book or to a
    wallet whose key the vault holds; a watch-only address (added without the master password) does not qualify
    (`engine/address-book.ts`).

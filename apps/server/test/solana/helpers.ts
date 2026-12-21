@@ -14,6 +14,7 @@ import {
   type Blockhash,
   type Instruction,
 } from "@solana/kit";
+import { findAssociatedTokenPda } from "@solana-program/token";
 import { vi } from "vitest";
 import { SolanaDriver, type SolanaDriverOptions } from "../../src/chains/solana/driver.ts";
 
@@ -155,39 +156,28 @@ export const sigInfo = (signature: string, slot: number, err: unknown = null) =>
 });
 
 /**
- * An unsigned transaction shaped like a Jupiter swap: compute budget, then one Jupiter-program instruction with the
- * wallet as signer. `extra` instructions are appended (used to prove the swap guard rejects anything else).
+ * An unsigned transaction shaped like a Jupiter swap to the wallet itself (SOL to JUP by default): compute budget, then one `route`
+ * instruction. `extra` instructions are appended (used to prove the swap guard rejects anything else).
  */
-export async function jupiterLikeTx(wallet: string, extra: import("@solana/kit").Instruction[] = [], priceMicroLamports = 1_000n): Promise<string> {
-  const kit = await import("@solana/kit");
-  const u32 = (n: number) => {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setUint32(0, n, true);
-    return b;
-  };
-  const u64 = (n: bigint) => {
-    const b = new Uint8Array(8);
-    new DataView(b.buffer).setBigUint64(0, n, true);
-    return b;
-  };
-  const cb = kit.address("ComputeBudget111111111111111111111111111111");
-  const instructions: import("@solana/kit").Instruction[] = [
-    { programAddress: cb, data: Uint8Array.from([2, ...u32(200_000)]) },
-    { programAddress: cb, data: Uint8Array.from([3, ...u64(priceMicroLamports)]) },
-    {
-      programAddress: kit.address("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"),
-      accounts: [{ address: kit.address(wallet), role: kit.AccountRole.WRITABLE_SIGNER }],
-      data: Uint8Array.from([229, 23, 203, 151]),
-    },
-    ...extra,
-  ];
-  const message = kit.pipe(
-    kit.createTransactionMessage({ version: 0 }),
-    (m) => kit.setTransactionMessageFeePayer(kit.address(wallet), m),
-    (m) => kit.setTransactionMessageLifetimeUsingBlockhash({ blockhash: addr(77) as import("@solana/kit").Blockhash, lastValidBlockHeight: 4242n }, m),
-    (m) => kit.appendTransactionMessageInstructions(instructions, m),
-  );
-  return kit.getBase64EncodedWireTransaction(kit.compileTransaction(message));
+export async function jupiterLikeTx(
+  wallet: string,
+  extra: Instruction[] = [],
+  priceMicroLamports = 1_000n,
+  swap = { inputMint: WSOL, outputMint: JUP, inAmount: 10_000_000n, quotedOut: 3_057_580n },
+): Promise<string> {
+  const own = async (mint: string) =>
+    (await findAssociatedTokenPda({ owner: address(wallet), mint: address(mint), tokenProgram: address(TOKEN_PROGRAM) }))[0] as string;
+  return jupiterRouteTx({
+    wallet,
+    source: await own(swap.inputMint),
+    destination: JUPITER_PROGRAM,
+    userDestination: await own(swap.outputMint),
+    destinationMint: swap.outputMint,
+    inAmount: swap.inAmount,
+    quotedOut: swap.quotedOut,
+    priceMicroLamports,
+    after: extra,
+  });
 }
 
 // ── direct delivery fixtures ─────────────────────────────────────────────────
