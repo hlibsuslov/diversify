@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NATIVE, type ChainKey } from "@diversify/shared";
+import { NoRouteError, slippageRevert } from "../evm/errors.ts";
 import {
   DirectUnsupportedError,
   type ChainDriver,
@@ -149,8 +150,9 @@ export class MockDriver implements ChainDriver {
   }
 
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    if (req.excludeVenues?.includes("mock") && this.venueDepthUsd === null) throw new NoRouteError("No route: every venue is left out of this quote");
     // The test venue: deep, but only for a buy that stays on the wallet.
-    if (this.venueDepthUsd !== null && req.directDelivery !== true) {
+    if (this.venueDepthUsd !== null && req.directDelivery !== true && !req.excludeVenues?.includes("mock-venue")) {
       const viaVenue = this.amountOut(req.assetIn, req.assetOut, req.amountIn, this.venueDepthUsd);
       const pool = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
       const margin = BigInt(req.venueMarginBps ?? this.venueAdvantageBps);
@@ -159,6 +161,7 @@ export class MockDriver implements ChainDriver {
         const outMeta = await this.getTokenMeta(req.assetOut);
         return {
           dex: "mock-venue" as SwapQuote["dex"],
+          venues: ["mock-venue"],
           assetIn: req.assetIn,
           assetOut: req.assetOut,
           amountIn: req.amountIn,
@@ -180,6 +183,7 @@ export class MockDriver implements ChainDriver {
     const outMeta = await this.getTokenMeta(req.assetOut);
     return {
       dex: "mock",
+      venues: ["mock"],
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,
@@ -288,7 +292,10 @@ export class MockDriver implements ChainDriver {
       if (p.assetOut === MOCK_TOKENS[4]!.address)
         return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
       const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!), p.venueDepthUsd ? Number(p.venueDepthUsd) : undefined);
-      if (out < BigInt(p.minOut!)) return { ok: false, error: "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT", fee: FEE_PER_TX, amountOut: out };
+      if (out < BigInt(p.minOut!)) {
+        const error = "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT";
+        return { ok: false, error, fee: FEE_PER_TX, amountOut: out, failure: slippageRevert(error)! };
+      }
       return { ok: true, error: null, fee: FEE_PER_TX, amountOut: out };
     }
     return { ok: true, error: null, fee: FEE_PER_TX, amountOut: null };

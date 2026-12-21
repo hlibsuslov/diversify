@@ -68,6 +68,5 @@ export const feePatch = (id: FeeId): Partial<StrategyDraft> => ({ ...FEE_PRESETS
 /** Short label for names and summaries, e.g. "On deposit · Economy". */
 export function speedLabel(d: StrategyDraft): string {
   const timing = detectTiming(d);
-  const fee = detectFee(d);
-  return `${timingLabel(timing)} · ${feeLabel(fee)}`;
+  return `${timingLabel(timing)} · ${feeLabel(d.feeLevel)}`;
 }

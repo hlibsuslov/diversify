@@ -1,4 +1,5 @@
 import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
+import type { ProgramFailure } from "./solana/program-error.ts";
 
 /**
  * One implementation per chain family (EVM, Solana, mock). The engine never talks to RPCs directly.
@@ -142,7 +143,7 @@ export interface ChainDriver {
    * Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. A venue that submits for the wallet (Jupiter's
    * /execute) and learns the transaction's id only then returns it; the engine keeps it as the tx's hash from there on.
    */
-  broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
+  broadcast(signed: SignedTx, opts?: BroadcastOptions): Promise<BroadcastResult | undefined>;
   /**
    * The least time between two sends of a transaction still pending, in ms (the engine's default is 15 s). Solana sets 1.5 s: a node
    * forwards a transaction to the leader once and a congested leader drops it, so only sending it again, as the same signed bytes,
@@ -347,6 +348,11 @@ export interface TokenMeta {
   decimals: number;
 }
 
+export interface BroadcastOptions {
+  /** A node already accepted these exact bytes: they are passed on again without being checked again (see the Solana driver). */
+  resend?: boolean;
+}
+
 export interface SwapQuoteRequest {
   assetIn: string;
   assetOut: string;
@@ -367,6 +373,13 @@ export interface SwapQuoteRequest {
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
    */
   venueMarginBps?: number;
+  /** Venues to leave out (as SwapQuote.venues names them): what just failed for this token. The caller asks again without it when nothing is left. */
+  excludeVenues?: readonly string[];
+  /**
+   * What one base unit of the chain's coin is worth in base units of the output, where the caller can price both: routes are then compared
+   * by what is left after their network fee. Absent: by output alone.
+   */
+  outPerNative?: number;
 }
 
 export interface SwapQuote {
@@ -376,6 +389,8 @@ export interface SwapQuote {
    * Absent: the pinned route of the chain (`dex`).
    */
   venue?: string;
+  /** Every venue the route goes through, as `excludeVenues` takes them. */
+  venues?: string[];
   assetIn: string;
   assetOut: string;
   amountIn: bigint;
@@ -488,6 +503,8 @@ export interface SimulationResult {
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];
+  /** A swap the market refused (its price moved, a venue of the route failed): what failed. A fresh quote may pass. */
+  failure?: ProgramFailure;
 }
 
 export interface SignedTx {
@@ -521,7 +538,15 @@ export interface BroadcastResult {
 export type TxStatus =
   | { state: "pending" }
   | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null }
-  | { state: "failed"; fee: bigint | null; error: string /** EVM: its block. */; height?: bigint }
+  | {
+      state: "failed";
+      fee: bigint | null;
+      error: string;
+      /** EVM: its block. */
+      height?: bigint;
+      /** As SimulationResult.failure. */
+      failure?: ProgramFailure;
+    }
   | { state: "expired" };
 
 export interface RiskFlag {

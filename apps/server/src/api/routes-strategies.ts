@@ -646,8 +646,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
     const speed = body.catchUpBps === undefined && body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
     const before = configVersion(app.store, existing).fingerprint;
-    // An edit that doesn't name the execution mode leaves it as it is.
-    const mode = { executionMode: req.body.executionMode ?? existing.executionMode };
+    // An edit that doesn't name the execution mode or the retry time leaves them as they are.
+    const mode = { executionMode: req.body.executionMode ?? existing.executionMode, retryMinutes: req.body.retryMinutes ?? existing.retryMinutes };
     // Its lanes follow the wallet it started on: a strategy with lanes keeps it, like one with history.
     if (body.walletId !== existing.walletId && app.store.lanesOf(existing).length > 0)
       throw new HttpError(

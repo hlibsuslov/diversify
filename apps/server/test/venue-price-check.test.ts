@@ -31,10 +31,10 @@ const prices = (tokenPrice: number | null) =>
     },
   }) as unknown as PriceService;
 
-const run = (quote: SwapQuote, tokenPrice: number | null) =>
+const run = (quote: SwapQuote, tokenPrice: number | null, over: { maxImpactBps?: number; venuesExcluded?: boolean } = {}) =>
   checkQuote(
     { prices: prices(tokenPrice), catalog: {} as TokenCatalog },
-    { chain: "ethereum", quote, usdIn: 100, token: null, strategy: null, maxImpactBps: 300, minLiquidityUsd: null },
+    { chain: "ethereum", quote, usdIn: 100, token: null, strategy: null, maxImpactBps: 300, minLiquidityUsd: null, ...over },
   );
 
 describe("an off-chain venue's quote is checked against our own prices", () => {
@@ -52,7 +52,19 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
     expect(await run(quoteOf(venue, fair), null)).toMatchObject({ ok: false, code: "independent_price" });
   });
 
-  it("the pinned on-chain route reads the pools itself and needs no price of ours", async () => {
+  it("an on-chain route that pays half is refused too: a stale pool reads no impact against itself", async () => {
+    expect(await run(quoteOf(undefined, fair / 2n), 1)).toMatchObject({ ok: false, code: "independent_price", limitHit: { kind: "own_price", measured: 50 } });
+    expect(await run(quoteOf(undefined, fair), 1)).toMatchObject({ ok: true });
+  });
+
+  it("a pool's own 1% fee is not a wrong price under a tight impact limit, unless venues were left out", async () => {
+    const lessFee = (fair * 99n) / 100n;
+    expect(await run(quoteOf(undefined, lessFee), 1, { maxImpactBps: 50 })).toMatchObject({ ok: true });
+    expect(await run(quoteOf(undefined, lessFee), 1, { maxImpactBps: 50, venuesExcluded: true })).toMatchObject({ ok: false, code: "independent_price" });
+    expect(await run(quoteOf("kyberswap", lessFee), 1, { maxImpactBps: 50 })).toMatchObject({ ok: false, code: "independent_price" });
+  });
+
+  it("the pinned on-chain route is the best of every pool: without a price of ours it passes", async () => {
     expect(await run(quoteOf(undefined, fair), null)).toMatchObject({ ok: true });
   });
 });

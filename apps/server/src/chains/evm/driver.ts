@@ -42,7 +42,7 @@ import { createEvmClient } from "./client.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
-import { NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason } from "./errors.ts";
+import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
 import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
@@ -59,7 +59,7 @@ import { KyberQuotePayload, KyberVenue, isKyberPayload } from "./kyber-venue.ts"
 import { UniswapApiClient } from "./uniswap-api.ts";
 import { PERMIT2, UNIVERSAL_ROUTER, UniswapGuardError, assertSafeUniswapSwap } from "./uniswap-guard.ts";
 import { UniswapQuotePayload, UniswapVenue, isUniswapPayload } from "./uniswap-venue.ts";
-import { VENUE_OFF, chooseAmong, type VenueLog, type VenueSetting } from "../venue.ts";
+import { VENUE_OFF, chooseAmong, feeInOut, netOut, type VenueLog, type VenueSetting } from "../venue.ts";
 import { EvmVault } from "./vault.ts";
 
 export interface EvmDriverOptions {
@@ -384,26 +384,37 @@ export class EvmDriver implements ChainDriver {
    * Pinned DEXes, vaults and direct delivery keep the on-chain routes.
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
-    const uniswap = this.uniswap.usableFor(req);
-    const kyber = this.kyber.usableFor(req);
-    if (!uniswap && !kyber) return this.onChainQuote(req);
+    const uniswap = this.uniswap.usableFor(req) && !req.excludeVenues?.includes("uniswap-api");
+    const kyber = this.kyber.usableFor(req) && !req.excludeVenues?.includes("kyberswap");
+    const gasPrice = req.outPerNative === undefined ? null : await this.gasPriceNow();
+    if (!uniswap && !kyber) return this.onChainQuote(req, gasPrice);
     const margin = (venue: { settings(): VenueSetting }) => req.venueMarginBps ?? venue.settings().minAdvantageBps;
-    const pinned = this.onChainQuote(req);
+    const pinned = this.onChainQuote(req, gasPrice);
     // KyberSwap builds a transaction only for a route that wins, so it needs to know what the pinned route pays.
     const pinnedOut = pinned.then(
-      (q) => q.expectedOut,
+      (q) => netOut(q, req.outPerNative),
       () => null,
     );
     const [onChain, ...answers] = await Promise.allSettled([
       pinned,
       ...(uniswap ? [this.uniswap.quote(req)] : []),
-      ...(kyber ? [this.kyber.quote(req, { pinnedOut, marginBps: margin(this.kyber) })] : []),
+      ...(kyber ? [this.kyber.quote(req, { pinnedOut, marginBps: margin(this.kyber), gasPrice })] : []),
     ]);
     const marginBps = [...(uniswap ? [margin(this.uniswap)] : []), ...(kyber ? [margin(this.kyber)] : [])];
     return chooseAmong(
       onChain as PromiseSettledResult<SwapQuote>,
       answers.map((result, i) => ({ result: result as PromiseSettledResult<SwapQuote | null>, marginBps: marginBps[i]! })),
+      gasPrice === null ? undefined : req.outPerNative,
     );
+  }
+
+  /** Wei per gas at the default level; null when it can't be read now (routes are then compared by output alone). */
+  private async gasPriceNow(): Promise<bigint | null> {
+    try {
+      return feesFor(await this.feeSnapshot(FEE_CACHE_MS), DEFAULT_FEE_LEVEL).effectiveGasPrice;
+    } catch {
+      return null;
+    }
   }
 
   /** The venues' own prices (UniswapX routes included) next to the on-chain routes: whether one can be bought through says `executable`. */
@@ -411,7 +422,7 @@ export class EvmDriver implements ChainDriver {
     return (await Promise.all([this.uniswap.readOnly(req), this.kyber.readOnly(req)])).flat();
   }
 
-  private async onChainQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
+  private async onChainQuote(req: SwapQuoteRequest, gasPrice: bigint | null = null): Promise<SwapQuote> {
     if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
     const nativeIn = req.assetIn === NATIVE;
     const nativeOut = req.assetOut === NATIVE;
@@ -421,9 +432,12 @@ export class EvmDriver implements ChainDriver {
     const tokenOut = nativeOut ? wrapped : toAddress(req.assetOut);
     if (tokenIn === tokenOut) throw new Error("assetIn and assetOut are the same asset (wrapping is not a swap)");
 
-    const dexes = this.enabledDexes(req.dexes);
+    const dexes = this.enabledDexes(req.dexes).filter((d) => !req.excludeVenues?.includes(d.id));
+    if (dexes.length === 0) throw new NoRouteError(`No route on ${this.meta.name}: every DEX is left out of this quote`);
     const intermediates = [wrapped, ...this.cfg.stables.map((s) => toAddress(s.address))];
-    const best = await bestRoute(this.client, dexes, candidatePaths(tokenIn, tokenOut, intermediates), req.amountIn);
+    const best = await bestRoute(this.client, dexes, candidatePaths(tokenIn, tokenOut, intermediates), req.amountIn, undefined, (gas) =>
+      gasPrice === null ? 0n : feeInOut(gas * gasPrice, req.outPerNative),
+    );
 
     const [priceImpact, symbolOf] = await Promise.all([this.priceImpact(best, req.amountIn), this.symbolsOf(best.route.tokens)]);
     const payload: SwapPayload = {
@@ -436,6 +450,7 @@ export class EvmDriver implements ChainDriver {
     };
     return {
       dex: best.route.dex.id,
+      venues: [best.route.dex.id],
       assetIn: nativeIn ? NATIVE : tokenIn,
       assetOut: nativeOut ? NATIVE : tokenOut,
       amountIn: req.amountIn,
@@ -444,7 +459,7 @@ export class EvmDriver implements ChainDriver {
       priceImpactBps: priceImpact,
       route: routeLabel(best.route, symbolOf, nativeOut ? this.meta.nativeSymbol : undefined),
       liquidityUsd: null,
-      gasEstimate: null,
+      gasEstimate: gasPrice === null ? null : best.gas * gasPrice,
       payload,
       quotedAt: Date.now(),
     };
@@ -655,7 +670,9 @@ export class EvmDriver implements ChainDriver {
       return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
     } catch (err) {
       if (!isExecutionFailure(err)) throw err;
-      return { ok: false, error: revertReason(err), fee: null, amountOut: null };
+      const error = revertReason(err);
+      const failure = tx.label === "swap" ? slippageRevert(error) : undefined;
+      return { ok: false, error, fee: null, amountOut: null, ...(failure ? { failure } : {}) };
     }
   }
 
@@ -744,7 +761,9 @@ export class EvmDriver implements ChainDriver {
 
     const fee = receipt.gasUsed * receipt.effectiveGasPrice;
     if (receipt.status !== "success") {
-      return { state: "failed", fee, error: await this.failureReason(hash, receipt), height: receipt.blockNumber };
+      const error = await this.failureReason(hash, receipt);
+      const failure = slippageRevert(error);
+      return { state: "failed", fee, error, height: receipt.blockNumber, ...(failure ? { failure } : {}) };
     }
     return { state: "confirmed", fee, height: receipt.blockNumber, amountOut: await this.receivedAmount(receipt, fee, watch) };
   }

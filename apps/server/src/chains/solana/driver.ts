@@ -1,5 +1,5 @@
 import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
-import { programFailure, SwapSimulationError } from "./program-error.ts";
+import { programFailure, SwapSimulationError, type ProgramFailure } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
@@ -48,6 +48,7 @@ import {
   type BroadcastResult,
   type ChainDriver,
   type DetectedDeposit,
+  type BroadcastOptions,
   type FeeLevel,
   type FeeOptions,
   type PreparedTx,
@@ -97,7 +98,7 @@ import { Breaker, backoffMs } from "../../lib/backoff.ts";
 import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { VERIFIED_ORDER_ROUTERS, assertSafeOrderTransaction, proveOrderSwap, type VerifiedOrder } from "./order-guard.ts";
-import { OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
+import { ORDER_VENUE, OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
 import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
@@ -701,7 +702,7 @@ export class SolanaDriver implements ChainDriver {
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const venue = this.orderVenue.settings();
-    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true) return this.pinnedQuote(req);
+    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true || req.excludeVenues?.includes(ORDER_VENUE)) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
     const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
     return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
@@ -745,7 +746,13 @@ export class SolanaDriver implements ChainDriver {
   private async pinnedQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const { inputMint, outputMint } = this.checkQuoteRequest(req);
 
-    const { raw, data } = await this.jupiter.quote({ inputMint, outputMint, amount: req.amountIn, slippageBps: req.slippageBps });
+    const { raw, data } = await this.jupiter.quote({
+      inputMint,
+      outputMint,
+      amount: req.amountIn,
+      slippageBps: req.slippageBps,
+      excludeDexes: req.excludeVenues?.filter((v) => v !== ORDER_VENUE) ?? [],
+    });
     if (data.inputMint !== inputMint || data.outputMint !== outputMint || data.inAmount !== req.amountIn.toString() || data.swapMode !== "ExactIn") {
       throw new Error("Jupiter returned a quote for a different swap than requested");
     }
@@ -763,19 +770,17 @@ export class SolanaDriver implements ChainDriver {
 
     // priceImpactPct is a fraction of 1 (0.38 = 38%), not a percentage.
     const impact = Number(data.priceImpactPct);
+    const labels = data.routePlan.map((s) => s.swapInfo.label ?? "unknown");
     return {
       dex: "jupiter",
+      venues: [...new Set(labels)].filter((l) => l !== "unknown"),
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,
       expectedOut,
       minOut,
       priceImpactBps: Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
-      route: this.describeRoute(
-        req.assetIn,
-        req.assetOut,
-        data.routePlan.map((s) => s.swapInfo.label ?? "unknown"),
-      ),
+      route: this.describeRoute(req.assetIn, req.assetOut, labels),
       liquidityUsd: null,
       gasEstimate: null,
       payload: raw,
@@ -1196,7 +1201,22 @@ export class SolanaDriver implements ChainDriver {
         // The logs explain the failure; without them the error's text still does.
       }
     }
-    return new SwapSimulationError("Jupiter simulated the swap and it fails", error, programFailure(error, logs));
+    return new SwapSimulationError("Jupiter simulated the swap and it fails", error, await this.swapFailure(error, logs));
+  }
+
+  /** What failed a swap, with the failing venue named as Jupiter's routes name it. */
+  private async swapFailure(error: string, logs: readonly string[]): Promise<ProgramFailure> {
+    const failure = programFailure(error, logs);
+    if (failure.kind !== "route" || !failure.programId) return failure;
+    const venue = await this.jupiter.venueLabel(failure.programId);
+    return venue ? { ...failure, venue } : failure;
+  }
+
+  /** A simulated swap's failure as a market condition; nothing for other transactions and errors no program raised (funds, a blockhash). */
+  private async marketFailure(swap: boolean, err: unknown, logs: readonly string[] | undefined): Promise<{ failure?: ProgramFailure }> {
+    if (!swap || !err || typeof err !== "object" || !("InstructionError" in err)) return {};
+    const failure = await this.swapFailure(describeError(err), logs ?? []);
+    return failure.kind === "slippage" || failure.kind === "route" ? { failure } : {};
   }
 
   /** The fee of the transfer variant sign() picks for `level`, exactly (see compileWithFeeVariants): the signature, plus at standard and
@@ -1286,7 +1306,9 @@ export class SolanaDriver implements ChainDriver {
           : "the RPC did not return the simulation's balances";
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
-    return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
+    const logs = value.logs ?? undefined;
+    if (value.err === null) return { ok: true, error: null, fee, amountOut, logs };
+    return { ok: false, error: describeError(value.err), fee, amountOut, logs, ...(await this.marketFailure(tx.label === "swap", value.err, logs)) };
   }
 
   /**
@@ -1321,7 +1343,8 @@ export class SolanaDriver implements ChainDriver {
       }),
     );
     const logs = value.logs ?? undefined;
-    if (value.err !== null) return { ok: false, error: describeError(value.err), fee: null, amountOut: null, logs };
+    if (value.err !== null)
+      return { ok: false, error: describeError(value.err), fee: null, amountOut: null, logs, ...(await this.marketFailure(true, value.err, logs)) };
     if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances)
       throw new Error("The RPC did not return balances for the simulation; the swap cannot be proven");
     const proof = proveOrderSwap({
@@ -1389,7 +1412,8 @@ export class SolanaDriver implements ChainDriver {
     }
     fee ??= value.fee;
     const logs = value.logs ?? undefined;
-    if (value.err !== null) return { ok: false, error: describeError(value.err), fee, amountOut: null, logs };
+    if (value.err !== null)
+      return { ok: false, error: describeError(value.err), fee, amountOut: null, logs, ...(await this.marketFailure(true, value.err, logs)) };
 
     if (!value.accounts || value.accounts.length !== tracked.length)
       throw new Error("The RPC did not return the simulated accounts; delivery cannot be proven");
@@ -1487,13 +1511,17 @@ export class SolanaDriver implements ChainDriver {
     };
   }
 
-  async broadcast(signed: SignedTx): Promise<BroadcastResult | undefined> {
+  /**
+   * A resend skips preflight: the node that checks it may be a slot behind the one that took it first ("Blockhash not found", -32002) or
+   * see the price of one moment, and would then pass on nothing of a transaction that can still land.
+   */
+  async broadcast(signed: SignedTx, opts: BroadcastOptions = {}): Promise<BroadcastResult | undefined> {
     if (signed.order) return this.executeOrder(signed.raw, signed.order.requestId);
     try {
       await send(
         this.rpc.sendTransaction(signed.raw as Base64EncodedWireTransaction, {
           encoding: "base64",
-          skipPreflight: false,
+          skipPreflight: opts.resend === true,
           maxRetries: 0n,
           // The blockhash may be newer than finalized, so preflight against the same level it was fetched at.
           preflightCommitment: "confirmed",
@@ -1552,7 +1580,11 @@ export class SolanaDriver implements ChainDriver {
     const tx = await send(this.rpc.getTransaction(sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
     // The market maker pays the network fee of a Jupiter order, not the wallet.
     const walletFee = (fee: bigint | null | undefined) => (signed.order ? 0n : (fee ?? null));
-    if (status.err !== null) return { state: "failed", fee: walletFee(tx?.meta?.fee), error: describeError(status.err) };
+    if (status.err !== null) {
+      const isSwap = signed.order !== undefined || inspectSignedTransaction(signed.raw)?.kind === "swap";
+      const market = await this.marketFailure(isSwap, status.err, tx?.meta?.logMessages ?? undefined);
+      return { state: "failed", fee: walletFee(tx?.meta?.fee), error: describeError(status.err), ...market };
+    }
     if (!tx?.meta) return { state: "pending" };
 
     let amountOut: bigint | null = null;

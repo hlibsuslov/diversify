@@ -1,9 +1,22 @@
-import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, HttpRequestError, RpcRequestError, decodeErrorResult } from "viem";
+import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, HttpRequestError, RpcRequestError, decodeErrorResult, parseAbi } from "viem";
 import type { Abi } from "viem";
+import type { ProgramFailure } from "../solana/program-error.ts";
 import { diversifyVaultAbi, diversifyVaultFactoryAbi } from "./vault-abi.ts";
 
-/** Custom errors of the vault and its factory, so a revert reads "ExceedsMaxPerTrade(10, 5)" instead of a selector. */
-const KNOWN_ERRORS = [...diversifyVaultAbi, ...diversifyVaultFactoryAbi] as unknown as Abi;
+/** The Universal Router's own words for a price that moved past the floor. */
+const routerErrorsAbi = parseAbi(["error V3TooLittleReceived()", "error V2TooLittleReceived()", "error V4TooLittleReceived(uint256, uint256)"]);
+/** Custom errors of the vault, its factory and the router, so a revert reads "ExceedsMaxPerTrade(10, 5)" instead of a selector. */
+const KNOWN_ERRORS = [...diversifyVaultAbi, ...diversifyVaultFactoryAbi, ...routerErrorsAbi] as unknown as Abi;
+
+/**
+ * A swap that reverted because it would pay less than its floor, by the pinned routers' own reasons: V3 routers "Too little received", V2
+ * routers "INSUFFICIENT_OUTPUT_AMOUNT", the Universal Router V*TooLittleReceived, KyberSwap "Return amount is not enough". Only these are a
+ * market condition; any other revert stays a failed simulation.
+ */
+export function slippageRevert(reason: string | null): ProgramFailure | undefined {
+  if (!reason || !/too ?little ?received|INSUFFICIENT_OUTPUT_AMOUNT|Return amount is not enough/i.test(reason)) return undefined;
+  return { programId: null, code: null, instruction: null, name: null, kind: "slippage" };
+}
 
 function formatDecoded(errorName: string, args: readonly unknown[] | undefined): string {
   const text = args?.map(String).join(", ") ?? "";

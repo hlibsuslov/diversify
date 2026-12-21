@@ -252,7 +252,7 @@ describe("the buy check: small buys and the last-close guard", () => {
     ({ pricingPolicy, stockRules: { tradingHours: "any", maxPremiumPct: 2, closedMarket: "wait", maxLastClosePremiumPct: null, ...rules } }) as StrategyRow;
   const run = (s: StrategyRow, catalog: Partial<TokenCatalog>) =>
     checkQuote(
-      { prices: {} as PriceService, catalog: catalog as TokenCatalog },
+      { prices: { valueUsd: async () => null } as unknown as PriceService, catalog: catalog as TokenCatalog },
       { chain: "ethereum", quote, usdIn: 100, token, strategy: s, maxImpactBps: 300, minLiquidityUsd: null },
     );
 

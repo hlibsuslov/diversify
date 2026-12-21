@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait } from "./lanes.ts";
+import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -634,6 +635,11 @@ export const StrategyInput = z.object({
   minBatchUsd: Usd.default(null),
   /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
   maxFeePct: z.number().min(0.1).max(50).default(2),
+  /**
+   * How long a buy the market refused at its swap (the price moved past the slippage, a venue failed) is tried again, always within the
+   * limits, before its money returns to the pot, minutes. Left out: 30 for a new strategy, an edit keeps the strategy's.
+   */
+  retryMinutes: z.number().int().min(5).max(360).optional(),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -708,6 +714,8 @@ export const StockWait = z.object({
   limitPct: z.number().nullable().optional(),
   /** independent_price on a small buy: about the smallest buy that would pass, USD. */
   minUsd: z.number().optional(),
+  /** The limit it ran into, with what was measured. Absent when no limit holds it, and from older servers. */
+  limitHit: LimitHit.optional(),
 });
 export type StockWait = z.infer<typeof StockWait>;
 
@@ -780,6 +788,7 @@ export const Strategy = StrategyInput.extend({
   pricingPolicy: PricingPolicy,
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
+  retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
@@ -1173,6 +1182,12 @@ export const Execution = z.object({
   dvfCode: z.string().nullable().optional(),
   /** Withdrawals sent together (one request of several assets) share this id; see GET /api/withdrawals/:groupId. */
   groupId: z.string().nullable().optional(),
+  /** The strategy's limit a waiting, skipped or failed buy ran into, with what was measured; null when it was none of them. */
+  limitHit: LimitHit.nullable().optional(),
+  /** A buy the market refused at the swap (slippage, a venue of the route): its tries. Null when it is not in that state. */
+  retry: RetryState.nullable().optional(),
+  /** The last swap of this buy that was refused, kept after a later try went through. */
+  swapFailure: SwapFailure.nullable().optional(),
   /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */
   rentNative: BaseUnits.nullable().optional(),
   /** The part of `feeNative` that paid for token approvals (EVM). */

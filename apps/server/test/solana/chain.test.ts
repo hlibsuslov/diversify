@@ -209,6 +209,23 @@ describe("simulate", () => {
     });
     const result = await driver().simulate(tx, addr(1));
     expect(result).toMatchObject({ ok: false, error: '{"InstructionError":[1,{"Custom":6001}]}', logs: ["Program log: slippage exceeded"], amountOut: null });
+    // Not a swap: nothing the market did.
+    expect(result.failure).toBeUndefined();
+  });
+
+  it("says when the market refused a swap, and names the venue as Jupiter's routes do", async () => {
+    const JUPITER = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+    const DLMM = "dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n";
+    const tx = { ...(await payload(JUP)), label: "swap" };
+    const failing = (code: number, logs: string[]) =>
+      mockNetwork({
+        rpc: { simulateTransaction: () => simulation({ err: { InstructionError: [3, { Custom: code }] }, logs }), getFeeForMessage: () => rpcContext(5000) },
+        http: (url) => (url.endsWith("/program-id-to-label") ? json({ [DLMM]: "Meteora DLMM Pro" }) : undefined),
+      });
+    failing(6001, [`Program ${JUPITER} failed: custom program error: 0x1771`]);
+    expect((await driver().simulate(tx, addr(1))).failure).toMatchObject({ kind: "slippage", programId: JUPITER, code: 6001 });
+    failing(6020, [`Program ${DLMM} failed: custom program error: 0x1784`, `Program ${JUPITER} failed: custom program error: 0x1784`]);
+    expect((await driver().simulate(tx, addr(1))).failure).toMatchObject({ kind: "route", programId: DLMM, code: 6020, venue: "Meteora DLMM Pro" });
   });
 });
 

@@ -138,7 +138,13 @@ describe("a swap that would pay less than its floor is never signed", () => {
 
     const short = await driverWith(routerPaying(1_989_999_999n)); // one unit below the floor
     await expect(short.driver.sign(swap, short.driver.parseSecret(KEY_HEX))).rejects.toThrow(/would fail: Too little received/);
-    expect(await short.driver.simulate(swap, KEY_ADDRESS)).toEqual({ ok: false, error: "Too little received", fee: null, amountOut: null });
+    expect(await short.driver.simulate(swap, KEY_ADDRESS)).toEqual({
+      ok: false,
+      error: "Too little received",
+      fee: null,
+      amountOut: null,
+      failure: expect.objectContaining({ kind: "slippage" }),
+    });
 
     const enough = await driverWith(routerPaying(1_990_000_000n)); // exactly the floor
     const signed = await enough.driver.sign(swap, enough.driver.parseSecret(KEY_HEX));

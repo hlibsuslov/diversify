@@ -429,7 +429,7 @@ function SettingsPanelBody({
       body = <BatchFields {...fields} />;
       break;
     case "protection":
-      body = <ProtectionFields {...fields} />;
+      body = <ProtectionFields {...fields} stocks={stocks} chain={chain} />;
       break;
     case "venue":
       body = <VenueFields draft={draft} chain={chain} onChange={onChange} />;
