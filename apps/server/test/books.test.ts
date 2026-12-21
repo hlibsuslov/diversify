@@ -104,6 +104,13 @@ describe("the books after an expired swap", () => {
     expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, uncertain: [] });
   });
 
+  it("return it to the wallet, not to a pot nothing spends, when the strategy is archived", async () => {
+    const e = buy(usd(10), { status: "cancelled", txs: [expiredSwap()] });
+    app.store.setStrategyLifecycle(s.id, "archived");
+    await call("POST", "/api/diagnostics/reconciliation/repair", { executionIds: [e.id], expiredVerified: [e.id], confirm: REPAIR_CONFIRMATION });
+    expect(ledger()).toMatchObject({ available: "0", released: usd(10).toString(), inFlight: "0", unexplained: "0" });
+  });
+
   it("count what the wallet did not hold once, not as in flight too", () => {
     buy(usd(10), { status: "failed", txs: [expiredSwap()], params: { unbackedAmount: usd(4).toString() } });
     expect(ledger()).toMatchObject({ unbacked: usd(4).toString(), inFlight: usd(6).toString(), unexplained: "0" });

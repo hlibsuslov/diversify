@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
 import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
-import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -13,6 +13,13 @@ afterEach(() => {
 const OWNER = addr(1);
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const sol = (n: number) => n * 1_000_000_000;
+const status = (confirmationStatus: string | null, err: unknown = null, slot = 500) => ({
+  slot,
+  confirmations: confirmationStatus === "finalized" ? null : 3,
+  err,
+  status: err ? { Err: err } : { Ok: null },
+  confirmationStatus,
+});
 
 describe("heights", () => {
   it("reads the slot at the configured commitment, and the processed slot for the head", async () => {
@@ -30,13 +37,6 @@ describe("heights", () => {
 describe("getTxStatus", () => {
   const hash = sig(77);
   const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: "AAAA", validity: lastValidHeight ? { lastValidHeight } : {} });
-  const status = (confirmationStatus: string | null, err: unknown = null, slot = 500) => ({
-    slot,
-    confirmations: confirmationStatus === "finalized" ? null : 3,
-    err,
-    status: err ? { Err: err } : { Ok: null },
-    confirmationStatus,
-  });
 
   it("is pending while unknown and within the blockhash lifetime", async () => {
     mockNetwork({ rpc: { getBlockHeight: () => 1000, getSignatureStatuses: () => rpcContext([null]) } });
@@ -507,5 +507,72 @@ describe("constructor", () => {
     expect(() => driver({ priorityFeeMaxLamports: -1 })).toThrow(/priorityFeeMaxLamports/);
     const d = driver({ chain: "solana-devnet" });
     expect([d.chain, d.kind]).toEqual(["solana-devnet", "solana"]);
+  });
+});
+
+describe("provesNeverLanded", () => {
+  const SENT = 1_800_000_000; // Unix seconds
+  const ours = sig(77);
+  const signed: SignedTx = { hash: ours, raw: "AAAA", validity: { lastValidHeight: "1000" } };
+  const from = { wallet: OWNER, sentAtMs: SENT * 1000 };
+  const entry = (n: number, blockTime: number, err: unknown = null) => ({ ...sigInfo(sig(n), n, err), blockTime });
+  const tip = (blockHeight = 2000) => ({ absoluteSlot: 5000, blockHeight, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 });
+  /** Pages of the wallet's history, newest first, as one node keeps it. */
+  const node = (list: ReturnType<typeof entry>[], o: { height?: number; first?: [slot: number, blockTime: number] } = {}) =>
+    mockNetwork({
+      rpc: {
+        getEpochInfo: () => tip(o.height),
+        getSignatureStatuses: ([hashes]) => rpcContext((hashes as string[]).map((h) => (list.some((e) => e.signature === h) ? status("finalized") : null))),
+        getFirstAvailableBlock: () => o.first?.[0] ?? 4000,
+        getBlockTime: () => o.first?.[1] ?? SENT + 1_000,
+        getSignaturesForAddress: ([, config]) => {
+          const { before, limit } = config as { before?: string; limit: number };
+          const start = before ? list.findIndex((e) => e.signature === before) + 1 : 0;
+          return list.slice(start, start + limit);
+        },
+      },
+    });
+
+  it("is true when the node lists the wallet's history back before the send, and the transaction is not there", async () => {
+    const net = node([entry(3, SENT + 5_000), entry(2, SENT - 3_600)]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+    // Read at finalized commitment from a node that has processed the finalized tip: a lagging one refuses instead of answering.
+    // (The client leaves "finalized" out of the request: it is the server's default.)
+    expect(net.calls("getEpochInfo")[0]!.params[0]).toBeUndefined();
+    expect(net.calls("getSignaturesForAddress")[0]!.params[1]).toEqual({ limit: 100, minContextSlot: 5000 });
+  });
+
+  it("is false when it landed, whether it succeeded or failed", async () => {
+    node([{ ...entry(3, SENT + 10, { InstructionError: [3, { Custom: 6020 }] }), signature: ours }, entry(2, SENT - 3_600)]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false on a node that pruned the time of the send, and true on one whose first block is older", async () => {
+    node([entry(3, SENT + 5_000)]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([entry(3, SENT + 5_000)], { first: [3000, SENT - 7_200] });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+    node([entry(3, SENT + 5_000)], { first: [0, 0] }); // an archive node
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+  });
+
+  it("is false when no node answers", async () => {
+    mockNetwork({ rpc: {} });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false while the blockhash may still be alive at the finalized tip", async () => {
+    node([entry(2, SENT - 3_600)], { height: 1005 });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("reads page after page until the send", async () => {
+    const newer = Array.from({ length: 150 }, (_, i) => entry(250 - i, SENT + 10_000 - i));
+    node([...newer, { ...entry(3, SENT + 10), signature: ours }, entry(2, SENT - 3_600)]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([...newer, entry(2, SENT - 3_600)]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
   });
 });

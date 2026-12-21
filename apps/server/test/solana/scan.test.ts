@@ -20,6 +20,8 @@ interface Ledger {
   tokenAccounts: Record<string, string[]>;
   /** Signatures the node no longer has. */
   pruned?: string[];
+  /** The first block the node still has (default: all of them). */
+  firstAvailable?: number;
 }
 
 /** A fake RPC node that applies before/until/limit the way getSignaturesForAddress does. */
@@ -48,6 +50,7 @@ function fakeNode(ledger: Ledger) {
         }
         return list.slice(0, limit ?? 1000);
       },
+      getFirstAvailableBlock: () => ledger.firstAvailable ?? 0,
       getTransaction: ([signature]) => ledger.txs[signature as string] ?? null,
     },
   });
@@ -110,6 +113,30 @@ describe("scanDeposits", () => {
       expect(decodeCursor(result.cursor)).toMatchObject({ height: 140n, sigs: { [WALLET]: sig(31), [WALLET_ATA]: sig(33) } });
     },
   );
+
+  it("says which blocks nobody could check when the cursor is older than any node's history, once", async () => {
+    const ledger: Ledger = {
+      sigs: { [WALLET]: [sigInfo(sig(31), 400_000)], [WALLET_ATA]: [] },
+      txs: { [sig(31)]: nativeDeposit(400_000) },
+      tokenAccounts: { [WALLET]: [WALLET_ATA] },
+      pruned: [sig(11), sig(21)],
+      firstAvailable: 300_000,
+    };
+    fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(11), [WALLET_ATA]: sig(21) } });
+    const first = await driver().scanDeposits(WALLET, previous, 500_000n);
+    expect(first.unchecked).toEqual({ from: 101n, to: 299_999n });
+    expect(first.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
+    // The account that saw nothing no longer names a signature nobody has: the next scan goes on by height and has nothing to report.
+    expect(decodeCursor(first.cursor).sigs).toEqual({ [WALLET]: sig(31) });
+    expect((await driver().scanDeposits(WALLET, first.cursor, 500_100n)).unchecked).toBeUndefined();
+  });
+
+  it("reports nothing when a node still has every block since the cursor", async () => {
+    fakeNode({ sigs: { [WALLET]: [], [WALLET_ATA]: [] }, txs: {}, tokenAccounts: { [WALLET]: [WALLET_ATA] }, pruned: [sig(11)], firstAvailable: 90 });
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(11) } });
+    expect((await driver().scanDeposits(WALLET, previous, 500_000n)).unchecked).toBeUndefined();
+  });
 
   it("starts from toHeight on a null cursor: no deposits, newest signatures at or below toHeight recorded", async () => {
     const ledger: Ledger = {

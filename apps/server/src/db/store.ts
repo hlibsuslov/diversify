@@ -1607,6 +1607,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
+  /** Legs that bought nothing: their share went back to the pot, reserved for its token. */
+  held?: string[];
   /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */
   lane?: ChainKey;
 }
@@ -1727,6 +1729,10 @@ export interface TxRecord {
   lastBroadcastAt?: number;
   /** Unix ms of the first attempt to send it. From then on a node may hold it, even if that call failed (see Executor.tick). */
   sentAt?: number;
+  /** Unix ms of the signature. */
+  signedAt?: number;
+  /** The swap transaction only: what it spends if it lands, whatever a later attempt was planned for. */
+  amountIn?: string;
   /**
    * The swap transaction only: how its output was routed when it was signed, and who it pays. Kept with the transaction, so a
    * tx that lands after it was given up on (or after a restart) is read by what it really was, not by what a later attempt chose.

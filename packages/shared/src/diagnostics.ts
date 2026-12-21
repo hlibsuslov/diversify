@@ -297,3 +297,80 @@ export const Whoami = z.object({
   killSwitch: z.boolean(),
 });
 export type Whoami = z.infer<typeof Whoami>;
+
+// ---------- the books: what doesn't agree, and what is stuck ----------
+
+export const StuckReason = z.enum([
+  /** A swap or transfer given up on as expired, with no proof that it never landed. */
+  "outcome_unknown",
+  /** Sent, and the network has not said what became of it for longer than is normal. */
+  "unconfirmed",
+  /** Signed, and held back by a switch or a locked vault. */
+  "not_sent",
+  "vault_locked",
+  "needs_gas",
+  /** Not started for another reason, for longer than is normal. */
+  "waiting",
+  /** A transfer between chains that waits for the owner, or takes longer than is normal. */
+  "transfer_needs_owner",
+  "transfer_slow",
+  /** The deposit scan of a chain keeps failing. */
+  "scan_failing",
+]);
+export type StuckReason = z.infer<typeof StuckReason>;
+
+/** The one thing the owner can do about it. */
+export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open"]);
+export type StuckAction = z.infer<typeof StuckAction>;
+
+/** An operation beyond the age that is normal for its state, and the money it claims. */
+export const StuckOperation = z.object({
+  /** The execution, the bridge operation, or (scan) the chain. */
+  id: z.string(),
+  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
+  reason: StuckReason,
+  action: StuckAction,
+  strategyId: z.string().nullable(),
+  strategyName: z.string().nullable(),
+  walletId: z.string().nullable(),
+  chain: ChainKey,
+  /** The money it claims; null when it claims none (a scan). */
+  asset: z.string().nullable(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  amount: BaseUnits.nullable(),
+  since: z.string(),
+  txHash: z.string().nullable(),
+  /** What the engine last heard, as it was said. */
+  detail: z.string().nullable(),
+});
+export type StuckOperation = z.infer<typeof StuckOperation>;
+
+/** Books that don't agree: money the ledger can't place, money a settled buy lost, or a wallet that holds less than its pots claim. */
+export const BooksMismatch = z.object({
+  kind: z.enum(["unexplained", "orphaned", "shortfall"]),
+  strategyId: z.string().nullable(),
+  strategyName: z.string().nullable(),
+  walletId: z.string().nullable(),
+  chain: ChainKey,
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  amount: SignedUnits,
+  /** Orphaned: the buys a repair returns to the pot. */
+  executionIds: z.array(z.string()).default([]),
+});
+export type BooksMismatch = z.infer<typeof BooksMismatch>;
+
+/** The last scheduled check of every strategy's books (engine/books.ts). */
+export const BooksReport = z.object({
+  /** Null before the first check. */
+  checkedAt: z.string().nullable(),
+  /** When the wallets' balances were last compared with what the pots claim. */
+  walletsCheckedAt: z.string().nullable(),
+  /** No mismatch. Stuck operations don't break the books: their money is accounted for, only not settled. */
+  agree: z.boolean(),
+  mismatches: z.array(BooksMismatch),
+  stuck: z.array(StuckOperation),
+});
+export type BooksReport = z.infer<typeof BooksReport>;

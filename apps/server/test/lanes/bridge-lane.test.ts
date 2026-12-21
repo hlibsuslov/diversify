@@ -711,3 +711,85 @@ describe("the books of a lane transfer", () => {
     );
   });
 });
+
+describe("a lane deposit that looks expired", () => {
+  /** The deposit is sent, and every node says it expired, three times. */
+  async function expiredDeposit(): Promise<string> {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    eth.statuses.set(eth.last().hash, { state: "expired" });
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    return id;
+  }
+  const reserved = () => open().filter((c) => c.reservedForLane === "bsc").length;
+
+  it("keeps its credits without a proof, and is never signed again: it waits for the owner", async () => {
+    const id = await expiredDeposit();
+    expect(op(id)).toMatchObject({ state: "RECOVERY_REQUIRED", resumeState: "SOURCE_SUBMITTED" });
+    expect(reserved()).toBe(0);
+    engine.resume(id, "owner");
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    expect(op(id).state).toBe("RECOVERY_REQUIRED");
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    // It had landed after all: read again, the transfer goes on.
+    eth.confirm(eth.last().hash);
+    engine.resume(id, "owner");
+    await step(id);
+    expect(op(id).state).toBe("SOURCE_CONFIRMED");
+  });
+
+  it("gives its credits back when another mined transaction of the wallet took its nonce", async () => {
+    const id = await expiredDeposit();
+    const nonce = eth.last().validity.nonce!;
+    const other = store().insertExecution({
+      kind: "withdraw",
+      mode: "live",
+      status: "pending",
+      chain: "ethereum",
+      walletId: w.eth.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: ethUsdc(),
+      assetOut: null,
+      amountIn: "1",
+      toAddress: null,
+    })!;
+    store().updateExecution(other.id, {
+      status: "confirmed",
+      txs: [{ label: "transfer", signed: { hash: "0xother", raw: "0x", validity: { nonce } }, state: "confirmed" }],
+    });
+    engine.resume(id, "the engine");
+    for (let i = 0; i < 3; i++) {
+      await step(id);
+      clock.now += 20_000;
+    }
+    expect(op(id).state).toBe("FAILED");
+    expect(reserved()).toBe(1);
+    expect(reconcileStrategy(store(), w.strategy.id)!.balanced).toBe(true);
+  });
+
+  it("ends when it only has its approval and its order runs out, whatever it was waiting for", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.native = 0n; // no gas for the deposit
+    await step(id);
+    expect(op(id).state).toBe("SOURCE_SUBMITTED");
+    clock.now += 2 * 3_600_000;
+    await step(id);
+    expect(op(id).state).toBe("FAILED");
+    expect(reserved()).toBe(1);
+  });
+});

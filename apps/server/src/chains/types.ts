@@ -157,6 +157,12 @@ export interface ChainDriver {
    */
   getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus>;
 
+  /**
+   * Whether the chain proves that this transaction never landed and never can: true only on proof, false for "can't tell" (a node
+   * without the history, or behind). Absent where the driver has no such proof (EVM: engine/landing.ts looks at the nonce).
+   */
+  provesNeverLanded?(signed: SignedTx, from: { wallet: string; sentAtMs: number }): Promise<boolean>;
+
   /** Static and simulated safety checks for a token (honeypot / authorities / bytecode / fee on transfer). */
   analyzeToken(asset: string): Promise<RiskFlag[]>;
 
@@ -325,6 +331,11 @@ export interface ScanResult {
    * contract). It is NOT a deposit and is never credited or invested; the monitor only warns the owner. `height` is the end of the range.
    */
   unexplained?: { amount: bigint; height: bigint };
+  /**
+   * Blocks no node had any more when the scan came to them (the cursor was older than the history the nodes keep): a deposit in
+   * there was not seen. Reported once: the cursor returned with it is past them.
+   */
+  unchecked?: { from: bigint; to: bigint };
 }
 
 export interface TokenMeta {

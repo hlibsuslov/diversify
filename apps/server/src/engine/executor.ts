@@ -71,7 +71,7 @@ const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "
 const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
 /** Before anything is signed an operator may still cancel; from "simulated" on, the engine owns the execution. */
 const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 /**
  * Before anything is signed, an RPC or network failure is not a failed attempt: the operation waits for the network (growing
  * waits from 15 s to 5 min) and its attempts stay for real failures. It gives up only after this long without a usable network.
@@ -1366,6 +1366,8 @@ export class Executor {
       label: tx.label,
       signed,
       state: "signed",
+      signedAt: Date.now(),
+      ...(tx.label === "swap" && !isTransfer(e) ? { amountIn: e.amountIn } : {}),
       ...(tx.label === "swap" && !isTransfer(e) && e.delivery
         ? { delivery: e.delivery, recipient: e.delivery === "direct" ? e.toAddress! : wallet.address }
         : {}),
@@ -1527,7 +1529,9 @@ export class Executor {
       this.bus.log("info", "executor.requote", `${record.label} confirmed; quoting the buy again`, { executionId: e.id, txHash: record.signed.hash });
       return;
     }
-    const remaining = (e.params.remaining as PreparedTx[] | undefined) ?? [];
+    // The swap is the last transaction of a buy. One that turned up after being given up on may find the transactions of a later
+    // attempt still listed: signing those would buy twice.
+    const remaining = record.label === "swap" ? [] : ((e.params.remaining as PreparedTx[] | undefined) ?? []);
     if (remaining.length > 0) {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
@@ -1552,6 +1556,7 @@ export class Executor {
           error: null,
           // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
           ...(!isTransfer(confirmed) && record.delivery ? { delivery: record.delivery } : {}),
+          ...(record.amountIn ? { amountIn: record.amountIn } : {}),
         },
         isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
       );

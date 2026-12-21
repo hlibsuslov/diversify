@@ -356,6 +356,10 @@ export class MockDriver implements ChainDriver {
     return { state: "confirmed", fee: FEE_PER_TX, height: t.height, amountOut };
   }
 
+  async provesNeverLanded(signed: SignedTx): Promise<boolean> {
+    return !this.txs.has(signed.hash) && !this.signedOnly.has(signed.hash);
+  }
+
   async analyzeToken(asset: string): Promise<RiskFlag[]> {
     if (asset === MOCK_TOKENS[4]!.address) {
       return [

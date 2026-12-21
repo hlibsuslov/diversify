@@ -2,6 +2,7 @@ import { CASH, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
+import { releaseClosedPot } from "./lifecycle.ts";
 import { isStable } from "./prices.ts";
 import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount, unsettledBuys } from "./settlement.ts";
 import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
@@ -486,6 +487,7 @@ export function repairOrphans(
       if (store.hasReturnedCredit(e.id)) return "already returned";
       if (e.kind === "withdraw" && sentVerified.has(e.id)) return settleSentWithdrawal(store, e);
       const settled = settleUnspent(store, e, item.reason, { expiredVerified: verified.has(e.id) });
+      if (settled.returned > 0n && e.strategyId) releaseClosedPot(store, e.strategyId);
       return settled.returned > 0n ? settled.returned : (settled.held ?? "nothing to return");
     });
     if (typeof result === "string") skipped.push({ executionId: item.executionId, reason: result });
