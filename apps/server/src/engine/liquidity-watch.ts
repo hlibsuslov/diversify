@@ -8,6 +8,7 @@ import {
   measurementCovers,
   NO_FILL_STATUSES,
   normalizeAsset,
+  ownSizeUsd,
   type ChainKey,
   type Tradability,
 } from "@diversify/shared";
@@ -59,7 +60,7 @@ export const MAX_QUEUE = 200;
 export const MAX_COOLING = MAX_QUEUE / 2;
 /** What a person looks at, queued at once: a basket of 30 rows doesn't hold the queue for half an hour. */
 export const MAX_LOOKED = 10;
-/** Placement measures only its best options this many (ADR 0007): the rest show "not measured" until someone picks them. */
+/** Placement measures its best options this many at a time (ADR 0007): the next ones once these are measured. */
 export const MEASURED_PER_PLACEMENT = 2;
 /** Buy sizes kept per queued token besides the ladder: the latest asks win (a token is measured at most at ladder + this many). */
 export const MAX_OWN_SIZES = 3;
@@ -211,7 +212,7 @@ export class LiquidityWatch {
     if (!this.deps.chainEnabled(chain)) return "skipped";
     const token = this.deps.store.getToken(chain, address);
     if (!token) return "skipped";
-    const own = t.buyUsd !== undefined && t.buyUsd >= 1 ? Math.round(t.buyUsd * 100) / 100 : null;
+    const own = t.buyUsd !== undefined && t.buyUsd >= 1 ? ownSizeUsd(t.buyUsd) : null;
     const queued = this.row(chain, address);
     if (queued) {
       // A look neither resets a cooldown nor moves the token forward; a more urgent reason does move it.

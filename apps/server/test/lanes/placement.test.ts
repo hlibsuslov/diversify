@@ -147,7 +147,7 @@ describe("rankPlacements", () => {
       expect(o?.checks.find((c) => c.code === "liquidity")?.ok, status).toBeNull();
     }
     for (const status of ["INSUFFICIENT_LIQUIDITY", "EXCESSIVE_PRICE_IMPACT", "NO_BUY_ROUTE"]) {
-      const [o] = rankPlacements([at(status)], ctx());
+      const [o] = rankPlacements([at(status)], ctx({ buyUsd: 100 }));
       expect(o?.eligible, status).toBe(false);
     }
   });

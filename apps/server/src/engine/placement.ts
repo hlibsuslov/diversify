@@ -10,8 +10,10 @@ import {
   TRUSTED_STOCK_PROVIDERS,
   assetKindOf,
   bridgedByName,
+  comparePlacements,
   commodityToken,
   fundingPctOf,
+  isUsMarketOpen,
   laneRoutes,
   normalizeAsset,
   placementQuote,
@@ -21,6 +23,7 @@ import {
   type ChainKey,
   type Placement,
   type PlacementCandidate,
+  type PlacementContext,
   type PlacementRequest,
   type Token,
 } from "@diversify/shared";
@@ -53,7 +56,7 @@ export interface PlacementDeps {
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
   /** Options with no quote, or an old one, are queued for a measurement (check on view). */
-  liquidity?: Pick<LiquidityWatch, "enqueue">;
+  liquidity?: Pick<LiquidityWatch, "enqueue" | "position">;
   now?: () => Date;
 }
 
@@ -187,16 +190,32 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     chainEnabled: deps.chains.enabled(t.chain),
     liquidityUsd: t.market?.liquidityUsd ?? null,
     poolsUsd: t.market?.poolsUsd ?? null,
-    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
+    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd, rules.maxOneWayCostPct),
   }));
-  const options = rankPlacements(candidates, { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct });
-  // Check on view: only the best options that break no rule are measured (ADR 0007), and only when their class says it is time.
+  const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct };
+  const ranked = rankPlacements(candidates, ctx);
+  // Check on view: the best options that break no rule and are due by their class, two at a time (ADR 0007). One measured lately
+  // gives its turn to the next, so an option is never left unmeasured behind two that are known.
   let measuring = 0;
   if (deps.liquidity)
-    for (const o of options.filter((x) => x.eligible !== false).slice(0, MEASURED_PER_PLACEMENT)) {
+    for (const o of ranked.filter((x) => x.eligible !== false)) {
+      if (measuring >= MEASURED_PER_PLACEMENT) break;
       const queued = deps.liquidity.enqueue({ chain: o.chain, address: o.address, buyUsd: req.buyUsd });
       if (queued === "queued" || queued === "waiting") measuring++;
     }
+  const byKey = new Map(resolved.tokens.map((r) => [`${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`, r]));
+  const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
+    const r = byKey.get(`${chain}:${address}`);
+    const position = deps.liquidity?.position(chain, address) ?? null;
+    return {
+      tradability: lastTradability(deps.store, chain, address),
+      native: r?.native ?? null,
+      stock: r?.token.stock ?? null,
+      poolsUsd: r?.token.market?.poolsUsd ?? null,
+      queued: position !== null,
+      position,
+    };
+  });
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
     notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
   if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);
@@ -209,5 +228,6 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     options,
     reason: placementReason(options),
     notes,
+    session: resolved.kind === "stock" || resolved.kind === "etf" ? (isUsMarketOpen(new Date(now)) ? "open" : "closed") : null,
   };
 }

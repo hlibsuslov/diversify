@@ -83,6 +83,9 @@ import {
   placementQuote,
   placementReason,
   rankPlacements,
+  comparePlacements,
+  isUsMarketOpen,
+  type PlacementContext,
   previewLanes,
   subBasket,
 } from "@diversify/shared";
@@ -1194,7 +1197,8 @@ route("POST", "/assets/placement", ({ body }) => {
   const fundingPct = Object.fromEntries(
     chains.map((c) => [c, req.deposit ? fundingPctOf(routes, req.deposit, c, req.buyUsd, db.settings.crossChain.maxBridgeFeePct) : 0]),
   );
-  const options = rankPlacements(
+  const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct };
+  const ranked = rankPlacements(
     tokens.map((t) => ({
       chain: t.chain,
       address: t.address,
@@ -1203,14 +1207,28 @@ route("POST", "/assets/placement", ({ body }) => {
       kind: assetKindOf(t),
       // Placement rule 1 as the server reads it: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
       verified: Boolean(t.stock) || trustTier(t) === TrustTier.vouched,
-      native: t.stock || commodity ? true : null,
+      native: t.stock ? true : (commodityToken(t.chain, t.address)?.native ?? null),
       halted: t.stock?.halted ?? false,
       chainEnabled: true,
       liquidityUsd: t.market?.liquidityUsd ?? null,
-      quote: placementQuote(db.assessments[`${t.chain}:${t.address}`] ?? null, req.buyUsd),
+      quote: placementQuote(db.assessments[`${t.chain}:${t.address}`] ?? null, req.buyUsd, rules.maxOneWayCostPct),
     })),
-    { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct },
+    ctx,
   );
+  let waiting = 0;
+  const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
+    const t = tokens.find((x) => x.chain === chain && x.address === address);
+    const last = db.assessments[`${chain}:${address}`] ?? null;
+    const queued = flags.has("measuring") && last === null;
+    return {
+      tradability: last,
+      native: t?.stock ? true : (commodityToken(chain, address)?.native ?? null),
+      stock: t?.stock ?? null,
+      poolsUsd: t?.market?.poolsUsd ?? null,
+      queued,
+      position: queued ? ++waiting : null,
+    };
+  });
   const first = tokens[0];
   return {
     kind: first ? assetKindOf(first) : "crypto",
@@ -1221,6 +1239,7 @@ route("POST", "/assets/placement", ({ body }) => {
     options,
     reason: placementReason(options),
     notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
+    session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.

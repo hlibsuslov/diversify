@@ -174,11 +174,11 @@ describe("enqueue", () => {
     const t = token("ethereum", addr(0xdef));
     const assess = assessing(measure);
     const w = watch(assess);
-    for (let usd = 1; usd <= 40; usd++) w.enqueue({ chain: "ethereum", address: t, buyUsd: usd * 3 });
+    for (let usd = 1; usd <= 33; usd++) w.enqueue({ chain: "ethereum", address: t, buyUsd: usd * 3 });
     await w.step();
     const asked = assess.mock.calls[0]![0].sizesUsd;
     expect(asked.length).toBe(LIQUIDITY_LADDER_USD.length + MAX_OWN_SIZES);
-    expect(asked).toEqual(expect.arrayContaining([114, 117, 120]));
+    expect(asked).toEqual(expect.arrayContaining([93, 96, 99]));
   });
 
   it("measures a buy bigger than the last measurement covers, however young it is; not one past a size that didn't fill", () => {
@@ -492,7 +492,7 @@ describe("errors", () => {
   });
 
   it("a full queue of waiting tokens gives a place to one about to be bought, never to a look", () => {
-    const w = watch(assessing());
+    const w = watch(assessing(() => new Error("not measured here")));
     const all = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xd000 + i)));
     for (const t of all) w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.basket });
     expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xe000)) })).toBe("skipped");
