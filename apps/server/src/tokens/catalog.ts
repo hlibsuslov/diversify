@@ -371,6 +371,12 @@ export class TokenCatalog {
     return m.get(address)?.priceUsd ?? t?.market?.priceUsd ?? null;
   }
 
+  /** When the token's stored market price was read (ms), or null. */
+  marketReadAt(chain: ChainKey, address: string): number | null {
+    const at = Date.parse(this.store.getToken(chain, address)?.market?.updatedAt ?? "");
+    return Number.isNaN(at) ? null : at;
+  }
+
   /** `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept. */
   async refreshMarket(
     chain: ChainKey,

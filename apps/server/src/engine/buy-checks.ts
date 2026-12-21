@@ -54,7 +54,14 @@ export type Verdict =
     };
 
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
-const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+export const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+
+/**
+ * How far below a price of ours a fair on-chain fill may be, beyond the route's fee and impact: $100 buys of 19 tokens on Ethereum and BSC
+ * against DexScreener, four times in 15 minutes (docs/research/2026-12-21-execution.md, 2026-12-21): at most 89 bps with a fresh price; with
+ * one up to 15 minutes old, 75 of 76 were within 100.
+ */
+const PRICE_TOLERANCE_BPS = 100;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 /** A refusal by one of the strategy's limits, said in numbers too: on the verdict and on the token's hold. */
@@ -135,8 +142,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   const aggregator = quote.dex === "jupiter" || offChainVenue;
   const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
     const [inUsd, outUsd] = await Promise.all([
-      deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
-      deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
+      deps.prices.limitValueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
+      deps.prices.limitValueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
     ]);
     if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0)) {
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
@@ -296,12 +303,10 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     }
   }
   // An on-chain quoter reads the pools themselves, but a pool's impact is measured against that same pool: a stale one paying half reads
-  // no impact, and it wins when the owner pinned its DEX or the better ones are left out. Impact leaves the pool's own fee out and this
-  // comparison has it in, so what is allowed is both of the owner's limits, impact and slippage; the impact limit alone would refuse
-  // every 1% pool of a careful strategy.
+  // no impact, and it wins when the owner pinned its DEX or the better ones are left out. Impact leaves the pools' own fees out and this
+  // comparison has them in, so they are added to what is allowed, with how far a fair price of ours may be off.
   if (!aggregator) {
-    const slippageBps = quote.minOut < quote.expectedOut ? Number(((quote.expectedOut - quote.minOut) * 10_000n) / quote.expectedOut) : 0;
-    const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : slippageBps));
+    const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : (quote.routeFeeBps ?? 0) + PRICE_TOLERANCE_BPS));
     if (refused) return refused;
   }
   return reference ? { ok: true, reference } : { ok: true };

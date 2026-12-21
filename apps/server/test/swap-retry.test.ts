@@ -273,8 +273,8 @@ describe("a buy the market refuses", () => {
     });
   };
   const unpriced = (asset: string) => {
-    const real = app.prices.valueUsd.bind(app.prices);
-    vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, a, amount) => (a === asset ? null : real(chain, a, amount)));
+    const real = app.prices.limitValueUsd.bind(app.prices);
+    vi.spyOn(app.prices, "limitValueUsd").mockImplementation(async (chain, a, amount) => (a === asset ? null : real(chain, a, amount)));
   };
 
   it.each([true, false])("buys through another venue that pays about as much (token priced: %s)", async (priced) => {
@@ -311,6 +311,52 @@ describe("a buy the market refuses", () => {
     });
     const done = await app.executor.drive(leg.id);
     expect(done).toMatchObject({ status: "confirmed", dex: "mock" });
+  });
+
+  /** The strategy's DEX is uniswap-v2, whose only pool pays `share` of what the other DEXes do. */
+  const pinned = async (share: number) => {
+    // The simulator has no second DEX to pin in the panel: the setting is read as if it had.
+    const get = app.store.getStrategy.bind(app.store);
+    const list = app.store.listStrategies.bind(app.store);
+    vi.spyOn(app.store, "getStrategy").mockImplementation((id) => {
+      const s = get(id);
+      return s && { ...s, dex: "uniswap-v2" };
+    });
+    vi.spyOn(app.store, "listStrategies").mockImplementation((...a) => list(...a).map((s) => ({ ...s, dex: "uniswap-v2" as const })));
+    const { s, leg } = await setup();
+    unpriced(mBTC);
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    const scale = (v: bigint) => (v * BigInt(share * 100)) / 100n;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      const q = await real(req);
+      return req.dexes ? { ...q, dex: "uniswap-v2", expectedOut: scale(q.expectedOut), minOut: scale(q.minOut), priceImpactBps: 0 } : q;
+    });
+    return { s, done: await app.executor.drive(leg.id) };
+  };
+  it("a pinned DEX paying half waits when we have no price of the token, and never moves to another DEX", async () => {
+    const { done } = await pinned(0.5);
+    expect(done.status).toBe("skipped");
+    expect(done.error).toMatch(/uniswap-v2's quote can't be trusted: no price of ours, and it pays less than the best route; only uniswap-v2 is allowed/);
+  });
+  it("a pinned DEX paying about as much as the others is bought through without a price of ours", async () => {
+    expect((await pinned(1)).done).toMatchObject({ status: "confirmed", dex: "uniswap-v2" });
+  });
+
+  it.each([
+    [0.998, "confirmed"],
+    [0.5, "skipped"],
+  ])("an aggregator's quote with no price of ours to check it: the pools are bought from when they pay as much (%s: %s)", async (share, status) => {
+    const { leg } = await setup();
+    unpriced(mBTC);
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async ({ excludeVenues, ...req }) => {
+      const q = await real(req);
+      if (!excludeVenues?.includes("kyberswap")) return { ...q, venue: "kyberswap" };
+      const scale = (v: bigint) => (v * BigInt(share * 1000)) / 1000n;
+      return { ...q, expectedOut: scale(q.expectedOut), minOut: scale(q.minOut) };
+    });
+    const done = await app.executor.drive(leg.id);
+    expect(done.status, done.error ?? "").toBe(status);
   });
 
   it("makes the buy smaller once, however often the market refuses it", async () => {
@@ -371,6 +417,29 @@ describe("a buy the market refuses", () => {
     expect(done.txs.map((t) => t.label)).toEqual(["approve", "swap"]);
   });
 
+  it("the owner's Retry of a manual buy whose window ran out starts a new window", async () => {
+    const { w } = await setup();
+    const buy = await call<{ id: string }>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+    });
+    const sim = refuse(SLIPPED);
+    let e = await tryOnce(buy.id);
+    for (let i = 0; i < 40 && e.status === "pending"; i++) e = await tryOnce(buy.id);
+    expect(e.status).toBe("failed");
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    expect(await call<object>("POST", `/api/executions/${buy.id}/retry`)).toMatchObject({ status: "pending" });
+    const until = new Date(Date.now() + 10 * 60_000).toISOString(); // a manual buy has no strategy: MANUAL_RETRY_MS
+    const again = await tryOnce(buy.id);
+    expect(again.status, again.error ?? "").toBe("pending");
+    expect(publicExecution(again).retry).toMatchObject({ count: 1, until });
+    sim.mockRestore();
+    expect((await app.executor.drive(buy.id)).status).toBe("confirmed");
+  });
+
   it("a wait that is not the market's doesn't use the window up: the emergency stop", async () => {
     const { leg } = await setup({ retryMinutes: 30 });
     refuse(SLIPPED);
@@ -410,6 +479,18 @@ describe("a buy the market refuses", () => {
     expect(done.status, done.error ?? "").toBe("skipped");
     expect(done.error).toMatch(/impact|below our own prices/i);
     expect(sliceWaiting(app.store, s.id, "mock", mBTC)).toBe(false);
+  });
+
+  it("a slice pauses the next one once it is sent, not while the market keeps refusing it", async () => {
+    const { s, leg } = await setup();
+    app.store.setKv(`tradability:mock:${mBTC}`, measured([PLACES(100, 1), PLACES(1_000, 9)]));
+    refuse(SLIPPED, 2);
+    expect(Math.round((await tryOnce(leg.id)).usdValue ?? 0)).toBe(100);
+    expect(sliceWaiting(app.store, s.id, "mock", mBTC)).toBe(false);
+    await tryOnce(leg.id);
+    expect(sliceWaiting(app.store, s.id, "mock", mBTC)).toBe(false);
+    expect((await app.executor.drive(leg.id)).status).toBe("confirmed");
+    expect(sliceWaiting(app.store, s.id, "mock", mBTC)).toBe(true);
   });
 
   it("a simulated output below the minimum is the market's: tried again, never signed below it", async () => {

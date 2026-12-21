@@ -123,12 +123,12 @@ describe("quote and its floor", () => {
   it("is the best output across the chain's DEXes, with minOut = output less the slippage, rounded down", async () => {
     const v2Better = await driverWith(market({ v3: deepPool, v2: (x) => x * 1990n, token: TOK }).handlers);
     const viaV2 = await v2Better.driver.quote(buy());
-    expect(viaV2).toMatchObject({ dex: "uniswap-v2", assetIn: "native", assetOut: TOKEN, amountIn: E18, expectedOut: 1990n * E18 });
+    expect(viaV2).toMatchObject({ dex: "uniswap-v2", assetIn: "native", assetOut: TOKEN, amountIn: E18, routeFeeBps: 30, expectedOut: 1990n * E18 });
     expect(viaV2.minOut).toBe((1990n * E18 * 9950n) / 10_000n);
 
     const v3Better = await driverWith(market({ v3: deepPool, v2: (x) => x * 1970n, token: TOK }).handlers);
     const viaV3 = await v3Better.driver.quote(buy({ slippageBps: 0 }));
-    expect(viaV3).toMatchObject({ dex: "uniswap-v3", expectedOut: 1980n * E18, minOut: 1980n * E18, route: "WETH → TOK (uniswap-v3 0.3%)" });
+    expect(viaV3).toMatchObject({ dex: "uniswap-v3", expectedOut: 1980n * E18, minOut: 1980n * E18, routeFeeBps: 30, route: "WETH → TOK (uniswap-v3 0.3%)" });
     expect(viaV3.payload).toEqual({ v: 1, kind: "v3", path: [WETH, TOKEN], fees: [3000], nativeIn: true, nativeOut: false });
   });
 

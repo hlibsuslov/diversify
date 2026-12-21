@@ -31,7 +31,7 @@ import { SwapSimulationError, type ProgramFailure } from "../chains/solana/progr
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
 import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
-import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
+import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { committedOf } from "./withdrawals.ts";
@@ -793,17 +793,20 @@ export class Executor {
     });
     const unpriced = async (q: SwapQuote) =>
       (
-        await Promise.all([this.prices.valueUsd(e.chain, q.assetIn, q.amountIn), this.prices.valueUsd(e.chain, q.assetOut, q.expectedOut)]).catch(() => [null])
+        await Promise.all([this.prices.limitValueUsd(e.chain, q.assetIn, q.amountIn), this.prices.limitValueUsd(e.chain, q.assetOut, q.expectedOut)]).catch(
+          () => [null],
+        )
       ).some((v) => v === null);
     /** Without a price of ours only a better quote shows a bad one: at most the slippage the owner accepts (never over the impact limit) below it. */
     const paysAsMuch = (q: SwapQuote, best: SwapQuote) =>
       q.expectedOut * 10_000n >= best.expectedOut * BigInt(10_000 - Math.min(slippageBps, maxImpact, 10_000));
     const check = async (q: SwapQuote, asked: SwapQuoteRequest = base): Promise<Verdict> => {
       const v = await checkQuote({ prices: this.prices, catalog: this.catalog }, { ...checkInput(q), venuesExcluded: asked.excludeVenues !== undefined });
-      if (!v.ok || !asked.excludeVenues || !(await unpriced(q))) return v;
-      const best = await driver.quote({ ...asked, excludeVenues: undefined }).catch(() => null);
+      // Venues left out, or a DEX the owner (or a vault) is held to: a better route may be out of sight. The comparison only holds back.
+      if (!v.ok || !(asked.excludeVenues || asked.dexes) || !(await unpriced(q))) return v;
+      const best = await driver.quote({ ...asked, excludeVenues: undefined, dexes: undefined }).catch(() => null);
       if (best && paysAsMuch(q, best)) return v;
-      const reason = `${venueOf(q)}'s quote can't be trusted: no price of ours, and it ${best ? "pays less than the best route" : "can't be compared with the best route"}`;
+      const reason = `${venueOf(q)}'s quote can't be trusted: no price of ours, and it ${best ? "pays less than the best route" : "can't be compared with the best route"}${asked.dexes ? `; only ${asked.dexes.join(", ")} is allowed` : ""}`;
       return {
         ok: false,
         code: "independent_price",
@@ -822,7 +825,15 @@ export class Executor {
         asked = { ...asked, excludeVenues: undefined };
       }
       const q = await driver.quote(asked);
-      return { quote: q, verdict: await check(q, asked), ask: asked };
+      const verdict = await check(q, asked);
+      // An aggregator's answer no price of ours can vouch for: the pools the driver reads itself are taken when they pay as much.
+      if (!verdict.ok && q.venue && OFF_CHAIN_EVM_VENUES.has(q.venue) && (await unpriced(q))) {
+        const pools = { ...asked, excludeVenues: [...OFF_CHAIN_EVM_VENUES] };
+        const own = await driver.quote(pools).catch(() => null);
+        const v = own ? await check(own, pools) : null;
+        if (own && v?.ok) return { quote: own, verdict: v, ask: pools };
+      }
+      return { quote: q, verdict, ask: asked };
     };
     const first = await fairQuote(ask);
     let { quote, verdict } = first;
@@ -1052,10 +1063,10 @@ export class Executor {
         throw new SkipError(`Not bought: ${why}`);
       }
     }
-    // A slice cut to the token's depth passed every check: the rest comes back kept for the token on confirmation, and the next slice
-    // waits (liquidity-pace.ts). Marked only now, so a refused quote leaves no pause behind.
+    // A slice cut to the token's depth: the rest comes back kept for the token on confirmation, and the next slice waits once this one
+    // is sent (startSlicePause). A buy that is never sent leaves no pause behind.
     if (strategy && depthCapUsd !== null && limits.notes.some((n) => n.endsWith("by measured liquidity"))) {
-      markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
+      this.setParams(e, { slicedToken: typeof e.params.legToken === "string" ? e.params.legToken : assetOut });
     }
     if (limits.notes.length) this.bus.log("info", "executor.limits", limits.notes.join("; "), { executionId: e.id });
     return {
@@ -1406,6 +1417,7 @@ export class Executor {
       return row;
     });
     if (!filled) return; // cancelled while the simulation ran
+    this.startSlicePause(filled);
     this.bus.log("info", "executor.paper", `${note} — ${filled.route ?? filled.kind}`, { executionId: filled.id });
     this.afterConfirmed(filled);
   }
@@ -1509,6 +1521,7 @@ export class Executor {
       }
       // From the first attempt on, a node may hold the tx even when the call fails (a timeout, a refusal from one node of several):
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
+      if (record.sentAt === undefined && record.label === "swap") this.startSlicePause(e);
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
     // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
@@ -1772,6 +1785,11 @@ export class Executor {
     } catch {
       // A failed write here loses a detail, not money: the step's own outcome was already saved.
     }
+  }
+
+  private startSlicePause(e: ExecutionRow): void {
+    const token = this.store.getExecution(e.id)?.params.slicedToken;
+    if (e.strategyId && typeof token === "string") markSliceBought(this.store, e.strategyId, e.chain, token);
   }
 
   private setParams(e: ExecutionRow, values: Record<string, unknown>): void {

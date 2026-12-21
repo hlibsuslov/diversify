@@ -54,4 +54,16 @@ queue (5 to 9 requests). `quoteAgeMs` on each send now records it.
 At 0.133 gwei each extra hop costs about 79k gas, $0.015. USDT to WBTC for $10: two hops paid 2 bps more than one and cost 15 bps more gas,
 so the larger output was the worse buy.
 
+## How far our own price is from a fair on-chain fill
+
+$100 of USDC (Ethereum) or USDT (BSC) into 19 liquid tokens, best on-chain route, output valued at DexScreener's price, with the pools' fees
+and the impact taken out; 4 rounds over 15 minutes, 76 quotes. Positive: the fill is worth less than our price says.
+
+| Price | Lowest | Median | 95th percentile | Highest |
+|---|---|---|---|---|
+| read with the quote | -43 bps | -3 | 80 | 89 (SHIB) |
+| read at the start, up to 15 minutes old | -53 bps | -1 | 85 | 106 (MKR) |
+
+So 100 bps are allowed. One calm quarter of an hour: a volatile one would need more, and a buy refused then is checked again later.
+
 Not measured: drift in regular US hours, crypto drift, and how far the price really fell in a 6001 (the error doesn't say).
