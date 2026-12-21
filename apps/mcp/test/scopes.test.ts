@@ -1,12 +1,12 @@
 import { defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { createToolContext, createTools } from "../src/tools.ts";
-import { USDC, WETH, basketFixture, fakeApi, strategyFixture, textOf, tool, walletFixture } from "./helpers.ts";
+import { USDC, WETH, basketFixture, convertConfirmation, fakeApi, sendConfirmation, strategyFixture, textOf, tool, walletFixture } from "./helpers.ts";
 
 // The server decides scopes (apps/server/src/api/http.ts apiKeyAllowed); the MCP side must pass every refusal on to the
 // agent as an error that says what is missing, never report the change as done, and never try another way in.
 
-type Scope = "read" | "control" | "admin";
+type Scope = "read" | "control" | "admin" | "full";
 
 const settings = {
   tradingMode: "paper",
@@ -92,9 +92,24 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
     write: "POST /api/transfer-requests",
     args: { fromWalletId: "w1", toWalletId: "w2", assets: [{ asset: "native", amount: "1000" }] },
   },
+  { tool: "fund_strategy", needs: "admin", write: "POST /api/strategies/s1/fund", args: { strategyId: "s1", asset: USDC, amount: "max" } },
+  { tool: "manage_execution", needs: "admin", write: "POST /api/executions/e1/cancel", args: { executionId: "e1", action: "cancel" } },
+  {
+    tool: "send_assets",
+    needs: "full",
+    write: "POST /api/send/execute",
+    args: { confirmation: sendConfirmation, idempotencyKey: "send-0001" },
+  },
+  {
+    tool: "execute_convert",
+    needs: "full",
+    write: "POST /api/convert/execute",
+    args: { confirmation: convertConfirmation, idempotencyKey: "convert-0001" },
+  },
 ];
 
-const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);
+const ORDER: Scope[] = ["read", "control", "admin", "full"];
+const below = (needs: Scope): Scope[] => ORDER.slice(0, ORDER.indexOf(needs));
 const cases = WRITES.flatMap((w) => below(w.needs).map((scope) => ({ ...w, scope })));
 
 describe("a key whose scope is too narrow", () => {

@@ -355,7 +355,7 @@ export function withdrawalTools(): Tool[] {
       name: "get_transfer_status",
       title: "State of a withdrawal of several assets",
       description:
-        "Withdrawals sent together from the panel share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
+        "Withdrawals sent together (from the panel, or one send_assets) share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
       inputSchema: { groupId: z.string().min(8).max(100).describe("The group id (Execution.groupId of any of them).") },
       annotations: READ_ONLY,
       async run({ groupId }, { api }) {

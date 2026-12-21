@@ -5,7 +5,7 @@ import { AGENT_RULES, GUIDE } from "../src/guide.ts";
 import { createTools } from "../src/tools.ts";
 import { connectServer, strategyFixture, textOf, basketFixture } from "./helpers.ts";
 
-const whoami = (scope: "read" | "control" | "admin") => ({
+const whoami = (scope: "read" | "control" | "admin" | "full") => ({
   kind: "apikey",
   scope,
   permissions: { read: true, control: scope !== "read", manageStrategies: scope === "admin", trade: scope === "admin", transfer: false, withdraw: false },
@@ -27,7 +27,7 @@ describe("the rules for agents", () => {
 
 describe("tools listed by the key's scope", () => {
   it("lists only read tools for a read key, and the rest once get_permissions sees a wider scope", async () => {
-    const { client, applyScope } = await connectServer({ "GET /api/whoami": { body: whoami("admin") } });
+    const { client, applyScope } = await connectServer({ "GET /api/whoami": { body: whoami("full") } });
     applyScope("read");
     const read = (await client.listTools()).tools.map((t) => t.name);
     const all = createTools();
@@ -41,7 +41,7 @@ describe("tools listed by the key's scope", () => {
     expect(read).not.toContain("execute_run");
 
     const res = await client.callTool({ name: "get_permissions", arguments: {} });
-    expect(textOf(res)).toContain("scope admin");
+    expect(textOf(res)).toContain("scope full");
     expect((await client.listTools()).tools).toHaveLength(all.length);
   });
 
@@ -53,6 +53,14 @@ describe("tools listed by the key's scope", () => {
     expect(names).toContain("set_strategy_enabled");
     expect(names).not.toContain("update_settings");
     expect(names).not.toContain("run_strategy_now");
+  });
+
+  it("an admin key sees no sending tool", async () => {
+    const { client, applyScope } = await connectServer({});
+    applyScope("admin");
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("fund_strategy");
+    for (const name of ["preview_send", "send_assets", "execute_convert"]) expect(names).not.toContain(name);
   });
 
   it("a hidden tool can't be called", async () => {

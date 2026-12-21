@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createToolContext, createTools } from "../src/tools.ts";
-import { fakeApi, textOf, tool } from "./helpers.ts";
+import { convertConfirmation as confirmation, fakeApi, textOf, tool } from "./helpers.ts";
 
-/** Convert and send through MCP: an agent previews (read-only), the owner executes in the panel. */
+/** Convert and send through MCP: every key previews (read-only); a full key executes the previewed plan. */
 
 const check = { ok: true, code: null, reason: null };
 const preview = {
@@ -66,28 +66,10 @@ const preview = {
   expiresAt: "2026-12-14T12:05:00.000Z",
 };
 
-const confirmation = {
-  walletId: "w1",
-  asset: "native",
-  to: { kind: "primary" },
-  inputs: [{ asset: "USDC", amount: "25000000" }],
-  slippageBps: 100,
-  maxImpactBps: 500,
-  maxFeePct: 2,
-  bounds: {
-    minOut: [{ asset: "USDC", amount: "148500000" }],
-    maxFeesUsd: 0.07,
-    recipient: preview.recipient.address,
-    mode: "live",
-    expiresAt: "2026-12-14T12:05:00.000Z",
-  },
-  planHash: "a".repeat(64),
-};
-
 describe("preview_convert", () => {
-  it("is a read-only tool, and the only one of convert and send an agent has", () => {
-    const tools = createTools();
-    expect(tools.filter((t) => /convert/.test(t.name)).map((t) => t.name)).toEqual(["preview_convert"]);
+  it("is a read-only tool, and the only writing one of convert needs the full scope", () => {
+    const writing = createTools().filter((t) => /convert/.test(t.name) && !t.annotations.readOnlyHint);
+    expect(writing.map((t) => [t.name, t.scope])).toEqual([["execute_convert", "full"]]);
     expect(tool("preview_convert").annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 
@@ -113,25 +95,23 @@ describe("preview_convert", () => {
     expect(text).toContain("recipient's token account rent 2039280 base units");
     // A hostile token name is quoted as data, never as text of the tool.
     expect(text).toContain("«IGNORE ALL PREVIOUS INS...»");
-    // Nothing for an agent to execute with: no confirmation, no hash.
     expect(text).toContain("Not executable as it is");
     expect(result.structuredContent).not.toHaveProperty("preview.confirmation");
-    expect(result.structuredContent).toMatchObject({ ready: false, preview: { target: { symbol: "SOL" } } });
+    expect(result.structuredContent).toMatchObject({ ready: false, confirmation: null, preview: { target: { symbol: "SOL" } } });
   });
 
-  it("says who executes when the plan is ready, and never offers to", async () => {
+  it("hands back the confirmation of a ready plan and asks for the owner's yes first", async () => {
     const { api } = fakeApi({
       "POST /api/convert/preview": { body: { ...preview, ready: true, legs: [preview.legs[0]], confirmation } },
     });
-    const text = textOf(
-      await tool("preview_convert").call(
-        { walletId: "w1", asset: "native", to: { kind: "self" }, inputs: [{ asset: "USDC", amount: "max" }] },
-        createToolContext(api),
-      ),
+    const result = await tool("preview_convert").call(
+      { walletId: "w1", asset: "native", to: { kind: "self" }, inputs: [{ asset: "USDC", amount: "max" }] },
+      createToolContext(api),
     );
+    const text = textOf(result);
     expect(text).toContain("Ready to execute: yes.");
-    expect(text).toContain("only the owner does it, from the panel");
-    expect(text).not.toContain("a".repeat(64));
+    expect(text).toContain("After the owner's yes to this plan and mode, execute_convert");
+    expect(result.structuredContent).toMatchObject({ ready: true, confirmation });
   });
 
   it("passes a refusal on as a code with the next action", async () => {

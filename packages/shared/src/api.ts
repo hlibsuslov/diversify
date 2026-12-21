@@ -1535,7 +1535,7 @@ export const Analytics = z.object({
 export type Analytics = z.infer<typeof Analytics>;
 export const AnalyticsQuery = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]).default("30d"),
-  includePaper: z.coerce.boolean().default(true),
+  includePaper: z.stringbool().default(true),
 });
 
 export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
