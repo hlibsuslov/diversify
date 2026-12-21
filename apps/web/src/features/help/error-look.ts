@@ -46,5 +46,6 @@ export const FIX_ROUTE: Record<ErrorFix, string> = {
   strategy: "/strategies",
   basket: "/strategies/baskets",
   wallets: "/wallets",
+  destinations: "/wallets/destinations",
   vault: "/wallets/security",
 };
