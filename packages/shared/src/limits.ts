@@ -9,7 +9,7 @@ export type LimitKind = z.infer<typeof LimitKind>;
  * The limit a buy ran into, in numbers: what was measured against what the strategy allows.
  * - slippage: the price at the swap fell below the quote's floor; what it fell to isn't known (`measured` null).
  * - price_impact, own_price: the DEX quote's impact, and how far it pays below our own prices; both against the impact limit, to which
- *   an on-chain route's own_price adds the slippage limit (engine/buy-checks.ts).
+ *   an on-chain route's own_price adds the pools' own fees and 1% (engine/buy-checks.ts).
  * - stock_premium, last_close_premium: the DEX price over the share price, or over its last close.
  * - network_fee: the fee as a share of the buy. liquidity: the pool's size against the minimum (`unit` usd).
  */

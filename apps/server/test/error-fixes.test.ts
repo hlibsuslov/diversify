@@ -202,7 +202,7 @@ describe("suggestFixes", () => {
   });
 
   it("a pool far below our own prices, no small buy: never a looser limit, whatever the size", () => {
-    // On-chain routes are held to impact and slippage together (engine/buy-checks.ts): the limit read here is their sum.
+    // On-chain routes are held to impact, the pools' fees and 1% together (engine/buy-checks.ts): the limit read here is their sum.
     const stale = {
       text: "Quote pays $50.00 for $100.00, more than 4.00% below our own prices",
       limitHit: { kind: "own_price", measured: 50, limit: 4, unit: "pct" },

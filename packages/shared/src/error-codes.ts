@@ -353,7 +353,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "check",
     true,
     "Quote below the market price",
-    "The best quote pays less for the money than our own prices say, by more than your limits allow: price impact, plus slippage on an on-chain route.",
+    "The best quote pays less for the money than our own prices say, by more than is allowed: your price impact limit, plus the pools' own fees and 1% on an on-chain route.",
     "Wait for a better quote. On a very small buy the route's fixed cost is the reason: a larger buy passes.",
   ),
   e(
