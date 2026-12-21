@@ -158,10 +158,10 @@ export class BooksWatch {
       }
     }
     for (const op of listBridgeOps(this.deps.store, { states: ["RECOVERY_REQUIRED"], limit: 1_000 })) {
-      // A lane transfer whose deposit seemed to expire: once the chain knows what became of it, the bridge reads it again itself.
+      // A transfer whose deposit or burn seemed to expire: once the chain knows what became of it, the bridge reads it again itself.
       const tx = op.sourceTxs.find((t) => t.label !== "approve" && isOpen(t));
       const wallet = this.deps.store.getWallet(op.sourceWalletId);
-      if (op.kind !== "lane" || op.resumeState !== "SOURCE_SUBMITTED" || !tx?.sentAt || !wallet || !this.due(op.id)) continue;
+      if (op.resumeState !== "SOURCE_SUBMITTED" || !tx?.sentAt || !wallet || !this.due(op.id)) continue;
       try {
         const driver = this.deps.chains.get(op.sourceChain);
         const { state } = await driver.getTxStatus(tx.signed);

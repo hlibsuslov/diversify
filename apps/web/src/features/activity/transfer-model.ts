@@ -28,8 +28,12 @@ export const transferPhase = (op: BridgeOp): TransferPhase => PHASE[op.state];
 
 export const isLaneTransfer = (op: BridgeOp): boolean => op.kind === "lane";
 
-/** The server lets the owner settle a live lane transfer that stopped for them (BridgeEngine.resolveLane), and nothing else. */
-export const canResolve = (op: BridgeOp): boolean => op.kind === "lane" && op.mode !== "paper" && op.state === "RECOVERY_REQUIRED";
+/**
+ * What the server lets the owner settle (BridgeEngine.resolveLane): a live lane transfer that stopped for them, and a bridge of their own
+ * only while it is open whether its burn landed.
+ */
+export const canResolve = (op: BridgeOp): boolean =>
+  op.mode !== "paper" && op.state === "RECOVERY_REQUIRED" && (op.kind === "lane" || op.resumeState === "SOURCE_SUBMITTED");
 
 const newestFirst = (a: BridgeOp, b: BridgeOp) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
 

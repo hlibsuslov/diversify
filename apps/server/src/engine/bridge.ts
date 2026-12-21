@@ -409,12 +409,14 @@ export class BridgeEngine {
    */
   resolveLane(id: string, input: BridgeOpResolve, by: string): BridgeOpRow {
     const op = this.operation(id);
-    if (op.kind !== "lane" || op.mode !== "live") throw new BridgeError("not_lane", "Only a lane transfer can be settled this way");
+    // Of a bridge the owner started, only whether its burn was ever sent can be open: no pot waits for its money.
+    if ((op.kind !== "lane" && input.outcome !== "not_sent") || op.mode !== "live")
+      throw new BridgeError("not_lane", "Only a lane transfer can be settled this way");
     if (op.state !== "RECOVERY_REQUIRED") throw new BridgeError("bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
     if (input.outcome === "not_sent") {
       const money = op.sourceTxs.filter((t) => t.label === this.moneyLabel(op));
       if (op.resumeState !== "SOURCE_SUBMITTED" || money.some((t) => t.state === "confirmed"))
-        throw new BridgeError("already_sent", "Its deposit is on the chain: say what became of the money instead");
+        throw new BridgeError("already_sent", `Its ${this.moneyLabel(op)} is on the chain: say what became of the money instead`);
       const failed = this.store.transaction(() => {
         const back = transitionBridgeOp(this.store, id, ["RECOVERY_REQUIRED"], { state: "SOURCE_SUBMITTED", resumeState: null });
         return (
@@ -422,14 +424,14 @@ export class BridgeEngine {
           transitionBridgeOp(this.store, id, ["SOURCE_SUBMITTED"], {
             state: "FAILED",
             sourceTxs: back.sourceTxs.map((t) => (t.state === "confirmed" ? t : { ...t, state: "expired" })),
-            error: `Settled by ${by}: the deposit never landed. Nothing was deposited.`,
+            error: `Settled by ${by}: the ${this.moneyLabel(op)} never landed. Nothing was ${this.past(op)}.`,
             note: null,
             nextCheckAt: 0,
           })
         );
       });
       if (!failed) throw new BridgeError("bad_state", "The transfer moved while it was settled: read it again");
-      this.deps.bus.log("warn", "bridge.resolve", `Lane transfer ${id} settled by ${by}: not sent`, { operationId: id, outcome: "not_sent" });
+      this.deps.bus.log("warn", "bridge.resolve", `Transfer ${id} settled by ${by}: not sent`, { operationId: id, outcome: "not_sent" });
       return failed;
     }
     if (input.outcome === "lost") {
@@ -592,8 +594,9 @@ export class BridgeEngine {
         );
       case "expired":
         if (tracked.record.label === money) {
-          // A failed lane transfer gives its credits back to the pot, so "expired" alone, one node's answer, is not enough for it.
-          if (fresh.kind === "lane" && tracked.record.sentAt !== undefined && !(await this.neverLanded(fresh, tracked.record)))
+          // A failed operation says that the money never left (a lane transfer gives its credits back to the pot), and "expired" alone, one
+          // node's answer, doesn't show that.
+          if ((tracked.record.sentAt !== undefined || tracked.record.state === "submitted") && !(await this.neverLanded(fresh, tracked.record)))
             return this.recover(
               this.markTx(fresh, "source", tracked.record.signed.hash, { expiredChecks: undefined, lastExpiredCheckAt: undefined }),
               "SOURCE_SUBMITTED",

@@ -368,7 +368,8 @@ export class TokenCatalog {
     if (fresh) return t.market!.priceUsd;
     // A price on the buying path: no pool lists (one more request per token); the stored pool sums stay as they were.
     const m = await this.refreshMarket(chain, [address], { pools: false }).catch(() => new Map<string, TokenMarket>());
-    return m.get(address)?.priceUsd ?? t?.market?.priceUsd ?? null;
+    // Read again: another refresh may have stored a newer price while this one waited, and marketReadAt() tells that one's age.
+    return m.get(address)?.priceUsd ?? this.store.getToken(chain, address)?.market?.priceUsd ?? null;
   }
 
   /** When the token's stored market price was read (ms), or null. */

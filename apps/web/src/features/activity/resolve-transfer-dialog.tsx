@@ -19,6 +19,7 @@ import { ApiError } from "@/lib/api";
 import { formatClock, normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { isLaneTransfer } from "./transfer-model";
 import { RouteName } from "./transfer-row";
 import { SignedAmount } from "./feed-parts";
 
@@ -135,21 +136,34 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
         value={outcome}
         onValueChange={choose}
         choices={[
-          {
-            value: "arrived",
-            label: t("activity.transfers.resolve.arrived", { chain: chainShortName(op.destChain) }),
-            hint: t("activity.transfers.resolve.arrivedHint"),
-          },
-          {
-            value: "refunded",
-            label: t("activity.transfers.resolve.refunded", { chain: chainShortName(op.sourceChain) }),
-            hint: t("activity.transfers.resolve.refundedHint"),
-          },
+          // A bridge of the owner's own holds no pot money: only whether it was ever sent is open.
+          ...(isLaneTransfer(op)
+            ? [
+                {
+                  value: "arrived" as const,
+                  label: t("activity.transfers.resolve.arrived", { chain: chainShortName(op.destChain) }),
+                  hint: t("activity.transfers.resolve.arrivedHint"),
+                },
+                {
+                  value: "refunded" as const,
+                  label: t("activity.transfers.resolve.refunded", { chain: chainShortName(op.sourceChain) }),
+                  hint: t("activity.transfers.resolve.refundedHint"),
+                },
+              ]
+            : []),
           // Only while it is open whether the deposit itself landed.
           ...(op.resumeState === "SOURCE_SUBMITTED"
-            ? [{ value: "not_sent" as const, label: t("activity.transfers.resolve.notSent"), hint: t("activity.transfers.resolve.notSentHint") }]
+            ? [
+                {
+                  value: "not_sent" as const,
+                  label: t("activity.transfers.resolve.notSent"),
+                  hint: t(isLaneTransfer(op) ? "activity.transfers.resolve.notSentHint" : "activity.transfers.resolve.notSentOwnHint"),
+                },
+              ]
             : []),
-          { value: "lost", label: t("activity.transfers.resolve.lost"), hint: t("activity.transfers.resolve.lostHint") },
+          ...(isLaneTransfer(op)
+            ? [{ value: "lost" as const, label: t("activity.transfers.resolve.lost"), hint: t("activity.transfers.resolve.lostHint") }]
+            : []),
         ]}
       />
       {pays && (

@@ -484,7 +484,7 @@ describe("what landed: measuring the recipient's gain", () => {
     await world();
     const [tx] = await watchedDriver().d.buildSwap(makeQuote(), A, B);
     const signed = { hash: sig(7), raw: (tx!.payload as { txBase64: string }).txBase64, validity: { lastValidHeight: "5000" } };
-    mockNetwork({ rpc: { getBlockHeight: () => 5006, getSignatureStatuses: () => rpcContext([null]) } });
+    mockNetwork({ rpc: { getBlockHeight: () => 5006, getSignatureStatuses: () => rpcContext([null]), isBlockhashValid: () => rpcContext(false) } });
     expect(await driver().getTxStatus(signed, { owner: B, asset: JUP })).toEqual({ state: "expired" });
     vi.unstubAllGlobals();
     mockNetwork({ rpc: { getBlockHeight: () => 5005, getSignatureStatuses: () => rpcContext([null]) } });

@@ -31,7 +31,8 @@ without SOL, asked again every ten minutes. Venues were compared by output alone
    price may be off (measured). On-chain quotes had no such check before, so this only tightens. A price older than 15 minutes counts as none.
    Without a price, a route found with venues left out, or on a DEX the strategy or its vault is held to, may pay at most the strategy's
    slippage (never over its impact limit) less than the best route of all. A pinned buy that fails this waits; it never moves to another DEX.
-   An aggregator's quote without a price is replaced by the pools' own when they pay as much.
+   An aggregator's quote without a price is replaced by the pools' own when they pay as much. Nothing else vouches for a Jupiter quote, so
+   there an old price still counts, at the impact limit: it can only hold a buy back.
 6. **Kept money waits for gas.** A batch of kept money alone is not planned while the wallet can't pay its fees.
 7. **Protection modes** fill in limits the strategy already has. The mode is not stored: it is read back from the numbers, and numbers that
    match none are Custom. Saved strategies keep theirs. Choosing a network fee level no longer changes the fee limit or slippage.

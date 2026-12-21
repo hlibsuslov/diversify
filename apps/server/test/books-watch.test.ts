@@ -241,6 +241,19 @@ describe("a swap that turns up after a later attempt was prepared", () => {
   });
 });
 
+describe("a swap signed by a version that did not store what it spends", () => {
+  it("gives nothing back on a later attempt's smaller amount when it turns up after all", async () => {
+    const e = await givenUp();
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    await app.chains.mock.broadcast(e.txs.at(-1)!.signed);
+    const txs = e.txs.map(({ amountIn: _, ...t }) => t);
+    app.store.db.prepare("UPDATE executions SET txs = ?, amount_in = ? WHERE id = ?").run(JSON.stringify(txs), usd(40).toString(), e.id);
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    expect(reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === mUSD)).toMatchObject({ spent: usd(100).toString(), unexplained: "0" });
+  });
+});
+
 describe("a transfer given up on as expired", () => {
   it("does not stay open: it ends, and is found again when it did land", async () => {
     const mock = app.chains.mock;

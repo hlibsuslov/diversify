@@ -8,10 +8,10 @@ import { WSOL_MINT } from "./balances.ts";
  * wallet's funds elsewhere: only the instruction shapes a Jupiter swap actually uses are accepted (verified against
  * live /swap responses), and every account that could receive value has to be the wallet itself.
  *
- * With a `direct` intent the swap pays a recipient other than the wallet. The Jupiter instruction is then decoded as
- * well (by Anchor discriminator, accounts by their IDL position): its destination must be the recipient's canonical
- * token account, its source the wallet's own, and amounts and thresholds must match the intent. What the program then
- * does with them is proven separately, by simulating exactly these bytes (driver.simulate).
+ * The Jupiter instruction is decoded as well (by Anchor discriminator, accounts by their IDL position): its source must be
+ * the wallet's own, amounts and thresholds must match the intent, and its destination must be the wallet's own token account
+ * (`plain`) or, when the swap pays a recipient other than the wallet (`direct`), the recipient's canonical one. What the
+ * program then does with them is proven separately, by simulating exactly these bytes (driver.simulate).
  */
 export const PROGRAMS = {
   computeBudget: "ComputeBudget111111111111111111111111111111",
@@ -50,17 +50,21 @@ export class SwapGuardError extends Error {
   }
 }
 
-/** What a direct-delivery swap is allowed to do: the wallet (A) pays the input, `recipient` (B) receives the output. */
-export interface DirectSwapIntent {
-  recipient: string;
+/** What any swap is allowed to do: at most `amountIn` of the input mint out of the wallet, a floor of `minOut` on the output. */
+export interface PlainSwapIntent {
   inputMint: string;
-  /** Token program of the input mint: the wallet's source account is its associated account under this program. */
-  inputTokenProgram: string;
   outputMint: string;
-  /** Token program of the output mint. */
-  outputTokenProgram: string;
   amountIn: bigint;
   minOut: bigint;
+}
+
+/** What a direct-delivery swap is allowed to do: the wallet (A) pays the input, `recipient` (B) receives the output. */
+export interface DirectSwapIntent extends PlainSwapIntent {
+  recipient: string;
+  /** Token program of the input mint: the wallet's source account is its associated account under this program. */
+  inputTokenProgram: string;
+  /** Token program of the output mint. */
+  outputTokenProgram: string;
   /** The canonical associated token account of recipient/outputMint/outputTokenProgram; the only allowed destination. */
   destinationAta: string;
 }
@@ -69,14 +73,16 @@ export interface SwapGuardOptions {
   wallet: string;
   /** Highest priority fee (lamports) this swap may pay; Jupiter was asked for at most this. */
   maxPriorityLamports: number;
+  /** One of the two: a swap to the wallet itself, or one that pays a recipient. */
+  plain?: PlainSwapIntent;
   direct?: DirectSwapIntent;
 }
 
 /**
  * Jupiter v6 instructions, from the program's IDL (jup-ag/jupiter-cpi) and checked against live /swap responses made with
  * `destinationTokenAccount` (api.jup.ag/swap/v1, December 2026): `route` for SPL outputs and `sharedAccountsRoute` for a
- * Token-2022 output. Only the ExactIn routes the /swap API builds are known; ExactOut, token-ledger and every other
- * instruction are "unsupported" for direct delivery.
+ * Token-2022 output; a swap to the wallet itself uses the same two (37 live responses, 2026-12-22). Only the ExactIn routes the
+ * /swap API builds are known; ExactOut, token-ledger and every other instruction are "unsupported".
  * The arguments are parsed forward, the way Anchor reads them, because the program ignores bytes after the last argument:
  * [sharedAccountsRoute: id u8], routePlan (u32 count, then per step a `Swap` variant with its payload and percent, inputIndex,
  * outputIndex u8 each), inAmount u64, quotedOutAmount u64, slippageBps u16, platformFeeBps u8. The data has to end exactly there.
@@ -246,8 +252,9 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
   // must identify (a recipient, an owner) has to be static, otherwise its identity can't be verified here.
   const at = (index: number | undefined): string | null => (index !== undefined && index < keys.length ? keys[index]! : null);
   const [wsolAta] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(WSOL_MINT), tokenProgram: address(PROGRAMS.token) });
-  const route = direct ? await expectedRouteAccounts(wallet, direct) : null;
-  const inputIsWsol = direct?.inputMint === WSOL_MINT;
+  const intent = direct ?? opts.plain;
+  const route = direct ? await expectedRouteAccounts(wallet, direct) : opts.plain ? await plainRouteAccounts(wallet, opts.plain) : null;
+  const inputIsWsol = intent?.inputMint === WSOL_MINT;
 
   let limit = DEFAULT_COMPUTE_UNITS;
   let microLamports = 0n;
@@ -266,11 +273,11 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
         }
         break;
       case PROGRAMS.jupiter:
-        if (direct && route) {
-          routes++;
-          checkJupiterRoute(data, acc, at, direct, route, wallet);
-        }
-        break; // legacy: the aggregator program itself is trusted; it only moves what the user authority allows for the route
+        // The wallet signs for the whole transaction, so the program can move any of its tokens: what it is told to move is checked.
+        if (!intent || !route) throw new SwapGuardError("A Jupiter route without an approved swap to compare it with");
+        routes++;
+        checkJupiterRoute(data, acc, at, intent, route, wallet);
+        break;
       case PROGRAMS.memo:
         break;
       case PROGRAMS.ata: {
@@ -280,7 +287,7 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
         // Jupiter routes the output through. The address is the associated account of the wallet and a mint, so the associated-token
         // program itself rejects a different mint or token program. The recipient's account is created by a separate
         // transaction of ours, never by what the aggregator built.
-        if (direct && route && !((inputIsWsol && at(acc[1]) === wsolAta) || at(acc[1]) === route.ownOutput)) {
+        if (direct && route && !((inputIsWsol && at(acc[1]) === wsolAta) || route.ownOutput.includes(at(acc[1]) ?? ""))) {
           throw new SwapGuardError("The swap creates a token account other than the wallet's own");
         }
         break;
@@ -288,7 +295,7 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
       case PROGRAMS.system: {
         if (readU32(data, 0) !== SYSTEM_TRANSFER) throw new SwapGuardError("Unexpected system instruction");
         if (at(acc[0]) !== wallet || at(acc[1]) !== wsolAta) throw new SwapGuardError("SOL transfer to an account other than the wallet's wrapped-SOL account");
-        if (direct && (!inputIsWsol || readU64(data, 4) > direct.amountIn)) throw new SwapGuardError("SOL transfer larger than the amount being swapped");
+        if (!intent || !inputIsWsol || readU64(data, 4) > intent.amountIn) throw new SwapGuardError("SOL transfer larger than the amount being swapped");
         break;
       }
       case PROGRAMS.token:
@@ -310,7 +317,7 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
         throw new SwapGuardError(`Unexpected program ${program ?? "?"}`);
     }
   }
-  if (direct && routes !== 1) throw new SwapGuardError(`Expected exactly one Jupiter route instruction, found ${routes}`, "unsupported");
+  if (routes !== 1) throw new SwapGuardError(`Expected exactly one Jupiter route instruction, found ${routes}`, "unsupported");
 
   const priorityLamports = (microLamports * limit) / 1_000_000n;
   // Small headroom: Jupiter rounds the compute-unit price, and the limit it sizes by simulation varies a little.
@@ -319,12 +326,24 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
   }
 }
 
+/** Each a set of allowed addresses: a plain swap does not know the mints' token programs, so it allows the account under either. */
 interface ExpectedRouteAccounts {
-  source: string;
-  /** The recipient's associated token account. */
-  destination: string;
+  source: string[];
+  /** The recipient's associated token account; for a plain swap the wallet's own, or none (`route` names it as the user's destination). */
+  destination: string[];
   /** The wallet's own associated token account for the output mint. */
-  ownOutput: string;
+  ownOutput: string[];
+}
+
+async function plainRouteAccounts(wallet: string, plain: PlainSwapIntent): Promise<ExpectedRouteAccounts> {
+  const own = (mint: string) =>
+    Promise.all(
+      [PROGRAMS.token, PROGRAMS.token2022].map(
+        async (program) => (await findAssociatedTokenPda({ owner: address(wallet), mint: address(mint), tokenProgram: address(program) }))[0] as string,
+      ),
+    );
+  const ownOutput = await own(plain.outputMint);
+  return { source: await own(plain.inputMint), destination: ownOutput, ownOutput };
 }
 
 async function expectedRouteAccounts(wallet: string, direct: DirectSwapIntent): Promise<ExpectedRouteAccounts> {
@@ -341,14 +360,14 @@ async function expectedRouteAccounts(wallet: string, direct: DirectSwapIntent): 
     mint: address(direct.outputMint),
     tokenProgram: address(direct.outputTokenProgram),
   });
-  return { source, destination, ownOutput };
+  return { source: [source], destination: [destination], ownOutput: [ownOutput] };
 }
 
 function checkJupiterRoute(
   data: ReadonlyUint8Array,
   acc: readonly number[],
   at: (index: number | undefined) => string | null,
-  direct: DirectSwapIntent,
+  intent: PlainSwapIntent,
   expected: ExpectedRouteAccounts,
   wallet: string,
 ): void {
@@ -364,35 +383,37 @@ function checkJupiterRoute(
   };
 
   if (need(layout.authority, "The transfer authority") !== wallet) throw new SwapGuardError(`Jupiter ${layout.name}: the transfer authority is not the wallet`);
-  if (need(layout.source, "The source account") !== expected.source)
+  if (!expected.source.includes(need(layout.source, "The source account")))
     throw new SwapGuardError(`Jupiter ${layout.name}: the source is not the wallet's token account for the input mint`);
   const destination = need(layout.destination, "The destination account");
-  if (destination !== expected.destination)
+  // An optional account that is absent is encoded as the program's own id: the output then stays on the user destination, checked below.
+  const paysOwn = expected.destination.some((d) => expected.ownOutput.includes(d));
+  const staysOwn = paysOwn && layout.userDestination !== undefined && destination === PROGRAMS.jupiter;
+  if (!staysOwn && !expected.destination.includes(destination))
     throw new SwapGuardError(`Jupiter ${layout.name}: the destination ${destination} is not the recipient's token account`);
   if (layout.userDestination !== undefined) {
     // The output goes through the wallet's own account for the mint, or straight to the recipient's; never through anyone else's.
     const own = need(layout.userDestination, "The user destination account");
-    if (own !== expected.ownOutput && own !== expected.destination)
+    if (!expected.ownOutput.includes(own) && !expected.destination.includes(own))
       throw new SwapGuardError(`Jupiter ${layout.name}: the user destination ${own} is neither the wallet's nor the recipient's token account`);
   }
   const staticOrUnknown = (position: number): string | null => at(acc[position]);
   const sourceMint = layout.sourceMint === undefined ? null : staticOrUnknown(layout.sourceMint);
-  if (sourceMint !== null && sourceMint !== direct.inputMint) throw new SwapGuardError(`Jupiter ${layout.name}: the source mint is not the input mint`);
+  if (sourceMint !== null && sourceMint !== intent.inputMint) throw new SwapGuardError(`Jupiter ${layout.name}: the source mint is not the input mint`);
   const destinationMint = staticOrUnknown(layout.destinationMint);
-  if (destinationMint !== null && destinationMint !== direct.outputMint)
+  if (destinationMint !== null && destinationMint !== intent.outputMint)
     throw new SwapGuardError(`Jupiter ${layout.name}: the destination mint is not the output mint`);
-  // An optional account that is absent is encoded as the program's own id.
   if (need(layout.platformFee, "The platform fee account") !== PROGRAMS.jupiter)
     throw new SwapGuardError(`Jupiter ${layout.name}: a platform fee account is set`);
 
   const { inAmount, quotedOut, slippageBps, platformFeeBps } = parseJupiterArgs(data, layout);
-  if (inAmount !== direct.amountIn) throw new SwapGuardError(`Jupiter ${layout.name}: swaps ${inAmount} instead of ${direct.amountIn}`);
+  if (inAmount !== intent.amountIn) throw new SwapGuardError(`Jupiter ${layout.name}: swaps ${inAmount} instead of ${intent.amountIn}`);
   if (platformFeeBps !== 0) throw new SwapGuardError(`Jupiter ${layout.name}: a platform fee of ${platformFeeBps} bps is set`);
   if (slippageBps > 10_000n) throw new SwapGuardError(`Jupiter ${layout.name}: slippage of ${slippageBps} bps is out of range`);
   // The program enforces quotedOut x (1 - slippage). Jupiter rounds its own quoted minimum up and this figure down, so one unit of slack.
   const threshold = (quotedOut * (10_000n - slippageBps)) / 10_000n;
-  if (threshold + 1n < direct.minOut)
-    throw new SwapGuardError(`Jupiter ${layout.name}: enforces a minimum output of ${threshold}, below the ${direct.minOut} that was approved`);
+  if (threshold + 1n < intent.minOut)
+    throw new SwapGuardError(`Jupiter ${layout.name}: enforces a minimum output of ${threshold}, below the ${intent.minOut} that was approved`);
 }
 
 export interface RecipientAccountIntent {

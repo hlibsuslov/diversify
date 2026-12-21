@@ -221,10 +221,12 @@ The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pn
 
 1. Settles what the chain proves. An operation given up on as expired is asked about again: found on the chain, it goes back to the
    executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana, at
-   finalized commitment and from every configured endpoint: the blockhash is over, and one list of the wallet's transactions goes
-   back to one older than this transaction could be, without it. A Jupiter order is bounded by the slot stored when it was
-   signed, every other transaction by its last valid block height; no step uses the local clock. One endpoint that fails, limits or
-   pruned that time, or an order without a stored slot, leaves it unknown. On EVM the proof is another transaction of ours on the
+   finalized commitment: the blockhash is over, and one list of the wallet's transactions goes back to one older than this
+   transaction could be, without it. Every configured endpoint is asked: one complete list is enough, one that fails, limits or
+   pruned that time abstains, and "landed" from any of them wins. A Jupiter order is bounded by the slot stored when it was
+   signed, every other transaction by its last valid block height, read from our own node and never taken from the provider that built it;
+   no step uses the local clock. No complete list, or an order without a stored slot, leaves it unknown. The id that Jupiter's
+   /execute names counts only when the transaction under it carries the wallet's own signature. On EVM the proof is another transaction of ours on the
    same nonce, read again as mined at confirmation depth. Without a proof nothing moves. Money returned to an archived strategy goes
    where its pot went at closing.
 2. Checks every strategy's identity, and hourly the wallets' balances (a shortfall counts from the second sighting in a row).
@@ -235,7 +237,8 @@ once when it clears, and one that comes and goes is not told again for six hours
 on the wallet than its pot claims is made smaller and the rest returns to the pot: only the check in step 2 calls it a shortfall.
 
 When a Solana cursor is older than the history of the nodes, the scan credits what it can read and keeps the cursor. It gives the
-range up only after six looks, ten minutes apart, that every endpoint answered (a list that goes back past the cursor settles it at
+range up only after six looks, ten minutes apart, that every endpoint answered; an endpoint that stays silent is waited for three
+hours, then the looks count without it, as long as another one answers (a list that goes back past the cursor settles it at
 once; what a node says of its first block counts only at the end of those looks), and tells the wallet and the range
 (`monitor.unchecked`).
 

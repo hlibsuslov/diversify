@@ -11,6 +11,8 @@ import { JUPITER_V6, programFailure, type ProgramFailure } from "../src/chains/s
 import type { SwapQuote } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import { publicExecution, type ExecutionRow } from "../src/db/store.ts";
+import { NoRouteError } from "../src/chains/evm/errors.ts";
+import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { sliceWaiting } from "../src/engine/liquidity-pace.ts";
 import { avoidedVenues, avoidVenues, nextStep, retryDelayMs, smallerSliceUsd } from "../src/engine/swap-retry.ts";
 
@@ -463,6 +465,82 @@ describe("a buy the market refuses", () => {
     dry.mockRestore();
     refuse(SLIPPED);
     expect((await app.executor.drive(leg.id, 1)).status).toBe("pending");
+  });
+
+  /** A pot of 2 coins, all of a 3-coin wallet but 1.01 of it reserved for gas: 0.01 ($6) of the pot is under the reserve. */
+  const reserved = async (patch: Record<string, unknown> = {}) => {
+    const { gasReserve } = app.store.getSettings();
+    app.store.updateSettings({ gasReserve: { ...gasReserve, mock: ((E18 * 101n) / 100n).toString() } });
+    const { s, w } = await setup({ percentBps: 10_000, ...patch });
+    const run = async (rounds: number) => {
+      for (let i = 0; i < rounds; i++) {
+        await app.scheduler.tick();
+        for (const e of buys(s).filter((b) => b.status === "pending")) await app.executor.drive(e.id);
+        vi.setSystemTime(Date.now() + 11 * 60_000);
+      }
+    };
+    return { s, w, run, restore: () => app.store.updateSettings({ gasReserve }) };
+  };
+  const open = (s: Strategy) => app.store.openCredits(s.id).reduce((sum, c) => sum + BigInt(c.amount), 0n);
+
+  it("the part of a coin pot under the gas reserve stays open: no batch, no pause, no write-off, and it is bought once more coin arrives", async () => {
+    const { s, w, run, restore } = await reserved();
+    try {
+      await run(8);
+      expect(buys(s).map((e) => e.status)).toEqual(["confirmed"]);
+      expect(open(s)).toBe(E18 / 100n);
+      expect(app.store.getKv(`cooldown:${s.id}`)).toBeNull();
+      expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/within the gas reserve/);
+      expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, orphans: [] });
+      // More coin, not a deposit of this strategy's: what was under the reserve is spendable.
+      app.chains.mock.injectDeposit(w.address, NATIVE, E18);
+      await run(2);
+      expect(buys(s).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+      expect(open(s)).toBe(0n);
+      expect(reconcileStrategy(app.store, s.id)).toMatchObject({ balanced: true, orphans: [] });
+    } finally {
+      restore();
+    }
+  });
+
+  it("a stablecoin deposit is bought at once while coin waits under the reserve", async () => {
+    const { s, w, run, restore } = await reserved();
+    try {
+      await run(2);
+      app.chains.mock.injectDeposit(w.address, mUSD, 50_000_000n);
+      await app.monitor.tick("mock");
+      await app.scheduler.tick();
+      const [next] = buys(s).filter((e) => e.status === "pending");
+      expect(next).toMatchObject({ assetIn: mUSD });
+      expect(open(s)).toBe(E18 / 100n);
+    } finally {
+      restore();
+    }
+  });
+
+  it("coin a buy that is still waiting will spend is not planned a second time", async () => {
+    const { s, w, restore } = await reserved(); // 1.99 planned, not bought yet
+    try {
+      app.chains.mock.injectDeposit(w.address, NATIVE, E18);
+      await app.monitor.tick("mock");
+      await app.scheduler.tick();
+      expect(
+        buys(s)
+          .map((e) => BigInt(e.amountIn))
+          .sort(),
+      ).toEqual([E18, (E18 * 199n) / 100n]);
+      expect(open(s)).toBe(E18 / 100n);
+    } finally {
+      restore();
+    }
+  });
+
+  it("an old write-off on a buy still waiting at the upgrade is dropped: refused, all of its money goes back", async () => {
+    const { leg } = await setup();
+    app.store.db.prepare("UPDATE executions SET params = json_set(params, '$.unbackedAmount', '1000') WHERE id = ?").run(leg.id);
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValue(new NoRouteError("No route"));
+    expect((await app.executor.drive(leg.id)).status).toBe("skipped");
+    expect(app.store.openCredits(leg.strategyId!).map((c) => c.amount)).toEqual([leg.amountIn]);
   });
 
   it("a smaller buy whose fresh quote is refused leaves no pause for the next one", async () => {
