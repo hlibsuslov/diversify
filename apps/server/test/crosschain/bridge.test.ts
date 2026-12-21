@@ -551,7 +551,7 @@ describe("what ends an operation, and what only stops it", () => {
     expect(done.error).toMatch(/Nothing was burned/);
   });
 
-  it("fails, with nothing burned, when the burn is proven expired (three consecutive answers, spaced apart)", async () => {
+  it("fails, with nothing burned, only when the burn is proven dead; three expired answers wait for the owner", async () => {
     const w = fresh();
     w.src.allowance = AMOUNT;
     const a = await approved(w);
@@ -561,9 +561,57 @@ describe("what ends an operation, and what only stops it", () => {
       expect((await stepOnce(w, a.id)).state).toBe("SOURCE_SUBMITTED");
       w.clock.now += 20_000;
     }
-    const done = await stepOnce(w, a.id);
+    // Three answers of a node are no proof: nothing is claimed about the burn, and the owner is asked.
+    const unknown = await stepOnce(w, a.id);
+    expect(unknown).toMatchObject({ state: "RECOVERY_REQUIRED", resumeState: "SOURCE_SUBMITTED" });
+    expect(unknown.error).toMatch(/no node can prove yet that it never landed/);
+    expect(unknown.error).not.toMatch(/Nothing was burned/);
+
+    // The proof: another transaction of the wallet, mined on the same nonce.
+    const burn = w.src.last();
+    const other = w.store.insertExecution({
+      kind: "withdraw",
+      mode: "live",
+      status: "pending",
+      chain: SRC_KEY,
+      walletId: "w-src",
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: "native",
+      assetOut: null,
+      amountIn: "1",
+      toAddress: null,
+    })!;
+    w.store.updateExecution(other.id, {
+      status: "confirmed",
+      txs: [{ label: "transfer", signed: { hash: "0xother", raw: "0x", validity: burn.validity }, state: "confirmed" }],
+    });
+    w.src.statuses.set("0xother", { state: "confirmed", fee: 1n, height: 90n, amountOut: null });
+    w.engine.resume(a.id, "the engine");
+    for (let i = 0; i < 3; i++) {
+      await stepOnce(w, a.id);
+      w.clock.now += 20_000;
+    }
+    const done = op(w, a.id);
     expect(done.state).toBe("FAILED");
     expect(done.error).toMatch(/can never be mined/);
+  });
+
+  it("a burn nobody can prove dead is ended by the owner, who looked it up, and by nothing else", async () => {
+    const w = fresh();
+    w.src.allowance = AMOUNT;
+    const a = await approved(w);
+    await stepOnce(w, a.id);
+    expect(() => w.engine.resolveLane(a.id, { confirm: true, outcome: "not_sent" }, "owner")).toThrow();
+    w.src.statuses.set(w.src.last().hash, { state: "expired" });
+    for (let i = 0; i < 3; i++) {
+      await stepOnce(w, a.id);
+      w.clock.now += 20_000;
+    }
+    expect(() => w.engine.resolveLane(a.id, { confirm: true, outcome: "lost" }, "owner")).toThrow(/lane transfer/);
+    expect(w.engine.resolveLane(a.id, { confirm: true, outcome: "not_sent" }, "owner")).toMatchObject({ state: "FAILED" });
+    expect(w.src.signed).toHaveLength(1);
   });
 
   it("does not count two 'expired' answers that came too close together, nor ones a different answer interrupts", async () => {

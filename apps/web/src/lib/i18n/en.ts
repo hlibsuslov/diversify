@@ -3679,6 +3679,7 @@ export const en = {
         refundedHint: "It came back to the source wallet.",
         notSent: "Never sent",
         notSentHint: "The deposit is not on the explorer. The money goes back to the pot.",
+        notSentOwnHint: "The transaction is not on the explorer. The money is still on the wallet.",
         lost: "Lost",
         lostHint: "Nothing is coming back. Nothing is credited.",
         deposit: "The deposit that paid it",

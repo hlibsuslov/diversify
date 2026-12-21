@@ -502,7 +502,8 @@ route("POST", "/crosschain/bridges/:id/cancel", ({ params }) => {
 });
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
-  if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
+  if ((op.kind !== "lane" && body.outcome !== "not_sent") || op.mode !== "live")
+    throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
   if (op.state !== "RECOVERY_REQUIRED") throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
   const settle = (note: string) => {
     op.state = "SETTLED";
@@ -512,6 +513,11 @@ route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
     op.updatedAt = new Date().toISOString();
     return op;
   };
+  if (body.outcome === "not_sent") {
+    if (op.resumeState !== "SOURCE_SUBMITTED") throw new MockHttpError(409, "already_sent", "It is on the chain: say what became of the money instead");
+    Object.assign(op, { state: "FAILED", resumeState: null, note: null, error: "Settled by owner: it never landed.", updatedAt: new Date().toISOString() });
+    return op;
+  }
   if (body.outcome === "lost") return settle("Settled by owner: the money is lost; nothing was credited");
   if (!body.amount || !body.txHash) throw new MockHttpError(400, "bad_request", "Say which transaction paid it and how much (the deposit the wallet shows)");
   const arrived = body.outcome === "arrived";
