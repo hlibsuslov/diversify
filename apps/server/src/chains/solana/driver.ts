@@ -65,6 +65,7 @@ import {
   type TokenAccountInfo,
   type TokenAccountStaticBlock,
   type TokenMeta,
+  type UiMultiplier,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
@@ -298,6 +299,12 @@ const MintInfo = z.object({
     }),
   }),
 });
+/** Multipliers are decimal strings in the parsed answer; zero, a negative or no number is unreadable. */
+const Multiplier = z
+  .union([z.string().min(1), z.number()])
+  .transform(Number)
+  .pipe(z.number().positive());
+const ScaledUiAmount = z.looseObject({ multiplier: Multiplier, newMultiplier: Multiplier, newMultiplierEffectiveTimestamp: Int });
 const TransferFeeState = z.looseObject({
   newerTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
   olderTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
@@ -673,6 +680,14 @@ export class SolanaDriver implements ChainDriver {
     // A failed Jupiter lookup (undefined) is not cached, so the next call tries again.
     if (listed !== undefined) this.metaCache.set(asset, meta);
     return meta;
+  }
+
+  async getUiMultiplier(asset: string): Promise<UiMultiplier | null> {
+    const state = ScaledUiAmount.safeParse((await this.fetchMint(asset))?.extensions.get("scaledUiAmountConfig"));
+    if (!state.success) return null;
+    const at = state.data.newMultiplierEffectiveTimestamp * 1000;
+    const next = state.data.newMultiplier;
+    return { current: Date.now() >= at ? next : state.data.multiplier, next, at };
   }
 
   /** Jupiter's token list, best effort: undefined means "could not ask", null means "not listed". */

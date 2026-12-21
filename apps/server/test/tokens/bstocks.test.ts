@@ -141,12 +141,31 @@ describe("bStocks in the catalog", () => {
     expect(store.queryTokens({ ...q, untrusted: true }).items.map((t) => t.symbol)).toEqual(["BRKBB", "NVDAB", "SNXXB", "ZZZZB"]);
   });
 
-  it("checks the premium against xStocks' share price, counting min(1, multiplier) shares per token", async () => {
+  it("checks the premium against xStocks' share price, counting the multiplier as shares per token", async () => {
     await catalog.syncStocks();
     // An eighth of a share per token: counting a whole share would make the token look 8 times cheaper than it is.
     expect(await catalog.stockReference("bsc", SNXXB)).toMatchObject({ priceUsd: 40, unitsPerToken: 0.125, quote: { source: "xstocks" } });
-    // Just over one share (reinvested dividends): one, so the check never comes out lower than the real premium.
-    expect(await catalog.stockReference("bsc", NVDAB)).toMatchObject({ priceUsd: 180, unitsPerToken: 1 });
+    // Reinvested dividends: the balance stays raw, so the token is worth that much more (ADR 0010).
+    expect(await catalog.stockReference("bsc", NVDAB)).toMatchObject({ priceUsd: 180, unitsPerToken: Number("1.001901611752538141") });
+  });
+
+  it("waits a day after a split shows up in the list, whoever read it first, and doesn't believe an absurd multiplier", async () => {
+    const withMultiplier = (multiplier: string) => ({
+      data: LIST.data.map((e) => (typeof e === "object" && e && "symbol" in e && e.symbol === "NVDAB" ? { ...e, multiplier } : e)),
+    });
+    await catalog.syncStocks();
+    expect((await catalog.stockReference("bsc", NVDAB))?.unitsPerToken).toBeCloseTo(1.0019, 4);
+    list = withMultiplier("8");
+    await catalog.syncStocks(); // the list sync stores the new ratio before any check read it
+    expect(await catalog.stockReference("bsc", NVDAB)).toBeNull();
+    expect(catalog.referenceFailure("bsc", NVDAB)).toMatchObject({ code: "corporate_action", untilMs: Date.now() + 24 * 3_600_000 });
+    vi.setSystemTime(new Date(Date.now() + 24 * 3_600_000 + 60_000));
+    expect((await catalog.stockReference("bsc", NVDAB))?.unitsPerToken).toBe(8);
+    list = withMultiplier("1000");
+    vi.setSystemTime(new Date(Date.now() + 6 * 60_000));
+    expect(await catalog.stockReference("bsc", NVDAB)).toBeNull();
+    vi.setSystemTime(new Date(Date.now() + 24 * 3_600_000 + 60_000));
+    expect((await catalog.stockReference("bsc", NVDAB))?.unitsPerToken).toBe(1);
   });
 
   it("reads the multiplier again once its last reading is five minutes old, and has no reference when the list can't say", async () => {
