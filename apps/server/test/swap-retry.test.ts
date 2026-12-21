@@ -246,6 +246,19 @@ describe("a buy the market refuses", () => {
     expect(new Set(send.mock.calls.map(([t]) => t.raw)).size).toBe(1);
   });
 
+  it("refused after its approval landed: tried again, with one swap in the end", async () => {
+    const { leg } = await setup({ triggerAssets: [mUSD] }, mUSD, 50_000_000n);
+    app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.simulated') WHERE id = ?").run(leg.id);
+    const sim = refuse(SLIPPED, 2);
+    const done = await app.executor.drive(leg.id);
+    vi.setSystemTime(Date.now() + 60_000);
+    const last = done.status === "confirmed" ? done : await app.executor.drive(leg.id);
+    expect(sim.mock.calls.filter(([tx]) => tx.label === "swap").length).toBeGreaterThanOrEqual(2);
+    expect(last.status, last.error ?? "").toBe("confirmed");
+    // The simulator keeps no allowance and approves each time; a real chain's driver reads what is already approved.
+    expect(last.txs.filter((t) => t.label === "swap")).toHaveLength(1);
+  });
+
   it("plans no more buys of kept money while the wallet can't pay network fees, instead of refusing one every ten minutes", async () => {
     const { s, w, leg } = await setup({ triggerAssets: [mUSD] }, mUSD, 50_000_000n);
     expect((await app.executor.drive(leg.id)).status).toBe("confirmed");
