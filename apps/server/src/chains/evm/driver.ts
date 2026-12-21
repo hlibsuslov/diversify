@@ -433,7 +433,7 @@ export class EvmDriver implements ChainDriver {
     if (tokenIn === tokenOut) throw new Error("assetIn and assetOut are the same asset (wrapping is not a swap)");
 
     const dexes = this.enabledDexes(req.dexes).filter((d) => !req.excludeVenues?.includes(d.id));
-    if (dexes.length === 0) throw new NoRouteError(`Every DEX on ${this.meta.name} is left out of this quote`);
+    if (dexes.length === 0) throw new NoRouteError(`No route on ${this.meta.name}: every DEX is left out of this quote`);
     const intermediates = [wrapped, ...this.cfg.stables.map((s) => toAddress(s.address))];
     const best = await bestRoute(this.client, dexes, candidatePaths(tokenIn, tokenOut, intermediates), req.amountIn, undefined, (gas) =>
       gasPrice === null ? 0n : feeInOut(gas * gasPrice, req.outPerNative),

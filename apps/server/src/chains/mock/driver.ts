@@ -150,7 +150,7 @@ export class MockDriver implements ChainDriver {
   }
 
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
-    if (req.excludeVenues?.includes("mock") && this.venueDepthUsd === null) throw new NoRouteError("Every venue is left out of this quote");
+    if (req.excludeVenues?.includes("mock") && this.venueDepthUsd === null) throw new NoRouteError("No route: every venue is left out of this quote");
     // The test venue: deep, but only for a buy that stays on the wallet.
     if (this.venueDepthUsd !== null && req.directDelivery !== true && !req.excludeVenues?.includes("mock-venue")) {
       const viaVenue = this.amountOut(req.assetIn, req.assetOut, req.amountIn, this.venueDepthUsd);
