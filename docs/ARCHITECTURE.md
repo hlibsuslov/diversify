@@ -215,6 +215,20 @@ the strategy (retry storm); on a strategy with lanes (`CHAIN_LANES.md`) a pause 
 daily cap pauses every lane. Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
 The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pnpm cli reconcile`.
 
+**Books** (`engine/books.ts`, every five minutes, read-only except for the first step):
+
+1. Settles what the chain proves. An operation given up on as expired is asked about again: found on the chain, it goes back to the
+   executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana is, from one node at
+   finalized commitment: the blockhash is over, the node is not behind, its history reaches back before the send, and the
+   transaction is in neither the signature lookup nor the wallet's list. On EVM it is another mined transaction of ours on the same
+   nonce. Without a proof nothing moves. Money returned to an archived strategy goes where its pot went at closing.
+2. Checks every strategy's identity, and hourly the wallets' balances (a shortfall counts from the second sighting in a row).
+3. Lists operations older than is normal for their state, with the money they claim and the owner's one action (`engine/stuck.ts`).
+
+The report is stored (`GET /api/diagnostics/books`, the Books window in the panel). A mismatch is told once when it appears and
+once when it clears; a repair stays the owner's. Blocks that no node keeps any more and that a scan therefore skipped are told with
+the wallet and the range (`monitor.unchecked`).
+
 ### One deposit, from detection to delivery
 
 ```mermaid

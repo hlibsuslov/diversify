@@ -411,6 +411,27 @@ export class BridgeEngine {
     const op = this.operation(id);
     if (op.kind !== "lane" || op.mode !== "live") throw new BridgeError("not_lane", "Only a lane transfer can be settled this way");
     if (op.state !== "RECOVERY_REQUIRED") throw new BridgeError("bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
+    if (input.outcome === "not_sent") {
+      const money = op.sourceTxs.filter((t) => t.label === this.moneyLabel(op));
+      if (op.resumeState !== "SOURCE_SUBMITTED" || money.some((t) => t.state === "confirmed"))
+        throw new BridgeError("already_sent", "Its deposit is on the chain: say what became of the money instead");
+      const failed = this.store.transaction(() => {
+        const back = transitionBridgeOp(this.store, id, ["RECOVERY_REQUIRED"], { state: "SOURCE_SUBMITTED", resumeState: null });
+        return (
+          back &&
+          transitionBridgeOp(this.store, id, ["SOURCE_SUBMITTED"], {
+            state: "FAILED",
+            sourceTxs: back.sourceTxs.map((t) => (t.state === "confirmed" ? t : { ...t, state: "expired" })),
+            error: `Settled by ${by}: the deposit never landed. Nothing was deposited.`,
+            note: null,
+            nextCheckAt: 0,
+          })
+        );
+      });
+      if (!failed) throw new BridgeError("bad_state", "The transfer moved while it was settled: read it again");
+      this.deps.bus.log("warn", "bridge.resolve", `Lane transfer ${id} settled by ${by}: not sent`, { operationId: id, outcome: "not_sent" });
+      return failed;
+    }
     if (input.outcome === "lost") {
       const lost = this.store.transaction(() => {
         const next = transitionBridgeOp(this.store, id, ["RECOVERY_REQUIRED"], {
@@ -583,7 +604,8 @@ export class BridgeEngine {
             ["SOURCE_SUBMITTED"],
             {
               sourceTxs: fresh.sourceTxs.map((t) => (t.signed.hash === tracked.record.signed.hash ? { ...t, state: "expired" } : t)),
-              state: "FAILED", error: `The ${money} was replaced by another transaction and can never be mined. Nothing was ${this.past(fresh)}.`,
+              state: "FAILED",
+              error: `The ${money} was replaced by another transaction and can never be mined. Nothing was ${this.past(fresh)}.`,
             },
             "error",
           );
@@ -1054,7 +1076,13 @@ export class BridgeEngine {
   }
 
   private neverLanded(op: BridgeOpRow, record: BridgeTxRecord): Promise<boolean> {
-    return neverLanded(this.store, this.deps.chains.get(op.sourceChain), this.wallet(op.sourceWalletId), record.signed, record.sentAt ?? Date.parse(op.createdAt));
+    return neverLanded(
+      this.store,
+      this.deps.chains.get(op.sourceChain),
+      this.wallet(op.sourceWalletId),
+      record.signed,
+      record.sentAt ?? Date.parse(op.createdAt),
+    );
   }
 
   /** The label of the transaction that moves this operation's money; the burn's when its adapter is not installed (the error path must not throw). */

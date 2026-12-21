@@ -385,6 +385,16 @@ route("GET", "/overview", () => {
     fees24hUsd: Math.round(recent.reduce((s, e) => s + (e.feeUsd ?? 0), 0) * 100) / 100,
   };
 });
+// ?mock=books: a mismatch and operations that need the owner.
+const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
+route("GET", "/diagnostics/books", () => books);
+route("POST", "/diagnostics/reconciliation/repair", ({ body }) => {
+  const ids = new Set(body.executionIds as string[]);
+  books.stuck = books.stuck.filter((s) => !ids.has(s.id));
+  books.mismatches = books.mismatches.filter((m) => !m.executionIds.some((id) => ids.has(id)));
+  books.agree = books.mismatches.length === 0;
+  return { dryRun: false, items: [], skipped: [], applied: ids.size };
+});
 route("GET", "/settings", () => db.settings);
 route("PATCH", "/settings", ({ body }) => Object.assign(db.settings, body));
 route("PATCH", "/settings/sources", ({ body }) => {

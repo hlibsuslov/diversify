@@ -12,6 +12,7 @@ import {
   type Analytics,
   type Basket,
   type BasketChange,
+  type BooksReport,
   type BridgeOp,
   type ChainKey,
   type ChainStatus,
@@ -2454,5 +2455,48 @@ export function buildCrossChainPreview(req: CrossChainPreviewRequest, settings: 
     ],
     recommended: { kind: "local_buy", reason: "Local first: the purchase on the chain the money is on" },
     notes: ["Preview only: nothing was sent, signed or approved."],
+  };
+}
+
+/** The scheduled check of the books: all well, or, for a strategy, one of each thing the owner can act on. */
+export function buildBooks(s: Strategy | undefined): BooksReport {
+  if (!s) return { checkedAt: iso(3 * MIN), walletsCheckedAt: iso(20 * MIN), agree: true, mismatches: [], stuck: [], unbacked: [] };
+  const base = {
+    kind: "buy" as const,
+    strategyId: s.id,
+    strategyName: s.name,
+    walletId: s.walletId,
+    chain: "ethereum" as const,
+    asset: T.usdc,
+    symbol: "USDC",
+    decimals: 6,
+    txHash: null,
+    detail: null,
+  };
+  return {
+    checkedAt: iso(3 * MIN),
+    walletsCheckedAt: iso(20 * MIN),
+    agree: false,
+    mismatches: [
+      {
+        kind: "orphaned",
+        strategyId: s.id,
+        strategyName: s.name,
+        walletId: null,
+        chain: "ethereum",
+        asset: T.usdc,
+        symbol: "USDC",
+        decimals: 6,
+        amount: "4250000",
+        executionIds: ["ex_orphan"],
+      },
+    ],
+    stuck: [
+      { ...base, id: "ex_unknown", reason: "outcome_unknown", action: "return_to_pot", amount: "892000", since: iso(2 * DAY), txHash: `0x${"ab".repeat(32)}` },
+      { ...base, id: "ex_gas1", reason: "needs_gas", action: "add_gas", amount: "1000000", since: iso(5 * HOUR) },
+      { ...base, id: "ex_gas2", reason: "needs_gas", action: "add_gas", amount: "1500000", since: iso(2 * HOUR) },
+      { ...base, id: "br_stuck", kind: "bridge", reason: "transfer_needs_owner", action: "open_transfer", amount: "60000000", since: iso(3 * HOUR) },
+    ],
+    unbacked: [{ strategyId: s.id, strategyName: s.name, chain: "ethereum", asset: NATIVE, amount: "6094439000000000" }],
   };
 }

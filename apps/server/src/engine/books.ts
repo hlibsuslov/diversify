@@ -101,7 +101,7 @@ export class BooksWatch {
   }
 
   last(): BooksReport {
-    return this.stored()?.report ?? { checkedAt: null, walletsCheckedAt: null, agree: true, mismatches: [], stuck: [] };
+    return this.stored()?.report ?? { checkedAt: null, walletsCheckedAt: null, agree: true, mismatches: [], stuck: [], unbacked: [] };
   }
 
   private stored(): Stored | null {
@@ -162,7 +162,8 @@ export class BooksWatch {
       try {
         const driver = this.deps.chains.get(op.sourceChain);
         const { state } = await driver.getTxStatus(tx.signed);
-        const known = state === "confirmed" || state === "failed" || (state === "expired" && (await neverLanded(this.deps.store, driver, wallet, tx.signed, tx.sentAt)));
+        const known =
+          state === "confirmed" || state === "failed" || (state === "expired" && (await neverLanded(this.deps.store, driver, wallet, tx.signed, tx.sentAt)));
         if (known) this.deps.bridge.resume(op.id, "the engine");
         else this.later(op.id);
       } catch (err) {
@@ -249,17 +250,26 @@ export class BooksWatch {
     return { symbol: t?.symbol ?? null, decimals: t?.decimals ?? null };
   }
 
+  /** The lane's chain an asset of the ledger is on; the strategy's own when no lane knows it. */
+  private chainOf(s: { strategyId: string; chain: ChainKey; walletId: string }, asset: string): ChainKey {
+    const lanes = this.deps.store.lanesOf({ id: s.strategyId, chain: s.chain, walletId: s.walletId });
+    return [s.chain, ...lanes.map((l) => l.chain)].find((c) => asset === NATIVE || this.deps.store.getToken(c, asset)) ?? s.chain;
+  }
+
   private mismatchesOf(r: ReconciliationReport): BooksMismatch[] {
     const out: BooksMismatch[] = [];
     for (const s of r.strategies) {
-      // An asset is named on its lane's chain: the strategy's own when no lane knows it.
-      const lanes = this.deps.store.lanesOf({ id: s.strategyId, chain: s.chain, walletId: s.walletId });
       for (const a of s.assets) {
-        const chain = [s.chain, ...lanes.map((l) => l.chain)].find((c) => a.asset === NATIVE || this.deps.store.getToken(c, a.asset)) ?? s.chain;
+        const chain = this.chainOf(s, a.asset);
         const base = { strategyId: s.strategyId, strategyName: s.name, walletId: null, chain, asset: a.asset, ...this.coin(chain, a.asset) };
         if (a.unexplained !== "0") out.push({ kind: "unexplained", ...base, amount: a.unexplained, executionIds: [] });
         if (a.orphaned !== "0")
-          out.push({ kind: "orphaned", ...base, amount: a.orphaned, executionIds: s.orphans.filter((o) => o.asset === a.asset && o.kind !== "withdraw").map((o) => o.executionId) });
+          out.push({
+            kind: "orphaned",
+            ...base,
+            amount: a.orphaned,
+            executionIds: s.orphans.filter((o) => o.asset === a.asset && o.kind !== "withdraw").map((o) => o.executionId),
+          });
       }
       // A withdrawal that sent nothing and gave nothing back is listed with the strategy it took from, outside the ledger's own terms.
       for (const o of s.orphans.filter((x) => x.kind === "withdraw"))
@@ -303,10 +313,7 @@ export class BooksWatch {
     const told = new Set(before?.told ?? []);
     // A shortfall counts from its second sighting in a row; one that could not be read this time stays as it was.
     const suspected = walletsRead ? seen.filter((m) => m.kind === "shortfall" && !told.has(mismatchKey(m)) && !before?.suspected.includes(mismatchKey(m))) : [];
-    const mismatches = [
-      ...seen.filter((m) => !suspected.includes(m)),
-      ...known.filter((m) => !walletsRead || unread.has(mismatchKey(m))),
-    ];
+    const mismatches = [...seen.filter((m) => !suspected.includes(m)), ...known.filter((m) => !walletsRead || unread.has(mismatchKey(m)))];
     const now = this.now();
     const stuck = stuckOperations(store, now, { vaultUnlocked: this.deps.vault.unlocked, scans: this.deps.scans?.() ?? [] });
     const at = new Date(now).toISOString();
@@ -316,19 +323,33 @@ export class BooksWatch {
       agree: mismatches.length === 0,
       mismatches,
       stuck,
+      unbacked: ledger.strategies.flatMap((s) =>
+        s.assets
+          .filter((a) => a.unbacked !== "0")
+          .map((a) => ({ strategyId: s.strategyId, strategyName: s.name, chain: this.chainOf(s, a.asset), asset: a.asset, amount: a.unbacked })),
+      ),
     };
     const keys = [...mismatches.map(mismatchKey), ...stuck.map(stuckKey)];
     // Stored before anything is said: a restart in between repeats nothing.
     store.setKv(KEY, { report, told: keys, suspected: suspected.map(mismatchKey) } satisfies Stored);
 
     const newMismatches = mismatches.filter((m) => !told.has(mismatchKey(m)));
-    if (newMismatches.length > 0) bus.log("error", "books.mismatch", `The books don't agree: ${newMismatches.map(describe).join("; ")}`, { mismatches: newMismatches });
+    if (newMismatches.length > 0)
+      bus.log("error", "books.mismatch", `The books don't agree: ${newMismatches.map(describe).join("; ")}`, { mismatches: newMismatches });
     else if (report.agree && before && !before.report.agree) bus.log("info", "books.agree", "The books agree again", null);
     const newStuck = stuck.filter((s) => !told.has(stuckKey(s)));
     if (newStuck.length > 0) {
-      bus.log("warn", "operation.stuck", `${newStuck.length} operation${newStuck.length === 1 ? "" : "s"} need${newStuck.length === 1 ? "s" : ""} attention: ${newStuck.map((s) => `${s.kind} ${s.id} (${s.reason})`).join("; ")}`.slice(0, 1_000), {
-        stuck: newStuck,
-      });
+      bus.log(
+        "warn",
+        "operation.stuck",
+        `${newStuck.length} operation${newStuck.length === 1 ? "" : "s"} need${newStuck.length === 1 ? "s" : ""} attention: ${newStuck.map((s) => `${s.kind} ${s.id} (${s.reason})`).join("; ")}`.slice(
+          0,
+          1_000,
+        ),
+        {
+          stuck: newStuck,
+        },
+      );
     }
     return report;
   }

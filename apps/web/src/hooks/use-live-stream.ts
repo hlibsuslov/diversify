@@ -85,6 +85,7 @@ export function useLiveStream() {
         }
         case "event":
           void qc.invalidateQueries({ queryKey: qk.eventsAll });
+          if (/^(books|operation|reconcile|bridge)\./.test(event.event.type)) void qc.invalidateQueries({ queryKey: qk.books });
           break;
         case "state": {
           const prev = qc.getQueryData<Settings>(qk.settings);

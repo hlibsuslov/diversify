@@ -128,6 +128,7 @@ export const RepairRequest = z.strictObject({
   sentVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
   confirm: z.literal(REPAIR_CONFIRMATION),
 });
+export type RepairRequest = z.infer<typeof RepairRequest>;
 
 /** A source of reference prices and how it is doing. */
 export const ProviderStatus = z.object({
@@ -362,6 +363,16 @@ export const BooksMismatch = z.object({
 });
 export type BooksMismatch = z.infer<typeof BooksMismatch>;
 
+/** Money a pot planned to spend that its wallet did not hold: for the chain's coin it paid network fees, or is kept for them. */
+export const UnbackedMoney = z.object({
+  strategyId: z.string(),
+  strategyName: z.string(),
+  chain: ChainKey,
+  asset: z.string(),
+  amount: BaseUnits,
+});
+export type UnbackedMoney = z.infer<typeof UnbackedMoney>;
+
 /** The last scheduled check of every strategy's books (engine/books.ts). */
 export const BooksReport = z.object({
   /** Null before the first check. */
@@ -372,5 +383,6 @@ export const BooksReport = z.object({
   agree: z.boolean(),
   mismatches: z.array(BooksMismatch),
   stuck: z.array(StuckOperation),
+  unbacked: z.array(UnbackedMoney),
 });
 export type BooksReport = z.infer<typeof BooksReport>;

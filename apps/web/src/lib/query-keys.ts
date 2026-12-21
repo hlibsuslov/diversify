@@ -5,6 +5,7 @@ export const qk = {
   session: ["session"] as const,
   vault: ["vault"] as const,
   overview: ["overview"] as const,
+  books: ["books"] as const,
   settings: ["settings"] as const,
   market: ["market"] as const,
   providers: ["providers"] as const,

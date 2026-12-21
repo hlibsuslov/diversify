@@ -741,11 +741,17 @@ describe("a lane deposit that looks expired", () => {
     }
     expect(op(id).state).toBe("RECOVERY_REQUIRED");
     expect(eth.labels()).toEqual(["approve", "deposit"]);
+    // The owner looked it up and it isn't there: the pot gets its credits back. (Undone here, to go on below.)
+    store().db.exec("SAVEPOINT owner");
+    expect(engine.resolveLane(id, { confirm: true, outcome: "not_sent" }, "owner").state).toBe("FAILED");
+    expect(reserved()).toBe(1);
+    store().db.exec("ROLLBACK TO owner; RELEASE owner");
     // It had landed after all: read again, the transfer goes on.
     eth.confirm(eth.last().hash);
     engine.resume(id, "owner");
     await step(id);
     expect(op(id).state).toBe("SOURCE_CONFIRMED");
+    expect(() => engine.resolveLane(id, { confirm: true, outcome: "not_sent" }, "owner")).toThrow();
   });
 
   it("gives its credits back when another mined transaction of the wallet took its nonce", async () => {
