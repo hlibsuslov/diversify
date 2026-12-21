@@ -1,7 +1,15 @@
 import type { ChainKey } from "./chains.ts";
 import { liquidityProfile } from "./liquidity.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
-import { type PlacementCheck, type PlacementContext, type PlacementOption, type PlacementWhyCode, placementQuote, type RankedPlacement } from "./placement.ts";
+import {
+  type PlacementCheck,
+  type PlacementContext,
+  type PlacementOption,
+  type PlacementWhyCode,
+  placementQuote,
+  quotesBuy,
+  type RankedPlacement,
+} from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**
@@ -57,7 +65,7 @@ function whyOf(o: RankedPlacement, f: PlacementFacts, ctx: PlacementContext, quo
       return failing && fee != null ? why("network_fee", Math.ceil((fee * 10_000) / ctx.maxFeePct) / 100) : why("fee_unknown");
     }
     case "impact":
-      return failing ? why("costly", null, o.costPct.impact) : why("not_measured");
+      return failing ? why("costly", null, quote?.oneWayCostPct ?? null) : why("not_measured");
     case "assessed":
     case "liquidity": {
       if (failing) {
@@ -119,6 +127,8 @@ export function comparePlacements(
     });
     // The largest size that fits, below this buy too: "fills up to $100" is what the owner can act on.
     const fits = profile.steps.filter((s) => s.costPct !== null && s.costPct <= ctx.rules.maxOneWayCostPct && s.usd < ctx.buyUsd).at(-1)?.usd ?? null;
+    // What is read off the covering quote says something about this buy only when that quote does.
+    const told = !profile.stale && quotesBuy(quote, ctx.buyUsd, ctx.rules.maxOneWayCostPct);
     const comfortable = profile.stale ? null : profile.comfortableUsd;
     return {
       ...o,
@@ -129,8 +139,8 @@ export function comparePlacements(
       comfortableAtMax: comfortable !== null && comfortable === profile.testedUpToUsd,
       checkedAt: profile.checkedAt,
       session: f.stock && t ? (isUsMarketOpen(new Date(t.checkedAt)) ? "open" : "closed") : null,
-      premiumPct: profile.stale ? null : premiumOf(t, f.stock, ctx.buyUsd),
-      betterVenue: profile.stale ? null : betterVenueOf(t, ctx.buyUsd),
+      premiumPct: told ? premiumOf(t, f.stock, ctx.buyUsd) : null,
+      betterVenue: told ? betterVenueOf(t, ctx.buyUsd) : null,
       queued: f.queued,
       position: f.position,
     };

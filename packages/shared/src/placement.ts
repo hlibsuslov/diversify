@@ -205,6 +205,10 @@ export function bridgedByName(name: string): boolean {
  * ETH and SOL (0xf68a4b64162906eff0ff6ae34e2bb1cd42fef62d, 0xa6ca52ee6bc23329860c8943631d767b001ad2aa) or by the Wormhole token
  * bridge (0xb6f6d86a8f9879a9c87f643768d9efc38c1da6e7), and Solana mints whose mint authority is that bridge's
  * (BCD75RNBHrJJpW4dXVagL5mPjzRLnVZq4YirJdjEYMV7).
+ *
+ * Not listed on purpose: Binance's pegs of BTC (BTCB), ADA, XRP and DOT. The catalog had no CoinGecko match and no rank for them that
+ * day, so they weren't read, and rule 1 already refuses them as not vouched for. BTCB's name ("Binance Pegged Bitcoin") marks it a
+ * copy as well; the names of the other three don't, so whoever gives them a rank adds them here.
  */
 const BRIDGED_COPIES: Partial<Record<ChainKey, ReadonlySet<string>>> = {
   bsc: new Set([
@@ -282,6 +286,13 @@ export function placementQuote(
   const below = sizes.filter((x) => x.usd < buyUsd).at(-1);
   const s = below && sizeFails(covering, maxCostPct) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, maxCostPct) ? below : covering;
   return { sizeUsd: s.usd, status: s.status, oneWayCostPct: buyCostPct(s), venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+}
+
+/** The quote's cost is this buy's: its size covers the buy, and either fits or is close enough to prove that the buy doesn't. */
+export function quotesBuy(q: PlacementCandidate["quote"], buyUsd: number, maxCostPct: number): boolean {
+  if (!q || q.sizeUsd < buyUsd) return false;
+  const fits = !NO_FILL_STATUSES.has(q.status) && (q.oneWayCostPct === null || q.oneWayCostPct <= maxCostPct);
+  return fits || provesFailure(q.sizeUsd, buyUsd, false);
 }
 
 /** A measured size that doesn't fill, or fills over the cost limit. One that wasn't answered fails nothing. */
@@ -491,16 +502,20 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
     });
   else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
 
-  const impact = tradable && fresh ? q.oneWayCostPct : null;
-  if (impact === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });
+  const quoted = tradable && fresh ? q.oneWayCostPct : null;
+  // Another size's cost is no price for this buy: it can fail the buy, never stand for what it costs.
+  const sized = quotesBuy(q, ctx.buyUsd, r.maxOneWayCostPct);
+  const impact = sized ? quoted : null;
+  const at = sized || !q ? "" : ` at ${usd(q.sizeUsd)}`;
+  if (quoted === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });
   else
     checks.push(
-      impact <= r.maxOneWayCostPct
-        ? { code: "impact", ok: true, text: `Impact and venue fees ${pct(impact)}` }
+      quoted <= r.maxOneWayCostPct
+        ? { code: "impact", ok: sized ? true : null, text: `Impact and venue fees ${pct(quoted)}${at}` }
         : {
             code: "impact",
             ok: above ? null : false,
-            text: `Impact and venue fees ${pct(impact)}${above ? ` at ${usd(q!.sizeUsd)}` : ""}, over ${pct(r.maxOneWayCostPct)}`,
+            text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(r.maxOneWayCostPct)}`,
           },
     );
 

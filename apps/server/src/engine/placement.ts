@@ -56,7 +56,7 @@ export interface PlacementDeps {
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
   /** Options with no quote, or an old one, are queued for a measurement (check on view). */
-  liquidity?: Pick<LiquidityWatch, "enqueue" | "position">;
+  liquidity?: Pick<LiquidityWatch, "enqueueSpare" | "position">;
   now?: () => Date;
 }
 
@@ -136,9 +136,11 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
   const coins = ticker
     ? []
     : store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" })).items.filter(symbolIs);
-  const hit = coins.find((t) => t.rank !== null) ?? coins[0];
-  // A company whose name only contains the query comes last: UNI is Uniswap, not Universal Display.
-  const group = ticker ?? (hit ? undefined : groups[0]);
+  const known = coins.find((t) => t.rank !== null);
+  const hit = known ?? coins[0];
+  // A ranked coin comes before a company whose name only contains the query: UNI is Uniswap, not Universal Display. An unranked one
+  // doesn't: "Apple" is the company, whatever coin took its name.
+  const group = ticker ?? (known ? undefined : groups[0]);
   if (group) {
     const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(fromToken);
     const first = tokens[0]?.token;
@@ -200,13 +202,13 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
   const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct };
   const ranked = rankPlacements(candidates, ctx);
   // Check on view: the best options that break no rule and are due by their class, two at a time (ADR 0007). One measured lately
-  // gives its turn to the next, so an option is never left unmeasured behind two that are known.
+  // gives its turn to the next, and so does one cooling down, so an option is never left unmeasured behind two that are known.
   let measuring = 0;
   if (deps.liquidity)
     for (const o of ranked.filter((x) => x.eligible !== false)) {
       if (measuring >= MEASURED_PER_PLACEMENT) break;
-      const queued = deps.liquidity.enqueue({ chain: o.chain, address: o.address, buyUsd: req.buyUsd });
-      if (queued === "queued" || queued === "waiting") measuring++;
+      deps.liquidity.enqueueSpare({ chain: o.chain, address: o.address, buyUsd: req.buyUsd }, { maxCostPct: rules.maxOneWayCostPct });
+      if (deps.liquidity.position(o.chain, o.address) !== null) measuring++;
     }
   const byKey = new Map(resolved.tokens.map((r) => [`${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`, r]));
   const options = comparePlacements(ranked, ctx, ({ chain, address }) => {

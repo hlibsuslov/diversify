@@ -102,6 +102,31 @@ describe("recommendations against live quotes of 2026-12-21", () => {
     });
   }
 
+  it("of 45 picks 37 were the most, 4 within 0.04% of it, 4 further off", () => {
+    const losses = live.assets.flatMap((asset) =>
+      [25, 100, 1000].map((buyUsd) => {
+        const { options, token } = place(asset, buyUsd);
+        const all = options.filter((o) => o.eligible).map((o) => got(asset, token(o), buyUsd));
+        const pick = got(asset, token(options.find((o) => o.state === "best")!), buyUsd);
+        return { at: `${asset.query} $${buyUsd}`, loss: (1 - pick / Math.max(...all)) * 100 };
+      }),
+    );
+    expect(losses).toHaveLength(45);
+    expect(losses.filter((l) => l.loss < 0.001)).toHaveLength(37);
+    expect(
+      losses
+        .filter((l) => l.loss >= 0.001 && l.loss < 0.04)
+        .map((l) => l.at)
+        .sort(),
+    ).toEqual(["AAVE $100", "GOOGL $25", "SPY $100", "SPY $25"]);
+    expect(
+      losses
+        .filter((l) => l.loss >= 0.04)
+        .map((l) => l.at)
+        .sort(),
+    ).toEqual(["AAPL $100", "AAPL $1000", "AAPL $25", "CAKE $25"]);
+  });
+
   it("LINK and AAVE: Binance's copies on BNB Chain were cheaper at $25 and are never the pick", () => {
     for (const query of ["LINK", "AAVE"]) {
       const { options } = place(live.assets.find((a) => a.query === query)!, 25);

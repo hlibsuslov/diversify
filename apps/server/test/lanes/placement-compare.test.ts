@@ -105,6 +105,27 @@ describe("a size above the buy that doesn't fit", () => {
     expect(measurementCovers(dear, 150)).toBe(false);
   });
 
+  it("shows no cost for a buy no quote proves, whether the quote is above it or below", () => {
+    const none = { impact: null, total: null };
+    const dear = measured([size(100, 0.6), size(1000, 1.8, { referenceDeviationPct: 2 })]);
+    const above = compare({ ethereum: { t: dear, facts: { stock: { provider: "xstocks", multiplier: 1 } } } }, { buyUsd: 150 }).on("ethereum");
+    expect(above).toMatchObject({ eligible: null, costPct: none, premiumPct: null });
+    expect(liquidityProfile("ethereum", "0xt", dear, { now: NOW, buyUsd: 150 }).buyCostPct).toBeNull();
+    const below = compare({ ethereum: { t: measured([size(10, 0.3), size(100, 0.6)]) } }, { buyUsd: 150 }).on("ethereum");
+    expect(below).toMatchObject({ eligible: null, costPct: none });
+    // Proof of a failure is not the buy's price either: the reason carries its figure.
+    const failed = compare({ ethereum: { t: measured([size(100, 2), size(1000, "NO_BUY_ROUTE")]) } }, { buyUsd: 150 }).on("ethereum");
+    expect(failed).toMatchObject({ eligible: false, costPct: none, why: { code: "costly", pct: 2 } });
+    // A larger size that fits is a ceiling for this buy: its cost stands.
+    expect(compare({ ethereum: { t: measured([size(1000, 0.4)]) } }, { buyUsd: 150 }).on("ethereum").costPct.impact).toBe(0.4);
+  });
+
+  it("covers a buy by the limit it is asked with", () => {
+    const t = measured([size(100, 0.2), size(1000, 1)]);
+    expect(measurementCovers(t, 150)).toBe(true);
+    expect(measurementCovers(t, 150, 0.5)).toBe(false);
+  });
+
   it("measured at the buy's own size, it fails or passes for good", () => {
     const own = (r: number | string) => measured([size(100, 0.6), size(150, r), size(1000, "NO_BUY_ROUTE")]);
     expect(compare({ ethereum: { t: own("EXCESSIVE_PRICE_IMPACT") } }, { buyUsd: 150 }).on("ethereum").why).toMatchObject({ code: "too_large", usd: 100 });

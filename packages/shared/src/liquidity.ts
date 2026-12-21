@@ -133,14 +133,15 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
 
   // The cost at the buy: the smallest measured size that covers it. Above the largest measured size nothing is claimed.
   const at = steps.find((s) => s.usd >= buyUsd) ?? null;
-  const cost = at?.costPct ?? null;
+  // A larger size that doesn't fit says nothing about this buy: it is measured at its own size.
+  const unproven = at !== null && stepFails(at, limit) && !provesFailure(at.usd, buyUsd, smallerStepFails(steps, buyUsd, limit));
+  const cost = unproven ? null : (at?.costPct ?? null);
   let grade: LiquidityGrade;
   if (stale) grade = "unknown";
   else if (filled.length === 0 && steps.some((s) => s.status === "MARKET_CLOSED")) grade = "closed";
   else if (!at) grade = "unknown";
   // A size that didn't fill is "none" only when the token itself is the reason; a venue that didn't answer is not a measurement.
-  // A larger size that doesn't fit says nothing about this buy: it is measured at its own size.
-  else if (stepFails(at, limit) && !provesFailure(at.usd, buyUsd, smallerStepFails(steps, buyUsd, limit))) grade = "unknown";
+  else if (unproven) grade = "unknown";
   else if (cost === null) grade = at.status === "MARKET_CLOSED" ? "closed" : NO_FILL_STATUSES.has(at.status) ? "none" : "unknown";
   else if (cost <= DEEP_COST_PCT && comfortableUsd !== null && comfortableUsd >= 10 * buyUsd) grade = "deep";
   else if (cost <= COMFORT_COST_PCT) grade = "ok";
@@ -167,10 +168,9 @@ export function liquidityRefreshMs(t: Tradability): number {
 /**
  * The measurement says something about a buy of `buyUsd`: a size at least as large fills within the placement limit, the buy's own
  * size was answered, or a smaller size already failed (anything larger does too). A larger size that
- * doesn't fit proves nothing about a smaller buy.
+ * doesn't fit proves nothing about a smaller buy. `limit`: the most the asker lets the buy cost, one way, %.
  */
-export function measurementCovers(t: Tradability, buyUsd: number): boolean {
-  const limit = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct;
+export function measurementCovers(t: Tradability, buyUsd: number, limit: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct): boolean {
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const below = sizes.filter((s) => s.usd < buyUsd).at(-1);
   const smallerFails = below !== undefined && sizeFails(below, limit);

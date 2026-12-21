@@ -77,6 +77,14 @@ describe("POST /api/assets/placement", () => {
     expect((await post<Placement>({ query: "Universal", buyUsd: 10 })).body).toMatchObject({ kind: "stock", underlying: "OLED" });
   });
 
+  it("an unranked coin called like a company doesn't take its name; with no company it is still found", async () => {
+    seed("ethereum", addr(32), "AAPLx", { provider: "xstocks", ticker: "AAPL" }, "Apple xStock");
+    seed("bsc", addr(33), "APPLE");
+    seed("bsc", addr(34), "PEAR");
+    expect((await post<Placement>({ query: "Apple", buyUsd: 10 })).body).toMatchObject({ kind: "stock", underlying: "AAPL" });
+    expect((await post<Placement>({ query: "PEAR", buyUsd: 10 })).body).toMatchObject({ kind: "crypto", underlying: "PEAR" });
+  });
+
   it("Binance's peg of LINK on BNB Chain is a bridged copy though its name doesn't say so (placement rule 3)", async () => {
     const LINK_BSC = "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd";
     seed("bsc", LINK_BSC, "LINK");

@@ -203,8 +203,11 @@ export class LiquidityWatch {
     return at === -1 ? null : at + 1;
   }
 
-  /** Queues a measurement unless the token was measured lately enough. `buyUsd`: a buy of this size is measured too (from $1 up). */
-  enqueue(t: { chain: ChainKey; address: string; buyUsd?: number }, opts: { priority?: Priority } = {}): EnqueueResult {
+  /**
+   * Queues a measurement unless the token was measured lately enough. `buyUsd`: a buy of this size is measured too (from $1 up);
+   * `maxCostPct`: the most the caller lets it cost, which decides whether a larger measured size answers for it.
+   */
+  enqueue(t: { chain: ChainKey; address: string; buyUsd?: number }, opts: { priority?: Priority; maxCostPct?: number } = {}): EnqueueResult {
     const { chain } = t;
     const priority = opts.priority ?? PRIORITY.looked;
     const address = normalizeAsset(chain, t.address);
@@ -223,20 +226,23 @@ export class LiquidityWatch {
       return "waiting";
     }
     const stock = token.assetClass === "stock";
-    if (!this.due(chain, address, { priority, stock, own: own === null ? [] : [own] })) return "fresh";
+    if (!this.due(chain, address, { priority, stock, own: own === null ? [] : [own], maxCostPct: opts.maxCostPct })) return "fresh";
     const count = (this.db.prepare("SELECT COUNT(*) n FROM liquidity_due").get() as { n: number }).n;
-    // A token about to be bought never waits for room: it takes the place of the least urgent one.
-    if (count >= MAX_QUEUE && !(priority === PRIORITY.buySoon && this.makeRoom())) return "skipped";
+    // A token about to be bought never waits for room: it takes the place of the least urgent one. A basket's takes a look's.
+    if (count >= MAX_QUEUE && !this.makeRoom(priority)) return "skipped";
     this.db
       .prepare("INSERT INTO liquidity_due (chain, token, priority, stock, sizes, queued_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(chain, address, priority, stock ? 1 : 0, JSON.stringify(own === null ? [] : [own]), this.now().getTime());
     return "queued";
   }
 
-  /** Drops the least useful row: a cooling one nearest to its end, else the last of the lowest priority. False: all are as urgent. */
-  private makeRoom(): boolean {
-    const cooling = this.cooling()[0];
-    const least = cooling ?? this.waiting().findLast((r) => r.priority !== PRIORITY.buySoon && `${r.chain}:${r.token}` !== this.running);
+  /**
+   * Drops the least useful row for a token of this priority: a cooling one nearest to its end, else the last of the lowest priority.
+   * For a buy a basket's cooling row may go too; otherwise only what is less urgent. False: nothing is.
+   */
+  private makeRoom(priority: Priority): boolean {
+    const cooling = this.cooling().find((r) => priority === PRIORITY.buySoon || r.priority > priority);
+    const least = cooling ?? this.waiting().findLast((r) => r.priority > priority && `${r.chain}:${r.token}` !== this.running);
     if (!least) return false;
     this.remove(least.chain, least.token);
     return true;
@@ -273,6 +279,13 @@ export class LiquidityWatch {
     return results;
   }
 
+  /** A look that only takes a free place among the MAX_LOOKED: the placement's options, asked for with every weight the owner drags. */
+  enqueueSpare(t: { chain: ChainKey; address: string; buyUsd?: number }, opts: { maxCostPct?: number } = {}): EnqueueResult {
+    const known = this.row(t.chain, normalizeAsset(t.chain, t.address));
+    if (!known && this.waiting().filter((r) => r.priority === PRIORITY.looked).length >= MAX_LOOKED) return "skipped";
+    return this.enqueue(t, opts);
+  }
+
   /**
    * The tokens of the baskets of enabled strategies (and their alternatives), each at its share of a typical batch: first those of a
    * strategy whose next scheduled batch is near. `dueOnly`: only those (an on-demand run catches up, it doesn't refresh).
@@ -297,7 +310,9 @@ export class LiquidityWatch {
           // A token is measured on its own chain.
           const chain = itemChain(item, basket);
           for (const address of [item.token, ...(item.alternatives ?? [])]) {
-            if (this.enqueue({ chain, address, ...(buyUsd === undefined ? {} : { buyUsd }) }, { priority }) === "queued") queued++;
+            // By the strategy's own limit: the one its buys are cut by (ADR 0004).
+            const opts = { priority, maxCostPct: s.maxPriceImpactBps / 100 };
+            if (this.enqueue({ chain, address, ...(buyUsd === undefined ? {} : { buyUsd }) }, opts) === "queued") queued++;
           }
         }
       }
@@ -309,14 +324,15 @@ export class LiquidityWatch {
    * Whether the token should be measured: never measured; older than its class allows (one about to be bought: older than
    * P0_MAX_AGE_MS); not covering a buy asked about; or a stock measured outside the US session while the session runs.
    */
-  private due(chain: ChainKey, token: string, w: { priority: Priority; stock: boolean; own: number[] }): boolean {
+  private due(chain: ChainKey, token: string, w: { priority: Priority; stock: boolean; own: number[]; maxCostPct?: number | undefined }): boolean {
     const last = lastTradability(this.deps.store, chain, token);
     if (last === null) return true;
     const now = this.now();
     const age = now.getTime() - Date.parse(last.checkedAt);
     const ttl = w.priority === PRIORITY.buySoon ? Math.min(liquidityRefreshMs(last), P0_MAX_AGE_MS) : liquidityRefreshMs(last);
     if (age >= ttl) return true;
-    if (w.own.length > 0 && !measurementCovers(last, Math.max(...w.own))) return true;
+    // Every size: a large one that failed covers itself, and says nothing about a smaller one.
+    if (w.own.some((usd) => !measurementCovers(last, usd, w.maxCostPct))) return true;
     return w.stock && isUsMarketOpen(now) && !isUsMarketOpen(new Date(last.checkedAt));
   }
 
@@ -333,7 +349,9 @@ export class LiquidityWatch {
       const last = lastTradability(this.deps.store, row.chain, row.token);
       // A retry of missing sizes is due while its measurement is young; otherwise the whole ladder is.
       const retrying = retry !== null && last !== null && now - Date.parse(last.checkedAt) < liquidityRefreshMs(last);
-      if (!retrying && !this.due(row.chain, row.token, { priority: row.priority, stock: row.stock === 1, own: sizesOf(row) })) {
+      // Older than its place in the queue: found due then, by the asker's own limit, and nothing has been measured since.
+      const meanwhile = last !== null && Date.parse(last.checkedAt) >= row.queued_at;
+      if (!retrying && meanwhile && !this.due(row.chain, row.token, { priority: row.priority, stock: row.stock === 1, own: sizesOf(row) })) {
         this.remove(row.chain, row.token); // measured meanwhile (by hand, or another look)
         continue;
       }
