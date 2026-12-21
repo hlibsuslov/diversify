@@ -36,8 +36,9 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    sound. The emergency stop refuses new sends by keys and holds queued ones that aren't signed; the owner's own withdrawals go on.
    Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row; what is already signed goes on.
 7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
-   session must not turn into a permanent key that sends money. Checked on the server, five tries a minute, refusals and creations
-   audited (`settings.audit`). Narrower keys and lowering the limit need the session only.
+   session must not turn into a permanent key that sends money. Checked on the server; wrong ones are counted with every
+   other password check (five a minute, `api/password-gate.ts`). Refusals (`auth.refused`) and
+   creations (`settings.audit`) are logged. Narrower keys and lowering the limit need the session only.
 8. Everything a person or a key confirms (withdrawals, conversions, manual trades, a closed strategy's money, approved transfers,
    closing token accounts) stores the mode it was confirmed in and is signed live only when that was live. One queued before this was
    stored is not sent live: it fails, its money stays, and it can be started again.

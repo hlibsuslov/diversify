@@ -12,6 +12,7 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { useApiKeys, useCreateApiKey, useDeleteApiKey } from "@/hooks/use-api-keys";
+import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
@@ -28,15 +29,15 @@ function ScopeRights({ scope }: { scope: ApiKeyScope }) {
   const t = useT();
   const s = SCOPES.find((x) => x.value === scope) ?? SCOPES[0]!;
   return (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <p className="text-muted-foreground">{t(s.can)}</p>
+    <span className="flex flex-col gap-1.5 text-sm">
+      <span className="text-muted-foreground">{t(s.can)}</span>
       {s.never && (
-        <p className="flex items-start gap-2 text-foreground/80">
+        <span className="flex items-start gap-2 text-foreground/80">
           <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
           <span>{t(s.never)}</span>
-        </p>
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -50,18 +51,18 @@ function ScopeRights({ scope }: { scope: ApiKeyScope }) {
 export function ApiKeysCard() {
   const t = useT();
   const keys = useApiKeys();
-  const create = useCreateApiKey();
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
   const [scope, setScope] = useState<ApiKeyScope>("full");
-  const [password, setPassword] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  const create = useCreateApiKey({ silent: scope === "full" });
+  // The level being confirmed: the form itself goes back to Full as soon as the key exists.
+  const [confirming, setConfirming] = useState<ApiKeyScope | null>(null);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
 
-  async function createKey() {
-    const key = await create.mutateAsync({ name: name.trim(), scope, ...(scope === "full" ? { password } : {}) });
+  async function createKey(password?: string) {
+    const key = await create.mutateAsync({ name: name.trim(), scope, ...(password ? { password } : {}) });
     setCreated(key);
     setName("");
     setScope("full");
@@ -70,7 +71,7 @@ export function ApiKeysCard() {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || create.isPending) return;
-    if (needsConfirmation(scope)) setConfirming(true);
+    if (needsConfirmation(scope)) setConfirming(scope);
     else void createKey().catch(() => undefined);
   }
 
@@ -118,7 +119,7 @@ export function ApiKeysCard() {
             </div>
           </Field>
           <div className="flex justify-end">
-            <Button type="submit" size="lg" loading={create.isPending && !confirming} disabled={!name.trim()}>
+            <Button type="submit" size="lg" loading={create.isPending && confirming === null} disabled={!name.trim()}>
               {t("settings.keys.create")}
             </Button>
           </div>
@@ -192,27 +193,31 @@ export function ApiKeysCard() {
         </div>
       )}
 
+      <MasterPasswordDialog
+        open={confirming === "full"}
+        title={t("settings.keys.createConfirmTitle", { scope: scopeLabel("full") })}
+        description={
+          <span className="flex flex-col gap-3">
+            {t("settings.keys.createConfirmDesc", { name: name.trim() })}
+            <ScopeRights scope="full" />
+          </span>
+        }
+        action={t("settings.keys.create")}
+        onConfirm={createKey}
+        onClose={() => setConfirming(null)}
+      />
+
       <ConfirmDialog
-        open={confirming}
-        onOpenChange={(open) => {
-          setConfirming(open);
-          if (!open) setPassword("");
-        }}
+        open={confirming !== null && confirming !== "full"}
+        onOpenChange={(open) => !open && setConfirming(null)}
         title={t("settings.keys.createConfirmTitle", { scope: scopeLabel(scope) })}
         description={t("settings.keys.createConfirmDesc", { name: name.trim() })}
         confirmLabel={t("settings.keys.create")}
         variant="warning"
         pending={create.isPending}
-        disabled={scope === "full" && !password}
-        onConfirm={createKey}
+        onConfirm={() => createKey()}
       >
         <ScopeRights scope={scope} />
-        {scope === "full" && (
-          <Field>
-            <FieldLabel htmlFor="key-password">{t("settings.keys.password")}</FieldLabel>
-            <Input id="key-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-          </Field>
-        )}
       </ConfirmDialog>
 
       <Dialog open={created !== null} onOpenChange={(o) => !o && closeSecret()}>

@@ -4,6 +4,7 @@ import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
 import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
+import { PasswordGate } from "./api/password-gate.ts";
 import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";
 import type { Config } from "./config.ts";
@@ -52,6 +53,8 @@ export interface App {
   relay: RelayClient;
   readiness: Readiness;
   auth: Auth;
+  /** Every check of the master password made by the API goes through it. */
+  passwords: PasswordGate;
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
   telegram: TelegramBot;
   autoUnlocked: boolean;
@@ -166,6 +169,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     relay,
     readiness,
     auth,
+    passwords: new PasswordGate(),
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
     operations: new Operations(store),

@@ -40,10 +40,14 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     const { chain, label, icon } = req.body;
     if (!app.chains.get(chain).isValidAddress(req.body.address)) throw new HttpError(400, "bad_address", "Invalid address for this network");
     assertIcon(icon);
-    await app.vault.verifyPassword(req.body.password).catch((err: unknown) => {
-      app.bus.log("warn", "address-book", "Address book change refused: wrong master password");
-      throw toHttp(err);
-    });
+    await app.passwords.check(
+      req,
+      () => app.vault.verifyPassword(req.body.password),
+      (err) => {
+        app.bus.log("warn", "address-book", "Address book change refused: wrong master password");
+        return toHttp(err);
+      },
+    );
     const address = normalizeAsset(chain, req.body.address);
     const book = addressBook(app.store);
     if (book.some((e) => e.chain === chain && e.address === address)) throw new HttpError(409, "duplicate", "Already in the address book");

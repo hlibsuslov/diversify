@@ -45,6 +45,9 @@ test("Ukrainian: the first sign-in screen shows no untranslated keys", async ({ 
   await page.getByRole("button", { name: t("account.switchLanguage", { name: "Українська" }) }).click();
   await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle", undefined, "uk") })).toBeVisible();
   await expect(page.getByRole("button", { name: t("account.switchLanguage", { name: "English" }, "uk") })).toBeVisible();
+  expect(await untranslatedKeys(page)).toEqual([]);
+  await page.getByRole("textbox", { name: t("auth.signIn.setupCode", undefined, "uk") }).fill("1A2B-3C4D-5E6F");
+  await page.getByRole("button", { name: t("common.continue", undefined, "uk") }).click();
   await expect(page.getByRole("button", { name: MOCK_WALLET.name })).toBeVisible();
   expect(await untranslatedKeys(page)).toEqual([]);
 });

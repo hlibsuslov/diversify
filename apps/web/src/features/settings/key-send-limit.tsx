@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSetKeySends, useSettings } from "@/hooks/use-settings";
-import { normalizeDecimal } from "@/lib/format";
+import { formatUsd, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { Input } from "@/components/ui/input";
+import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { NumberInput } from "./settings-form";
 import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar } from "./settings-section";
 
@@ -18,12 +18,16 @@ export function KeySendLimit() {
 
 function LimitForm({ saved }: { saved: number }) {
   const t = useT();
-  const mutation = useSetKeySends();
   const [value, setValue] = useState(String(saved));
-  const [password, setPassword] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string>();
   const dailyUsd = Number(normalizeDecimal(value));
   const raises = dailyUsd > saved && dailyUsd <= MAX_USD;
+  const mutation = useSetKeySends({ silent: raises });
+  const send = async (password?: string) => {
+    await mutation.mutateAsync({ dailyUsd, ...(password ? { password } : {}) });
+    toast.success(t("settings.keys.sendLimitSaved"));
+  };
 
   function save() {
     if (value.trim() === "" || !(dailyUsd >= 0 && dailyUsd <= MAX_USD)) {
@@ -31,11 +35,8 @@ function LimitForm({ saved }: { saved: number }) {
       return focusFirstInvalid();
     }
     setError(undefined);
-    if (raises && !password) return document.getElementById("key-send-password")?.focus();
-    mutation.mutateAsync({ dailyUsd, ...(raises ? { password } : {}) }).then(
-      () => toast.success(t("settings.keys.sendLimitSaved")),
-      () => undefined,
-    );
+    if (raises) setConfirming(true);
+    else void send().catch(() => undefined);
   }
 
   return (
@@ -44,11 +45,6 @@ function LimitForm({ saved }: { saved: number }) {
         <SettingsRow label={t("settings.keys.sendLimit")} help={t("settings.keys.sendLimitHelp")} htmlFor="key-send-limit" error={error}>
           <NumberInput id="key-send-limit" mode="decimal" value={value} invalid={Boolean(error)} suffix="USD" onChange={setValue} />
         </SettingsRow>
-        {raises && (
-          <SettingsRow label={t("settings.keys.password")} help={t("settings.keys.sendLimitPassword")} htmlFor="key-send-password">
-            <Input id="key-send-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-          </SettingsRow>
-        )}
       </SettingsGroup>
       <SettingsSaveBar
         dirty={value !== String(saved)}
@@ -57,9 +53,16 @@ function LimitForm({ saved }: { saved: number }) {
         onSave={save}
         onDiscard={() => {
           setValue(String(saved));
-          setPassword("");
           setError(undefined);
         }}
+      />
+      <MasterPasswordDialog
+        open={confirming}
+        title={t("settings.keys.sendLimitRaise", { usd: formatUsd(dailyUsd) })}
+        description={t("settings.keys.sendLimitRaiseDesc")}
+        action={t("settings.keys.sendLimitRaiseAction")}
+        onConfirm={send}
+        onClose={() => setConfirming(false)}
       />
     </div>
   );

@@ -14,7 +14,10 @@ export function useUnlinkWallet() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: (w: Pick<AuthAdmin, "kind" | "address">) => api.delete<AuthAdmin[]>(`/auth/admins/${w.kind}/${w.address}`),
+    // The variables hold the password.
+    gcTime: 0,
+    mutationFn: ({ wallet: w, password }: { wallet: Pick<AuthAdmin, "kind" | "address">; password: string }) =>
+      api.delete<AuthAdmin[]>(`/auth/admins/${w.kind}/${w.address}`, { password }),
     onSuccess: (list) => qc.setQueryData(SIGN_IN_WALLETS_KEY, list),
   });
 }

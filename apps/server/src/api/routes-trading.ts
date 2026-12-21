@@ -55,7 +55,6 @@ const IdParam = z.object({ id: z.string() });
 const TokenParams = z.object({ chain: ChainKey, address: z.string() });
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
 
-/** Limited: a withdrawal may check the master password (a new recipient, strategies' money), which must not be guessed at speed. */
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
 const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
@@ -367,10 +366,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
       // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
-      await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(confirm.password),
+        (err) => {
+          app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
+          return new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        },
+      );
       if (confirm.saveAs) {
         const address = normalizeAsset(w.chain, req.body.to);
         const book = addressBook(app.store);
@@ -386,13 +389,17 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     if (spendCommitted) {
       requireOwner(req, "withdrawing money credited to strategies");
       // What the vault says stays in the log: the caller learns only that the password was not accepted.
-      await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
-          walletId: w.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        throw new HttpError(403, "bad_password", "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(spendCommitted.password),
+        (err) => {
+          app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
+            walletId: w.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return new HttpError(403, "bad_password", "Wrong master password");
+        },
+      );
     }
     const a = asset(w.chain, req.body.asset);
     const amount = BigInt(req.body.amount);

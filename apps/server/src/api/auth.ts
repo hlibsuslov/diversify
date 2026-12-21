@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { verifyMessage, isAddress, getAddress } from "viem";
-import type { ApiKeyScope, AuthAdmin } from "@diversify/shared";
+import type { ApiKeyScope, AuthAdmin, AuthSession } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 
@@ -13,6 +13,8 @@ export interface Principal {
   /** The API key's id and name (never its secret), for the audit log. */
   keyId?: string;
   keyName?: string;
+  /** The session's id (never its token), for a wallet sign-in. */
+  sessionId?: string;
 }
 
 interface Admin {
@@ -26,6 +28,9 @@ const ownerKey = (p: Pick<Principal, "kind" | "address">) => `${p.kind}:${p.addr
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_CHALLENGES = 256;
+/** "Last active" is written at most this often: every request reads the session, few should write it. */
+const SEEN_EVERY_MS = 5 * 60_000;
+const MAX_USER_AGENT = 300;
 export const SESSION_COOKIE = "diversify_session";
 /**
  * Session cookie of versions before 0.3 (the project's former name). Accepted until 0.4.0 so an upgrade does not sign
@@ -35,13 +40,38 @@ export const LEGACY_SESSION_COOKIE = "accrue_session";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** The part of the server's start-up notice for the first owner. Behind Docker or a proxy only the owner knows the panel's address. */
+export function setupNotice(code: string): string[] {
+  return [
+    ` First sign-in setup code: ${code}  (makes the signing wallet the owner)`,
+    // After "#", so the code never leaves the browser in a request line, a proxy's log or a Referer.
+    ` To have it filled in, open your panel's address with this at the end: /#setup=${code}`,
+  ];
+}
+
+/** Whose flood it is: an IPv4 address, or the /64 network one IPv6 user usually has to themselves. */
+function network(ip: string): string {
+  const address = ip.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (!address.includes(":")) return address;
+  const [head = "", tail] = address.split("%")[0]!.split("::");
+  const [start, end] = [head, tail ?? ""].map((part) => (part ? part.split(":") : [])) as [string[], string[]];
+  const zeros = tail === undefined ? [] : Array<string>(Math.max(0, 8 - start.length - end.length)).fill("0");
+  return [...start, ...zeros, ...end]
+    .slice(0, 4)
+    .map((h) => Number.parseInt(h, 16))
+    .join(":");
+}
+
 /**
  * Wallet sign-in (EIP-4361 style message for EVM, the same text for Solana) for the local admin panel.
  * Owners are wallet addresses; the first one is registered with a one-time setup code printed in the
  * server log, which proves control of the machine without relying on the client IP (Docker NAT).
  */
 export class Auth {
-  private challenges = new Map<string, { message: string; kind: Admin["kind"]; address: string; expires: number; purpose: Purpose; by: string | null }>();
+  private challenges = new Map<
+    string,
+    { message: string; kind: Admin["kind"]; address: string; host: string; network: string; expires: number; purpose: Purpose; by: string | null }
+  >();
   private setupCode: string | null = null;
   private store: Store;
   private config: Config;
@@ -88,7 +118,12 @@ export class Auth {
   }
 
   /** `linkedBy` set: the challenge is for adding this wallet from that owner's session, and works for nothing else. */
-  challenge(kind: Admin["kind"], address: string, host: string, linkedBy?: Principal): { message: string; nonce: string; expiresAt: string } {
+  challenge(
+    kind: Admin["kind"],
+    address: string,
+    { host, ip }: { host: string; ip: string },
+    linkedBy?: Principal,
+  ): { message: string; nonce: string; expiresAt: string } {
     const addr = normalize(kind, address);
     const nonce = randomBytes(16).toString("hex");
     const issued = new Date();
@@ -110,12 +145,14 @@ export class Auth {
       `Expiration Time: ${expires.toISOString()}`,
     ].join("\n");
     for (const [k, c] of this.challenges) if (c.expires < Date.now()) this.challenges.delete(k);
-    // Bounded: unauthenticated callers can't grow this map without limit (Map keeps insertion order).
-    while (this.challenges.size >= MAX_CHALLENGES) this.challenges.delete(this.challenges.keys().next().value!);
+    // Bounded: unauthenticated callers can't grow this map without limit.
+    if (this.challenges.size >= MAX_CHALLENGES) this.dropFromBusiest();
     this.challenges.set(nonce, {
       message,
       kind,
       address: addr,
+      host,
+      network: network(ip),
       expires: expires.getTime(),
       purpose: linkedBy ? "link" : "signin",
       by: linkedBy ? ownerKey(linkedBy) : null,
@@ -123,11 +160,21 @@ export class Auth {
     return { message, nonce, expiresAt: expires.toISOString() };
   }
 
+  /** Drops the oldest challenge of the network that holds the most, so a flood pushes out its own and not the owner's. */
+  private dropFromBusiest(): void {
+    const held = new Map<string, string[]>();
+    for (const [nonce, c] of this.challenges) held.set(c.network, [...(held.get(c.network) ?? []), nonce]);
+    let busiest: string[] = [];
+    for (const nonces of held.values()) if (nonces.length > busiest.length) busiest = nonces;
+    this.challenges.delete(busiest[0]!);
+  }
+
   /** Checks that the request answers a challenge we issued for this purpose, and that the wallet signed it. Single use. */
   private async consume(
     req: { kind: Admin["kind"]; address: string; message: string; signature: string },
     purpose: Purpose,
     by: string | null,
+    host: string,
   ): Promise<string> {
     const nonce = /Nonce: ([0-9a-f]{32})/.exec(req.message)?.[1];
     const challenge = nonce ? this.challenges.get(nonce) : undefined;
@@ -136,6 +183,8 @@ export class Auth {
     this.challenges.delete(nonce);
     const address = normalize(req.kind, req.address);
     if (challenge.kind !== req.kind || challenge.address !== address) throw new AuthError("Challenge was issued for another address");
+    // EIP-4361: the message must name the host it is redeemed on.
+    if (challenge.host !== host) throw new AuthError("Challenge was issued for another host name");
     if (challenge.purpose !== purpose || challenge.by !== by) throw new AuthError("Challenge was issued for another request");
 
     const valid = req.kind === "evm" ? await verifyEvm(address, req.message, req.signature) : verifySolana(address, req.message, req.signature);
@@ -144,17 +193,14 @@ export class Auth {
   }
 
   /** Verifies the signature over a challenge we issued; returns a new session token. */
-  async verify(req: {
-    kind: Admin["kind"];
-    address: string;
-    message: string;
-    signature: string;
-    setupCode?: string;
-  }): Promise<{ token: string; address: string }> {
-    const address = await this.consume(req, "signin", null);
+  async verify(
+    req: { kind: Admin["kind"]; address: string; message: string; signature: string; setupCode?: string },
+    client: { host: string; userAgent?: string | undefined },
+  ): Promise<{ token: string; address: string }> {
+    const address = await this.consume(req, "signin", null, client.host);
 
     if (this.setupRequired()) {
-      if (!this.setupCode || !req.setupCode || !safeEqual(req.setupCode.trim().toUpperCase(), this.setupCode))
+      if (!this.setupCode || !req.setupCode || !safeEqual(codeCharacters(req.setupCode), codeCharacters(this.setupCode)))
         throw new AuthError("Setup code is missing or wrong (see the server log)");
       this.store.setKv("admins", [{ kind: req.kind, address }]);
       this.setupCode = null;
@@ -163,21 +209,87 @@ export class Auth {
     }
 
     const token = randomBytes(32).toString("base64url");
-    const expires = Date.now() + this.config.sessionHours * 3600_000;
-    this.store.db.prepare("INSERT INTO sessions (token_hash, address, kind, expires_at) VALUES (?, ?, ?, ?)").run(sha256(token), address, req.kind, expires);
+    const now = Date.now();
+    this.store.db
+      .prepare("INSERT INTO sessions (token_hash, address, kind, expires_at, id, created_at, last_seen_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(
+        sha256(token),
+        address,
+        req.kind,
+        now + this.sessionMs,
+        randomBytes(12).toString("hex"),
+        now,
+        now,
+        client.userAgent?.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_USER_AGENT) || null,
+      );
     this.store.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
     return { token, address };
   }
 
   session(token: string | undefined): Principal | null {
     if (!token) return null;
-    const row = this.store.db.prepare("SELECT address, kind, expires_at FROM sessions WHERE token_hash = ?").get(sha256(token)) as
-      | { address: string; kind: "evm" | "solana"; expires_at: number }
-      | undefined;
-    if (!row || row.expires_at < Date.now()) return null;
-    // Owner removed from env/config after the session started: the session dies with it.
-    if (!this.admins().some((a) => a.kind === row.kind && a.address === row.address)) return null;
-    return { kind: row.kind, address: row.address, scope: "admin" };
+    const row = this.store.db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(sha256(token)) as SessionRow | undefined;
+    if (!row || !this.valid(row)) return null;
+    const now = Date.now();
+    if (now - (row.last_seen_at ?? 0) >= SEEN_EVERY_MS) this.store.db.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").run(now, row.id);
+    return { kind: row.kind, address: row.address, scope: "admin", sessionId: row.id };
+  }
+
+  /** Not expired, and its wallet is still an owner (one removed from env/config takes its sessions with it). */
+  private valid(row: SessionRow): boolean {
+    return row.expires_at >= Date.now() && this.admins().some((a) => a.kind === row.kind && a.address === row.address);
+  }
+
+  private get sessionMs(): number {
+    return this.config.sessionHours * 3600_000;
+  }
+
+  /** Whether what let a long-lived connection in still would: its session or API key may have been ended since. */
+  stillValid(p: Principal | null): boolean {
+    if (p?.sessionId) {
+      const row = this.store.db.prepare("SELECT * FROM sessions WHERE id = ?").get(p.sessionId) as SessionRow | undefined;
+      return row !== undefined && this.valid(row);
+    }
+    if (p?.keyId) return this.store.db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND scope = ?").get(p.keyId, p.scope) !== undefined;
+    return p?.kind === "local";
+  }
+
+  /** The signed-in browsers of every owner wallet: this one first, then the latest seen. */
+  sessions(current: Principal): AuthSession[] {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    return (this.store.db.prepare("SELECT * FROM sessions").all() as unknown as SessionRow[])
+      .filter((s) => this.valid(s))
+      .map((s) => {
+        const created = s.created_at ?? s.expires_at - this.sessionMs;
+        return {
+          id: s.id,
+          kind: s.kind,
+          address: s.address,
+          userAgent: s.user_agent,
+          createdAt: iso(created),
+          lastSeenAt: iso(s.last_seen_at ?? created),
+          expiresAt: iso(s.expires_at),
+          current: s.id === current.sessionId,
+        };
+      })
+      .sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+  }
+
+  /** Whether a session (this one, or any) started after the caller's own; in the same millisecond counts as after. */
+  startedAfter(current: Principal, id?: string): boolean {
+    const sessions = this.sessions(current);
+    const own = sessions.find((s) => s.current)?.createdAt;
+    return sessions.some((s) => !s.current && (id === undefined || s.id === id) && (own === undefined || s.createdAt >= own));
+  }
+
+  /** Ends one session by its id; false when there is none. */
+  endSession(id: string): boolean {
+    return this.store.db.prepare("DELETE FROM sessions WHERE id = ?").run(id).changes > 0;
+  }
+
+  /** Ends every session but the current one; returns how many. */
+  endOtherSessions(current: Principal): number {
+    return Number(this.store.db.prepare("DELETE FROM sessions WHERE id IS NOT ?").run(current.sessionId ?? null).changes);
   }
 
   logout(token: string | undefined): void {
@@ -185,16 +297,16 @@ export class Auth {
   }
 
   /** Adds the signing wallet as another owner. `owner` is the signed-in session that requested the challenge. */
-  async link(owner: Principal, req: { kind: Admin["kind"]; address: string; message: string; signature: string }): Promise<Admin> {
-    const address = await this.consume(req, "link", ownerKey(owner));
+  async link(owner: Principal, req: { kind: Admin["kind"]; address: string; message: string; signature: string }, host: string): Promise<Admin> {
+    const address = await this.consume(req, "link", ownerKey(owner), host);
     const added: Admin = { kind: req.kind, address };
     if (this.admins().some((a) => sameAdmin(a, added))) throw new AdminError(409, "already_linked", "This wallet is already linked");
     this.store.setKv("admins", [...(this.store.getKv<Admin[]>("admins") ?? []), added]);
     return added;
   }
 
-  /** Removes a linked wallet and ends its sessions. Never the wallet in use, never the last one. */
-  unlink(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
+  /** The linked wallet at this address, if it may be removed: never the wallet in use, never the last one. */
+  removable(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
     const target: Admin = { kind, address: normalize(kind, rawAddress) };
     const admins = this.admins();
     if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
@@ -202,6 +314,12 @@ export class Auth {
     if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
     if (this.configured().some((a) => sameAdmin(a, target)))
       throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
+    return target;
+  }
+
+  /** Removes a linked wallet and ends its sessions. */
+  unlink(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
+    const target = this.removable(owner, kind, rawAddress);
     this.store.setKv(
       "admins",
       (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)),
@@ -218,6 +336,16 @@ export class Auth {
     this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
     return { kind: "apikey", address: null, scope: row.scope, keyId: row.id, keyName: row.name };
   }
+}
+
+interface SessionRow {
+  id: string;
+  address: string;
+  kind: Admin["kind"];
+  expires_at: number;
+  created_at: number | null;
+  last_seen_at: number | null;
+  user_agent: string | null;
 }
 
 export class AuthError extends Error {}
@@ -261,6 +389,9 @@ function verifySolana(address: string, message: string, signature: string): bool
     return false;
   }
 }
+
+/** A setup code as compared: people retype it without the hyphens or in lower case. */
+const codeCharacters = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
 
 function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);

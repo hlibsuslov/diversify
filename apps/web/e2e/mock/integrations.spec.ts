@@ -109,23 +109,24 @@ test("integrations: Full is offered first, says what it may and never may, and i
 
   // Raising it asks for the master password; lowering it, above, did not.
   await limit.fill("300");
-  const raise = page.getByLabel(t("settings.keys.password"), { exact: true });
-  await raise.fill("correct horse battery");
   await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
-  await expect(limit).toHaveValue("300");
+  const raise = page.getByRole("dialog");
+  await raise.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await raise.getByRole("button", { name: t("settings.keys.sendLimitRaiseAction") }).click();
   await expect(raise).toHaveCount(0);
+  await expect(limit).toHaveValue("300");
 
   await page.getByLabel(t("settings.keys.name")).fill("E2E full");
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
-  const confirm = page.getByRole("alertdialog");
+  const confirm = page.getByRole("dialog");
   await expect(confirm).toContainText(t("settings.keys.neverFull"));
   const create = confirm.getByRole("button", { name: t("settings.keys.create") });
   await expect(create).toBeDisabled();
-  await confirm.getByLabel(t("settings.keys.password")).fill("wrong");
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("wrong");
   await create.click();
   // A wrong password creates nothing and leaves the dialog open for another try.
-  await expect(page.getByText("That password is not correct.").first()).toBeVisible();
-  await confirm.getByLabel(t("settings.keys.password")).fill("correct horse battery");
+  await expect(confirm.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
   await create.click();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E full" })).toContainText(t("settings.keys.scopeFull"));

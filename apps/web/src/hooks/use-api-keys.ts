@@ -7,11 +7,12 @@ export function useApiKeys() {
   return useQuery({ queryKey: qk.apiKeys, queryFn: () => api.get<ApiKey[]>("/api-keys") });
 }
 
-/** The answer carries the secret, shown once: `gcTime: 0` so the mutation cache drops it as soon as the dialog lets go. */
-export function useCreateApiKey() {
+/** `silent`: the caller shows a refusal itself. The answer carries the secret, shown once: `gcTime: 0` so the mutation cache drops it as soon as the dialog lets go. */
+export function useCreateApiKey({ silent = false } = {}) {
   const qc = useQueryClient();
   return useMutation({
     gcTime: 0,
+    meta: { silent },
     mutationFn: (v: { name: string; scope: ApiKeyScope; password?: string }) => api.post<ApiKeyCreated>("/api-keys", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });

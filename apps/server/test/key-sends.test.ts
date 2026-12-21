@@ -231,7 +231,7 @@ describe("who may do what", () => {
     expect(await set({ dailyUsd: 501 })).toMatchObject({ status: 400, body: { error: "password_required" } });
     expect(await set({ dailyUsd: 501, password: "not the password" })).toMatchObject({ status: 401, body: { error: "wrong_password" } });
     expect(limit()).toEqual({ dailyUsd: 500 });
-    expect(events("settings.audit")[0]!.message).toMatch(/refused: wrong master password/);
+    expect(events("auth.refused")[0]!.message).toMatch(/^Refused to .*: wrong master password$/);
     expect((await set({ dailyUsd: 0 })).status).toBe(200);
     const raised = await set({ dailyUsd: 900, password: PASSWORD });
     expect(raised.status).toBe(200);
@@ -246,7 +246,7 @@ describe("who may do what", () => {
     expect(await create({ scope: "full" })).toMatchObject({ status: 400, body: { error: "password_required" } });
     expect(await create({ scope: "full", password: "not the password" })).toMatchObject({ status: 401, body: { error: "wrong_password" } });
     expect(fullKeys()).toEqual({ n: 0 });
-    expect(events("settings.audit")[0]!.message).toMatch(/refused: wrong master password/);
+    expect(events("auth.refused")[0]!.message).toMatch(/^Refused to .*: wrong master password$/);
     const made = await create({ scope: "full", password: PASSWORD });
     expect(made.status).toBe(200);
     expect(events("settings.audit")[0]!.data).toMatchObject({ keyId: made.body.id, scope: "full" });
@@ -254,14 +254,16 @@ describe("who may do what", () => {
     expect((await create({ scope: "admin" })).status).toBe(200);
   });
 
-  it("password guesses are limited to five a minute, on the key and on the limit", async () => {
+  it("wrong passwords are counted together, on the key and on the limit; lowering the limit and narrower keys go on", async () => {
     const guess = async (method: string, url: string, body: object) => {
       const codes: number[] = [];
       for (let i = 0; i < 6; i++) codes.push((await call(method, url, { ...body, password: `guess ${i}` })).status);
       return codes;
     };
     expect(await guess("POST", "/api/api-keys", { name: "agent", scope: "full" })).toEqual([401, 401, 401, 401, 401, 429]);
-    expect(await guess("PATCH", "/api/settings/key-sends", { dailyUsd: 501 })).toEqual([401, 401, 401, 401, 401, 429]);
+    expect(await guess("PATCH", "/api/settings/key-sends", { dailyUsd: 501 })).toEqual([429, 429, 429, 429, 429, 429]);
+    expect((await call("PATCH", "/api/settings/key-sends", { dailyUsd: 1 })).status).toBe(200);
+    expect((await call("POST", "/api/api-keys", { name: "agent", scope: "read" })).status).toBe(200);
   });
 
   it("without a master password yet, a full key can't be created", async () => {
