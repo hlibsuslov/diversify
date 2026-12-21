@@ -1,12 +1,15 @@
-import type { ChainKey, DexId } from "@diversify/shared";
-import { CHAINS } from "@diversify/shared";
+import type { ChainKey, DexId, ProtectionMode } from "@diversify/shared";
+import { CHAINS, PROTECTION_MODES } from "@diversify/shared";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBuyFee } from "@/hooks/use-wallets";
 import { dexName } from "@/lib/chains";
 import { formatPriceUsd, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
-import { PercentField, UsdField } from "./step-fields";
+import { IntField, PercentField, UsdField } from "./step-fields";
+import { modeOfDraft, modePatch } from "./protection-mode";
+import type { StockContext } from "./step-stocks";
 import { SettingRow } from "./strategy-ui";
 
 interface Props {
@@ -96,11 +99,35 @@ export function CostFields({ draft, errors, chain, onChange }: Props & { chain: 
   );
 }
 
-/** Limits on the price paid per swap. */
-export function ProtectionFields({ draft, errors, onChange }: Props) {
+/**
+ * The limits that decide whether a buy goes through: a mode fills them in, a number changed by hand makes them the owner's own. The fee
+ * limit and the stock premium are the same fields as in their own sections, shown here because a mode sets them.
+ */
+export function ProtectionFields({ draft, errors, stocks, chain, onChange }: Props & { stocks: StockContext; chain: ChainKey | undefined }) {
   const t = useT();
+  const context = { stocks: stocks.hasStocks, chain: chain ?? null };
+  const mode = modeOfDraft(draft, context);
   return (
     <>
+      <SettingRow
+        label={<span id="protection-mode-label">{t("strategies.protection.label")}</span>}
+        help={t(`strategies.protection.help.${mode ?? "custom"}`)}
+        layout="stack"
+      >
+        <SegmentedControl
+          role="radiogroup"
+          aria-labelledby="protection-mode-label"
+          value={mode ?? ""}
+          onValueChange={(id) => onChange(modePatch(id as ProtectionMode, context))}
+          className="w-full sm:w-fit"
+        >
+          {PROTECTION_MODES.map((id) => (
+            <SegmentedControlItem key={id} value={id} className="max-sm:px-1.5 sm:min-w-24">
+              {t(`strategies.protection.mode.${id}`)}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </SettingRow>
       <PercentField
         id="s-slippage"
         label={t("strategies.costs.slippage")}
@@ -118,6 +145,34 @@ export function ProtectionFields({ draft, errors, onChange }: Props) {
         value={draft.maxImpactPct}
         error={errors.maxImpactPct}
         onChange={(maxImpactPct) => onChange({ maxImpactPct })}
+      />
+      <PercentField
+        id="s-protection-fee"
+        label={t("strategies.costs.maxFee")}
+        term="maxFeePct"
+        help={t("strategies.help.maxFee")}
+        value={draft.maxFeePct}
+        error={errors.maxFeePct}
+        onChange={(maxFeePct) => onChange({ maxFeePct })}
+      />
+      {stocks.hasStocks && (
+        <PercentField
+          id="s-protection-premium"
+          label={t("strategies.costs.premium")}
+          help={t("strategies.help.stockPremium")}
+          placeholder={t("strategies.fields.noLimit")}
+          value={draft.stockPremium}
+          error={errors.stockPremium}
+          onChange={(stockPremium) => onChange({ stockPremium })}
+        />
+      )}
+      <IntField
+        id="s-retry"
+        label={t("strategies.costs.retryMinutes")}
+        help={t("strategies.help.retryMinutes")}
+        value={draft.retryMinutes}
+        error={errors.retryMinutes}
+        onChange={(retryMinutes) => onChange({ retryMinutes })}
       />
       <UsdField
         id="s-min-liq"

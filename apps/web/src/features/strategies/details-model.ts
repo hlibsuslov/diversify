@@ -1,5 +1,5 @@
 import { emptyDraft, type StrategyDraft } from "./strategy-draft";
-import { detectTiming, feePatch, timingPatch } from "./speed-presets";
+import { detectFee, detectTiming, feePatch, timingPatch } from "./speed-presets";
 
 /** The rows of the details list, in order. */
 export type DetailKey = "costs" | "delivery" | "schedule" | "batch" | "protection" | "venue" | "limits";
@@ -10,7 +10,7 @@ export const DETAIL_FIELDS: Record<DetailKey, (keyof StrategyDraft)[]> = {
   delivery: ["delivery"],
   schedule: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd"],
   batch: ["catchUpBps", "maxAssetsPerBuy", "executionMode"],
-  protection: ["slippagePct", "maxImpactPct", "minLiquidityUsd"],
+  protection: ["slippagePct", "maxImpactPct", "minLiquidityUsd", "retryMinutes"],
   venue: ["dex"],
   limits: ["minDepositUsd", "dailyCapUsd", "minTradeUsd", "maxTradeUsd", "unavailableFunds"],
 };
@@ -22,11 +22,11 @@ export function detailKeys(draft: StrategyDraft): DetailKey[] {
 
 /**
  * What a field holds when nothing was tuned: the defaults of a new strategy, except that the When to buy choice and the fee
- * level the person picked count as the baseline for the fields they set.
+ * level the person picked count as the baseline (a strategy saved with a fee level's older limits is not tuned either).
  */
 export function baselineOf(draft: StrategyDraft): StrategyDraft {
   const timing = detectTiming(draft);
-  return { ...emptyDraft(), ...(timing === "custom" ? {} : timingPatch(timing)), ...feePatch(draft.feeLevel) };
+  return { ...emptyDraft(), ...(timing === "custom" ? {} : timingPatch(timing)), ...(detectFee(draft) === "custom" ? {} : feePatch(draft.feeLevel)) };
 }
 
 const differs = (a: StrategyDraft, b: StrategyDraft, fields: (keyof StrategyDraft)[]) => fields.some((f) => JSON.stringify(a[f]) !== JSON.stringify(b[f]));
