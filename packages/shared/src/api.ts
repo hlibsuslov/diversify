@@ -40,8 +40,8 @@ export const Session = z.object({
 export type Session = z.infer<typeof Session>;
 /** Adding a sign-in wallet: same request as a sign-in, signed by the new wallet, sent from an owner session. */
 export const AuthLinkRequest = AuthVerifyRequest.omit({ setupCode: true });
-/** Ending signed-in browsers. The master password is needed only for one that signed in after the caller. */
-export const AuthSessionEnd = z.object({ password: z.string().min(1).optional() }).nullish();
+/** The master password, for changes that need it only in some cases: ending a session newer than the caller's, removing an owner wallet once a vault exists. */
+export const AuthPasswordIfNeeded = z.object({ password: z.string().min(1).optional() }).nullish();
 /** `password` (the master password) is required once a vault exists: an owner session alone cannot make another owner. */
 export const AuthLinkChallengeRequest = AuthChallengeRequest.extend({ password: z.string().min(1).optional() });
 /** A wallet that can sign in. `configured` ones come from DIVERSIFY_ADMIN_ADDRESSES and can't be unlinked here. */

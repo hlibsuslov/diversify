@@ -303,8 +303,8 @@ export class Auth {
     return added;
   }
 
-  /** Removes a linked wallet and ends its sessions. Never the wallet in use, never the last one. */
-  unlink(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
+  /** The linked wallet at this address, if it may be removed: never the wallet in use, never the last one. */
+  removable(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
     const target: Admin = { kind, address: normalize(kind, rawAddress) };
     const admins = this.admins();
     if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
@@ -312,6 +312,12 @@ export class Auth {
     if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
     if (this.configured().some((a) => sameAdmin(a, target)))
       throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
+    return target;
+  }
+
+  /** Removes a linked wallet and ends its sessions. */
+  unlink(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
+    const target = this.removable(owner, kind, rawAddress);
     this.store.setKv(
       "admins",
       (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)),

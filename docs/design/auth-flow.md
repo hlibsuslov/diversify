@@ -63,7 +63,7 @@ ended       "Your session ended" ─ the same two steps ─► the same page
 | Session lifetime | 12 h from sign-in, not extended by use; the token is stored as a hash. Sound |
 | Rotation | Signing in again left the browser's former session alive, unseen. **Fixed** |
 | Revocation | `/api/stream` was checked once and kept sending after sign-out, revocation or expiry. **Fixed**, for API keys too |
-| Persistence | A stolen session could add its own owner wallet and outlive its expiry. **Fixed**: the master password |
+| Persistence | A stolen session could add its own owner wallet and outlive its expiry. **Fixed**: the master password, for removing the owner's other wallet too |
 | Guessing the master password | Each route had its own limit or, for the address book, none. **Fixed**: 5 wrong ones a minute per session, counted across all routes (`api/password-gate.ts`) |
 | Keeping the owner out | A stolen session could end each new sign-in of the owner. **Fixed**: ending a newer session takes the master password; 20 a minute |
 | Challenge flood | 256 pending challenges, the oldest dropped first: a flood dropped the owner's. **Fixed**: the network holding the most loses its oldest |
@@ -74,7 +74,6 @@ ended       "Your session ended" ─ the same two steps ─► the same page
 
 - **Behind a tunnel** every visitor has the connector's address, so all share one limit: a stranger who can reach the
   panel can use up its 20 sign-in tries a minute. A signed-in browser has a count of its own. Put the tunnel's own access rule in front (`tunnels.md`).
-- **Removing** another owner wallet needs the session only. It cannot lock the owner out: the wallet in use always stays.
 - **API keys** are still created with the session alone, so a stolen session can leave a key behind. A key cannot withdraw,
   go live or add owners. Asking for the password there too is recommended.
 - **Smart-contract wallets** (ERC-1271, Safe) cannot sign in: checking them needs a chain call.

@@ -397,6 +397,8 @@ export const en = {
       loading: "Loading wallets",
       loadError: "Could not load wallets",
       unlink: "Unlink",
+      unlinkTitle: "Unlink {address}",
+      unlinkDesc: "It can no longer sign in, and its sessions end.",
       unlinked: "Wallet unlinked",
       copyAddress: "Copy {chain} address",
       thisSession: "This session",

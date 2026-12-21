@@ -369,9 +369,11 @@ route("POST", "/auth/link/verify", ({ body }) => {
   if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
   return mockAdmins;
 });
-route("DELETE", "/auth/admins/:kind/:address", ({ params }) => {
+route("DELETE", "/auth/admins/:kind/:address", ({ params, body }) => {
   const i = mockAdmins.findIndex((a) => a.kind === params.kind && a.address === params.address && !a.current);
   if (i < 0) throw new MockHttpError(409, "cannot_unlink", "This wallet cannot be removed.");
+  if (!body?.password) throw new MockHttpError(400, "password_required", "Enter the master password to remove a sign-in wallet");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   mockAdmins.splice(i, 1);
   return mockAdmins;
 });

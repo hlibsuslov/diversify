@@ -396,6 +396,8 @@ export const uk: typeof en = {
       loading: "Завантажуємо гаманці",
       loadError: "Не вдалося завантажити гаманці",
       unlink: "Відв’язати",
+      unlinkTitle: "Відв’язати {address}",
+      unlinkDesc: "Цей гаманець більше не зможе входити, а його сеанси завершаться.",
       unlinked: "Гаманець відв’язано",
       copyAddress: "Копіювати адресу {chain}",
       thisSession: "Ця сесія",

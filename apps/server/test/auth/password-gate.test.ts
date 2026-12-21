@@ -33,6 +33,7 @@ vi.mock("fastify", async (original) => {
 const PASSWORD = "correct horse battery staple";
 const HOUR = 3600_000;
 const owner = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
+const secondOwner = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
 const address = () => privateKeyToAccount(generatePrivateKey()).address;
 
 let dir: string;
@@ -79,6 +80,7 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "POST /api/vault/passkeys/register/options": { body: (password) => ({ password }) },
   "POST /api/wallets/:id/reveal": { url: () => `/api/wallets/${wallet.id}/reveal`, body: (password) => ({ password }) },
   "POST /api/auth/link/challenge": { body: (password) => ({ kind: "evm", address: address(), password }) },
+  "DELETE /api/auth/admins/:kind/:address": { url: () => `/api/auth/admins/evm/${secondOwner}`, body: (password) => ({ password }) },
   "DELETE /api/auth/sessions": { body: (password) => ({ password }) },
   "DELETE /api/auth/sessions/:id": { url: () => `/api/auth/sessions/${newest.id}`, body: (password) => ({ password }) },
 };
@@ -91,7 +93,10 @@ beforeAll(async () => {
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" }));
   server = await buildServer(app);
   vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
-  app.store.setKv("admins", [{ kind: "evm", address: owner }]);
+  app.store.setKv("admins", [
+    { kind: "evm", address: owner },
+    { kind: "evm", address: secondOwner },
+  ]);
   const { cookie } = session();
   const ok = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
     const res = await call<T>(cookie, method, url, body);

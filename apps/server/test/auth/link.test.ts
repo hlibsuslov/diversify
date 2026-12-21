@@ -241,6 +241,27 @@ describe("unlinking sign-in wallets", () => {
     expect((await signInAs("solana", sol)).statusCode).toBe(401);
   });
 
+  it("needs the master password once there is a vault, so a stolen session cannot remove the owner's other wallet", async () => {
+    const eth = evm();
+    const session = await ownerSession(eth);
+    const sol = solana();
+    await link(session, "solana", sol);
+    await app.vault.init("correct horse battery staple");
+    const remove = (address: string, password?: string, kind = "solana") =>
+      call<{ error?: string }>("DELETE", `/api/auth/admins/${kind}/${address}`, password ? { password } : undefined, session);
+
+    expect(await remove(sol.address)).toMatchObject({ status: 400, body: { error: "password_required" } });
+    expect(await remove(sol.address, "not the password")).toMatchObject({ status: 401, body: { error: "wrong_password" } });
+    expect(storedAdmins()).toHaveLength(2);
+    // What cannot be removed at all is said first; the password does not change it.
+    expect(await remove(eth.address, undefined, "evm")).toMatchObject({ status: 409, body: { error: "current_wallet" } });
+    expect(await remove(eth.address, "correct horse battery staple", "evm")).toMatchObject({ status: 409, body: { error: "current_wallet" } });
+    expect((await remove(solana().address)).status).toBe(404);
+
+    expect((await remove(sol.address, "correct horse battery staple")).status).toBe(200);
+    expect(storedAdmins().map((a) => a.address)).toEqual([eth.address.toLowerCase()]);
+  });
+
   it("never removes the wallet you are signed in with, so the last owner always stays", async () => {
     const eth = evm();
     const session = await ownerSession(eth);

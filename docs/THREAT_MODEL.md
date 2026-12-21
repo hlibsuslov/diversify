@@ -62,6 +62,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   or API key before every message, so an ended one stops receiving. Refused sign-ins are logged (`auth.refused`).
 - **Wrong master passwords** are counted per session across every route that takes one, 5 a minute (`api/password-gate.ts`): guesses
   made with a stolen session do not pause the owner's.
+- **Removing an owner wallet** needs an owner session and the master password (once a vault exists); the wallet in use always stays.
 - **Another owner wallet** needs an owner session, that wallet's signature and the master password (once a vault exists), so a
   stolen session cannot turn itself into a lasting owner. Review: `docs/design/auth-flow.md`.
 - **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched

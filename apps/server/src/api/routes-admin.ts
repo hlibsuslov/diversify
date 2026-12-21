@@ -10,7 +10,7 @@ import {
   AuthLinkChallengeRequest,
   AuthLinkRequest,
   AuthSession,
-  AuthSessionEnd,
+  AuthPasswordIfNeeded,
   AuthVerifyRequest,
   ChainStatus,
   CrossChainSettingsPatch,
@@ -167,9 +167,19 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.delete(
     "/api/auth/admins/:kind/:address",
-    { schema: { params: z.object({ kind: z.enum(["evm", "solana"]), address: z.string().min(20).max(64) }), response: { 200: z.array(AuthAdmin) } } },
+    {
+      config: authLimit,
+      schema: {
+        params: z.object({ kind: z.enum(["evm", "solana"]), address: z.string().min(20).max(64) }),
+        body: AuthPasswordIfNeeded,
+        response: { 200: z.array(AuthAdmin) },
+      },
+    },
     async (req) => {
       const owner = walletSession(req);
+      await adminAction(() => app.auth.removable(owner, req.params.kind, req.params.address));
+      // It ends that wallet's sessions and sign-in for good, so like adding one it takes more than a session.
+      await withPassword(req, req.body?.password, "remove a sign-in wallet");
       const removed = await adminAction(() => app.auth.unlink(owner, req.params.kind, req.params.address));
       app.bus.log("warn", "auth.audit", "Sign-in wallet unlinked", { by: owner.address, kind: removed.kind, address: removed.address, ip: req.ip });
       return app.auth.adminList(owner);
@@ -182,7 +192,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   // A session that started after the caller's may be the owner's, back to end a stolen one: ending it takes the password, or the
   // stolen one could sign the owner out again and again until it expires.
-  r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthSessionEnd, response: { 200: z.array(AuthSession) } } }, async (req) => {
+  r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } }, async (req) => {
     const owner = walletSession(req);
     if (app.auth.startedAfter(owner)) await withPassword(req, req.body?.password, "end a newer session");
     const ended = app.auth.endOtherSessions(owner);
@@ -192,7 +202,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.delete(
     "/api/auth/sessions/:id",
-    { config: authLimit, schema: { params: z.object({ id: z.string().max(64) }), body: AuthSessionEnd, response: { 200: z.array(AuthSession) } } },
+    { config: authLimit, schema: { params: z.object({ id: z.string().max(64) }), body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } },
     async (req) => {
       const owner = walletSession(req);
       const { id } = req.params;

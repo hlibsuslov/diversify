@@ -118,7 +118,7 @@ test("account: other browsers can be signed out; a newer one takes the master pa
   await expect(region.getByRole("listitem")).toHaveCount(1);
 });
 
-test("account: adding a sign-in wallet asks for the master password", async ({ page, consoleGuard }) => {
+test("account: adding a sign-in wallet asks for the master password, and so does removing it", async ({ page, consoleGuard }) => {
   await installWallet(page, MOCK_WALLET);
   await page.goto("/settings/account");
   await page.getByRole("button", { name: t("auth.wallets.add") }).click();
@@ -134,4 +134,16 @@ test("account: adding a sign-in wallet asks for the master password", async ({ p
   await wallet.click();
   await expect(page.getByText(t("auth.wallets.linked"))).toBeVisible();
   await expect(password).toHaveCount(0);
+
+  await page.getByRole("button", { name: t("auth.wallets.unlink"), exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(password).toBeFocused();
+  await password.fill("wrong");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await password.fill("Correct-Horse-Battery-9");
+  await dialog.getByRole("button", { name: t("auth.wallets.unlink") }).click();
+  await expect(page.getByText(t("auth.wallets.unlinked"))).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: t("auth.wallets.unlink"), exact: true })).toHaveCount(0);
 });

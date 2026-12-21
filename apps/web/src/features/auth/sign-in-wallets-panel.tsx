@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyButton } from "@/components/common/copy-button";
 import { Notice } from "@/components/common/notice";
@@ -15,12 +14,11 @@ import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSignInWallets, useUnlinkWallet } from "./sign-in-wallets";
 import { VaultUsername } from "./auth-layout";
+import { MasterPasswordDialog } from "./master-password-dialog";
 import { WalletPicker } from "./wallet-picker";
 import { useLinkWallet } from "./wallet-signin";
 
-const same = (a: AuthAdmin, b: AuthAdmin) => a.kind === b.kind && a.address === b.address;
-
-/** Wallets that can sign in, and adding another one. Another owner outlives this session, so the server asks for the master password. */
+/** Wallets that can sign in, adding one and removing one. Both outlast this session, so the server asks for the master password. */
 export function SignInWalletsPanel() {
   const t = useT();
   const wallets = useSignInWallets();
@@ -31,7 +29,7 @@ export function SignInWalletsPanel() {
   const [password, setPassword] = useState("");
   const passwordInput = useRef<HTMLInputElement>(null);
   const wrongPassword = link.error?.reason === "wrongPassword";
-  const error = wrongPassword ? null : (link.error ?? unlink.error);
+  const error = wrongPassword ? null : link.error;
 
   function close() {
     setAdding(false);
@@ -50,58 +48,27 @@ export function SignInWalletsPanel() {
         <ErrorState error={wallets.error} onRetry={() => void wallets.refetch()} title={t("auth.wallets.loadError")} />
       ) : (
         <ul className="flex flex-col divide-y divide-border/60">
-          {wallets.data.map((w) => {
-            const asking = confirming !== null && same(confirming, w);
-            return (
-              <li key={`${w.kind}:${w.address}`} className="flex min-h-12 items-center gap-3 py-1.5">
-                <ChainIcon chain={w.kind === "evm" ? "ethereum" : "solana"} size={24} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-sm" title={w.address}>
-                    {shortMiddle(w.address, 6, 4)}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">{w.kind === "evm" ? "Ethereum" : "Solana"}</span>
+          {wallets.data.map((w) => (
+            <li key={`${w.kind}:${w.address}`} className="flex min-h-12 items-center gap-3 py-1.5">
+              <ChainIcon chain={w.kind === "evm" ? "ethereum" : "solana"} size={24} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-mono text-sm" title={w.address}>
+                  {shortMiddle(w.address, 6, 4)}
                 </span>
-                {asking ? (
-                  <span className="flex items-center gap-1">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(null)}>
-                      {t("common.cancel")}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      disabled={unlink.isPending}
-                      onClick={() => {
-                        link.reset();
-                        unlink.mutate(w, {
-                          onSuccess: () => {
-                            setConfirming(null);
-                            toast.success(t("auth.wallets.unlinked"));
-                          },
-                        });
-                      }}
-                    >
-                      {unlink.isPending && <Spinner data-icon="inline-start" />}
-                      {t("auth.wallets.unlink")}
-                    </Button>
-                  </span>
-                ) : (
-                  <>
-                    <CopyButton value={w.address} label={t("auth.wallets.copyAddress", { chain: w.kind === "evm" ? "Ethereum" : "Solana" })} />
-                    {w.current ? (
-                      <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.thisSession")}</span>
-                    ) : w.configured ? (
-                      <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.setInConfig")}</span>
-                    ) : (
-                      <Button type="button" variant="ghost" size="sm" className="shrink-0 sm:w-28" onClick={() => setConfirming(w)}>
-                        {t("auth.wallets.unlink")}
-                      </Button>
-                    )}
-                  </>
-                )}
-              </li>
-            );
-          })}
+                <span className="block text-xs text-muted-foreground">{w.kind === "evm" ? "Ethereum" : "Solana"}</span>
+              </span>
+              <CopyButton value={w.address} label={t("auth.wallets.copyAddress", { chain: w.kind === "evm" ? "Ethereum" : "Solana" })} />
+              {w.current ? (
+                <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.thisSession")}</span>
+              ) : w.configured ? (
+                <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.setInConfig")}</span>
+              ) : (
+                <Button type="button" variant="ghost" size="xl" className="shrink-0 sm:w-28" onClick={() => setConfirming(w)}>
+                  {t("auth.wallets.unlink")}
+                </Button>
+              )}
+            </li>
+          ))}
         </ul>
       )}
 
@@ -140,7 +107,6 @@ export function SignInWalletsPanel() {
             disabled={wallets.isPending || !password}
             pendingId={link.isPending ? link.variables.wallet.id : null}
             onSelect={(wallet) => {
-              unlink.reset();
               link.mutate(
                 { wallet, password },
                 {
@@ -167,6 +133,19 @@ export function SignInWalletsPanel() {
           {t("auth.wallets.add")}
         </Button>
       )}
+      <MasterPasswordDialog
+        open={confirming !== null}
+        title={t("auth.wallets.unlinkTitle", { address: confirming ? shortMiddle(confirming.address, 6, 4) : "" })}
+        description={t("auth.wallets.unlinkDesc")}
+        action={t("auth.wallets.unlink")}
+        destructive
+        onConfirm={async (password) => {
+          if (!confirming) return;
+          await unlink.mutateAsync({ wallet: confirming, password });
+          toast.success(t("auth.wallets.unlinked"));
+        }}
+        onClose={() => setConfirming(null)}
+      />
       {error && <Notice role="alert" tone="danger" title={error.message} />}
     </div>
   );

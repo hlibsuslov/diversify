@@ -23,6 +23,7 @@ import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { ACCOUNT_STATE_LABEL, accountState, KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "@/components/layout/account-status";
 import { browserName } from "@/features/auth/browser-name";
+import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
 import { VaultStateBadge } from "@/features/wallets/security/vault-state";
 import { useStreamStatus } from "@/hooks/use-live-stream";
@@ -33,7 +34,6 @@ import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
 import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { EndSessionDialog } from "./end-session-dialog";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
 const THEMES = [
@@ -226,6 +226,8 @@ function SessionSection() {
   const sessions = useSessions();
   const logout = useLogout();
   const end = useEndSessions();
+  // Its refusal is shown in the dialog.
+  const endConfirmed = useEndSessions({ silent: true });
   const [confirming, setConfirming] = useState<string | null>(null);
   const others = sessions.data?.filter((s) => !s.current) ?? [];
   const mine = sessions.data?.find((s) => s.current);
@@ -296,7 +298,14 @@ function SessionSection() {
           })}
         </SettingsGroup>
       )}
-      <EndSessionDialog id={confirming} onClose={() => setConfirming(null)} />
+      <MasterPasswordDialog
+        open={confirming !== null}
+        title={t(confirming === "others" ? "settings.account.signOutOthers" : "account.signOut")}
+        description={t("settings.account.newerSession")}
+        action={t("account.signOut")}
+        onConfirm={async (password) => confirming && endConfirmed.mutateAsync({ id: confirming, password })}
+        onClose={() => setConfirming(null)}
+      />
     </SettingsSection>
   );
 }
