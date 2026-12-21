@@ -403,10 +403,10 @@ describe("pots, baskets and schedules", () => {
     const run = vi.spyOn(app.scheduler, "run");
     await deposit(w.id, NATIVE, 1n * E18);
     expect((await call("POST", `/api/strategies/${s.id}/run-now`)).status).toBe(200);
-    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "owner");
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "owner", null);
     await deposit(w.id, NATIVE, 1n * E18);
     expect((await call("POST", `/api/strategies/${s.id}/run-now`, undefined, { authorization: "Bearer acr_runnow" })).status).toBe(200);
-    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "agent");
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "agent", { keyId: "rn", mode: "paper" });
   });
 });
 

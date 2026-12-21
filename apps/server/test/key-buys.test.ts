@@ -199,9 +199,9 @@ describe("every way a key can start a purchase", () => {
     const api = join(import.meta.dirname, "../src/api");
     const routes = readdirSync(api).flatMap((file) =>
       [...readFileSync(join(api, file), "utf8").matchAll(/\br\.(post|put|patch|delete)\(\s*(?:"([^"]+)"|(\w+))/g)].map((m) => {
-        // The one route named by a variable: the two limits' own, the owner's alone.
-        if (!m[2]) expect(`${file} ${m[3]}`).toBe("routes-admin.ts path");
-        return [m[1]!.toUpperCase(), m[2] ?? "/api/settings/key-buys"] as const;
+        // A path that isn't written out can't be sorted here.
+        expect(m[2], `${file}: ${m[0]}`).toBeDefined();
+        return [m[1]!.toUpperCase(), m[2]!] as const;
       }),
     );
     expect(routes.length).toBeGreaterThan(80);

@@ -83,6 +83,7 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "DELETE /api/auth/admins/:kind/:address": { url: () => `/api/auth/admins/evm/${secondOwner}`, body: (password) => ({ password }) },
   "POST /api/api-keys": { body: (password) => ({ name: "agent", scope: "full", password }) },
   "PATCH /api/settings/key-sends": { body: (password) => ({ dailyUsd: 501, password }) },
+  "PATCH /api/settings/key-buys": { body: (password) => ({ dailyUsd: 501, password }) },
   "DELETE /api/auth/sessions": { body: (password) => ({ password }) },
   "DELETE /api/auth/sessions/:id": { url: () => `/api/auth/sessions/${newest.id}`, body: (password) => ({ password }) },
 };

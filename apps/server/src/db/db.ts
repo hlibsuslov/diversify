@@ -527,14 +527,14 @@ const MIGRATIONS: string[] = [
   // v26 (ADR 0009): free money API keys put into strategies, by the credit it became: what the daily limit for buying by keys counts, and
   // what tells that money from the rest when a key spends the pot.
   `
-  CREATE TABLE key_funding (
+  CREATE TABLE IF NOT EXISTS key_funding (
     credit_id TEXT PRIMARY KEY,
     key_id TEXT NOT NULL,
     mode TEXT NOT NULL,
     usd REAL NOT NULL,
     created_at TEXT NOT NULL
   );
-  CREATE INDEX key_funding_created ON key_funding (created_at);
+  CREATE INDEX IF NOT EXISTS key_funding_created ON key_funding (created_at);
   `,
 ];
 
