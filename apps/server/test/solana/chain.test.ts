@@ -3,7 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
 import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
-import { addr, driver, JUP, json, mockNetwork, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import {
+  addr,
+  driver,
+  JUP,
+  json,
+  jupiterLikeTx,
+  mockNetwork,
+  parsedTx,
+  RpcError,
+  rpcContext,
+  sig,
+  sigInfo,
+  TOKEN_PROGRAM,
+  twoEndpoints,
+  USDC,
+  WSOL,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,9 +50,11 @@ describe("heights", () => {
   });
 });
 
+const RAW = await jupiterLikeTx(addr(9));
+
 describe("getTxStatus", () => {
   const hash = sig(77);
-  const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: "AAAA", validity: lastValidHeight ? { lastValidHeight } : {} });
+  const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: RAW, validity: lastValidHeight ? { lastValidHeight } : {} });
 
   it("is pending while unknown and within the blockhash lifetime", async () => {
     mockNetwork({ rpc: { getBlockHeight: () => 1000, getSignatureStatuses: () => rpcContext([null]) } });
@@ -45,11 +63,15 @@ describe("getTxStatus", () => {
 
   it("is expired only once the block height is past the last valid height by the safety margin", async () => {
     let height = 1005;
-    mockNetwork({ rpc: { getBlockHeight: () => height, getSignatureStatuses: () => rpcContext([null]) } });
+    let alive = false;
+    mockNetwork({ rpc: { getBlockHeight: () => height, getSignatureStatuses: () => rpcContext([null]), isBlockhashValid: () => rpcContext(alive) } });
     const d = driver();
     expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
     height = 1006;
     expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "expired" });
+    // A height that a provider named too low: the node still takes the blockhash, so it can land.
+    alive = true;
+    expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
     // Without a known lifetime a tx can never be declared expired.
     expect(await d.getTxStatus(signed())).toEqual({ state: "pending" });
   });
@@ -530,18 +552,19 @@ describe("constructor", () => {
 describe("provesNeverLanded", () => {
   const ours = sig(77);
   // Valid up to block 100,000: its blockhash is of block 99,850. Finalized tip: block 200,000 in slot 220,000.
-  const signed: SignedTx = { hash: ours, raw: "AAAA", validity: { lastValidHeight: "100000" } };
+  const signed: SignedTx = { hash: ours, raw: RAW, validity: { lastValidHeight: "100000" } };
   const from = { wallet: OWNER };
   const tip = (blockHeight = 200_000) => ({ absoluteSlot: 220_000, blockHeight, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 });
   type Entry = ReturnType<typeof sigInfo>;
   const NEW = sigInfo(sig(3), 150_000);
   const OLD = sigInfo(sig(2), 50_000);
   /** One endpoint; `lists` are the histories of the backends that answer it in turn. */
-  const node = (lists: Entry[][], o: { height?: number; oldHeight?: number | null; list?: () => RpcError | undefined } = {}) => {
+  const node = (lists: Entry[][], o: { height?: number; oldHeight?: number | null; alive?: boolean; list?: () => RpcError | undefined } = {}) => {
     let turn = 0;
     return mockNetwork({
       rpc: {
         getEpochInfo: () => tip(o.height),
+        isBlockhashValid: () => rpcContext(o.alive ?? false),
         getSignatureStatuses: ([hashes]) =>
           rpcContext(
             (hashes as string[]).map((h) => (lists.some((l) => l.some((e) => e.signature === h && e.slot > 0)) && !o.list ? status("finalized") : null)),
@@ -571,6 +594,11 @@ describe("provesNeverLanded", () => {
     expect(net.calls("getSignaturesForAddress")[0]!.params[1]).toEqual({ limit: 100, minContextSlot: 220_000 });
   });
 
+  it("is false while a node still takes its blockhash, whatever height it was said to end at", async () => {
+    node([[NEW, OLD]], { alive: true });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
   it("is false when it landed, whether it succeeded or failed", async () => {
     node([[{ ...sigInfo(ours, 90_000, { InstructionError: [3, { Custom: 6020 }] }) }, OLD]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
@@ -595,9 +623,60 @@ describe("provesNeverLanded", () => {
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
   });
 
-  it("is false when any configured endpoint does not answer, or rate limits", async () => {
-    node([[NEW, OLD]]);
-    expect(await driver({ fallbackRpcUrls: ["https://archive.example/"] }).provesNeverLanded(signed, from)).toBe(false);
+  const silent = () => vi.stubGlobal("fetch", async () => Promise.reject(new Error("connect ECONNREFUSED")));
+
+  it("is true on one endpoint's complete list while another pruned the time or is dead: they abstain, whichever is first", async () => {
+    const complete = () => node([[NEW, OLD]]);
+    for (const abstains of [
+      () => node([[]]),
+      () => node([[NEW]]),
+      silent,
+      () => node([[NEW, OLD]], { list: () => new RpcError(-32601, "Method not found") }),
+    ]) {
+      expect(await twoEndpoints(complete, abstains).provesNeverLanded(signed, from)).toBe(true);
+      expect(await twoEndpoints(abstains, complete).provesNeverLanded(signed, from)).toBe(true);
+    }
+  });
+
+  it("is true although another endpoint accepts requests and never answers them", async () => {
+    // AbortSignal.timeout runs on a real clock. The other endpoint is asked before this one's time is over, not after.
+    let over = false;
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const c = new AbortController();
+      setTimeout(() => {
+        over = true;
+        c.abort(new Error("timeout"));
+      }, 300);
+      return c.signal;
+    });
+    const hangs = () =>
+      vi.stubGlobal(
+        "fetch",
+        (_: string, init: RequestInit) => new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))),
+      );
+    let askedInTime = false;
+    const complete = () =>
+      node([[NEW, OLD]], {
+        list: () => {
+          askedInTime = !over;
+          return undefined;
+        },
+      });
+    const proof = twoEndpoints(hangs, complete).provesNeverLanded(signed, from);
+    expect(await proof).toBe(true);
+    expect(askedInTime).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it("is false when any endpoint says it landed, whatever the others prove", async () => {
+    const complete = () => node([[NEW, OLD]]);
+    const landed = () => node([[NEW, sigInfo(ours, 90_000)]]);
+    expect(await twoEndpoints(complete, landed).provesNeverLanded(signed, from)).toBe(false);
+    expect(await twoEndpoints(landed, complete).provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when no endpoint has a complete list, or none answers", async () => {
+    expect(await twoEndpoints(() => node([[NEW]]), silent).provesNeverLanded(signed, from)).toBe(false);
     node([[NEW, OLD]], { list: () => new RpcError(429, "Too many requests") });
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
     mockNetwork({ rpc: {} });

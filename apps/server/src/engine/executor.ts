@@ -33,7 +33,7 @@ import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
-import { isPotFunded, movesMoney, settleUnspent } from "./settlement.ts";
+import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
@@ -1732,6 +1732,17 @@ export class Executor {
     const out = status.amountOut ?? (isTransfer(e) ? BigInt(e.amountIn) : null);
     // Only a measured amount is a receipt. Without one the guaranteed minimum is stored and flagged as such.
     const confirmed = e;
+    // What the swap that landed spent. A record of an older version doesn't say, and the row may hold a later attempt's smaller amount:
+    // the whole share counts as spent then, so nothing goes back to the pot on a guess.
+    const spent = record.amountIn ?? (!isTransfer(e) && isPotFunded(e) ? potAmount(e).toString() : undefined);
+    if (record.amountIn === undefined && spent !== undefined && spent !== e.amountIn) {
+      this.bus.log(
+        "warn",
+        "executor.spent_unknown",
+        `${record.label} ${record.signed.hash} landed, signed by a version that did not store its amount: all ${spent} of ${e.assetIn} counts as spent (the last plan said ${e.amountIn})`,
+        { executionId: e.id, txHash: record.signed.hash },
+      );
+    }
     // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
     e = this.store.transaction(() => {
       const row = this.saveWithParams(
@@ -1744,7 +1755,7 @@ export class Executor {
           error: null,
           // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
           ...(!isTransfer(confirmed) && record.delivery ? { delivery: record.delivery } : {}),
-          ...(record.amountIn ? { amountIn: record.amountIn } : {}),
+          ...(spent !== undefined ? { amountIn: spent } : {}),
         },
         // Money an older version wrote off was a later attempt's, not of the swap that landed.
         isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined, unbackedAmount: undefined },

@@ -84,6 +84,17 @@ export function driver(overrides: Partial<SolanaDriverOptions> = {}): SolanaDriv
   return new SolanaDriver({ chain: "solana", rpcUrl: RPC_URL, commitment: "confirmed", jupiterMinIntervalMs: 0, ...overrides });
 }
 
+const OTHER_URL = "https://archive.example/";
+/** A driver with two endpoints: each answers as the network that its own setup (a mockNetwork call) made. */
+export function twoEndpoints(first: () => unknown, second: () => unknown): SolanaDriver {
+  const answers = [first, second].map((setup) => {
+    setup();
+    return globalThis.fetch;
+  });
+  vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) => answers[String(url).startsWith(OTHER_URL) ? 1 : 0]!(RPC_URL, init));
+  return driver({ fallbackRpcUrls: [OTHER_URL] });
+}
+
 export const rpcContext = <T>(value: T) => ({ context: { slot: 1 }, value });
 
 interface BalanceFixture {

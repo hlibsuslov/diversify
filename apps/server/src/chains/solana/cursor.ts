@@ -13,8 +13,8 @@ export interface ScanCursor {
    * node serves holds up neither the scan of everything after it nor the RPC budget, and its deposit is still found later.
    */
   retry?: Record<string, { slot: string; attempts: number; nextAt: number }>;
-  /** Blocks since `height` that no node listed completely yet: looks at every endpoint so far, and when the next is due. */
-  gap?: { tries: number; nextAt: number };
+  /** Blocks since `height` that no node listed completely yet: looks at every endpoint so far, when the next is due, and since when. */
+  gap?: { tries: number; nextAt: number; since?: number };
 }
 
 const StoredCursor = z.object({
@@ -22,7 +22,7 @@ const StoredCursor = z.object({
   height: z.string().regex(/^\d+$/),
   sigs: z.record(z.string(), z.string()),
   retry: z.record(z.string(), z.object({ slot: z.string().regex(/^\d+$/), attempts: z.number().int(), nextAt: z.number() })).optional(),
-  gap: z.object({ tries: z.number().int(), nextAt: z.number() }).optional(),
+  gap: z.object({ tries: z.number().int(), nextAt: z.number(), since: z.number().optional() }).optional(),
 });
 
 export function encodeCursor(cursor: ScanCursor): string {

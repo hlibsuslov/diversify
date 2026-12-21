@@ -248,7 +248,7 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Issuer (tokenized stocks) | Halt, freeze, premium off-hours | Halt flag and premium rule defer the buy | Freeze after purchase |
 | MEV | Sandwich the swap | `minOut` from slippage, price-impact limit, short deadlines | Loss up to the configured slippage on every Ethereum swap through the public mempool |
 | Compromised RPC | Fake deposits, fake quotes, fake balances | Deposit dedupe; balance clamp; simulation; pinned routers; `minOut` enforced on-chain | A lying RPC can invent a deposit (the pot then spends real balance) and return a low quote that sets a low `minOut`; one RPC is trusted at a time (fallbacks are for availability, not cross-checking) |
-| Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
+| Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; its expiry comes from our own node, and an order id from /execute counts only with the wallet's signature in that transaction; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
 | Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
@@ -277,6 +277,11 @@ taxes or freezes transfers, will be bought if the user chose it.
    (`engine/address-book.ts`).
 6. **Single-RPC trust.** Recommendation: optional quorum reads (two RPCs agree on head, deposits and quotes) for
    deposit detection and before signing; document using a private RPC.
+   The proof that a transaction never landed, which returns money to the pot and allows a replacement, also rests on one endpoint:
+   its complete list of the wallet's transactions is believed when no other endpoint says "landed" (public nodes keep only days, so
+   asking for agreement would leave an idle wallet without any proof). An endpoint that hides one transaction from an otherwise
+   complete list, while the others are silent or pruned that time, could make the engine buy twice; with one endpoint configured
+   nothing cross-checks it.
 7. **Public-mempool MEV on Ethereum.** Recommendation: support a private transaction endpoint (Flashbots Protect,
    MEV Blocker) as the broadcast RPC and document it; keep slippage tight for liquid pairs.
 8. **Spam deposits under an "any token" trigger** (new strategies created in the panel pay with the chain's
