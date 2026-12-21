@@ -41,10 +41,7 @@ const BUY: Record<string, readonly [string, string][]> = {
     [defer("NVDA: no current extended-hours reference share price from any source"), "DVF-BUY-013"],
     [defer("NVDA: outside the regular US session two independent current reference prices are needed; 1 found"), "DVF-BUY-013"],
     [defer("NVDA: reference prices disagree by 3.10% (finnhub 180, pyth 186)"), "DVF-BUY-017"],
-    [
-      defer("NVDA: a corporate action changes the shares per token to 10 at 2026-12-22T14:30:00.000Z (split); buys wait until it applied"),
-      "DVF-BUY-018",
-    ],
+    [defer("NVDA: a corporate action changes the shares per token to 10 at 2026-12-22T14:30:00.000Z (split); buys wait until it applied"), "DVF-BUY-018"],
     [defer("NVDA: how many shares one token is can't be told (no multiplier)"), "DVF-BUY-013"],
     ["Waiting for the US market to open (stock leg): buys from 2026-12-21 14:30 UTC", "DVF-BUY-010"],
   ],
@@ -66,13 +63,12 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["The vault doesn't allow buying 0xabc; sign the policy update in Wallets", "DVF-TX-010"],
     ["Strategy was disabled or deleted", "DVF-BUY-022"],
     ["USD price unavailable; USD limits can't be checked (retrying)", "DVF-FND-006"],
-    [
-      "Not bought: the conversion can't be valued in dollars right now, so its confirmed fee and premium limits can't be checked",
-      "DVF-FND-006",
-    ],
+    ["Not bought: the conversion can't be valued in dollars right now, so its confirmed fee and premium limits can't be checked", "DVF-FND-006"],
     ["Not bought: the price moved below what the owner confirmed (at least 10 out for 5 in, less than the confirmed bound)", "DVF-BUY-004"],
     [
-      defer("direct delivery to 0x12…34 isn't available on this route (the output is not an SPL token) and this strategy doesn't allow buying first and sending on"),
+      defer(
+        "direct delivery to 0x12…34 isn't available on this route (the output is not an SPL token) and this strategy doesn't allow buying first and sending on",
+      ),
       "DVF-BUY-020",
     ],
     [defer("the recipient 0x12…34 is no longer in the address book"), "DVF-TX-011"],
@@ -102,15 +98,15 @@ const BUY: Record<string, readonly [string, string][]> = {
   ],
   "engine/scheduler.ts": [
     ["The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot", "DVF-TX-001"],
-    [
-      "Paused until 14:05 UTC: retry storm: 12 buys planned in the last hour and none went through; the money stays in the pot",
-      "DVF-BUY-023",
-    ],
+    ["Paused until 14:05 UTC: retry storm: 12 buys planned in the last hour and none went through; the money stays in the pot", "DVF-BUY-023"],
     ["Paused until 14:05 UTC: fee ~$0.50 is too high for a $10.00 buy (over the 2% limit, $0.20)", "DVF-FND-003"],
     ["Paused until 00:00 UTC: Daily cap of $50 reached", "DVF-FND-004"],
     ["Waiting for a SOL price to check the fee limit", "DVF-FND-006"],
     ["Waiting for a USD price to check the minimum batch", "DVF-FND-006"],
-    ["Waiting for SOL: each token new to the wallet needs ~0.002 SOL of account rent (a refundable deposit), more than the wallet can spare above its gas reserve", "DVF-FND-002"],
+    [
+      "Waiting for SOL: each token new to the wallet needs ~0.002 SOL of account rent (a refundable deposit), more than the wallet can spare above its gas reserve",
+      "DVF-FND-002",
+    ],
     ["Waiting for the US market session: the pot's money is kept for NVDA; next check 2026-12-21 14:30 UTC", "DVF-BUY-010"],
     ["US market closed: the basket holds stocks, buying resumes 2026-12-21 14:30 UTC", "DVF-BUY-010"],
   ],
@@ -126,6 +122,16 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["Attempt 1 failed: The order is older than 20 seconds; quoting again", "DVF-BUY-019"],
     ["Tracking ex_1: The RPC provider is rate limiting requests; checking again in 30 s.", "DVF-RPC-001"],
     ["Solana RPC HTTP 429 Too Many Requests", "DVF-RPC-001"],
+    // The SDK's HTTP transport error without its decoder (@solana/errors, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR): 29 in 14 days.
+    ["Attempt 1 failed: Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002`", "DVF-RPC-003"],
+    // 6002 with no program named, and a pool's own 6016 (Raydium CLMM): neither is Jupiter's slippage.
+    ['Simulation failed (swap): {"InstructionError":[3,{"Custom":6002}]}', "DVF-BUY-007"],
+    [
+      "Simulation failed: the venue program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK failed, error 6016 (0x1780). A venue inside the route failed",
+      "DVF-BUY-005",
+    ],
+    ["Jupiter quote failed (HTTP 400): The token IBMx is not tradable", "DVF-BUY-002"],
+    ["Balance is within the gas reserve (SOL)", "DVF-FND-002"],
   ],
   "chains/evm, chains/solana": [
     ["Uniswap's transaction fails the safety check: The swap takes a fee", "DVF-BUY-015"],
@@ -167,7 +173,10 @@ const TRANSFER: Record<string, readonly [string, string][]> = {
 };
 
 describe("every reachable failure has a specific code", () => {
-  for (const [area, groups] of [["buy", BUY], ["transfer", TRANSFER]] as const)
+  for (const [area, groups] of [
+    ["buy", BUY],
+    ["transfer", TRANSFER],
+  ] as const)
     for (const [file, cases] of Object.entries(groups))
       it(`${area}: ${file}`, () => {
         for (const [text, code] of cases) {
@@ -178,11 +187,16 @@ describe("every reachable failure has a specific code", () => {
 
   it("the errors the code throws, built by their own classes", () => {
     const of = (err: Error) => errorCodeOf(err.message);
-    expect(of(new MarketOffTwapError("The pool pays 5 but the vault's TWAP guard requires at least 6: the market is off its recent average, skip this trade"))).toBe(
-      "DVF-BUY-021",
-    );
     expect(
-      of(new VaultPoolsNotAllowedError("The vault only routes through pools its owner allowlisted, and no route from A to B uses one: sign the policy update (setPools)", [])),
+      of(new MarketOffTwapError("The pool pays 5 but the vault's TWAP guard requires at least 6: the market is off its recent average, skip this trade")),
+    ).toBe("DVF-BUY-021");
+    expect(
+      of(
+        new VaultPoolsNotAllowedError(
+          "The vault only routes through pools its owner allowlisted, and no route from A to B uses one: sign the policy update (setPools)",
+          [],
+        ),
+      ),
     ).toBe("DVF-TX-010");
     expect(of(new NotTokenError("0xabc is not an ERC-20 token on BNB Smart Chain (decimals() failed)"))).toBe("DVF-BUY-002");
     expect(of(new DirectUnsupportedError("the output is not an SPL token mint"))).toBe("DVF-BUY-020");
@@ -218,7 +232,11 @@ describe("every reachable failure has a specific code", () => {
 
   it("a venue's own error 6001 is the venue's, not Jupiter's slippage", () => {
     const raw = "Instruction 3: custom program error: 0x1771";
-    const venue = new SwapSimulationError("Simulation failed", raw, programFailure(raw, ["Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc failed: custom program error: 0x1771"]));
+    const venue = new SwapSimulationError(
+      "Simulation failed",
+      raw,
+      programFailure(raw, ["Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc failed: custom program error: 0x1771"]),
+    );
     expect(errorCodeOf(venue.message)).toBe("DVF-BUY-005");
   });
 

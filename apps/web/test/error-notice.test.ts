@@ -62,7 +62,7 @@ describe("ErrorGroups", () => {
     expect(html).toContain("×3");
     expect(html).toContain("Solana, BNB Chain");
     expect(html).toContain("+1 more");
-    expect(html).not.toContain("Waiting for gas");
+    expect(html).not.toContain("No coin for network fees");
   });
 
   it("renders nothing without a coded failure", () => {

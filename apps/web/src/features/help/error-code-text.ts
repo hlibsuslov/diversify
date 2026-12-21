@@ -1,4 +1,4 @@
-import { errorCodeInfo, type ErrorCodeInfo } from "@diversify/shared";
+import { errorCodeInfo, fixValueText, type ErrorCodeInfo, type ErrorFixOption, type FixId } from "@diversify/shared";
 import type { Locale } from "@/lib/i18n";
 
 type Text = Pick<ErrorCodeInfo, "title" | "meaning" | "action"> & { notes?: readonly string[] };
@@ -135,9 +135,10 @@ export const ERROR_CODES_UK: Record<string, Text> = {
     action: "Поповніть монету гаманця або монету мережі для газу.",
   },
   "DVF-FND-002": {
-    title: "Чекає газу",
-    meaning: "Монета газу на гаманці на рівні резерву.",
-    action: "Надішліть на гаманець трохи монети мережі.",
+    title: "Бракує монети на комісію",
+    meaning: "На гаманці замало власної монети мережі (SOL, BNB, ETH), щоб сплатити комісію.",
+    action: "Надішліть на гаманець трохи цієї монети: одне поповнення зніме всі покупки, що її чекають.",
+    notes: ["У Solana кожен новий для гаманця токен потребує ще близько 0.002 SOL оренди рахунка; це застава, яку повертають."],
   },
   "DVF-FND-003": {
     title: "Комісія вища за ліміт",
@@ -316,6 +317,38 @@ export const ERROR_CODES_UK: Record<string, Text> = {
     action: "Якщо повторюється, повідомте про неї з її текстом.",
   },
 };
+
+type FixText = { title: string; tradeoff: string };
+/** What each fix does and costs, in Ukrainian; English comes with the suggestion itself (packages/shared/src/error-fixes.ts). */
+export const FIX_TEXT_UK: Record<FixId, FixText> = {
+  wait_retry: { title: "Зачекати", tradeoff: "Рушій спробує знову сам; гроші лишаються на місці." },
+  wait_session: { title: "Дочекатися сесії в США", tradeoff: "Тоді ціна зазвичай найближча до акції; гроші чекають у банку." },
+  wait_gather: { title: "Дати грошам накопичитися", tradeoff: "Одна більша покупка дешевша за кілька малих, але буде пізніше." },
+  raise_slippage: { title: "Підняти ліміт прослизання", tradeoff: "Пройде більше покупок, але кожна може бути до {value} гірша за котирування." },
+  raise_impact: { title: "Підняти ліміт впливу на ціну", tradeoff: "Покупка пройде, але може зрушити ціну проти вас до {value}." },
+  smaller_buys: { title: "Купувати меншими частинами", tradeoff: "Менше рухає ціну; більше комісій і часу." },
+  larger_buys: { title: "Підняти найменшу покупку", tradeoff: "Стала вартість маршруту важить менше; покупки рідші." },
+  raise_premium: { title: "Підняти ліміт премії", tradeoff: "Купите раніше, але заплатите до {value} понад ціну акції." },
+  raise_fee: { title: "Підняти ліміт комісії", tradeoff: "Купите раніше, але до {value} кожної покупки піде на комісії." },
+  lower_min_trade: { title: "Знизити найменшу покупку", tradeoff: "Купує раніше; комісії забирають більшу частку." },
+  lower_liquidity: { title: "Знизити мінімум пулу", tradeoff: "Дозволяє тонший пул, ціну якого легше зрушити." },
+  daily_cap: { title: "Змінити денну межу", tradeoff: "За день можна купити більше; без зміни продовжиться завтра." },
+  pricing_hours: { title: "Змінити час купівлі акцій", tradeoff: "Поза сесією США покупки часто дорожчі." },
+  add_gas: { title: "Додати монету на комісії", tradeoff: "Одне невелике поповнення зніме всі покупки, що її чекають." },
+  add_funds: { title: "Поповнити гаманець", tradeoff: "На гаманці менше, ніж потрібно." },
+  unlock_vault: { title: "Розблокувати сховище", tradeoff: "Усе, що чекає підпису, піде далі одразу." },
+  other_issuer: { title: "Вибрати іншого емітента", tradeoff: "Та сама акція від іншого емітента, зі своїми пулами й ціною." },
+  replace_token: { title: "Замінити токен", tradeoff: "Збої припиняться; кошик зміниться." },
+  open: { title: "Відкрити, де це налаштовано", tradeoff: "Само не минеться." },
+};
+
+/** A fix's title and trade-off in the panel's language. */
+export function fixText(fix: ErrorFixOption, locale: Locale): FixText {
+  if (locale !== "uk") return fix;
+  const { title, tradeoff } = FIX_TEXT_UK[fix.id];
+  const s = fix.setting;
+  return { title, tradeoff: s && s.suggested !== null ? tradeoff.replace("{value}", fixValueText(s.suggested, s.unit)) : tradeoff };
+}
 
 /** A code's title, meaning and action in the panel's language. */
 export function errorCodeText(code: string, locale: Locale): Text {

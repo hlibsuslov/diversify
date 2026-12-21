@@ -29,4 +29,7 @@ export * from "./liquidity-status.ts";
 export * from "./redact.ts";
 export * from "./error-codes.ts";
 export * from "./error-groups.ts";
+export * from "./error-fixes.ts";
+export * from "./error-report.ts";
+export * from "./failure-facts.ts";
 export * from "./market-data.ts";
