@@ -405,6 +405,10 @@ route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
   return db.settings;
 });
+route("PATCH", "/settings/key-sends", ({ body }) => {
+  Object.assign(db.settings.keySends, body);
+  return db.settings;
+});
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
 route("POST", "/crosschain/lanes/preview", ({ body }) => {
   const req = LanePreviewRequest.safeParse(body);

@@ -2207,6 +2207,7 @@ export function buildSettings(): Settings {
     defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: true, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
+    keySends: { dailyUsd: 500 },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },

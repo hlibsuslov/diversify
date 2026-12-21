@@ -48,6 +48,7 @@ test("integrations: the setup template is per client and never holds a key", asy
 test("integrations: a Read key is created at once, its secret shown once and gone after", async ({ page }) => {
   await page.goto("/settings/integrations");
   await page.getByLabel(t("settings.keys.name")).fill("E2E reader");
+  await page.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
 
   const dialog = page.getByRole("dialog", { name: t("settings.keys.copyTitle") });
@@ -62,8 +63,8 @@ test("integrations: a Read key is created at once, its secret shown once and gon
   await expect(keysTable(page).getByRole("row")).toHaveCount(4);
   await expect(keysTable(page)).toContainText("E2E reader");
   await expect(page.locator("body")).not.toContainText(value);
-  // The form is back to the lowest level.
-  await expect(page.getByRole("radio", { name: t("settings.keys.scopeRead") })).toHaveAttribute("aria-checked", "true");
+  // The form is back to the level it offers first.
+  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
 });
 
 test("integrations: an Admin key asks first and lists what it may and may never do", async ({ page }) => {
@@ -88,6 +89,31 @@ test("integrations: an Admin key asks first and lists what it may and may never 
   await expect(page.getByRole("dialog", { name: t("settings.keys.copyTitle") })).toBeVisible();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E admin" })).toContainText(t("settings.keys.scopeAdmin"));
+});
+
+test("integrations: Full is offered first, says what it may and never may, and its daily limit is saved", async ({ page }) => {
+  await page.goto("/settings/integrations");
+  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText(t("settings.keys.canFull"))).toBeVisible();
+  await expect(page.getByText(t("settings.keys.neverFull"))).toBeVisible();
+
+  const limit = page.getByLabel(t("settings.keys.sendLimit"), { exact: true });
+  await expect(limit).toHaveValue("500");
+  await limit.fill("-1");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(page.getByText(t("settings.keys.sendLimitRange"))).toBeVisible();
+  await limit.fill("250");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(page.getByText(t("settings.keys.sendLimitSaved"))).toBeVisible();
+  await expect(limit).toHaveValue("250");
+
+  await page.getByLabel(t("settings.keys.name")).fill("E2E full");
+  await page.getByRole("button", { name: t("settings.keys.create") }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText(t("settings.keys.neverFull"));
+  await confirm.getByRole("button", { name: t("settings.keys.create") }).click();
+  await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+  await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E full" })).toContainText(t("settings.keys.scopeFull"));
 });
 
 test("integrations: revoking names the key and can be cancelled", async ({ page }) => {

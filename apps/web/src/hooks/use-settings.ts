@@ -1,9 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { defaultSources, type CrossChainSettingsPatch, type RpcTestRequest, type RpcTestResult, type Settings, type SourcesPatch } from "@diversify/shared";
+import {
+  defaultSources,
+  type CrossChainSettingsPatch,
+  type KeySendSettings,
+  type RpcTestRequest,
+  type RpcTestResult,
+  type Settings,
+  type SourcesPatch,
+} from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
-export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain">>;
+export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends">>;
 
 export function useSettings() {
   return useQuery({ queryKey: qk.settings, queryFn: () => api.get<Settings>("/settings") });
@@ -43,3 +51,6 @@ export const useTestRpc = () =>
 
 /** Owner-only: whether bridges may run at all, and the bounds a route must stay within. */
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
+
+/** Owner-only: the most API keys may send in 24 hours. */
+export const useSetKeySends = () => useSettingsMutation((v: KeySendSettings) => api.patch("/settings/key-sends", v));

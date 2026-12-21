@@ -17,12 +17,13 @@ import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { keyRef, needsConfirmation } from "./integrations-model";
+import { KeySendLimit } from "./key-send-limit";
 import { ScopeBadge, SCOPES } from "./scope-badge";
 import { SettingsPanel, SettingsSection, SURFACE } from "./settings-section";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
 
-/** What a level may do, and (for Admin) what it never may: said before the key exists. */
+/** What a level may do, and (for Admin and Full) what it never may: said before the key exists. */
 function ScopeRights({ scope }: { scope: ApiKeyScope }) {
   const t = useT();
   const s = SCOPES.find((x) => x.value === scope) ?? SCOPES[0]!;
@@ -40,8 +41,9 @@ function ScopeRights({ scope }: { scope: ApiKeyScope }) {
 }
 
 /**
- * API keys for scripts and MCP clients. Apply model: a Read key is created at once; a key that can change things (Control,
- * Admin) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
+ * API keys for scripts and MCP clients. Full access is offered first: only the owner can create a key, and what it may send is bounded on
+ * the server (ADR 0009). Apply model: a Read key is created at once; a key that can change things (Control,
+ * Admin, Full) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
  * purpose, is never stored, and leaves memory when it closes; the list shows a masked key and a safe id. Revoking asks first
  * and names the key.
  */
@@ -51,7 +53,7 @@ export function ApiKeysCard() {
   const create = useCreateApiKey();
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<ApiKeyScope>("read");
+  const [scope, setScope] = useState<ApiKeyScope>("full");
   const [confirming, setConfirming] = useState(false);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
@@ -61,7 +63,7 @@ export function ApiKeysCard() {
     const key = await create.mutateAsync({ name: name.trim(), scope });
     setCreated(key);
     setName("");
-    setScope("read");
+    setScope("full");
   }
 
   function submit(e: FormEvent) {
@@ -121,6 +123,8 @@ export function ApiKeysCard() {
           </div>
         </form>
       </SettingsPanel>
+
+      <KeySendLimit />
 
       {keys.isPending ? (
         <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.keys.loading")} />
