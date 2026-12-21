@@ -192,7 +192,7 @@ export interface ConvertQueue {
   maxFeePct: number;
   /** Asked for by an API key (ADR 0009): what each input counts toward the cap, by asset. */
   keySend?: { keyId: string; request: string; usd: ReadonlyMap<string, number> };
-  /** By an API key too: what each swapped input counts toward the limit for buying by keys, by asset. */
+  /** By an API key too: what each input counts toward the limit for buying by keys, by asset: the swapped, and one sent as it is that funds a strategy. */
   keyBuys?: ReadonlyMap<string, KeyBuy>;
 }
 
@@ -240,6 +240,7 @@ export function queueConvert(
           mode,
           ...(leg.feeReserve ? { feeReserve: leg.feeReserve } : {}),
           ...(keySend ? { keySend } : {}),
+          ...(q.keyBuys?.has(leg.asset) ? { keyBuy: q.keyBuys.get(leg.asset)! } : {}),
         });
         executions.push(store.getExecution(queued.id)!);
         continue;

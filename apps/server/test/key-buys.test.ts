@@ -11,6 +11,8 @@ import {
   type ConvertPreview,
   type Execution,
   type Run,
+  type SendPreview,
+  type SendResult,
   type Settings,
   type Strategy,
   type StrategyFundResult,
@@ -23,6 +25,7 @@ import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { keyBuyLimit, keyBuyOf } from "../src/engine/key-buys.ts";
 import { keySendLimit } from "../src/engine/key-sends.ts";
+import { planDeposit } from "../src/engine/planner.ts";
 import { settleUnspent } from "../src/engine/settlement.ts";
 
 // ADR 0009: what API keys of any scope spend on buying and funding strategies stays within the owner's daily limit, all keys together.
@@ -181,7 +184,7 @@ describe("every way a key can start a purchase", () => {
     "POST /api/executions/cancel-held",
     "POST /api/runs",
     "POST /api/runs/:id/confirm",
-    // Its own limit (key-sends.ts).
+    // Its own limit (key-sends.ts); one that funds a strategy counts here too, below.
     "POST /api/send/execute",
     "POST /api/settings/kill-switch",
     "POST /api/strategies",
@@ -343,7 +346,110 @@ describe("what counts", () => {
   });
 });
 
+describe("money a key sends to a strategy's wallet", () => {
+  let other: Wallet;
+  let sends = 0;
+  beforeEach(async () => {
+    other = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Other" })).body;
+    app.chains.mock.injectDeposit(other.address, mUSD, 1_000_000_000n);
+    app.chains.mock.injectDeposit(other.address, mETH, E18);
+    app.chains.mock.injectDeposit(other.address, NATIVE, E18);
+  });
+  const preview = (usd: number, asset = mUSD) =>
+    call<SendPreview>("POST", "/api/send/preview", { walletId: other.id, asset, amount: USD(usd), to: { kind: "wallet", walletId: w.id } }, full);
+  const execute = (p: SendPreview) =>
+    call<SendResult>("POST", "/api/send/execute", { ...p.confirmation!, idempotencyKey: `send-${++sends}-abcdefgh`, confirm: true }, full);
+
+  it("counts toward buying as well as sending, once each, also while the strategy is off", async () => {
+    app.store.db.prepare("UPDATE strategies SET enabled = 0 WHERE id = ?").run(s.id);
+    const res = await execute((await preview(200)).body);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(used()).toBeCloseTo(200, 6);
+    expect(keySendLimit(app.store, "paper").usedUsd).toBeGreaterThanOrEqual(200);
+  });
+
+  it("is refused when the limit for buying is used up, at the preview and when it is queued", async () => {
+    const ready = (await preview(200)).body;
+    limit(199);
+    expect((await preview(200)).body).toMatchObject({ ready: false, confirmation: null, blockers: [{ code: "buy_limit" }] });
+    refused(await execute(ready));
+    expect(count()).toBe(0);
+    limit(0);
+    refused(await execute(ready));
+    expect(keySendLimit(app.store, "paper").usedUsd).toBe(0);
+  });
+
+  it("two at once can't both take the last of it", async () => {
+    const third = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Third" })).body;
+    app.chains.mock.injectDeposit(third.address, mUSD, 1_000_000_000n);
+    app.chains.mock.injectDeposit(third.address, NATIVE, E18);
+    app.store.updateSettings({ keySends: { dailyUsd: 5_000 } });
+    const there = await call<SendPreview>(
+      "POST",
+      "/api/send/preview",
+      { walletId: third.id, asset: mUSD, amount: USD(300), to: { kind: "wallet", walletId: w.id } },
+      full,
+    );
+    const all = await Promise.all([execute((await preview(300)).body), execute(there.body)]);
+    expect(all.map((r) => r.status).sort()).toEqual([200, 409]);
+    refused(all.find((r) => r.status === 409)! as unknown as { status: number; body: Err });
+    expect(used()).toBeCloseTo(300, 6);
+  });
+
+  it("not when the strategy doesn't take that asset, nor when no strategy uses the wallet", async () => {
+    limit(0);
+    expect((await execute((await preview(1, mETH)).body)).status).toBe(200);
+    app.store.db.prepare("UPDATE strategies SET enabled = 0, lifecycle = 'archived' WHERE id = ?").run(s.id);
+    expect((await execute((await preview(100)).body)).status).toBe(200);
+    expect(used()).toBe(0);
+  });
+
+  it("the deposit it becomes isn't counted again when a key runs the strategy", async () => {
+    const { body } = await execute((await preview(200)).body);
+    const hash = `0x${"ab".repeat(32)}`;
+    app.store.db.prepare("UPDATE executions SET status = 'confirmed', tx_hash = ? WHERE id = ?").run(hash, body.execution.id);
+    app.store.db
+      .prepare(
+        "INSERT INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, block_number, status, detected_at) VALUES ('d1', 'mock', ?, ?, 0, ?, ?, '1', 'confirmed', ?)",
+      )
+      .run(w.id, hash, mUSD, USD(200), new Date().toISOString());
+    expect(planDeposit(app.store, app.store.getWallet(w.id)!, app.store.getDeposit("d1")!)).toBe(1);
+    pot(50);
+    expect((await runNow()).status).toBe(200);
+    expect(used()).toBeCloseTo(250, 6);
+  });
+
+  it("a conversion sent there counts once: what is swapped, and what goes as it is", async () => {
+    const p = await call<ConvertPreview>(
+      "POST",
+      "/api/convert/preview",
+      { walletId: other.id, asset: mUSD, to: { kind: "wallet", walletId: w.id }, inputs: [{ asset: mUSD, amount: USD(100) }] },
+      full,
+    );
+    expect(p.body.ready, JSON.stringify(p.body.blockers)).toBe(true);
+    limit(99);
+    refused(await convertExecute(p.body));
+    limit(100);
+    expect((await convertExecute(p.body)).status).toBe(200);
+    expect(used()).toBeCloseTo(100, 6);
+  });
+});
+
 describe("at the edge of the limit", () => {
+  it("a limit of $0 also stops runs on money a key put in before; a send that funds nothing goes on", async () => {
+    await fund(300);
+    limit(0);
+    refused(await runNow());
+    expect(count()).toBe(0);
+    const p = await call<ConvertPreview>(
+      "POST",
+      "/api/convert/preview",
+      { walletId: w.id, asset: mUSD, to: { kind: "address", address: COLD }, inputs: [{ asset: mUSD, amount: USD(10) }] },
+      full,
+    );
+    expect((await convertExecute(p.body)).status, JSON.stringify(p.body.blockers)).toBe(200);
+  });
+
   it("a run larger than what is left is refused whole: no buy, the pot as it was", async () => {
     pot(501);
     refused(await runNow());
