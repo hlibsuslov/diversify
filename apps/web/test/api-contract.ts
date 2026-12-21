@@ -18,7 +18,10 @@ import {
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
+  AuthLinkChallengeRequest,
   AuthLinkRequest,
+  AuthSession,
+  AuthPasswordIfNeeded,
   AuthVerifyRequest,
   Balance,
   Basket,
@@ -191,8 +194,8 @@ export const ROUTES: Record<string, RouteContract> = {
   "POST /auth/link/challenge": {
     declared: "AuthChallenge",
     schema: AuthChallenge,
-    input: AuthChallengeRequest,
-    samples: () => [{ path: "/auth/link/challenge", body: { kind: "evm", address: EVM_ADDRESS } }],
+    input: AuthLinkChallengeRequest,
+    samples: () => [{ path: "/auth/link/challenge", body: { kind: "evm", address: EVM_ADDRESS, password: PASSWORD } }],
   },
   "POST /auth/link/verify": {
     declared: "z.array(AuthAdmin)",
@@ -203,10 +206,24 @@ export const ROUTES: Record<string, RouteContract> = {
   "DELETE /auth/admins/:kind/:address": {
     declared: "z.array(AuthAdmin)",
     schema: z.array(AuthAdmin),
+    input: AuthPasswordIfNeeded,
     samples: async (_s, call) => {
       await call("POST", "/auth/link/verify", { kind: "evm", address: EVM_ADDRESS, message: "Link", signature: SIGNATURE });
-      return [{ path: `/auth/admins/evm/${EVM_ADDRESS}` }];
+      return [{ path: `/auth/admins/evm/${EVM_ADDRESS}`, body: { password: PASSWORD } }];
     },
+  },
+  "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
+  "DELETE /auth/sessions/:id": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthPasswordIfNeeded,
+    samples: () => [{ path: "/auth/sessions/mock-session-1" }],
+  },
+  "DELETE /auth/sessions": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthPasswordIfNeeded,
+    samples: () => [{ path: "/auth/sessions", body: { password: PASSWORD } }],
   },
   "POST /auth/challenge": {
     declared: "AuthChallenge",

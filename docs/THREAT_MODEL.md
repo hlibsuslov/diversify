@@ -55,7 +55,16 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `DIVERSIFY_ALLOWED_HOSTS` (`config.ts`; design: `docs/design/tunnels.md`).
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
-  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
+  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min; per session once signed in, else per address).
+- **Sessions** end a fixed time after sign-in (`DIVERSIFY_SESSION_HOURS`, 12 by default). Signing in again from a browser ends the
+  one it had; the owner sees every signed-in browser in Settings › Account and can end it (one newer than the caller only with the
+  master password, so a stolen session cannot keep the owner out). `/api/stream` re-checks its session
+  or API key before every message, so an ended one stops receiving. Refused sign-ins are logged (`auth.refused`).
+- **Wrong master passwords** are counted per session across every route that takes one, 5 a minute (`api/password-gate.ts`): guesses
+  made with a stolen session do not pause the owner's.
+- **Removing an owner wallet** needs an owner session and the master password (once a vault exists); the wallet in use always stays.
+- **Another owner wallet** needs an owner session, that wallet's signature and the master password (once a vault exists), so a
+  stolen session cannot turn itself into a lasting owner. Review: `docs/design/auth-flow.md`.
 - **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched
   (the route pattern, else the percent-decoded path), never on the raw URL, so `/%61pi/vault` cannot slip past the
   owner-only and public-route lists. Absolute-form targets (`GET http://x/api/...`) are refused with 400. The `Host`
@@ -67,7 +76,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   carries a small inline boot script. The icon route (`/api/icons/...`) keeps its own, stricter
   `default-src 'none'; sandbox` policy, because an icon opened as a page of its own would be on the panel's origin.
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
-  `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
+  `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on. A message is accepted only on the host
+  it names.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
   mode, withdrawals, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
@@ -233,7 +243,7 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
 | Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
-| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change and new address-book entries | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
+| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change, new address-book entries and new sign-in wallets; the owner can end it from another browser | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
 | Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
 
 ## Known gaps and recommendations

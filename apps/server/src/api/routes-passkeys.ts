@@ -83,12 +83,14 @@ export function registerPasskeyRoutes(r: ZodApi, app: App, audit: (req: FastifyR
     },
     async (req) => {
       requireAdmin(req);
-      try {
-        await app.vault.verifyPassword(req.body.password);
-      } catch (err) {
-        audit(req, "Passkey registration refused: wrong password");
-        throw new HttpError(401, "wrong_password", (err as Error).message);
-      }
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(req.body.password),
+        (err) => {
+          audit(req, "Passkey registration refused: wrong password");
+          return new HttpError(401, "wrong_password", (err as Error).message);
+        },
+      );
       return guarded(req, "Passkey registration refused", () => passkeys.registrationOptions(by(req), origin(req)));
     },
   );

@@ -4,7 +4,9 @@ import type { AuthAdmin, AuthChallenge as AuthChallengeSchema } from "@diversify
 import { api, ApiError } from "@/lib/api";
 import { base58Encode } from "@/lib/base58";
 import { tNow } from "@/lib/i18n";
+import { forgetAllButSession } from "@/hooks/use-session";
 import { qk } from "@/lib/query-keys";
+import { rememberWallet } from "./last-wallet";
 import { SIGN_IN_WALLETS_KEY } from "./sign-in-wallets";
 import { discoveredWallets, type DiscoveredWallet, type EvmWallet, type SolanaWallet, type WalletKind } from "./wallet-discovery";
 
@@ -13,7 +15,7 @@ export type { WalletKind } from "./wallet-discovery";
 type Challenge = z.infer<typeof AuthChallengeSchema>;
 
 /** Why a sign-in attempt stopped. The sign-in screen picks its icon, title and placement from this. */
-export type SignInFailure = "rejected" | "pending" | "noAccount" | "wrongCode" | "notOwner" | "generic";
+export type SignInFailure = "rejected" | "pending" | "noAccount" | "wrongCode" | "wrongPassword" | "notOwner" | "generic";
 
 export class WalletSignInError extends Error {
   readonly reason: SignInFailure;
@@ -37,6 +39,9 @@ function explain(err: unknown): WalletSignInError {
   if (err instanceof ApiError) {
     if (err.code === "setup_code_required" || /setup code/i.test(err.message)) return new WalletSignInError("wrongCode", tNow("auth.walletErrors.wrongCode"));
     if (/not an owner/i.test(err.message)) return new WalletSignInError("notOwner", tNow("auth.walletErrors.notOwner"));
+    if (err.code === "wrong_password") return new WalletSignInError("wrongPassword", tNow("auth.vault.wrongPassword"));
+    if (err.status === 429) return new WalletSignInError("generic", tNow("auth.vault.tooManyAttempts"));
+    if (/^challenge/i.test(err.message)) return new WalletSignInError("generic", tNow("auth.walletErrors.expired"));
     return new WalletSignInError("generic", err.message);
   }
   const e = err as { code?: number; message?: string } | undefined;
@@ -50,13 +55,14 @@ function explain(err: unknown): WalletSignInError {
 type Purpose = "signin" | "link";
 const CHALLENGE_PATH: Record<Purpose, string> = { signin: "/auth/challenge", link: "/auth/link/challenge" };
 
-async function requestChallenge(purpose: Purpose, kind: WalletKind, address: string): Promise<Challenge> {
-  return api.post<Challenge>(CHALLENGE_PATH[purpose], { kind, address });
+/** Linking sends the master password with it: the server checks it before the wallet is asked to sign. */
+async function requestChallenge(purpose: Purpose, kind: WalletKind, address: string, password?: string): Promise<Challenge> {
+  return api.post<Challenge>(CHALLENGE_PATH[purpose], { kind, address, ...(password && { password }) });
 }
 
 type Signed = { address: string; challenge: Challenge; signature: string };
 
-async function signWithEvm(wallet: EvmWallet, purpose: Purpose): Promise<Signed> {
+async function signWithEvm(wallet: EvmWallet, purpose: Purpose, password?: string): Promise<Signed> {
   const eth = wallet.provider;
   // Linking adds a second wallet, so let the owner pick the account instead of reusing the connected one.
   if (purpose === "link") {
@@ -67,21 +73,22 @@ async function signWithEvm(wallet: EvmWallet, purpose: Purpose): Promise<Signed>
   const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
   const address = accounts[0];
   if (!address) throw new WalletSignInError("noAccount", tNow("auth.walletErrors.noAccount"));
-  const challenge = await requestChallenge(purpose, "evm", address);
+  const challenge = await requestChallenge(purpose, "evm", address, password);
   const hexMessage = toHex(new TextEncoder().encode(challenge.message));
   const signature = (await eth.request({ method: "personal_sign", params: [hexMessage, address] })) as string;
   return { address, challenge, signature };
 }
 
-async function signWithSolana(wallet: SolanaWallet, purpose: Purpose): Promise<Signed> {
+async function signWithSolana(wallet: SolanaWallet, purpose: Purpose, password?: string): Promise<Signed> {
   const session = await wallet.connect({ fresh: purpose === "link" });
   if (!session) throw new WalletSignInError("noAccount", tNow("auth.walletErrors.noAccount"));
-  const challenge = await requestChallenge(purpose, "solana", session.address);
+  const challenge = await requestChallenge(purpose, "solana", session.address, password);
   const signature = await session.signMessage(new TextEncoder().encode(challenge.message));
   return { address: session.address, challenge, signature: base58Encode(signature) };
 }
 
-const signWith = (wallet: DiscoveredWallet, purpose: Purpose) => (wallet.kind === "evm" ? signWithEvm(wallet, purpose) : signWithSolana(wallet, purpose));
+const signWith = (wallet: DiscoveredWallet, purpose: Purpose, password?: string) =>
+  wallet.kind === "evm" ? signWithEvm(wallet, purpose, password) : signWithSolana(wallet, purpose, password);
 
 /** Challenge, sign in the chosen wallet, verify. `setupCode` is only needed for the very first (owner) sign-in. */
 export function useWalletSignIn() {
@@ -96,18 +103,24 @@ export function useWalletSignIn() {
         throw explain(err);
       }
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.session }),
+    onSuccess: (_data, { wallet }) => {
+      rememberWallet(wallet);
+      forgetAllButSession(qc);
+      return qc.invalidateQueries({ queryKey: qk.session });
+    },
   });
 }
 
 /** Owner session adds another sign-in wallet: the new wallet signs a link challenge. Resolves to the updated list. */
 export function useLinkWallet() {
   const qc = useQueryClient();
-  return useMutation<AuthAdmin[], WalletSignInError, DiscoveredWallet>({
+  return useMutation<AuthAdmin[], WalletSignInError, { wallet: DiscoveredWallet; password: string }>({
     meta: { silent: true },
-    mutationFn: async (wallet) => {
+    // The variables hold the password: not kept once the panel is closed.
+    gcTime: 0,
+    mutationFn: async ({ wallet, password }) => {
       try {
-        const { address, challenge, signature } = await signWith(wallet, "link");
+        const { address, challenge, signature } = await signWith(wallet, "link", password);
         return await api.post<AuthAdmin[]>("/auth/link/verify", { kind: wallet.kind, address, message: challenge.message, signature });
       } catch (err) {
         throw explain(err);

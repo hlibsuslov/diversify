@@ -40,6 +40,10 @@ export const Session = z.object({
 export type Session = z.infer<typeof Session>;
 /** Adding a sign-in wallet: same request as a sign-in, signed by the new wallet, sent from an owner session. */
 export const AuthLinkRequest = AuthVerifyRequest.omit({ setupCode: true });
+/** The master password, for changes that need it only in some cases: ending a session newer than the caller's, removing an owner wallet once a vault exists. */
+export const AuthPasswordIfNeeded = z.object({ password: z.string().min(1).optional() }).nullish();
+/** `password` (the master password) is required once a vault exists: an owner session alone cannot make another owner. */
+export const AuthLinkChallengeRequest = AuthChallengeRequest.extend({ password: z.string().min(1).optional() });
 /** A wallet that can sign in. `configured` ones come from DIVERSIFY_ADMIN_ADDRESSES and can't be unlinked here. */
 export const AuthAdmin = z.object({
   kind: z.enum(["evm", "solana"]),
@@ -49,6 +53,20 @@ export const AuthAdmin = z.object({
   configured: z.boolean(),
 });
 export type AuthAdmin = z.infer<typeof AuthAdmin>;
+/** A browser that is signed in. The id only names it here: it is not the token and opens nothing. */
+export const AuthSession = z.object({
+  id: z.string(),
+  kind: z.enum(["evm", "solana"]),
+  address: z.string(),
+  /** As the browser sent it, untrusted and shortened. */
+  userAgent: z.string().nullable(),
+  createdAt: Iso,
+  /** Last request, to within a few minutes. */
+  lastSeenAt: Iso,
+  expiresAt: Iso,
+  current: z.boolean(),
+});
+export type AuthSession = z.infer<typeof AuthSession>;
 
 // ---------- Vault (encrypted key storage) ----------
 

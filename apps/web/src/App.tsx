@@ -69,7 +69,7 @@ function AppRoutes() {
   );
 }
 
-/** Gate 1: session. Gate 2 (vault) lives inside VaultGate. */
+/** Gate 1: session. The address stays as it is, so signing in again returns to the same page. Gate 2 (vault) lives inside VaultGate. */
 function Gates() {
   const session = useSession();
   const t = useT();
@@ -81,8 +81,8 @@ function Gates() {
       </AuthLayout>
     );
   }
-  const { authenticated, authMode, setupRequired } = session.data;
-  if (!authenticated && authMode === "wallet") return <SignInPage setupRequired={setupRequired} />;
+  const { authenticated, authMode, setupRequired, ended } = session.data;
+  if (!authenticated && authMode === "wallet") return <SignInPage setupRequired={setupRequired} ended={ended} />;
   return (
     <VaultGate>
       <SourcesProvider>

@@ -18,6 +18,7 @@ import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
+import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
 import { registerIconRoutes } from "./routes-icons.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
@@ -88,7 +89,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
-  [/.*/, /^\/api\/auth\/(link|admins)(\/|$)/],
+  [/.*/, /^\/api\/auth\/(link|admins|sessions)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
   // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
@@ -157,7 +158,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   server.setValidatorCompiler(validatorCompiler);
   server.setSerializerCompiler(serializerCompiler);
   await server.register(cookie);
-  await server.register(rateLimit, { global: false });
+  await server.register(rateLimit, { global: false, keyGenerator: limitKey });
   server.decorateRequest("principal", null);
 
   server.addHook("onRequest", async (req, reply) => {
@@ -224,6 +225,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if (err instanceof HttpError)
       return reply.code(err.status).send({ error: err.code, message: err.message, ...(err.nextAction ? { nextAction: err.nextAction } : {}) });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
+    if (err instanceof TooManyPasswordsError) return reply.code(429).send({ error: "too_many_attempts", message: err.message });
     if (err instanceof VaultLockedError)
       return reply
         .code(423)

@@ -34,6 +34,8 @@ function pickPositions(total: number): number[] {
 
 interface SeedFlowProps {
   mode: SeedFlowMode;
+  /** A phrase the caller has just created: the flow starts at writing it down. */
+  phrase?: string | undefined;
   /** Leave from the first step. */
   onClose: () => void;
   /** Laid out on the page (setup stepper) instead of inside a dialog. */
@@ -55,22 +57,22 @@ function Heading({ inline, title, children }: { inline: boolean; title: string; 
     );
   }
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2 text-center">
       <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
-      <p className="text-sm text-muted-foreground">{children}</p>
+      <p className="text-sm text-balance text-muted-foreground">{children}</p>
     </div>
   );
 }
 
 function Actions({ inline, children }: { inline: boolean; children: ReactNode }) {
   if (!inline) return <DialogFooter>{children}</DialogFooter>;
-  return <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{children}</div>;
+  return <div className="flex flex-col-reverse gap-2 [&>button]:h-control-prominent [&>button]:rounded-xl [&>button]:text-base">{children}</div>;
 }
 
-export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }: SeedFlowProps) {
+export function SeedFlow({ mode, phrase, onClose, inline = false, onBackedUp, onLater }: SeedFlowProps) {
   const t = useT();
-  const [step, setStep] = useState<Step>("start");
-  const [words, setWords] = useState<string[]>([]);
+  const [step, setStep] = useState<Step>(phrase ? "write" : "start");
+  const [words, setWords] = useState<string[]>(() => (phrase ? splitWords(phrase) : []));
   const [count, setCount] = useState<"12" | "24">("24");
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
@@ -272,6 +274,7 @@ function Write({ inline, words, reveal, onWritten, onDone }: { inline: boolean; 
         </p>
         <Button
           variant="outline"
+          size={inline ? "xl" : "default"}
           onClick={() => {
             setShown(!shown);
             setSeen(true);
