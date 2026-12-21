@@ -28,3 +28,18 @@ export const RetryState = z.object({
   until: z.string(),
 });
 export type RetryState = z.infer<typeof RetryState>;
+
+/** What refused a swap, in the simulation or on chain: the program that failed inside it, when its logs said. */
+export const SwapFailure = z.object({
+  kind: z.enum(["slippage", "route", "token_account", "funds", "unknown"]),
+  programId: z.string().nullable(),
+  /** The failed program as a venue ("Whirlpool"), when it is a known one. */
+  venue: z.string().nullable(),
+  code: z.number().nullable(),
+  /** The error's documented name (SlippageToleranceExceeded). */
+  name: z.string().nullable(),
+  /** The venues of the route that failed. */
+  venues: z.array(z.string()),
+  onChain: z.boolean(),
+});
+export type SwapFailure = z.infer<typeof SwapFailure>;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait } from "./lanes.ts";
-import { LimitHit, RetryState } from "./limits.ts";
+import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -635,6 +635,11 @@ export const StrategyInput = z.object({
   minBatchUsd: Usd.default(null),
   /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
   maxFeePct: z.number().min(0.1).max(50).default(2),
+  /**
+   * How long a buy the market refused at its swap (the price moved past the slippage, a venue failed) is tried again, always within the
+   * limits, before its money returns to the pot, minutes.
+   */
+  retryMinutes: z.number().int().min(5).max(360).default(30),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -1180,6 +1185,8 @@ export const Execution = z.object({
   limitHit: LimitHit.nullable().optional(),
   /** A buy the market refused at the swap (slippage, a venue of the route): its tries. Null when it is not in that state. */
   retry: RetryState.nullable().optional(),
+  /** The last swap of this buy that was refused, kept after a later try went through. */
+  swapFailure: SwapFailure.nullable().optional(),
   /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */
   rentNative: BaseUnits.nullable().optional(),
   /** The part of `feeNative` that paid for token approvals (EVM). */

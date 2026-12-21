@@ -276,6 +276,17 @@ describe("a stock buy through the hub asset (USDC leg)", () => {
     expect(done.params.convertFor).toBeUndefined();
   });
 
+  it("a conversion tried again still goes through the hub when that is what pays, once", async () => {
+    const w = await wallet();
+    await strategy(w);
+    const [leg] = await deposit(w, usd(50));
+    app.store.updateExecution(leg!.id, { attempts: 2 });
+    const quote = vi.spyOn(app.chains.mock, "quote");
+    const done = await app.executor.drive(leg!.id);
+    expect(done).toMatchObject({ status: "confirmed", assetOut: HUB });
+    expect(quote.mock.calls.length).toBeLessThan(10);
+  });
+
   it("never converts when the chain has no hub for stocks", async () => {
     app.chains.mock.stockHubAsset = null;
     const w = await wallet();

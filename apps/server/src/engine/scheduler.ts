@@ -107,6 +107,8 @@ export const STORM_WINDOW_MS = 60 * 60_000;
 export const STORM_MIN_BUYS = 30;
 export const STORM_PAUSE_MS = 60 * 60_000;
 
+/** How long a lane waits before it looks again whether its wallet has coin for fees. */
+const NO_GAS_PAUSE_MS = 10 * 60_000;
 /** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
 const GAS_MAX_SHARE_BPS = 1_500n;
 
@@ -257,10 +259,31 @@ export class BatchScheduler {
         this.wait(s, plan);
         continue;
       }
+      // A batch of kept money alone brings no refill with it, so a wallet that can't pay its fees would refuse every buy and plan it again
+      // after the pause for as long as the coin is missing (seen 2026-12: 37 refused buys of one token). It waits instead.
+      const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await this.outOfGas(s) : null;
+      if (noGas) {
+        const until = Date.now() + NO_GAS_PAUSE_MS;
+        this.store.setKv(cooldownKey(s.id, s.lane), { until, reason: noGas });
+        this.wait(s, `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${noGas}`);
+        continue;
+      }
       created.push(...this.commit(s, group, plan, force === "owner"));
       this.wait(s, null);
     }
     return created;
+  }
+
+  /** The executor's own floor for paying fees (clampToBalance), in its words, asked before a batch is planned; null: the wallet can pay. */
+  private async outOfGas(s: StrategyRow): Promise<string | null> {
+    const wallet = this.store.getWallet(s.walletId);
+    if (!wallet || wallet.keySource === "contract") return null;
+    const reserve = BigInt(this.store.getSettings().gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
+    const native = await this.chains
+      .get(s.chain)
+      .getBalance(wallet.address, NATIVE)
+      .catch(() => null);
+    return native !== null && native < reserve / 4n ? `Not enough ${CHAINS[s.chain].nativeSymbol} for network fees` : null;
   }
 
   /**

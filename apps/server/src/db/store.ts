@@ -43,6 +43,7 @@ import {
   type Wallet,
   errorCodeOf,
   LimitHit,
+  SwapFailure,
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -1675,6 +1676,8 @@ function strategyRow(r: Row): StrategyRow {
     feePolicy: config.feePolicy ?? "individual",
     maxLegFeePct: config.maxLegFeePct ?? null,
     onClose: config.onClose ?? "ask",
+    // Saved before the setting existed. It loosens no limit: only how long a refused swap is tried again within them.
+    retryMinutes: config.retryMinutes ?? 30,
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,
@@ -1837,7 +1840,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit" | "swapFailure"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1886,6 +1889,7 @@ function lifecycleOf(
     // A success or a cancel is not a failure, whatever text it kept.
     dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
+    swapFailure: SwapFailure.safeParse(params.swapFailure).data ?? null,
     limitHit: status === "confirmed" || status === "cancelled" ? null : (LimitHit.safeParse(params.limitHit).data ?? null),
   };
 }
