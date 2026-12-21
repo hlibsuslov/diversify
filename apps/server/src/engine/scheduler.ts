@@ -265,18 +265,21 @@ export class BatchScheduler {
     }
     // Nothing is awaited from here on: the limit read now still holds when the last batch is queued.
     let total = 0;
+    let buys = false;
     const batches = spends.map(({ s, group, plan, usdPerUnit }) => {
       const counted = countedShare(this.store, key.mode, [...plan.credits, ...[...plan.reserved.values()].flat()]);
       const usdOf = (asset: string, amount: bigint) => Number(amount) * (usdPerUnit.get(asset) ?? 0) * (1 - (counted.get(asset) ?? 0));
       const stable = STABLECOINS[s.chain]?.[0];
       for (const b of batchBuys(plan)) {
         const stays = b.leg.token === CASH && (!stable || isStable(s.chain, b.assetIn));
-        if (!b.kept && !stays) total += usdOf(b.assetIn, b.amount);
+        if (group.simulated || b.kept || stays) continue;
+        buys = true;
+        total += usdOf(b.assetIn, b.amount);
       }
-      if (plan.gasTopUp) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
+      if (plan.gasTopUp && !group.simulated) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
       return { s, group, plan, mark: group.simulated ? null : (asset: string, amount: bigint): KeyBuy => ({ ...key, usd: usdOf(asset, amount) }) };
     });
-    assertKeyBuyLimit(this.store, key.mode, total);
+    if (buys || total > 0) assertKeyBuyLimit(this.store, key.mode, total);
     const created: string[] = [];
     let failure: unknown = null;
     for (const { s, group, plan, mark } of batches) {

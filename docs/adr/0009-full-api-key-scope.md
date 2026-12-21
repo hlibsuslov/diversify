@@ -51,6 +51,10 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    - It counts every purchase or funding a key starts: `/fund`, `/run-now`, a one-time run (its whole amount), a manual trade, the swaps
      of a conversion, a close that invests the pot, and a retry or release of a buy. `test/key-buys.test.ts` sorts every route a key may
      write to, so a new one can't be left out. The engine's scheduled buys, deposits and what the owner starts don't count.
+   - A send or conversion by a `full` key to a wallet of a strategy, in an asset that strategy takes, funds it: its value counts toward
+     this limit as well as the one for sends, once each, also while the strategy is off. The deposit it becomes and the buys from it
+     aren't counted again.
+   - A limit of $0 also stops a key from running a strategy on money that was counted before.
    - The value is the money put in, at a price read in the last 15 minutes; without one it is refused. Network fees aren't in it.
    - It is read in the step that queues, with the same rules as sends for what waits, what finished and what ended unsigned. A funding
      counts for 24 hours from when it was made (`key_funding`).
@@ -74,6 +78,15 @@ poisoned description into a theft. So the key's reach grows, and the places mone
 - Both limits trust the engine's price of an asset. A price far too low would let more through, still only to the owner's addresses.
 - The approval in the conversation is the agent's word; the server can't see it. The recipient rule and the limit don't depend on it.
 - An MCP client older than this doesn't know the scope and lists only read tools for a `full` key: update it with the server.
+
+## Known gaps
+
+To be closed in a follow-up:
+
+- Buys from money a key put in on paper that still wait when live is turned on go out live without counting toward the live limit.
+- One chain that can't be planned stops a key's run on the strategy's other chains; the owner's run goes on without it.
+- A funded pot moved to another strategy by closing its own is counted again when a key runs that one.
+- Releasing all held buys counts old held rows of a key once more, so it can be refused with room left.
 
 ## Rejected
 

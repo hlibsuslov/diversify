@@ -1,6 +1,7 @@
 import { type Execution, NATIVE } from "@diversify/shared";
 import type { CreditRow, Store, WalletRow } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
+import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
 
 /**
@@ -122,6 +123,8 @@ export function queueWithdrawal(
     feeReserve?: bigint;
     /** Asked for by an API key (ADR 0009). */
     keySend?: KeySend;
+    /** It funds a strategy: what it counts toward the limit for buying by keys too. */
+    keyBuy?: KeyBuy;
   },
 ): { id: string; repeated: boolean; taken: CreditRow[] } {
   const created = store.transaction(() => {
@@ -152,6 +155,7 @@ export function queueWithdrawal(
         runMode: t.mode,
         ...(t.feeReserve ? { feeReserve: t.feeReserve.toString() } : {}),
         ...(t.keySend ? { apiSend: t.keySend } : {}),
+        ...(t.keyBuy ? { apiBuy: t.keyBuy } : {}),
         ...(main.take ? { committed: main.take } : {}),
         ...(fee.take ? { committedFee: fee.take } : {}),
         ...(t.feeTake && t.feeTake.short > 0n && (main.take || fee.take)

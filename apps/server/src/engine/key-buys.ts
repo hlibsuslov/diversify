@@ -1,10 +1,12 @@
-import { DEFAULT_KEY_BUYS, type Execution, type KeySendLimit } from "@diversify/shared";
+import { type ChainKey, DEFAULT_KEY_BUYS, type Execution, type KeySendLimit, normalizeAsset } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store } from "../db/store.ts";
+import { isClosed } from "./lifecycle.ts";
+import { takesDeposit } from "./planner.ts";
 
 /**
  * What API keys of any scope spend on buying (ADR 0009), apart from what they send. Two things count: free money a key puts into a
  * strategy (funding, a one-time run), recorded by its credit in `key_funding`, and every swap a key starts, recorded on the execution
- * (`params.apiBuy`). The same money counts once: what a key's funding already counted is left out of the run that spends it.
+ * (`params.apiBuy`), as is a send that becomes a strategy's deposit. The same money counts once: what a key's funding already counted is left out of the run that spends it.
  */
 export interface KeyBuyer {
   keyId: string;
@@ -17,8 +19,8 @@ export interface KeyBuy extends KeyBuyer {
 }
 
 const WINDOW_MS = 24 * 3_600_000;
-/** The kinds of execution that buy something with the wallet's money. */
-const BUYS = "('auto_buy', 'manual_buy', 'gas_topup')";
+/** The kinds of execution that may carry `apiBuy`: the buys, and a send to a strategy's wallet. */
+const COUNTED = "('auto_buy', 'manual_buy', 'gas_topup', 'withdraw')";
 
 /** Refused because of the limit; the API answers 409 with its code (api/http.ts). */
 export class KeyBuyLimitError extends Error {
@@ -55,7 +57,7 @@ export function keyBuyLimit(store: Store, mode: Execution["mode"], except = ""):
   const { used } = store.db
     .prepare(
       `SELECT (SELECT COALESCE(SUM(json_extract(e.params, '$.apiBuy.usd')), 0) FROM executions e
-                WHERE e.kind IN ${BUYS} AND json_extract(e.params, '$.apiBuy.keyId') IS NOT NULL AND e.id != ?
+                WHERE e.kind IN ${COUNTED} AND json_extract(e.params, '$.apiBuy.keyId') IS NOT NULL AND e.id != ?
                   AND (json_extract(e.params, '$.apiBuy.mode') = ? OR e.mode = 'live' AND ? = 'live'
                        OR (json_extract(e.params, '$.runMode') IS NULL AND e.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))
                   AND NOT (e.status IN ('failed', 'skipped', 'cancelled') AND json_array_length(e.txs) = 0)
@@ -67,9 +69,18 @@ export function keyBuyLimit(store: Store, mode: Execution["mode"], except = ""):
 }
 
 export function buyLimitProblem(limit: KeySendLimit, usd: number): string | null {
-  // Written so that a value that is not a number is refused too. Nothing new to count (money a key's funding counted) always passes.
+  if (limit.dailyUsd === 0 && usd === 0) return "API keys may not buy: the daily limit for buying by API keys is $0.00 in 24 hours";
+  // Written so that a value that is not a number is refused too. Nothing new to count (money a key's funding counted) passes any other limit.
   if (usd === 0 || (usd > 0 && limit.usedUsd + usd <= limit.dailyUsd)) return null;
   return `This would spend $${usd.toFixed(2)}; the daily limit for buying by API keys is $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
+}
+
+/** Whether money that arrives there becomes a strategy's: one that is off counts too, since a key can turn it on and it then takes the deposit. */
+export function fundsStrategy(store: Store, chain: ChainKey, address: string, asset: string, amount: bigint): boolean {
+  const wallets = store.listWallets().filter((w) => w.chain === chain && normalizeAsset(chain, w.address) === normalizeAsset(chain, address));
+  if (wallets.length === 0) return false;
+  const arrives = { status: "confirmed" as const, asset: normalizeAsset(chain, asset), amount: amount.toString() };
+  return store.listStrategies().some((s) => !isClosed(s) && wallets.some((w) => takesDeposit(store, s, w, arrives)));
 }
 
 /** Call it in the transaction that queues the buy, or with no await before it: two at once can't both take the last of the limit. */
@@ -101,6 +112,17 @@ export function countedShare(store: Store, mode: Execution["mode"], credits: rea
     seen.set(key, share);
     return share;
   };
+  /** Whether the deposit is what a key sent, or what its conversion paid there: counted when that was queued. */
+  const depositCounted = (id: string): boolean => {
+    const rows = store.db.prepare("SELECT e.id FROM deposits d JOIN executions e ON e.tx_hash = d.tx_hash AND e.chain = d.chain WHERE d.id = ?").all(id) as {
+      id: string;
+    }[];
+    return rows.some((r) => {
+      const e = store.getExecution(r.id);
+      const parent = e?.parentId ? store.getExecution(e.parentId) : null;
+      return [e, parent].some((x) => x && keyBuyOf(x)?.mode === mode);
+    });
+  };
   const ofBatch = (batchId: string, asset: string): number =>
     once(`b ${batchId} ${asset}`, () => {
       const rows = store.db.prepare("SELECT id, amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as { id: string; amount: string }[];
@@ -109,9 +131,10 @@ export function countedShare(store: Store, mode: Execution["mode"], credits: rea
   const ofCredit = (id: string): number =>
     once(`c ${id}`, () => {
       if (store.db.prepare("SELECT 1 FROM key_funding WHERE credit_id = ? AND mode = ?").get(id, mode)) return 1;
-      const c = store.db.prepare("SELECT asset, source_batch_id, source_execution_id, converted_from FROM credits WHERE id = ?").get(id) as
-        | { asset: string; source_batch_id: string | null; source_execution_id: string | null; converted_from: string | null }
+      const c = store.db.prepare("SELECT asset, deposit_id, source_batch_id, source_execution_id, converted_from FROM credits WHERE id = ?").get(id) as
+        | { asset: string; deposit_id: string | null; source_batch_id: string | null; source_execution_id: string | null; converted_from: string | null }
         | undefined;
+      if (c?.deposit_id && depositCounted(c.deposit_id)) return 1;
       const from = c?.source_execution_id ?? c?.converted_from;
       const e = from ? store.getExecution(from) : null;
       if (e) {

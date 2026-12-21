@@ -32,7 +32,7 @@ export function planDeposit(store: Store, wallet: WalletRow, deposit: DepositRow
  * Whether a strategy would take a share of this deposit on this wallet if it were on (the same checks crediting makes), whether
  * or not it is on or already credited it. What the panel says of a deposit that landed while the strategy was off.
  */
-export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
+export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): boolean {
   if (deposit.status !== "confirmed" || wallet.role !== "deposit") return false;
   const lanes = store.lanesOf(s);
   if (lanes.length > 0) return laneShareOf(store, s, lanes, wallet, deposit) !== null;
@@ -40,7 +40,7 @@ export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, de
 }
 
 /** What a strategy on one chain takes of a deposit; null when it takes none of it. */
-function singleChainShareOf(store: Store, s: StrategyRow, deposit: DepositRow): bigint | null {
+function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): bigint | null {
   if (basketTokens(store, s).has(deposit.asset)) return null; // never re-spend what we accumulate
   const triggers = s.triggerAssets.map((a) => (a === "*" ? a : normalizeAsset(s.chain, a)));
   if (!triggers.includes("*") && !triggers.includes(deposit.asset)) return null;
@@ -117,7 +117,13 @@ function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; wal
 }
 
 /** What a strategy with lanes takes of a deposit on one of its lane wallets, before the split; null when it takes none of it. */
-function laneShareOf(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): bigint | null {
+function laneShareOf(
+  store: Store,
+  s: StrategyRow,
+  lanes: { chain: ChainKey; walletId: string }[],
+  wallet: WalletRow,
+  deposit: Pick<DepositRow, "status" | "asset" | "amount">,
+): bigint | null {
   if (!lanes.some((l) => l.walletId === wallet.id)) return null;
   const coin = laneCoinOf(wallet.chain, deposit.asset);
   if (!coin || !laneCoinsOf(s).has(coin)) return null;

@@ -298,7 +298,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     // All of them or none: no await from here on.
     const usd = [...buys.values()].reduce((sum, b) => sum + (b?.usd ?? 0), 0);
     const key = keyBuyer(app, req);
-    if (key) assertKeyBuyLimit(app.store, key.mode, usd);
+    if (key && [...buys.values()].some(Boolean)) assertKeyBuyLimit(app.store, key.mode, usd);
     for (const e of held) transition(e.id, ["held"], "pending", "release", buys.get(e.id));
     return { count: held.length };
   });

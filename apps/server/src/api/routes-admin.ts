@@ -375,25 +375,24 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   });
 
   // The most API keys may send, and may spend on buying, in a day (ADR 0009). Owner only: a key that could raise them would have no limit.
-  for (const { path, setting, what } of [
-    { path: "/api/settings/key-sends", setting: "keySends", what: "sends" },
-    { path: "/api/settings/key-buys", setting: "keyBuys", what: "buying" },
-  ] as const) {
-    r.patch(path, { schema: { body: KeySendChange, response: { 200: Settings } } }, async (req) => {
-      requireOwner(req);
-      const { password, ...after } = req.body;
-      if (after.dailyUsd > app.store.getSettings()[setting].dailyUsd) await withPassword(req, password, `raise the limit for ${what} by API keys`);
-      const before = app.store.getSettings()[setting];
-      app.store.updateSettings({ [setting]: after });
-      app.bus.log("warn", "settings.audit", `Daily limit for ${what} by API keys: $${after.dailyUsd}`, {
-        by: req.principal?.address ?? "local",
-        ip: req.ip,
-        before,
-        after,
-      });
-      return settingsView(app, req.principal);
+  const setKeyLimit = async (req: FastifyRequest, body: KeySendChange, setting: "keySends" | "keyBuys", what: string) => {
+    requireOwner(req);
+    const { password, ...after } = body;
+    if (after.dailyUsd > app.store.getSettings()[setting].dailyUsd) await withPassword(req, password, `raise the limit for ${what} by API keys`);
+    const before = app.store.getSettings()[setting];
+    app.store.updateSettings({ [setting]: after });
+    app.bus.log("warn", "settings.audit", `Daily limit for ${what} by API keys: $${after.dailyUsd}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after,
     });
-  }
+    return settingsView(app, req.principal);
+  };
+  r.patch("/api/settings/key-sends", { schema: { body: KeySendChange, response: { 200: Settings } } }, (req) =>
+    setKeyLimit(req, req.body, "keySends", "sends"),
+  );
+  r.patch("/api/settings/key-buys", { schema: { body: KeySendChange, response: { 200: Settings } } }, (req) => setKeyLimit(req, req.body, "keyBuys", "buying"));
 
   r.post(
     "/api/settings/sources/rpc-test",
