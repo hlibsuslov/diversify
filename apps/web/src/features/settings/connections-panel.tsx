@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { KeyRoundIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, JUPITER_MIN_INTERVAL_MS, type ChainKey } from "@diversify/shared";
@@ -23,8 +23,6 @@ import { HelpLink } from "@/features/help/help-link";
 import type { HelpTopicId } from "@/features/help/help-topics";
 import { SettingsGroup, SettingsSection } from "./settings-section";
 
-type Layout = "page" | "step";
-
 const SOURCE_BADGE = { env: "info", panel: "success", default: "neutral", none: "outline" } as const;
 
 /** Where a value comes from, in words; a required item with nothing set is a warning. */
@@ -38,9 +36,8 @@ function SourceBadge({ item }: { item: ProviderItem }) {
 /**
  * RPC endpoints and service keys: what each is for, where its value comes from and a safe trace of it (a host, a masked
  * key). Changing one happens in a dialog (RpcEditorDialog, KeyEditorDialog); the list itself never holds a secret.
- * Used on Settings › Connections and as an optional step of the first-run setup.
  */
-export function ConnectionsPanel({ layout }: { layout: Layout }) {
+export function ConnectionsPanel() {
   const t = useT();
   const providers = useProviders();
   const view = providers.data;
@@ -51,17 +48,17 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
   const rpc = view.items.filter((i) => i.kind === "rpc");
   const keys = view.items.filter((i) => i.kind === "key");
   return (
-    <div className={cn("flex flex-col", layout === "page" ? "gap-8 xl:gap-10" : "gap-5")}>
+    <div className="flex flex-col gap-8 xl:gap-10">
       {view.restartRequired && <Notice role="alert" tone="warning" icon={RefreshCwIcon} title={t("settings.connections.restartTitle")} />}
       {rpc.length > 0 && (
-        <Group layout={layout} icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
+        <Group icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
           {rpc.map((item) => (
             <RpcRow key={item.id} item={item} />
           ))}
         </Group>
       )}
       {keys.length > 0 && (
-        <Group layout={layout} icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
+        <Group icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
           {keys.map((item) => (
             <KeyRow key={item.id} item={item} />
           ))}
@@ -71,25 +68,12 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
   );
 }
 
-/** A titled list of rows: a Settings section on the settings page, a plain heading above the list inside the setup flow. */
-function Group({ layout, icon, title, help, children }: { layout: Layout; icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
-  const headingId = useId();
-  if (layout === "page")
-    return (
-      <SettingsSection icon={icon} title={title} action={<HelpLink topic={help} />}>
-        <SettingsGroup list>{children}</SettingsGroup>
-      </SettingsSection>
-    );
+/** A titled list of rows. */
+function Group({ icon, title, help, children }: { icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-        <h2 id={headingId} className="text-base font-semibold tracking-tight">
-          {title}
-        </h2>
-        <HelpLink topic={help} />
-      </div>
+    <SettingsSection icon={icon} title={title} action={<HelpLink topic={help} />}>
       <SettingsGroup list>{children}</SettingsGroup>
-    </section>
+    </SettingsSection>
   );
 }
 

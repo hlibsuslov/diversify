@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { AuthAdmin } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ChainIcon } from "@/components/common/chain-icon";
@@ -11,19 +14,30 @@ import { ErrorState } from "@/components/common/states";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSignInWallets, useUnlinkWallet } from "./sign-in-wallets";
+import { VaultUsername } from "./auth-layout";
 import { WalletPicker } from "./wallet-picker";
 import { useLinkWallet } from "./wallet-signin";
 
 const same = (a: AuthAdmin, b: AuthAdmin) => a.kind === b.kind && a.address === b.address;
 
-/** Wallets that can sign in, plus the buttons to add one. Shared by the account page and the setup stepper. */
+/** Wallets that can sign in, and adding another one. Another owner outlives this session, so the server asks for the master password. */
 export function SignInWalletsPanel() {
   const t = useT();
   const wallets = useSignInWallets();
   const link = useLinkWallet();
   const unlink = useUnlinkWallet();
   const [confirming, setConfirming] = useState<AuthAdmin | null>(null);
-  const error = link.error ?? unlink.error;
+  const [adding, setAdding] = useState(false);
+  const [password, setPassword] = useState("");
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const wrongPassword = link.error?.reason === "wrongPassword";
+  const error = wrongPassword ? null : (link.error ?? unlink.error);
+
+  function close() {
+    setAdding(false);
+    setPassword("");
+    link.reset();
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -91,20 +105,68 @@ export function SignInWalletsPanel() {
         </ul>
       )}
 
-      <div className="flex flex-col gap-4 border-t border-border/60 pt-4">
-        <div className="flex flex-col gap-0.5">
-          <h3 className="text-sm font-medium">{t("auth.wallets.add")}</h3>
-          <p className="text-xs text-muted-foreground">{t("auth.wallets.addHint")}</p>
-        </div>
-        <WalletPicker
-          disabled={wallets.isPending}
-          pendingId={link.isPending ? link.variables.id : null}
-          onSelect={(wallet) => {
-            unlink.reset();
-            link.mutate(wallet, { onSuccess: () => toast.success(t("auth.wallets.linked")) });
-          }}
-        />
-      </div>
+      {adding ? (
+        <section aria-labelledby="link-title" className="flex flex-col gap-4 border-t border-border/60 pt-4">
+          <div className="flex flex-col gap-0.5">
+            <h3 id="link-title" className="text-sm font-medium">
+              {t("auth.wallets.add")}
+            </h3>
+            <p className="text-sm text-muted-foreground">{t("auth.wallets.addHint")}</p>
+          </div>
+          <Field data-invalid={wrongPassword || undefined}>
+            <VaultUsername />
+            <FieldLabel htmlFor="link-password">{t("auth.vault.masterPassword")}</FieldLabel>
+            <Input
+              id="link-password"
+              name="password"
+              ref={passwordInput}
+              size="xl"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (link.isError) link.reset();
+              }}
+              aria-invalid={wrongPassword || undefined}
+              aria-describedby="link-password-note"
+            />
+            <div id="link-password-note" aria-live="polite">
+              {wrongPassword && <FieldError>{link.error?.message}</FieldError>}
+            </div>
+          </Field>
+          <WalletPicker
+            disabled={wallets.isPending || !password}
+            pendingId={link.isPending ? link.variables.wallet.id : null}
+            onSelect={(wallet) => {
+              unlink.reset();
+              link.mutate(
+                { wallet, password },
+                {
+                  onSuccess: () => {
+                    close();
+                    toast.success(t("auth.wallets.linked"));
+                  },
+                  onError: (err) => {
+                    if (err.reason !== "wrongPassword") return;
+                    passwordInput.current?.focus();
+                    passwordInput.current?.select();
+                  },
+                },
+              );
+            }}
+          />
+          <Button type="button" variant="ghost" size="xl" className="self-start" disabled={link.isPending} onClick={close}>
+            {t("common.cancel")}
+          </Button>
+        </section>
+      ) : (
+        <Button type="button" variant="outline" size="xl" className="self-start" onClick={() => setAdding(true)}>
+          <PlusIcon data-icon="inline-start" />
+          {t("auth.wallets.add")}
+        </Button>
+      )}
       {error && <Notice role="alert" tone="danger" title={error.message} />}
     </div>
   );

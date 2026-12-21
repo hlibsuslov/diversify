@@ -8,7 +8,7 @@ import { FullscreenLoader, QuietShell } from "./auth-layout";
 import { SetupGate } from "./setup-flow";
 import { UnlockVault } from "./unlock-vault";
 
-/** Second gate: no vault yet runs the setup stepper, a locked one asks for the password, then the app (or the rest of setup). */
+/** Second gate: no vault yet runs the rest of setup, a locked one asks for the password, then the app (or the rest of setup). */
 export function VaultGate({ children }: { children: ReactNode }) {
   const vault = useVault();
   const t = useT();

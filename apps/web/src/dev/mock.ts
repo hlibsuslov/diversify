@@ -30,6 +30,7 @@ import {
   stockRulesWithPolicy,
   tradabilitySummary,
   type AssetRepresentationGroup,
+  type AuthSession,
   type SplitPreview,
   type StrategyLane,
   CHAIN_STABLES,
@@ -317,11 +318,36 @@ const page = <T>(items: T[], q: URLSearchParams, max = 100) => {
 route("GET", "/auth/session", () => db.session);
 const mockAdmins = [{ kind: "evm" as const, address: "0x71c7656ec7ab88b098defb751b7401b5f6d8976f", current: true, configured: false }];
 route("GET", "/auth/admins", () => mockAdmins);
-route("POST", "/auth/link/challenge", ({ body }) => ({
-  message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
-  nonce: seed.hex(16),
-  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+let mockSessions: AuthSession[] = [
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", -2, 0],
+  ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", -6, -3],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0", -9, -8],
+].map(([userAgent, start, seen], i) => ({
+  id: `mock-session-${i}`,
+  kind: "evm" as const,
+  address: seed.OWNER_ADDRESS,
+  userAgent: userAgent as string,
+  createdAt: hoursFromNow(start as number),
+  lastSeenAt: hoursFromNow(seen as number),
+  expiresAt: hoursFromNow(12 + (start as number)),
+  current: i === 0,
 }));
+route("GET", "/auth/sessions", () => mockSessions);
+route("DELETE", "/auth/sessions", () => (mockSessions = mockSessions.filter((s) => s.current)));
+route("DELETE", "/auth/sessions/:id", ({ params }) => {
+  if (!mockSessions.some((s) => s.id === params.id)) throw new MockHttpError(404, "not_found", "That session has already ended");
+  return (mockSessions = mockSessions.filter((s) => s.id !== params.id));
+});
+route("POST", "/auth/link/challenge", ({ body }) => {
+  if (!body.password) throw new MockHttpError(400, "password_required", "Enter the master password to add a sign-in wallet");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  return {
+    message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
+    nonce: seed.hex(16),
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  };
+});
 route("POST", "/auth/link/verify", ({ body }) => {
   if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
   return mockAdmins;
@@ -338,7 +364,9 @@ route("POST", "/auth/challenge", ({ body }) => ({
   expiresAt: new Date(Date.now() + 300_000).toISOString(),
 }));
 route("POST", "/auth/verify", ({ body }) => {
-  if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
+  // As the server answers: a missing or wrong code. The mock refuses 0000-0000-0000 and takes anything else.
+  if (db.session.setupRequired && (!body.setupCode || /^[0-]+$/.test(body.setupCode)))
+    throw new MockHttpError(401, "auth_failed", "Setup code is missing or wrong (see the server log)");
   Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
   return db.session;
 });
