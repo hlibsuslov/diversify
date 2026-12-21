@@ -1704,6 +1704,8 @@ export const uk: typeof en = {
     stale: "Застаріло",
     failed: "Не вдалося перевірити",
     beyond: "Не перевірено вище {usd}",
+    inQueue: "№{n} у черзі",
+    offSession: "Виміряно поза годинами біржі США",
     poolsNotQuote: "пули {usd}, не котирування",
     upTo: "до {usd}",
     max: "макс. {usd}",

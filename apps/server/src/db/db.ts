@@ -487,6 +487,25 @@ const MIGRATIONS: string[] = [
   -- A stock token's pool supply is not the company's market cap: no longer shown, so no longer sorted by.
   UPDATE tokens SET market_cap_usd = NULL WHERE asset_class = 'stock';
   `,
+  // v24 (ADR 0007): the liquidity measurer's queue, kept across restarts. priority 0: about to be bought, 1: a basket of an enabled
+  // strategy, 2: looked at. sizes: own buy sizes besides the ladder (JSON); missing: the sizes a retry still has to measure (JSON,
+  // null: the whole ladder). not_before: a retry's backoff; cooldown_until: after repeated failures, a look doesn't bring it back.
+  `
+  CREATE TABLE IF NOT EXISTS liquidity_due (
+    chain TEXT NOT NULL,
+    token TEXT NOT NULL,
+    priority INTEGER NOT NULL,
+    stock INTEGER NOT NULL DEFAULT 0,
+    sizes TEXT NOT NULL DEFAULT '[]',
+    missing TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    cooldowns INTEGER NOT NULL DEFAULT 0,
+    not_before INTEGER NOT NULL DEFAULT 0,
+    cooldown_until INTEGER NOT NULL DEFAULT 0,
+    queued_at INTEGER NOT NULL,
+    PRIMARY KEY (chain, token)
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

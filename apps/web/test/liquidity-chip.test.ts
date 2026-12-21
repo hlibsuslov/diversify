@@ -55,8 +55,9 @@ describe("chip label", () => {
     for (const [grade, word] of words) expect(chipLabel(chipModel(view({ grade })), t)).toBe(word);
   });
 
-  it("says Measuring only while a token waits with nothing measured yet", () => {
+  it("says Measuring only while a token waits with nothing measured yet, with its place in the queue", () => {
     expect(chipLabel(chipModel(view({ queued: true, steps: [], grade: "unknown", checkedAt: null })), t)).toBe("Measuring…");
+    expect(chipLabel(chipModel(view({ queued: true, position: 3, steps: [], grade: "unknown", checkedAt: null })), t)).toBe("Measuring… · #3 in queue");
   });
 
   it("keeps showing the last profile while it is measured again, the dot saying so", () => {

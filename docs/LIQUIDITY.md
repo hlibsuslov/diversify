@@ -10,7 +10,7 @@ The engine never trusts pool size. To know whether a token can be bought, it ask
 executable quote at the size of the buy, and then for the quote to sell exactly that amount straight back. Nothing is traded. What
 comes back decides: the token fills at that size, fills at a cost, does not fill, or the answer says nothing (a venue down, a
 closed stock market). This happens in three places: when you look at a token (the asset finder and basket editor queue a
-measurement), in the background every 12 hours for the tokens of enabled strategies, and right before every real buy (the live
+measurement), in the background for the tokens of enabled strategies (on a budget, ADR 0007), and right before every real buy (the live
 quote and its checks). A token that fails before a buy for a reason of its own is set aside and checked again later; the rest of
 the basket goes on.
 
@@ -18,7 +18,7 @@ the basket goes on.
 
 | When | What it does | Code |
 |---|---|---|
-| You look at a token, or every 12 h for enabled strategies | Quotes it at $10, $100, $1,000 and $10,000, both ways; builds one profile: cost per size, "comfortable up to", a grade. Tokens measured in the last 6 h are not measured again; stocks wait for the US session. | `engine/liquidity-watch.ts`, `packages/shared/src/liquidity.ts` |
+| You look at a token (at most 10 per look), hourly for enabled strategies' baskets, first for a batch due within 2 h | Quotes it at $10, $100, $1,000 and $10,000, both ways, stopping at the first size that doesn't fill; builds one profile: cost per size, "comfortable up to", a grade. Measured again after 24 h (deep), 12 h (ok) or 6 h (thinner); stocks at any hour, again in the session if last measured outside it. Budgeted per provider; answered sizes kept, missing ones retried (ADR 0007). | `engine/liquidity-watch.ts`, `engine/liquidity-budget.ts`, `packages/shared/src/liquidity.ts` |
 | You choose where to buy an asset | Placement ranks every issuer's token on every enabled chain by the rules (verified, not halted, native, liquidity proven by a quote, cost within limits, money can reach the chain) and recommends the cheapest that passes. | `packages/shared/src/placement.ts` |
 | Right before a buy | The executor quotes the buy for real and checks price impact (`maxPriceImpactBps`, default 3%), the reference share price for stocks, and the fee. A buy larger than the last measured depth is cut to it (ADR 0004). A failure sets the token aside with a growing wait. | `engine/executor.ts`, `engine/asset-health.ts`, `engine/failure.ts` |
 
@@ -72,7 +72,8 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 
 - A measured token always shows its last profile. While it is measured again the dot pulses; once the profile is older than 6 h
   the chip says its age ("Deep · up to $10K · 8h"). Older than 24 h it reads "Outdated · 2d" and is not graded.
-- "Measuring…" only for a token with no measurement at all.
+- "Measuring…" only for a token with no measurement at all, with its place in the queue ("#3 in queue").
+- A stock measured outside the US session says so in the chip's table.
 - No measurement: the pools' size is shown as context, "Not measured · pools $1.2M, not a quote"; never a grade (rule 4).
 - The basket editor's advice keeps reading the last profile while a new one is measured.
 - The first look at a list asks the server to measure; the panel then only reads, every 30 s while something waits, so an open

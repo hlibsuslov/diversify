@@ -1698,6 +1698,8 @@ export const en = {
     stale: "Outdated",
     failed: "Couldn't check",
     beyond: "Untested above {usd}",
+    inQueue: "#{n} in queue",
+    offSession: "Measured outside US market hours",
     poolsNotQuote: "pools {usd}, not a quote",
     upTo: "up to {usd}",
     max: "{usd} max",

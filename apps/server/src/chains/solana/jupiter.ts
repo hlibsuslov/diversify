@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { JUPITER_MIN_INTERVAL_MS } from "@diversify/shared";
 import { noteWait } from "../../lib/wait-meter.ts";
+import { currentRpcPriority } from "../../lib/rpc-priority.ts";
 
 /**
  * Jupiter Metis Swap API v1 (GET /quote, POST /swap) and Token API v2 (search).
@@ -169,8 +170,9 @@ export class JupiterClient {
   private readonly baseUrl: string;
   private readonly apiKey: string | undefined;
   private readonly minIntervalMs: number;
-  /** Requests queue behind this promise so they start at least `minIntervalMs` apart. */
-  private turn: Promise<void> = Promise.resolve();
+  /** Requests waiting for their turn, in the order they came. */
+  private readonly waiters: { background: boolean; go: () => void }[] = [];
+  private pumping = false;
   private lastStart = 0;
 
   constructor(options: JupiterOptions = {}) {
@@ -296,15 +298,34 @@ export class JupiterClient {
     };
   }
 
+  /**
+   * Requests start at least `minIntervalMs` apart, first come first served, except that background work (catalog, the liquidity
+   * measurer: RPC priority 3) waits for every other request queued meanwhile: a buy never waits behind measuring (ADR 0007).
+   */
   private waitForTurn(): Promise<void> {
     if (this.minIntervalMs <= 0) return Promise.resolve();
-    const mine = this.turn.then(async () => {
-      const wait = this.lastStart + this.minIntervalMs - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      this.lastStart = Date.now();
+    const background = currentRpcPriority() >= 3;
+    return new Promise<void>((go) => {
+      this.waiters.push({ background, go });
+      void this.pump();
     });
-    this.turn = mine;
-    return mine;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.waiters.length > 0) {
+        const wait = this.lastStart + this.minIntervalMs - Date.now();
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        const first = this.waiters.findIndex((w) => !w.background);
+        const [next] = this.waiters.splice(first === -1 ? 0 : first, 1);
+        this.lastStart = Date.now();
+        next?.go();
+      }
+    } finally {
+      this.pumping = false;
+    }
   }
 
   private async request(url: string, init: RequestInit, what: string): Promise<unknown> {

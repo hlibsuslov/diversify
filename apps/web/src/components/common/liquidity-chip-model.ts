@@ -24,6 +24,8 @@ export interface ChipModel {
   refreshing?: boolean;
   /** The profile's age, said once it is older than AGE_SHOWN_MS ("8h"); null when it is younger or there is none. */
   age?: string | null;
+  /** Measuring: its place in the server's queue (1 is next). */
+  position?: number | null;
   /** No quote yet: the pools' size, shown as context and never as a grade (rule 4: only a quote proves liquidity). */
   poolsUsd?: number | null;
 }
@@ -44,7 +46,9 @@ export function chipModel(profile: LiquidityView | undefined, now = Date.now()):
   };
   // "Measuring" only when nothing was measured yet: an earlier profile is shown, with its age, until the new one comes.
   if (profile.steps.length === 0)
-    return profile.queued ? { tone: "measuring", usd: null, muted: true } : { tone: "unknown", usd: null, muted: true, poolsUsd: profile.poolsUsd };
+    return profile.queued
+      ? { tone: "measuring", usd: null, muted: true, position: profile.position ?? null }
+      : { tone: "unknown", usd: null, muted: true, poolsUsd: profile.poolsUsd };
   if (profile.stale) return { tone: "stale", usd: null, muted: true, ...extra };
   return { ...graded(profile), ...extra };
 }
@@ -102,9 +106,10 @@ function words(model: ChipModel, t: Translate): { name: string; detail: string |
         name: t("liquidity.unknown"),
         detail: model.poolsUsd != null ? t("liquidity.poolsNotQuote", { usd: formatCompactUsd(model.poolsUsd) }) : null,
       };
+    case "measuring":
+      return { name: t("liquidity.measuring"), detail: model.position ? t("liquidity.inQueue", { n: model.position }) : null };
     case "none":
     case "closed":
-    case "measuring":
     case "stale":
     case "failed":
       return { name: t(`liquidity.${model.tone}`), detail: null };

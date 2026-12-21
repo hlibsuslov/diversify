@@ -88,6 +88,8 @@ export const SizeAssessment = z.object({
   referenceDeviationPct: z.number().nullable(),
   /** Tokenized stocks: how a pot in each other stablecoin of the chain reaches the token, directly or through the hub. */
   paths: z.array(PathQuote).optional(),
+  /** When this size was quoted, when it differs from the assessment's (a size kept from an earlier try: ADR 0007). */
+  checkedAt: z.string().optional(),
 });
 
 export const Tradability = z.object({

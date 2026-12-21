@@ -26,7 +26,7 @@ import {
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
-import { FRESH_MS, type LiquidityWatch } from "./liquidity-watch.ts";
+import { MEASURED_PER_PLACEMENT, type LiquidityWatch } from "./liquidity-watch.ts";
 import type { PriceService } from "./prices.ts";
 import { representationsOf } from "./representations.ts";
 import { lastTradability } from "./tradability.ts";
@@ -189,15 +189,14 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     poolsUsd: t.market?.poolsUsd ?? null,
     quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
   }));
-  // Check on view: an option nobody quoted lately is measured now, behind real buys, so the next look has numbers.
-  let measuring = 0;
-  for (const c of candidates) {
-    const old = c.quote === null || Date.parse(now) - Date.parse(c.quote.checkedAt) > FRESH_MS;
-    if (!old || !deps.liquidity) continue;
-    const queued = deps.liquidity.enqueue({ chain: c.chain, address: c.address, buyUsd: req.buyUsd });
-    if (queued === "queued" || queued === "waiting") measuring++;
-  }
   const options = rankPlacements(candidates, { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct });
+  // Check on view: only the best options that break no rule are measured (ADR 0007), and only when their class says it is time.
+  let measuring = 0;
+  if (deps.liquidity)
+    for (const o of options.filter((x) => x.eligible !== false).slice(0, MEASURED_PER_PLACEMENT)) {
+      const queued = deps.liquidity.enqueue({ chain: o.chain, address: o.address, buyUsd: req.buyUsd });
+      if (queued === "queued" || queued === "waiting") measuring++;
+    }
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
     notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
   if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);

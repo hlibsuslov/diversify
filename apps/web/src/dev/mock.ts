@@ -1229,15 +1229,16 @@ route("POST", "/liquidity", ({ body }) => {
   const parsed = LiquidityRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const now = new Date().toISOString();
-  const profiles = parsed.data.tokens.map((req) => {
+  const profiles = parsed.data.tokens.map((req, i) => {
     const t = tokenOf(req.chain, req.address);
     const market = t?.market ? { poolsUsd: t.market.poolsUsd ?? t.market.liquidityUsd, volume24hUsd: t.market.volume24hUsd } : null;
     const profile = liquidityProfile(req.chain, t?.address ?? req.address, t ? (db.assessments[`${t.chain}:${t.address}`] ?? null) : null, {
       now,
       market,
+      stock: Boolean(t?.stock),
       ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
     });
-    return { ...profile, queued: flags.has("measuring") };
+    return { ...profile, queued: flags.has("measuring"), position: flags.has("measuring") ? i + 1 : null };
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });

@@ -59,7 +59,7 @@ describe("migration v10", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 23 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 24 });
       const store = new Store(upgraded);
       const speed = (id: string) => {
         const s = store.getStrategy(id)!;

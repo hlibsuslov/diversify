@@ -1,0 +1,92 @@
+import { CHAINS, type ChainKey } from "@diversify/shared";
+import type { Store } from "../db/store.ts";
+
+/**
+ * What the liquidity measurer may spend of each quote provider (docs/adr/0007-liquidity-measurement-budget.md). Real buys share
+ * these providers, so the measurer takes a fixed share of each one's rate and a cap per day, and waits for the rest:
+ *
+ * - Jupiter without a key answers 0.5 requests a second (30 a minute; `JUPITER_MIN_INTERVAL_MS`, shared/buy-timing.ts): the measurer
+ *   takes 30% of it, 9 a minute. With `DIVERSIFY_JUPITER_API_KEY` (free tier: 1 a second) the same 30% is 18 a minute.
+ * - Uniswap's Trading API and KyberSwap: at most 20 requests a minute each. One EVM quote asks each of them at most once, so one
+ *   pace for both keeps each under it.
+ *
+ * The pace is spent after a measurement, by what it cost: the next one on that provider waits until the average stays within it.
+ * Persisted (settings KV), so a restart doesn't hand out a fresh day.
+ */
+
+export type MeasureProvider = "jupiter" | "evm";
+
+export const MEASURE_BUDGET = {
+  jupiter: { keyless: { perMin: 9, perDay: 4_000 }, keyed: { perMin: 18, perDay: 12_000 } },
+  evm: { perMin: 20, perDay: 5_000 },
+} as const;
+
+/** The provider a chain's quotes spend; null where nothing outside is asked (the simulator). */
+export function providerOf(chain: ChainKey): MeasureProvider | null {
+  if (chain === "mock") return null;
+  return CHAINS[chain].kind === "solana" ? "jupiter" : "evm";
+}
+
+/**
+ * Requests one measurement of `sizes` sizes costs (measured 2026-12-19 with a counting driver, ANALYSIS in ADR 0007): per size a
+ * buy, a sale back and one read-only venue quote; a stock adds its stablecoin paths (three quotes). On Solana every quote is two
+ * requests when the order venue is on (Metis and /order), which is counted always: the budget errs on the safe side.
+ */
+export function measureCost(chain: ChainKey, stock: boolean, sizes: number): number {
+  const quotes = stock ? 5 : 2;
+  const perSize = providerOf(chain) === "jupiter" ? quotes * 2 + 1 : quotes + 1;
+  return perSize * sizes;
+}
+
+interface Ledger {
+  /** UTC day ("2026-12-19") the counts are for. */
+  day: string;
+  used: Partial<Record<MeasureProvider, number>>;
+  /** Epoch ms before which the provider's pace is spent. */
+  freeAt: Partial<Record<MeasureProvider, number>>;
+}
+
+const KEY = "liquidity-budget";
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const nextDay = (ms: number) => Date.parse(`${dayOf(ms)}T00:00:00Z`) + 86_400_000;
+
+export class MeasureBudget {
+  private readonly store: Store;
+  private readonly jupiterKeyed: () => boolean;
+
+  constructor(store: Store, opts: { jupiterKeyed: () => boolean }) {
+    this.store = store;
+    this.jupiterKeyed = opts.jupiterKeyed;
+  }
+
+  private limits(provider: MeasureProvider): { perMin: number; perDay: number } {
+    return provider === "jupiter" ? MEASURE_BUDGET.jupiter[this.jupiterKeyed() ? "keyed" : "keyless"] : MEASURE_BUDGET.evm;
+  }
+
+  private ledger(now: number): Ledger {
+    const saved = this.store.getKv<Ledger>(KEY);
+    // A new day starts the counts again; the pace carries over (it is minutes, not a day's worth).
+    if (!saved) return { day: dayOf(now), used: {}, freeAt: {} };
+    return saved.day === dayOf(now) ? saved : { day: dayOf(now), used: {}, freeAt: saved.freeAt };
+  }
+
+  usedToday(provider: MeasureProvider, now: number): number {
+    return this.ledger(now).used[provider] ?? 0;
+  }
+
+  /** How long before a measurement costing `cost` requests may start on `provider`; 0: now. */
+  waitMs(provider: MeasureProvider, cost: number, now: number): number {
+    const l = this.ledger(now);
+    if ((l.used[provider] ?? 0) + cost > this.limits(provider).perDay) return nextDay(now) - now;
+    return Math.max(0, (l.freeAt[provider] ?? 0) - now);
+  }
+
+  /** A measurement on `provider` spent `cost` requests. */
+  spend(provider: MeasureProvider, cost: number, now: number): void {
+    if (cost <= 0) return;
+    const l = this.ledger(now);
+    l.used[provider] = (l.used[provider] ?? 0) + cost;
+    l.freeAt[provider] = Math.max(l.freeAt[provider] ?? 0, now) + (cost / this.limits(provider).perMin) * 60_000;
+    this.store.setKv(KEY, l);
+  }
+}

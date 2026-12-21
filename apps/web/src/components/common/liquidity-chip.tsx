@@ -206,6 +206,7 @@ function Ladder({
             {profile.testedUpToUsd !== null && <>{t("liquidity.tested", { usd: sizeText(profile.testedUpToUsd) })} · </>}
             {t("liquidity.checked", { when: timeAgo(profile.checkedAt) })}
           </p>
+          {profile.session === "closed" && <p>{t("liquidity.offSession")}</p>}
           {context && (
             <p>
               {t("liquidity.context")}: {context}

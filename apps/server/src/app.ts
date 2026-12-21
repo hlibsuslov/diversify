@@ -12,6 +12,7 @@ import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
 import { EventBus } from "./engine/events.ts";
+import { MeasureBudget } from "./engine/liquidity-budget.ts";
 import { BASKETS_EVERY_MS, LiquidityWatch, type LiquidityWatchDeps } from "./engine/liquidity-watch.ts";
 import { BridgeEngine } from "./engine/bridge.ts";
 import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
@@ -138,6 +139,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     chainEnabled: (chain) => chains.enabled(chain),
     assess: (i) => assessTradability({ store, chains, catalog }, i),
     buysDue: () => buysDue(store),
+    budget: new MeasureBudget(store, { jupiterKeyed: () => Boolean(config.jupiterApiKey) }),
     refreshMarket: (chain, address) => catalog.refreshMarket(chain, [address]),
     log: (message, data) => bus.log("warn", "liquidity.watch", message, data),
     ...opts.liquidity,
@@ -210,13 +212,12 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       };
       maintain();
       timers.push(setInterval(maintain, 3600_000));
-      // Check-on-view measures in any mode; the baskets' refresh is background work, so an on-demand run (started now and then to
-      // catch up) leaves it alone.
+      // Check-on-view measures in any mode. The baskets' refresh is background work: an on-demand run (started now and then to
+      // catch up) only measures the tokens of a batch that is near (ADR 0007).
       liquidity.start();
-      if (config.mode === "always") {
-        timers.push(setTimeout(() => liquidity.queueBaskets(), FIRST_BASKET_LIQUIDITY_MS));
-        timers.push(setInterval(() => liquidity.queueBaskets(), BASKETS_EVERY_MS));
-      }
+      const baskets = () => liquidity.queueBaskets({ dueOnly: config.mode !== "always" });
+      timers.push(setTimeout(baskets, FIRST_BASKET_LIQUIDITY_MS));
+      timers.push(setInterval(baskets, BASKETS_EVERY_MS));
       app.telegram.start();
     },
     async drain(timeoutMs = config.shutdownGraceSec * 1000) {
