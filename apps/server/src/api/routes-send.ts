@@ -54,6 +54,7 @@ const planParts = (keyId: string, c: Omit<SendConfirmation, "planHash">): unknow
   c.asset,
   c.amount,
   c.recipient,
+  c.to,
   c.mode,
   c.maxFeeNative,
   c.expiresAt,
@@ -182,6 +183,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
       asset: p.asset,
       amount: p.amount.toString(),
       recipient: p.to.address,
+      to: req.body.to,
       mode: p.mode,
       maxFeeNative: BigInt(Math.ceil(Number(p.fee) * CONVERT_FEE_HEADROOM)).toString(),
       expiresAt,
@@ -251,7 +253,8 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
       const changed = (why: string): never => {
         throw new HttpError(409, "plan_changed", `The previewed send no longer holds: ${why}`, "Preview again.");
       };
-      const now = await planSend(app, w, { asset: plan.asset, amount: plan.amount, to: { kind: "address", address: plan.recipient } });
+      const now = await planSend(app, w, { asset: plan.asset, amount: plan.amount, to: plan.to });
+      if (now.to.address !== plan.recipient) changed("the recipient is now a different address");
       if (now.mode !== plan.mode) changed(`trading mode is now ${now.mode}`);
       const [blocker] = now.blockers;
       if (blocker) throw new HttpError(blocker.code === "vault_locked" ? 423 : 409, blocker.code, blocker.message, blocker.nextAction);
@@ -270,6 +273,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
             idempotencyKey: groupId,
             groupId,
             mode: plan.mode,
+            feeReserve: now.room.feeReserve,
             keySend: { keyId, usd, request },
           });
           auditKeySend(app, { keyId, keyName, w, to: now.to, groupId, executionIds: [q.id], usd, mode: plan.mode });

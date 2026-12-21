@@ -325,7 +325,11 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     let free = BigInt(residuals.data.assets.find((a) => a.asset === asset)?.free ?? "0");
     const estimate = estimateOf(asset);
     const b = held.find((x) => x.asset === asset);
-    if (asset === NATIVE && estimate && b) free -= BigInt(b.amount) - BigInt(estimate.max);
+    if (asset === NATIVE && estimate && b) {
+      free -= BigInt(b.amount) - BigInt(estimate.max);
+      // The tokens sent beside it are queued first and keep the coin for their own fees.
+      for (const token of assets) if (token !== NATIVE) free -= BigInt(estimateOf(token)?.reserve ?? "0");
+    }
     return free > 0n ? free : 0n;
   };
 

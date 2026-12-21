@@ -104,3 +104,59 @@ describe.each(["paper", "live"] as const)("confirmed in %s mode", (mode) => {
     expect(queued(kind).map((e) => e.params.runMode)).toEqual([mode]);
   });
 });
+
+// Every route here reads the chain between the request and the row it queues. A switch to live that lands in between was not what the
+// person confirmed: nothing is queued, whatever they asked for.
+describe("the mode switched to live while the request was read", () => {
+  let armed = false;
+  beforeEach(() => {
+    (app.config as { allowLive: boolean }).allowLive = true;
+    app.store.updateSettings({ tradingMode: "paper" });
+    armed = false;
+    const { mock } = app.chains;
+    for (const method of ["getBalance", "estimateTransferFee"] as const) {
+      const real = mock[method].bind(mock) as (...args: unknown[]) => Promise<never>;
+      vi.spyOn(mock, method).mockImplementation(async (...args: unknown[]) => {
+        const answer = await real(...args);
+        if (armed) app.store.updateSettings({ tradingMode: "live" });
+        return answer;
+      });
+    }
+  });
+  const refused = async (url: string, body: unknown) => {
+    armed = true;
+    const res = await server.inject({ method: "POST", url, payload: body as object });
+    expect(app.store.getSettings().tradingMode).toBe("live");
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ error: "mode_changed" });
+    expect(app.store.listExecutions({ limit: 10, offset: 0 }).total).toBe(0);
+  };
+
+  it("a withdrawal", () => refused("/api/withdraw", { walletId: w.id, asset: mUSD, amount: "1000000", to: COLD, confirm: true }));
+
+  it("a manual trade", () => refused("/api/trade/execute", { walletId: w.id, assetIn: mUSD, assetOut: mBTC, amountIn: "50000000", confirm: true }));
+
+  it("an approved transfer stays pending", async () => {
+    const to = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Savings" });
+    const assets = [{ asset: mUSD, amount: "1000000" }];
+    const asked = await call<{ id: string }>("POST", "/api/transfer-requests", { fromWalletId: w.id, toWalletId: to.id, assets });
+    await refused(`/api/transfer-requests/${asked.id}/approve`, { confirm: true });
+    expect(await call("GET", `/api/transfer-requests/${asked.id}`)).toMatchObject({ status: "pending" });
+  });
+
+  it("a close that sends the pot closes nothing", async () => {
+    const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Basket", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+    const s = await call<Strategy>("POST", "/api/strategies", {
+      name: "Stack",
+      enabled: false,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.id },
+    });
+    app.store.addCredit({ id: "c-1", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: "50000000" });
+    await refused(`/api/strategies/${s.id}/close`, { pot: { action: "send", to: COLD }, confirm: "CLOSE STRATEGY" });
+    expect(app.store.getStrategy(s.id)!.lifecycle).not.toBe("closing");
+    expect(app.store.openCredits(s.id)).toHaveLength(1);
+  });
+});

@@ -739,3 +739,24 @@ it("a key below admin sees neither what other keys moved nor the owner's setting
   expect((await seen(full)).length).toBeGreaterThanOrEqual(4);
   expect((await seen({})).length).toBeGreaterThanOrEqual(4);
 });
+
+describe("a primary wallet changed after the preview", () => {
+  it("refuses the send: the recipient no longer resolves to the previewed address", async () => {
+    const [first, second] = await Promise.all(
+      ["First", "Second"].map(async (label) => (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label })).body),
+    );
+    const primary = (walletId: string) => call("PUT", "/api/primary-wallets/mock", { walletId });
+    expect((await primary(first!.id)).status).toBe(200);
+    const plan = await planned(10, { to: { kind: "primary" } });
+    expect(plan.recipient.toLowerCase()).toBe(first!.address.toLowerCase());
+    expect((await primary(second!.id)).status).toBe(200);
+    const res = await execute(plan);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("plan_changed");
+    expect(withdrawals()).toHaveLength(0);
+    // How the recipient was named is part of what was previewed.
+    expect((await execute({ ...plan, to: { kind: "address", address: plan.recipient } })).body.error).toBe("plan_mismatch");
+    expect((await primary(first!.id)).status).toBe(200);
+    expect((await execute(plan)).status).toBe(200);
+  });
+});

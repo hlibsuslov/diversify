@@ -9,6 +9,13 @@ import { modeOf } from "./convert-preview.ts";
 import { HttpError } from "./http.ts";
 import { walletResiduals } from "./residuals.ts";
 
+/** The trading mode a request started in (read before its first await) still holds when it queues: a switch in between was not confirmed. */
+export function assertSameMode(app: App, mode: "paper" | "live"): void {
+  const now = app.store.getSettings().tradingMode;
+  if (now !== mode)
+    throw new HttpError(409, "mode_changed", `Trading mode changed to ${now} while this was checked; nothing was queued`, "Check it and confirm again.");
+}
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
