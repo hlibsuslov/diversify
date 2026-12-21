@@ -20,12 +20,22 @@ const swapText = (logs: string[], venue?: string) => {
   return new SwapSimulationError("Simulation failed (swap)", error, { ...programFailure(error, logs), ...(venue ? { venue } : {}) }).message;
 };
 const jupiter = (code: number) => `Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 failed: custom program error: 0x${code.toString(16)}`;
+/** The executor's own refusal: the simulation went through and would have paid less than the floor. */
+const belowMinimum = new SwapSimulationError("Simulation returned 5 below the minimum 10; not signing", "below the minimum", {
+  programId: null,
+  code: null,
+  instruction: null,
+  name: null,
+  kind: "slippage",
+}).message;
 const DLMM_6020 = "Program dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n failed: custom program error: 0x1784";
 
 const BUY: Record<string, readonly [string, string][]> = {
   "engine/buy-checks.ts": [
     [defer("no route: the DEX returned zero output"), "DVF-BUY-001"],
     [defer("kyberswap's quote can't be checked: no price of ours for what it buys"), "DVF-BUY-013"],
+    [defer("kyberswap's quote can't be trusted: no price of ours, and it pays less than the best route"), "DVF-BUY-013"],
+    [defer("uniswap-api's quote can't be trusted: no price of ours, and it can't be compared with the best route"), "DVF-BUY-013"],
     [defer("Quote pays $9.30 for $10.00, more than 3.00% below our own prices"), "DVF-BUY-016"],
     [
       defer(
@@ -101,6 +111,9 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["Waiting for SOL on the wallet to pay network fees and account rent", "DVF-FND-002"],
     ["Simulation failed (swap): execution reverted", "DVF-BUY-007"],
     ["Simulation returned 5 below the minimum 10; not signing", "DVF-BUY-004"],
+    [belowMinimum, "DVF-BUY-004"],
+    [`${belowMinimum} (retrying)`, "DVF-BUY-004"],
+    [defer(`the price kept moving past the quote: ${belowMinimum}`), "DVF-BUY-004"],
     ["Transaction expired before inclusion; retrying", "DVF-TX-004"],
     ["Transaction expired before inclusion (max attempts reached)", "DVF-TX-004"],
     ["The route kept needing preparation steps (swap); stopped after 3", "DVF-BUY-005"],

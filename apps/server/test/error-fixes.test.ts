@@ -201,6 +201,17 @@ describe("suggestFixes", () => {
     expect(ids("DVF-FND-003", "fee ~$0.50 is too high for a $10.00 buy (over the 2% limit, $0.20)", { repeats: 9 })).toEqual(["*wait_gather", "raise_fee=5.5"]);
   });
 
+  it("a pool far below our own prices, no small buy: never a looser limit, whatever the size", () => {
+    // On-chain routes are held to impact and slippage together (engine/buy-checks.ts): the limit read here is their sum.
+    const stale = {
+      text: "Quote pays $50.00 for $100.00, more than 4.00% below our own prices",
+      limitHit: { kind: "own_price", measured: 50, limit: 4, unit: "pct" },
+    } as const;
+    expect(failureFactsOf(stale)).toMatchObject({ limit: "below_market", measured: 50, allowed: 4, buyUsd: 100, passesFromUsd: null });
+    expect(ids("DVF-BUY-016", stale.text)).toEqual(["*wait_retry"]);
+    expect(ids("DVF-BUY-016", stale.text, { repeats: 6 })).toEqual(["*replace_token", "wait_retry"]);
+  });
+
   it("an on-chain failure of unknown cause never suggests more slippage", () => {
     expect(ids("DVF-TX-006", 'On-chain failure (swap): {"InstructionError":[3,{"Custom":6020}]}', { repeats: 5 })).toEqual(["*replace_token", "wait_retry"]);
   });

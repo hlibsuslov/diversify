@@ -353,7 +353,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "check",
     true,
     "Quote below the market price",
-    "The best quote pays less for the money than our own prices say, by more than the price impact limit.",
+    "The best quote pays less for the money than our own prices say, by more than your limits allow: price impact, plus slippage on an on-chain route.",
     "Wait for a better quote. On a very small buy the route's fixed cost is the reason: a larger buy passes.",
   ),
   e(
@@ -808,7 +808,10 @@ const SPECIFIC: readonly Rule[] = [
   [/No routes? found|NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|could not find any route|route not found|\bcode 40(?:08|09|10)\b|no route/i, "DVF-BUY-001"],
   // Our own checks and waits, in their own words (engine/buy-checks.ts, reference-prices.ts, limits.ts, scheduler.ts, executor.ts, bridge.ts).
   [/below our own prices/i, "DVF-BUY-016"],
-  [/quote can't be checked|no reference share price|no current (?:extended-hours )?reference|reference prices are needed|shares one token is/i, "DVF-BUY-013"],
+  [
+    /quote can't be (?:checked|trusted)|no reference share price|no current (?:extended-hours )?reference|reference prices are needed|shares one token is/i,
+    "DVF-BUY-013",
+  ],
   [/reference prices disagree/i, "DVF-BUY-017"],
   [/corporate action/i, "DVF-BUY-018"],
   [/% above the (?:share price|last close)/i, "DVF-BUY-011"],
