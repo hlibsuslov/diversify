@@ -34,6 +34,13 @@ export function startedByKey(store: Store, e: { params: Record<string, unknown>;
   return parent !== null && keySendOf(parent) !== null;
 }
 
+/** Whether the key that started this is gone or no longer has the `full` scope: nothing more of it may be signed. */
+export function sendKeyRevoked(store: Store, e: { params: Record<string, unknown>; parentId: string | null }): boolean {
+  const parent = e.parentId ? store.getExecution(e.parentId) : null;
+  const send = keySendOf(e) ?? (parent && keySendOf(parent));
+  return send !== null && store.db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND scope = 'full'").get(send.keyId) === undefined;
+}
+
 /** The group and idempotency key a key's send is stored under: its own per key, so one never meets another key's, the panel's or a close's. */
 export const keyOperationId = (keyId: string, idempotencyKey: string): string =>
   `send-${createHash("sha256").update(`${keyId}\n${idempotencyKey}`).digest("hex").slice(0, 40)}`;
@@ -63,7 +70,7 @@ export function keySendLimit(store: Store, mode: Execution["mode"]): KeySendLimi
 
 /**
  * Cancels what a revoked key queued and the engine has not signed, the transfer after a conversion included: that money stays on the
- * wallet. `inFlight` is what was already being signed or sent. Call it in the transaction that revokes the key.
+ * wallet. `inFlight` is what is being signed or was sent: the executor signs nothing more for it (sendKeyRevoked). Call it in the transaction that revokes the key.
  */
 export function cancelKeySends(store: Store, keyId: string): { cancelled: ExecutionRow[]; inFlight: string[] } {
   const rows = store.db
@@ -76,14 +83,20 @@ export function cancelKeySends(store: Store, keyId: string): { cancelled: Execut
   const cancelled: ExecutionRow[] = [];
   const inFlight: string[] = [];
   for (const { id } of rows) {
-    const moved = store.transitionExecution(id, ["pending", "held", "quoted"], { status: "cancelled", error: "Its API key was revoked", nextAttemptAt: 0 });
-    if (!moved) inFlight.push(id);
-    else {
-      settleUnspent(store, moved, "its API key was revoked");
-      cancelled.push(moved);
-    }
+    const moved = cancelRevokedSend(store, id, ["pending", "held", "quoted"]);
+    if (moved) cancelled.push(moved);
+    else inFlight.push(id);
   }
   return { cancelled, inFlight };
+}
+
+/** Cancels one of them and settles its money, in a transaction; null when it is in none of the states `from`. */
+export function cancelRevokedSend(store: Store, id: string, from: Execution["status"][]): ExecutionRow | null {
+  return store.transaction(() => {
+    const moved = store.transitionExecution(id, from, { status: "cancelled", error: "Its API key was revoked", nextAttemptAt: 0 });
+    if (moved) settleUnspent(store, moved, "its API key was revoked");
+    return moved;
+  });
 }
 
 /** Call it in the transaction that queues the send: two at once can't both take the last of the cap. */

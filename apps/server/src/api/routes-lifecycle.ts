@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
+import { assertSameMode } from "./funding.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
@@ -63,6 +64,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       }
       const s = strategyOr404(req.params.id);
       const pot = req.body.pot;
+      const mode = app.store.getSettings().tradingMode;
       try {
         assertLaneClose(app.store, s, pot);
       } catch (err) {
@@ -130,7 +132,8 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       // Closing and sending the pot off the wallet happen in the wallet's turn, like any withdrawal (ADR 0006): the transfers' network
       // fees must come out of the coin that is free before anything closes, never out of other strategies' money.
       const closeAndSend = async () => {
-        if (to) await requireCloseFees(app, s, to);
+        const fees = to ? await requireCloseFees(app, s, to) : null;
+        if (to || conversion) assertSameMode(app, mode);
         const result = (() => {
           try {
             return closeStrategy(app.store, s, pot, { keepUnsigned: pot.action === "final_investment" });
@@ -155,7 +158,8 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
                 groupId,
                 idempotencyKey: `${groupId}:${asset}`,
                 note: `closing strategy '${s.name}'`,
-                mode: app.store.getSettings().tradingMode,
+                mode,
+                feeReserve: fees?.get(asset),
               }).id,
             );
           }
@@ -189,7 +193,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
               maxImpactBps: 500,
               maxFeePct: 2,
             },
-            app.store.getSettings().tradingMode,
+            mode,
           );
           converted = { groupId, executionIds: queued.executions.map((e) => e.id) };
           void app.executor.tick();
@@ -241,7 +245,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
  * A close that sends the pot off the wallet queues one withdrawal per asset of the pot: their network fees are paid in the chain's
  * coin, out of what is free now (the pot's own coin is sent in full). 409 `fee_not_free` before anything is closed otherwise.
  */
-async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<void> {
+async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<Map<string, bigint>> {
   const w = app.store.getWallet(s.walletId)!;
   const assets = new Set(
     (
@@ -252,8 +256,9 @@ async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<v
         .all(s.id, w.id, s.id, w.id) as { asset: string }[]
     ).map((r) => r.asset),
   );
-  let need = 0n;
-  for (const asset of assets) need += await transferFeeReserve(app, w, asset, to);
+  const fees = new Map<string, bigint>();
+  for (const asset of assets) fees.set(asset, await transferFeeReserve(app, w, asset, to));
+  const need = [...fees.values()].reduce((sum, f) => sum + f, 0n);
   const coin = (await walletResiduals(app, w)).assets.find((a) => a.asset === NATIVE);
   const free = coin && BigInt(coin.free) > 0n ? BigInt(coin.free) : 0n;
   if (need > free) {
@@ -264,4 +269,5 @@ async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<v
       "Top up the wallet's coin, or keep the pot on the wallet.",
     );
   }
+  return fees;
 }

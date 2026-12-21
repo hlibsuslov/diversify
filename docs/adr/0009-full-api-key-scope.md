@@ -34,7 +34,10 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    conversion and a plain send included.
 6. **Seen and stoppable.** Each send writes an audit row in the same transaction (`withdraw.apikey`) and a Telegram message with
    sound. The emergency stop refuses new sends by keys and holds queued ones that aren't signed; the owner's own withdrawals go on.
-   Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row; what is already signed goes on.
+   Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row. Before every signature the
+   executor checks again that the key that started the send exists and is still `full`, also for the swap after an approval and the
+   transfer after a swap: otherwise it is cancelled and the assets stay on the wallet. A transaction already signed finishes.
+   Free money a key puts into a strategy (funding, a one-time run) is outside the limit; it leaves its own row (`fund.apikey`) and message.
 7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
    session must not turn into a permanent key that sends money. Checked on the server; wrong ones are counted with every
    other password check (five a minute, `api/password-gate.ts`). Refusals (`auth.refused`) and
@@ -45,8 +48,16 @@ poisoned description into a theft. So the key's reach grows, and the places mone
 
 ## Consequences
 
-- The worst an agent that was talked into sending can do is move up to the daily limit of free money between the owner's own
-  addresses, and pay the fees. An `admin` right can add to what is free (closing a strategy releases its pot): the limit still holds.
+- **The daily limit bounds sends, not everything a key can do.** Through `send` and `convert` a key moves at most the limit, only
+  between the owner's own addresses. An `admin` right can add to what is free (closing a strategy releases its pot): the limit still holds.
+- **Money can leave a wallet past the limit through a strategy**, with a limit of $0 too, and with an `admin` key as well as a `full` one:
+  `POST /api/strategies/:id/fund` with `runNow`, or a one-time run, spends all the free money on a strategy, and what it buys goes to
+  the destination the owner gave that strategy. The address is still only one the owner chose; each funding is audited and notified.
+- **Trading has no limit by default.** An `admin` or `full` key can put free money and the strategies' pots into a worthless or
+  manipulated token (a basket it edits, a manual trade with a wide slippage it asks for) and lose nearly all of it. The strategies' own
+  limits don't stop it, since the same key can change them. Only the global daily cap, which it can change too, the emergency stop and
+  the messages stand in the way.
+- Whether funding and trading by keys get a cap of their own is an open decision of the owner.
 - The limit trusts the engine's price of an asset. A price far too low would let more through, still only to the owner's addresses.
 - The approval in the conversation is the agent's word; the server can't see it. The recipient rule and the limit don't depend on it.
 - An MCP client older than this doesn't know the scope and lists only read tools for a `full` key: update it with the server.

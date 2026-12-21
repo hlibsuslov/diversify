@@ -52,7 +52,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
-import { fundingSources, walletTurn } from "./funding.ts";
+import { auditKeyFunding, fundingSources, walletTurn } from "./funding.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
@@ -800,7 +800,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);
       if (wanted <= 0n) throw new HttpError(400, "bad_amount", "Nothing available to add");
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
-      app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+      app.store.transaction(() => {
+        app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+        auditKeyFunding(app, req, s, { walletId: w.id, asset, amount: wanted });
+      });
       return wanted;
     });
     app.bus.log("info", "strategy.fund", `${s.name}: added wallet balance to the pot`, {

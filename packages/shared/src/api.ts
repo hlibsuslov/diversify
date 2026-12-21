@@ -1317,6 +1317,8 @@ export const WithdrawEstimate = z.object({
    * coin (on EVM chains more than `fee`, for gas price moves; the unspent part stays on the wallet). "0" when the fee takes it all.
    */
   max: BaseUnits,
+  /** What a transfer keeps of the chain's coin for its fee: assets sent together each need theirs. */
+  reserve: BaseUnits,
 });
 export type WithdrawEstimate = z.infer<typeof WithdrawEstimate>;
 
@@ -1586,7 +1588,7 @@ export function eventCategory(type: string, level: string): EventCategory {
   if (level === "debug") return "debug";
   if (/\.audit$|^auth|^api-?keys|^vault|^security|^session/.test(type)) return "security";
   if (
-    /^(withdraw|executor|deposit|books|operation|monitor\.(deposit|unexplained|unchecked|funding)|strategies|scheduler|runs|forward|basket|reconcile|lifecycle|trade|buy)/.test(
+    /^(withdraw|fund|executor|deposit|books|operation|monitor\.(deposit|unexplained|unchecked|funding)|strategies|scheduler|runs|forward|basket|reconcile|lifecycle|trade|buy)/.test(
       type,
     )
   )

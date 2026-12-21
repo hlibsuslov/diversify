@@ -74,8 +74,9 @@ ended       "Your session ended" ─ the same two steps ─► the same page
 
 - **Behind a tunnel** every visitor has the connector's address, so all share one limit: a stranger who can reach the
   panel can use up its 20 sign-in tries a minute. A signed-in browser has a count of its own. Put the tunnel's own access rule in front (`tunnels.md`).
-- **API keys** are still created with the session alone, so a stolen session can leave a key behind. A key cannot withdraw,
-  go live or add owners. Asking for the password there too is recommended.
+- **API keys** below `full` are still created with the session alone, so a stolen session can leave an `admin` key behind: it cannot
+  withdraw, go live or add owners, but it can trade and fund strategies. A `full` key, and a higher limit for its sends, need the
+  master password ([ADR 0009](../adr/0009-full-api-key-scope.md)).
 - **Smart-contract wallets** (ERC-1271, Safe) cannot sign in: checking them needs a chain call.
 
 ## Signing in with a passkey: proposal, not built

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Analytics, Execution, FundingSource, StrategyFundResult, StrategyPerformance, Wallet, WalletResiduals, formatUnits } from "@diversify/shared";
-import { pct, shortAddress, untrusted, usd } from "./format.ts";
+import { failureText, pct, shortAddress, untrusted, usd } from "./format.ts";
 import { ADDS, READ_ONLY, SPENDS, assetField, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /** What is owned, what it cost, and the money that can still be put to work. */
@@ -150,7 +150,7 @@ export function portfolioAdminTools(): Tool[] {
       annotations: { ...ADDS, destructiveHint: true, openWorldHint: true },
       async run({ executionId, action }, { api }) {
         const execution = await api.post(`/api/executions/${encodeURIComponent(executionId)}/${action}`, {}, Execution, { timeoutMs: 60_000 });
-        return { text: `${action} done: execution ${execution.id} is now ${execution.status}.`, data: { action, execution } };
+        return { text: `${action} done: execution ${execution.id} is now ${execution.status}${failureText(execution)}.`, data: { action, execution } };
       },
     }),
   ];

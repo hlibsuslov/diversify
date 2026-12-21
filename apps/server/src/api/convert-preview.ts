@@ -24,7 +24,7 @@ import {
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { HttpError } from "./http.ts";
-import { walletResiduals } from "./residuals.ts";
+import { feeReserveOf, signedFreeOf, walletResiduals } from "./residuals.ts";
 import { quoteWithView } from "./routes-trading.ts";
 
 /**
@@ -41,6 +41,8 @@ export interface ConvertPlan {
   /** The normalized target asset. */
   target: string;
   wallet: WalletRow;
+  /** The coin each input's network fees need, by asset (none for a contract wallet: its operator pays). */
+  feeReserves: ReadonlyMap<string, bigint>;
 }
 
 export const modeOf = (app: App): "paper" | "live" => (app.config.allowLive && app.store.getSettings().tradingMode === "live" ? "live" : "paper");
@@ -148,6 +150,7 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
 
   const vault = w.keySource === "contract";
   const legs: ConvertLeg[] = [];
+  /** The coin each leg's network fees need: a transfer's as a plain send keeps it (transferFeeReserve), a swap's as estimated. */
   const feesNative: (bigint | null)[] = [];
   const minOut = new Map<string, bigint>();
   const seen = new Set<string>();
@@ -216,7 +219,7 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
       }
       const fee = await d.estimateTransferFee(w.address, asset, recipient.address, DEFAULT_FEE_LEVEL).catch(() => null);
       const feeUsd = fee === null ? null : await app.prices.valueUsd(chain, NATIVE, fee.fee).catch(() => null);
-      feesNative[feesNative.length - 1] = fee?.fee ?? null;
+      feesNative[feesNative.length - 1] = fee && feeReserveOf(d, fee);
       leg.feeUsd = feeUsd;
       leg.feePct = feeUsd === null ? null : percent(feeUsd, usd);
       if (feeUsd === null) refuse("fee_unknown", "The network fee of this transfer can't be read right now");
@@ -312,10 +315,17 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
       "The recipient's token account can't be read right now, so its rent can't be told. Try again in a few seconds",
     );
   else if (!vault) {
-    const native = await d.getBalance(w.address, NATIVE).catch(() => null);
+    // Free coin only, like a plain send (ADR 0006): strategies' coin and what queued transfers keep for their fees never pay for this.
+    // For a strategy's pot, its own coin too: closing it releases that.
+    const free = await signedFreeOf(app, w, NATIVE).catch(() => null);
+    const native = free === null ? null : free + (req.strategyId ? (held.get(NATIVE)?.free ?? 0n) : 0n);
     const knownFees = feesNative.every((f) => f !== null);
-    const needed = rent + feesNative.reduce<bigint>((sum, f) => sum + (f ?? 0n), 0n);
-    const room = native === null ? null : native - nativeLeaving - reserve / 4n;
+    // The estimate of a transfer of the asset itself already counts the rent of the account it opens.
+    const opened = legs.some((l) => l.action === "send") ? 0n : rent;
+    const needed = opened + feesNative.reduce<bigint>((sum, f) => sum + (f ?? 0n), 0n);
+    // A swap's gas moves more than a transfer's, whose reserve has its own margin.
+    const margin = legs.some((l) => l.action === "convert") ? reserve / 4n : 0n;
+    const room = native === null ? null : native - nativeLeaving - margin;
     if (native === null) canReceive = refused("coin_unreadable", `The wallet's ${nativeMeta.symbol} balance can't be read right now`);
     else if (knownFees && room !== null && needed > room) {
       const lack = needed - (room > 0n ? room : 0n);
@@ -396,5 +406,6 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
     confirmation,
     expiresAt,
   };
-  return { view, recipient, target, wallet: w };
+  const feeReserves = new Map(vault ? [] : legs.flatMap((l, i) => (feesNative[i] ? [[l.asset, feesNative[i]] as const] : [])));
+  return { view, recipient, target, wallet: w, feeReserves };
 }

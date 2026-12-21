@@ -27,6 +27,8 @@ export const SendConfirmation = z.strictObject({
   amount: BaseUnits,
   /** The resolved address: a primary wallet changed since is a new preview. */
   recipient: z.string().min(20).max(64),
+  /** How it was named, resolved again when it is sent. */
+  to: ConvertRecipient,
   mode: z.enum(["paper", "live"]),
   /** The most the network fee may come to when it is queued, base units of the chain's coin. */
   maxFeeNative: BaseUnits,

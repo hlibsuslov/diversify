@@ -139,11 +139,13 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * An API key below admin (read, control) sees only its own API-key audit rows (another key's ids and calls are not its business); an admin key and
- * the owner see every row.
+ * An API key below admin (read, control) sees only its own rows of these: what other keys called and moved, and the owner's settings changes
+ * (which name keys, wallets and addresses), are not its business. An admin key and the owner see every row.
  */
+const OWN_ROWS_ONLY = ["apikey.audit", "withdraw.apikey", "fund.apikey", "settings.audit"];
+
 export function eventVisibleTo(principal: Principal | null, event: { type: string; data: unknown }): boolean {
-  if (event.type !== "apikey.audit" || principal?.kind !== "apikey" || configures(principal.scope)) return true;
+  if (!OWN_ROWS_ONLY.includes(event.type) || principal?.kind !== "apikey" || configures(principal.scope)) return true;
   return (event.data as { keyId?: unknown } | null)?.keyId === principal.keyId;
 }
 

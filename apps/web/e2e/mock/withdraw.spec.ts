@@ -10,6 +10,8 @@ const OWN = ["Daily stocks and blue chips", "Gold and Visa across chains", "Spar
 // times that (0.000126) for it; 0.002168 ETH is a strategy's pot, so 1.281706 ETH is free beside the fee and is what Max offers
 // (ADR 0006: a withdrawal takes only the free balance, and the coin's own fee comes out of it).
 const FREE_ETH = "1.281706";
+// Beside its two tokens: each of their transfers is queued first and keeps 0.000312 ETH for its own fee.
+const FREE_ETH_BESIDE_TOKENS = "1.281082";
 const SOMEONE = "0x1111111111111111111111111111111111111111";
 const MAIN_ADDRESS = "0x8c3F2a6B9D41e07a5E2cF0b17d9A4E63b5f1A2d7";
 
@@ -200,7 +202,7 @@ test("withdraw: several tokens, each with its own amount, with Select all and De
     await dialog.getByRole("button", { name: t("wallets.transfer.selectAll") }).click();
     for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-checked", "true");
     await expect(amountOf(dialog, "LINK")).toHaveValue("412.6");
-    await expect(amountOf(dialog, "ETH")).toHaveValue(FREE_ETH);
+    await expect(amountOf(dialog, "ETH")).toHaveValue(FREE_ETH_BESIDE_TOKENS);
     await dialog.getByRole("button", { name: t("wallets.transfer.deselectAll") }).click();
     for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-checked", "false");
     await expect(next(dialog)).toBeDisabled();

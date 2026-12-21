@@ -176,6 +176,8 @@ export interface ConvertLegQueue {
   action: "convert" | "send";
   /** What the confirmation promised the swap at least (base units of the target); null for a send. */
   minOut: bigint | null;
+  /** The coin its network fees need (the transfer after a buy included): counted as in flight until it ends. */
+  feeReserve?: bigint | null;
 }
 
 export interface ConvertQueue {
@@ -233,6 +235,7 @@ export function queueConvert(
           idempotencyKey,
           groupId: q.groupId,
           mode,
+          ...(leg.feeReserve ? { feeReserve: leg.feeReserve } : {}),
           ...(keySend ? { keySend } : {}),
         });
         executions.push(store.getExecution(queued.id)!);
@@ -265,6 +268,7 @@ export function queueConvert(
           ...(q.to ? { delivery: "direct_or_forward" } : {}),
           // One confirmed on paper never goes out live, whatever the mode is when its turn comes.
           runMode: mode,
+          ...(leg.feeReserve ? { feeReserve: leg.feeReserve.toString() } : {}),
           ...(keySend ? { apiSend: keySend } : {}),
         },
       });

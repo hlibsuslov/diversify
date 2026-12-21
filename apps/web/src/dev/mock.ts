@@ -621,7 +621,7 @@ function mockEstimate(w: Wallet, asset: string) {
   const balance = BigInt(held?.amount ?? "0");
   const { fee, reserve } = mockTransferFee(w.chain, asset);
   const keep = asset === NATIVE ? reserve : 0n;
-  return { balance, fee, keep, max: balance > keep ? balance - keep : 0n };
+  return { balance, fee, reserve, keep, max: balance > keep ? balance - keep : 0n };
 }
 route("GET", "/wallets/:id/withdraw-estimate", ({ params, query }) => {
   const w = find(db.wallets, params.id, "Wallet");
@@ -629,7 +629,14 @@ route("GET", "/wallets/:id/withdraw-estimate", ({ params, query }) => {
   if (asset !== NATIVE) assetInfo(w.chain, asset);
   const e = mockEstimate(w, asset);
   const usd = toFloat(e.fee, CHAINS[w.chain].nativeDecimals) * (seed.NATIVE_PRICE[w.chain] ?? 0);
-  return { asset, balance: e.balance.toString(), fee: e.fee.toString(), feeUsd: Math.round(usd * 10_000) / 10_000, max: e.max.toString() };
+  return {
+    asset,
+    balance: e.balance.toString(),
+    fee: e.fee.toString(),
+    feeUsd: Math.round(usd * 10_000) / 10_000,
+    max: e.max.toString(),
+    reserve: e.reserve.toString(),
+  };
 });
 route("POST", "/withdraw", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");

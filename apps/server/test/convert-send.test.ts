@@ -242,6 +242,50 @@ describe("the preview", () => {
   });
 });
 
+describe("the network fees come out of free coin, as a plain send's do (ADR 0006)", () => {
+  const FEE = 21_000n * 3_000_000_000n;
+  /** All of the wallet's coin but `free` is credited to a strategy. */
+  async function coinCredited(free: bigint) {
+    const w = await setupWallet();
+    const home = await setupWallet("Home");
+    await fund(w, mUSD, usd(500));
+    const s = await strategy(w.id, "Coin", { enabled: false });
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 - free).toString() });
+    return { w, home, to: { kind: "wallet", walletId: home.id } };
+  }
+  const canReceive = async (body: Request) => (await preview(body)).body.recipient.canReceive;
+
+  it.each([
+    ["a transfer", mUSD],
+    ["a swap", mBTC],
+  ])("%s is refused when only strategies' coin could pay for it", async (_name, asset) => {
+    const { w, to } = await coinCredited(0n);
+    expect(await canReceive({ walletId: w.id, asset, to, inputs: [{ asset: mUSD, amount: usd(100).toString() }] })).toMatchObject({
+      ok: false,
+      code: "needs_coin",
+    });
+  });
+
+  it("a transfer passes and fails at the same free coin as the plain send", async () => {
+    const { w, home, to } = await coinCredited(FEE);
+    const body = { walletId: w.id, asset: mUSD, to, inputs: [{ asset: mUSD, amount: usd(100).toString() }] };
+    const send = { walletId: w.id, asset: mUSD, amount: usd(100).toString(), to: home.address, confirm: true };
+    expect(await canReceive(body)).toMatchObject({ ok: true });
+    app.store.addCredit({ id: "c-dust", strategyId: app.store.listStrategies()[0]!.id, walletId: w.id, depositId: null, asset: NATIVE, amount: "1" });
+    expect(await canReceive(body)).toMatchObject({ ok: false, code: "needs_coin" });
+    expect((await call<{ error: string }>("POST", "/api/withdraw", send)).body.error).toBe("fee_not_free");
+    app.store.db.prepare("DELETE FROM credits WHERE id = 'c-dust'").run();
+    expect((await call("POST", "/api/withdraw", send)).status).toBe(200);
+  });
+
+  it("a queued conversion keeps its fees, so the next one can't count on them", async () => {
+    const { w, to } = await coinCredited(FEE);
+    const body = { walletId: w.id, asset: mUSD, to, inputs: [{ asset: mUSD, amount: usd(100).toString() }] };
+    expect((await execute(await confirmed(body))).status).toBe(200);
+    expect(await canReceive(body)).toMatchObject({ ok: false, code: "needs_coin" });
+  });
+});
+
 describe("executing a confirmed plan", () => {
   it("converts each input into the asset and keeps it on the wallet; the group reports each input", async () => {
     const w = await setupWallet();

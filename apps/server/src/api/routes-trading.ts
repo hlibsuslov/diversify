@@ -31,8 +31,8 @@ import {
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
-import { walletTurn } from "./funding.ts";
-import { transferFeeReserve, walletResiduals } from "./residuals.ts";
+import { assertSameMode, walletTurn } from "./funding.ts";
+import { feeReserveOf, transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { isBlockedAddress } from "../engine/primary-wallet.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
@@ -309,7 +309,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   r.post("/api/trade/execute", { schema: { body: ManualTrade, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
     const w = wallet(req.body.walletId);
-    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const { killSwitch, tradingMode: mode } = app.store.getSettings();
+    if (killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     // A recipient other than the wallet itself: the owner's choice from the address book. Requests without one are what they were.
     let to: string | null = null;
     if (req.body.to !== undefined) {
@@ -324,7 +325,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
       if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
-      const mode = app.store.getSettings().tradingMode;
+      assertSameMode(app, mode);
       return app.store.insertExecution({
         kind: "manual_buy",
         mode,
@@ -354,6 +355,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/withdraw", { config: WITHDRAW_LIMIT, schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
+    const mode = app.store.getSettings().tradingMode;
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
     if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
@@ -414,6 +416,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       if (again) return again;
       // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
       const room = await roomOf(app, w, a, req.body.to);
+      assertSameMode(app, mode);
       const coin = a === NATIVE;
       // The coin pays its own fee: what the free part can't pay of it is taken from strategies' coin with the amount. A token's fee is
       // paid in coin too, taken apart (committedFee).
@@ -442,7 +445,6 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         }
       }
       if (committed > 0n || committedFee > 0n) {
-        const mode = app.store.getSettings().tradingMode;
         if (mode !== "live") {
           throw new HttpError(
             409,
@@ -457,7 +459,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           asset: a,
           amount: req.body.amount,
           to: req.body.to,
-          mode: app.store.getSettings().tradingMode,
+          mode,
+          feeReserve: room.feeReserve,
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
           ...(committed > 0n ? { committed } : {}),
@@ -523,18 +526,20 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           d.getBalance(w.address, a),
           a === NATIVE
             ? nativeFeeReserve(d, w.address, to, DEFAULT_FEE_LEVEL)
-            : d.estimateTransferFee(w.address, a, to, DEFAULT_FEE_LEVEL).then(({ fee }) => ({ fee, reserve: 0n })),
+            : d.estimateTransferFee(w.address, a, to, DEFAULT_FEE_LEVEL).then((e) => ({ fee: e.fee, reserve: feeReserveOf(d, e) })),
         ]);
       } catch (err) {
         throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
       }
-      const max = balance > estimate.reserve ? balance - estimate.reserve : 0n;
+      const kept = a === NATIVE ? estimate.reserve : 0n;
+      const max = balance > kept ? balance - kept : 0n;
       return {
         asset: a,
         balance: balance.toString(),
         fee: estimate.fee.toString(),
         feeUsd: await app.prices.valueUsd(w.chain, NATIVE, estimate.fee).catch(() => null),
         max: max.toString(),
+        reserve: estimate.reserve.toString(),
       };
     },
   );

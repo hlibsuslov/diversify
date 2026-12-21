@@ -357,6 +357,21 @@ describe("POST /api/wallets/:id/close-token-accounts", () => {
     expect(JSON.stringify(closeExecutions()[0]!.params)).not.toContain(hex(99));
   });
 
+  it("queues nothing when the trading mode changed while the accounts were read", async () => {
+    const w = await keyedWallet();
+    hold(w.address, account(w.address, 1, mBTC));
+    Object.assign(app.chains.mock, {
+      listTokenAccounts: async (wallet: string) => {
+        app.store.updateSettings({ tradingMode: "live" });
+        return chain.get(wallet) ?? [];
+      },
+    });
+    const res = await close(w.id, {});
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("mode_changed");
+    expect(app.store.listExecutions({ limit: 10, offset: 0 }).total).toBe(0);
+  });
+
   it("refuses a watch-only wallet, a paused one, and a malformed request", async () => {
     const w = await keyedWallet();
     const watch = await call<Wallet>("POST", "/api/wallets", { mode: "watch", chain: "mock", label: "Watched", address: hex(77) });

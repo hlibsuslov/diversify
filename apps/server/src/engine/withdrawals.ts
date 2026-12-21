@@ -118,6 +118,8 @@ export function queueWithdrawal(
     /** The fee reserve and the part of it strategies' coin pays (with committed or committedFee). */
     feeTake?: { reserve: bigint; short: bigint };
     audit?: Record<string, unknown>;
+    /** The coin its network fee needs: counted as in flight until it ends (api/residuals.ts). */
+    feeReserve?: bigint;
     /** Asked for by an API key (ADR 0009). */
     keySend?: KeySend;
   },
@@ -148,6 +150,7 @@ export function queueWithdrawal(
         ...(t.note ? { note: t.note } : {}),
         // The mode it was confirmed in: one confirmed on paper never goes out live, whatever the mode is when its turn comes.
         runMode: t.mode,
+        ...(t.feeReserve ? { feeReserve: t.feeReserve.toString() } : {}),
         ...(t.keySend ? { apiSend: t.keySend } : {}),
         ...(main.take ? { committed: main.take } : {}),
         ...(fee.take ? { committedFee: fee.take } : {}),

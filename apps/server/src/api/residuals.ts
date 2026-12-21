@@ -1,5 +1,6 @@
 import { NATIVE, type WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
+import type { ChainDriver } from "../chains/types.ts";
 import type { WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { laneClaims } from "../engine/lane-claims.ts";
@@ -59,12 +60,16 @@ export async function walletResiduals(app: App, w: WalletRow, extra: readonly st
   };
 }
 
-/** Per asset, what open trades and withdrawals of the wallet carry, and what lane transfers speak for (real money only). */
+/** Per asset, what open trades and withdrawals of the wallet carry (the coin kept for their network fees included), and what lane transfers speak for (real money only). */
 function flyingOn(app: App, w: WalletRow): Map<string, bigint> {
   const flying = new Map<string, bigint>();
   for (const e of app.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
     if (e.walletId !== w.id || e.params.simulated === true) continue;
     flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
+    // And the coin it was let in on for its network fee, or two queued sends would both count on the same coin (ADR 0006). The transfer
+    // after a conversion's buy has none of its own: the buy's covers both.
+    const kept = e.params.feeReserve ?? (e.kind === "forward" && e.parentId ? app.store.getExecution(e.parentId)?.params.feeReserve : undefined);
+    if (typeof kept === "string") flying.set(NATIVE, (flying.get(NATIVE) ?? 0n) + BigInt(kept));
   }
   // A withdrawal of strategies' money whose transfer may or may not have gone: reserved until the owner resolves it (ADR 0006).
   for (const u of unresolvedWithdrawals(app.store, w.id)) flying.set(u.asset, (flying.get(u.asset) ?? 0n) + u.amount);
@@ -87,6 +92,10 @@ export async function freeOf(app: App, w: WalletRow, asset: string): Promise<big
   return free > 0n ? free : 0n;
 }
 
+/** What is kept for a transfer estimated at `maxFee`: EVM gas prices move before it is signed, so 30% more there. */
+export const feeReserveOf = (driver: Pick<ChainDriver, "kind">, { maxFee }: { maxFee: bigint }): bigint =>
+  driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee;
+
 /**
  * The chain's coin a transfer of `asset` to `to` needs kept for its network fee: for the coin, what the executor keeps when it sends it
  * (nativeFeeReserve); for a token, its transfer's fee with the same margin. A contract wallet's operator pays its fees: nothing.
@@ -96,8 +105,7 @@ export async function transferFeeReserve(app: App, w: WalletRow, asset: string, 
   const driver = app.chains.get(w.chain);
   try {
     if (asset === NATIVE) return (await nativeFeeReserve(driver, w.address, to, DEFAULT_FEE_LEVEL)).reserve;
-    const { maxFee } = await driver.estimateTransferFee(w.address, asset, to, DEFAULT_FEE_LEVEL);
-    return driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee;
+    return feeReserveOf(driver, await driver.estimateTransferFee(w.address, asset, to, DEFAULT_FEE_LEVEL));
   } catch (err) {
     throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
   }

@@ -186,6 +186,8 @@ describe("suggestFixes", () => {
       ["stockRules.maxLastClosePremiumPct", 50],
       ["minLiquidityUsd", 1],
       ["dailyCapUsd", 1_000_000],
+      // A smallest buy that no batch reaches would quietly stop the strategy.
+      ["minTradeUsd", 999_999],
     ] as const)
       expect(suggestionAllowed(field, value, settings[field] ?? null), `${field} ${value}`).toBe(false);
     // A cap on the buy is only ever lowered.
@@ -193,6 +195,9 @@ describe("suggestFixes", () => {
     expect(suggestionAllowed("maxTradeUsd", 90, 100)).toBe(true);
     expect(suggestionAllowed("slippageBps", 300, 100)).toBe(true);
     expect(suggestionAllowed("minLiquidityUsd", 25_000, 50_000)).toBe(true);
+    expect(suggestionAllowed("minTradeUsd", 7, null)).toBe(true);
+    // Lowering one the owner set high stays possible.
+    expect(suggestionAllowed("minTradeUsd", 400, 500)).toBe(true);
   });
 
   it("a buy too small for the route or its fee: letting the money gather is best", () => {

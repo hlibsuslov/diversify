@@ -180,6 +180,7 @@ export const sendConfirmation = {
   asset: USDC.toLowerCase(),
   amount: "25123456",
   recipient: "0x1111111111111111111111111111111111111111",
+  to: { kind: "address", address: "0x1111111111111111111111111111111111111111" },
   mode: "live",
   maxFeeNative: "1000000000000",
   expiresAt: "2026-12-14T12:05:00.000Z",

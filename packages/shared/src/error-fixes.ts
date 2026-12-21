@@ -109,10 +109,12 @@ const LONGEST_RETRY_MIN = 60;
 /** 0.5% covers ordinary drift only; below this the Balanced mode is wider (protection.ts). */
 const BALANCED_SLIPPAGE_BPS = 100;
 const CEILING = { slippageBps: 300, maxPriceImpactBps: 500, maxFeePct: 10, premiumPct: 10 } as const;
+/** The largest smallest-buy a suggestion names: engine/buy-checks.ts blames a fixed cost up to $1, which a 0.5% limit carries at $200. */
+const MIN_TRADE_CEILING_USD = 200;
 
 /**
  * Whether a suggestion (or a link that says it is one) may name this value: no limit looser than the ceilings, a buy cap only lowered,
- * the pool minimum at most halved. What is refused can still be typed by hand.
+ * a smallest buy no batch would reach never, the pool minimum at most halved. What is refused can still be typed by hand.
  */
 export function suggestionAllowed(field: FixSetting, value: number, current: number | null): boolean {
   if (!(value > 0)) return false;
@@ -129,7 +131,7 @@ export function suggestionAllowed(field: FixSetting, value: number, current: num
     case "maxTradeUsd":
       return current === null || value < current;
     case "minTradeUsd":
-      return true;
+      return value <= Math.max(MIN_TRADE_CEILING_USD, current ?? 0);
     case "retryMinutes":
       return value <= LONGEST_RETRY_MIN;
     // Only ever opened, never filled in.
@@ -252,7 +254,8 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
       if (from === null) return choose(repeated ? [otherToken, wait()] : [wait()]);
       const size = roundUsd(from, "ceil");
       const max = ctx.settings.maxTradeUsd;
-      const fits = size > (ctx.settings.minTradeUsd ?? 0) && (typeof max !== "number" || size <= max);
+      const now = ctx.settings.minTradeUsd ?? null;
+      const fits = size > (now ?? 0) && suggestionAllowed("minTradeUsd", size, now) && (typeof max !== "number" || size <= max);
       return choose([wait("wait_gather"), ...(fits ? [setting("larger_buys", "minTradeUsd", size)] : [])]);
     }
     // Every token of the wallet waits for the same coin or the same lock: one thing to do, whatever failed.

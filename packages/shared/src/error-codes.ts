@@ -435,7 +435,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     true,
     "No coin for network fees",
     "The wallet has too little of the network's own coin (SOL, BNB, ETH) to pay the fee.",
-    "Send a little of that coin to the wallet: one top-up clears every buy that waits for it.",
+    "Nothing is lost: what waits is bought once the wallet has more of that coin. One small top-up clears every buy that waits for it.",
   ),
   e(
     "DVF-FND-003",
@@ -840,7 +840,7 @@ const SPECIFIC: readonly Rule[] = [
 
 /** What an operation may note without anything having failed: a restart, a cancel, a wait for its turn, a pot still filling. */
 const NO_FAILURE =
-  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
+  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Its API key was revoked|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
 
 /**
  * Outside services named in the text: their HTTP failures are the provider's, not the RPC's. After the engine's own code (a

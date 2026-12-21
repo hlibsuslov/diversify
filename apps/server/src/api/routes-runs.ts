@@ -9,7 +9,7 @@ import { isRemoteLane, laneBasket, laneOfWallet, laneViews, triggerAssetsOn } fr
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { fundingSources, walletTurn } from "./funding.ts";
+import { auditKeyFunding, fundingSources, walletTurn } from "./funding.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
@@ -526,6 +526,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
             amount: amount.toString(),
             note: `One-time run ${view.id}`,
           });
+          auditKeyFunding(app, req, s, { walletId: w.id, asset: view.bounds.asset, amount, runId: view.id });
           p.credits = app.store.openCredits(s.id).filter((c) => c.id === creditId);
           const committed = app.scheduler.commitRun(lane, p, view.id, stored.ownerForced, view.bounds.mode);
           app.store.transitionRun(view.id, ["executing"], { status: "executing", batchId: committed.batchId });
