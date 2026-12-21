@@ -26,6 +26,8 @@ export * from "./lane-routes.ts";
 export * from "./placement.ts";
 export * from "./liquidity.ts";
 export * from "./liquidity-status.ts";
+export * from "./limits.ts";
+export * from "./protection.ts";
 export * from "./redact.ts";
 export * from "./error-codes.ts";
 export * from "./error-groups.ts";

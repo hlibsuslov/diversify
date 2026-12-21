@@ -351,3 +351,23 @@ test("reset keeps focus in the active section and preserves the fee level chosen
   await costs.click();
   await expect(level.getByRole("radio", { name: t("strategies.fee.fast") })).toBeChecked();
 });
+
+test("a protection mode fills the limits in, and a number changed by hand is the owner's own", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: NAME });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await dialog
+    .getByRole("navigation", { name: t("strategies.form.sections") })
+    .getByRole("button", { name: new RegExp(`^${t("strategies.advanced.protection")}`) })
+    .click();
+  const mode = dialog.getByRole("radiogroup", { name: t("strategies.protection.label") });
+  await mode.getByRole("radio", { name: t("strategies.protection.mode.careful") }).click();
+  await expect(mode.getByRole("radio", { name: t("strategies.protection.mode.careful") })).toBeChecked();
+  const slippage = dialog.getByRole("textbox", { name: t("strategies.costs.slippage") });
+  await expect(slippage).toHaveValue("0.5");
+  await expect(dialog.getByRole("textbox", { name: t("strategies.costs.retryMinutes") })).toHaveValue("10");
+  await slippage.fill("0.7");
+  await expect(dialog.getByText(t("strategies.protection.help.custom"))).toBeVisible();
+  await expect(mode.getByRole("radio", { checked: true })).toHaveCount(0);
+});

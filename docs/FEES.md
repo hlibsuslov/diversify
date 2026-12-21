@@ -55,5 +55,5 @@ Example, Solana at economy (swap ~$0.000864, token send ~$0.000288), 20 equal we
 `chains/solana/program-error.ts` reads the innermost failing program from the simulation's logs (Jupiter's `simulationError` names
 none, and Solana reports an inner call's code at the outer instruction). Jupiter's documented errors are named (6001 slippage, 6014 and
 6025 token account, 6017, 6024 funds, 6008); a venue's error inside the route is a route failure; nothing undocumented is guessed.
-Slippage, route and unknown failures retry with a fresh quote (slippage is never raised); once their attempts are spent an automatic
+Slippage, route and unknown failures retry with a fresh quote, then without the venues that failed (slippage is never raised, ADR 0008); once their time is up an automatic
 buy sets its token aside with a growing wait (its money kept for it), instead of failing and pausing the whole strategy.

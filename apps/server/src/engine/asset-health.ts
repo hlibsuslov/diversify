@@ -22,10 +22,12 @@ const POLICY: Record<string, { base: number; cap: number }> = {
   not_tradable: { base: 60 * MINUTE, cap: 24 * 60 * MINUTE },
   quote_rejected: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
   low_liquidity: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
-  price_impact: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
-  independent_price: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
-  premium: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
-  last_close_premium: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
+  // The market's own conditions are waited out and looked at again (ADR 0008): one look is a quote, and a price that came back is
+  // missed for at most the cap.
+  price_impact: { base: 15 * MINUTE, cap: 2 * 60 * MINUTE },
+  independent_price: { base: 15 * MINUTE, cap: 2 * 60 * MINUTE },
+  premium: { base: 10 * MINUTE, cap: 60 * MINUTE },
+  last_close_premium: { base: 30 * MINUTE, cap: 2 * 60 * MINUTE },
   venue_only: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   halted: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   no_reference_price: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
@@ -34,6 +36,10 @@ const POLICY: Record<string, { base: number; cap: number }> = {
   corporate_action: { base: 60 * MINUTE, cap: 6 * 60 * MINUTE },
   liquidity_unknown: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   simulation_failed: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
+  // After the swap was already tried again in place, or reverted on chain and cost its fee.
+  swap_slippage: { base: 5 * MINUTE, cap: 2 * 60 * MINUTE },
+  swap_route: { base: 5 * MINUTE, cap: 2 * 60 * MINUTE },
+  swap_unknown: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
   reverted: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
 };
 const DEFAULT_POLICY = { base: 15 * MINUTE, cap: 6 * 60 * MINUTE };

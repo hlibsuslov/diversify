@@ -1299,6 +1299,7 @@ export function buildStrategies(): Strategy[] {
     dailyCapUsd: null,
     slippageBps: 100,
     maxPriceImpactBps: 300,
+    retryMinutes: 30,
     minLiquidityUsd: null,
     dex: "auto" as const,
     destination: { mode: "hold" as const },

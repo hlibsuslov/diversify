@@ -56,6 +56,7 @@ describe("the strategy payload", () => {
         "onClose": "ask",
         "percentBps": 10000,
         "pricingPolicy": "ANY_TIME_DEX",
+        "retryMinutes": 30,
         "schedule": {
           "mode": "per_deposit",
         },
@@ -136,6 +137,7 @@ describe("the strategy payload", () => {
         "onClose": "ask",
         "percentBps": 3750,
         "pricingPolicy": "ANY_TIME_DEX",
+        "retryMinutes": 30,
         "schedule": {
           "atUtc": "03:00",
           "every": "day",
@@ -214,6 +216,7 @@ describe("the strategy payload", () => {
         "onClose": "ask",
         "percentBps": 10000,
         "pricingPolicy": "ANY_TIME_DEX",
+        "retryMinutes": 30,
         "schedule": {
           "minBatchUsd": 40,
           "mode": "threshold",
@@ -282,6 +285,7 @@ describe("the strategy payload", () => {
         "onClose": "ask",
         "percentBps": 1000,
         "pricingPolicy": "TWENTY_FOUR_SEVEN_VERIFIED",
+        "retryMinutes": 30,
         "schedule": {
           "atUtc": "21:30",
           "every": "week",
@@ -337,6 +341,7 @@ describe("the strategy payload", () => {
           "onClose": "ask",
           "percentBps": 3000,
           "pricingPolicy": "STRICT_MARKET_HOURS",
+          "retryMinutes": 30,
           "schedule": {
             "atUtc": "12:00",
             "every": "day",
@@ -386,6 +391,7 @@ describe("the strategy payload", () => {
           "onClose": "ask",
           "percentBps": 1000,
           "pricingPolicy": "STRICT_MARKET_HOURS",
+          "retryMinutes": 30,
           "schedule": {
             "mode": "per_deposit",
           },
@@ -430,6 +436,7 @@ describe("the strategy payload", () => {
           "onClose": "ask",
           "percentBps": 1500,
           "pricingPolicy": "ANY_TIME_DEX",
+          "retryMinutes": 30,
           "schedule": {
             "atUtc": "14:35",
             "every": "day",
@@ -478,6 +485,7 @@ describe("the strategy payload", () => {
           "onClose": "ask",
           "percentBps": 5000,
           "pricingPolicy": "STRICT_MARKET_HOURS",
+          "retryMinutes": 30,
           "schedule": {
             "minBatchUsd": 20,
             "mode": "threshold",
@@ -530,6 +538,7 @@ describe("the strategy payload", () => {
           "onClose": "ask",
           "percentBps": 2500,
           "pricingPolicy": "STRICT_MARKET_HOURS",
+          "retryMinutes": 30,
           "schedule": {
             "atUtc": "12:00",
             "every": "week",

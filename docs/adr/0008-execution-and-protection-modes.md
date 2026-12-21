@@ -1,0 +1,45 @@
+# ADR 0008: A refused swap is tried another way within a time window, and the limits come in named modes
+
+- Status: accepted
+- Date: 2026-12-21
+- Scope: `apps/server/src/engine/swap-retry.ts`, `executor.ts`, `scheduler.ts`, `asset-health.ts`, `chains/**` quoting,
+  `packages/shared/src/protection.ts`, `limits.ts`
+- Data: `docs/research/2026-12-21-execution.md`
+
+## Context
+
+A swap refused by our simulation or on chain ended the buy at its first attempt; one refused by Jupiter's simulation was repeated five times
+with the same route. Every one of those buys went through later at the same limits. The most frequent stop was something else: a wallet
+without SOL, asked again every ten minutes. Venues were compared by output alone, so a route could win by less than its extra gas.
+
+## Decision
+
+1. **A market refusal is retried in place, for a time rather than a count.** Tries are 3 s, 15 s, 1 min, 3 min, then every 5 min apart, until
+   the strategy's `retryMinutes` (5 to 360, default 30) have passed. Other failures keep their five attempts.
+2. **Each try changes something**: a fresh quote; then without the venues that failed (at once when a venue failed by itself), left out for
+   30 minutes, never for good; from the third refusal a smaller size, where ADR 0004's measurement proves one.
+3. **Never**: slippage above the strategy's, a second signature for a sent transaction, a credit spent twice. When the window ends the money
+   goes back to the pot and the token waits; the strategy is not paused.
+4. **Premium and impact are waited out**, not counted as attempts: the token is held and checked again, 10 to 30 minutes at first, at most
+   1 to 2 hours.
+5. **Quotes are compared net of their network fee** when every fee is known. A quote older than 5 s is asked again before it is built.
+6. **Kept money waits for gas.** A batch of kept money alone is not planned while the wallet can't pay its fees.
+7. **Protection modes** fill in limits the strategy already has. The mode is not stored: it is read back from the numbers, and numbers that
+   match none are Custom. Saved strategies keep theirs. Choosing a network fee level no longer changes the fee limit or slippage.
+
+| | Careful | Balanced | Persistent |
+|---|---|---|---|
+| Slippage | 0.5% | 1% | 1%, stocks 1.5% |
+| Price impact | 0.5%, stocks 1% | 3% | 3% |
+| Network fee | 0.5%, Ethereum 1% | 1% | 2%, Ethereum 3% |
+| Stock premium | 1% | 2% | 3% |
+| Keep trying | 10 min | 30 min | 60 min |
+
+A basket with stocks and crypto uses the stocks' numbers. Balanced is what a new strategy already started with. Each number's reason is in
+`protection.ts`. Persistent's 1.5% slippage and 3% premium are judgement between measured points, not measurements.
+
+## Consequences
+
+- A buy can stay open for up to `retryMinutes` before its money returns.
+- A waiting or failed buy carries `limitHit`, `retry` and `swapFailure` (`limits.ts`): which limit, by how much, which program.
+- Waiting never buys at a price outside the limits: a stock 4% over its share is refused in every mode.
