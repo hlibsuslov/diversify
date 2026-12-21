@@ -5,6 +5,7 @@ import {
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
+  DEFAULT_KEY_BUYS,
   DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
   eventCategory,
@@ -97,6 +98,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
     keySends: { ...DEFAULT_KEY_SENDS },
+    keyBuys: { ...DEFAULT_KEY_BUYS },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },

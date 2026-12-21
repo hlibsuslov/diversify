@@ -13,6 +13,7 @@ import type { ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import { addressBook, inAddressBook, isAllowedTransferDestination, isOwnWallet } from "./address-book.ts";
 import type { EventBus } from "./events.ts";
+import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
 import { getPrimary, isBlockedAddress } from "./primary-wallet.ts";
 import { queueWithdrawal } from "./withdrawals.ts";
@@ -191,6 +192,8 @@ export interface ConvertQueue {
   maxFeePct: number;
   /** Asked for by an API key (ADR 0009): what each input counts toward the cap, by asset. */
   keySend?: { keyId: string; request: string; usd: ReadonlyMap<string, number> };
+  /** By an API key too: what each swapped input counts toward the limit for buying by keys, by asset. */
+  keyBuys?: ReadonlyMap<string, KeyBuy>;
 }
 
 const GROUP_KINDS = "('manual_buy', 'withdraw')";
@@ -270,6 +273,7 @@ export function queueConvert(
           runMode: mode,
           ...(leg.feeReserve ? { feeReserve: leg.feeReserve.toString() } : {}),
           ...(keySend ? { apiSend: keySend } : {}),
+          ...(q.keyBuys?.has(leg.asset) ? { apiBuy: q.keyBuys.get(leg.asset) } : {}),
         },
       });
       if (e) executions.push(e);

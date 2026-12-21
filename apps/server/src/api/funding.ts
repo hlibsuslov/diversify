@@ -1,7 +1,8 @@
-import { CHAINS, destinationAddresses, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
+import { CHAINS, type ChainKey, destinationAddresses, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { type KeyBuyer, noBuyPrice } from "../engine/key-buys.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -16,11 +17,23 @@ export function assertSameMode(app: App, mode: "paper" | "live"): void {
     throw new HttpError(409, "mode_changed", `Trading mode changed to ${now} while this was checked; nothing was queued`, "Check it and confirm again.");
 }
 
+/** Who the limit for buying by API keys counts a request for; null for the owner, whose buys don't count (ADR 0009). */
+export function keyBuyer(app: App, req: FastifyRequest): KeyBuyer | null {
+  return req.principal?.kind === "apikey" ? { keyId: req.principal.keyId ?? "unknown", mode: modeOf(app) } : null;
+}
+
+/** What spending this counts toward that limit, USD; refused without a current price. */
+export async function keyBuyUsd(app: App, chain: ChainKey, asset: string, amount: bigint): Promise<number> {
+  const usd = await app.prices.limitValueUsd(chain, asset, amount).catch(() => null);
+  if (usd === null) throw noBuyPrice();
+  return usd;
+}
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
  * Free money an API key puts into a strategy: the owner is told (Telegram) and it stays in the audit log, because what it buys may go to
- * the strategy's destination and none of it counts toward the daily limit for sends (ADR 0009). Call it in the crediting transaction.
+ * the strategy's destination and it counts toward the limit for buying, not the one for sends (ADR 0009). Call it in the crediting transaction.
  */
 export function auditKeyFunding(
   app: App,

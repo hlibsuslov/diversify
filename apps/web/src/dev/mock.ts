@@ -474,6 +474,11 @@ route("PATCH", "/settings/key-sends", ({ body }) => {
   db.settings.keySends = { dailyUsd: body.dailyUsd };
   return db.settings;
 });
+route("PATCH", "/settings/key-buys", ({ body }) => {
+  if (body.dailyUsd > db.settings.keyBuys.dailyUsd) requireMasterPassword(body.password);
+  db.settings.keyBuys = { dailyUsd: body.dailyUsd };
+  return db.settings;
+});
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
 route("POST", "/crosschain/lanes/preview", ({ body }) => {
   const req = LanePreviewRequest.safeParse(body);

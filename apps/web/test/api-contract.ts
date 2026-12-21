@@ -364,6 +364,15 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/settings/key-sends", body: { dailyUsd: 900, password: "contract test password" } },
     ],
   },
+  "PATCH /settings/key-buys": {
+    declared: "Settings",
+    schema: Settings,
+    input: KeySendChange,
+    samples: () => [
+      { path: "/settings/key-buys", body: { dailyUsd: 100 } },
+      { path: "/settings/key-buys", body: { dailyUsd: 900, password: "contract test password" } },
+    ],
+  },
   "POST /crosschain/preview": {
     declared: "CrossChainPreview",
     schema: CrossChainPreview,

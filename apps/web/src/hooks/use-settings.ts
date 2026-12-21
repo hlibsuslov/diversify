@@ -11,7 +11,7 @@ import {
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
-export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends">>;
+export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys">>;
 
 export function useSettings() {
   return useQuery({ queryKey: qk.settings, queryFn: () => api.get<Settings>("/settings") });
@@ -53,6 +53,9 @@ export const useTestRpc = () =>
 /** Owner-only: whether bridges may run at all, and the bounds a route must stay within. */
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
 
-/** Owner-only: the most API keys may send in 24 hours. Raising it carries the master password: not kept, and the dialog shows a refusal. */
-export const useSetKeySends = ({ silent = false } = {}) =>
-  useSettingsMutation((v: KeySendChange) => api.patch("/settings/key-sends", v), { gcTime: 0, meta: { silent } });
+/** Owner-only: the most API keys may send, or spend on buying, in 24 hours. Raising it carries the master password: not kept, and the dialog shows a refusal. */
+export const useSetKeyLimit = (limit: "key-sends" | "key-buys", { silent = false } = {}) =>
+  useSettingsMutation((v: KeySendChange) => api.patch(limit === "key-sends" ? "/settings/key-sends" : "/settings/key-buys", v), {
+    gcTime: 0,
+    meta: { silent },
+  });

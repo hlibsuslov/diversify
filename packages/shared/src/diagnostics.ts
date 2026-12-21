@@ -307,6 +307,8 @@ export const Whoami = z.object({
   }),
   /** What keys may still send today; null for a caller without that right. */
   sendLimit: KeySendLimit.nullable().default(null),
+  /** What keys may still spend on buying and funding strategies; null for a caller that can't trade, or has no limit (the owner). */
+  buyLimit: KeySendLimit.nullable().default(null),
   vaultUnlocked: z.boolean(),
   tradingMode: z.enum(["paper", "live"]),
   killSwitch: z.boolean(),

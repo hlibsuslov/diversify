@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   addressFamily,
   Analytics,
@@ -52,7 +53,8 @@ import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
-import { auditKeyFunding, fundingSources, walletTurn } from "./funding.ts";
+import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
@@ -772,7 +774,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     const s = strategyOr404(req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
-    const ids = await app.scheduler.run(s, forcedBy(req));
+    const ids = await app.scheduler.run(s, forcedBy(req), keyBuyer(app, req));
     if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
     void app.executor.tick();
     return { executions: ids.length };
@@ -792,6 +794,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!s.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
     const w = app.store.getWallet(s.walletId)!;
     const asset = req.body.asset === NATIVE ? NATIVE : normalizeAsset(w.chain, req.body.asset);
+    const key = keyBuyer(app, req);
     const amount = await walletTurn(w.id, async () => {
       // Availability is read inside the turn: the request ahead of this one has already credited what it took.
       const source = (await fundingSources(app, s)).find((f) => f.asset === asset);
@@ -800,8 +803,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);
       if (wanted <= 0n) throw new HttpError(400, "bad_amount", "Nothing available to add");
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
+      const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
       app.store.transaction(() => {
-        app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+        const id = randomUUID();
+        app.store.addCredit({ id, strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+        if (key) countKeyFunding(app.store, id, { ...key, usd });
         auditKeyFunding(app, req, s, { walletId: w.id, asset, amount: wanted });
       });
       return wanted;
@@ -813,13 +819,19 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       by: req.principal?.kind ?? "unknown",
     });
     let executions = 0;
+    let refused: string | null = null;
     if (req.body.runNow) {
-      const ids = await app.scheduler.run(s, forcedBy(req));
+      // The pot may hold more than what was just added, and more than the key may spend: then nothing is bought, and the money added stays.
+      const ids = await app.scheduler.run(s, forcedBy(req), key).catch((err: unknown) => {
+        if (!(err instanceof KeyBuyLimitError)) throw err;
+        refused = `${err.message}. ${err.nextAction}`;
+        return [] as string[];
+      });
       executions = ids.length;
       if (executions) void app.executor.tick();
     }
     const after = app.store.getStrategy(s.id)!;
-    return { added: amount.toString(), executions, waitingReason: executions ? null : (app.scheduler.state(after).waitingReason ?? null) };
+    return { added: amount.toString(), executions, waitingReason: executions ? null : (refused ?? app.scheduler.state(after).waitingReason ?? null) };
   });
 
   /** A plan's buys on the lane `s` (its chain, wallet and destination) as the executor would meet them: quoted and checked, with their costs and delivery. */

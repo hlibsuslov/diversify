@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
-import { assertSameMode } from "./funding.ts";
+import { assertSameMode, keyBuyer } from "./funding.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
@@ -127,7 +127,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       if (pot.action === "final_investment") {
         if (isClosed(s)) throw new HttpError(409, "already_closed", "This strategy is already closed");
         // One last batch of the basket, with the strategy's own rules; the close then waits for its buys.
-        finalBuys = (await app.scheduler.run(s, req.principal?.kind === "apikey" ? "agent" : "owner")).length;
+        finalBuys = (await app.scheduler.run(s, req.principal?.kind === "apikey" ? "agent" : "owner", keyBuyer(app, req))).length;
       }
       // Closing and sending the pot off the wallet happen in the wallet's turn, like any withdrawal (ADR 0006): the transfers' network
       // fees must come out of the coin that is free before anything closes, never out of other strategies' money.

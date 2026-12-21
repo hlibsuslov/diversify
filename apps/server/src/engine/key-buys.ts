@@ -1,0 +1,158 @@
+import { DEFAULT_KEY_BUYS, type Execution, type KeySendLimit } from "@diversify/shared";
+import type { CreditRow, ExecutionRow, Store } from "../db/store.ts";
+
+/**
+ * What API keys of any scope spend on buying (ADR 0009), apart from what they send. Two things count: free money a key puts into a
+ * strategy (funding, a one-time run), recorded by its credit in `key_funding`, and every swap a key starts, recorded on the execution
+ * (`params.apiBuy`). The same money counts once: what a key's funding already counted is left out of the run that spends it.
+ */
+export interface KeyBuyer {
+  keyId: string;
+  /** Paper and live are counted apart. */
+  mode: Execution["mode"];
+}
+export interface KeyBuy extends KeyBuyer {
+  /** What it counts toward the limit: the money it spends, network fee left out, USD. */
+  usd: number;
+}
+
+const WINDOW_MS = 24 * 3_600_000;
+/** The kinds of execution that buy something with the wallet's money. */
+const BUYS = "('auto_buy', 'manual_buy', 'gas_topup')";
+
+/** Refused because of the limit; the API answers 409 with its code (api/http.ts). */
+export class KeyBuyLimitError extends Error {
+  readonly code: "buy_limit" | "price_unknown";
+  readonly nextAction: string;
+  constructor(message: string, code: "buy_limit" | "price_unknown" = "buy_limit") {
+    super(message);
+    this.code = code;
+    this.nextAction =
+      code === "buy_limit"
+        ? "Buy less, wait until earlier buys are more than 24 hours old, or ask the owner: only they can raise the limit, in Settings."
+        : "Try again in a few minutes, or the owner does it in the panel.";
+  }
+}
+export const noBuyPrice = (): KeyBuyLimitError =>
+  new KeyBuyLimitError("No current USD price for what this would spend: the daily limit for buying by API keys can't be checked", "price_unknown");
+
+export function keyBuyOf(e: { params: Record<string, unknown> }): KeyBuy | null {
+  const b = e.params.apiBuy as KeyBuy | undefined;
+  return b && typeof b.keyId === "string" ? b : null;
+}
+
+const endedUnsigned = (e: Pick<ExecutionRow, "status" | "txs">): boolean => ["failed", "skipped", "cancelled"].includes(e.status) && e.txs.length === 0;
+
+/**
+ * What keys bought and funded in the last 24 hours in this mode, all keys together, and what is left. Counted like sends
+ * (key-sends.ts): a buy that still waits counts whatever its age, a finished one for 24 hours after its last change, one that ended
+ * without a signed transaction not at all. A funding is done when it is made: it counts for 24 hours. `except`: a buy being retried,
+ * which is counted anew. A strategy's buy that waits runs in the mode that is on when its turn comes: it counts in both.
+ */
+export function keyBuyLimit(store: Store, mode: Execution["mode"], except = ""): KeySendLimit {
+  const { dailyUsd } = store.getSettings().keyBuys ?? DEFAULT_KEY_BUYS;
+  const since = new Date(Date.now() - WINDOW_MS).toISOString();
+  const { used } = store.db
+    .prepare(
+      `SELECT (SELECT COALESCE(SUM(json_extract(e.params, '$.apiBuy.usd')), 0) FROM executions e
+                WHERE e.kind IN ${BUYS} AND json_extract(e.params, '$.apiBuy.keyId') IS NOT NULL AND e.id != ?
+                  AND (json_extract(e.params, '$.apiBuy.mode') = ? OR e.mode = 'live' AND ? = 'live'
+                       OR (json_extract(e.params, '$.runMode') IS NULL AND e.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))
+                  AND NOT (e.status IN ('failed', 'skipped', 'cancelled') AND json_array_length(e.txs) = 0)
+                  AND (e.updated_at >= ? OR e.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))
+            + (SELECT COALESCE(SUM(usd), 0) FROM key_funding WHERE mode = ? AND created_at >= ?) AS used`,
+    )
+    .get(except, mode, mode, since, mode, since) as { used: number };
+  return { dailyUsd, usedUsd: used, remainingUsd: Math.max(0, dailyUsd - used) };
+}
+
+export function buyLimitProblem(limit: KeySendLimit, usd: number): string | null {
+  // Written so that a value that is not a number is refused too. Nothing new to count (money a key's funding counted) always passes.
+  if (usd === 0 || (usd > 0 && limit.usedUsd + usd <= limit.dailyUsd)) return null;
+  return `This would spend $${usd.toFixed(2)}; the daily limit for buying by API keys is $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
+}
+
+/** Call it in the transaction that queues the buy, or with no await before it: two at once can't both take the last of the limit. */
+export function assertKeyBuyLimit(store: Store, mode: Execution["mode"], usd: number, except?: string): void {
+  const problem = buyLimitProblem(keyBuyLimit(store, mode, except), usd);
+  if (problem) throw new KeyBuyLimitError(problem);
+}
+
+/** Counts a key's funding, in the transaction that adds the credit. */
+export function countKeyFunding(store: Store, creditId: string, buy: KeyBuy): void {
+  assertKeyBuyLimit(store, buy.mode, buy.usd);
+  store.db
+    .prepare("INSERT INTO key_funding (credit_id, key_id, mode, usd, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(creditId, buy.keyId, buy.mode, buy.usd, new Date().toISOString());
+}
+
+/**
+ * The part (0 to 1) of this money, per asset, that a key's funding or an earlier buy of a key already counted in this mode. Followed
+ * back through the batches it went through, so funded money that a failed buy gave back, or a batch kept for a token, isn't counted
+ * again. What can't be followed counts as new.
+ */
+export function countedShare(store: Store, mode: Execution["mode"], credits: readonly Pick<CreditRow, "id" | "asset" | "amount">[]): Map<string, number> {
+  const seen = new Map<string, number>();
+  const once = (key: string, work: () => number): number => {
+    const known = seen.get(key);
+    if (known !== undefined) return known;
+    seen.set(key, 0); // a loop, which the books don't have, ends here
+    const share = work();
+    seen.set(key, share);
+    return share;
+  };
+  const ofBatch = (batchId: string, asset: string): number =>
+    once(`b ${batchId} ${asset}`, () => {
+      const rows = store.db.prepare("SELECT id, amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as { id: string; amount: string }[];
+      return weighted(rows);
+    });
+  const ofCredit = (id: string): number =>
+    once(`c ${id}`, () => {
+      if (store.db.prepare("SELECT 1 FROM key_funding WHERE credit_id = ? AND mode = ?").get(id, mode)) return 1;
+      const c = store.db.prepare("SELECT asset, source_batch_id, source_execution_id, converted_from FROM credits WHERE id = ?").get(id) as
+        | { asset: string; source_batch_id: string | null; source_execution_id: string | null; converted_from: string | null }
+        | undefined;
+      const from = c?.source_execution_id ?? c?.converted_from;
+      const e = from ? store.getExecution(from) : null;
+      if (e) {
+        if (keyBuyOf(e)?.mode === mode && !endedUnsigned(e)) return 1;
+        return e.batchId ? ofBatch(e.batchId, e.assetIn) : 0;
+      }
+      return c?.source_batch_id ? ofBatch(c.source_batch_id, c.asset) : 0;
+    });
+  const weighted = (rows: readonly { id: string; amount: string }[]): number => {
+    let all = 0;
+    let counted = 0;
+    for (const r of rows) {
+      const n = Number(r.amount);
+      all += n;
+      counted += n * ofCredit(r.id);
+    }
+    return all > 0 ? counted / all : 0;
+  };
+  return new Map([...new Set(credits.map((c) => c.asset))].map((asset) => [asset, weighted(credits.filter((c) => c.asset === asset))]));
+}
+
+/** The same for a buy that is started again: its money is its batch's. */
+export function countedShareOf(store: Store, mode: Execution["mode"], e: Pick<ExecutionRow, "batchId" | "assetIn">): number {
+  if (!e.batchId) return 0;
+  const rows = store.db.prepare("SELECT id, asset, amount FROM credits WHERE batch_id = ? AND asset = ?").all(e.batchId, e.assetIn) as {
+    id: string;
+    asset: string;
+    amount: string;
+  }[];
+  return countedShare(store, mode, rows).get(e.assetIn) ?? 0;
+}
+
+/** Whether starting it again spends money: not a transfer, not test money. */
+export const isKeyCountedBuy = (e: ExecutionRow): boolean => ["auto_buy", "manual_buy", "gas_topup"].includes(e.kind) && e.params.simulated !== true;
+
+/** Who starts a buy again decides whose it is: a key's counts from now, the owner's no longer does. In the transaction that queues it. */
+export function setKeyBuy(store: Store, id: string, buy: KeyBuy | null): void {
+  if (!buy) {
+    store.db.prepare("UPDATE executions SET params = json_remove(params, '$.apiBuy') WHERE id = ?").run(id);
+    return;
+  }
+  assertKeyBuyLimit(store, buy.mode, buy.usd, id);
+  store.db.prepare("UPDATE executions SET params = json_set(params, '$.apiBuy', json(?)) WHERE id = ?").run(JSON.stringify(buy), id);
+}

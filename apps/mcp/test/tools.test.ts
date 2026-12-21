@@ -298,11 +298,13 @@ describe("read tool handlers", () => {
       vaultUnlocked: true,
       tradingMode: "live",
       killSwitch: false,
+      buyLimit: { dailyUsd: 500, usedUsd: 100, remainingUsd: 400 },
     };
     const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
     const result = await tool("get_permissions").call({}, createToolContext(api));
     expect(textOf(result)).toContain("Connected as an API key (scope admin)");
     expect(textOf(result)).toContain("transfer: no, withdraw: no");
+    expect(textOf(result)).toContain("May still spend $400.00 of $500.00 on buying and funding strategies in 24 hours.");
     expect(textOf(result)).toContain("Vault unlocked, live mode.");
     expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
   });

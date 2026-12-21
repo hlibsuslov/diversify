@@ -9,7 +9,8 @@ import { isRemoteLane, laneBasket, laneOfWallet, laneViews, triggerAssetsOn } fr
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { auditKeyFunding, fundingSources, walletTurn } from "./funding.ts";
+import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
@@ -512,6 +513,8 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       if (changed) supersede(changed);
       // A basket edit or a pot change that lands while this plan was made rolls the whole commit back (nothing credited, the run
       // still confirmed): the caller is told to plan again rather than given a server error.
+      const key = keyBuyer(app, req);
+      const usd = key ? await keyBuyUsd(app, w.chain, view.bounds.asset, amount) : 0;
       const commit = () =>
         app.store.transaction(() => {
           // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
@@ -526,6 +529,8 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
             amount: amount.toString(),
             note: `One-time run ${view.id}`,
           });
+          // All of it, as a funding: what the run doesn't buy stays in the pot. Its buys are this money, so they don't count again.
+          if (key) countKeyFunding(app.store, creditId, { keyId: key.keyId, mode: view.bounds.mode, usd });
           auditKeyFunding(app, req, s, { walletId: w.id, asset: view.bounds.asset, amount, runId: view.id });
           p.credits = app.store.openCredits(s.id).filter((c) => c.id === creditId);
           const committed = app.scheduler.commitRun(lane, p, view.id, stored.ownerForced, view.bounds.mode);
@@ -535,7 +540,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       try {
         return commit();
       } catch (err) {
-        if (err instanceof HttpError) throw err;
+        if (err instanceof HttpError || err instanceof KeyBuyLimitError) throw err;
         return supersede(err instanceof Error ? err.message : String(err));
       }
     });

@@ -148,7 +148,7 @@ export function runAdminTools(): Tool[] {
       name: "execute_run",
       title: "Execute a confirmed one-time run",
       description:
-        "Starts a confirmed run: it is checked again against its bounds (amount free on the wallet, tokens, fees, mode); if anything material changed it is refused with plan_changed and needs a new prepare_run and a new approval. Otherwise the batch starts and this returns at once with status executing: follow it with get_run_status. Calling it twice starts nothing twice. In LIVE mode this trades real funds. Needs the admin scope.",
+        "Starts a confirmed run: it is checked again against its bounds (amount free on the wallet, tokens, fees, mode); if anything material changed it is refused with plan_changed and needs a new prepare_run and a new approval. Otherwise the batch starts and this returns at once with status executing: follow it with get_run_status. Calling it twice starts nothing twice. In LIVE mode this trades real funds. The run's whole amount counts toward the owner's daily limit for buying by keys (get_permissions shows what is left). Needs the admin scope.",
       inputSchema: { runId: idField("Run") },
       // Calling it twice starts nothing twice.
       annotations: { ...SPENDS, idempotentHint: true },

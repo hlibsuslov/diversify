@@ -1,11 +1,11 @@
-# ADR 0009: A `full` API key sends free balances to the owner's own addresses, within a daily limit
+# ADR 0009: A `full` API key sends free balances to the owner's own addresses, within a daily limit; buying by keys has one too
 
 - Status: accepted
 - Date: 2026-12-21
 - Amends: ADR 0006 point on API keys (a key still never takes committed money; a `full` key may now send free money)
-- Scope: `apps/server/src/api/http.ts`, `routes-send.ts`, `routes-convert.ts`, `engine/key-sends.ts`, `engine/executor.ts`
+- Scope: `apps/server/src/api/http.ts`, `routes-send.ts`, `routes-convert.ts`, `engine/key-sends.ts`, `engine/key-buys.ts`, `engine/scheduler.ts`, `engine/executor.ts`
   (emergency stop), `packages/shared/src/send.ts`, `apps/mcp`, the panel's API keys section
-- Decided by the owner, 2026-12-21
+- Decided by the owner, 2026-12-21; the limit for buying (point 9) 2026-12-22
 
 ## Context
 
@@ -21,7 +21,7 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    the address book. A non-custodial vault is never a source, and a recipient only when it is in the book, also when it is the primary wallet. Any other address is 403
    at the preview and again at execute; the executor checks the recipient once more before signing.
 3. **What stays the owner's**, for every scope: `/api/withdraw` (it can confirm a new address and take committed money), the
-   address book, API keys, the vault and phrase, live mode, everything between chains, sign-in, provider keys, vaults, and the limit
+   address book, API keys, the vault and phrase, live mode, everything between chains, sign-in, provider keys, vaults, and the limits
    below. Retrying a withdrawal, a buy paid to another address, or the transfer after such a buy, is the owner's too.
 4. **A daily limit** the owner sets (`settings.keySends.dailyUsd`, $500 by default, 0 stops sends): all keys together, any 24 hours,
    paper and live counted apart. It counts the value and the network fee, and for a conversion that leaves the wallet every input,
@@ -37,28 +37,41 @@ poisoned description into a theft. So the key's reach grows, and the places mone
    Revoking a key cancels its sends that aren't signed yet, in the same transaction, with an audit row. Before every signature the
    executor checks again that the key that started the send exists and is still `full`, also for the swap after an approval and the
    transfer after a swap: otherwise it is cancelled and the assets stay on the wallet. A transaction already signed finishes.
-   Free money a key puts into a strategy (funding, a one-time run) is outside the limit; it leaves its own row (`fund.apikey`) and message.
-7. **The master password** is needed to create a `full` key and to raise the daily limit, on top of the owner's session: a stolen
+   Free money a key puts into a strategy (funding, a one-time run) counts toward the limit of point 9, not this one; it leaves its own
+   row (`fund.apikey`) and message.
+7. **The master password** is needed to create a `full` key and to raise either daily limit, on top of the owner's session: a stolen
    session must not turn into a permanent key that sends money. Checked on the server; wrong ones are counted with every
    other password check (five a minute, `api/password-gate.ts`). Refusals (`auth.refused`) and
-   creations (`settings.audit`) are logged. Narrower keys and lowering the limit need the session only.
+   creations (`settings.audit`) are logged. Narrower keys and lowering a limit need the session only.
 8. Everything a person or a key confirms (withdrawals, conversions, manual trades, a closed strategy's money, approved transfers,
    closing token accounts) stores the mode it was confirmed in and is signed live only when that was live. One queued before this was
    stored is not sent live: it fails, its money stays, and it can be started again.
+9. **A daily limit for buying**, for keys of any scope and the keys that exist (`settings.keyBuys.dailyUsd`, $500 by default, 0 stops
+   them): its own counter beside the one for sends, all keys together, any 24 hours, paper and live apart, raised by the owner only.
+   - It counts every purchase or funding a key starts: `/fund`, `/run-now`, a one-time run (its whole amount), a manual trade, the swaps
+     of a conversion, a close that invests the pot, and a retry or release of a buy. `test/key-buys.test.ts` sorts every route a key may
+     write to, so a new one can't be left out. The engine's scheduled buys, deposits and what the owner starts don't count.
+   - The value is the money put in, at a price read in the last 15 minutes; without one it is refused. Network fees aren't in it.
+   - It is read in the step that queues, with the same rules as sends for what waits, what finished and what ended unsigned. A funding
+     counts for 24 hours from when it was made (`key_funding`).
+   - The same money counts once: a run leaves out the part of the pot that a key's funding or an earlier buy of a key counted, followed
+     through the credits, also after a failed buy gave it back.
+   - A run is counted over all its chains and refused whole. When funding with `runNow` fits and the rest of the pot doesn't, the money
+     is added, nothing is bought and the answer says why.
 
 ## Consequences
 
 - **The daily limit bounds sends, not everything a key can do.** Through `send` and `convert` a key moves at most the limit, only
   between the owner's own addresses. An `admin` right can add to what is free (closing a strategy releases its pot): the limit still holds.
-- **Money can leave a wallet past the limit through a strategy**, with a limit of $0 too, and with an `admin` key as well as a `full` one:
-  `POST /api/strategies/:id/fund` with `runNow`, or a one-time run, spends all the free money on a strategy, and what it buys goes to
-  the destination the owner gave that strategy. The address is still only one the owner chose; each funding is audited and notified.
-- **Trading has no limit by default.** An `admin` or `full` key can put free money and the strategies' pots into a worthless or
-  manipulated token (a basket it edits, a manual trade with a wide slippage it asks for) and lose nearly all of it. The strategies' own
-  limits don't stop it, since the same key can change them. Only the global daily cap, which it can change too, the emergency stop and
-  the messages stand in the way.
-- Whether funding and trading by keys get a cap of their own is an open decision of the owner.
-- The limit trusts the engine's price of an asset. A price far too low would let more through, still only to the owner's addresses.
+- **Money can leave a wallet past the limit for sends through a strategy**, with an `admin` key as well as a `full` one: a funding or a
+  one-time run spends free money on a strategy, and what it buys goes to the destination the owner gave that strategy. Up to the limit
+  for buying, to an address the owner chose; each funding is audited and notified.
+- **The limit for buying doesn't cover what the engine buys later.** An `admin` or `full` key can edit a basket, a strategy's limits or
+  schedule, the global daily cap, or enable a strategy; the scheduled buys that follow spend pots and new deposits without counting.
+  A worthless token in a basket can still lose nearly all of that. The strategies' own limits don't stop it, since the same key can change
+  them; the emergency stop and the messages do.
+- It bounds the money put in, not the loss: a trade at a bad price loses at most what it counted.
+- Both limits trust the engine's price of an asset. A price far too low would let more through, still only to the owner's addresses.
 - The approval in the conversation is the agent's word; the server can't see it. The recipient rule and the limit don't depend on it.
 - An MCP client older than this doesn't know the scope and lists only read tools for a `full` key: update it with the server.
 

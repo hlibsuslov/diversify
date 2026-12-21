@@ -18,7 +18,7 @@ import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { keyRef, needsConfirmation } from "./integrations-model";
-import { KeySendLimit } from "./key-send-limit";
+import { KeyLimits } from "./key-limits";
 import { ScopeBadge, SCOPES } from "./scope-badge";
 import { SettingsPanel, SettingsSection, SURFACE } from "./settings-section";
 
@@ -126,7 +126,7 @@ export function ApiKeysCard() {
         </form>
       </SettingsPanel>
 
-      <KeySendLimit />
+      <KeyLimits />
 
       {keys.isPending ? (
         <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.keys.loading")} />

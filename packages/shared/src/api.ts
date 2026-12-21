@@ -1445,6 +1445,8 @@ export type KeySendSettings = z.infer<typeof KeySendSettings>;
 export const KeySendChange = KeySendSettings.extend({ password: z.string().min(1).max(1024).optional() });
 export type KeySendChange = z.infer<typeof KeySendChange>;
 export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
+/** The most keys of any scope may spend on buying and funding strategies in any 24 hours, USD, all keys together (ADR 0009). Its own counter. */
+export const DEFAULT_KEY_BUYS: KeySendSettings = { dailyUsd: 500 };
 
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
@@ -1492,13 +1494,23 @@ export const Settings = z.object({
   }),
   /** Changed only through PATCH /api/settings/key-sends (owner session). */
   keySends: KeySendSettings.default(DEFAULT_KEY_SENDS),
+  /** Changed only through PATCH /api/settings/key-buys (owner session). */
+  keyBuys: KeySendSettings.default(DEFAULT_KEY_BUYS),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true, keySends: true })
+export const SettingsPatch = Settings.omit({
+  tradingMode: true,
+  liveAllowedByEnv: true,
+  killSwitch: true,
+  sources: true,
+  crossChain: true,
+  keySends: true,
+  keyBuys: true,
+})
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";

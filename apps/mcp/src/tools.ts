@@ -127,7 +127,7 @@ function readTools(): Tool[] {
       name: "get_permissions",
       title: "What this connection may do",
       description:
-        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade, send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
+        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade (within the owner's daily limit for buying by keys, with what is left of it), send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api, onScope }) {
@@ -139,7 +139,10 @@ function readTools(): Tool[] {
         const who = w.kind === "owner" ? "the owner" : `an API key (scope ${w.scope})`;
         const state = `Vault ${w.vaultUnlocked ? "unlocked" : "locked"}, ${w.tradingMode} mode${w.killSwitch ? ", emergency stop ON" : ""}.`;
         const limit = w.sendLimit ? ` May still send ${usd(w.sendLimit.remainingUsd)} of ${usd(w.sendLimit.dailyUsd)} in 24 hours.` : "";
-        return { text: `Connected as ${who}. ${allowed}.${limit} ${state}`, data: w };
+        const buys = w.buyLimit
+          ? ` May still spend ${usd(w.buyLimit.remainingUsd)} of ${usd(w.buyLimit.dailyUsd)} on buying and funding strategies in 24 hours.`
+          : "";
+        return { text: `Connected as ${who}. ${allowed}.${buys}${limit} ${state}`, data: w };
       },
     }),
 
