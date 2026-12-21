@@ -6,6 +6,7 @@
 - Scope: `apps/server/src/engine/liquidity-watch.ts`, `liquidity-budget.ts`, `tradability.ts` (`stopAfterNoFill`),
   `engine/placement.ts`, `chains/solana/jupiter.ts` (pace), `packages/shared/src/liquidity.ts`, the panel's liquidity chip
 - Decided by the owner (delegated), 2026-12-19
+- Clarified 2026-12-21 (points marked so): how the decision is carried out, not the decision
 
 ## Context
 
@@ -29,6 +30,8 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    of enabled strategies, checked every hour; an on-demand run queues only priority 0. Priority 2 is what the owner looks at. A
    look queues at most 10 new tokens, and at most 10 looked-at tokens wait at once: a newer look takes the place of an older one.
    The catalog is never swept. Within a priority, tokens go first come, first served.
+   *2026-12-21:* tokens cooling down keep at most half of the queue (the ones whose cooldown ends soonest go), and a token about to
+   be bought always gets a place: a cooling token, else the last least urgent one, gives way, never the one being measured.
 2. **Budget per provider.** The measurer uses at most 30% of keyless Jupiter (9 requests a minute; 0.5 requests a second is the
    limit, shared/buy-timing.ts) and 4,000 a day. With `DIVERSIFY_JUPITER_API_KEY` set (free tier: 1 request a second) that is 18 a
    minute and 12,000 a day. Uniswap's Trading API and KyberSwap together get 20 a minute and 5,000 a day. The cost of a
@@ -48,11 +51,14 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    anything thinner 6 h. A token about to be bought is redone once it is older than 20 h, so the ADR 0004 cap (which reads only
    measurements up to 24 h old) still has one. A measurement that doesn't cover the buy asked about is redone at once. One that
    stopped at a size that didn't fill covers every larger buy.
+   *2026-12-21:* it doesn't cover a smaller one unless a still smaller size failed too. Own sizes are rounded up to two digits, so
+   buys that drift by cents share a measurement.
 5. **Stocks at any hour.** Tokenized stocks are measured whenever a DEX venue quotes them. The profile says whether the US regular
    session was open at the time (`session: open | closed`), and the chip's table shows "Measured outside US market hours". While
    the session runs, a stock last measured outside it is measured again.
 6. **Placement measures its two best options.** Of the ranked options that break no rule, the first two are queued when their
-   class says it is time. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,
+   class says it is time. *2026-12-21:* two at a time; one still fresh gives its turn to the next, so every option is measured in the
+   end. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,
    halted, no route for the money) is never quoted for liquidity, because it can never be recommended.
 7. **The panel shows what it has.** The last profile stays visible during a re-measure. Its age appears once it is older than
    6 h, and after 24 h it reads "Outdated" with no grade. "Measuring…" is shown only when there is no profile at all, together with

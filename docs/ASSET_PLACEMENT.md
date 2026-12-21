@@ -54,6 +54,12 @@ Nothing here is invented; it is the standard practice of execution desks and agg
 | 6 | network fee ≤ the strategy's `maxFeePct` of one buy | the strategy's (2%) | a buy over it would never run (`docs/FEES.md`) |
 | 7 | the money can reach the chain within the bridge fee limit | `crossChain.maxBridgeFeePct` | `docs/CHAIN_LANES.md` |
 
+The quote read for a buy is the smallest measured size that covers it. When that size is larger than the buy and fails, it proves
+nothing about the buy ($1,000 of SPYon on BNB Chain lost 65% where $150 fitted, 2026-12-21): the option reads *unknown* and is
+measured at the buy's own size, unless a smaller size fails too.
+
+A bridged copy is told by its name or, for Binance's pegs and Wormhole's tokens whose names don't say, by address (`isBridgedCopy`).
+
 A rule with missing data reads *unknown*: the option is listed, marked, and not recommended until assessed. Among options
 that pass every rule the lowest `costPct.total` wins; ties go to the deeper pool, then to native issuance.
 
@@ -75,6 +81,27 @@ Calibration (2026-12-17): Ethereum swaps cost about $0.10 to $0.30 of gas, so on
 for small amounts. The price between USDT and USDC (7 to 22 bps that day) is a cost of its own: a chain whose venues want USDC
 costs that much more to fund from USDT.
 
+## The comparison
+
+One endpoint, `POST /api/assets/placement` (`PlacementRequest` in, `Placement` out, `packages/shared/src/placement.ts`), answers for the
+panel and for MCP. Its options are in rank order, and each says why it is where it is. `placement-compare.ts` adds this to the ranking and
+never changes it.
+
+| Field | Meaning |
+|---|---|
+| `state` | `best` (the engine's choice), `fine`, `fails`, `unmeasured` |
+| `why` | for the last two, the one deciding reason: a `code`, with `usd` or `pct` where it has a figure, and an English `text` |
+| `costPct.total` | impact + network fee + moving the money (counted only when `deposit` says where it lands) |
+| `comfortableUsd`, `comfortableAtMax` | the largest size at 0.5% or less; `AtMax`: also the largest measured, so it may go further |
+| `premiumPct` | stocks: the buy against the share price. Context, not in the cost. Null for Ondo and for a bStock with a multiplier, where dividends can't be told from a premium |
+| `betterVenue` | a venue that is off here and pays at least 0.5% more, or is the only one that quotes |
+| `session` | stocks: whether the US session was open when measured; on the answer itself, whether it is open now |
+| `queued`, `position` | waiting for a measurement, and its place in the queue |
+
+The panel shows it as one component (`chain-comparison.tsx`), a line per token, in "Find an asset", under the token picker's list, and
+behind each basket row's reason. Above the rows, one line says which chains the basket's money goes to and which token limits the batch.
+Checked against live quotes: `docs/research/2026-12-21-placement-check.md`.
+
 ## Examples (live pools, 2026-12-17)
 
 | Asset | Options | Pools | Placement |
@@ -93,8 +120,8 @@ Every token gets one profile, from executable quotes only (`packages/shared/src/
 than the depth that passes the strategy's impact limit is cut to it and the rest is bought in slices 30 minutes apart (ADR 0004).
 A size the venue didn't answer (rate limit, closed market, missing data) reads as not measured, never as no liquidity.
 When and how often a token is measured (priorities, a budget per provider, refresh by class, partial profiles, the ladder stopping
-at the first size that doesn't fill, stocks at any hour) is ADR 0007; placement measures only its two best options that break
-no rule.
+at the first size that doesn't fill, stocks at any hour) is ADR 0007; placement measures two options that break no rule at a
+time, the best ranked first.
 
 | Field | Meaning |
 |---|---|
