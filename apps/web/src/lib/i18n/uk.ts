@@ -820,7 +820,7 @@ export const uk: typeof en = {
   },
   strategies: {
     health: { title: "Потребує уваги", period: "Останні 30 днів" },
-    suggested: { title: "{setting}: пропонуємо {value}", detail: "Нічого не зміниться, доки ви не збережете." },
+    suggested: { title: "{setting}: пропонуємо {from} → {value}.", none: "без ліміту", detail: "Нічого не зміниться, доки ви не збережете." },
     fund: {
       title: "Використати баланс гаманця",
       source: "Кошти на гаманці",

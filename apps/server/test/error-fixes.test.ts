@@ -1,5 +1,14 @@
 import { readFileSync } from "node:fs";
-import { errorCodeInfo, ERROR_CODES, errorCodePath, failureFactsOf, searchErrorCodes, suggestFixes, type FixContext } from "@diversify/shared";
+import {
+  errorCodeInfo,
+  ERROR_CODES,
+  errorCodePath,
+  failureFactsOf,
+  searchErrorCodes,
+  suggestFixes,
+  suggestionAllowed,
+  type FixContext,
+} from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { applyLimits } from "../src/engine/limits.ts";
 
@@ -9,6 +18,7 @@ const ctx = (patch: Partial<FixContext> = {}): FixContext => ({
   repeats: 1,
   outsideSession: false,
   otherIssuers: false,
+  feeFloorUsd: 5,
   ...patch,
   settings: {
     slippageBps: 100,
@@ -114,6 +124,40 @@ describe("suggestFixes", () => {
     const text = "Price impact 6.00% exceeds the 3.00% limit";
     expect(ids("DVF-BUY-008", text, { repeats: 4 }, 200)).toEqual(["*smaller_buys=90", "replace_token"]);
     expect(ids("DVF-BUY-008", text, { repeats: 4, settings: { minTradeUsd: 100 } }, 200)).toEqual(["*replace_token"]);
+    const smaller = suggestFixes("DVF-BUY-008", failureFactsOf({ text, usd: 200 }), ctx({ repeats: 4 }))[0]!;
+    expect(smaller.tradeoff).toMatch(/every token/);
+  });
+
+  it("price impact: no smaller buy under what the network fee allows, nor when that is not known: the cap would stop every token", () => {
+    const text = "Price impact 6.00% exceeds the 3.00% limit";
+    expect(ids("DVF-BUY-008", text, { repeats: 4, feeFloorUsd: 91 }, 200)).toEqual(["*replace_token"]);
+    expect(ids("DVF-BUY-008", text, { repeats: 4, feeFloorUsd: null }, 200)).toEqual(["*replace_token"]);
+    expect(ids("DVF-BUY-008", text, { repeats: 4, feeFloorUsd: 90 }, 200)).toEqual(["*smaller_buys=90", "replace_token"]);
+  });
+
+  it("a transfer with money in transit always opens the transfer, whoever's it is", () => {
+    expect(suggestFixes("DVF-BRG-005", null, null)).toMatchObject([{ id: "open_transfer", best: true, href: "/activity?transfers=1" }]);
+    expect(suggestFixes("DVF-BRG-005", null, ctx())).toMatchObject([{ id: "open_transfer", href: "/activity?transfers=1&strategy=s1" }]);
+  });
+
+  it("a value past what a suggestion may name is refused, whatever a link says", () => {
+    const { settings } = ctx();
+    for (const [field, value] of [
+      ["slippageBps", 5_000],
+      ["slippageBps", 301],
+      ["maxPriceImpactBps", 501],
+      ["maxFeePct", 11],
+      ["stockRules.maxPremiumPct", 50],
+      ["stockRules.maxLastClosePremiumPct", 50],
+      ["minLiquidityUsd", 1],
+      ["dailyCapUsd", 1_000_000],
+    ] as const)
+      expect(suggestionAllowed(field, value, settings[field] ?? null), `${field} ${value}`).toBe(false);
+    // A cap on the buy is only ever lowered.
+    expect(suggestionAllowed("maxTradeUsd", 1_000, 100)).toBe(false);
+    expect(suggestionAllowed("maxTradeUsd", 90, 100)).toBe(true);
+    expect(suggestionAllowed("slippageBps", 300, 100)).toBe(true);
+    expect(suggestionAllowed("minLiquidityUsd", 25_000, 50_000)).toBe(true);
   });
 
   it("a buy too small for the route or its fee: letting the money gather is best", () => {

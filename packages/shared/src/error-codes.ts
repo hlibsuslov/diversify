@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BridgeState } from "./crosschain.ts";
 import { redactSecrets } from "./redact.ts";
 
 /**
@@ -125,6 +126,7 @@ const PLACE: Record<string, readonly [ErrorFamily, ErrorFix | null, ErrorNext]> 
   "DVF-BRG-007": ["reverted", null, "stopped"],
   "DVF-BRG-008": ["bridge", null, "retries"],
   "DVF-BRG-009": ["bridge", null, "retries"],
+  "DVF-BRG-010": ["bridge", null, "retries"],
   "DVF-RPC-001": ["rate_limit", "rpc", "retries"],
   "DVF-RPC-002": ["access", "rpc", "needs_you"],
   "DVF-RPC-003": ["network", "rpc", "retries"],
@@ -614,6 +616,15 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "Nothing to do: the money stays owed to the lane and a new transfer follows.",
   ),
   e(
+    "DVF-BRG-010",
+    "infrastructure",
+    "transfer",
+    true,
+    "Transfer's last step fails",
+    "The money has left the source chain; the step that credits it on the destination fails in simulation.",
+    "Nothing to do for now: it is tried again, and the transfer asks for you if it keeps failing.",
+  ),
+  e(
     "DVF-RPC-001",
     "infrastructure",
     "network",
@@ -762,6 +773,8 @@ const SPECIFIC: readonly Rule[] = [
   [/A venue inside the route failed|venue in the route kept failing/i, "DVF-BUY-005"],
   [/The cause isn't known; a fresh quote|swap kept failing in simulation/i, "DVF-BUY-014"],
   [/IncorrectTokenProgramID|InvalidTokenAccount|token account is not what the swap expects/i, "DVF-BUY-006"],
+  // Solana's own names for a missing fee or account rent: the coin is short, not the money being spent.
+  [/InsufficientFundsFor(?:Rent|Fee)/i, "DVF-FND-002"],
   [
     /InsufficientFunds|insufficient (?:funds|lamports)|exceeds balance|not enough for this transfer|can't pay this withdrawal|Balance \d+ is below|balance is zero|is credited to strategies on this wallet/i,
     "DVF-FND-001",
@@ -772,6 +785,9 @@ const SPECIFIC: readonly Rule[] = [
   ],
   [/TOKEN_NOT_TRADABLE|token (?:\S+ )?is not tradable|token not found|is not an ERC-20 token|\bcode 4011\b/i, "DVF-BUY-002"],
   [/AMOUNT_TOO_LOW|amount (?:is )?too low/i, "DVF-BRG-002"],
+  // The executor leads every failed quote with "no route:"; a busy or failing service has said nothing about the route.
+  [/no route: [^\n]*HTTP 429\b/i, "DVF-PRV-001"],
+  [/no route: [^\n]*HTTP 5\d\d\b/i, "DVF-PRV-002"],
   [/No routes? found|NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|could not find any route|route not found|\bcode 40(?:08|09|10)\b|no route/i, "DVF-BUY-001"],
   // Our own checks and waits, in their own words (engine/buy-checks.ts, reference-prices.ts, limits.ts, scheduler.ts, executor.ts, bridge.ts).
   [/below our own prices/i, "DVF-BUY-016"],
@@ -938,6 +954,17 @@ export function classifyError(input: ClassifyInput): Classified {
     (input.hint && input.area !== "transfer" ? BUY_FALLBACK[input.hint] : undefined) ??
     UNKNOWN_ERROR_CODE;
   return { code: (input.area === "transfer" && TRANSFER[code]) || code, detail };
+}
+
+/** While an operation is here no money has left the source wallet (BRIDGE_TRANSITIONS: FAILED is not reachable once it has). */
+const BEFORE_MONEY_LEFT: readonly BridgeState[] = ["PLANNED", "APPROVED", "SOURCE_SUBMITTED", "FAILED"];
+
+/** The code of a transfer. Its state decides what the text can't tell: a step that fails after the money left is not "nothing was sent". */
+export function transferErrorCode(op: { state: BridgeState; error: string | null }): DvfCode | null {
+  // Waiting for the owner is the operation's state, whatever its last error says.
+  if (op.state === "RECOVERY_REQUIRED") return "DVF-BRG-005";
+  const code = errorCodeOf(op.error, null, "transfer");
+  return code === "DVF-BRG-007" && !BEFORE_MONEY_LEFT.includes(op.state) ? "DVF-BRG-010" : code;
 }
 
 /** The code of a recorded failure, or null when nothing failed (no text, or a note that is no failure). */

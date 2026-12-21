@@ -822,7 +822,7 @@ export const en = {
   },
   strategies: {
     health: { title: "Needs attention", period: "Last 30 days" },
-    suggested: { title: "{setting}: {value} suggested", detail: "Nothing changes until you save." },
+    suggested: { title: "{setting}: {from} → {value} suggested.", none: "no limit", detail: "Nothing changes until you save." },
     fund: {
       title: "Use wallet balance",
       source: "Money on the wallet",

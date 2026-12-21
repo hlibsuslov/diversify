@@ -1,4 +1,4 @@
-import { FIX_SETTINGS, FixSetting, fixValueText } from "@diversify/shared";
+import { FIX_SETTINGS, FixSetting, fixSettingsOf, fixValueText, suggestionAllowed } from "@diversify/shared";
 import { bpsToPct } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
@@ -27,16 +27,22 @@ export interface SuggestedSetting {
   /** What the form is prefilled with; null when the link only opens the setting. */
   value: string | null;
   text: string | null;
+  /** The limit as it is saved now; null when there is none. */
+  from: string | null;
 }
 
-/** ?set=<setting>&value=<number in the API's unit>; anything else opens nothing. The form checks the value like a typed one. */
-export function suggestedSetting(params: URLSearchParams): SuggestedSetting | null {
+/**
+ * ?set=<setting>&value=<number in the API's unit>; anything else opens nothing. A link can come from anywhere, so a value no suggestion
+ * would name (suggestionAllowed) only opens the setting.
+ */
+export function suggestedSetting(params: URLSearchParams, strategy: Parameters<typeof fixSettingsOf>[0]): SuggestedSetting | null {
   const field = FixSetting.safeParse(params.get("set"));
   if (!field.success) return null;
   const [draftField, section, fieldId, label] = PLACES[field.data];
   const unit = FIX_SETTINGS[field.data];
+  const current = fixSettingsOf(strategy)[field.data] ?? null;
   const raw = params.get("value");
-  const value = raw !== null && /^\d{1,9}(\.\d{1,4})?$/.test(raw) && Number(raw) > 0 && unit !== null ? Number(raw) : null;
+  const value = raw !== null && /^\d{1,9}(\.\d{1,4})?$/.test(raw) && suggestionAllowed(field.data, Number(raw), current) ? Number(raw) : null;
   return {
     section,
     fieldId,
@@ -44,5 +50,6 @@ export function suggestedSetting(params: URLSearchParams): SuggestedSetting | nu
     draftField,
     value: value === null ? null : String(unit === "bps" ? bpsToPct(value) : value),
     text: value === null ? null : fixValueText(value, unit),
+    from: current === null ? null : fixValueText(current, unit),
   };
 }

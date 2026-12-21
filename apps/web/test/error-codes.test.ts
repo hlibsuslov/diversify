@@ -47,13 +47,28 @@ describe("error codes in the panel", () => {
 });
 
 describe("a suggestion's link into a strategy's settings", () => {
-  const read = (q: string) => suggestedSetting(new URLSearchParams(q));
+  const strategy = {
+    slippageBps: 100,
+    maxPriceImpactBps: 300,
+    maxFeePct: 2,
+    maxTradeUsd: null,
+    minTradeUsd: null,
+    dailyCapUsd: null,
+    minLiquidityUsd: 50_000,
+    stockRules: { maxPremiumPct: 2, maxLastClosePremiumPct: null },
+  } as unknown as Parameters<typeof suggestedSetting>[1];
+  const read = (q: string) => suggestedSetting(new URLSearchParams(q), strategy);
 
   it("fills the form's own unit, in the section that holds the field", () => {
-    expect(read("set=slippageBps&value=150")).toMatchObject({ draftField: "slippagePct", section: "protection", value: "1.5", text: "1.5%" });
+    expect(read("set=slippageBps&value=150")).toMatchObject({ draftField: "slippagePct", section: "protection", value: "1.5", text: "1.5%", from: "1%" });
     expect(read("set=stockRules.maxPremiumPct&value=5")).toMatchObject({ draftField: "stockPremium", section: "timing", value: "5" });
-    expect(read("set=maxTradeUsd&value=90")).toMatchObject({ draftField: "maxTradeUsd", section: "limits", value: "90", text: "$90" });
+    expect(read("set=maxTradeUsd&value=90")).toMatchObject({ draftField: "maxTradeUsd", section: "limits", value: "90", text: "$90", from: null });
     for (const field of FixSetting.options) expect(read(`set=${field}`), field).toMatchObject({ value: null });
+  });
+
+  it("a crafted link fills in no value a suggestion would never name; the setting still opens", () => {
+    for (const q of ["set=slippageBps&value=5000", "set=stockRules.maxPremiumPct&value=50", "set=minLiquidityUsd&value=1", "set=dailyCapUsd&value=999999"])
+      expect(read(q), q).toMatchObject({ value: null, text: null });
   });
 
   it("opens nothing for a field that is not a limit, and fills nothing that is not a plain number", () => {

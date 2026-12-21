@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Strategy } from "./api.ts";
 import { errorCodeInfo, type ErrorFix } from "./error-codes.ts";
 import type { FailureFacts } from "./failure-facts.ts";
 
@@ -38,8 +39,8 @@ export const FIX_TEXT = {
   wait_gather: { title: "Let the money gather", tradeoff: "One larger buy costs less than several small ones; it happens later." },
   raise_slippage: { title: "Raise the slippage limit", tradeoff: "More buys go through, but each may fill up to {value} worse than quoted." },
   raise_impact: { title: "Raise the price impact limit", tradeoff: "The buy goes through, but may move the price against you by up to {value}." },
-  smaller_buys: { title: "Buy in smaller parts", tradeoff: "Moves the price less; more network fees and more time." },
-  larger_buys: { title: "Raise the smallest buy", tradeoff: "The route's fixed cost weighs less; buys come less often." },
+  smaller_buys: { title: "Buy in smaller parts", tradeoff: "Caps every token's buy, not only this one's; more network fees and more time." },
+  larger_buys: { title: "Raise the smallest buy", tradeoff: "Applies to every token: the route's fixed cost weighs less; buys come less often." },
   raise_premium: { title: "Raise the premium limit", tradeoff: "You buy sooner, but pay up to {value} above the share price." },
   raise_fee: { title: "Raise the fee limit", tradeoff: "You buy sooner, but up to {value} of each buy goes to network fees." },
   lower_min_trade: { title: "Lower the smallest buy", tradeoff: "Buys sooner; fees take a larger share." },
@@ -51,6 +52,7 @@ export const FIX_TEXT = {
   unlock_vault: { title: "Unlock the vault", tradeoff: "Everything that waits for a signature goes on at once." },
   other_issuer: { title: "Choose another issuer", tradeoff: "The same share from a different issuer, with its own pools and price." },
   replace_token: { title: "Replace the token", tradeoff: "Ends the failures; the basket changes." },
+  open_transfer: { title: "Open the transfer", tradeoff: "Money is in transit; resume the transfer or settle it there." },
   open: { title: "Open where it is set", tradeoff: "It does not clear by itself." },
 } as const;
 export const FixId = z.enum(Object.keys(FIX_TEXT) as [keyof typeof FIX_TEXT, ...(keyof typeof FIX_TEXT)[]]);
@@ -80,20 +82,61 @@ export type ErrorFixOption = z.infer<typeof ErrorFixOption>;
 export interface FixContext {
   strategyId: string;
   basketId: string | null;
-  /** How many times it happened to the token that fails most. */
+  /** How many buys of the token that fails most ran into it; the attempts of one buy count once. */
   repeats: number;
   /** Most of the failures came outside the regular US session (only told for a stock). */
   outsideSession: boolean;
   /** The same share is known from another issuer on this chain. */
   otherIssuers: boolean;
+  /** The smallest buy whose network fee fits the fee limit on every chain the strategy buys on, USD; null when that is not known. */
+  feeFloorUsd: number | null;
   /** The strategy's settings now, by API name: null is "no limit". */
   settings: Partial<Record<FixSetting, number | null>>;
 }
 
-/** From this many failures of one token on, waiting alone is no longer the first advice. */
+/** A transfer that stopped with money in transit: open until its owner settles it, never by age or by another transfer's success. */
+export const MONEY_IN_TRANSIT = "DVF-BRG-005";
+
+/** From this many failed buys of one token on, waiting alone is no longer the first advice. */
 const REPEATED = 3;
 /** The highest limits a suggestion ever names; past them another token is the better answer. */
 const CEILING = { slippageBps: 300, maxPriceImpactBps: 500, maxFeePct: 10, premiumPct: 10 } as const;
+
+/**
+ * Whether a suggestion (or a link that says it is one) may name this value: no limit looser than the ceilings, a buy cap only lowered,
+ * the pool minimum at most halved. What is refused can still be typed by hand.
+ */
+export function suggestionAllowed(field: FixSetting, value: number, current: number | null): boolean {
+  if (!(value > 0)) return false;
+  switch (field) {
+    case "slippageBps":
+    case "maxPriceImpactBps":
+    case "maxFeePct":
+      return value <= CEILING[field];
+    case "stockRules.maxPremiumPct":
+    case "stockRules.maxLastClosePremiumPct":
+      return value <= CEILING.premiumPct;
+    case "minLiquidityUsd":
+      return current === null || value >= current / 2;
+    case "maxTradeUsd":
+      return current === null || value < current;
+    case "minTradeUsd":
+      return true;
+    // Only ever opened, never filled in.
+    case "dailyCapUsd":
+    case "pricingPolicy":
+      return false;
+  }
+}
+
+/** The settings of a strategy that a suggestion may name, by API name. */
+export const fixSettingsOf = (s: Pick<Strategy, (typeof OWN_SETTINGS)[number] | "stockRules">): FixContext["settings"] => ({
+  ...Object.fromEntries(OWN_SETTINGS.map((k) => [k, s[k]])),
+  "stockRules.maxPremiumPct": s.stockRules.maxPremiumPct,
+  "stockRules.maxLastClosePremiumPct": s.stockRules.maxLastClosePremiumPct,
+});
+const OWN_SETTINGS = ["slippageBps", "maxPriceImpactBps", "maxFeePct", "maxTradeUsd", "minTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
+
 const SLIPPAGE_STEPS = [50, 100, 150, 200, 300] as const;
 
 const editPath = (page: string, id: string) => `${page}?edit=${encodeURIComponent(id)}`;
@@ -111,11 +154,17 @@ function roundUsd(usd: number, round: "floor" | "ceil"): number {
 
 /**
  * One to three things the owner can do about a failure that repeats, the best one marked. Pure: from what the failure measured, how often
- * it repeats and the strategy's settings now. It proposes, never applies, and says so when waiting is best.
+ * it repeats and the strategy's settings now; without a strategy there is nothing of it to change. It proposes, never applies, and says so when waiting is best.
  */
-export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixContext): ErrorFixOption[] {
+export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixContext | null): ErrorFixOption[] {
   const info = errorCodeInfo(code);
   const text = (id: FixId) => ({ id, best: false, ...FIX_TEXT[id] });
+  // Money in transit waits for its owner whoever's transfer it is: also a bridge of the owner's, or of a strategy closed since.
+  if (info.code === MONEY_IN_TRANSIT)
+    return [
+      { ...text("open_transfer"), best: true, setting: null, href: `/activity?transfers=1${ctx ? `&strategy=${encodeURIComponent(ctx.strategyId)}` : ""}` },
+    ];
+  if (!ctx) return [];
   const wait = (id: "wait_retry" | "wait_session" | "wait_gather" = "wait_retry"): ErrorFixOption => ({ ...text(id), setting: null, href: null });
   const setting = (id: FixId, field: FixSetting, suggested: number | null): ErrorFixOption => {
     const unit = FIX_SETTINGS[field];
@@ -127,9 +176,9 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
     };
   };
   /** A raised limit, unless it is not set, already lets the measured value through, or would pass the ceiling. */
-  const raise = (id: FixId, field: FixSetting, suggested: number | null, ceiling: number): ErrorFixOption[] => {
+  const raise = (id: FixId, field: FixSetting, suggested: number | null): ErrorFixOption[] => {
     const now = ctx.settings[field];
-    return suggested !== null && typeof now === "number" && suggested > now && suggested <= ceiling ? [setting(id, field, suggested)] : [];
+    return suggested !== null && typeof now === "number" && suggested > now && suggestionAllowed(field, suggested, now) ? [setting(id, field, suggested)] : [];
   };
   const inBasket = (id: "other_issuer" | "replace_token"): ErrorFixOption => ({
     ...text(id),
@@ -145,16 +194,17 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
     case "DVF-BUY-004": {
       const now = ctx.settings.slippageBps;
       const next = typeof now === "number" ? (SLIPPAGE_STEPS.find((s) => s > now) ?? null) : null;
-      const higher = raise("raise_slippage", "slippageBps", next, CEILING.slippageBps);
+      const higher = raise("raise_slippage", "slippageBps", next);
       return choose(repeated ? [...higher, otherToken, wait()] : [wait(), ...higher]);
     }
     case "DVF-BUY-008": {
-      const higher = raise("raise_impact", "maxPriceImpactBps", measured === null ? null : Math.round(roomFor(measured) * 100), CEILING.maxPriceImpactBps);
+      const higher = raise("raise_impact", "maxPriceImpactBps", measured === null ? null : Math.round(roomFor(measured) * 100));
       const size = facts?.buyUsd && facts.allowed && measured ? roundUsd((facts.buyUsd * facts.allowed * 0.9) / measured, "floor") : null;
       const max = ctx.settings.maxTradeUsd;
-      // Under a dollar, or under the strategy's own smallest buy, there is no smaller part to buy.
+      // The cap holds for every token. Under the strategy's smallest buy, or the smallest its fee limit allows, it would stop them all.
+      const least = ctx.feeFloorUsd === null ? null : Math.max(1, ctx.settings.minTradeUsd ?? 0, ctx.feeFloorUsd);
       const smaller =
-        size !== null && size >= Math.max(1, ctx.settings.minTradeUsd ?? 0) && (typeof max !== "number" || size < max)
+        size !== null && least !== null && size >= least && suggestionAllowed("maxTradeUsd", size, max ?? null)
           ? [setting("smaller_buys", "maxTradeUsd", size)]
           : [];
       return choose(repeated ? [...smaller, ...higher, otherToken] : [wait(), ...smaller, ...higher]);
@@ -162,9 +212,10 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
     case "DVF-BUY-009": {
       const floor = ctx.settings.minLiquidityUsd;
       // Lowered by at most half: a pool much thinner than what the owner asked for is another token's case.
+      const pool = measured === null ? null : roundUsd(measured, "floor");
       const lower =
-        measured !== null && typeof floor === "number" && measured < floor && measured >= floor / 2
-          ? [setting("lower_liquidity", "minLiquidityUsd", roundUsd(measured, "floor"))]
+        pool !== null && typeof floor === "number" && pool < floor && suggestionAllowed("minLiquidityUsd", pool, floor)
+          ? [setting("lower_liquidity", "minLiquidityUsd", pool)]
           : [];
       return choose([otherToken, ...lower, wait()]);
     }
@@ -172,7 +223,7 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
       return choose([wait("wait_session"), setting("pricing_hours", "pricingPolicy", null)]);
     case "DVF-BUY-011": {
       const field = facts?.limit === "last_close_premium" ? "stockRules.maxLastClosePremiumPct" : "stockRules.maxPremiumPct";
-      const higher = raise("raise_premium", field, measured === null ? null : roomFor(measured, 1), CEILING.premiumPct);
+      const higher = raise("raise_premium", field, measured === null ? null : roomFor(measured, 1));
       // Paying above the share is the owner's call and comes last. Seen in production (2026-12, IBMx): 12 misses at 3.9-4.1% over a 2%
       // limit ended with the same share bought from another issuer.
       const patience = wait(ctx.outsideSession ? "wait_session" : "wait_retry");
@@ -194,10 +245,7 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
     case "DVF-TX-001":
       return choose([{ ...text("unlock_vault"), setting: null, href: ERROR_FIX_PATH.vault }]);
     case "DVF-FND-003":
-      return choose([
-        wait("wait_gather"),
-        ...raise("raise_fee", "maxFeePct", facts?.limit === "fee" && measured !== null ? roomFor(measured) : null, CEILING.maxFeePct),
-      ]);
+      return choose([wait("wait_gather"), ...raise("raise_fee", "maxFeePct", facts?.limit === "fee" && measured !== null ? roomFor(measured) : null)]);
     case "DVF-FND-004": {
       if (facts?.limit === "daily_cap") return choose([wait(), setting("daily_cap", "dailyCapUsd", null)]);
       if (facts?.limit === "global_daily_cap") return choose([wait(), { ...text("daily_cap"), setting: null, href: "/settings#limits" }]);

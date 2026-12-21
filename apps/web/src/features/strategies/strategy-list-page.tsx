@@ -60,7 +60,7 @@ export default function StrategyListPage() {
     const id = params.get("edit");
     if (!id || !strategies.data || !wallets.data || !baskets.data) return;
     const strategy = strategies.data.find((s) => s.id === id);
-    const suggested = suggestedSetting(params);
+    const suggested = strategy && suggestedSetting(params, strategy);
     if (strategy) setTarget({ strategy, ...(suggested && { suggested }) });
     setParams({}, { replace: true });
   }, [params, strategies.data, wallets.data, baskets.data, setParams]);

@@ -1,22 +1,31 @@
 import {
   type Basket,
+  CASH,
   buildErrorReport,
   type ChainKey,
+  BRIDGE_TERMINAL,
   errorCodeOf,
   type ErrorReport,
   type ErrorReportQuery,
   type FailureSeen,
+  fixSettingsOf,
   itemChain,
   redactSecrets,
   type ReportStrategy,
 } from "@diversify/shared";
 import type { App } from "../app.ts";
-import { listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
+import { type BridgeOpRow, listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { minBuyUsd } from "./fees.ts";
 
 const DAY_MS = 86_400_000;
-/** Newest first: a month of a busy strategy is a few thousand rows; more than this would only grow the counts. */
-const MAX_ROWS = 20_000;
+/**
+ * Newest first, of attempts and of rows each: more would only grow the counts. It runs in the engine's own process, and reading a text costs
+ * about 40 µs (20,000 took 0.8 s, measured 2026-12-21), so this keeps the worst report under half a second.
+ */
+const MAX_ROWS = 5_000;
+/** Room for a fee that is higher than those already paid: the engine plans with an estimate, which may add an account's rent. */
+const FEE_ROOM = 2;
 /** An attempt's event and the row's own final error are the same failure when they were written together. */
 const SAME_MS = 5_000;
 /** The engine's notes of a failed attempt that a later one may have made good: the row's own error is cleared by then. */
@@ -43,13 +52,13 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   const { store } = app;
   const since = new Date(now - q.days * DAY_MS).toISOString();
   const failures: FailureSeen[] = [];
-  const mine = (id: string | null) => !q.strategyId || id === q.strategyId;
   const columns = "e.id, e.kind, e.chain, e.strategy_id, e.wallet_id, e.asset_in, e.asset_out, e.usd_value";
   const add = (r: FailedRow, text: string, at: string, hint: string | null): string | null => {
     const code = errorCodeOf(text, hint);
     if (code)
       failures.push({
         code,
+        operation: r.id,
         at,
         text: redactSecrets(text),
         strategyId: r.strategy_id,
@@ -101,15 +110,25 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   };
   for (const r of done) succeeded(subjectOf(r), r.at);
 
-  for (const row of listBridgeOps(store, { limit: 1_000 })) {
+  // Money in transit is asked for apart: neither its age nor newer transfers may push it out.
+  const one = q.strategyId ? { strategyId: q.strategyId } : {};
+  const transfers = new Map<string, BridgeOpRow>();
+  for (const row of [
+    ...listBridgeOps(store, { ...one, states: ["RECOVERY_REQUIRED"], limit: 1_000 }),
+    ...listBridgeOps(store, { ...one, updatedSince: since, limit: 1_000 }),
+  ])
+    transfers.set(row.id, row);
+  for (const row of transfers.values()) {
     const op = publicBridgeOp(row);
     const strategyId = op.strategyId ?? null;
-    if (op.updatedAt < since || !mine(strategyId)) continue;
-    const subject = [strategyId ?? op.sourceWalletId, "transfer", op.sourceChain, op.destChain].join("|");
+    const lane = [strategyId ?? op.sourceWalletId, "transfer", op.sourceChain, op.destChain].join("|");
+    // One still under way settles only itself: another transfer's delivery says nothing about its money.
+    const subject = BRIDGE_TERMINAL.includes(op.state) ? lane : op.id;
     if (op.state === "DELIVERED") succeeded(subject, op.updatedAt);
     else if (op.dvfCode)
       failures.push({
         code: op.dvfCode,
+        operation: op.id,
         at: op.updatedAt,
         text: op.error ?? op.note ?? "",
         strategyId,
@@ -122,6 +141,13 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
 
   const strategies = new Map(store.listStrategies().map((s) => [s.id, s]));
   const baskets = store.listBaskets();
+  const paid = store.db
+    .prepare(
+      `SELECT strategy_id, chain, MAX(fee_usd) AS fee FROM executions
+       WHERE created_at >= ? AND status = 'confirmed' AND kind = 'auto_buy' AND fee_usd IS NOT NULL AND strategy_id IS NOT NULL GROUP BY strategy_id, chain`,
+    )
+    .all(since) as unknown as { strategy_id: string; chain: ChainKey; fee: number }[];
+  const highestFee = new Map(paid.map((r) => [`${r.strategy_id}|${r.chain}`, r.fee]));
   const tokens = new Map<string, { symbol: string | null; stock: boolean; otherIssuers: boolean }>();
   return buildErrorReport({
     since,
@@ -130,7 +156,7 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
     succeededAt,
     strategy: (id) => {
       const s = strategies.get(id);
-      return s ? reportStrategy(s, baskets) : null;
+      return s ? reportStrategy(s, baskets, (chain) => highestFee.get(`${s.id}|${chain}`) ?? null) : null;
     },
     token: (chain, address) => {
       const key = `${chain}:${address}`;
@@ -148,7 +174,14 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   });
 }
 
-function reportStrategy(s: StrategyRow, baskets: readonly Basket[]): ReportStrategy {
+/** The smallest buy within the fee limit by the highest fee this strategy's buys paid, on its dearest chain; null when a chain has shown none. */
+function feeFloor(s: StrategyRow, chains: readonly ChainKey[], highestFee: (chain: ChainKey) => number | null): number | null {
+  if (s.maxFeePct === null) return 0;
+  const fees = chains.map(highestFee);
+  return fees.length === 0 || fees.includes(null) ? null : minBuyUsd(Math.max(...(fees as number[])) * FEE_ROOM, s.maxFeePct);
+}
+
+function reportStrategy(s: StrategyRow, baskets: readonly Basket[], highestFee: (chain: ChainKey) => number | null): ReportStrategy {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
   const own = baskets.filter((b) => ids.includes(b.id));
   return {
@@ -157,16 +190,11 @@ function reportStrategy(s: StrategyRow, baskets: readonly Basket[]): ReportStrat
     // The basket that holds the token; a token it no longer holds has nothing to replace, so the strategy's first one opens.
     basketOf: (chain, token) =>
       (own.find((b) => b.items.some((i) => itemChain(i, b) === chain && (i.token === token || i.alternatives?.includes(token)))) ?? own[0])?.id ?? null,
-    settings: {
-      slippageBps: s.slippageBps,
-      maxPriceImpactBps: s.maxPriceImpactBps,
-      maxFeePct: s.maxFeePct,
-      maxTradeUsd: s.maxTradeUsd,
-      minTradeUsd: s.minTradeUsd,
-      dailyCapUsd: s.dailyCapUsd,
-      minLiquidityUsd: s.minLiquidityUsd,
-      "stockRules.maxPremiumPct": s.stockRules.maxPremiumPct,
-      "stockRules.maxLastClosePremiumPct": s.stockRules.maxLastClosePremiumPct,
-    },
+    settings: fixSettingsOf(s),
+    feeFloorUsd: feeFloor(
+      s,
+      own.flatMap((b) => b.items.filter((i) => i.token !== CASH).map((i) => itemChain(i, b))),
+      highestFee,
+    ),
   };
 }
