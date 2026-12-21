@@ -69,14 +69,14 @@ rails that protect funds and keys hold even if that operator is careless, compro
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
   `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
-  mode, withdrawals, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
+  mode, the withdrawal route (`/api/withdraw`), the daily limit for sends by keys, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
 - **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and turning the kill
   switch on; turning it off lets money move again, so it is the owner's session only), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
   generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and
-  cancelling executions, manual buys into the wallet itself). Watch-only and imported wallets and every
+  cancelling executions, manual buys into the wallet itself), `full` (plus sending free balances within the bounds below; ADR 0009). Watch-only and imported wallets and every
   `/api/vaults/…` route need the owner's session, so an agent cannot bring in an address it controls. Keys are stored
   hashed.
 
@@ -88,6 +88,11 @@ rails that protect funds and keys hold even if that operator is careless, compro
   (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`). A swap
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
   password (`api/routes-book.ts`).
+- **Sends by API keys** (`api/routes-send.ts`, `api/routes-convert.ts`, `engine/key-sends.ts`, ADR 0009): only a `full` key, only a
+  wallet's free balance, only to an own wallet or the address book, never out of a non-custodial vault. A preview returns a
+  confirmation bound by an HMAC to the key, amount, address, mode, fee ceiling and expiry; execute checks everything again in the
+  wallet's turn. An owner-set limit ($500 in any 24 hours by default, all keys together, fees included) is read in the transaction
+  that queues the send and writes the `withdraw.apikey` audit row. Every send notifies Telegram.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
@@ -104,7 +109,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 - Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope; on only), Telegram. Only the owner turns it off. It stops new buys and gas
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy
   signed but not yet sent is parked. Transactions already sent are tracked to completion; forwards and withdrawals
-  go on.
+  go on, except those an API key started: they wait unsigned until the owner turns the stop off.
 
 ### Limits (`engine/limits.ts`, `engine/executor.ts`, `engine/scheduler.ts`)
 
@@ -168,8 +173,9 @@ taxes or freezes transfers, will be bought if the user chose it.
 ### MCP server and AI agents (`apps/mcp`)
 
 - The MCP server is an HTTP client with an API key; it has no keys, database or chain access.
-- No tool can switch to live, place a trade, withdraw, edit the address book, touch keys or the vault, or manage
-  API keys. The server refuses all of these for every key except one: an `admin` key can call
+- No tool can switch to live, send outside the owner's wallets and address book, edit the address book, touch keys or the vault, or
+  manage API keys; the server refuses all of these for every key. `send_assets` and `execute_convert` need the `full` scope and work
+  within the bounds under "Moving funds out". An `admin` key can call
   `POST /api/trade/execute` directly for a manual buy into the wallet itself (never to another address).
 - Strategies created through MCP are always disabled; `update_strategy` cannot enable them; enabling needs
   `set_strategy_enabled` (control scope), and the bundled guide and prompts require explicit human approval first.
@@ -233,6 +239,7 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
 | Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
+| Prompt-injected agent or stolen key (`full`) | Send funds to an attacker, or drain a wallet in many small sends | Recipients are the owner's wallets and address book only, and no key can add one; free balances only; the daily limit, counted atomically; preview hash and idempotency key; audit row and Telegram message per send; emergency stop | Up to the daily limit of free money moved between the owner's own addresses, plus fees. A full key can also do what an `admin` key can, and closing a strategy makes its pot free. The human's yes is a prompt convention |
 | Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change and new address-book entries | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
 | Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
 
