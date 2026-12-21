@@ -370,7 +370,7 @@ describe("the buy check says which check refused a stock buy, and when to look a
     }) as StrategyRow;
   const run = (s: StrategyRow | null, catalog: Partial<TokenCatalog>, over: { token?: Token; usdIn?: number | null } = {}) =>
     checkQuote(
-      { prices: { valueUsd: async () => null } as unknown as PriceService, catalog: catalog as TokenCatalog },
+      { prices: { limitValueUsd: async () => null } as unknown as PriceService, catalog: catalog as TokenCatalog },
       {
         chain: "ethereum",
         quote,

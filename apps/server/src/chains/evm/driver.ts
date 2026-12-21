@@ -440,6 +440,7 @@ export class EvmDriver implements ChainDriver {
     );
 
     const [priceImpact, symbolOf] = await Promise.all([this.priceImpact(best, req.amountIn), this.symbolsOf(best.route.tokens)]);
+    const { dex } = best.route;
     const payload: SwapPayload = {
       v: 1,
       kind: best.route.dex.kind,
@@ -457,6 +458,8 @@ export class EvmDriver implements ChainDriver {
       expectedOut: best.out,
       minOut: minOutFor(best.out, req.slippageBps),
       priceImpactBps: priceImpact,
+      // V3 tiers are in hundredths of a bp.
+      routeFeeBps: dex.kind === "v2" ? dex.poolFeeBps * (best.route.tokens.length - 1) : best.route.fees.reduce((sum, fee) => sum + fee, 0) / 100,
       route: routeLabel(best.route, symbolOf, nativeOut ? this.meta.nativeSymbol : undefined),
       liquidityUsd: null,
       gasEstimate: gasPrice === null ? null : best.gas * gasPrice,

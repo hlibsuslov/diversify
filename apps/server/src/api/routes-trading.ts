@@ -203,6 +203,11 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         nextAttemptAt: 0,
         ...(verb === "retry" ? { attempts: 0 } : {}),
       });
+      // Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one.
+      if (moved && verb === "retry") {
+        app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+        return app.store.getExecution(id);
+      }
       if (moved && to === "cancelled") settleUnspent(app.store, moved, "cancelled by the operator");
       return moved;
     });

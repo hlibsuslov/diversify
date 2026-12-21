@@ -21,7 +21,7 @@ const quote = (over: Partial<SwapQuote> = {}): SwapQuote => ({
 });
 const deps = (over: Record<string, unknown> = {}) =>
   ({
-    prices: { valueUsd: async (_c: string, asset: string) => (asset === "in" ? 10 : 9) },
+    prices: { limitValueUsd: async (_c: string, asset: string) => (asset === "in" ? 10 : 9) },
     catalog: { stockReference: async () => ({ priceUsd: 190, unitsPerToken: 1 }), referenceFailure: () => null },
     ...over,
   }) as never;

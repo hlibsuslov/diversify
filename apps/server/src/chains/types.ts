@@ -385,6 +385,8 @@ export interface SwapQuote {
   minOut: bigint;
   /** Price impact in bps vs a small reference trade or the aggregator's own figure. Null if unknown. */
   priceImpactBps: number | null;
+  /** What the pools of an on-chain route keep, bps, all hops: in the output, and not in the impact. */
+  routeFeeBps?: number;
   /** Human-readable path, e.g. "WBNB → USDT (v3 0.05%)". */
   route: string;
   /** Pool liquidity in USD if the driver can tell; the engine falls back to market data. */
