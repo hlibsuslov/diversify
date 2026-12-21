@@ -37,7 +37,7 @@ way round it was unsafe: after a reverse split one share is too many, and an ove
 | EWYB (bStock) | 1.1019 | 1.1042 | 1.0021 |
 | SNDKB (bStock) | 8 | 8.0032 | 1.0004 |
 
-All 18 Ondo tokens on Solana with a share price came out between 0.9966 and 1.0018 per share. Among bStocks, the 13 with a spread under
+All 20 Ondo tokens on Solana with a share price came out between 0.9966 and 1.0018 per share. Among bStocks, the 14 with a spread under
 1% came out between 0.9981 and 1.0038; the others were too thin to tell.
 
 ## Decision
