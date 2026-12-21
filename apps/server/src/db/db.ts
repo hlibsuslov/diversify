@@ -477,6 +477,16 @@ const MIGRATIONS: string[] = [
      -- An install that ever bridged has chosen its switches, whatever the log still holds.
      AND NOT EXISTS (SELECT 1 FROM bridge_ops);
   `,
+  // v23: market figures from sources other than the DEX pair (CoinGecko by asset id, …), when the sources were last asked, and the
+  // shown price as a sort column. An asset's quote is written to every token sharing its CoinGecko id (index tokens_coingecko).
+  `
+  ALTER TABLE tokens ADD COLUMN quote TEXT;
+  ALTER TABLE tokens ADD COLUMN market_checked_at TEXT;
+  ALTER TABLE tokens ADD COLUMN price_usd REAL;
+  UPDATE tokens SET price_usd = json_extract(market, '$.priceUsd') WHERE market IS NOT NULL;
+  -- A stock token's pool supply is not the company's market cap: no longer shown, so no longer sorted by.
+  UPDATE tokens SET market_cap_usd = NULL WHERE asset_class = 'stock';
+  `,
 ];
 
 export function openDb(path: string): Db {

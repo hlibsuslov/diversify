@@ -821,7 +821,36 @@ function toToken(s: Seed, r: () => number): Token {
 
 export function buildTokens(): Token[] {
   // The demo tokens take no numbers from the shared generator, so every other seed value stays as it was.
-  return [...[...CURATED, ...generated()].map((s) => toToken(s, rand)), ...DEMO_BSC.map((s) => toToken(s, () => 0.5))];
+  const tokens = [...[...CURATED, ...generated()].map((s) => toToken(s, rand)), ...DEMO_BSC.map((s) => toToken(s, () => 0.5))];
+  return tokens.map((t, i) => withMarketGaps(t, i - CURATED.length));
+}
+
+/**
+ * The gaps a real catalog has, so the panel's empty states are seen here too: ranked coins carry CoinGecko's figures for the asset;
+ * among the generated tokens some were never fetched, some were asked and no source has them, and some are hours old. Derived from
+ * the index only, so the shared generator's numbers stay as they were.
+ */
+function withMarketGaps(t: Token, generatedIndex: number): Token {
+  const out: Token = t.rank !== null && t.market ? { ...t, quote: coinGeckoQuote(t.market.priceUsd ?? 1, t.rank, t.market.priceChange24hPct) } : t;
+  if (generatedIndex < 0 || generatedIndex >= 360) return out;
+  // A ranked coin without a DEX pair still has CoinGecko's figures (volume: every venue's).
+  if (generatedIndex % 11 === 3) return { ...out, market: null, marketCheckedAt: iso(12 * MIN) };
+  if (generatedIndex % 11 === 5) return out.quote ? { ...out, market: null } : { ...out, market: null, marketCheckedAt: null };
+  if (generatedIndex % 11 === 7 && out.market) return { ...out, market: { ...out.market, updatedAt: iso(3 * 60 * MIN) } };
+  return out;
+}
+
+/** CoinGecko's figures for a ranked asset, a little older than the DEX pair so the pair's price is the one shown. */
+function coinGeckoQuote(priceUsd: number, rank: number, change: number | null): NonNullable<Token["quote"]> {
+  return {
+    priceUsd: priceUsd * 1.001,
+    marketCapUsd: Math.round(4e11 / rank),
+    volume24hUsd: Math.round(2e10 / rank),
+    change24hPct: change,
+    scope: "asset",
+    source: "coingecko",
+    asOf: iso(25 * MIN),
+  };
 }
 
 /**
@@ -953,6 +982,8 @@ export function buildBulkTokens(count: number): Token[] {
           ? ["top1000"]
           : [at(["community", "meme", "token-2022", "launchpad"] as const)],
       market: null,
+      // The daily ranking brings CoinGecko's figures for ranked coins; nothing else has been fetched yet.
+      quote: rank ? coinGeckoQuote(10 ** (3 - Math.log10(rank)), rank, null) : null,
       risk: null,
       rank,
       updatedAt: iso((Math.round(next() * 40) * DAY) / 4),
@@ -1219,7 +1250,12 @@ export function buildBalances(): Record<string, { asset: string; symbol: string;
       mk("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC", 6, 1850.4, 1),
     ],
     w_bsc1: [mk(NATIVE, "BNB", 18, 4.12, 618.2), mk("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "CAKE", 18, 260.3, 2.64)],
-    w_sol1: [mk(NATIVE, "SOL", 9, 38.6, 187.4), mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84)],
+    w_sol1: [
+      mk(NATIVE, "SOL", 9, 38.6, 187.4),
+      mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84),
+      // A token sent to the wallet that no source prices: the total leaves it out and says so.
+      { ...mk("Unpr1cedMint1111111111111111111111111111111", "AIRDROP", 6, 50_000, 0), usdValue: null },
+    ],
     w_eth2: [mk(NATIVE, "ETH", 18, 12.5, 3412.5)],
     w_eth_mix: [mk(NATIVE, "ETH", 18, 1.284, 3412.5), mk("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18, 18.5, 18.74)],
     // No strategy uses it, so these dollars are not invested: the Wallets page offers to sweep or attach them.

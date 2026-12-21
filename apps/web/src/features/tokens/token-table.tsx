@@ -1,8 +1,9 @@
 import { ArrowDownIcon, ArrowUpIcon, BadgeCheckIcon, ChevronsUpDownIcon, StarIcon } from "lucide-react";
-import type { Token } from "@diversify/shared";
+import { marketFigures, type ChainKey, type MarketFigure, type Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ChainBadge } from "@/components/common/chain-badge";
+import { MarketValue } from "@/components/common/market-value";
 import { StockBadges } from "@/components/common/stock-badges";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useToggleFavorite } from "@/hooks/use-tokens";
@@ -57,12 +58,16 @@ function SortableHead({ label, name, sortKey, sort, dir, onSort, className, alig
   );
 }
 
-function Change({ value }: { value: number | null | undefined }) {
-  if (value === null || value === undefined) return <span className="text-muted-foreground">{"—"}</span>;
+function Change({ figure, chain }: { figure: MarketFigure; chain: ChainKey }) {
+  const value = figure.value;
   return (
-    <span className={cn("tabular-nums", value > 0 ? "text-success" : value < 0 ? "text-danger" : "text-muted-foreground")}>
-      {formatPct(value, { sign: true })}
-    </span>
+    <MarketValue
+      figure={figure}
+      chain={chain}
+      format={(v) => formatPct(v, { sign: true })}
+      age="muted"
+      className={cn("tabular-nums", value === null ? undefined : value > 0 ? "text-success" : value < 0 ? "text-danger" : "text-muted-foreground")}
+    />
   );
 }
 
@@ -126,6 +131,7 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
           {tokens.map((tk) => {
             const key = `${tk.chain}:${tk.address}`;
             const m = tk.market;
+            const f = marketFigures(tk);
             return (
               <TableRow key={key} data-state={selected === key ? "selected" : undefined} className="cursor-pointer" onClick={() => onOpen(tk)}>
                 <TableCell className="pr-0">
@@ -172,13 +178,13 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   <TradingStatusBadge summary={availability?.[key]} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {formatPriceUsd(m?.priceUsd)}
+                  <MarketValue figure={f.price} chain={tk.chain} format={formatPriceUsd} missing="text" className="whitespace-nowrap" />
                   <span className="block text-xs @min-[520px]:hidden">
-                    <Change value={m?.priceChange24hPct} />
+                    <Change figure={f.change} chain={tk.chain} />
                   </span>
                 </TableCell>
                 <TableCell className="hidden text-right @min-[520px]:table-cell">
-                  <Change value={m?.priceChange24hPct} />
+                  <Change figure={f.change} chain={tk.chain} />
                 </TableCell>
                 <TableCell
                   className={cn("hidden text-right tabular-nums @min-[700px]:table-cell", isThinLiquidity(tk) && !rfq(key) && "text-warning")}
@@ -187,15 +193,13 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   {formatCompactUsd(m?.liquidityUsd)}
                   {rfq(key) && <span className="block text-xs text-muted-foreground">{t("tokens.table.rfq")}</span>}
                 </TableCell>
-                <TableCell className="hidden text-right tabular-nums @min-[700px]:table-cell">{formatCompactUsd(m?.volume24hUsd)}</TableCell>
+                <TableCell className="hidden text-right tabular-nums @min-[700px]:table-cell">
+                  <MarketValue figure={f.volume} chain={tk.chain} format={formatCompactUsd} age="muted" />
+                </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[940px]:table-cell">
-                  {m?.marketCapUsd == null && m?.fdvUsd == null ? (
-                    <span className="text-muted-foreground">{"—"}</span>
-                  ) : (
-                    <>
-                      <span className="block">{formatCompactUsd(m?.marketCapUsd)}</span>
-                      <span className="block text-xs text-muted-foreground">FDV {formatCompactUsd(m?.fdvUsd)}</span>
-                    </>
+                  <MarketValue figure={f.marketCap} chain={tk.chain} format={formatCompactUsd} className="block" age="muted" />
+                  {f.fdvUsd !== null && f.fdvUsd !== f.marketCap.value && (
+                    <span className="block text-xs text-muted-foreground">FDV {formatCompactUsd(f.fdvUsd)}</span>
                   )}
                 </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[1020px]:table-cell">{formatAge(m?.pairCreatedAt)}</TableCell>

@@ -1,18 +1,20 @@
 import { useRef, useState } from "react";
 import { ListPlusIcon, StarIcon } from "lucide-react";
+import { marketFigures } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
 import { TokenIcon } from "@/components/common/token-icon";
-import { formatCompactUsd, formatPriceUsd, shortMiddle } from "@/lib/format";
+import { MarketValue } from "@/components/common/market-value";
+import { dash, formatCompactUsd, formatPriceUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useWatchlist, watchTokenKey } from "./layout";
 import { useTokenLookups, type TokenLookup } from "./use-token-lookups";
 import { WatchlistEditor } from "./watchlist-editor";
 import { PriceChange, Widget, WidgetEmpty } from "./widget-parts";
 
-function Figure({ label, value }: { label: string; value: string }) {
+function Figure({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="hidden w-28 shrink-0 text-right @xl:block">
       <p className="text-xs text-muted-foreground">{label}</p>
@@ -24,7 +26,7 @@ function Figure({ label, value }: { label: string; value: string }) {
 function WatchRow({ lookup }: { lookup: TokenLookup }) {
   const t = useT();
   const { ref, token, pending } = lookup;
-  const market = token?.market;
+  const f = token ? marketFigures(token) : null;
   return (
     <li className="flex items-center gap-3.5 px-5 py-3.5 sm:px-6">
       <span className="relative shrink-0">
@@ -49,11 +51,17 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
           </>
         )}
       </div>
-      <Figure label={t("home.watch.marketCap")} value={formatCompactUsd(market?.marketCapUsd)} />
-      <Figure label={t("home.watch.volume24h")} value={formatCompactUsd(market?.volume24hUsd)} />
+      <Figure label={t("home.watch.marketCap")} value={f ? <MarketValue figure={f.marketCap} chain={ref.chain} format={formatCompactUsd} /> : dash} />
+      <Figure label={t("home.watch.volume24h")} value={f ? <MarketValue figure={f.volume} chain={ref.chain} format={formatCompactUsd} /> : dash} />
       <div className="flex w-24 shrink-0 flex-col items-end gap-0.5 text-right">
-        {pending ? <Skeleton className="h-5 w-16" /> : <p className="text-base font-semibold tabular-nums">{formatPriceUsd(market?.priceUsd)}</p>}
-        {!pending && <PriceChange pct={market?.priceChange24hPct} />}
+        {pending ? (
+          <Skeleton className="h-5 w-16" />
+        ) : (
+          <p className="text-base font-semibold tabular-nums">
+            {f ? <MarketValue figure={f.price} chain={ref.chain} format={formatPriceUsd} missing="text" /> : dash}
+          </p>
+        )}
+        {!pending && <PriceChange pct={f?.change.value} />}
       </div>
     </li>
   );

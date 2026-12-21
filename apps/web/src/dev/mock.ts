@@ -2342,7 +2342,7 @@ const PROVIDER_KEYS = {
   },
   coingecko: {
     label: "CoinGecko demo key",
-    purpose: "Market-cap ranking of the trusted crypto universe; the keyless limits are enough for the daily sync.",
+    purpose: "Market-cap ranking and prices (market cap, 24h volume and change) of the top 1000 coins; works without a key, a key makes it steadier.",
     freeTier: "Free demo key",
     getItAt: "https://www.coingecko.com/en/api",
     host: "coingecko",

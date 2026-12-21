@@ -4,6 +4,7 @@ import {
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
   type ChainKey,
+  type MarketQuote,
   type PricingPolicy,
   type StockProvider,
   type Token,
@@ -36,6 +37,8 @@ const RANKS_CACHE_KEY = "tokens.ranksTop";
 /** After a failed download CoinGecko is left alone for this long (the coin list alone is ~4 MB). */
 const RANKS_RETRY_MS = 6 * 3_600_000;
 const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
+/** When CoinGecko's market figures were last written (the rank sync and the market sweep both write them). */
+export const QUOTES_SWEPT_KEY = "market.coingeckoSweptAt";
 /** Tokenized-stock lists change slowly and cost ~8 MB: when a sync found nothing to store, don't repeat it at every start. */
 const STOCKS_RETRY_MS = 7 * 24 * 3_600_000;
 const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
@@ -185,7 +188,14 @@ export class TokenCatalog {
 
     const errors: string[] = [];
     try {
-      const top = (force ? null : this.cachedRanking()) ?? (await this.downloadRanking(errors));
+      // Figures come only with a fresh download: a resumed run's cached ranking has none, and the sweep fills them in.
+      let quotes: ReadonlyMap<string, MarketQuote> = new Map();
+      const top =
+        (force ? null : this.cachedRanking()) ??
+        (await this.downloadRanking(errors).then((d) => {
+          if (d) quotes = d.quotes;
+          return d?.rows ?? null;
+        }));
       if (!top) {
         this.store.setKv(RANKS_FAILED_KEY, new Date().toISOString());
         this.bus.log("warn", "tokens.ranks", `Market-cap ranks not updated, keeping the previous ones: ${errors.join("; ") || "no data"}`);
@@ -194,6 +204,10 @@ export class TokenCatalog {
       const wanted = top.filter((r) => r.address !== NATIVE && chains.includes(r.chain));
       const added = await this.addMissingRanked(wanted);
       const ranked = this.store.setTokenRanks(wanted);
+      if (quotes.size > 0) {
+        this.store.setAssetQuotes(quotes);
+        this.store.setKv(QUOTES_SWEPT_KEY, new Date().toISOString());
+      }
       this.store.setKv(RANKS_SYNCED_KEY, new Date().toISOString());
       this.store.setKv(RANKS_CACHE_KEY, null);
       this.store.setKv(RANKS_FAILED_KEY, null);
@@ -205,12 +219,12 @@ export class TokenCatalog {
     }
   }
 
-  private async downloadRanking(errors: string[]): Promise<RankedRow[] | null> {
+  private async downloadRanking(errors: string[]): Promise<{ rows: RankedRow[]; quotes: ReadonlyMap<string, MarketQuote> } | null> {
     const top = await fetchCoinGeckoTop({ ...this.coingecko, onError: (m) => errors.push(m) });
     if (!top) return null;
-    const rows = top.map(({ chain, address, rank, coingeckoId, logoUrl }): RankedRow => ({ chain, address, rank, coingeckoId, logoUrl }));
+    const rows = top.assets.map(({ chain, address, rank, coingeckoId, logoUrl }): RankedRow => ({ chain, address, rank, coingeckoId, logoUrl }));
     this.store.setKv(RANKS_CACHE_KEY, { at: new Date().toISOString(), ranked: rows });
-    return rows;
+    return { rows, quotes: top.quotes };
   }
 
   /** The ranking of an earlier run that did not finish (stopped while adding tokens), if it is still fresh. */
@@ -358,9 +372,27 @@ export class TokenCatalog {
   }
 
   /** `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept. */
-  async refreshMarket(chain: ChainKey, addresses: string[], opts: { pools?: boolean } = {}): Promise<Map<string, TokenMarket>> {
+  async refreshMarket(
+    chain: ChainKey,
+    addresses: string[],
+    opts: { pools?: boolean; onError?: (message: string) => void } = {},
+  ): Promise<Map<string, TokenMarket>> {
     if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
-    const result = await fetchMarketData(chain, addresses, { pools: opts.pools ?? true });
+    let failed = false;
+    const result = await fetchMarketData(chain, addresses, {
+      pools: opts.pools ?? true,
+      onError: (message) => {
+        failed = true;
+        opts.onError?.(message);
+      },
+    });
+    // Asked and answered: a token DexScreener has no pair for is "no source" now, not "not asked yet". A failed request (429, a
+    // timeout) proves nothing, so it marks nothing.
+    if (!failed)
+      this.store.markMarketChecked(
+        chain,
+        addresses.map((a) => normalizeAsset(chain, a)),
+      );
     for (const [address, market] of result) {
       await this.ensure(chain, address).catch(() => undefined);
       // A pool list that couldn't be read this time must not erase the last sum.

@@ -1,0 +1,29 @@
+import { expect, test } from "../support/fixtures.ts";
+import { t, tPlural } from "../support/i18n.ts";
+
+// The mock catalog has the gaps a real one has (dev/mock-data.ts withMarketGaps): tokens never fetched, tokens no source prices,
+// hours-old figures, and ranked coins priced by CoinGecko for the asset. None of them is a bare blank.
+
+test("the catalog never shows a bare blank: a stale value carries its age, a missing one says why", async ({ page }) => {
+  await page.goto("/strategies/tokens?q=Orbit");
+  const table = page.getByRole("table");
+  await expect(table.locator('[data-figure="none"]').first()).toHaveAttribute("title", t("market.none"));
+  await expect(table.locator('[data-figure="pending"]').first()).toHaveAttribute("title", t("market.pending"));
+  const stale = table.locator('[data-figure="stale"]', { hasText: "· 3h" }).first();
+  await expect(stale).toContainText("· 3h");
+  await expect(stale).toHaveAttribute("title", /DexScreener · .*3h ago/);
+});
+
+test("a ranked coin's market cap is CoinGecko's for the asset, and its volume the DEX volume on its chain", async ({ page }) => {
+  await page.goto("/strategies/tokens?q=LINK");
+  const row = page.getByRole("row").filter({ hasText: "Chainlink" }).first();
+  await expect(row.locator('[title*="CoinGecko"]').first()).toHaveAttribute("title", new RegExp(t("market.sameAsset")));
+  await expect(row.locator('[title*="DexScreener"]').filter({ hasText: "$" }).first()).toBeVisible();
+});
+
+test("a wallet total says how many balances it leaves out for having no price", async ({ page }) => {
+  await page.goto("/wallets");
+  const unpriced = page.getByTestId("unpriced");
+  await expect(unpriced).toHaveText(tPlural("market.unpriced", 1));
+  await expect(unpriced).toHaveAttribute("title", t("market.unpricedHint"));
+});

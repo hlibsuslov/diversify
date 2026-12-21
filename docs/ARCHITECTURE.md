@@ -55,7 +55,7 @@ the MCP server type against them. The panel signs in with a wallet and holds a s
 only an API key and reaches nothing but the HTTP API.
 
 Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
-search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking and token lists), the Telegram
+search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking, token lists and asset prices), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
 and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
@@ -103,6 +103,11 @@ flowchart LR
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
   minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.
+- **Market figures on screen** (`packages/shared/src/market-data.ts`, `market/service.ts`). Price, 24h change, 24h volume and
+  market cap shown in the panel and MCP come from `marketFigures`: the token's DEX pair (`tokens.market`) and a quote from
+  another source (`tokens.quote`: CoinGecko's figures for the asset, written to every token sharing its CoinGecko id, swept
+  every 30 min). Each figure carries its source and time; a stale one shows its age, a missing one says why. Display only:
+  the prices above stay the ones limits and checks use.
 - **Reference share prices** (tokenized stocks, `tokens/reference-prices.ts`). The issuer's API and, with
   `DIVERSIFY_PYTH_API_KEY`, Pyth's `Equity.US.<TICKER>/USD` feeds; never the token's own pool or feed. A quote counts when
   its source set it within five minutes (Pyth), or (the issuer, which gives no time) when it was fetched within five

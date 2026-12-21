@@ -12,6 +12,8 @@ import {
   diffBasket,
   mergeSources,
   rebalanceOf,
+  marketFigures,
+  MarketQuote,
   readableTokenName,
   stockRulesWithPolicy,
   tradabilitySummary,
@@ -289,15 +291,56 @@ export class Store {
     return rows.map(tokenRow);
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
+    this.transaction(() => {
+      this.db
+        .prepare("UPDATE tokens SET market = ?, liquidity_usd = ?, market_checked_at = ?, updated_at = ? WHERE chain = ? AND address = ?")
+        .run(JSON.stringify(m), m.liquidityUsd, now(), now(), chain, address);
+      this.writeFigureColumns(chain, address);
+    });
+  }
+  /**
+   * Writes each asset's quote to every token that carries its CoinGecko id, on every chain (a bridged copy CoinGecko lists under the
+   * asset included: it is the same asset, and the panel says so). Returns how many tokens got one.
+   */
+  setAssetQuotes(quotes: ReadonlyMap<string, MarketQuote>): number {
+    return this.transaction(() => {
+      // A tokenized stock's figures are its share's, never a coin's (a CoinGecko listing of the token is not the company).
+      const rows = this.db.prepare("SELECT chain, address FROM tokens WHERE coingecko_id = ? AND asset_class != 'stock'");
+      const write = this.db.prepare("UPDATE tokens SET quote = ?, market_checked_at = ? WHERE chain = ? AND address = ?");
+      let written = 0;
+      for (const [id, quote] of quotes) {
+        for (const r of rows.all(id) as Row[]) {
+          write.run(JSON.stringify(quote), now(), String(r.chain), String(r.address));
+          this.writeFigureColumns(r.chain as ChainKey, String(r.address));
+          written++;
+        }
+      }
+      return written;
+    });
+  }
+  /** Records that the market sources were asked for these tokens now, found or not ("no source" vs "not asked yet"). */
+  markMarketChecked(chain: ChainKey, addresses: readonly string[]): void {
+    this.transaction(() => {
+      const mark = this.db.prepare("UPDATE tokens SET market_checked_at = ? WHERE chain = ? AND address = ?");
+      for (const a of addresses) mark.run(now(), chain, a);
+    });
+  }
+  /** The sort columns hold what the panel shows (marketFigures), so a list sorts by the numbers it displays. */
+  private writeFigureColumns(chain: ChainKey, address: string): void {
+    const t = this.getToken(chain, address);
+    if (!t) return;
+    const f = marketFigures(t);
     this.db
-      .prepare(
-        "UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?",
-      )
-      .run(JSON.stringify(m), m.liquidityUsd, m.volume24hUsd, m.marketCapUsd ?? m.fdvUsd, m.priceChange24hPct, now(), chain, address);
+      .prepare("UPDATE tokens SET price_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ? WHERE chain = ? AND address = ?")
+      .run(f.price.value, f.volume.value, f.marketCap.value, f.change.value, chain, address);
   }
   /** Marks a token as a tokenized stock (or updates its stock details: halt flag, multiplier, reference price). */
   setTokenStock(chain: ChainKey, address: string, stock: StockInfo): void {
-    this.db.prepare("UPDATE tokens SET asset_class = 'stock', stock = ? WHERE chain = ? AND address = ?").run(JSON.stringify(stock), chain, address);
+    this.transaction(() => {
+      this.db.prepare("UPDATE tokens SET asset_class = 'stock', stock = ? WHERE chain = ? AND address = ?").run(JSON.stringify(stock), chain, address);
+      // What a stock shows differs (no pool market cap, the share's price first): the sort columns follow.
+      this.writeFigureColumns(chain, address);
+    });
   }
   /**
    * Replaces the market-cap ranking: every old rank is cleared first (a token that dropped out loses
@@ -307,8 +350,13 @@ export class Store {
    */
   setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
     return this.transaction(() => {
+      // Each token's id before, so one that leaves its asset (or moves to another) drops the asset's quote below.
+      const before = new Map<string, string | null>();
       const clear = this.db.prepare("UPDATE tokens SET mcap_rank = NULL, coingecko_id = NULL, tags = ? WHERE chain = ? AND address = ?");
-      for (const r of this.db.prepare("SELECT chain, address, tags FROM tokens WHERE mcap_rank IS NOT NULL").all() as Row[]) {
+      for (const r of this.db
+        .prepare("SELECT chain, address, tags, coingecko_id FROM tokens WHERE mcap_rank IS NOT NULL OR quote IS NOT NULL")
+        .all() as Row[]) {
+        before.set(`${r.chain}:${r.address}`, str(r.coingecko_id));
         clear.run(JSON.stringify(json<string[]>(r.tags, []).filter((tag) => tag !== TOP_TAG)), String(r.chain), String(r.address));
       }
       const find = this.db.prepare("SELECT sources, tags FROM tokens WHERE chain = ? AND address = ?");
@@ -322,6 +370,15 @@ export class Store {
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
         if (r.logoUrl) this.setTokenLogo(r.chain, r.address, "coingecko", r.logoUrl);
         ranked++;
+      }
+      const dropQuote = this.db.prepare("UPDATE tokens SET quote = NULL WHERE chain = ? AND address = ? AND json_extract(quote, '$.source') = 'coingecko'");
+      for (const [key, id] of before) {
+        const i = key.indexOf(":");
+        const [chain, address] = [key.slice(0, i) as ChainKey, key.slice(i + 1)];
+        const now = this.db.prepare("SELECT coingecko_id FROM tokens WHERE chain = ? AND address = ?").get(chain, address) as Row | undefined;
+        if (id === null || str(now?.coingecko_id) !== id) {
+          if (dropQuote.run(chain, address).changes > 0) this.writeFigureColumns(chain, address);
+        }
       }
       return ranked;
     });
@@ -1488,6 +1545,12 @@ export function publicWallet(w: WalletRow): Wallet {
   return rest;
 }
 
+/** A stored quote that no longer fits the schema (written by another version) reads as none rather than breaking the list. */
+function quoteOf(raw: unknown): MarketQuote | null {
+  const parsed = MarketQuote.safeParse(json(raw, null));
+  return parsed.success ? parsed.data : null;
+}
+
 function tokenRow(r: Row): Token {
   return {
     chain: r.chain as ChainKey,
@@ -1506,6 +1569,8 @@ function tokenRow(r: Row): Token {
     risk: json(r.risk, null),
     rank: num(r.mcap_rank),
     coingeckoId: str(r.coingecko_id),
+    quote: quoteOf(r.quote),
+    marketCheckedAt: str(r.market_checked_at),
     updatedAt: String(r.updated_at),
   };
 }

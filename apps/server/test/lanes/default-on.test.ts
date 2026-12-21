@@ -38,7 +38,9 @@ function v21(audit: string | null, crossChain: Record<string, unknown> = OLD_DEF
       ),
     );
   }
-  db.exec("DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; PRAGMA user_version = 21");
+  db.exec(
+    `ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd; DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; PRAGMA user_version = 21`,
+  );
   closeDb(db);
   return path;
 }

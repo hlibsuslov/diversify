@@ -90,12 +90,21 @@ function Balances({ wallet }: { wallet: Wallet }) {
   const rows: Balance[] = [...q.data].sort((a, b) => (b.usdValue ?? 0) - (a.usdValue ?? 0));
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("wallets.card.noBalances")}</p>;
   const total = rows.reduce((sum, b) => sum + (b.usdValue ?? 0), 0);
+  // A balance with no price is left out of the total, and the total says so: never counted as a silent zero.
+  const unpriced = rows.filter((b) => b.usdValue === null && b.amount !== "0").length;
   const shown = all ? rows : rows.slice(0, VISIBLE_ROWS);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
         <span className="text-xs font-medium text-muted-foreground">{t("wallets.card.totalAvailable")}</span>
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">{formatUsd(total)}</span>
+        <span className="text-2xl font-semibold tracking-tight tabular-nums">
+          {formatUsd(total)}
+          {unpriced > 0 && (
+            <span className="ml-2 text-xs font-normal tracking-normal text-muted-foreground" title={t("market.unpricedHint")} data-testid="unpriced">
+              {t.plural("market.unpriced", unpriced)}
+            </span>
+          )}
+        </span>
         {q.isError && (
           // The last balance read, marked as such: it is not presented as current.
           <Notice
@@ -120,7 +129,9 @@ function Balances({ wallet }: { wallet: Wallet }) {
             </span>
             <span className="flex shrink-0 items-baseline gap-3 tabular-nums">
               <span>{formatUnits(b.amount, b.decimals, 6)}</span>
-              <span className="w-20 text-right text-xs text-muted-foreground">{formatUsd(b.usdValue)}</span>
+              <span className="w-20 text-right text-xs text-muted-foreground" title={b.usdValue === null ? t("market.none") : undefined}>
+                {formatUsd(b.usdValue)}
+              </span>
             </span>
           </li>
         ))}

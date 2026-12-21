@@ -1,9 +1,10 @@
 import { useMemo } from "react";
 import { TrendingUpIcon } from "lucide-react";
-import { NATIVE } from "@diversify/shared";
+import { marketFigures, NATIVE } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
+import { MarketValue } from "@/components/common/market-value";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useAnalytics } from "@/hooks/use-analytics";
@@ -37,9 +38,10 @@ export function TopMovers() {
   }, [analytics.data]);
 
   const lookups = useTokenLookups(held);
+  const changeOf = (l: (typeof lookups)[number]) => (l.token ? marketFigures(l.token).change.value : null);
   const movers = lookups
-    .filter((l) => l.token?.market?.priceChange24hPct != null)
-    .sort((a, b) => Math.abs(b.token?.market?.priceChange24hPct ?? 0) - Math.abs(a.token?.market?.priceChange24hPct ?? 0))
+    .filter((l) => changeOf(l) !== null)
+    .sort((a, b) => Math.abs(changeOf(b) ?? 0) - Math.abs(changeOf(a) ?? 0))
     .slice(0, SHOWN);
   const loading = analytics.isPending || (held.length > 0 && lookups.every((l) => l.pending));
 
@@ -65,8 +67,10 @@ export function TopMovers() {
                   <p className="truncate text-sm text-muted-foreground">{token?.name}</p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-                  <PriceChange pct={token?.market?.priceChange24hPct} className="text-base" />
-                  <p className="text-sm text-muted-foreground tabular-nums">{formatPriceUsd(token?.market?.priceUsd)}</p>
+                  <PriceChange pct={token ? marketFigures(token).change.value : null} className="text-base" />
+                  <p className="text-sm text-muted-foreground tabular-nums">
+                    {token ? <MarketValue figure={marketFigures(token).price} chain={ref.chain} format={formatPriceUsd} /> : null}
+                  </p>
                 </div>
               </li>
             ))}
