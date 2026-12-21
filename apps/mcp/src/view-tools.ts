@@ -123,7 +123,7 @@ export function viewTools(): Tool[] {
                   : "";
               return `\n  - ${f.best ? "best: " : ""}${f.title}${value}. ${f.tradeoff}`;
             });
-            return `- ${who}: ${s.count}${s.resolved ? ", resolved" : ""}; ${assets.join(", ")}${s.details[0] ? `; ${untrusted(s.details[0], 200)}` : ""}${fixes.join("")}`;
+            return `- ${who}: ${s.count} in ${s.operations} buy(s) or transfer(s)${s.resolved ? ", resolved" : ""}; ${assets.join(", ")}${s.details[0] ? `; ${untrusted(s.details[0], 200)}` : ""}${fixes.join("")}`;
           }),
         ]);
         return { text: rows.length ? rows.join("\n") : `No failures in the last ${report.days} day(s).`, data: report };
