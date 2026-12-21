@@ -196,7 +196,53 @@ export function buyCostPct(s: Pick<z.infer<typeof SizeAssessment>, "roundTripCos
  * nothing, so issuance stays unknown. Bridges' naming read on 2026-12-18 from the tokens in the catalog and CoinGecko.
  */
 export function bridgedByName(name: string): boolean {
-  return /\b(binance-peg|wormhole|portal|bridged|axelar|multichain|allbridge|celer)\b/i.test(name);
+  return /\b(binance[- ]peg(ged)?|wormhole|portal|bridged|axelar|multichain|allbridge|celer)\b/i.test(name);
+}
+
+/**
+ * Bridged copies whose name doesn't say so ("ChainLink Token" on BNB Chain is Binance's peg of LINK), by address. Read on-chain on
+ * 2026-12-21 for every ranked token of the catalog: BNB Chain contracts owned by one of the two accounts that own Binance's pegs of
+ * ETH and SOL (0xf68a4b64162906eff0ff6ae34e2bb1cd42fef62d, 0xa6ca52ee6bc23329860c8943631d767b001ad2aa) or by the Wormhole token
+ * bridge (0xb6f6d86a8f9879a9c87f643768d9efc38c1da6e7), and Solana mints whose mint authority is that bridge's
+ * (BCD75RNBHrJJpW4dXVagL5mPjzRLnVZq4YirJdjEYMV7).
+ */
+const BRIDGED_COPIES: Partial<Record<ChainKey, ReadonlySet<string>>> = {
+  bsc: new Set([
+    // Binance-Peg
+    "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd", // LINK
+    "0xfb6115445bff7b52feb98650c87f44907e58f802", // AAVE
+    "0x0eb3a705fc54725037cc9e008bdede697f62f335", // ATOM
+    "0xa2b726b1145a4773f68593cf171187d8ebe4d495", // INJ
+    "0x52ce071bd9b1c4b00a0b92d298c512478cad67e8", // COMP
+    "0x947950bcc74888a40ffa2593c5798f11fc9124c4", // SUSHI
+    "0xa3f020a5c92e15be13caf0ee5c95cf79585eecc9", // ELF
+    "0xb86abcb37c3a4b64f74f59301aff131a1becc787", // ZIL
+    "0x8da443f84fea710266c8eb6bc34b71702d033ef2", // CTSI
+    "0x715d400f88c167884bbcc41c5fea407ed4d2f8a0", // AXS
+    "0x1ba8d3c4c219b124d351f603060663bd1bcd9bbf", // TORN
+    "0xfe56d5892bdffc7bf58f2e84be1b2c32d21c308b", // KNC
+    "0x13ab6739368a4e4abf24695bf52959224367391f", // YGG
+    "0x3019bf2a2ef8040c242c9a4c5c4bd4c81678b2a1", // GMT
+    // Wormhole
+    "0xa697e272a73744b343528c3bc4702f2565b2f422", // Bonk
+    "0xb3ed0a426155b79b898849803e3b36552f7ed507", // PENDLE
+    "0x7324c7c0d95cebc73eea7e85cbaac0dbdf88a05b", // XCN
+    "0xfebfa339e44c28e2aa9e62ea1027c9cb4e378605", // NPC
+    "0x6e88056e8376ae7709496ba64d37fa2f8015ce3e", // DEXE
+    "0x30117e4bc17d7b044194b76a38365c53b72f7d49", // GWEI
+    "0x7427bd9542e64d1ac207a540cfce194b7390a07f", // XAN
+    "0x75a5863a19af60ec0098d62ed8c34cc594fb470f", // MPLX
+    "0x94162acc63812d53ac2bcf1f4aef65863273e63b", // Neiro
+    "0x595deaad1eb5476ff1e649fdb7efc36f1e4679cc", // BSB
+    "0x46f2564e0fa8248d15125e7e54173cfbdef91be7", // GRVT
+  ]),
+  solana: new Set([
+    "9gaCDFUN1Kvz1YfocbcowtzZq8PCebdfgT5AmJz5yEVY", // TREE
+  ]),
+};
+
+export function isBridgedCopy(t: { chain: ChainKey; address: string; name: string }): boolean {
+  return bridgedByName(t.name) || (BRIDGED_COPIES[t.chain]?.has(CHAINS[t.chain].kind === "evm" ? t.address.toLowerCase() : t.address) ?? false);
 }
 
 /** Venues that are market makers quoting a firm price (RFQ), not pools: their depth isn't in any pool figure. */
@@ -225,7 +271,11 @@ export function provesFailure(sizeUsd: number, buyUsd: number, smallerFails: boo
  * The executable quote the rules read for one buy: the smallest assessed size that covers it (else the largest). When that size fails
  * without proving that the buy does and the next smaller size fails as well, that smaller one is the proof.
  */
-export function placementQuote(t: Tradability | null, buyUsd: number, maxCostPct: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct): PlacementCandidate["quote"] {
+export function placementQuote(
+  t: Tradability | null,
+  buyUsd: number,
+  maxCostPct: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct,
+): PlacementCandidate["quote"] {
   if (!t || t.sizes.length === 0) return null;
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const covering = sizes.find((x) => x.usd >= buyUsd) ?? sizes.at(-1)!;
@@ -429,8 +479,8 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
       NO_FILL_STATUSES.has(q.status) && above
         ? { code: "liquidity", ok: null, text: `No fill at ${usd(q.sizeUsd)}; not measured at ${usd(ctx.buyUsd)} yet` }
         : NO_FILL_STATUSES.has(q.status)
-        ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
-        : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
+          ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
+          : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
     );
   else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
   else if (!trusted)

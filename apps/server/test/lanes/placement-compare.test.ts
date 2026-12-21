@@ -164,7 +164,10 @@ describe("comparePlacements", () => {
       queued: true,
       position: 3,
     });
-    expect(why({ t: measured([size(100, 0.1)], { checkedAt: "2026-12-19T00:00:00.000Z" }) })).toMatchObject({ why: { code: "outdated" }, comfortableUsd: null });
+    expect(why({ t: measured([size(100, 0.1)], { checkedAt: "2026-12-19T00:00:00.000Z" }) })).toMatchObject({
+      why: { code: "outdated" },
+      comfortableUsd: null,
+    });
     expect(why({ t: measured([size(100, "MARKET_CLOSED")]) }).why?.code).toBe("market_closed");
     expect(why({ t: measured([size(100, "REFERENCE_PRICE_UNAVAILABLE")]) }).why?.code).toBe("no_share_price");
     expect(why({ t: measured([size(100, "PROVIDER_UNAVAILABLE")]) }).why?.code).toBe("venue_down");
@@ -182,8 +185,7 @@ describe("comparePlacements", () => {
 
   it("shows a premium only where a token is a known number of shares, with the session it was measured in", () => {
     const t = measured([size(100, 0.1, { referenceDeviationPct: 1.35 })]);
-    const at = (provider: string, multiplier: number | null) =>
-      compare({ ethereum: { t, facts: { stock: { provider, multiplier } } } }).on("ethereum");
+    const at = (provider: string, multiplier: number | null) => compare({ ethereum: { t, facts: { stock: { provider, multiplier } } } }).on("ethereum");
     expect(at("xstocks", 1)).toMatchObject({ premiumPct: 1.35, session: "open" });
     // Ondo's 1.35% is the dividends SPYon gathered, not a premium.
     expect(at("ondo", null).premiumPct).toBeNull();

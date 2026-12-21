@@ -278,7 +278,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
   // Where to buy an asset: the last assessments, each chain's fee now and the lane model. Reads the chains' fee estimates: bounded.
   r.post(
     "/api/assets/placement",
-    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: PlacementRequest, response: { 200: Placement } } },
+    { config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, schema: { body: PlacementRequest, response: { 200: Placement } } },
     async (req) => {
       try {
         return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity }, req.body);

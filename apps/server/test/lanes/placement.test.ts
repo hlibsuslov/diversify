@@ -156,6 +156,7 @@ describe("rankPlacements", () => {
     expect(bridgedByName("Binance-Peg Ethereum Token")).toBe(true);
     expect(bridgedByName("Uniswap (Wormhole)")).toBe(true);
     expect(bridgedByName("Bridged USDC (Polygon PoS Bridge)")).toBe(true);
+    expect(bridgedByName("Binance Pegged ETH")).toBe(true);
     expect(bridgedByName("Wrapped Ether")).toBe(false);
     expect(bridgedByName("Chainlink")).toBe(false);
   });

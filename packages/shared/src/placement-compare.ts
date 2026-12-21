@@ -1,14 +1,7 @@
 import type { ChainKey } from "./chains.ts";
 import { liquidityProfile } from "./liquidity.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
-import {
-  type PlacementCheck,
-  type PlacementContext,
-  type PlacementOption,
-  type PlacementWhyCode,
-  placementQuote,
-  type RankedPlacement,
-} from "./placement.ts";
+import { type PlacementCheck, type PlacementContext, type PlacementOption, type PlacementWhyCode, placementQuote, type RankedPlacement } from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**

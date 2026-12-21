@@ -244,9 +244,7 @@ export class LiquidityWatch {
 
   /** Tokens cooling down after failures, the one whose cooldown ends first (the least forgotten by dropping it) first. */
   private cooling(): Row[] {
-    return this.db
-      .prepare("SELECT * FROM liquidity_due WHERE cooldown_until > ? ORDER BY cooldown_until, rowid")
-      .all(this.now().getTime()) as unknown as Row[];
+    return this.db.prepare("SELECT * FROM liquidity_due WHERE cooldown_until > ? ORDER BY cooldown_until, rowid").all(this.now().getTime()) as unknown as Row[];
   }
 
   /**

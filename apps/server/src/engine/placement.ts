@@ -9,10 +9,10 @@ import {
   TrustTier,
   TRUSTED_STOCK_PROVIDERS,
   assetKindOf,
-  bridgedByName,
   comparePlacements,
   commodityToken,
   fundingPctOf,
+  isBridgedCopy,
   isUsMarketOpen,
   laneRoutes,
   normalizeAsset,
@@ -76,9 +76,9 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     const pinned = commodityToken(t.chain, t.address);
     if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
     if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
-    // Crypto: issuance is not known from any verified source yet; a bridge's own name on the token still marks it a copy.
+    // Crypto: issuance is not known from any verified source yet; a known bridge copy (by name or address) still reads as one.
     // Verified means the address is vouched for (rule 1: issuer list, pinned, CoinGecko-matched); a curated list alone is not enough.
-    return { token: t, native: bridgedByName(t.name) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
+    return { token: t, native: isBridgedCopy(t) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
   };
 
   // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
@@ -128,18 +128,23 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
   }
 
   const q = (req.query ?? "").trim();
-  const group = representationsOf(store, q).find((g) => g.underlying === q.toUpperCase()) ?? representationsOf(store, q)[0];
+  const symbolIs = (t: Token) => t.symbol.toUpperCase() === q.toUpperCase();
+  const groups = representationsOf(store, q);
+  const ticker = groups.find((g) => g.underlying === q.toUpperCase());
+  // Crypto by symbol: only a verified, ranked token, then its deployments by CoinGecko id. Never every token with that symbol.
+  // Deepest first among the exact symbols, as before searches were ranked by market cap: the token the placement starts from.
+  const coins = ticker
+    ? []
+    : store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" })).items.filter(symbolIs);
+  const hit = coins.find((t) => t.rank !== null) ?? coins[0];
+  // A company whose name only contains the query comes last: UNI is Uniswap, not Universal Display.
+  const group = ticker ?? (hit ? undefined : groups[0]);
   if (group) {
     const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(fromToken);
     const first = tokens[0]?.token;
     return { kind: first ? assetKindOf(first) : "stock", underlying: group.underlying, name: group.name, tokens };
   }
 
-  // Crypto by symbol: only a verified, ranked token, then its deployments by CoinGecko id. Never every token with that symbol.
-  // Deepest first among the exact symbols, as before searches were ranked by market cap: the token the placement starts from.
-  const page = store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" }));
-  const hit =
-    page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase() && t.rank !== null) ?? page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase());
   if (!hit)
     throw new PlacementError("not_found", `Nothing in the catalog matches ${q}`, "Search the catalog (search_tokens), or name the token by chain and address.");
   const others = store.sameAssetElsewhere(hit).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
