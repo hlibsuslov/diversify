@@ -84,6 +84,20 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
     expect(await at(16 * 60_000).limitValueUsd("ethereum", TOKEN, fair)).toBeNull();
   });
 
+  it("a price's age is that of the price used: a cached old one is never paired with a later reading", async () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    let market = { priceUsd: 1, updatedAt: minutesAgo(40) };
+    const catalog = {
+      marketPrice: async () => market.priceUsd, // the refresh fails: the stored price answers
+      marketReadAt: () => Date.parse(market.updatedAt),
+      decimals: async () => 18,
+    };
+    const service = new PriceService(catalog as unknown as TokenCatalog);
+    expect(await service.limitValueUsd("ethereum", TOKEN, fair)).toBeNull();
+    market = { priceUsd: 2, updatedAt: minutesAgo(0) }; // another path refreshed the token a moment later
+    expect(await service.limitValueUsd("ethereum", TOKEN, fair)).toBe(200);
+  });
+
   it("Jupiter is still held to an old price of ours: nothing else vouches for its quote", async () => {
     const old = { limitValueUsd: async () => null, valueUsd: prices(1).limitValueUsd } as unknown as PriceService;
     const jupiter = (out: bigint) => ({ ...quoteOf(undefined, out), dex: "jupiter" }) as SwapQuote;
