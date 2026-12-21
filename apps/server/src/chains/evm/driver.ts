@@ -744,7 +744,7 @@ export class EvmDriver implements ChainDriver {
 
     const fee = receipt.gasUsed * receipt.effectiveGasPrice;
     if (receipt.status !== "success") {
-      return { state: "failed", fee, error: await this.failureReason(hash, receipt) };
+      return { state: "failed", fee, error: await this.failureReason(hash, receipt), height: receipt.blockNumber };
     }
     return { state: "confirmed", fee, height: receipt.blockNumber, amountOut: await this.receivedAmount(receipt, fee, watch) };
   }

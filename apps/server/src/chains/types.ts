@@ -161,7 +161,7 @@ export interface ChainDriver {
    * Whether the chain proves that this transaction never landed and never can: true only on proof, false for "can't tell" (a node
    * without the history, or behind). Absent where the driver has no such proof (EVM: engine/landing.ts looks at the nonce).
    */
-  provesNeverLanded?(signed: SignedTx, from: { wallet: string; sentAtMs: number }): Promise<boolean>;
+  provesNeverLanded?(signed: SignedTx, from: { wallet: string }): Promise<boolean>;
 
   /** Static and simulated safety checks for a token (honeypot / authorities / bytecode / fee on transfer). */
   analyzeToken(asset: string): Promise<RiskFlag[]>;
@@ -336,6 +336,8 @@ export interface ScanResult {
    * there was not seen. Reported once: the cursor returned with it is past them.
    */
   unchecked?: { from: bigint; to: bigint };
+  /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
+  behind?: string;
 }
 
 export interface TokenMeta {
@@ -505,6 +507,8 @@ export interface SignedTx {
     /** The wallet, and the signature it made: the same signature is in the landed transaction, which is how it is found without /execute's answer. */
     taker: string;
     takerSignature: string;
+    /** A finalized slot read before signing: it can only land after it. Absent on orders signed before 2026-12-21. */
+    afterSlot?: string;
   };
 }
 
@@ -517,7 +521,7 @@ export interface BroadcastResult {
 export type TxStatus =
   | { state: "pending" }
   | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null }
-  | { state: "failed"; fee: bigint | null; error: string }
+  | { state: "failed"; fee: bigint | null; error: string /** EVM: its block. */; height?: bigint }
   | { state: "expired" };
 
 export interface RiskFlag {

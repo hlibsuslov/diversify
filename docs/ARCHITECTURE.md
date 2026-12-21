@@ -218,16 +218,22 @@ The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pn
 **Books** (`engine/books.ts`, every five minutes, read-only except for the first step):
 
 1. Settles what the chain proves. An operation given up on as expired is asked about again: found on the chain, it goes back to the
-   executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana is, from one node at
-   finalized commitment: the blockhash is over, the node is not behind, its history reaches back before the send, and the
-   transaction is in neither the signature lookup nor the wallet's list. On EVM it is another mined transaction of ours on the same
-   nonce. Without a proof nothing moves. Money returned to an archived strategy goes where its pot went at closing.
+   executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana, at
+   finalized commitment and from every configured endpoint: the blockhash is over, and one list of the wallet's transactions goes
+   back to one older than this transaction could be, without it. A Jupiter order is bounded by the finalized slot stored when it was
+   signed, every other transaction by its last valid block height; no step uses the local clock. One endpoint that fails, limits or
+   pruned that time, or an order without a stored slot, leaves it unknown. On EVM the proof is another transaction of ours on the
+   same nonce, read again as mined at confirmation depth. Without a proof nothing moves. Money returned to an archived strategy goes where its pot went at closing.
 2. Checks every strategy's identity, and hourly the wallets' balances (a shortfall counts from the second sighting in a row).
 3. Lists operations older than is normal for their state, with the money they claim and the owner's one action (`engine/stuck.ts`).
 
 The report is stored (`GET /api/diagnostics/books`, the Books window in the panel). A mismatch is told once when it appears and
-once when it clears; a repair stays the owner's. Blocks that no node keeps any more and that a scan therefore skipped are told with
-the wallet and the range (`monitor.unchecked`).
+once when it clears, and one that comes and goes is not told again for six hours; a repair stays the owner's. A buy that finds less
+on the wallet than its pot claims is made smaller and the rest returns to the pot: only the check in step 2 calls it a shortfall.
+
+When a Solana cursor is older than the history of the nodes, the scan credits what it can read and keeps the cursor. It gives the
+range up only after six looks, ten minutes apart, that every endpoint answered, and tells the wallet and the range
+(`monitor.unchecked`).
 
 ### One deposit, from detection to delivery
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
 import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
-import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import { addr, driver, JUP, json, mockNetwork, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -511,68 +511,113 @@ describe("constructor", () => {
 });
 
 describe("provesNeverLanded", () => {
-  const SENT = 1_800_000_000; // Unix seconds
   const ours = sig(77);
-  const signed: SignedTx = { hash: ours, raw: "AAAA", validity: { lastValidHeight: "1000" } };
-  const from = { wallet: OWNER, sentAtMs: SENT * 1000 };
-  const entry = (n: number, blockTime: number, err: unknown = null) => ({ ...sigInfo(sig(n), n, err), blockTime });
-  const tip = (blockHeight = 2000) => ({ absoluteSlot: 5000, blockHeight, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 });
-  /** Pages of the wallet's history, newest first, as one node keeps it. */
-  const node = (list: ReturnType<typeof entry>[], o: { height?: number; first?: [slot: number, blockTime: number] } = {}) =>
-    mockNetwork({
+  // Valid up to block 100,000: its blockhash is of block 99,850. Finalized tip: block 200,000 in slot 220,000.
+  const signed: SignedTx = { hash: ours, raw: "AAAA", validity: { lastValidHeight: "100000" } };
+  const from = { wallet: OWNER };
+  const tip = (blockHeight = 200_000) => ({ absoluteSlot: 220_000, blockHeight, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 });
+  type Entry = ReturnType<typeof sigInfo>;
+  const NEW = sigInfo(sig(3), 150_000);
+  const OLD = sigInfo(sig(2), 50_000);
+  /** One endpoint; `lists` are the histories of the backends that answer it in turn. */
+  const node = (lists: Entry[][], o: { height?: number; oldHeight?: number | null; list?: () => RpcError | undefined } = {}) => {
+    let turn = 0;
+    return mockNetwork({
       rpc: {
         getEpochInfo: () => tip(o.height),
-        getSignatureStatuses: ([hashes]) => rpcContext((hashes as string[]).map((h) => (list.some((e) => e.signature === h) ? status("finalized") : null))),
-        getFirstAvailableBlock: () => o.first?.[0] ?? 4000,
-        getBlockTime: () => o.first?.[1] ?? SENT + 1_000,
+        getSignatureStatuses: ([hashes]) =>
+          rpcContext(
+            (hashes as string[]).map((h) => (lists.some((l) => l.some((e) => e.signature === h && e.slot > 0)) && !o.list ? status("finalized") : null)),
+          ),
+        getFirstAvailableBlock: () => (turn++ % 2 ? 0 : 140_000),
+        getBlockTime: () => 1_000,
+        getBlock: ([slot]) =>
+          o.oldHeight === null
+            ? new RpcError(-32001, `Block ${String(slot)} cleaned up`)
+            : { blockHeight: o.oldHeight ?? Math.floor((Number(slot) * 10) / 11), blockTime: 1, blockhash: addr(1), previousBlockhash: addr(2), parentSlot: 1 },
         getSignaturesForAddress: ([, config]) => {
+          const refused = o.list?.();
+          if (refused) return refused;
           const { before, limit } = config as { before?: string; limit: number };
+          const list = lists[turn++ % lists.length]!;
           const start = before ? list.findIndex((e) => e.signature === before) + 1 : 0;
           return list.slice(start, start + limit);
         },
       },
     });
+  };
 
-  it("is true when the node lists the wallet's history back before the send, and the transaction is not there", async () => {
-    const net = node([entry(3, SENT + 5_000), entry(2, SENT - 3_600)]);
+  it("is true when one list goes from the finalized tip back past the transaction's blockhash, without it", async () => {
+    const net = node([[NEW, OLD]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(true);
-    // Read at finalized commitment from a node that has processed the finalized tip: a lagging one refuses instead of answering.
-    // (The client leaves "finalized" out of the request: it is the server's default.)
-    expect(net.calls("getEpochInfo")[0]!.params[0]).toBeUndefined();
-    expect(net.calls("getSignaturesForAddress")[0]!.params[1]).toEqual({ limit: 100, minContextSlot: 5000 });
+    // A node that has not processed the finalized tip refuses instead of answering. ("finalized" is the server's default.)
+    expect(net.calls("getSignaturesForAddress")[0]!.params[1]).toEqual({ limit: 100, minContextSlot: 220_000 });
   });
 
   it("is false when it landed, whether it succeeded or failed", async () => {
-    node([{ ...entry(3, SENT + 10, { InstructionError: [3, { Custom: 6020 }] }), signature: ours }, entry(2, SENT - 3_600)]);
+    node([[{ ...sigInfo(ours, 90_000, { InstructionError: [3, { Custom: 6020 }] }) }, OLD]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
   });
 
-  it("is false on a node that pruned the time of the send, and true on one whose first block is older", async () => {
-    node([entry(3, SENT + 5_000)]);
+  it("is false when the list ends before the send, whatever the node says of its first block", async () => {
+    node([[NEW]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
-    node([]);
+    node([[]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
-    node([entry(3, SENT + 5_000)], { first: [3000, SENT - 7_200] });
-    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
-    node([entry(3, SENT + 5_000)], { first: [0, 0] }); // an archive node
-    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
   });
 
-  it("is false when no node answers", async () => {
+  it("is false behind a URL whose backends differ: the list of the short one is no proof with the first block of the long one", async () => {
+    node([[NEW], [NEW]]);
+    for (let i = 0; i < 4; i++) expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when the older transaction is not proven older: its block came after the blockhash, or is gone", async () => {
+    node([[NEW, OLD]], { oldHeight: 99_900 });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([[NEW, OLD]], { oldHeight: null });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when any configured endpoint does not answer, or rate limits", async () => {
+    node([[NEW, OLD]]);
+    expect(await driver({ fallbackRpcUrls: ["https://archive.example/"] }).provesNeverLanded(signed, from)).toBe(false);
+    node([[NEW, OLD]], { list: () => new RpcError(429, "Too many requests") });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
     mockNetwork({ rpc: {} });
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
   });
 
   it("is false while the blockhash may still be alive at the finalized tip", async () => {
-    node([entry(2, SENT - 3_600)], { height: 1005 });
+    node([[OLD]], { height: 100_005 });
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
   });
 
+  it("does not depend on this machine's clock", async () => {
+    node([[NEW, sigInfo(sig(9), 99_000)]], { oldHeight: 99_900 }); // the wallet's transaction just before, and maybe ours lost behind it
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const skewMs of [-3_600_000, 0, 70_000, 3_600_000]) {
+      vi.setSystemTime(1_800_000_000_000 + skewMs);
+      expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    }
+  });
+
   it("reads page after page until the send", async () => {
-    const newer = Array.from({ length: 150 }, (_, i) => entry(250 - i, SENT + 10_000 - i));
-    node([...newer, { ...entry(3, SENT + 10), signature: ours }, entry(2, SENT - 3_600)]);
+    const newer = Array.from({ length: 150 }, (_, i) => sigInfo(sig(250 - i), 200_000 - i));
+    node([[...newer, sigInfo(ours, 90_000), OLD]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(false);
-    node([...newer, entry(2, SENT - 3_600)]);
+    node([[...newer, OLD]]);
     expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+  });
+
+  it("asks an endpoint that is rate limiting nothing more until its wait is over", async () => {
+    let asked = 0;
+    vi.stubGlobal("fetch", async () => {
+      asked++;
+      return new Response("slow down", { status: 429, headers: { "retry-after": "60" } });
+    });
+    const d = driver();
+    expect(await d.provesNeverLanded(signed, from)).toBe(false);
+    expect(await d.provesNeverLanded(signed, from)).toBe(false);
+    expect(asked).toBe(1);
   });
 });

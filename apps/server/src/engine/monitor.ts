@@ -193,6 +193,9 @@ export class DepositMonitor {
     return out;
   }
 
+  /** Chains with a wallet whose earlier blocks could not be read in the last tick, and why. */
+  private unread = new Map<ChainKey, string>();
+
   /** How long each chain's deposits have gone unread, for engine/stuck.ts. */
   scanHealth(): ScanHealth[] {
     return (Object.keys(CHAINS) as ChainKey[])
@@ -282,6 +285,7 @@ export class DepositMonitor {
     let ok = true;
     let behind = false;
     let lag = 0n;
+    this.unread.delete(chain);
     try {
       const driver = this.chains.get(chain);
       if (driver.setWatchedTokens) {
@@ -338,8 +342,9 @@ export class DepositMonitor {
     state.lag = lag;
     state.errorStreak = ok ? 0 : state.errorStreak + 1;
     if (ok) {
-      state.lastOkAt = Date.now();
-      state.error = null;
+      const unread = this.unread.get(chain) ?? null;
+      if (!unread) state.lastOkAt = Date.now();
+      state.error = unread;
       state.caughtUp = !behind;
     } else {
       state.caughtUp = false;
@@ -365,6 +370,7 @@ export class DepositMonitor {
     const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
     const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe });
     const nextProbe = result.probe ?? null;
+    if (result.behind) this.unread.set(wallet.chain, result.behind);
     const maxAgeMs = this.store.getSettings().maxDepositAgeSec * 1000;
 
     // Moving past a range nobody can read any more is written at once, with the event that says so: never only in memory.

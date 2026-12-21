@@ -698,6 +698,23 @@ describe("the books of a lane transfer", () => {
     expect(line(destAsset)).toMatchObject({ deposited: "0", movedIn: paid.amount, available: paid.amount, unexplained: "0" });
   });
 
+  it("don't agree when a transfer ended and its money came back nowhere", async () => {
+    const { id, amount, destAsset } = await started();
+    // Written past the state machine on purpose: a FAILED transfer opens its credits again in the same write.
+    const state = (v: string, received: string | null) =>
+      store().db.prepare("UPDATE bridge_ops SET state = ?, received_amount = ? WHERE id = ?").run(v, received, id);
+    state("FAILED", null);
+    expect(books().balanced).toBe(false);
+    expect(line(ethUsdc())).toMatchObject({ movedOut: "0", unexplained: amount });
+    // Settled with an amount received, and no credit for it.
+    state("SETTLED", amount);
+    expect(line(ethUsdc())).toMatchObject({ unexplained: amount });
+    expect(line(destAsset)).toBeUndefined();
+    // Settled as lost by the owner: it left, and nothing is expected back.
+    state("SETTLED", null);
+    expect(books().balanced).toBe(true);
+  });
+
   it("claim on each wallet only what is there: one asset of two lanes is never added up on one of them", async () => {
     // Both chains' coin has the same asset name; the balance of a wallet covers its own lane's claim only.
     store().addCredit({ strategyId: w.strategy.id, walletId: w.eth.id, depositId: null, asset: "native", amount: "5" });
@@ -775,6 +792,8 @@ describe("a lane deposit that looks expired", () => {
       status: "confirmed",
       txs: [{ label: "transfer", signed: { hash: "0xother", raw: "0x", validity: { nonce } }, state: "confirmed" }],
     });
+    // The node is asked about it again: stored as mined is not enough.
+    eth.statuses.set("0xother", { state: "confirmed", fee: 1n, height: 90n, amountOut: null });
     engine.resume(id, "the engine");
     for (let i = 0; i < 3; i++) {
       await step(id);

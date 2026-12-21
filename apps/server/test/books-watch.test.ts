@@ -216,7 +216,8 @@ describe("a swap that turns up after a later attempt was prepared", () => {
     const e = await givenUp();
     vi.mocked(app.chains.mock.broadcast).mockRestore();
     await app.chains.mock.broadcast(e.txs.at(-1)!.signed);
-    const params = { ...e.params, remaining: [{ label: "swap", payload: { type: "swap" } }] };
+    // The later attempt had found the wallet short of money: not this swap's.
+    const params = { ...e.params, remaining: [{ label: "swap", payload: { type: "swap" } }], unbackedAmount: usd(99).toString() };
     app.store.db.prepare("UPDATE executions SET params = ?, amount_in = '1' WHERE id = ?").run(JSON.stringify(params), e.id);
     const sign = vi.spyOn(app.chains.mock, "sign");
     const done = await app.executor.drive(e.id);
@@ -268,6 +269,58 @@ describe("a transfer given up on as expired", () => {
   });
 });
 
+describe("a low balance read", () => {
+  it("makes the buy smaller and writes nothing off: the rest is the pot's again", async () => {
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100));
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const [e] = app.store.executionsByStatus(["pending"]);
+    const mock = app.chains.mock;
+    const real = mock.getBalance.bind(mock);
+    vi.spyOn(mock, "getBalance").mockImplementation(async (a, asset) => (asset === mUSD ? usd(40) : real(a, asset)));
+    const done = await app.executor.drive(e!.id);
+    expect(done).toMatchObject({ status: "confirmed", amountIn: usd(40).toString() });
+    expect(app.store.returnedCredit(e!.id)?.amount).toBe(usd(60).toString());
+    expect(reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === mUSD)).toMatchObject({ unbacked: "0", available: usd(60).toString() });
+    // The node read right after all: the wallet is short, and the check says so the second time it sees it.
+    vi.mocked(mock.getBalance).mockImplementation(async (a, asset) => (asset === mUSD ? 0n : real(a, asset)));
+    await books.tick();
+    expect((await books.tick()).mismatches).toMatchObject([{ kind: "shortfall", amount: usd(60).toString() }]);
+  });
+});
+
+describe("a buy of an archived strategy that landed after all", () => {
+  it("sends what it did not spend where the pot went, not to a pot nothing spends", async () => {
+    const e = await givenUp();
+    await cancel(e.id);
+    await call("POST", `/api/strategies/${s.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION });
+    await app.scheduler.tick();
+    expect(app.store.getStrategy(s.id)!.lifecycle).toBe("archived");
+    // Its pot share was larger than what the swap spends.
+    app.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify({ ...row(e.id).params, potAmountIn: usd(130).toString() }), e.id);
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    await app.chains.mock.broadcast(e.txs.at(-1)!.signed);
+    clock += 11 * MIN;
+    await books.tick();
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(app.store.returnedCredit(e.id)?.amount).toBe(usd(30).toString());
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("does the same with everything when it had reverted", async () => {
+    const e = await givenUp();
+    await cancel(e.id);
+    await call("POST", `/api/strategies/${s.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION });
+    await app.scheduler.tick();
+    vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "failed", fee: 1n, error: "reverted", height: 1n });
+    clock += 11 * MIN;
+    await books.tick();
+    expect((await app.executor.drive(e.id)).status).toBe("failed");
+    expect(app.store.returnedCredit(e.id)?.amount).toBe(usd(100).toString());
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+});
+
 describe("an in-flight buy with nothing in flight", () => {
   it("ends and gives its money back instead of being asked about for ever", async () => {
     const e = await sentIntoNowhere();
@@ -283,14 +336,32 @@ describe("neverLanded on EVM", () => {
   it("is proven only by another mined transaction of ours on the same nonce", async () => {
     const e = await givenUp();
     const wallet = app.store.getWallet(w.id)!;
-    const evm = { kind: "evm" } as never;
     const tx = e.txs.at(-1)!.signed;
-    expect(await neverLanded(app.store, evm, wallet, tx, 0)).toBe(false);
+    let seen: unknown = { state: "confirmed", fee: 1n, height: 90n, amountOut: null };
+    const asked: string[] = [];
+    const evm = {
+      kind: "evm",
+      getSafeHeight: async () => 100n,
+      getTxStatus: async (t: SignedTx) => {
+        asked.push(t.hash);
+        if (seen instanceof Error) throw seen;
+        return seen;
+      },
+    } as never;
+    expect(await neverLanded(app.store, evm, wallet, tx)).toBe(false);
     const other = { ...e.txs.at(-1)!, signed: { ...tx, hash: "0xother" } };
     app.store.updateExecution(e.id, { txs: [...e.txs, { ...other, state: "submitted" as const }] });
-    expect(await neverLanded(app.store, evm, wallet, tx, 0)).toBe(false);
+    expect(await neverLanded(app.store, evm, wallet, tx)).toBe(false);
     app.store.updateExecution(e.id, { txs: [...e.txs, { ...other, state: "confirmed" as const }] });
-    expect(await neverLanded(app.store, evm, wallet, tx, 0)).toBe(true);
+    expect(await neverLanded(app.store, evm, wallet, tx)).toBe(true);
+    expect(asked).toEqual(["0xother"]);
+    // Read again, not believed: a block that was reorganised away, one too fresh, a node that doesn't answer.
+    for (const now of [{ state: "pending" }, { state: "expired" }, { state: "confirmed", fee: 1n, height: 101n, amountOut: null }, new Error("429")]) {
+      seen = now;
+      expect(await neverLanded(app.store, evm, wallet, tx)).toBe(false);
+    }
+    seen = { state: "failed", fee: 1n, error: "reverted", height: 90n };
+    expect(await neverLanded(app.store, evm, wallet, tx)).toBe(true);
   });
 });
 
@@ -349,5 +420,30 @@ describe("the scheduled check", () => {
     vi.spyOn(app.chains.mock, "getBalance").mockRejectedValue(new Error("429"));
     expect(await books.tick()).toMatchObject({ agree: false });
     expect(events("books.mismatch")).toHaveLength(1);
+  });
+
+  it("a problem that comes and goes is told once, and again only hours later", async () => {
+    await books.tick();
+    const lose = () => {
+      app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: "7", note: "x" });
+      app.store.consumeCredits(
+        app.store.openCredits(s.id).map((c) => c.id),
+        "gone",
+      );
+    };
+    for (let i = 0; i < 4; i++) {
+      lose();
+      clock += 5 * MIN;
+      expect((await books.tick()).agree).toBe(false);
+      app.store.db.prepare("DELETE FROM credits WHERE batch_id = 'gone'").run();
+      clock += 5 * MIN;
+      expect((await books.tick()).agree).toBe(true);
+    }
+    expect(events("books.mismatch")).toHaveLength(1);
+    expect(events("books.agree")).toHaveLength(1);
+    lose();
+    clock += 7 * 60 * MIN;
+    await books.tick();
+    expect(events("books.mismatch")).toHaveLength(2);
   });
 });

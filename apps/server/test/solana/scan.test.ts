@@ -22,6 +22,8 @@ interface Ledger {
   pruned?: string[];
   /** The first block the node still has (default: all of them). */
   firstAvailable?: number;
+  /** The node fails to say which block that is. */
+  firstError?: boolean;
 }
 
 /** A fake RPC node that applies before/until/limit the way getSignaturesForAddress does. */
@@ -50,7 +52,7 @@ function fakeNode(ledger: Ledger) {
         }
         return list.slice(0, limit ?? 1000);
       },
-      getFirstAvailableBlock: () => ledger.firstAvailable ?? 0,
+      getFirstAvailableBlock: () => (ledger.firstError ? new RpcError(-32603, "Internal error") : (ledger.firstAvailable ?? 0)),
       getTransaction: ([signature]) => ledger.txs[signature as string] ?? null,
     },
   });
@@ -114,22 +116,76 @@ describe("scanDeposits", () => {
     },
   );
 
-  it("says which blocks nobody could check when the cursor is older than any node's history, once", async () => {
-    const ledger: Ledger = {
+  describe("a cursor older than any node's history", () => {
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(11), [WALLET_ATA]: sig(21) } });
+    const ledger = (): Ledger => ({
       sigs: { [WALLET]: [sigInfo(sig(31), 400_000)], [WALLET_ATA]: [] },
       txs: { [sig(31)]: nativeDeposit(400_000) },
       tokenAccounts: { [WALLET]: [WALLET_ATA] },
       pruned: [sig(11), sig(21)],
       firstAvailable: 300_000,
-    };
-    fakeNode(ledger);
-    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(11), [WALLET_ATA]: sig(21) } });
-    const first = await driver().scanDeposits(WALLET, previous, 500_000n);
-    expect(first.unchecked).toEqual({ from: 101n, to: 299_999n });
-    expect(first.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
-    // The account that saw nothing no longer names a signature nobody has: the next scan goes on by height and has nothing to report.
-    expect(decodeCursor(first.cursor).sigs).toEqual({ [WALLET]: sig(31) });
-    expect((await driver().scanDeposits(WALLET, first.cursor, 500_100n)).unchecked).toBeUndefined();
+    });
+    /** Scans every ten minutes, from where the last one left off, until one reports a range or `max` are done. */
+    async function follow(max: number, d = driver()) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let cursor = previous;
+      for (let scans = 1; scans <= max; scans++) {
+        const r = await d.scanDeposits(WALLET, cursor, 500_000n + BigInt(scans));
+        if (r.unchecked) return { scans, r };
+        expect(decodeCursor(r.cursor).height).toBe(100n);
+        expect(r.behind).toMatch(/history/);
+        // What can be read is credited meanwhile.
+        expect(r.deposits.map((x) => x.txHash)).toEqual([sig(31)]);
+        cursor = r.cursor;
+        vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
+      }
+      return null;
+    }
+    afterEach(() => void vi.useRealTimers());
+
+    it("gives the range up only after looking for an hour, and says so once", async () => {
+      fakeNode(ledger());
+      const end = await follow(20);
+      expect(end?.scans).toBeGreaterThanOrEqual(6);
+      expect(end?.r.unchecked).toEqual({ from: 101n, to: 299_999n });
+      expect(decodeCursor(end!.r.cursor).sigs).toEqual({ [WALLET]: sig(31) });
+      expect((await driver().scanDeposits(WALLET, end!.r.cursor, 600_000n)).unchecked).toBeUndefined();
+    });
+
+    it("is not fooled by a URL whose nodes answer in turn: the list of the short one, the first block of the long one", async () => {
+      let turn = 0;
+      const l = ledger();
+      fakeNode(l);
+      Object.defineProperty(l, "firstAvailable", { get: () => (turn++ % 2 ? 300_000 : 0) });
+      const r = await driver().scanDeposits(WALLET, previous, 500_000n);
+      expect(decodeCursor(r.cursor).height).toBe(100n);
+      expect(r.behind).toMatch(/history/);
+    });
+
+    it("never gives it up while an endpoint does not answer: that one may have it", async () => {
+      fakeNode(ledger());
+      expect(await follow(20, driver({ fallbackRpcUrls: ["https://archive.example/"] }))).toBeNull();
+    });
+
+    it("never gives it up for one failed answer about the first block, and finds the deposit when the node is back", async () => {
+      const l = ledger();
+      l.firstAvailable = undefined as never;
+      l.firstError = true;
+      fakeNode(l);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const r = await driver().scanDeposits(WALLET, previous, 500_000n);
+      expect(r.unchecked).toBeUndefined();
+      expect(decodeCursor(r.cursor).height).toBe(100n);
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      l.firstError = false;
+      l.firstAvailable = 0;
+      l.sigs[WALLET]!.push(sigInfo(sig(41), 5_000));
+      l.txs[sig(41)] = nativeDeposit(5_000);
+      const next = await driver().scanDeposits(WALLET, r.cursor, 500_100n);
+      expect(next.deposits.map((d) => d.txHash)).toEqual([sig(41), sig(31)]);
+      expect(decodeCursor(next.cursor).height).toBe(500_100n);
+      expect(next.unchecked).toBeUndefined();
+    });
   });
 
   it("reports nothing when a node still has every block since the cursor", async () => {

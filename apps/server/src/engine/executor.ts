@@ -28,7 +28,8 @@ import { beatsBy } from "../chains/venue.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
-import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { isPotFunded, settleUnspent } from "./settlement.ts";
+import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
@@ -1226,7 +1227,10 @@ export class Executor {
     return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route: `Close ${closable.length} token account${closable.length === 1 ? "" : "s"}` } };
   }
 
-  /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
+  /**
+   * Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. A pot that claims
+   * more than that gets the rest back when the buy settles: one balance read writes nothing off, engine/books.ts tells a real shortfall.
+   */
   private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<{ amount: bigint; balance: bigint }> {
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
     const vault = this.vaultContext(wallet, driver);
@@ -1242,7 +1246,6 @@ export class Executor {
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
-      if (amount > available) this.noteUnbacked(e, available);
       return { amount: amount > available ? available : amount, balance: native };
     }
     if (native < reserve / 4n) {
@@ -1253,18 +1256,7 @@ export class Executor {
     }
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
-    if (amount > balance) this.noteUnbacked(e, balance);
     return { amount: amount > balance ? balance : amount, balance };
-  }
-
-  /**
-   * The pot handed this buy more than the wallet holds (money left the wallet some other way). What is missing can't go back to
-   * the pot when the buy settles: it is recorded as unbacked, for the reconciliation report, instead of being credited again.
-   */
-  private noteUnbacked(e: ExecutionRow, available: bigint): void {
-    if (!isPotFunded(e)) return;
-    const missing = potAmount(this.store.getExecution(e.id) ?? e) - available;
-    if (missing > 0n) this.setParams(e, { unbackedAmount: missing.toString() });
   }
 
   // ------------------------------------------------------------------ paper mode
@@ -1558,9 +1550,10 @@ export class Executor {
           ...(!isTransfer(confirmed) && record.delivery ? { delivery: record.delivery } : {}),
           ...(record.amountIn ? { amountIn: record.amountIn } : {}),
         },
-        isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
+        // Money an older version wrote off was a later attempt's, not of the swap that landed.
+        isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined, unbackedAmount: undefined },
       );
-      settleUnspent(this.store, row, "left over after a smaller buy");
+      this.settle(row, "left over after a smaller buy");
       creditConversion(this.store, row, { simulated: false });
       return row;
     });
@@ -1772,6 +1765,13 @@ export class Executor {
     this.bus.logThrottled(`retry:${e.id}`, 30_000, "warn", "executor.retry", `Attempt ${e.attempts} failed: ${message}`, { executionId: e.id });
   }
 
+  /** Gives the pot back what the buy did not spend; a closed strategy's goes where its pot went. In the transaction that ends the buy. */
+  private settle(e: ExecutionRow, reason: string): bigint {
+    const { returned } = settleUnspent(this.store, e, reason);
+    if (returned > 0n && e.strategyId) releaseClosedPot(this.store, e.strategyId);
+    return returned;
+  }
+
   /**
    * Moves a buy to its final status and, in the same database transaction, gives the pot back whatever it did not spend (see
    * settlement.ts). A stop between the two writes would otherwise leave the money returned while the buy can still run.
@@ -1780,7 +1780,7 @@ export class Executor {
     let returned = 0n;
     const next = this.store.transaction(() => {
       const row = this.store.updateExecution(e.id, patch);
-      returned = settleUnspent(this.store, row, reason).returned;
+      returned = this.settle(row, reason);
       return row;
     });
     this.bus.publish({ type: "execution", execution: publicExecution(next) });

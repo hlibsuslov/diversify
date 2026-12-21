@@ -1076,13 +1076,7 @@ export class BridgeEngine {
   }
 
   private neverLanded(op: BridgeOpRow, record: BridgeTxRecord): Promise<boolean> {
-    return neverLanded(
-      this.store,
-      this.deps.chains.get(op.sourceChain),
-      this.wallet(op.sourceWalletId),
-      record.signed,
-      record.sentAt ?? Date.parse(op.createdAt),
-    );
+    return neverLanded(this.store, this.deps.chains.get(op.sourceChain), this.wallet(op.sourceWalletId), record.signed);
   }
 
   /** The label of the transaction that moves this operation's money; the burn's when its adapter is not installed (the error path must not throw). */

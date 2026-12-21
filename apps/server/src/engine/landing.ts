@@ -8,18 +8,30 @@ import type { Store, WalletRow } from "../db/store.ts";
  * Solana (and the simulator): the driver reads it from the wallet's own history. EVM: another transaction of ours, mined, sits on the
  * same nonce, and a nonce is used once. Everything else, a node that pruned or lags included, is not a proof.
  */
-export async function neverLanded(store: Store, driver: ChainDriver, wallet: WalletRow, signed: SignedTx, sentAtMs: number): Promise<boolean> {
-  if (driver.provesNeverLanded) return driver.provesNeverLanded(signed, { wallet: wallet.address, sentAtMs });
+export async function neverLanded(store: Store, driver: ChainDriver, wallet: WalletRow, signed: SignedTx): Promise<boolean> {
+  if (driver.provesNeverLanded) return driver.provesNeverLanded(signed, { wallet: wallet.address });
   const nonce = signed.validity.nonce;
-  return driver.kind === "evm" && nonce !== undefined && minedOnNonce(store, wallet.id, nonce, signed.hash);
+  if (driver.kind !== "evm" || nonce === undefined) return false;
+  try {
+    // Read again, at depth: what was stored as mined may have been reorganised away since.
+    for (const other of sentOnNonce(store, wallet.id, nonce, signed.hash)) {
+      const status = await driver.getTxStatus(other);
+      if ((status.state === "confirmed" || status.state === "failed") && status.height !== undefined && status.height <= (await driver.getSafeHeight()))
+        return true;
+    }
+  } catch {
+    // No answer is no proof.
+  }
+  return false;
 }
 
 interface StoredTx {
-  signed: { hash: string; validity: { nonce?: number } };
+  signed: SignedTx;
   state: string;
 }
 
-function minedOnNonce(store: Store, walletId: string, nonce: number, exceptHash: string): boolean {
+/** Our other transactions on that nonce that were seen mined. */
+function sentOnNonce(store: Store, walletId: string, nonce: number, exceptHash: string): SignedTx[] {
   const like = `%"nonce":${nonce}%`;
   const rows = store.db
     .prepare(
@@ -30,5 +42,6 @@ function minedOnNonce(store: Store, walletId: string, nonce: number, exceptHash:
     .all(walletId, like, walletId, like, walletId, like) as { txs: string }[];
   return rows
     .flatMap((r) => JSON.parse(r.txs) as StoredTx[])
-    .some((t) => t.signed.validity.nonce === nonce && t.signed.hash !== exceptHash && (t.state === "confirmed" || t.state === "failed"));
+    .filter((t) => t.signed.validity.nonce === nonce && t.signed.hash !== exceptHash && (t.state === "confirmed" || t.state === "failed"))
+    .map((t) => t.signed);
 }

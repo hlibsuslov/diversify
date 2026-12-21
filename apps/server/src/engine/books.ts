@@ -33,12 +33,15 @@ const PROOF_RETRY_CAP_MS = 6 * 60 * 60_000;
 /** A buy of a pot is looked into until it is settled; an operation that claims no pot money, this long. */
 const NO_POT_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const ENDED = ["failed", "skipped", "cancelled"] as const;
+const RETELL_MS = 6 * 60 * 60_000;
 const KEY = "books:last";
 
 interface Stored {
   report: BooksReport;
-  /** Keys the owner was told about. */
-  told: string[];
+  /** What the owner knows to be wrong now. */
+  open: string[];
+  /** When each problem was last told (Unix ms): one that comes and goes is not told again before RETELL_MS. */
+  told: Record<string, number>;
   /** Shortfalls seen once, not confirmed by a second look yet. */
   suspected: string[];
 }
@@ -162,8 +165,7 @@ export class BooksWatch {
       try {
         const driver = this.deps.chains.get(op.sourceChain);
         const { state } = await driver.getTxStatus(tx.signed);
-        const known =
-          state === "confirmed" || state === "failed" || (state === "expired" && (await neverLanded(this.deps.store, driver, wallet, tx.signed, tx.sentAt)));
+        const known = state === "confirmed" || state === "failed" || (state === "expired" && (await neverLanded(this.deps.store, driver, wallet, tx.signed)));
         if (known) this.deps.bridge.resume(op.id, "the engine");
         else this.later(op.id);
       } catch (err) {
@@ -212,7 +214,7 @@ export class BooksWatch {
         }
         return true;
       }
-      if (status.state === "expired" && (await neverLanded(store, driver, wallet, t.signed, t.sentAt ?? Date.parse(e.createdAt)))) proven++;
+      if (status.state === "expired" && (await neverLanded(store, driver, wallet, t.signed))) proven++;
     }
     if (proven < unknown.length) return false;
     const txs = e.txs.map((t) => (unknown.includes(t) ? { ...t, neverLanded: true as const } : t));
@@ -310,9 +312,9 @@ export class BooksWatch {
     const known = before?.report.mismatches.filter((m) => m.kind === "shortfall") ?? [];
     const unread = new Set(ledger.wallets.filter((w) => w.error !== null).map((w) => `shortfall:${w.walletId}:${w.asset}`));
     const seen = this.mismatchesOf(ledger);
-    const told = new Set(before?.told ?? []);
     // A shortfall counts from its second sighting in a row; one that could not be read this time stays as it was.
-    const suspected = walletsRead ? seen.filter((m) => m.kind === "shortfall" && !told.has(mismatchKey(m)) && !before?.suspected.includes(mismatchKey(m))) : [];
+    const sighted = new Set([...known.map(mismatchKey), ...(before?.suspected ?? [])]);
+    const suspected = walletsRead ? seen.filter((m) => m.kind === "shortfall" && !sighted.has(mismatchKey(m))) : [];
     const mismatches = [...seen.filter((m) => !suspected.includes(m)), ...known.filter((m) => !walletsRead || unread.has(mismatchKey(m)))];
     const now = this.now();
     const stuck = stuckOperations(store, now, { vaultUnlocked: this.deps.vault.unlocked, scans: this.deps.scans?.() ?? [] });
@@ -329,15 +331,20 @@ export class BooksWatch {
           .map((a) => ({ strategyId: s.strategyId, strategyName: s.name, chain: this.chainOf(s, a.asset), asset: a.asset, amount: a.unbacked })),
       ),
     };
-    const keys = [...mismatches.map(mismatchKey), ...stuck.map(stuckKey)];
+    const keys = new Set([...mismatches.map(mismatchKey), ...stuck.map(stuckKey)]);
+    const wasOpen = new Set(before?.open ?? []);
+    const told = Object.fromEntries(Object.entries(before?.told ?? {}).filter(([k, t]) => now - t < RETELL_MS || wasOpen.has(k)));
+    const news = new Set([...keys].filter((k) => !wasOpen.has(k) && now - (told[k] ?? 0) >= RETELL_MS));
+    for (const k of news) told[k] = now;
+    const open = [...keys].filter((k) => wasOpen.has(k) || news.has(k));
     // Stored before anything is said: a restart in between repeats nothing.
-    store.setKv(KEY, { report, told: keys, suspected: suspected.map(mismatchKey) } satisfies Stored);
+    store.setKv(KEY, { report, open, told, suspected: suspected.map(mismatchKey) } satisfies Stored);
 
-    const newMismatches = mismatches.filter((m) => !told.has(mismatchKey(m)));
+    const newMismatches = mismatches.filter((m) => news.has(mismatchKey(m)));
     if (newMismatches.length > 0)
       bus.log("error", "books.mismatch", `The books don't agree: ${newMismatches.map(describe).join("; ")}`, { mismatches: newMismatches });
-    else if (report.agree && before && !before.report.agree) bus.log("info", "books.agree", "The books agree again", null);
-    const newStuck = stuck.filter((s) => !told.has(stuckKey(s)));
+    else if (report.agree && before?.report.mismatches.some((m) => wasOpen.has(mismatchKey(m)))) bus.log("info", "books.agree", "The books agree again", null);
+    const newStuck = stuck.filter((s) => news.has(stuckKey(s)));
     if (newStuck.length > 0) {
       bus.log(
         "warn",

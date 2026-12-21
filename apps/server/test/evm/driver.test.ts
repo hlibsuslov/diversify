@@ -380,7 +380,7 @@ describe("getTxStatus", () => {
         throw new RpcError("execution reverted", 3, data);
       },
     });
-    expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee: 21_000n * 1_000_000_000n, error: "STF" });
+    expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee: 21_000n * 1_000_000_000n, error: "STF", height: 100n });
   });
 
   const HEAD = { eth_blockNumber: () => "0x64" }; // 100; the driver under test settles 3 blocks behind the head: block 97 = 0x61

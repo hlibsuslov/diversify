@@ -232,6 +232,12 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, converted_from, transferred_from, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
     )
     .all(strategyId) as unknown as CreditDbRow[];
+  // A lane transfer took its credits out only while it is under way, arrived, or was lost: one that ended with nothing sent opened them
+  // again, and one that received money credited it.
+  const laneTook = store.db.prepare(
+    `SELECT 1 FROM bridge_ops WHERE id = ? AND state != 'FAILED'
+     AND (received_amount IS NULL OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
+  );
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
@@ -247,8 +253,9 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
     else if (c.batch_id.startsWith("released:")) b.released += amount;
-    else if (c.batch_id.startsWith("lane:")) b.movedOut += amount;
-    else if (c.batch_id.startsWith("withdraw"))
+    else if (c.batch_id.startsWith("lane:")) {
+      if (laneTook.get(c.batch_id.slice("lane:".length))) b.movedOut += amount; // else it is unexplained
+    } else if (c.batch_id.startsWith("withdraw"))
       b.withdrawn += amount; // withdraw:<id>, and withdraw-fee:<id> (a reverted transfer's fee)
     else b.consumed += amount;
   }

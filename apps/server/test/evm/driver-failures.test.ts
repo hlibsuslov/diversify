@@ -360,7 +360,7 @@ describe("transaction status", () => {
     it("the replay no longer reverts (the state moved on)", async () => {
       const signed = await signedWithNonce7();
       const { driver } = await driverWith({ ...failedReceipt, eth_getTransactionByHash: () => rpcTx(OTHER), eth_call: () => "0x" });
-      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "transaction reverted" });
+      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "transaction reverted", height: 100n });
     });
 
     it("the node can't return the tx to replay", async () => {
@@ -371,7 +371,7 @@ describe("transaction status", () => {
           throw new RpcError("header not found");
         },
       });
-      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "transaction reverted" });
+      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "transaction reverted", height: 100n });
     });
 
     it("a failed contract creation is replayed without a recipient", async () => {
@@ -383,7 +383,7 @@ describe("transaction status", () => {
           throw new RpcError("execution reverted", 3, errorData("constructor failed"));
         },
       });
-      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "constructor failed" });
+      expect(await driver.getTxStatus(signed)).toEqual({ state: "failed", fee, error: "constructor failed", height: 100n });
       const replay = rpc.calls.find((c) => c.method === "eth_call")?.params[0] as { to?: string; data?: string };
       expect(replay.to).toBeUndefined();
       expect(replay.data).toBe("0x6001");
