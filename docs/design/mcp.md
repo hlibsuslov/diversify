@@ -20,6 +20,7 @@ Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older
 | `manage_execution` | admin | retry, cancel, release a buy: one tool, not three |
 | `list_executions` filters | read | kind, chain, strategy, wallet, paging |
 | `get_convert_status` | read | how a conversion went |
+| `get_books_status` | read | whether the books agree, and what is stuck, from the engine's scheduled check |
 | `get_error_report` | read | what keeps failing, per strategy, with suggested fixes; `lookup_error_code` also searches by number and words |
 | `preview_send`, `send_assets`, `execute_convert` | full | sending |
 

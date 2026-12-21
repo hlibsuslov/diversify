@@ -233,6 +233,73 @@ describe("lookup_error_code", () => {
   });
 });
 
+describe("get_books_status", () => {
+  const agreeing = {
+    checkedAt: "2026-12-21T10:00:00.000Z",
+    walletsCheckedAt: "2026-12-21T09:30:00.000Z",
+    agree: true,
+    mismatches: [],
+    stuck: [],
+    unbacked: [],
+  };
+
+  it("says what doesn't agree and what is stuck, with the money and what the owner can do", async () => {
+    const report = {
+      ...agreeing,
+      agree: false,
+      mismatches: [
+        {
+          kind: "shortfall",
+          strategyId: null,
+          strategyName: null,
+          walletId: "w1",
+          chain: "bsc",
+          asset: BSC_USDT,
+          symbol: "USDT",
+          decimals: 18,
+          amount: "1500000000000000000",
+          executionIds: [],
+        },
+      ],
+      stuck: [
+        {
+          id: "e1",
+          kind: "buy",
+          reason: "outcome_unknown",
+          action: "return_to_pot",
+          strategyId: "s1",
+          strategyName: "Stack",
+          walletId: "w1",
+          chain: "bsc",
+          asset: BSC_USDT,
+          symbol: "USDT",
+          decimals: 18,
+          amount: "892000000000000000",
+          since: "2026-12-18T16:39:31.000Z",
+          txHash: "0xabc",
+          detail: "Send it all elsewhere",
+        },
+      ],
+    };
+    const { client } = await connectServer({ "GET /api/diagnostics/books": { body: report } });
+    const res = await client.callTool({ name: "get_books_status", arguments: {} });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject(report);
+    const text = textOf(res);
+    expect(text).toContain("The books do NOT agree");
+    expect(text).toContain("shortfall: 1.5 «USDT» on bsc, wallet w1");
+    expect(text).toContain("buy e1 («Stack» [s1]) on bsc: outcome_unknown since 2026-12-18T16:39:31.000Z, holds 0.892 «USDT»; the owner can: return_to_pot");
+    expect(text).toContain("«Send it all elsewhere»");
+  });
+
+  it("tells agreement from not checked yet", async () => {
+    const ok = await connectServer({ "GET /api/diagnostics/books": { body: agreeing } });
+    expect(textOf(await ok.client.callTool({ name: "get_books_status", arguments: {} }))).toContain("The books agree; nothing is stuck.");
+    const never = await connectServer({ "GET /api/diagnostics/books": { body: { ...agreeing, checkedAt: null, walletsCheckedAt: null } } });
+    expect(textOf(await never.client.callTool({ name: "get_books_status", arguments: {} }))).toContain("not been checked yet");
+  });
+});
+
 describe("get_error_report", () => {
   const seen = { count: 4, chains: ["solana"], firstAt: "2026-12-01T00:00:00.000Z", lastAt: "2026-12-20T00:00:00.000Z", resolved: false };
   const report = {

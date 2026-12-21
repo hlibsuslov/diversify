@@ -117,6 +117,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `list_lane_transfers` / `get_lane_transfer` | Transfers between chains (the engine's lane transfers and the owner's bridges): state, whether it waits for the owner, transactions, error and its code. |
 | `get_cross_chain_capabilities` | Whether moving money between chains is on (the owner's switch) and which chain pairs can run. |
 | `lookup_error_code` | What a DVF error code means and what to do; finds the code of an error message, a number in it or plain words. Offline. |
+| `get_books_status` | Whether every strategy's books agree, and operations stuck longer than is normal, with the money they hold. |
 | `get_error_report` | Failures of the last days per code and strategy: how often, whether they passed since, the limit hit, suggested fixes. |
 | `preview_next_split` | How the next batch would be shared among the basket's tokens, and batches until on target. |
 | `get_activity_trace` | A batch's money path: what funded it, each buy, where the tokens went. |

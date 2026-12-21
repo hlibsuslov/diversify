@@ -66,6 +66,7 @@ const READ_TOOLS = [
   "get_cross_chain_capabilities",
   "lookup_error_code",
   "get_error_report",
+  "get_books_status",
   "preview_next_split",
   "get_activity_trace",
   "list_basket_changes",
