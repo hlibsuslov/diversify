@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeCursor, encodeCursor } from "../../src/chains/solana/cursor.ts";
-import { addr, driver, JUP, mockNetwork, parsedTx, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
+import { addr, driver, JUP, mockNetwork, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 const WALLET = addr(1);
 const SENDER = addr(2);
@@ -15,6 +18,8 @@ interface Ledger {
   sigs: Record<string, ReturnType<typeof sigInfo>[]>;
   txs: Record<string, ReturnType<typeof parsedTx> | null>;
   tokenAccounts: Record<string, string[]>;
+  /** Signatures the node no longer has. */
+  pruned?: string[];
 }
 
 /** A fake RPC node that applies before/until/limit the way getSignaturesForAddress does. */
@@ -38,6 +43,8 @@ function fakeNode(ledger: Ledger) {
         if (until) {
           const stop = list.findIndex((s) => s.signature === until);
           if (stop >= 0) list = list.slice(0, stop);
+          // A node that pruned its history no longer knows an old signature and refuses the request, as public RPCs do.
+          else if (ledger.pruned?.includes(until)) return new RpcError(-32020, `Transaction ${until} not found`);
         }
         return list.slice(0, limit ?? 1000);
       },
@@ -78,6 +85,32 @@ const ownSwap = (slot: number) =>
   });
 
 describe("scanDeposits", () => {
+  // Production (NODE_ENV=production, as in the Docker image) gets SolanaError messages without the server's text: "Solana error #-32020".
+  it.each(["test", "production"])(
+    "a cursor older than the node's history: the scan goes on from the cursor's height instead of failing forever (NODE_ENV=%s)",
+    async (env) => {
+      vi.stubEnv("NODE_ENV", env);
+      // The wallet saw nothing for days; its known signatures (11, 21) are gone from the node, a deposit came in since.
+      const ledger: Ledger = {
+        sigs: {
+          [WALLET]: [sigInfo(sig(31), 130)],
+          [WALLET_ATA]: [sigInfo(sig(33), 125), sigInfo(sig(22), 90)],
+        },
+        txs: { [sig(31)]: nativeDeposit(130), [sig(33)]: tokenDeposit(125) },
+        tokenAccounts: { [WALLET]: [WALLET_ATA] },
+        pruned: [sig(11), sig(21)],
+      };
+      fakeNode(ledger);
+      const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(11), [WALLET_ATA]: sig(21) } });
+
+      const result = await driver().scanDeposits(WALLET, previous, 140n);
+
+      expect(result.deposits.map((d) => d.txHash).sort()).toEqual([sig(31), sig(33)].sort());
+      // Nothing at or below the old height is taken again (sig 22 at slot 90 was seen before), and the cursor moves on.
+      expect(decodeCursor(result.cursor)).toMatchObject({ height: 140n, sigs: { [WALLET]: sig(31), [WALLET_ATA]: sig(33) } });
+    },
+  );
+
   it("starts from toHeight on a null cursor: no deposits, newest signatures at or below toHeight recorded", async () => {
     const ledger: Ledger = {
       sigs: {
