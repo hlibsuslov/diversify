@@ -93,7 +93,7 @@ test("first run: setup code, master password, recovery phrase, then Home", async
     await confirm.click();
   });
 
-  // Destinations and own connections are not asked for here: Home's checklist and Settings offer them.
+  // Destinations and own connections are not asked for here: Home's checklist offers the first, Settings both.
   await expectCurrentPage(page, "home");
 });
 
@@ -104,4 +104,16 @@ test("first run: the link from the server log fills in the code and leaves the a
   expect(new URL(page.url()).hash).toBe("");
   await page.getByRole("button", { name: t("auth.signIn.changeCode") }).click();
   await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B-3C4D-5E6F");
+});
+
+test("Home: a destination is optional, so its step can be taken off the list for good", async ({ page }) => {
+  await page.goto("/?mock=empty,noseed");
+  await page.getByRole("button", { name: t("auth.setup.later") }).click();
+  const add = page.getByRole("button", { name: t("home.checklist.addDestination"), exact: true });
+  await expect(add).toBeVisible();
+  await page.getByRole("button", { name: t("home.checklist.skipDestination") }).click();
+  await expect(add).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("list", { name: t("home.checklist.label") })).toBeVisible();
+  await expect(add).toHaveCount(0);
 });

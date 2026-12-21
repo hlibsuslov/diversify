@@ -55,10 +55,13 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `DIVERSIFY_ALLOWED_HOSTS` (`config.ts`; design: `docs/design/tunnels.md`).
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
-  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
+  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min; per session once signed in, else per address).
 - **Sessions** end a fixed time after sign-in (`DIVERSIFY_SESSION_HOURS`, 12 by default). Signing in again from a browser ends the
-  one it had; the owner sees every signed-in browser in Settings › Account and can end it. `/api/stream` re-checks its session
+  one it had; the owner sees every signed-in browser in Settings › Account and can end it (one newer than the caller only with the
+  master password, so a stolen session cannot keep the owner out). `/api/stream` re-checks its session
   or API key before every message, so an ended one stops receiving. Refused sign-ins are logged (`auth.refused`).
+- **Wrong master passwords** are counted per session across every route that takes one, 5 a minute (`api/password-gate.ts`): guesses
+  made with a stolen session do not pause the owner's.
 - **Another owner wallet** needs an owner session, that wallet's signature and the master password (once a vault exists), so a
   stolen session cannot turn itself into a lasting owner. Review: `docs/design/auth-flow.md`.
 - **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched

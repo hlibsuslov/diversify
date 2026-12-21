@@ -38,6 +38,28 @@ export const LEGACY_SESSION_COOKIE = "accrue_session";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** The part of the server's start-up notice for the first owner. Behind Docker or a proxy only the owner knows the panel's address. */
+export function setupNotice(code: string): string[] {
+  return [
+    ` First sign-in setup code: ${code}  (makes the signing wallet the owner)`,
+    // After "#", so the code never leaves the browser in a request line, a proxy's log or a Referer.
+    ` To have it filled in, open your panel's address with this at the end: /#setup=${code}`,
+  ];
+}
+
+/** Whose flood it is: an IPv4 address, or the /64 network one IPv6 user usually has to themselves. */
+function network(ip: string): string {
+  const address = ip.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (!address.includes(":")) return address;
+  const [head = "", tail] = address.split("%")[0]!.split("::");
+  const [start, end] = [head, tail ?? ""].map((part) => (part ? part.split(":") : [])) as [string[], string[]];
+  const zeros = tail === undefined ? [] : Array<string>(Math.max(0, 8 - start.length - end.length)).fill("0");
+  return [...start, ...zeros, ...end]
+    .slice(0, 4)
+    .map((h) => Number.parseInt(h, 16))
+    .join(":");
+}
+
 /**
  * Wallet sign-in (EIP-4361 style message for EVM, the same text for Solana) for the local admin panel.
  * Owners are wallet addresses; the first one is registered with a one-time setup code printed in the
@@ -46,7 +68,7 @@ export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex"
 export class Auth {
   private challenges = new Map<
     string,
-    { message: string; kind: Admin["kind"]; address: string; host: string; expires: number; purpose: Purpose; by: string | null }
+    { message: string; kind: Admin["kind"]; address: string; host: string; network: string; expires: number; purpose: Purpose; by: string | null }
   >();
   private setupCode: string | null = null;
   private store: Store;
@@ -94,7 +116,12 @@ export class Auth {
   }
 
   /** `linkedBy` set: the challenge is for adding this wallet from that owner's session, and works for nothing else. */
-  challenge(kind: Admin["kind"], address: string, host: string, linkedBy?: Principal): { message: string; nonce: string; expiresAt: string } {
+  challenge(
+    kind: Admin["kind"],
+    address: string,
+    { host, ip }: { host: string; ip: string },
+    linkedBy?: Principal,
+  ): { message: string; nonce: string; expiresAt: string } {
     const addr = normalize(kind, address);
     const nonce = randomBytes(16).toString("hex");
     const issued = new Date();
@@ -116,18 +143,28 @@ export class Auth {
       `Expiration Time: ${expires.toISOString()}`,
     ].join("\n");
     for (const [k, c] of this.challenges) if (c.expires < Date.now()) this.challenges.delete(k);
-    // Bounded: unauthenticated callers can't grow this map without limit (Map keeps insertion order).
-    while (this.challenges.size >= MAX_CHALLENGES) this.challenges.delete(this.challenges.keys().next().value!);
+    // Bounded: unauthenticated callers can't grow this map without limit.
+    if (this.challenges.size >= MAX_CHALLENGES) this.dropFromBusiest();
     this.challenges.set(nonce, {
       message,
       kind,
       address: addr,
       host,
+      network: network(ip),
       expires: expires.getTime(),
       purpose: linkedBy ? "link" : "signin",
       by: linkedBy ? ownerKey(linkedBy) : null,
     });
     return { message, nonce, expiresAt: expires.toISOString() };
+  }
+
+  /** Drops the oldest challenge of the network that holds the most, so a flood pushes out its own and not the owner's. */
+  private dropFromBusiest(): void {
+    const held = new Map<string, string[]>();
+    for (const [nonce, c] of this.challenges) held.set(c.network, [...(held.get(c.network) ?? []), nonce]);
+    let busiest: string[] = [];
+    for (const nonces of held.values()) if (nonces.length > busiest.length) busiest = nonces;
+    this.challenges.delete(busiest[0]!);
   }
 
   /** Checks that the request answers a challenge we issued for this purpose, and that the wallet signed it. Single use. */
@@ -234,6 +271,13 @@ export class Auth {
         };
       })
       .sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+  }
+
+  /** Whether a session (this one, or any) started after the caller's own; in the same millisecond counts as after. */
+  startedAfter(current: Principal, id?: string): boolean {
+    const sessions = this.sessions(current);
+    const own = sessions.find((s) => s.current)?.createdAt;
+    return sessions.some((s) => !s.current && (id === undefined || s.id === id) && (own === undefined || s.createdAt >= own));
   }
 
   /** Ends one session by its id; false when there is none. */

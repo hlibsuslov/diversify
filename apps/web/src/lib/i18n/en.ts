@@ -743,6 +743,7 @@ export const en = {
     checklist: {
       label: "Finish setup",
       addDestination: "Add a destination",
+      skipDestination: "Skip adding a destination",
     },
     brief: {
       nextAt: "at {amount}",
@@ -2827,6 +2828,7 @@ export const en = {
       browserOn: "{browser} on {system}",
       unknownBrowser: "Unknown browser",
       thisBrowser: "This browser",
+      newerSession: "A newer sign-in than this one ends only with the master password.",
       sessionUntil: "Signed in until {time}",
       sessionSeen: "Last active {time}",
     },

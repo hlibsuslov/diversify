@@ -10,6 +10,7 @@ import {
   AuthLinkChallengeRequest,
   AuthLinkRequest,
   AuthSession,
+  AuthSessionEnd,
   AuthVerifyRequest,
   ChainStatus,
   CrossChainSettingsPatch,
@@ -44,8 +45,6 @@ import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
 const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
-/** Routes that take the master password. */
-const passwordLimit = { rateLimit: { max: 5, timeWindow: "1 minute" } };
 
 /** RPC URLs often hold an API key: an API key client (an AI agent) sees only where they point. */
 export function settingsView(app: App, principal?: Principal | null): Settings {
@@ -88,6 +87,20 @@ async function adminAction<T>(run: () => T | Promise<T>): Promise<T> {
 }
 
 export function registerAdminRoutes(r: ZodApi, app: App): void {
+  /** What the session alone must not do. Before there is a vault there is no password, and nothing to protect with it. */
+  const withPassword = async (req: FastifyRequest, password: string | undefined, action: string): Promise<void> => {
+    if (!app.vault.initialized) return;
+    if (!password) throw new HttpError(400, "password_required", `Enter the master password to ${action}`);
+    await app.passwords.check(
+      req,
+      () => app.vault.verifyPassword(password),
+      (err) => {
+        app.bus.log("warn", "auth.refused", `Refused to ${action}: wrong master password`, { by: req.principal?.address ?? null, ip: req.ip });
+        return new HttpError(401, "wrong_password", errorMessage(err));
+      },
+    );
+  };
+
   r.get("/api/health", { schema: { response: { 200: z.object({ ok: z.boolean(), version: z.string() }) } } }, async () => ({ ok: true, version: pkg.version }));
 
   // ---------------- auth ----------------
@@ -101,7 +114,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   }));
 
   r.post("/api/auth/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) =>
-    app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost"),
+    app.auth.challenge(req.body.kind, req.body.address, { host: req.headers.host ?? "localhost", ip: req.ip }),
   );
 
   r.post("/api/auth/verify", { config: authLimit, schema: { body: AuthVerifyRequest, response: { 200: Session } } }, async (req, reply) => {
@@ -138,17 +151,11 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/auth/admins", { schema: { response: { 200: z.array(AuthAdmin) } } }, async (req) => app.auth.adminList(walletSession(req)));
 
-  r.post("/api/auth/link/challenge", { config: passwordLimit, schema: { body: AuthLinkChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
+  r.post("/api/auth/link/challenge", { config: authLimit, schema: { body: AuthLinkChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
     const owner = walletSession(req);
     // Another owner outlives this session, so the session alone is not enough. Asked before the wallet signs anything.
-    if (app.vault.initialized) {
-      if (!req.body.password) throw new HttpError(400, "password_required", "Enter the master password to add a sign-in wallet");
-      await app.vault.verifyPassword(req.body.password).catch((err: unknown) => {
-        app.bus.log("warn", "auth.refused", "Adding a sign-in wallet refused: wrong master password", { by: owner.address });
-        throw new HttpError(401, "wrong_password", errorMessage(err));
-      });
-    }
-    return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost", owner));
+    await withPassword(req, req.body.password, "add a sign-in wallet");
+    return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, { host: req.headers.host ?? "localhost", ip: req.ip }, owner));
   });
 
   r.post("/api/auth/link/verify", { config: authLimit, schema: { body: AuthLinkRequest, response: { 200: z.array(AuthAdmin) } } }, async (req) => {
@@ -173,19 +180,28 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/auth/sessions", { schema: { response: { 200: z.array(AuthSession) } } }, async (req) => app.auth.sessions(walletSession(req)));
 
-  r.delete("/api/auth/sessions", { schema: { response: { 200: z.array(AuthSession) } } }, async (req) => {
+  // A session that started after the caller's may be the owner's, back to end a stolen one: ending it takes the password, or the
+  // stolen one could sign the owner out again and again until it expires.
+  r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthSessionEnd, response: { 200: z.array(AuthSession) } } }, async (req) => {
     const owner = walletSession(req);
+    if (app.auth.startedAfter(owner)) await withPassword(req, req.body?.password, "end a newer session");
     const ended = app.auth.endOtherSessions(owner);
     if (ended > 0) app.bus.log("warn", "auth.audit", `Signed out of ${ended} other session${ended === 1 ? "" : "s"}`, { by: owner.address, ip: req.ip });
     return app.auth.sessions(owner);
   });
 
-  r.delete("/api/auth/sessions/:id", { schema: { params: z.object({ id: z.string().max(64) }), response: { 200: z.array(AuthSession) } } }, async (req) => {
-    const owner = walletSession(req);
-    if (!app.auth.endSession(req.params.id)) throw new HttpError(404, "not_found", "That session has already ended");
-    app.bus.log("warn", "auth.audit", "Signed out of another session", { by: owner.address, ip: req.ip });
-    return app.auth.sessions(owner);
-  });
+  r.delete(
+    "/api/auth/sessions/:id",
+    { config: authLimit, schema: { params: z.object({ id: z.string().max(64) }), body: AuthSessionEnd, response: { 200: z.array(AuthSession) } } },
+    async (req) => {
+      const owner = walletSession(req);
+      const { id } = req.params;
+      if (app.auth.startedAfter(owner, id)) await withPassword(req, req.body?.password, "end a newer session");
+      if (!app.auth.endSession(id)) throw new HttpError(404, "not_found", "That session has already ended");
+      app.bus.log("warn", "auth.audit", id === owner.sessionId ? "Signed out" : "Signed out of another session", { by: owner.address, ip: req.ip });
+      return app.auth.sessions(owner);
+    },
+  );
 
   // ---------------- status ----------------
 

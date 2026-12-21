@@ -71,14 +71,11 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   };
 
   /** Runs a password-confirmed action: vault errors become HTTP errors, wrong passwords are audited. */
-  const confirmed = async <T>(req: FastifyRequest, denied: string, fn: () => Promise<T>): Promise<T> => {
-    try {
-      return await fn();
-    } catch (err) {
+  const confirmed = <T>(req: FastifyRequest, denied: string, fn: () => Promise<T>): Promise<T> =>
+    app.passwords.check(req, fn, (err) => {
       if (err instanceof VaultError && err.code === "wrong_password") audit(req, denied);
-      throw toHttp(err);
-    }
-  };
+      return toHttp(err);
+    });
 
   // ---------------- vault lifecycle ----------------
 
@@ -98,12 +95,14 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/vault/unlock", { config: authLimit, schema: { body: VaultPassword, response: { 200: VaultStatus } } }, async (req) => {
     requireAdmin(req);
-    try {
-      await app.vault.unlock(req.body.password);
-    } catch (err) {
-      if (err instanceof VaultError && err.code === "wrong_password") app.bus.log("warn", "vault", "Failed unlock attempt");
-      throw toHttp(err);
-    }
+    await app.passwords.check(
+      req,
+      () => app.vault.unlock(req.body.password),
+      (err) => {
+        if (err instanceof VaultError && err.code === "wrong_password") app.bus.log("warn", "vault", "Failed unlock attempt");
+        return toHttp(err);
+      },
+    );
     app.bus.log("info", "vault", "Vault unlocked");
     return vaultStatus(app);
   });

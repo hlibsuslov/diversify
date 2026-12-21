@@ -4,6 +4,8 @@ import type { AuthAdmin, AuthChallenge as AuthChallengeSchema } from "@diversify
 import { api, ApiError } from "@/lib/api";
 import { base58Encode } from "@/lib/base58";
 import { tNow } from "@/lib/i18n";
+import { forgetAllButSession } from "@/hooks/use-session";
+import { qk } from "@/lib/query-keys";
 import { rememberWallet } from "./last-wallet";
 import { SIGN_IN_WALLETS_KEY } from "./sign-in-wallets";
 import { discoveredWallets, type DiscoveredWallet, type EvmWallet, type SolanaWallet, type WalletKind } from "./wallet-discovery";
@@ -103,8 +105,8 @@ export function useWalletSignIn() {
     },
     onSuccess: (_data, { wallet }) => {
       rememberWallet(wallet);
-      // Everything, not the session alone: what an ended session left behind is out of date or an error.
-      return qc.invalidateQueries();
+      forgetAllButSession(qc);
+      return qc.invalidateQueries({ queryKey: qk.session });
     },
   });
 }

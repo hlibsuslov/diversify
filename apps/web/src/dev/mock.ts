@@ -322,7 +322,7 @@ const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000).toISOSt
 let mockSessions: AuthSession[] = [
   ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", -2, 0],
   ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", -6, -3],
-  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0", -9, -8],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0", -1, 0],
 ].map(([userAgent, start, seen], i) => ({
   id: `mock-session-${i}`,
   kind: "evm" as const,
@@ -334,10 +334,27 @@ let mockSessions: AuthSession[] = [
   current: i === 0,
 }));
 route("GET", "/auth/sessions", () => mockSessions);
-route("DELETE", "/auth/sessions", () => (mockSessions = mockSessions.filter((s) => s.current)));
-route("DELETE", "/auth/sessions/:id", ({ params }) => {
+/** As the server: one that signed in after this browser takes the master password. */
+function endMockSessions(ending: AuthSession[], password: unknown): AuthSession[] {
+  const own = mockSessions.find((s) => s.current)!;
+  if (ending.some((s) => !s.current && s.createdAt >= own.createdAt)) {
+    if (!password) throw new MockHttpError(400, "password_required", "Enter the master password to end a newer session");
+    if (password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  }
+  return (mockSessions = mockSessions.filter((s) => !ending.includes(s)));
+}
+route("DELETE", "/auth/sessions", ({ body }) =>
+  endMockSessions(
+    mockSessions.filter((s) => !s.current),
+    body?.password,
+  ),
+);
+route("DELETE", "/auth/sessions/:id", ({ params, body }) => {
   if (!mockSessions.some((s) => s.id === params.id)) throw new MockHttpError(404, "not_found", "That session has already ended");
-  return (mockSessions = mockSessions.filter((s) => s.id !== params.id));
+  return endMockSessions(
+    mockSessions.filter((s) => s.id === params.id),
+    body?.password,
+  );
 });
 route("POST", "/auth/link/challenge", ({ body }) => {
   if (!body.password) throw new MockHttpError(400, "password_required", "Enter the master password to add a sign-in wallet");

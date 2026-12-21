@@ -21,6 +21,7 @@ import {
   AuthLinkChallengeRequest,
   AuthLinkRequest,
   AuthSession,
+  AuthSessionEnd,
   AuthVerifyRequest,
   Balance,
   Basket,
@@ -211,8 +212,18 @@ export const ROUTES: Record<string, RouteContract> = {
     },
   },
   "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
-  "DELETE /auth/sessions/:id": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions/mock-session-1" }] },
-  "DELETE /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
+  "DELETE /auth/sessions/:id": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthSessionEnd,
+    samples: () => [{ path: "/auth/sessions/mock-session-1" }],
+  },
+  "DELETE /auth/sessions": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthSessionEnd,
+    samples: () => [{ path: "/auth/sessions", body: { password: PASSWORD } }],
+  },
   "POST /auth/challenge": {
     declared: "AuthChallenge",
     schema: AuthChallenge,

@@ -741,6 +741,7 @@ export const uk: typeof en = {
     checklist: {
       label: "Завершення налаштування",
       addDestination: "Додати адресу призначення",
+      skipDestination: "Не додавати адресу призначення",
     },
     brief: {
       nextAt: "від {amount}",
@@ -2836,6 +2837,7 @@ export const uk: typeof en = {
       browserOn: "{browser}, {system}",
       unknownBrowser: "Невідомий браузер",
       thisBrowser: "Цей браузер",
+      newerSession: "Новіший за цей вхід завершується лише з головним паролем.",
       sessionUntil: "Вхід дійсний до {time}",
       sessionSeen: "Остання активність: {time}",
     },

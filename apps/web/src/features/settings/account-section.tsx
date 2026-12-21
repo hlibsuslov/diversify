@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Link } from "react-router";
+import type { AuthSession } from "@diversify/shared";
 import {
   KeyRoundIcon,
   LockKeyholeIcon,
@@ -31,6 +33,7 @@ import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
 import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { EndSessionDialog } from "./end-session-dialog";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
 const THEMES = [
@@ -223,16 +226,20 @@ function SessionSection() {
   const sessions = useSessions();
   const logout = useLogout();
   const end = useEndSessions();
-  const others = sessions.data?.filter((s) => !s.current).length ?? 0;
-  const pending = end.isPending ? end.variables : null;
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const others = sessions.data?.filter((s) => !s.current) ?? [];
+  const mine = sessions.data?.find((s) => s.current);
+  const pending = end.isPending ? end.variables.id : null;
+  /** One that signed in after this browser takes the password, so a stolen session cannot sign the owner out. */
+  const signOut = (id: string, which: AuthSession[]) => (which.some((s) => !mine || s.createdAt >= mine.createdAt) ? setConfirming(id) : end.mutate({ id }));
   return (
     <SettingsSection
       title={t("settings.account.sessionTitle")}
       description={t("settings.account.sessionDesc")}
       icon={LogOutIcon}
       action={
-        others > 1 && (
-          <Button variant="outline" loading={pending === "others"} onClick={() => end.mutate("others")}>
+        others.length > 1 && (
+          <Button variant="outline" loading={pending === "others"} onClick={() => signOut("others", others)}>
             {t("settings.account.signOutOthers")}
           </Button>
         )
@@ -280,7 +287,7 @@ function SessionSection() {
                   loading={s.current ? logout.isPending : pending === s.id}
                   disabled={end.isPending}
                   aria-label={s.current ? undefined : t("settings.account.signOutOf", { name })}
-                  onClick={() => (s.current ? logout.mutate() : end.mutate(s.id))}
+                  onClick={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
                 >
                   {t("account.signOut")}
                 </Button>
@@ -289,6 +296,7 @@ function SessionSection() {
           })}
         </SettingsGroup>
       )}
+      <EndSessionDialog id={confirming} onClose={() => setConfirming(null)} />
     </SettingsSection>
   );
 }

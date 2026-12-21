@@ -79,10 +79,14 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
           "Confirm the new address with the master password and a name (confirmNewAddress), or add it to the address book first.",
         );
       }
-      await app.vault.verifyPassword(confirmNewAddress.password).catch((err: unknown) => {
-        app.bus.log("warn", "convert", "Convert and send to a new address refused: wrong master password");
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(confirmNewAddress.password),
+        (err) => {
+          app.bus.log("warn", "convert", "Convert and send to a new address refused: wrong master password");
+          return new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        },
+      );
     }
 
     const queued = await walletTurn(w.id, async () => {

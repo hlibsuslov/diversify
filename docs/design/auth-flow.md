@@ -29,13 +29,14 @@ One action per screen; the progress line covers the whole first run.
 
 ```
 first run   code ─ owner wallet ─ password ─ bot wallets ─► Home (checklist: destination, backup)
-              └ the link in the server log fills the code in
+              └ "#setup=<code>" after the panel's address fills the code in
 returning   sign in with <last wallet> ─ unlock (only if locked) ─► the page that was asked for
 ended       "Your session ended" ─ the same two steps ─► the same page
 ```
 
 - **Code**: checked for shape before the wallet is asked to sign. A refused code returns to its field with the reason. The
-  server prints `http://…/#setup=<code>`; the part after `#` is never sent, and the panel removes it from the address bar.
+  server log gives `/#setup=<code>` to put after the panel's address, which only the owner knows behind Docker or a proxy; the part
+  after `#` is never sent, and the panel removes it from the address bar.
 - **Wallet**: the last used one, or the only one installed, is the main button; the list is one press away. The browser keeps
   that wallet's kind and name, never its address.
 - **Phone**: over HTTPS, links that open the panel in MetaMask's or Phantom's own browser (formats checked 2026-12-21 in
@@ -45,10 +46,11 @@ ended       "Your session ended" ─ the same two steps ─► the same page
   locked is not told to anyone before sign-in, and a wallet signature never opens the vault (ADR 0001, option A).
 - **Bot wallets**: one button makes 24 words and goes straight to writing them down. A 12-word phrase is still offered in
   Wallets › Security.
-- **Destinations and connections** left the first run. Home's checklist, the strategy window and Settings already ask for them
-  where they matter.
+- **Destinations and connections** left the first run. Home's checklist and the strategy window ask for a destination; the
+  checklist's step can be skipped for good. Connections are in Settings only: the defaults work without them.
 - **Can't sign in?** says that any linked wallet works and gives the `reset-owner` command.
-- **Settings › Account** lists the signed-in browsers and ends them, one or all others.
+- **Settings › Account** lists the signed-in browsers and ends them, one or all others. One that signed in later than this one
+  takes the master password.
 
 ## Security review
 
@@ -61,14 +63,17 @@ ended       "Your session ended" ─ the same two steps ─► the same page
 | Session lifetime | 12 h from sign-in, not extended by use; the token is stored as a hash. Sound |
 | Rotation | Signing in again left the browser's former session alive, unseen. **Fixed** |
 | Revocation | `/api/stream` was checked once and kept sending after sign-out, revocation or expiry. **Fixed**, for API keys too |
-| Persistence | A stolen session could add its own owner wallet and outlive its expiry. **Fixed**: the master password, 5 tries a minute |
+| Persistence | A stolen session could add its own owner wallet and outlive its expiry. **Fixed**: the master password |
+| Guessing the master password | Each route had its own limit or, for the address book, none. **Fixed**: 5 wrong ones a minute per session, counted across all routes (`api/password-gate.ts`) |
+| Keeping the owner out | A stolen session could end each new sign-in of the owner. **Fixed**: ending a newer session takes the master password; 20 a minute |
+| Challenge flood | 256 pending challenges, the oldest dropped first: a flood dropped the owner's. **Fixed**: the network holding the most loses its oldest |
 | Traces | A refused sign-in left nothing in the log. **Fixed**: `auth.refused`, repeats grouped |
 | Lockout | No counter locks the owner out. `reset-owner` on the host is the way back |
 
 ### Left as they are
 
 - **Behind a tunnel** every visitor has the connector's address, so all share one limit: a stranger who can reach the
-  panel can use up its 20 sign-in tries a minute. Put the tunnel's own access rule in front (`tunnels.md`).
+  panel can use up its 20 sign-in tries a minute. A signed-in browser has a count of its own. Put the tunnel's own access rule in front (`tunnels.md`).
 - **Removing** another owner wallet needs the session only. It cannot lock the owner out: the wallet in use always stays.
 - **API keys** are still created with the session alone, so a stolen session can leave a key behind. A key cannot withdraw,
   go live or add owners. Asking for the password there too is recommended.
