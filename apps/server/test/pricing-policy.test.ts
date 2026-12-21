@@ -457,6 +457,25 @@ describe("the buy check says which check refused a stock buy, and when to look a
     expect(await run(strategy("ANY_TIME_DEX"), action)).toMatchObject({ ok: false, code: "corporate_action" });
   });
 
+  it("a share count above 1 that makes a buy look absurdly cheap is not believed: the premium counts one share", async () => {
+    // $100 for a token said to be 10 shares of $90: either a 89% bargain or a wrong count.
+    const wrong = { stockReference: async () => ({ priceUsd: 90, unitsPerToken: 10, quote: null, others: [] }), referenceFailure: () => null };
+    expect(await run(strategy("ADAPTIVE"), wrong as never)).toMatchObject({ ok: false, code: "premium", reference: { unitsPerToken: 1 } });
+    const right = { stockReference: async () => ({ priceUsd: 10, unitsPerToken: 10, quote: null, others: [] }), referenceFailure: () => null };
+    expect(await run(strategy("ADAPTIVE"), right as never)).toMatchObject({ ok: true, reference: { unitsPerToken: 10, premiumPct: 0 } });
+  });
+
+  it("ANY_TIME_DEX with a last-close limit waits when a split makes that close unusable, not buys unguarded", async () => {
+    const catalog = {
+      stockReference: async () => null,
+      referenceFailure: vi
+        .fn()
+        .mockReturnValueOnce({ code: "session_closed", reason: "closed", check: "market_session" })
+        .mockReturnValue({ code: "corporate_action", reason: "split", check: "corporate_action" }),
+    };
+    expect(await run(strategy("ANY_TIME_DEX", { maxLastClosePremiumPct: 5 }), catalog as never)).toMatchObject({ ok: false, code: "corporate_action" });
+  });
+
   it("ANY_TIME_DEX still checks the premium whenever a current share price exists", async () => {
     const priced = { stockReference: async () => ({ priceUsd: 90, unitsPerToken: 1, quote: null, others: [] }), referenceFailure: () => null };
     expect(await run(strategy("ANY_TIME_DEX"), priced as never)).toMatchObject({ ok: false, code: "premium" });

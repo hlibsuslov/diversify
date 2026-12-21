@@ -14,7 +14,7 @@ import {
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { errorMessage } from "../chains/registry.ts";
-import type { RiskFlag } from "../chains/types.ts";
+import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
@@ -261,11 +261,10 @@ export class TokenCatalog {
    * mints keep raw balances, so shares = raw × multiplier. Ondo and bStocks take the share price
    * xStocks quotes for the same ticker.
    *
-   * bStocks: it is not documented whether balanceOf folds Binance's multiplier in, so one token
-   * counts as min(1, multiplier) shares, which is right or too few either way: the premium check
-   * can only come out higher than the real premium and hold a buy back, never let one through. The
-   * multiplier is read again from Binance's list with every new reference price; when the list
-   * can't say, there is no reference.
+   * Ondo and bStocks keep raw balances too (ADR 0010). Ondo on Solana: the mint's own multiplier, read
+   * with every check; unreadable, one share or the last known part of one. Ondo on EVM has no source
+   * here and counts as 1. bStocks: Binance's list, read with every new reference price; when the list
+   * can't say, there is no reference. A ratio above MAX_SHARES_PER_TOKEN counts as 1.
    */
   async stockReference(
     chain: ChainKey,
@@ -296,24 +295,40 @@ export class TokenCatalog {
         multiplier = m?.current ?? multiplier;
         // An announced change (split, dividend reinvestment) and when it applies: around that moment the share count is unsure.
         this.store.setKv(`refaction:${key}`, m?.next && m.activation ? { next: m.next, at: toEpochMs(m.activation), reason: m.reason } : null);
-      } else multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
+      } else if (stock.provider === "bstocks")
+        multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
       const current = this.store.getToken(chain, address)?.stock ?? stock;
       this.store.setTokenStock(chain, address, { ...current, multiplier });
       this.store.setKv(`refmult:${key}`, Date.now());
     }
-    // Within CORPORATE_ACTION_WINDOW_MS of a multiplier change the token is worth an unsure number of shares: the premium can't be
-    // checked, so the buy waits until the change has applied.
-    const action = this.store.getKv<{ next: number; at: number; reason: string | null }>(`refaction:${key}`);
-    if (action && Math.abs(Date.now() - action.at) <= CORPORATE_ACTION_WINDOW_MS) {
+    if (chain === "solana" && stock.provider === "ondo") {
+      const read = await this.uiMultiplier(chain, address);
+      // Not readable now: one share, as without a multiplier, or the part of a share known before, whichever is less.
+      const next = read?.current ?? (multiplier !== null && multiplier < 1 ? multiplier : null);
+      if (next !== multiplier) {
+        multiplier = next;
+        this.store.setTokenStock(chain, address, { ...(this.store.getToken(chain, address)?.stock ?? stock), multiplier });
+      }
+      if (read) this.noteScheduledRatio(key, read);
+    }
+    if (stock.provider !== "xstocks" && multiplier !== null) this.noteRatio(key, multiplier);
+    // Around a multiplier change the token is worth an unsure number of shares: the premium can't be checked, so the buy waits until
+    // the change has applied (after a split a day, because the share's price source may lag it).
+    const action = this.store.getKv<RatioChange>(`refaction:${key}`);
+    const waitAfterMs = action?.split ? SPLIT_WINDOW_MS : CORPORATE_ACTION_WINDOW_MS;
+    // A last close from before the change is a price of the old share.
+    const oldClose = action && check.quote.source.startsWith("last_close:") && check.quote.fetchedAt < action.at;
+    if (action && (oldClose || (Date.now() >= action.at - CORPORATE_ACTION_WINDOW_MS && Date.now() <= action.at + waitAfterMs))) {
       this.referenceFailures.set(key, {
         code: "corporate_action",
         check: "corporate_action",
         reason: `a corporate action changes the shares per token to ${action.next} at ${new Date(action.at).toISOString()}${action.reason ? ` (${action.reason})` : ""}; buys wait until it applied`,
-        untilMs: action.at + CORPORATE_ACTION_WINDOW_MS,
+        ...(oldClose ? {} : { untilMs: action.at + waitAfterMs }),
       });
       return null;
     }
-    const unitsPerToken = stock.provider === "bstocks" ? (multiplier === null ? null : Math.min(1, multiplier)) : chain === "solana" ? (multiplier ?? 1) : 1;
+    const believed = multiplier !== null && multiplier > MAX_SHARES_PER_TOKEN && stock.provider !== "xstocks" ? 1 : multiplier;
+    const unitsPerToken = stock.provider === "bstocks" ? believed : chain === "solana" ? (believed ?? 1) : 1;
     if (unitsPerToken === null) {
       this.referenceFailures.set(key, {
         code: "no_reference_price",
@@ -323,6 +338,30 @@ export class TokenCatalog {
       return null;
     }
     return { priceUsd: check.quote.priceUsd, unitsPerToken, quote: check.quote, others: check.others };
+  }
+
+  private async uiMultiplier(chain: ChainKey, address: string): Promise<UiMultiplier | null> {
+    try {
+      return (await this.chains.get(chain).getUiMultiplier?.(address)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The ratio in use differs from the one used last: it changed since, at a moment nobody announced, so the wait counts from now. */
+  private noteRatio(key: string, ratio: number): void {
+    const known = this.store.getKv<number>(`refratio:${key}`);
+    if (known === ratio) return;
+    if (known !== null) this.store.setKv(`refaction:${key}`, { next: ratio, at: Date.now(), reason: null, split: isSplit(known, ratio) } satisfies RatioChange);
+    this.store.setKv(`refratio:${key}`, ratio);
+  }
+
+  /** What the mint itself says: a change to come, or, for a ratio never read before, when it was last set. */
+  private noteScheduledRatio(key: string, read: UiMultiplier): void {
+    const toCome = read.next !== read.current;
+    if (!toCome && this.store.getKv<number>(`refratio:${key}`) !== null) return;
+    const change: RatioChange = { next: read.next, at: read.at, reason: null, split: isSplit(toCome ? read.current : 1, read.next) };
+    this.store.setKv(`refaction:${key}`, change);
   }
 
   /** Why the last stockReference of this token found none (session closed, sources disagree, …), or null. */
@@ -500,6 +539,21 @@ export interface StockReference {
 
 /** Around an announced multiplier change, this long before and after, a stock buy waits. */
 const CORPORATE_ACTION_WINDOW_MS = 2 * 3_600_000;
+
+/** After a split (or any move over SPLIT_MOVE): Ondo accepts moves up to 5% unattended and reviews larger ones by hand (its guide, ADR 0010). */
+const SPLIT_WINDOW_MS = 24 * 3_600_000;
+const SPLIT_MOVE = 0.05;
+/** Seen on 2026-12-22: 0.0042 to 10.04 (487 Ondo mints), 0.1 to 8 (120 bStocks). A low ratio only holds a buy back, so it has no floor. */
+const MAX_SHARES_PER_TOKEN = 20;
+
+/** A change of a token's share count, and when it applied or applies (ms). */
+interface RatioChange {
+  next: number;
+  at: number;
+  reason: string | null;
+  split?: boolean;
+}
+const isSplit = (from: number, to: number): boolean => Math.abs(to / from - 1) > SPLIT_MOVE;
 
 /** The xStocks API gives the activation time without a unit: seconds or milliseconds since the epoch. */
 function toEpochMs(value: number): number {

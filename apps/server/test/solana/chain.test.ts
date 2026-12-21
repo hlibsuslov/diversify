@@ -347,6 +347,33 @@ describe("getTokenMeta", () => {
   });
 });
 
+describe("getUiMultiplier", () => {
+  const read = (state: Record<string, unknown>) => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ extensions: [{ extension: "scaledUiAmountConfig", state }] }, TOKEN_2022) } });
+    return driver().getUiMultiplier(JUP);
+  };
+  const soon = Math.floor(Date.now() / 1000) + 3600;
+
+  it("reads the multiplier that applies now, and the one that is set to follow", async () => {
+    // SPYon's mint on 2026-12-22: both figures the same once a change applied.
+    expect(await read({ multiplier: "1.011785", newMultiplier: "1.011785", newMultiplierEffectiveTimestamp: 1_797_000_000 })).toEqual({
+      current: 1.011785,
+      next: 1.011785,
+      at: 1_797_000_000_000,
+    });
+    expect(await read({ multiplier: "1", newMultiplier: "10", newMultiplierEffectiveTimestamp: soon })).toEqual({ current: 1, next: 10, at: soon * 1000 });
+    // The program leaves the old figure in place after the change: the time decides.
+    expect(await read({ multiplier: "1", newMultiplier: "10", newMultiplierEffectiveTimestamp: 1_797_000_000 })).toMatchObject({ current: 10 });
+  });
+
+  it("is null for a mint without one and for figures that are no multiplier", async () => {
+    for (const bad of ["0", "-1", "NaN", "", "Infinity"])
+      expect(await read({ multiplier: bad, newMultiplier: bad, newMultiplierEffectiveTimestamp: 0 }), bad).toBeNull();
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ decimals: 6 }) } });
+    expect(await driver().getUiMultiplier(JUP)).toBeNull();
+  });
+});
+
 describe("analyzeToken", () => {
   const routeFound = () =>
     json({
