@@ -47,7 +47,10 @@ function Words({ model, name: own }: { model: ChipModel; name?: string | undefin
   const detail = own ? null : text.detail;
   return (
     <>
-      <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", DOT[model.tone])} />
+      <span
+        aria-hidden="true"
+        className={cn("size-2 shrink-0 rounded-full", DOT[model.tone], model.refreshing && "animate-pulse motion-reduce:animate-none")}
+      />
       <span className={cn("truncate", model.muted ? "text-muted-foreground" : "font-medium text-foreground")}>{name}</span>
       {detail && <span className="truncate text-muted-foreground">· {detail}</span>}
     </>
@@ -72,7 +75,8 @@ export function LiquidityLabel({ profile, state, className }: { profile: Liquidi
 }
 
 /**
- * One look at a token's liquidity: a coloured dot and a short label ("Deep · up to $10K", "Thin · $100 max", "Measuring…"). A
+ * One look at a token's liquidity: a coloured dot and a short label ("Deep · up to $10K", "Thin · $100 max", "Measuring…"). While a
+ * token is measured again its last profile stays, the dot pulsing, with its age once it is older than six hours. A
  * measured token opens a small table on hover, focus or tap: what a buy costs at each size, how far it was tested, and pool size
  * and volume as context only. `loading`: the profile is still on its way.
  */

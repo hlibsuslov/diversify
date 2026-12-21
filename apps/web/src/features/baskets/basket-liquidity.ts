@@ -45,8 +45,8 @@ export function rowTokens(chain: ChainKey, rows: readonly WeightRow[], batchUsd:
 }
 
 /**
- * One piece of advice per row at most, by the row's key (its token, and its chain when it is not the basket's own). A token still
- * being measured, or measured too long ago, gets none: its chip says so. No fee data reaches the panel, so the "too small for the
+ * One piece of advice per row at most, by the row's key (its token, and its chain when it is not the basket's own). A token never
+ * measured, or measured too long ago, gets none: its chip says so. One measured again keeps its advice from the last profile. No fee data reaches the panel, so the "too small for the
  * network fee" advice stays quiet until it does.
  */
 export function rowAdvice(
@@ -59,7 +59,7 @@ export function rowAdvice(
   const profiles = new Map<string, LiquidityView>();
   for (const row of rows.filter(lookedAt)) {
     const p = profileOf(row.token, row.chain);
-    if (p && !p.queued) profiles.set(rowKey(row), p);
+    if (p) profiles.set(rowKey(row), p);
   }
   const advice = basketLiquidityAdvice(
     rows.filter(lookedAt).map((r) => ({ token: rowKey(r), weightBps: r.bps })),
