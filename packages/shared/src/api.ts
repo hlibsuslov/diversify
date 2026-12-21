@@ -125,6 +125,8 @@ export const ChainStatus = z.object({
   healthy: z.boolean(),
   head: z.string().nullable(),
   lastError: z.string().nullable(),
+  /** The public code of `lastError` (DVF-RPC-003, …; see ERROR_CODES); null when it is healthy or unread. */
+  lastErrorCode: z.string().nullable().optional(),
   lastCheckedAt: Iso.nullable(),
   dexes: z.array(DexId),
   /** A vault factory is configured for this chain (DIVERSIFY_VAULT_FACTORY_*), so non-custodial vaults can be created here. */

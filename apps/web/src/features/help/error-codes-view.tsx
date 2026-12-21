@@ -5,6 +5,7 @@ import { useLocale, useT, type MessageKey } from "@/lib/i18n";
 import { SURFACE } from "@/features/settings/settings-section";
 import { cn } from "@/lib/utils";
 import { errorCodeText } from "./error-code-text";
+import { FAMILY_ICON } from "./error-look";
 
 const AREAS = ["BUY", "FND", "TX", "BRG", "RPC", "PRV", "GEN"] as const;
 const areaOf = (code: string) => code.split("-")[1] ?? "GEN";
@@ -43,15 +44,17 @@ export function ErrorCodesList() {
             <ul className={cn(SURFACE, "divide-y divide-border/70")}>
               {codes.map((info) => {
                 const text = errorCodeText(info.code, locale);
+                const Icon = FAMILY_ICON[info.family];
                 return (
                   <li
                     key={info.code}
                     id={info.code}
                     className={cn("flex scroll-mt-24 flex-col gap-1 px-4 py-3.5 text-sm sm:px-5", info.code === target && "bg-muted/60")}
                   >
-                    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <code className="font-mono text-xs text-muted-foreground">{info.code}</code>
-                      <span className="font-medium">{text.title}</span>
+                    <span className="flex items-start gap-2">
+                      <Icon className={cn("mt-0.5 size-4 shrink-0", info.retryable ? "text-warning" : "text-danger")} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 font-medium">{text.title}</span>
+                      <code className="shrink-0 font-mono text-xs text-muted-foreground">{info.code}</code>
                     </span>
                     <span className="text-muted-foreground">{text.meaning}</span>
                     <span>{text.action}</span>

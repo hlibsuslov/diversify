@@ -1,6 +1,18 @@
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { BaseUnits, NATIVE, Token, UNKNOWN_ERROR_CODE, Wallet, errorCodeInfo, errorCodeOf, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
+import {
+  BaseUnits,
+  NATIVE,
+  Token,
+  UNKNOWN_ERROR_CODE,
+  Wallet,
+  errorCodeInfo,
+  errorCodeOf,
+  normalizeAsset,
+  parseUnits,
+  redactSecrets,
+  type ChainKey,
+} from "@diversify/shared";
 import { DiversifyApiError, type DiversifyClient } from "./client.ts";
 import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
 
@@ -82,7 +94,7 @@ export function errorCategory(kind: string, status: number | null): string {
 }
 
 export function errorResult(
-  message: string,
+  raw: string,
   error: {
     code: string;
     kind?: string;
@@ -95,12 +107,16 @@ export function errorResult(
     code: "error",
   },
 ): CallToolResult {
+  // The API's text can quote a provider's URL or header with its key: redacted before an agent sees it.
+  const message = redactSecrets(raw);
   const dvf = error.dvfCode ? errorCodeInfo(error.dvfCode) : null;
-  const meaning = dvf ? `\n${dvf.code} (${dvf.title}): ${dvf.action}` : "";
+  // The plain title leads; the code follows it, for the owner to look up.
+  const lead = dvf ? `${dvf.title}: ` : "";
+  const meaning = dvf ? `\nWhat to do: ${dvf.action} (${dvf.code})` : "";
   const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
   return {
     isError: true,
-    content: [{ type: "text", text: withUntrustedNote(`${message}${meaning}${next}`) }],
+    content: [{ type: "text", text: withUntrustedNote(`${lead}${message}${meaning}${next}`) }],
     structuredContent: {
       error: {
         code: error.code,

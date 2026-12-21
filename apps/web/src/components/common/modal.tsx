@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { Tabs } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/lib/i18n";
@@ -33,6 +33,8 @@ interface ModalProps {
   headerClassName?: string;
   bodyClassName?: string;
   footerClassName?: string;
+  /** Where the focus goes back when what opened the dialog is gone (a popover's button). */
+  returnFocus?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -54,6 +56,7 @@ export function Modal({
   headerClassName,
   bodyClassName,
   footerClassName,
+  returnFocus,
 }: ModalProps) {
   const t = useT();
   // A dialog opened from a button, not from a DialogTrigger, has no trigger to give focus back to: remember what had it.
@@ -76,9 +79,10 @@ export function Modal({
           e.currentTarget instanceof HTMLElement && e.currentTarget.focus();
         }}
         onCloseAutoFocus={(e) => {
-          if (!opener.current?.isConnected) return;
+          const target = opener.current?.isConnected ? opener.current : returnFocus?.current;
+          if (!target?.isConnected) return;
           e.preventDefault();
-          opener.current.focus();
+          target.focus();
         }}
       >
         <DialogHeader className={cn("gap-1 border-b p-4 pr-14", headerClassName)}>

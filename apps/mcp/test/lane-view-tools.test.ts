@@ -148,7 +148,7 @@ describe("lane transfers", () => {
     expect(data.total).toBe(1);
     expect(data.transfers[0]).toMatchObject({ id: "br1", waitingForOwner: true, dvfCode: "DVF-BRG-005" });
     expect(textOf(open)).toContain("waits for the OWNER in the panel");
-    expect(textOf(open)).toContain("error DVF-BRG-005: «relay order expired»");
+    expect(textOf(open)).toContain("error Transfer needs recovery (DVF-BRG-005): «relay order expired»");
   });
 
   it("shows one in full without the provider's raw quote, with what its error means", async () => {
@@ -195,7 +195,7 @@ describe("lookup_error_code", () => {
   it("explains a code, classifies a text with secrets redacted, and lists the catalog", async () => {
     const { client, calls } = await connectServer({});
     const one = await client.callTool({ name: "lookup_error_code", arguments: { code: "DVF-BUY-001" } });
-    expect(textOf(one)).toMatch(/^DVF-BUY-001 No route for this token/);
+    expect(textOf(one)).toMatch(/^No route for this token \(DVF-BUY-001;/);
     const text = await client.callTool({
       name: "lookup_error_code",
       arguments: { text: "Jupiter quote failed (HTTP 400): No routes found via https://rpc.example/?api-key=abcdef0123456789" },
@@ -338,7 +338,7 @@ describe("strategy views", () => {
     const data = res.structuredContent as { health: string; legs: Array<{ dvfCode: string; delivery: { state: string } }> };
     expect(data.health).toBe("failed");
     expect(data.legs[0]).toMatchObject({ dvfCode: "DVF-BUY-001", delivery: { state: "cancelled" } });
-    expect(textOf(res)).toContain("error DVF-BUY-001: «Deferred: no route»");
+    expect(textOf(res)).toContain("error No route for this token (DVF-BUY-001): «Deferred: no route»");
     expect(textOf(res)).toMatch(/- e2 confirmed \(paper\): .* -> at least 5000000000000000 \(raw base units\)/);
     expect(data.legs[1]).toMatchObject({ mode: "paper", outMeasured: false, delivery: { measured: false } });
     expect(textOf(res), textOf(res)).toContain("- returned 0.001 ETH ($1.00): «price moved»");

@@ -75,7 +75,19 @@ test("transfers: the tab lists the engine's moves and the owner's bridges, what 
 test("transfers: a stopped one says why and offers Resolve; the others do not", async ({ page }) => {
   await page.goto("/activity?transfers=1");
   const stuck = await openRow(page, "br_stuck");
-  await expect(stuck.getByText("Relay reported the order failed and no refund was found by the deadline")).toBeVisible();
+  // Why, in plain words; the provider's own text waits in the error's details.
+  const why = stuck.locator('[data-code="DVF-BRG-005"]');
+  await expect(why).toContainText("Transfer needs recovery");
+  await why.click();
+  await page
+    .getByTestId("error-popover")
+    .getByRole("button", { name: t("help.errors.details") })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(t("help.errors.original")).click();
+  await expect(dialog.getByText("Relay reported the order failed and no refund was found by the deadline")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await expect(stuck.getByRole("button", { name: t("activity.transfers.resolve.action") })).toBeVisible();
   // The transactions are folded away until asked for.
   await expect(stuck.getByRole("button", { name: t("explorer.copyTx") })).toBeHidden();

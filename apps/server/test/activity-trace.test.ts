@@ -477,6 +477,15 @@ describe("activity feed", () => {
     expect(page1.items[0]).not.toEqual(page2.items[0]);
   });
 
+  it("a batch's error in the feed is redacted like the buy's own", async () => {
+    const w = await setupWallet();
+    await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    app.store.updateExecution(buys[0]!.id, { status: "failed", error: "fetch failed at https://rpc.example/v2/SECRETPATH?api-key=SECRETQ" });
+    const item = (await feed("?type=failed")).items[0];
+    expect(item).toMatchObject({ batch: { error: "fetch failed at rpc.example" } });
+  });
+
   it("lists a deposit that is still waiting in the pot on its own", async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, { schedule: { mode: "threshold", minBatchUsd: 25 } });
