@@ -1,4 +1,4 @@
-import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
+import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
@@ -47,12 +47,21 @@ export type Verdict =
       reference?: ReferenceRecord;
       /** A stock buy's pricing check that said no (market_session, reference_price, premium, …); absent for the other checks. */
       check?: PricingCheck;
+      /** The strategy's limit it ran into, in numbers; absent when it was none of them. */
+      limitHit?: LimitHit;
       /** Unix ms: when the refusal is worth looking at again, where it is known (the next session, the end of a corporate action). */
       nextCheckAt?: number;
     };
 
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
 const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+/** A refusal by one of the strategy's limits, said in numbers too: on the verdict and on the token's hold. */
+function overLimit(v: Verdict, limitHit: LimitHit): Verdict {
+  if (v.ok) return v;
+  return { ...v, limitHit, hold: v.hold.scope === "asset" ? { ...v.hold, detail: { ...v.hold.detail, limitHit } } : v.hold };
+}
 
 const refuse = (
   code: string,
@@ -135,18 +144,26 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const reason =
         `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices` +
         (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
-      return refuse("independent_price", reason, {
-        scope: "asset",
-        code: "independent_price",
-        class: "market",
-        ...(minUsd !== null ? { detail: { minUsd } } : {}),
-      });
+      return overLimit(
+        refuse("independent_price", reason, {
+          scope: "asset",
+          code: "independent_price",
+          class: "market",
+          ...(minUsd !== null ? { detail: { minUsd } } : {}),
+        }),
+        { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: i.maxImpactBps / 100, unit: "pct" },
+      );
     }
   }
 
   if (quote.priceImpactBps !== null && quote.priceImpactBps > i.maxImpactBps) {
     const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(i.maxImpactBps / 100).toFixed(2)}% limit`;
-    return refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" });
+    return overLimit(refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" }), {
+      kind: "price_impact",
+      measured: quote.priceImpactBps / 100,
+      limit: i.maxImpactBps / 100,
+      unit: "pct",
+    });
   }
 
   let reference: ReferenceRecord | undefined;
@@ -211,15 +228,16 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
           const overClosePct = Math.round((i.usdIn / shares / close.priceUsd - 1) * 10_000) / 100;
           if (overClosePct > maxOverClose) {
             const reason = `${stock.ticker}: DEX price is ${overClosePct.toFixed(2)}% above the last close ($${close.priceUsd.toFixed(2)}), limit ${maxOverClose}% while no current share price exists`;
-            return refuse(
-              "premium",
-              reason,
-              { scope: "asset", code: "last_close_premium", class: "market", detail: { premiumPct: overClosePct } },
-              reason,
-              undefined,
-              {
-                check: "premium",
-              },
+            return overLimit(
+              refuse(
+                "premium",
+                reason,
+                { scope: "asset", code: "last_close_premium", class: "market", detail: { premiumPct: overClosePct } },
+                reason,
+                undefined,
+                { check: "premium" },
+              ),
+              { kind: "last_close_premium", measured: overClosePct, limit: maxOverClose, unit: "pct" },
             );
           }
         }
@@ -238,15 +256,11 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         };
         if (premiumPct > maxPremium) {
           const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-          return refuse(
-            "premium",
-            reason,
-            { scope: "asset", code: "premium", class: "market", detail: { premiumPct: reference.premiumPct } },
-            reason,
-            reference,
-            {
+          return overLimit(
+            refuse("premium", reason, { scope: "asset", code: "premium", class: "market", detail: { premiumPct: reference.premiumPct } }, reason, reference, {
               check: "premium",
-            },
+            }),
+            { kind: "stock_premium", measured: reference.premiumPct, limit: maxPremium, unit: "pct" },
           );
         }
       }
@@ -267,7 +281,12 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     }
     if (liquidity < i.minLiquidityUsd) {
       const reason = `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${i.minLiquidityUsd.toLocaleString("en-US")} minimum`;
-      return refuse("low_liquidity", reason, { scope: "asset", code: "low_liquidity", class: "market" }, reason, reference);
+      return overLimit(refuse("low_liquidity", reason, { scope: "asset", code: "low_liquidity", class: "market" }, reason, reference), {
+        kind: "liquidity",
+        measured: round2(liquidity),
+        limit: i.minLiquidityUsd,
+        unit: "usd",
+      });
     }
   }
   return reference ? { ok: true, reference } : { ok: true };
@@ -314,5 +333,11 @@ export async function checkFee(
     i.allowanceUsd !== undefined
       ? `fee ~${usdText(feeUsd)} is over this ${usdText(i.usdIn)} buy's share of the batch's fee budget (${usdText(i.allowanceUsd)})`
       : `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit, ${usdText(allowed)})`;
-  return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd, fee };
+  const refused = overLimit(refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), {
+    kind: "network_fee",
+    measured: round2((feeUsd / i.usdIn) * 100),
+    limit: round2((allowed / i.usdIn) * 100),
+    unit: "pct",
+  });
+  return { ...refused, feeUsd, fee };
 }

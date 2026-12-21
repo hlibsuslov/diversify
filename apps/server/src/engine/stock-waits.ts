@@ -38,6 +38,7 @@ export function stockWaits(store: Store, health: AssetHealth | null, s: Strategy
         ...(hold.detail?.premiumPct !== undefined ? { premiumPct: hold.detail.premiumPct } : {}),
         ...(limitPct !== undefined ? { limitPct } : {}),
         ...(hold.detail?.minUsd !== undefined ? { minUsd: hold.detail.minUsd } : {}),
+        ...(hold.detail?.limitHit ? { limitHit: hold.detail.limitHit } : {}),
       });
       continue;
     }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { LimitHit } from "./limits.ts";
 import { StockBuyWindow } from "./pricing-policy.ts";
 
 /** Whether a token can be bought on its chain right now (the engine's per-token availability). */
@@ -231,7 +232,15 @@ export const AssetReadiness = z.object({
    */
   route: z.enum(["direct", "via_hub", "alternative"]).optional(),
   /** Why it is set aside, in numbers where there are some: the premium found against the limit, the smallest buy that would pass. */
-  hold: z.object({ code: z.string(), premiumPct: z.number().optional(), limitPct: z.number().nullable().optional(), minUsd: z.number().optional() }).optional(),
+  hold: z
+    .object({
+      code: z.string(),
+      premiumPct: z.number().optional(),
+      limitPct: z.number().nullable().optional(),
+      minUsd: z.number().optional(),
+      limitHit: LimitHit.optional(),
+    })
+    .optional(),
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 

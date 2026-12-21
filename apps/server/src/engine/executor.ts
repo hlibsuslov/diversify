@@ -410,8 +410,15 @@ export class Executor {
     if (!quoted) return;
     e = quoted;
     // The network answered: a later wait for it starts its window afresh.
-    if (e.params.rpcWaitSince !== undefined || e.params.waitingFor !== undefined) {
-      this.noteError(e, { rpcWaitSince: undefined, rpcWaits: undefined, errorCode: undefined, errorDetail: undefined, waitingFor: undefined });
+    if (e.params.rpcWaitSince !== undefined || e.params.waitingFor !== undefined || e.params.limitHit !== undefined) {
+      this.noteError(e, {
+        limitHit: undefined,
+        rpcWaitSince: undefined,
+        rpcWaits: undefined,
+        errorCode: undefined,
+        errorDetail: undefined,
+        waitingFor: undefined,
+      });
     }
 
     const dryRun = mode === "paper" && e.chain !== "mock";
@@ -1141,6 +1148,7 @@ export class Executor {
   private applyVerdict(e: ExecutionRow, strategy: StrategyRow | null, v: Verdict): void {
     if (v.reference) this.setParams(e, { reference: v.reference });
     if (v.ok) return;
+    this.noteError(e, { limitHit: v.limitHit });
     if (e.kind === "auto_buy" && strategy) this.deferToPot(e, v.reason, v.hold);
     throw new SkipError(v.message);
   }

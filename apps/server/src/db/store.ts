@@ -42,6 +42,7 @@ import {
   type TradabilitySummary,
   type Wallet,
   errorCodeOf,
+  LimitHit,
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -1789,7 +1790,7 @@ function executionRow(r: Row): ExecutionRow {
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {
-  const { params, quote: _q, txs, nextAttemptAt: _n, notBefore: _b, ...rest } = e;
+  const { params, quote: _q, txs, nextAttemptAt, notBefore: _b, ...rest } = e;
   const sum = (values: (string | undefined)[]): string | null => {
     const known = values.filter((v): v is string => v !== undefined);
     return known.length ? known.reduce((a, v) => a + BigInt(v), 0n).toString() : null;
@@ -1804,6 +1805,27 @@ export function publicExecution(e: ExecutionRow): Execution {
     approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
     note: typeof params.note === "string" ? params.note : null,
     ...lifecycleOf(e.status, params, txs.length, e.error, e.attempts, e.kind),
+    retry: retryStateOf(e.status, params, nextAttemptAt),
+  };
+}
+
+/** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
+export interface MarketRetry {
+  count: number;
+  /** Unix ms: past it the buy gives its money back. */
+  until: number;
+}
+export function marketRetryOf(params: Record<string, unknown>): MarketRetry | null {
+  const r = params.marketRetry as Partial<MarketRetry> | undefined;
+  return typeof r?.count === "number" && typeof r.until === "number" ? { count: r.count, until: r.until } : null;
+}
+function retryStateOf(status: ExecutionStatus, params: Record<string, unknown>, nextAttemptAt: number): Execution["retry"] {
+  const r = marketRetryOf(params);
+  if (!r || status === "confirmed" || status === "cancelled") return null;
+  return {
+    count: r.count,
+    nextAt: status === "pending" ? new Date(nextAttemptAt).toISOString() : null,
+    until: new Date(r.until).toISOString(),
   };
 }
 
@@ -1815,7 +1837,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1864,6 +1886,7 @@ function lifecycleOf(
     // A success or a cancel is not a failure, whatever text it kept.
     dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
+    limitHit: status === "confirmed" || status === "cancelled" ? null : (LimitHit.safeParse(params.limitHit).data ?? null),
   };
 }
 
@@ -1939,6 +1962,7 @@ export interface AssetStatusRow {
 export interface AssetHoldDetail {
   premiumPct?: number;
   minUsd?: number;
+  limitHit?: LimitHit;
 }
 function holdDetail(v: unknown): AssetHoldDetail | null {
   if (typeof v !== "string" || v === "") return null;
@@ -1947,6 +1971,8 @@ function holdDetail(v: unknown): AssetHoldDetail | null {
     const out: AssetHoldDetail = {};
     if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
     if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    const hit = LimitHit.safeParse(o.limitHit);
+    if (hit.success) out.limitHit = hit.data;
     return out;
   } catch {
     return null;
