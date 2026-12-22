@@ -38,6 +38,8 @@ test("asset finder: every option carries its liquidity, measured by looking, wit
   });
 
   await test.step("hovering shows the cost at each size, how far it was tested, and pools and volume as context", async () => {
+    // Choosing gold left the pointer where the chip then appeared: a hover starts from outside it.
+    await page.mouse.move(0, 0);
     await deep.hover();
     const popover = table(page, "Deep · up to $10K+");
     await expect(popover).toBeVisible();
