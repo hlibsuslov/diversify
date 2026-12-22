@@ -9,7 +9,7 @@ const files = sourceFiles(SRC)
 
 /** Text fields of the API that hold the server's own sentence: shown only through serverText(). */
 const SERVER_FIELD =
-  /(?:\b(?:waitingReason|potReason|lastError|stockWindow\?\.note)|\b(?:check|canReceive|recommended|skipped\[0\]\??)\.reason|\b(?:ex|op|leg)\.(?:error|note)|\bissues\[0\]\??\.message|\b(?:issue|event|flag)\.message|\b(?:part|d|s|a|wait)\.reason)$/;
+  /(?:\b(?:waitingReason|potReason|lastError|requestedBy|stockWindow\?\.note)|\b(?:check|canReceive|recommended|skipped\[0\]\??)\.reason|\b(?:ex|op|leg)\.(?:error|note)|\bissues\[0\]\??\.message|\b(?:issue|event|flag)\.message|\b(?:part|d|s|a|wait)\.reason)$/;
 /** Never shown: it tells an agent which call to make next. */
 const AGENT_FIELD = /\.nextAction$/;
 
@@ -25,10 +25,10 @@ describe("the panel's texts", () => {
     const raw: string[] = [];
     for (const { file, name } of files) {
       const { program, src } = parseFile(file);
-      const visit = (x: unknown, shown: boolean): void => {
+      const visit = (x: unknown, shown: boolean): unknown => {
         if (Array.isArray(x)) {
           for (const y of x) visit(y, shown);
-          return;
+          return undefined;
         }
         if (typeof x !== "object" || x === null || typeof (x as Found).type !== "string") return;
         const node = x as Found;
@@ -59,7 +59,7 @@ describe("the panel's texts", () => {
           case "UnaryExpression":
           case "IfStatement":
             for (const [key, value] of Object.entries(node)) if (typeof value === "object") visit(value, node.operator === "+" && key !== "test" && shown);
-            return;
+            return undefined;
           case "JSXAttribute":
             // A notice keeps the original for its folded details; a key and a handler aren't text.
             return visit(
@@ -68,6 +68,9 @@ describe("the panel's texts", () => {
             );
           case "JSXExpressionContainer":
             return visit(node.expression, true);
+          case "VariableDeclarator":
+            // A name given to it hides it from this test, so it is worded before; `original` keeps the server's own for the details.
+            return visit(node.init, !/^(?:original|key)$/.test(String((node.id as { name?: unknown }).name)));
           case "Property":
             return visit(node.value, shown);
           case "ArrowFunctionExpression":
