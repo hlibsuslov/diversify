@@ -755,6 +755,7 @@ export const en = {
       none: "No deposit address yet",
       noneDesc: "Each strategy gets its own when you create it.",
       loading: "Loading deposit addresses",
+      lowGasOn: "Low gas on {chain}: add {symbol}",
       unassigned: "Not used by a strategy",
       paused: "Strategy paused",
       createStrategy: "Create strategy",

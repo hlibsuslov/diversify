@@ -166,7 +166,11 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
-if (flags.has("small")) seed.applySmallLanes(db.strategies, db.baskets);
+if (flags.has("small")) {
+  seed.applySmallLanes(db.strategies, db.baskets);
+  // The two-chain strategy never had an Ethereum wallet.
+  db.wallets = db.wallets.filter((w) => w.id !== "w_lane_eth");
+}
 if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
