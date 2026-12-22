@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import { ArchiveIcon, EllipsisVerticalIcon, EyeIcon, PencilIcon, PlayIcon, QrCodeIcon, Trash2Icon, WalletIcon, type LucideIcon } from "lucide-react";
+import { ArchiveIcon, CopyIcon, EllipsisVerticalIcon, EyeIcon, PencilIcon, PlayIcon, QrCodeIcon, Trash2Icon, WalletIcon, type LucideIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
+import { useMenuAction } from "@/hooks/use-menu-action";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
 import type { SheetTab } from "./strategy-dialog";
@@ -23,6 +23,7 @@ export interface CardActions {
   onRunNow: (s: Strategy) => void;
   onFund: (s: Strategy) => void;
   onDelete: (s: Strategy) => void;
+  onDuplicate: (s: Strategy) => void;
 }
 
 /** When the next buy happens, in a few words; null for a strategy that has nothing scheduled. */
@@ -76,28 +77,12 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
  * so they stay separate controls inside a card that is clickable as a whole.
  * The menu is grouped (act, configure, danger) and every item says in one line what it does.
  */
-export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, onDelete }: { strategy: Strategy } & CardActions) {
+export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, onDelete, onDuplicate }: { strategy: Strategy } & CardActions) {
   const t = useT();
   const pot = s.state.potUsd ?? 0;
   // Closed, waiting for buys already sent to settle: nothing can be started or changed any more.
   const closing = s.lifecycle === "closing" || s.lifecycle === "settlement_pending";
-  const trigger = useRef<HTMLButtonElement>(null);
-  const chosen = useRef<(() => void) | null>(null);
-  /**
-   * An action that opens a dialog waits until the menu has closed and focus is back on the ⋮ button, so that
-   * closing the dialog returns the keyboard user to the card they came from.
-   */
-  const choose = (action: () => void) => () => {
-    chosen.current = action;
-  };
-  const afterClose = (event: Event) => {
-    const action = chosen.current;
-    if (!action) return;
-    chosen.current = null;
-    event.preventDefault();
-    trigger.current?.focus({ preventScroll: true });
-    action();
-  };
+  const { trigger, choose, afterClose } = useMenuAction();
   return (
     <div className="relative z-10 flex items-center gap-1.5">
       <Switch
@@ -156,6 +141,7 @@ export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, 
               hint={t("strategies.menu.depositHint")}
               onSelect={choose(() => onOpen(s, "deposit"))}
             />
+            <MenuItem icon={CopyIcon} label={t("common.duplicate")} hint={t("strategies.menu.duplicateHint")} onSelect={choose(() => onDuplicate(s))} />
           </Group>
           <DropdownMenuSeparator />
           {/* A draft (nothing ever moved) is deleted; any other strategy is closed and archived with its history. */}

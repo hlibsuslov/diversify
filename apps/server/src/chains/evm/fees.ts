@@ -95,6 +95,16 @@ export function feesFor(snapshot: FeeSnapshot, level: FeeLevel): TxFees {
   return { type: "legacy", gasPrice, effectiveGasPrice: gasPrice };
 }
 
+/**
+ * Fees that can never pay more than `cap` per gas, or an error when the market is already too close to it. A capped EIP-1559 transaction
+ * keeps room for the base fee to rise a quarter (two full blocks), so it doesn't sit unmined and hold the wallet's nonce.
+ */
+export function cappedFees(fees: TxFees, cap: bigint): TxFees {
+  const need = fees.type === "eip1559" ? (fees.effectiveGasPrice * 5n) / 4n : fees.gasPrice;
+  if (cap < need) throw new Error("The network fee rose above what this transaction may pay; its cost is checked again");
+  return fees.type === "eip1559" && fees.maxFeePerGas > cap ? { ...fees, maxFeePerGas: cap } : fees;
+}
+
 export async function loadFeeSnapshot(client: EvmClient, model: FeeModel): Promise<FeeSnapshot> {
   if (model.type === "gas-price") {
     return { model: "gas-price", prices: gasPriceLevels(await client.getGasPrice(), model.minGasPrice) };

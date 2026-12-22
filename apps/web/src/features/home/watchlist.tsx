@@ -9,10 +9,10 @@ import { TokenIcon } from "@/components/common/token-icon";
 import { MarketValue } from "@/components/common/market-value";
 import { dash, formatCompactUsd, formatPriceUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useWatchlist, watchTokenKey } from "./layout";
+import { useWatchlist, watchTokenKey } from "@/hooks/use-watchlist";
 import { useTokenLookups, type TokenLookup } from "./use-token-lookups";
 import { WatchlistEditor } from "./watchlist-editor";
-import { PriceChange, Widget, WidgetEmpty } from "./widget-parts";
+import { PriceChange, Widget, WidgetEmpty, WidgetLoading } from "./widget-parts";
 
 function Figure({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -70,7 +70,8 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
 /** Prices of the tokens the owner follows, read from the token catalog the server already keeps. */
 export function Watchlist() {
   const t = useT();
-  const tokens = useWatchlist();
+  const list = useWatchlist();
+  const tokens = list.data?.tokens ?? [];
   const lookups = useTokenLookups(tokens);
   const [editing, setEditing] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -94,7 +95,21 @@ export function Watchlist() {
           )
         }
       >
-        {tokens.length === 0 ? (
+        {list.data === undefined ? (
+          list.isError ? (
+            <WidgetEmpty
+              icon={StarIcon}
+              title={t("home.watch.loadFailed")}
+              action={
+                <Button size="lg" variant="outline" onClick={() => void list.refetch()}>
+                  {t("common.tryAgain")}
+                </Button>
+              }
+            />
+          ) : (
+            <WidgetLoading label={t("home.watch.loading")} />
+          )
+        ) : tokens.length === 0 ? (
           <WidgetEmpty
             icon={StarIcon}
             title={t("home.watch.emptyTitle")}

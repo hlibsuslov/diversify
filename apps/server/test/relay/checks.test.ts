@@ -616,7 +616,7 @@ describe("Solana origin: one deposit instruction", () => {
     if (ok.ok) expect(ok.steps[0]!.family === "svm" && ok.steps[0]!.instructions).toHaveLength(3);
     refused(await run(f, (q) => budget([3, ...u64(50_000_000)])(q)), "priority_fee");
     refused(await run(f, (q) => budget([3, ...u64(60_000_000)])(q), { maxPriorityLamports: 10_000_000 }), "priority_fee", /allowed maximum/);
-    expect((await run(f, (q) => budget([3, ...u64(50_000_000)])(q), { maxPriorityLamports: 10_000_000_000 })).ok).toBe(true);
+    expect((await run(f, (q) => budget([3, ...u64(50_000_000)])(q), { maxPriorityLamports: 10_000_000_000, maxFeePct: 99 })).ok).toBe(true);
     refused(await run(f, budget([1, ...u32(256 * 1024)])), "unexpected_instruction", /only a limit and a price/);
     refused(await run(f, budget([4, ...u32(64_000)])), "unexpected_instruction");
     refused(await run(f, budget([])), "unexpected_instruction");

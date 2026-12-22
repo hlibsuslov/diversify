@@ -942,7 +942,23 @@ export class BridgeEngine {
     if (blocked) return void this.wait(op, `Waiting: ${blocked}`, 30_000);
     if (getBridgeOp(this.store, op.id)?.state !== op.state) return;
     if (!wallet.secret) throw new BridgeError("cannot_sign", "The wallet holds no key");
-    const signed = await this.deps.vault.withSecret(wallet.secret, walletAad(wallet), (key) => driver.sign(tx, key, { feeLevel: "standard" }));
+    let late: string | null = null;
+    const signing = this.deps.vault.withSecret(wallet.secret, walletAad(wallet), (key) =>
+      driver.sign(tx, key, {
+        feeLevel: "standard",
+        ...(tx.maxFee === undefined ? {} : { maxFee: tx.maxFee }),
+        // sign() reads the nonce and the gas first: a switch turned off meanwhile still stops the key.
+        beforeSign: () => {
+          late = side === "source" ? this.startBlocker(op, true) : this.signingBlocker();
+          if (late) throw new Error(`Not signed: ${late}`);
+        },
+      }),
+    );
+    const signed = await signing.catch((err: unknown) => {
+      if (late) return null;
+      throw err;
+    });
+    if (!signed) return void this.wait(op, `Waiting: ${late}`, 30_000);
     const record: BridgeTxRecord = { label: tx.label, signed, state: "signed" };
     const patch: BridgeOpPatch =
       side === "source"
@@ -971,7 +987,7 @@ export class BridgeEngine {
     if (record.state === "signed") {
       // First send: the switches are checked again (the emergency stop may have gone on since the signature). The transaction waits, signed.
       // An unsent deposit whose order has expired is dropped first, whatever the switches say: waiting for them would strand its money.
-      if (record.sentAt === undefined && (await this.dropUnsentLaneDeposit(op, side, record))) return;
+      if (record.sentAt === undefined && (await this.dropUnsentLaneTx(op, side, record))) return;
       const blocked = side === "source" ? this.startBlocker(op, false) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
@@ -986,18 +1002,27 @@ export class BridgeEngine {
    * is about to: sent now, it could land after the order's deadline. It is dropped only when it is certain it never left: no send was
    * ever tried (`sentAt` is written before the first one), and the chain still shows its nonce unused (or taken by another
    * transaction, which can only mean it can never be mined). The transfer then ends FAILED and its credits return to the pot.
+   *
+   * The same for any transaction of it, the approval too, once the owner turned the strategy's moves off: kept, it would hold its nonce and
+   * the wallet's turn for a move nobody wants. Dropped, its bytes are never sent, so the nonce is simply the next transaction's.
    */
-  private async dropUnsentLaneDeposit(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
+  private async dropUnsentLaneTx(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
     const lane = op.plan.lane;
-    if (op.kind !== "lane" || side !== "source" || !lane || record.label !== this.moneyLabel(op) || record.sentAt !== undefined) return false;
-    if (!this.laneOrderExpiring(op)) return false;
+    if (op.kind !== "lane" || side !== "source" || !lane || record.sentAt !== undefined) return false;
+    const off = (op.strategyId ? this.store.getStrategy(op.strategyId) : null)?.laneTransfers === false;
+    if (!off && !(record.label === this.moneyLabel(op) && this.laneOrderExpiring(op))) return false;
     const status = await this.deps.chains.get(op.sourceChain).getTxStatus(record.signed);
     if (status.state !== "pending" && status.state !== "expired") return false;
     this.markTx(op, side, record.signed.hash, { state: "expired" });
     this.move(
       getBridgeOp(this.store, op.id) ?? op,
       ["SOURCE_SUBMITTED"],
-      { state: "FAILED", error: "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited." },
+      {
+        state: "FAILED",
+        error: off
+          ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
+          : "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited.",
+      },
       "error",
     );
     return true;
@@ -1055,7 +1080,8 @@ export class BridgeEngine {
    * Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches.
    * `signing`: a new signature is about to be made. ADR 0005 holds every new signature of a live lane transfer (the first and the
    * deposit after a stored approve alike) unless the strategy's switch is on and the owner approved its CURRENT lanes and policy;
-   * a transaction already signed and stored is always sent and re-sent, whatever these say.
+   * a transaction that a node may hold is always sent again, whatever these say; one never sent is dropped when the strategy's switch goes
+   * off (dropUnsentLaneTx).
    */
   private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode">, signing: boolean): string | null {
     const cc = this.store.getSettings().crossChain;

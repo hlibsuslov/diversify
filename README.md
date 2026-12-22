@@ -245,6 +245,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_EVENT_RETENTION_DAYS` / `DIVERSIFY_EVENT_MAX_ROWS` | `30` / `50000` | Event log retention; audit entries are trimmed only by the row cap. |
 | `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |
 | `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
+| `DIVERSIFY_SEC_CONTACT` | unset | The contact SEC EDGAR asks for, sent to it as the User-Agent. Unset: companies' market caps are off ([docs/MARKET_DATA.md](docs/MARKET_DATA.md)). |
 | `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |
 | `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |
 

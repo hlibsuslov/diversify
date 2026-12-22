@@ -1,9 +1,11 @@
-import { PencilIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { basketChains, CASH, itemChain, type Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { Badge } from "@/components/ui/badge";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useMenuAction } from "@/hooks/use-menu-action";
 import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { classMix } from "./stock-mix-note";
@@ -14,14 +16,16 @@ interface Props {
   usedBy: number;
   onEdit: (b: Basket) => void;
   onDelete: (b: Basket) => void;
+  onDuplicate: (b: Basket) => void;
   /** An unsaved draft of this basket is kept in this browser. */
   draft?: boolean;
   /** A small line above the name, such as the basket's sector. */
   eyebrow?: string;
 }
 
-export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }: Props) {
+export function BasketCard({ basket, usedBy, onEdit, onDelete, onDuplicate, draft, eyebrow }: Props) {
   const t = useT();
+  const { trigger, choose, afterClose } = useMenuAction();
   const mix = classMix(useTokensOnChains(basket.items.filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, basket), address: i.token }))));
   const chains = basketChains(basket).length;
   return (
@@ -40,9 +44,23 @@ export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }:
           <Button variant="ghost" size="icon-sm" aria-label={t("baskets.card.edit", { name: basket.name })} onClick={() => onEdit(basket)}>
             <PencilIcon />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={t("baskets.card.delete", { name: basket.name })} onClick={() => onDelete(basket)}>
-            <Trash2Icon />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={trigger} variant="ghost" size="icon-sm" aria-label={t("baskets.card.more", { name: basket.name })}>
+                <EllipsisVerticalIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
+              <DropdownMenuItem onSelect={choose(() => onDuplicate(basket))}>
+                <CopyIcon />
+                {t("common.duplicate")}
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={choose(() => onDelete(basket))}>
+                <Trash2Icon />
+                {t("common.delete")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

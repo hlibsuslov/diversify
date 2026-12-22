@@ -14,6 +14,7 @@ export const qk = {
   tokenAccounts: (walletId: string) => ["wallets", walletId, "token-accounts"] as const,
   tokens: (q: Partial<TokenQuery>) => ["tokens", "list", q] as const,
   tokensAll: ["tokens"] as const,
+  watchlist: ["watchlist"] as const,
   representations: (query: string) => ["tokens", "representations", query] as const,
   token: (chain: string, address: string) => ["tokens", "one", chain, address] as const,
   liquidity: (tokens: readonly object[]) => ["liquidity", tokens] as const,

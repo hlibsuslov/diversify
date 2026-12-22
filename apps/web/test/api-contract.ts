@@ -106,6 +106,7 @@ import {
   TokenAccounts,
   TokenImport,
   TokenPage,
+  Watchlist,
   TokenPatch,
   TradingModeChange,
   VaultBackup,
@@ -622,6 +623,18 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/tokens/import", body: { chain: "ethereum", address: EVM_ADDRESS } },
       { path: "/tokens/import", body: { chain: "ethereum", address: ethToken(s).address } },
     ],
+  },
+  "GET /watchlist": { declared: "Watchlist", schema: Watchlist, samples: () => [{ path: "/watchlist" }] },
+  "POST /watchlist": {
+    declared: "Watchlist",
+    schema: Watchlist,
+    input: Watchlist,
+    samples: (s) => [{ path: "/watchlist", body: { tokens: [{ chain: "ethereum", address: ethToken(s).address }] } }],
+  },
+  "DELETE /watchlist/:chain/:address": {
+    declared: "Watchlist",
+    schema: Watchlist,
+    samples: (s) => [{ path: `/watchlist/ethereum/${ethToken(s).address}` }],
   },
   "POST /tokens/sync": {
     declared: "z.object({ added: z.number() })",

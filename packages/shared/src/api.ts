@@ -240,7 +240,7 @@ export const TokenMarket = z.object({
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
 /** Who measured a market figure. `simulator`: the built-in test chain's fixed numbers. */
-export const MarketSource = z.enum(["coingecko", "dexscreener", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
+export const MarketSource = z.enum(["coingecko", "dexscreener", "defillama", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
 export type MarketSource = z.infer<typeof MarketSource>;
 
 /**
@@ -262,8 +262,23 @@ export const MarketQuote = z.object({
   marketCapSource: MarketSource.optional(),
   /** The date the shares outstanding are as of (the filing's cover page). */
   sharesAsOf: Iso.optional(),
+  /**
+   * Why a stock has no company market cap: `off`: the operator set no contact for SEC EDGAR, so it is not asked; `pending`: not asked
+   * yet; `unreported`: EDGAR has no current count for the company (a foreign filer, several share classes).
+   */
+  marketCapMissing: z.enum(["off", "pending", "unreported"]).optional(),
 });
 export type MarketQuote = z.infer<typeof MarketQuote>;
+
+/** How many tokens the owner may add to the watchlist on Home. */
+export const MAX_WATCHED = 12;
+/** What the server keeps at most: lists brought over from several browsers may add up to more than MAX_WATCHED, and none is dropped. */
+export const MAX_WATCHED_KEPT = 200;
+export const WatchToken = z.object({ chain: ChainKey, address: z.string().min(20).max(120) });
+export type WatchToken = z.infer<typeof WatchToken>;
+/** The tokens the owner follows, in the owner's order. Their figures are refreshed before the rest of the catalog. */
+export const Watchlist = z.object({ tokens: z.array(WatchToken).max(MAX_WATCHED_KEPT) });
+export type Watchlist = z.infer<typeof Watchlist>;
 
 /** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
 export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
@@ -508,7 +523,13 @@ export const BasketInput = z.object({
     }, "A token can be listed once, as an item or as one alternative"),
 });
 export type BasketInput = z.infer<typeof BasketInput>;
-export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
+/**
+ * In the answer to an edit only: the strategies it took from one chain to several, whose "Moves between chains" it turned off (ADR 0011).
+ * Left out when there are none.
+ */
+export const MovesTurnedOff = z.array(z.object({ strategyId: Id, name: z.string() }));
+
+export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso, movesTurnedOff: MovesTurnedOff.optional() });
 export type Basket = z.infer<typeof Basket>;
 
 /** One saved edit of a basket's tokens or weights: what it held before and what it holds now. Tokens are addresses; names come from the catalog. */
@@ -825,6 +846,7 @@ export const Strategy = StrategyInput.extend({
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
+  movesTurnedOff: MovesTurnedOff.optional(),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
