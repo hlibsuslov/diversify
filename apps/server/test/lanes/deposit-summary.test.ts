@@ -1,6 +1,9 @@
 import type { ActivityFeedPage, BridgeOp, BridgeState, Deposit, DepositSplit, DepositSummary } from "@diversify/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { insertBridgeOp, laneBatchId, listBridgeOps, usualTransferSec } from "../../src/db/bridge-store.ts";
+import { creditConversion } from "../../src/engine/conversion.ts";
+import { settleUnspent } from "../../src/engine/settlement.ts";
+import { queueWithdrawal } from "../../src/engine/withdrawals.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { directWorld, reservedElsewhere, solToken, units, type DirectWorld } from "./direct-rig.ts";
@@ -12,7 +15,7 @@ import { depositOf, stable } from "./rig.ts";
 let w: DirectWorld;
 afterEach(() => w.rig.close());
 const store = () => w.rig.app.store;
-const none: DepositSummary = { takenUsd: 0, boughtUsd: 0, buyingUsd: 0, waitingUsd: 0, keptUsd: 0, needsYouUsd: 0 };
+const none: DepositSummary = { takenUsd: 0, boughtUsd: 0, buyingUsd: 0, waitingUsd: 0, keptUsd: 0, needsYouUsd: 0, untracedUsd: 0 };
 const list = async () => (await w.rig.call<{ items: Deposit[] }>("GET", "/api/deposits?limit=50")).body.items;
 const summary = async (id: string) => (await list()).find((d) => d.id === id)?.summary;
 const parts = async (id: string) =>
@@ -26,8 +29,10 @@ function put(on: "sol" | "bnb", dollars: number): string {
 }
 
 /** A batch on Solana that takes everything spendable there and hands `usd` to one buy each. */
-function batch(buys: number[], over: { cashBps?: number } = {}) {
-  const credits = store().spendableCredits(w.strategy.id, w.sol.id);
+function batch(buys: number[], over: { cashBps?: number; on?: "sol" | "bnb"; params?: Record<string, unknown>; assetOut?: string } = {}) {
+  const on = w[over.on ?? "sol"];
+  const credits = store().spendableCredits(w.strategy.id, on.id);
+  const asset = credits[0]!.asset;
   const total = credits.reduce((n, c) => n + BigInt(c.amount), 0n);
   const id = `b${Math.random().toString(36).slice(2)}`;
   store().consumeCredits(
@@ -45,7 +50,7 @@ function batch(buys: number[], over: { cashBps?: number } = {}) {
         { token: solToken(0), shareBps: 10_000 - cashBps, targetWeightBps: 10_000 - cashBps },
         ...(cashBps ? [{ token: "cash", shareBps: cashBps, targetWeightBps: cashBps }] : []),
       ],
-      pot: { [stable("solana", "USDT")]: total.toString() },
+      pot: { [asset]: total.toString() },
     },
   });
   const ids = buys.map(
@@ -57,13 +62,14 @@ function batch(buys: number[], over: { cashBps?: number } = {}) {
         depositId: null,
         parentId: null,
         toAddress: null,
-        chain: "solana",
-        walletId: w.sol.id,
+        chain: on.chain,
+        walletId: on.id,
         strategyId: w.strategy.id,
         batchId: id,
-        assetIn: stable("solana", "USDT"),
-        assetOut: solToken(i),
-        amountIn: units("solana", usd).toString(),
+        assetIn: asset,
+        assetOut: over.assetOut ?? solToken(i),
+        amountIn: units(on.chain, usd).toString(),
+        params: over.params,
       })!.id,
   );
   return { id, ids, status: (n: number, s: string) => store().db.prepare("UPDATE executions SET status = ? WHERE id = ?").run(s, ids[n]!) };
@@ -128,6 +134,113 @@ describe("a deposit's summary", () => {
     expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 10 });
     state("RECOVERY_REQUIRED");
     expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 7, needsYouUsd: 3 });
+  });
+
+  it("money that came back from a buy is what the next buy made of it, however often it went round", async () => {
+    w = await directWorld({ on: false });
+    const id = w.deposit("sol", 10);
+    store().setDepositUsd(id, 10);
+    for (let round = 0; round < 40; round++) {
+      const b = batch([10]);
+      b.status(0, "failed");
+      settleUnspent(store(), store().getExecution(b.ids[0]!)!, "no route");
+    }
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 10 });
+    const last = batch([10]);
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, buyingUsd: 10 });
+    last.status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
+    expect(await parts(id)).toEqual([["solana", "bought", 10]]);
+  });
+
+  it("two deposits whose returned money was bought together are each bought once", async () => {
+    w = await directWorld({ on: false });
+    const [a, b] = [put("sol", 6), put("sol", 3)];
+    const first = batch([6, 3]);
+    first.status(0, "confirmed");
+    first.status(1, "failed");
+    settleUnspent(store(), store().getExecution(first.ids[1]!)!, "x");
+    const c = put("sol", 3);
+    batch([6]).status(0, "confirmed");
+    for (const [id, usd] of [
+      [a, 6],
+      [b, 3],
+      [c, 3],
+    ] as const)
+      expect(await summary(id)).toEqual({ ...none, takenUsd: usd, boughtUsd: usd });
+  });
+
+  it("money that arrived is what the other chain's buys made of it; an arrival the books don't have can't be followed", async () => {
+    w = await directWorld();
+    const id = put("sol", 10);
+    const owed = reservedElsewhere(w);
+    const op = laneOp("DELIVERED");
+    store().consumeCredits(
+      owed.map((c) => c.id),
+      laneBatchId(op),
+    );
+    batch([7]).status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 7, untracedUsd: 3 });
+    store().addCredit({
+      strategyId: w.strategy.id,
+      walletId: w.bnb.id,
+      depositId: null,
+      asset: stable("bsc", "USDT"),
+      amount: units("bsc", 2.98).toString(),
+      transferredFrom: op,
+    });
+    expect(await parts(id)).toEqual([
+      ["solana", "bought", 7],
+      ["bsc", "arrived", 3],
+    ]);
+    batch([2.98], { on: "bnb" }).status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
+    expect(await parts(id)).toEqual([
+      ["solana", "bought", 7],
+      ["bsc", "bought", 3],
+    ]);
+  });
+
+  it("a conversion is no purchase: its money waits until the asset itself is bought", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    const b = batch([10], { params: { convertFor: solToken(0) }, assetOut: stable("solana", "USDC") });
+    store().db.prepare("UPDATE executions SET status = 'confirmed', actual_out = '9990000' WHERE id = ?").run(b.ids[0]!);
+    creditConversion(store(), store().getExecution(b.ids[0]!)!, { simulated: false });
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 10 });
+    batch([9.99]).status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
+  });
+
+  it("a failed buy nobody can tell the end of needs the owner; money the wallet never had is not buying", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    const b = batch([10]);
+    store()
+      .db.prepare("UPDATE executions SET status = 'failed', txs = ? WHERE id = ?")
+      .run(JSON.stringify([{ label: "swap", state: "expired", signed: { hash: "h" } }]), b.ids[0]!);
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, needsYouUsd: 10 });
+    expect(await parts(id)).toEqual([["solana", "unsettled", 10]]);
+    const short = put("sol", 10);
+    const c = batch([10], { params: { unbackedAmount: "4000000" } });
+    c.status(0, "failed");
+    settleUnspent(store(), store().getExecution(c.ids[0]!)!, "x");
+    expect(await summary(short)).toEqual({ ...none, takenUsd: 10, waitingUsd: 6, untracedUsd: 4 });
+  });
+
+  it("a withdrawal that took a part of a deposit leaves the rest where it is", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    queueWithdrawal(store(), w.rig.app.bus, w.sol, {
+      asset: stable("solana", "USDT"),
+      amount: "4000000",
+      to: store().getWallet(w.spare[0]!)!.address,
+      mode: "paper",
+      committed: 4_000_000n,
+    });
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 6 });
+    batch([6]).status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 6 });
   });
 
   it("a strategy that takes half says half; one set aside as too small is taken and nothing else; the feed says the same as the list", async () => {
