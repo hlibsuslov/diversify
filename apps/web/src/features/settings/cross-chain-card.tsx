@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { InfoIcon, RouteIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { Settings } from "@diversify/shared";
@@ -7,7 +7,9 @@ import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useSetCrossChain } from "@/hooks/use-settings";
 import { normalizeDecimal } from "@/lib/format";
+import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { useSearchParams } from "react-router";
 import { ChainLanesDialog } from "./chain-lanes-dialog";
 import { CrossChainPreviewDialog } from "./cross-chain-preview-dialog";
 import { NumberInput } from "./settings-form";
@@ -32,7 +34,14 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
   const mutation = useSetCrossChain();
   const [confirmOn, setConfirmOn] = useState(false);
   const [confirmLanes, setConfirmLanes] = useState(false);
-  const [fee, setFee] = useState(String(cc.maxBridgeFeePct));
+  // A waiting sum links here with the limit that would let it go: filled in, saved only by the owner.
+  const [params] = useSearchParams();
+  const asked = pctOf(params.get("bridgeFee") ?? "", 5);
+  const suggested = asked !== null && asked > cc.maxBridgeFeePct ? asked : null;
+  const [fee, setFee] = useState(String(suggested ?? cc.maxBridgeFeePct));
+  useEffect(() => {
+    if (suggested !== null) document.getElementById("cc-fee")?.focus({ preventScroll: true });
+  }, [suggested]);
   const [gain, setGain] = useState(String(cc.minGainPct));
   const [inTransit, setInTransit] = useState(String(cc.maxInTransitUsd));
   const [daily, setDaily] = useState(String(cc.dailyTransferUsd));
@@ -105,7 +114,17 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
             }
           />
         </SettingsRow>
-        <SettingsRow inline label={t("settings.crossChain.maxFee")} help={t("settings.crossChain.maxFeeHelp")} htmlFor="cc-fee" error={errors.fee}>
+        <SettingsRow
+          inline
+          label={t("settings.crossChain.maxFee")}
+          help={
+            suggested === null
+              ? t("settings.crossChain.maxFeeHelp")
+              : t("settings.crossChain.maxFeeFor", { pct: formatPct(suggested, { digits: 1 }), usd: formatUsd(Number(params.get("for"))) })
+          }
+          htmlFor="cc-fee"
+          error={errors.fee}
+        >
           <NumberInput id="cc-fee" mode="decimal" value={fee} invalid={Boolean(errors.fee)} suffix="%" onChange={setFee} />
         </SettingsRow>
         <SettingsRow inline label={t("settings.crossChain.minGain")} help={t("settings.crossChain.minGainHelp")} htmlFor="cc-gain" error={errors.gain}>

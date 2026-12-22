@@ -1132,6 +1132,7 @@ export const uk: typeof en = {
       nativeSpent: "{symbol} на цій адресі теж іде на купівлі.",
     },
     wait: {
+      feeWhy: "Переказ {usd} коштує близько {cost}, це {costPct} суми; ваш ліміт {pct}",
       sizeUnknown: "Ще замало для переказу",
       potSize: "{have} із щонайменше {need} для купівлі",
       feeUnknown: "Переказ зараз коштує понад ваш ліміт",
@@ -1183,6 +1184,7 @@ export const uk: typeof en = {
       moveNever: "Надішліть {usd} одним переказом. Частка {chain} не переїде в межах ліміту комісії.",
       moveUnknown: "Надішліть {usd} одним переказом. Друга частка чекає, доки її буде вигідно переміщати.",
       own: "Надсилатиму в кожну мережу",
+      movesOff: "Перекази між мережами вимкнено для {names}. Увімкніть їх у налаштуваннях стратегії.",
       newChain: "Нове для «{name}»: {chain}",
       newChainMany: "Нове для {names}: {chain}",
       every:
@@ -1225,6 +1227,7 @@ export const uk: typeof en = {
       on: "Перекази між мережами увімкнено",
       off: "Перекази між мережами вимкнено",
     },
+    feeWait: { raise: "Підняти ліміт до {pct}", send: "Копіювати адресу {chain}", spend: "Купити в {chain}, без переказів" },
     laneProposal: {
       takes: "Прибуде",
       about: "приблизно за {min} хв",
@@ -1891,6 +1894,7 @@ export const uk: typeof en = {
     },
   },
   baskets: {
+    sameCompany: { text: "{symbol} у мережі {chain}: та сама компанія ({who}), близько {cost} за купівлю, друга мережа не потрібна.", use: "Взяти {symbol}" },
     finder: {
       trigger: "Знайти актив",
       title: "Знайти актив",
@@ -3329,6 +3333,7 @@ export const uk: typeof en = {
       enable: "Дозволити міст для USDC",
       enableHelp: "Кожен міст усе одно потребує вашого схвалення.",
       maxFee: "Ліміт комісії мосту",
+      maxFeeFor: "З лімітом {pct} переказ {usd} піде. Збережіть, щоб застосувати.",
       maxFeeHelp: "Найбільша комісія мосту як частка суми, 0–5%.",
       minGain: "Мінімальна вигода",
       minGainHelp: "Найменша вигода маршруту між мережами проти місцевої купівлі, 0–50%.",
@@ -3843,6 +3848,8 @@ export const uk: typeof en = {
       scheduled: "Чекає покупки за розкладом",
       nextAt: "наступна покупка {at}",
       buying: "Купується",
+      unsettled: "Перевірте покупку: її обмін не вдається підтвердити",
+      untraced: "Далі не відстежується",
       bought: "Куплено",
       returned: "Повернуто в накопичення: покупка не вдалася",
       held: "Чекає на {chain}",
@@ -3864,6 +3871,7 @@ export const uk: typeof en = {
         taken: "Взято {usd} з {of}",
         bought: "{usd} куплено",
         waiting: "{usd} чекає",
+        untraced: "{usd} не відстежено",
         kept: "{usd} залишено",
       },
     },

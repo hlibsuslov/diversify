@@ -120,7 +120,8 @@ export interface RepairResult {
   applied: number;
 }
 
-const ACTIVE = new Set(["pending", "quoted", "simulated", "signed", "submitted", "held"]);
+/** Statuses of a buy still at work. */
+export const ACTIVE = new Set(["pending", "quoted", "simulated", "signed", "submitted", "held"]);
 const TERMINAL_UNCONFIRMED = new Set(["failed", "skipped", "cancelled"]);
 
 function audit(store: Store, e: ExecutionRow): LegAudit {

@@ -46,7 +46,7 @@ test("the strategy shows its proposal, and its own switch holds its moves", asyn
   const move = strategy.getByRole("radio", { name: t("strategies.send.move") });
   const own = strategy.getByRole("radio", { name: t("strategies.send.own") });
   await expect(move).toBeChecked();
-  await own.check();
+  await own.click();
   await expect(page.getByText(t("strategies.laneSwitch.off"))).toBeVisible();
   await expect(own).toBeChecked();
 
