@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AssetCatalogRow } from "@diversify/shared";
-import {
-  catalogCost,
-  catalogStatus,
-  defaultBuyUsd,
-  followsName,
-  matchesSearch,
-  minBuyShown,
-  typicalSliceUsd,
-} from "../src/features/baskets/asset-catalog-model";
+import { catalogCost, catalogStatus, followsName, matchesSearch, minBuyShown, typicalSliceUsd } from "../src/features/baskets/asset-catalog-model";
+import { DEFAULT_BATCH_USD } from "../src/features/baskets/basket-liquidity.ts";
 import { mockCatalog } from "../src/dev/mock-catalog";
 
 const rows = (kind: "etf" | "commodity", theme?: "leveraged", buyUsd = 5) => mockCatalog({ kind, ...(theme && { theme }), buyUsd, limit: 50, offset: 0 }).rows;
@@ -45,11 +38,11 @@ describe("asset catalog", () => {
     expect(minBuyShown(row("etf:SPY", 0.5), 0.5)).toBeNull();
   });
 
-  it("prices the list at the strategy's typical slice, else $5", () => {
-    expect(defaultBuyUsd(undefined)).toBe(5);
-    expect(typicalSliceUsd(false, 100, 4)).toBeUndefined();
-    expect(typicalSliceUsd(true, 10, 4)).toBe(2.5);
-    expect(typicalSliceUsd(true, 3, 4)).toBe(0.75);
+  it("prices the list at an even share of the batch: the strategy's, else $5", () => {
+    expect(DEFAULT_BATCH_USD).toBe(5);
+    expect(typicalSliceUsd(DEFAULT_BATCH_USD, 1)).toBe(5);
+    expect(typicalSliceUsd(10, 4)).toBe(2.5);
+    expect(typicalSliceUsd(3, 4)).toBe(0.75);
   });
 
   it("finds a row by ticker or by what it follows", () => {

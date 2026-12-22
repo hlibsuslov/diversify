@@ -2,6 +2,7 @@ import type { ChainKey } from "./chains.ts";
 import { liquidityProfile } from "./liquidity.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 import {
+  type MeasureWait,
   type MinBuy,
   type PlacementCheck,
   type PlacementContext,
@@ -24,13 +25,14 @@ export const BETTER_VENUE_MIN_PCT = 0.5;
 export interface PlacementFacts {
   tradability: Tradability | null;
   native: boolean | null;
-  stock: { provider: string; multiplier: number | null } | null;
+  stock: { provider: string; multiplier: number | null; unlistedSince?: string | undefined } | null;
   /** All pools against stablecoins and majors, USD. */
   poolsUsd: number | null;
   /** As in PlacementCandidate. */
   minBuy?: MinBuy | null;
   queued: boolean;
   position: number | null;
+  wait?: MeasureWait | null;
 }
 
 type Why = NonNullable<PlacementOption["why"]>;
@@ -160,10 +162,12 @@ export function comparePlacements(
       checkedAt: profile.checkedAt,
       session: f.stock && t ? (isUsMarketOpen(new Date(t.checkedAt)) ? "open" : "closed") : null,
       premiumPct: told ? premiumOf(t, f.stock, ctx.buyUsd) : null,
+      unlisted: f.stock?.unlistedSince !== undefined,
       betterVenue: told ? betterVenueOf(t, ctx.buyUsd) : null,
       minBuy: byPool ? null : (f.minBuy ?? null),
       queued: f.queued,
       position: f.position,
+      wait: f.wait ?? null,
     };
   });
 }

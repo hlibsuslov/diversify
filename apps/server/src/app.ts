@@ -30,6 +30,7 @@ import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
+import { selfCheck } from "./engine/self-check.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
 import { TelegramBot } from "./notify/telegram.ts";
 import { TokenCatalog } from "./tokens/catalog.ts";
@@ -204,7 +205,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     auth,
     passwords: new PasswordGate(),
     autoUnlocked,
-    providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
+    providerStatus: () => [...catalog.references.status(), ...chains.providerStatus(), ...catalog.sources()],
     loops: () => {
       const now = Date.now();
       const age = (at: number | null) => (at === null ? null : Math.max(0, Math.round((now - at) / 1000)));
@@ -249,10 +250,16 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       }, 1000);
       timers.push(watchReady);
       timers.push(setInterval(() => void market.tick(), MARKET_TICK_MS));
-      // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
-      timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
+      // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode), or a failed try's pause ends.
+      timers.push(setInterval(() => void catalog.syncRanks(), 60_000));
       timers.push(setInterval(() => void catalog.refreshStocks(), 3600_000));
       timers.push(setInterval(() => void catalog.refreshFunds(), 3600_000));
+      timers.push(setInterval(() => catalog.checkSources(), 3600_000));
+      const known = () =>
+        void selfCheck({ store, chains, prices, liquidity, bus }).catch((err) =>
+          bus.log("warn", "selfcheck", `The daily check of known assets stopped: ${(err as Error).message}`),
+        );
+      if (config.mode === "always" && (["ethereum", "bsc", "solana"] as const).some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {

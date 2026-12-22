@@ -26,6 +26,7 @@ const profile = (chain: "solana" | "bsc", address: string, grade: ProfileView["g
   token: address,
   grade,
   buyCostPct,
+  stale: false,
 });
 const profiles = [profile("solana", "costly", "thin", 1.2), profile("bsc", "dead", "none", null)];
 const user = (id: string) =>
@@ -50,6 +51,13 @@ describe("basketFacts", () => {
 
   it("calls a halted token unbuyable whatever its market says", () => {
     expect(basketFacts(basket, [token("big", "solana", true)], [], [], 100).assets[0]).toMatchObject({ symbol: "BIG", issue: "halted" });
+  });
+
+  it("marks a token gone from its issuer's list, which is still bought, and a cost of an earlier day", () => {
+    const gone = { ...token("big", "solana"), stock: { halted: false, unlistedSince: "2026-12-22T00:00:00.000Z" } } as unknown as Token;
+    const old = { ...profile("solana", "big", "ok", 0.4), stale: true };
+    const [first] = basketFacts(basket, [gone], [old], [], 100).assets;
+    expect(first).toMatchObject({ symbol: "BIG", issue: "unlisted", costPct: 0.4, stale: true });
   });
 
   it("knows the chains of the assets", () => {
