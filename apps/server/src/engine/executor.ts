@@ -933,6 +933,11 @@ export class Executor {
       }
       return { quote: q, verdict, ask: asked };
     };
+    const feeLevel = this.feeLevel(e);
+    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
+    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
+    // Solana's fee estimate takes two of Jupiter's paced requests when its 30 s are over: made now, it doesn't age the quote it is held against.
+    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel).catch(() => undefined);
     const first = await fairQuote(ask);
     let { quote, verdict } = first;
     ask = first.ask;
@@ -1051,9 +1056,6 @@ export class Executor {
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
-    const feeLevel = this.feeLevel(e);
-    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
-    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     // An approval that landed in an earlier try is among the fees paid; the next one needs its own only for another venue (seen in `txs`).
     const approved = e.txs.some((t) => t.label === "approve" && t.state === "confirmed");
     const guardFees = async (extra: { transfers?: number; swaps?: number; approved?: boolean } = {}) =>

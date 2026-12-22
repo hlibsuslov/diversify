@@ -49,6 +49,8 @@ export interface SpeedOptions {
   metisRate?: number;
   /** Hours since the tokens' last analysis. */
   analysedHoursAgo?: number;
+  /** How long one Jupiter request takes, in ms. */
+  jupiterMs?: number;
   /** Money of an earlier batch too small for a buy, kept for a token: the scheduler looks at it every 5 s. */
   kept?: boolean;
 }
@@ -235,7 +237,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     const kind = url.pathname.endsWith("/swap/v2/order") ? "order" : url.pathname.includes("/tokens/") ? "search" : url.pathname.split("/").at(-1)!;
     if (url.hostname !== "api.jup.ag") return json({ error: `not faked: ${url.hostname}` }, 503);
     jupiter[kind] = (jupiter[kind] ?? 0) + 1;
-    await wait(JUPITER_MS);
+    await wait(o.jupiterMs ?? JUPITER_MS);
     if (kind === "quote") return json(quoteOf(url.searchParams));
     if (kind === "order") {
       const a = o.order?.(url.searchParams) ?? { status: 400, body: { error: "Failed to get quotes" } };

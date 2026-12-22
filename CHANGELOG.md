@@ -41,7 +41,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **A token's daily risk analysis no longer holds up its buy**: it is made again once the batch is done. The flags are for reading and
   never decided a buy; a strategy with a minimum of liquidity still gets fresh market data first.
 - **A Solana transaction in flight is looked at every half second** for its first 15 seconds instead of every 1.5 s, shared between
-  wallets so a public RPC's limits hold: a buy and its forward each end about 2 s sooner.
+  wallets so a public RPC's limits hold: a buy and its forward each end about a second sooner.
+- **A buy's network fee is estimated before its quote**, so on a slow Jupiter the quote no longer ages past 5 s and is not asked for twice.
 
 ### Fixed
 

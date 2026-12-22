@@ -21,5 +21,18 @@ describe("a batch of 16 buys and their forwards", () => {
         const r = await runBatch({ keyed, buys: 16, ...(busy ? { kept: true, analysedHoursAgo: 30 } : {}) });
         if (process.env.SPEED_OUT) appendFileSync(process.env.SPEED_OUT, `${line(`${keyed ? "keyed" : "keyless"}${busy ? " busy" : ""}`, r, 16)}\n`);
         expect(r.confirmed).toBe(32);
+        // A quote and a build per buy, and a fee estimate (two requests) per 30 s of the batch (docs/design/buy-speed.md).
+        expect(r.jupiterTotal).toBeLessThanOrEqual(16 * 2 + 2 * Math.ceil(r.seconds / 30));
+        expect(r.jupiter.order ?? 0).toBe(0);
+        // A public endpoint's limits: 100 requests in 10 s, 40 of one method.
+        expect(r.rpcPeak.all).toBeLessThan(100);
+        expect(r.rpcPeak.method).toBeLessThan(40);
       }, 120_000);
+
+  it("asks for no second quote on a slow Jupiter: the fee is estimated before the quote, not while it ages", async () => {
+    const r = await runBatch({ keyed: false, buys: 6, jupiterMs: 3_000 });
+    expect(r.confirmed).toBe(12);
+    // The estimate takes as many quotes as builds; the rest is one quote per buy.
+    expect(r.jupiter.quote).toBe(r.jupiter.swap);
+  }, 120_000);
 });
