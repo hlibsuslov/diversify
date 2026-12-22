@@ -9,6 +9,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (small pots buy)
+
+- "Most tokens per batch: Auto" no longer keeps money waiting because it is spread too thin, in every mode. A pot worth at least one
+  smallest buy buys as many tokens as it is worth, those most behind first; the rest go first next time, and what a token got beyond its
+  share is counted against it, so the weights come back. A set number, "all" and every limit work as before (ADR 0016).
+- Money moves to another chain only when it would buy something there; until then it waits where it landed and says so.
+
+### Added (small pots buy)
+
+- A pot too small to buy says what to send, in which coin and to which address, with the split of a deposit over the chains counted in:
+  in the strategy, the API (`topUp`) and `list_strategy_lanes`.
+
+### Fixed (small pots buy)
+
+- A move between chains whose transaction never landed, and which the engine sends again by itself, reads "didn't go through, trying
+  again" instead of a red error, and the next one starts at once instead of within 30 seconds.
+
 ### Added (faster Solana batches, off by default)
 
 - `DIVERSIFY_PARALLEL_LEGS`: up to four buys of one batch run at a time. Each claims its money, fee and rent before it asks for a price.

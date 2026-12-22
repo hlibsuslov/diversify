@@ -29,6 +29,8 @@ describe("a move's state", () => {
     expect(movePhase({ ...move, op: { ...op, state: "SETTLED" }, outcome: "returned" })).toBe("returned");
     expect(movePhase({ ...move, op: { ...op, state: "RECOVERY_REQUIRED" }, outcome: null })).toBe("needsYou");
     expect(movePhase({ ...move, op: { ...op, state: "FAILED" }, outcome: null })).toBe("failed");
+    expect(movePhase({ ...move, op: { ...op, state: "FAILED", retry: "pending" }, outcome: null })).toBe("retrying");
+    expect(movePhase({ ...move, op: { ...op, state: "FAILED", retry: "done" }, outcome: null })).toBe("retried");
     expect(movePhase({ ...move, outcome: "lost" })).toBe("failed");
   });
 });

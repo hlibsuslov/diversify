@@ -35,7 +35,8 @@ Not fees, and kept apart:
 
 Money kept for a token (held legs) pays for no other buy: counting it would let fees over time exceed the limit. So with **equal
 weights a shared budget buys nothing more** than `individual` (every buy costs the same share of itself); it helps baskets with
-small weights. The engine never raises a limit on its own: `executionMode` adaptive/economy wait and accumulate within it.
+small weights. The engine never raises a limit on its own: `executionMode` adaptive/economy wait and accumulate within it;
+with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016).
 
 ## The minimum deposit
 

@@ -22,6 +22,8 @@ export const MOVE_LOOK: Record<MovePhase, StatusLook> = {
   returned: { tone: "neutral", icon: Undo2Icon, label: "activity.move.state.returned" },
   needsYou: { tone: "warning", icon: TriangleAlertIcon, label: "activity.move.state.needsYou" },
   failed: { tone: "danger", icon: CircleXIcon, label: "activity.move.state.failed" },
+  retrying: { tone: "info", icon: ClockIcon, label: "activity.move.state.retrying" },
+  retried: { tone: "neutral", icon: Undo2Icon, label: "activity.move.state.retried" },
 };
 const PAPER_LOOK: StatusLook = { tone: "neutral", icon: BanIcon, label: "activity.paper" };
 
@@ -178,7 +180,11 @@ function MoveDetails({ move, lookups, onResolve }: { move: ActivityMove; lookups
                 <time dateTime={s.at} title={formatDateTime(s.at)} className="text-xs text-muted-foreground tabular-nums">
                   {new Date(s.at).toLocaleTimeString([], { hour12: false })}
                 </time>
-                <span className="min-w-0">{t(STEP_LABEL[s.key], { chain: s.key === "arrived" || s.key === "settled" ? dest : source })}</span>
+                <span className="min-w-0">
+                  {t(s.key === "failed" && op.retry ? "activity.move.step.notThrough" : STEP_LABEL[s.key], {
+                    chain: s.key === "arrived" || s.key === "settled" ? dest : source,
+                  })}
+                </span>
                 {txOf(s.key)}
               </li>
             ))}

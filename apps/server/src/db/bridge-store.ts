@@ -430,7 +430,33 @@ export function usualTransferSec(store: Store, from: ChainKey, to: ChainKey): nu
   return sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)]!) : null;
 }
 
-export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
+/**
+ * Whether a lane transfer that ended with its money still in the pot is tried again (BridgeOp.retry). It is not when the owner stopped
+ * it or never approved it, when a transaction of it reverted (its fee is gone), or when the switches keep the funder from starting another.
+ */
+export function moveRetry(store: Store, op: BridgeOpRow): "pending" | "done" | null {
+  if (op.kind !== "lane" || op.mode !== "live" || op.state !== "FAILED" || op.approvedBy === null || op.strategyId === null) return null;
+  if (op.sourceTxs.some((t) => t.state === "failed") || /^(Cancelled by the owner|Moves between chains were turned off)/.test(op.error ?? "")) return null;
+  const pair = [op.strategyId, op.sourceWalletId, op.sourceAsset, op.destChain] as const;
+  const next = store.db
+    .prepare(
+      `SELECT 1 FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND strategy_id = ? AND source_wallet_id = ? AND source_asset = ? AND dest_chain = ?
+       AND rowid > (SELECT rowid FROM bridge_ops WHERE id = ?) AND approved_by IS NOT NULL LIMIT 1`,
+    )
+    .get(...pair, op.id);
+  if (next) return "done";
+  const s = store.getStrategy(op.strategyId);
+  const { crossChain, killSwitch, tradingMode } = store.getSettings();
+  if (s?.lifecycle !== "active" || !s.laneTransfers || !crossChain.enabled || !crossChain.autoLanes || killSwitch || tradingMode !== "live") return null;
+  const owed = store.db
+    .prepare(
+      "SELECT 1 FROM credits WHERE strategy_id = ? AND wallet_id = ? AND asset = ? AND reserved_for_lane = ? AND batch_id IS NULL AND simulated = 0 LIMIT 1",
+    )
+    .get(...pair);
+  return owed ? "pending" : null;
+}
+
+export function publicBridgeOp(store: Store, op: BridgeOpRow): BridgeOp {
   const tx = (t: BridgeTxRecord) => ({ label: t.label, hash: t.signed.hash, state: t.state });
   return {
     id: op.id,
@@ -461,6 +487,7 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     deadlineAt: op.deadlineAt,
     note: op.note === null ? null : redactSecrets(op.note),
     error: op.error === null ? null : redactSecrets(op.error),
+    retry: moveRetry(store, op),
     dvfCode: transferErrorCode(op),
     resumeState: op.resumeState,
     createdBy: op.createdBy,

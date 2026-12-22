@@ -11,6 +11,7 @@ import {
   normalizeAsset,
   splitDeposit,
   StableCoin,
+  type TopUp,
 } from "@diversify/shared";
 import { leaseCovers } from "../db/lease-store.ts";
 import type { DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
@@ -205,6 +206,35 @@ function depositShares(store: Store, s: StrategyRow, lanes: { chain: ChainKey }[
   const cash = cashBps(active);
   if (cash > 0) shares.set(depositChain, (shares.get(depositChain) ?? 0) + cash);
   return { shares: [...shares].map(([chain, bps]) => ({ chain, bps })), cash };
+}
+
+/** Network fees move between this answer and the deposit: a buy's smallest size is taken this much larger, %. */
+const TOP_UP_ROOM_PCT = 5;
+
+/**
+ * The deposit that brings `missingUsd` more to a pot that waits for its size: what to send, in `coin`, to the address of the lane on
+ * `chain` (the strategy's own on one chain), so that what the split leaves in that pot is enough. Null when no such deposit would be taken.
+ */
+export function topUpFor(store: Store, s: StrategyRow, chain: ChainKey, coin: StableCoin, wait: { haveUsd: number; needUsd: number }): TopUp | null {
+  const lanes = store.lanesOf(s);
+  const walletId = lanes.length ? lanes.find((l) => l.chain === chain)?.walletId : s.walletId;
+  const wallet = walletId ? store.getWallet(walletId) : null;
+  if (!wallet?.enabled || wallet.role !== "deposit" || s.lifecycle !== "active" || !laneCoinsOf(s).has(coin)) return null;
+  const missingUsd = wait.needUsd * (1 + TOP_UP_ROOM_PCT / 100) - wait.haveUsd;
+  if (!(missingUsd > 0)) return null;
+  const { shares, cash } = lanes.length ? depositShares(store, s, lanes, chain) : { shares: [{ chain, bps: 10_000 }], cash: 0 };
+  // In millionths of a dollar, split exactly as a deposit is.
+  const stays = (cents: number): bigint => {
+    const amount = applyBps(BigInt(cents) * 10_000n, s.percentBps);
+    const here = splitDeposit(amount, shares, chain).find((p) => p.chain === chain)?.amount ?? 0n;
+    return here - (amount * BigInt(cash)) / 10_000n;
+  };
+  const wanted = BigInt(Math.ceil(missingUsd * 1e6 - 1e-6));
+  const bps = ((shares.find((x) => x.chain === chain)?.bps ?? 0) - cash) * s.percentBps;
+  if (bps <= 0) return null;
+  let cents = Math.max(1, Math.floor((missingUsd * 1e10) / bps), Math.ceil((s.minDepositUsd ?? 0) * 100 - 1e-9));
+  while (stays(cents) < wanted) cents++;
+  return { chain, address: wallet.address, coin, missingUsd: Math.ceil(missingUsd * 100 - 1e-9) / 100, depositUsd: cents / 100 };
 }
 
 function safeActiveBasket(store: Store, s: StrategyRow) {

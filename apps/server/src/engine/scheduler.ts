@@ -3,6 +3,7 @@ import {
   CASH,
   CHAINS,
   formatUnits,
+  laneCoinAddress,
   NATIVE,
   normalizeAsset,
   type BasketItem,
@@ -23,7 +24,9 @@ import { setAsideDust } from "./dust.ts";
 import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
-import type { WaitNote } from "./lane-waits.ts";
+import { relayStable } from "../chains/relay/contracts.ts";
+import { isRelayChain } from "./bridge-relay.ts";
+import type { PotNeed, WaitNote } from "./lane-waits.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers } from "./delivery.ts";
@@ -189,6 +192,8 @@ export class BatchScheduler {
   private waiting = new Map<string, string | null>();
   /** The code and figures of the last reason named per lane (because); used only while the lane waits for exactly that reason. */
   private coded = new Map<string, WaitNote>();
+  /** The views only asked about (shortOnArrival) and the reason named for each: never mixed with why a lane really waits. */
+  private asked = new WeakMap<StrategyRow, WaitNote | null>();
   private loop: Loop | null = null;
   private running = false;
   private readonly steps = new Steps();
@@ -573,21 +578,61 @@ export class BatchScheduler {
     const key = laneKey(s);
     const known = this.waiting.get(key);
     this.waiting.set(key, reason);
-    // A lane's wait is kept with its code and figures, so the panel says the same after a restart as before it.
-    if (s.lane && known !== reason) {
+    // A wait is kept with its code and figures, so the panel says the same after a restart as before it.
+    if (known !== reason) {
       const coded = this.coded.get(key);
-      const wait = reason === null ? null : coded?.reason === reason ? coded.wait : waitRecord("other");
+      const note: WaitNote | null = reason === null ? null : coded?.reason === reason ? coded : { reason, wait: waitRecord("other") };
       const stored = this.store.getKv<WaitNote>(potWaitKey(key));
-      if (stored?.reason !== reason || JSON.stringify(stored?.wait) !== JSON.stringify(wait))
-        if (stored || wait) this.store.setKv(potWaitKey(key), wait && { reason, wait });
+      if (JSON.stringify(stored) !== JSON.stringify(note)) this.store.setKv(potWaitKey(key), note);
     }
     return [];
   }
 
   /** Names a reason's code and figures, for the lane's wait record; the text is what the plan answers with. */
-  private because(s: StrategyRow, reason: string, code: WaitCode, figures: Partial<Omit<WaitRecord, "code">> = {}): string {
-    this.coded.set(laneKey(s), { reason, wait: waitRecord(code, figures) });
+  private because(s: StrategyRow, reason: string, code: WaitCode, figures: Partial<Omit<WaitRecord, "code">> = {}, oneToken = false): string {
+    const note: WaitNote = { reason, wait: waitRecord(code, figures), ...(oneToken ? { oneToken } : {}) };
+    if (this.asked.has(s)) this.asked.set(s, note);
+    else this.coded.set(laneKey(s), note);
     return reason;
+  }
+
+  /**
+   * What a lane's pot would still be short of for its first buy with `arrivingUsd` more in it, by the plan its batch would be made by; null
+   * when it would buy, or when it is not its size that would hold it. The schedule and the market are left out: they are not about the size.
+   */
+  async shortOnArrival(lane: StrategyRow, simulated: boolean, arrivingUsd: number): Promise<PotNeed | null> {
+    const s = { ...lane };
+    const pot = this.potCredits(s).filter((c) => c.simulated === simulated);
+    const coins = ["USDT", "USDC"] as const;
+    const asset =
+      pot.find((c) => coins.some((k) => laneCoinAddress(s.chain, k) === c.asset))?.asset ??
+      laneCoinAddress(s.chain, "USDT") ??
+      laneCoinAddress(s.chain, "USDC");
+    const decimals = asset && isRelayChain(s.chain) ? relayStable(s.chain, asset)?.decimals : undefined;
+    if (!asset || decimals === undefined || !(arrivingUsd > 0)) return null;
+    const arriving: CreditRow = {
+      id: "arriving",
+      strategyId: s.id,
+      walletId: s.walletId,
+      depositId: null,
+      asset,
+      amount: ((BigInt(Math.floor(arrivingUsd * 1e6)) * 10n ** BigInt(decimals)) / 1_000_000n).toString(),
+      simulated,
+      reservedFor: null,
+      createdAt: new Date().toISOString(),
+    };
+    const group = await this.potOf(s, [...pot, arriving], simulated);
+    const min = minBatchOf(s) ?? 0;
+    if (group.usd !== null && group.usd < min) return { minUsd: min, haveUsd: group.usd };
+    // Test money pays no fees: any size buys.
+    if (simulated) return null;
+    this.asked.set(s, null);
+    const plan = await this.plan(s, group, true, true);
+    const note = this.asked.get(s);
+    if (typeof plan !== "string" || note?.reason !== plan || note.wait.code !== "size") return null;
+    const { haveUsd, needUsd } = note.wait;
+    if (haveUsd === null || needUsd === null) return null;
+    return { minUsd: needUsd, haveUsd, ...(note.oneToken ? { oneToken: note.oneToken } : {}) };
   }
 
   /** Why a lane's pot waits, as last found, before or after a restart; null when nothing holds it. */
@@ -781,10 +826,8 @@ export class BatchScheduler {
       if (first && growing.length === waiting.length) {
         const list = growing.slice(0, 3).map((g) => g.text);
         const more = growing.length > 3 ? `, and ${growing.length - 3} more` : "";
-        return this.because(s, `Accumulating for the smallest order of their venue: ${list.join(", ")}${more}`, "size", {
-          haveUsd: first.haveUsd,
-          needUsd: first.needUsd,
-        });
+        const figures = { haveUsd: first.haveUsd, needUsd: first.needUsd };
+        return this.because(s, `Accumulating for the smallest order of their venue: ${list.join(", ")}${more}`, "size", figures, true);
       }
       const why = [...holds, ...growing].map((h) => h.text);
       return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${why.length ? ` (${why.join("; ")})` : ""}`;
@@ -1169,11 +1212,15 @@ export class BatchScheduler {
     // The refill is sized to cover it too.
     // Legs held for their size buy nothing now: they need no account and no refill.
     const buyingOf = (all: Leg[]) => all.filter((l) => !l.small);
-    const rentOf = spendFees ? await this.accountRent(s, buyingOf(legs), substitutes) : null;
+    // Asked only about the size, nothing else is read: no account, no quote for a refill.
+    const sizeOnly = this.asked.has(s);
+    const rentOf = spendFees && !sizeOnly ? await this.accountRent(s, buyingOf(legs), substitutes) : null;
     if (typeof rentOf === "string") return rentOf;
     const rentWanted = rentOf ? buyingOf(legs).reduce((sum, l) => sum + (rentOf.get(l.token) ?? 0n), 0n) : 0n;
     const refill =
-      spendFees && batchUsd !== null && buyingOf(legs).length > 0 ? await this.gasTopUp(s, pot, buyingOf(legs).length, spendFees, rentWanted) : null;
+      spendFees && !sizeOnly && batchUsd !== null && buyingOf(legs).length > 0
+        ? await this.gasTopUp(s, pot, buyingOf(legs).length, spendFees, rentWanted)
+        : null;
     if (refill && spendFees && batchUsd !== null) {
       const rest = spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
       const budget = legFeeUsd > 0 ? Math.floor(((feePct / 100) * batchUsd - refill.feeUsd) / legFeeUsd + 1e-9) : undefined;
@@ -1227,7 +1274,7 @@ export class BatchScheduler {
         const [token, { haveUsd, needUsd }] = nearest;
         const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
         const reason = `Accumulating: ${potLabel} in the pot; the largest share, ${symbol}, is ${usdText(haveUsd)} of the ${usdText(needUsd)} its venue's smallest order needs`;
-        return this.because(s, reason, "size", { haveUsd, needUsd });
+        return this.because(s, reason, "size", { haveUsd, needUsd }, true);
       }
       if (onlySmall) {
         const reason = `Accumulating: ${potLabel} in the pot, the share of each token is below the smallest buy (${usdText(input.minLegUsd ?? 0)}, network fee within ${feePct}%); it stays in the pot until the shares are worth a buy`;

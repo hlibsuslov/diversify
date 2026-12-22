@@ -118,7 +118,8 @@ export function strategyReadiness(
       symbol: token === CASH ? "cash" : (known?.symbol ?? null),
       weightBps: item.weightBps,
       rentNative: null,
-      owedUsd: owed.get(token) ?? null,
+      // Below zero it got more than its share: nothing is owed.
+      owedUsd: Math.max(0, owed.get(token) ?? 0) || null,
       kept: keptFor(token),
       reference: ref
         ? {

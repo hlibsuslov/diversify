@@ -251,6 +251,11 @@ export const BridgeOp = z.object({
   /** What the operation waits for, or why it stopped. */
   note: z.string().nullable(),
   error: z.string().nullable(),
+  /**
+   * A lane transfer that ended before any money left, with nothing lost: `pending`, the engine starts another for the same money;
+   * `done`, it did. Null: nobody retries it, or it didn't end that way. Absent from older servers.
+   */
+  retry: z.enum(["pending", "done"]).nullable().optional(),
   /** The error's public code (DVF-BRG-001, …; see ERROR_CODES); null when there is no error. */
   dvfCode: z.string().nullable().optional(),
   /** The state a recovery resumes into. */

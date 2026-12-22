@@ -39,7 +39,9 @@ import {
   StrategyFundResult,
   StrategyCreate,
   StrategyInput,
+  StableCoin,
   toFloat,
+  type TopUp,
   type BasketDiff,
   type BasketItem,
   type LaneOwed,
@@ -68,7 +70,7 @@ import { takeFromScanGap } from "../engine/scan-gaps.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, type OverAllocation, overAllocations, takesDeposit, usedByHandSince } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, type OverAllocation, overAllocations, takesDeposit, topUpFor, usedByHandSince } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
 import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
@@ -582,6 +584,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           laneRows.map((l) => l.chain),
         )
       : [];
+    const ownWait = laneRows.length || !pot.length ? null : app.scheduler.potWait(s);
     const over = new Map<string, number>();
     if (s.enabled) for (const o of overAllocations(app.store, s)) over.set(o.walletId, Math.max(over.get(o.walletId) ?? 0, o.percentBps));
     return {
@@ -589,8 +592,26 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       lanes,
       overAllocated: [...over].map(([walletId, percentBps]) => ({ walletId, percentBps })),
       lifecycle: lifecycleOf(app.store, s),
-      state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState },
+      state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState, topUp: topUpOf(s, s.chain, s.walletId, ownWait) },
     };
+  };
+
+  /** The deposit that ends a pot's wait for its size, in the coin the pot holds most of (one it takes, when it holds none). */
+  const topUpOf = (s: StrategyRow, chain: ChainKey, walletId: string, note: WaitNote | null): TopUp | null => {
+    if (!note || note.oneToken || (note.wait.code !== "size" && note.wait.code !== "pot")) return null;
+    const { haveUsd, needUsd } = note.wait;
+    if (haveUsd === null || needUsd === null) return null;
+    const held = (coin: StableCoin): number =>
+      app.store
+        .openCredits(s.id)
+        .filter((c) => c.walletId === walletId && c.reservedForLane === null && !c.simulated && c.asset === laneCoinAddress(chain, coin))
+        .reduce((sum, c) => sum + Number(c.amount), 0);
+    const coins = [...StableCoin.options].filter((c) => laneCoinAddress(chain, c)).sort((a, b) => held(b) - held(a));
+    for (const coin of coins) {
+      const topUp = topUpFor(app.store, s, chain, coin, { haveUsd, needUsd });
+      if (topUp) return topUp;
+    }
+    return null;
   };
 
   /**
@@ -641,14 +662,22 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         const of = waits.filter((x) => x.group.toChain === chain && x.group.asset === asset && chainOf(x.group.walletId, s) === from.chain);
         return (of.find((x) => !x.group.simulated) ?? of[0])?.note ?? null;
       };
+      const rowNote = (from: LaneOwed["from"]) => {
+        const note = noteOf(from);
+        return note && { reason: note.reason, wait: note.wait };
+      };
       const potEmpty = !credits.some((c) => c.walletId === lane?.walletId && c.reservedForLane === null);
       const waiting = await sum(proposed.filter((c) => c.toChain === chain));
+      const potNote = view && !potEmpty && s.lifecycle === "active" ? app.scheduler.potWait(view) : null;
+      // Owed money that waits for this pot counts in it already, so it leaves less to send. Nothing is asked for while money is on its way.
+      const coming = waits.find((x) => x.group.toChain === chain && !x.group.simulated && x.note.wait.code === "pot")?.note ?? null;
       out.push({
         chain,
+        topUp: lane && !inTransitUsd ? topUpOf(s, chain, lane.walletId, coming ?? potNote) : null,
         potUsd: usd,
         cashUsd,
         inTransitUsd,
-        potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (app.scheduler.potWait(view)?.wait ?? null),
+        potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (potNote?.wait ?? null),
         owed: [
           ...(waiting
             ? (() => {
@@ -667,14 +696,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
                 ];
               })()
             : []),
-          ...plan.waits.map((w) => ({ ...w, ...noteOf(w.from) })),
+          ...plan.waits.map((w) => ({ ...w, ...rowNote(w.from) })),
           ...plan.transfers.map((t) => ({
             from: t.from,
             toChain: chain,
             usd: t.usd,
             // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
             minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
-            ...(noteOf(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
+            ...(rowNote(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
           })),
         ],
       });

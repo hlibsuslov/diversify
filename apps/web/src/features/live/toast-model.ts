@@ -45,7 +45,7 @@ export function batchOutcome(trace: {
   };
 }
 
-export type MoveNews = "waits" | "arrived" | "returned" | "needsYou" | "failed";
+export type MoveNews = "waits" | "arrived" | "returned" | "needsYou" | "failed" | "retrying";
 
 /** What a move's state is worth saying; null while it is simply on its way. */
 export function moveNews(op: BridgeOp): MoveNews | null {
@@ -62,6 +62,7 @@ export function moveNews(op: BridgeOp): MoveNews | null {
       return "needsYou";
     case "FAILED":
       // One nobody approved moved nothing: declined, or expired before an answer.
+      if (op.retry) return op.retry === "pending" ? "retrying" : null;
       return op.approvedBy ? "failed" : null;
     default:
       return null;

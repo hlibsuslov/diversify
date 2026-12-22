@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { FundInfo } from "./funds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
-import { LaneWait, WaitRecord } from "./lanes.ts";
+import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
@@ -665,8 +665,8 @@ export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
 
 /**
  * How eagerly a strategy spends. instant: buys what is buyable now, within the strategy's limits (what strategies made before this
- * setting do). adaptive: buys the legs that are worth their network fee and accumulates the rest per token, each token's share kept
- * for it. economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
+ * setting do). adaptive: buys the legs that are worth their network fee; with a number of tokens or "all" it accumulates the rest per
+ * token, each token's share kept for it, and with "auto" it spends that money on the others and owes the rest (ADR 0016). economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
  * Absent on older strategies, which read back as "instant"; a new strategy starts on "adaptive".
  */
 export const ExecutionMode = z.enum(["instant", "adaptive", "economy"]);
@@ -840,9 +840,13 @@ export const StrategyState = z.object({
         inTransitUsd: z.number().nullable().default(0),
         /** Why what the lane's pot holds isn't spent yet; null when it holds nothing or nothing holds it. Absent from older servers. */
         potWait: WaitRecord.nullable().optional(),
+        /** The pot, with what is owed to it where that waits for it, is too small to buy: the deposit that fixes it. Null: none is known to. */
+        topUp: TopUp.nullable().optional(),
       }),
     )
     .default([]),
+  /** A single-chain strategy's own top-up (a lane has its own). Absent or null: its pot doesn't wait for size, or no deposit is known to fix it. */
+  topUp: TopUp.nullable().optional(),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 

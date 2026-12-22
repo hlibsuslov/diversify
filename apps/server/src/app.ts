@@ -149,6 +149,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     executor,
     onCredited: () => scheduler.wake(),
     onAwaited: (chain) => monitor.boost(chain),
+    onNeverLanded: () => laneFunder.wake(),
   });
   executor.walletsHeldByOthers = () => bridge.walletsHeld();
 

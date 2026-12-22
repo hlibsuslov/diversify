@@ -6,7 +6,7 @@ import { toFloat, type BridgeOp, type BridgeState } from "@diversify/shared";
  * chains have `kind: "lane"`, the owner's bridges are manual.
  */
 
-export type TransferPhase = "stopped" | "moving" | "done" | "failed";
+export type TransferPhase = "stopped" | "moving" | "done" | "failed" | "retried";
 
 const PHASE: Record<BridgeState, TransferPhase> = {
   PLANNED: "stopped",
@@ -23,8 +23,8 @@ const PHASE: Record<BridgeState, TransferPhase> = {
   FAILED: "failed",
 };
 
-/** stopped: waits for the owner; moving: the engine is on it; done and failed: over. */
-export const transferPhase = (op: BridgeOp): TransferPhase => PHASE[op.state];
+/** stopped: waits for the owner; moving: the engine is on it; done and failed: over; retried: over with nothing lost, and sent again by itself. */
+export const transferPhase = (op: BridgeOp): TransferPhase => (op.state === "FAILED" && op.retry ? "retried" : PHASE[op.state]);
 
 export const isLaneTransfer = (op: BridgeOp): boolean => op.kind === "lane";
 

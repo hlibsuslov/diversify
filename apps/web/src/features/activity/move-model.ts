@@ -1,16 +1,17 @@
 /** Pure rules of a move between chains as Activity and the pop-ups read it. */
 import { toFloat, type ActivityMove, type BridgeOp } from "@diversify/shared";
 
-export type MovePhase = "waits" | "moving" | "arrived" | "returned" | "needsYou" | "failed";
+export type MovePhase = "waits" | "moving" | "arrived" | "returned" | "needsYou" | "failed" | "retrying" | "retried";
 
-export function movePhase(move: Pick<ActivityMove, "outcome"> & { op: Pick<BridgeOp, "state"> }): MovePhase {
+export function movePhase(move: Pick<ActivityMove, "outcome"> & { op: Pick<BridgeOp, "state" | "retry"> }): MovePhase {
   if (move.outcome === "returned") return "returned";
   if (move.outcome === "arrived") return "arrived";
   if (move.outcome === "lost") return "failed";
   const { state } = move.op;
   if (state === "PLANNED") return "waits";
   if (state === "RECOVERY_REQUIRED" || state === "REQUOTE_REQUIRED") return "needsYou";
-  if (state === "FAILED") return "failed";
+  // Nothing was lost and the engine sends it again by itself: no failure (BridgeOp.retry).
+  if (state === "FAILED") return move.op.retry === "pending" ? "retrying" : move.op.retry === "done" ? "retried" : "failed";
   if (state === "SETTLED" || state === "DELIVERED") return "arrived";
   return "moving";
 }

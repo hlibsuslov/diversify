@@ -1167,6 +1167,7 @@ export const en = {
     wait: {
       feeWhy: "Moving {usd} costs about {cost}, {costPct} of it; your limit is {pct}",
       sizeUnknown: "Too small to move yet",
+      topUp: "Send {amount} {coin} on {chain} and it buys",
       potSize: "{have} of at least {need} to buy with",
       feeUnknown: "Moving costs more than your limit now",
       fee: "Moving costs {fee} now, over your {pct} limit",
@@ -1760,7 +1761,7 @@ export const en = {
       mostTokens:
         'The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
       executionMode:
-        "Adaptive buys the tokens whose share is worth its network fee and keeps the money of the others in the pot for them until it is. Instant buys what can be bought now and drops the legs that are too small. Economy waits until the fee is within half of your limit.",
+        'With a set number of tokens, or "all", Adaptive keeps the money of shares not yet worth their network fee for their tokens. Instant drops them. With Auto, both buy as many tokens as the money is worth, and the rest go first next time. Economy waits until the fee is within half of your limit.',
       maxFee: "A smaller buy waits in the pot until its fee fits.",
       minBatch: "Nothing is bought until the pot reaches this amount.",
       slippage: "How far the price may move while the swap confirms.",
@@ -3797,6 +3798,8 @@ export const en = {
         returned: "Returned",
         needsYou: "Needs you",
         failed: "Failed",
+        retrying: "Didn't go through, trying again",
+        retried: "Didn't go through, sent again",
         checking: "Checking",
       },
       step: {
@@ -3807,6 +3810,7 @@ export const en = {
         settled: "Settled",
         stopped: "Stopped",
         failed: "Failed",
+        notThrough: "Didn't go through",
       },
       got: "{amount} arrived",
       backGot: "{amount} came back",

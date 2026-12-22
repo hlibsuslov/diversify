@@ -19,6 +19,7 @@ import { potProgress } from "./overview-model";
 import { draftFromStrategy } from "./strategy-draft";
 import { laneTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
+import { TopUpLine } from "./top-up-line";
 import { waitText } from "./wait-text";
 
 /** Whether owed money may move at all, as the switches stand. Until the settings are read, only the strategy's own switch says no. */
@@ -123,6 +124,7 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
                 />
               )}
               {held && <p className="text-xs text-muted-foreground tabular-nums">{held.text}</p>}
+              {lane.topUp && <TopUpLine topUp={lane.topUp} />}
               <LaneTransit
                 strategyId={strategy.id}
                 chain={lane.chain}

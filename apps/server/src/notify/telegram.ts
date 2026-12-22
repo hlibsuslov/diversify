@@ -25,7 +25,7 @@ import {
 import { z } from "zod";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
-import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { getBridgeOp, moveRetry, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
@@ -1266,6 +1266,7 @@ export class TelegramBot {
     const op = getBridgeOp(this.deps.store, opId);
     if (!op || op.kind !== "lane" || op.mode !== "live") return null;
     const item = this.transferItem(op);
+    if (state === "FAILED" && moveRetry(this.deps.store, op)) return laneFinishedMessage("retrying", item, this.now());
     if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? transferReason(op.state, op.error) : null }, this.now());
     // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
     const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as
