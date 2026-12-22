@@ -1,5 +1,6 @@
 import {
   CHAINS,
+  COMMODITY_TOKENS,
   NATIVE,
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
@@ -112,6 +113,7 @@ export class TokenCatalog {
       if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
     }
     await this.refreshStocks(true);
+    await this.addPinnedCommodities();
     await this.refreshFunds();
     await this.syncRanks();
   }
@@ -143,6 +145,12 @@ export class TokenCatalog {
     await this.syncStocks().catch((err) => {
       this.bus.log("warn", "tokens.stocks", `Tokenized stocks not updated, keeping the previous ones: ${errorMessage(err)}`);
     });
+  }
+
+  /** The metal tokens pinned by address, read from the chain: no list may carry them, and the catalog offers them. */
+  private async addPinnedCommodities(): Promise<void> {
+    for (const c of COMMODITY_TOKENS)
+      if (this.chains.enabled(c.chain) && !this.store.getToken(c.chain, c.address)) await this.ensure(c.chain, c.address).catch(() => undefined);
   }
 
   /** The fund directory, once a day (tokens/funds.ts). Never throws. */

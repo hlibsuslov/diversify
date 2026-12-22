@@ -3,6 +3,7 @@ export * from "./amount.ts";
 export * from "./asset-catalog.ts";
 export * from "./asset-rows.ts";
 export * from "./share-identity.ts";
+export * from "./lookalikes.ts";
 export * from "./funds.ts";
 export { FUNDS_AS_OF } from "./funds-snapshot.ts";
 export * from "./api.ts";

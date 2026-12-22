@@ -23,7 +23,8 @@ export const ETF_TICKERS: ReadonlySet<string> = FUND_TICKERS;
  * `native: false` marks the issuer's own bridged copies (LayerZero OFT): listed by the issuer, still behind a bridge.
  * PAXG on Solana is Paxos' own Token-2022 issuance ("a Solana-native PAXG token"), not a copy.
  * Sources (read 2026-12-22): USDT0 deployments https://docs.usdt0.to/api/deployments, Paxos
- * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md and https://www.paxos.com/blog/bringing-paxg-to-solana.
+ * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md and https://www.paxos.com/blog/bringing-paxg-to-solana, Matrixdock
+ * https://www.matrixdock.com/xaum. Second source for each: CoinGecko's platforms; symbol and decimals read on chain the same day.
  */
 export const COMMODITY_TOKENS: readonly {
   chain: ChainKey;
@@ -79,10 +80,37 @@ export const COMMODITY_TOKENS: readonly {
     name: "PAX Gold",
     native: true,
   },
+  {
+    chain: "ethereum",
+    address: "0x2103e845c5e135493bb6c2a4f0b8651956ea8682",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
+  },
+  {
+    chain: "bsc",
+    address: "0x23ae4fd8e7844cdbc97775496ebd0e8248656028",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
+  },
+  {
+    chain: "solana",
+    address: "5aLhp9VnUEKcsdtkfsf2DUgpJfomx7GmYVny24dHUZoB",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
+  },
 ];
 
 /** Names an owner may type for a commodity's underlying. */
-export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", XAUT0: "XAU", PAXG: "XAU" };
+export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", XAUT0: "XAU", PAXG: "XAU", XAUM: "XAU" };
 
 export function commodityToken(chain: ChainKey, address: string) {
   // EVM addresses are case-free; Solana mints are not.

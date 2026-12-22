@@ -2,6 +2,7 @@ import type { Token } from "./api.ts";
 import { type AssetCatalogRow, type AssetTheme, THEMES_OF_KIND } from "./asset-catalog.ts";
 import { CHAIN_STABLES, type ChainKey } from "./chains.ts";
 import { fundOf, type Underlying, underlyingOf } from "./funds.ts";
+import { isLookalike } from "./lookalikes.ts";
 import { type AssetKind, assetKindOf, COMMODITY_TOKENS, commodityToken } from "./placement.ts";
 import { listingHold, sameShare, shareTicker } from "./share-identity.ts";
 import { STOCK_MARKET_CAP_RANK } from "./token-rank.ts";
@@ -117,7 +118,8 @@ const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address.toLo
 function coins(tokens: readonly Token[]): CatalogAsset[] {
   const byId = new Map<string, Token[]>();
   for (const t of tokens) {
-    if (t.assetClass !== "crypto" || !t.coingeckoId || t.rank === null || isStable(t) || assetKindOf(t) !== "crypto") continue;
+    if (isLookalike(t.chain, t.address) || t.assetClass !== "crypto" || !t.coingeckoId || t.rank === null || isStable(t) || assetKindOf(t) !== "crypto")
+      continue;
     byId.set(t.coingeckoId, [...(byId.get(t.coingeckoId) ?? []), t]);
   }
   return [...byId.entries()]

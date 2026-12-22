@@ -13,6 +13,7 @@ import {
   commodityToken,
   fundingPctOf,
   isBridgedCopy,
+  isLookalike,
   isUsMarketOpen,
   laneRoutes,
   listingHold,
@@ -108,7 +109,7 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     for (const { c, t } of held) {
       for (const other of store.sameAssetElsewhere(t)) {
         const o = store.getToken(other.chain, other.address);
-        if (o) add({ token: o, native: false, verified: o.verified, issuer: c.issuer });
+        if (o) add({ token: o, native: false, verified: o.verified && !isLookalike(o.chain, o.address), issuer: c.issuer });
       }
     }
     if (tokens.length === 0)

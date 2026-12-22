@@ -3,6 +3,7 @@ import {
   CHAINS,
   ChainKey,
   companyTickersByTier,
+  lookalikeKeys,
   MatchTier,
   MIN_CONTAINS,
   normalizeHeld,
@@ -161,14 +162,16 @@ export const exactAddress = (text: string): string => (/^0x/i.test(text.trim()) 
 /** Who vouches for each token (TrustTier in token-rank.ts): issuer list, a rank or CoinGecko id, or pinned in code; a list; nothing. */
 export function trustTierSql(): SqlPart {
   const pinned = pinnedTokenKeys();
+  const refused = lookalikeKeys();
   return {
     sql: `CASE
+      WHEN (chain || ':' || address) IN (${marks(refused.length)}) THEN ${TrustTier.unverified}
       WHEN (asset_class = 'stock' AND json_extract(stock, '$.provider') IS NOT NULL AND COALESCE(json_extract(stock, '$.halted'), 0) = 0)
         OR mcap_rank IS NOT NULL OR coingecko_id IS NOT NULL OR (chain || ':' || address) IN (${marks(pinned.length)}) THEN ${TrustTier.vouched}
       WHEN verified = 1 OR favorite = 1 THEN ${TrustTier.listed}
       ELSE ${TrustTier.unverified}
     END`,
-    args: pinned,
+    args: [...refused, ...pinned],
   };
 }
 
