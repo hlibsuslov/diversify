@@ -324,6 +324,13 @@ export class Store {
       return written;
     });
   }
+  /** A share's price (and its company's market cap) to its tokens: every issuer's, on every chain. */
+  setShareQuote(tokens: readonly { chain: ChainKey; address: string }[], quote: MarketQuote): void {
+    this.transaction(() => {
+      const write = this.db.prepare("UPDATE tokens SET quote = ? WHERE chain = ? AND address = ? AND asset_class = 'stock'");
+      for (const { chain, address } of tokens) if (write.run(JSON.stringify(quote), chain, address).changes > 0) this.writeFigureColumns(chain, address);
+    });
+  }
   /**
    * One token's own quotes, from a source that priced it on its chain. Never in place of a quote for the asset (CoinGecko's, a share's
    * price): that one has more figures, and its own refresh keeps it.

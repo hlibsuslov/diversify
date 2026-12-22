@@ -8,6 +8,7 @@ import { QUOTES_SWEPT_KEY } from "../tokens/catalog.ts";
 import { fetchCoinGeckoQuotes, type CoinGeckoOptions } from "../tokens/providers/coingecko.ts";
 import { fetchLlamaPrices, LLAMA_BATCH } from "../tokens/providers/defillama.ts";
 import { BATCH_SIZE as DEX_BATCH } from "../tokens/providers/dexscreener.ts";
+import { ShareFigures } from "./shares.ts";
 
 /**
  * CoinGecko's figures for the top 1000 every 30 min: 4 calls a sweep, ~5.8k a month. The Demo plan allows 100 calls/min and 10k
@@ -26,8 +27,10 @@ export const MARKET_TICK_MS = 30_000;
  *
  * - dexscreener: 30 tokens a request; 8 a minute beside the 240 the shared pace allows, under the provider's 300.
  * - defillama: 50 tokens a request, for those DexScreener has no pair for (about 60% of the lists).
+ * - xstocks: one share a request, about 1,600 shares; 30 a minute of the 1,000 its answers allow (x-ratelimit-limit, 2026-12-22).
+ * - edgar: 8 a minute of the 600 the SEC allows; about 1,000 companies, once a week.
  */
-export const MARKET_BUDGET = { dexscreener: 4, defillama: 2 } as const;
+export const MARKET_BUDGET = { dexscreener: 4, defillama: 2, xstocks: 15, edgar: 4 } as const;
 
 const MIN = 60_000;
 /** A token's DEX figures are asked for again once they are this old. */
@@ -49,7 +52,15 @@ export interface MarketDataDeps {
   /** Whether the rest of the catalog is refreshed too; off: only what is in use or looked at. Default on. */
   sweepCatalog?: boolean;
   coingecko?: Omit<CoinGeckoOptions, "onError">;
+  /** The operator's contact for SEC EDGAR; without one companies' market caps are off, and the figures say so. */
+  secContact?: string | undefined;
   sweepMs?: number;
+}
+
+/** A token in use or on screen, and the age its figures may reach. */
+interface Wanted {
+  ref: TokenRef;
+  dueMs: number;
 }
 
 const keyOf = (t: TokenRef) => `${t.chain}:${t.address}`;
@@ -64,6 +75,7 @@ const keyOf = (t: TokenRef) => `${t.chain}:${t.address}`;
 export class MarketDataService {
   private deps: MarketDataDeps;
   private rows: MarketStore;
+  private shares: ShareFigures;
   private sweeping: Promise<number> | null = null;
   private ticking: Promise<void> | null = null;
   private stopped = false;
@@ -78,6 +90,7 @@ export class MarketDataService {
   constructor(deps: MarketDataDeps) {
     this.deps = deps;
     this.rows = new MarketStore(deps.store);
+    this.shares = new ShareFigures(deps.store, deps.secContact);
   }
 
   private chains(): ChainKey[] {
@@ -146,8 +159,15 @@ export class MarketDataService {
   private async runTick(): Promise<void> {
     const chains = this.chains();
     if (chains.length === 0) return;
-    await this.lane("dexscreener", "DexScreener", (fail) => this.refreshDex(chains, fail));
+    const wanted = this.wanted(chains);
+    const refs = wanted.map((w) => w.ref);
+    const sweep = this.deps.sweepCatalog !== false;
+    await this.lane("dexscreener", "DexScreener", (fail) => this.refreshDex(chains, wanted, sweep, fail));
     await this.lane("defillama", "DefiLlama", (fail) => this.refreshLlama(fail));
+    // The issuers' lists and what they say of a share go together: one switch in the settings.
+    if (!this.deps.store.getSettings().marketData.tokenLists) return;
+    await this.lane("xstocks", "The xStocks API", (fail) => this.shares.refreshPrices(chains, refs, MARKET_BUDGET.xstocks, sweep, fail));
+    await this.lane("edgar", "SEC EDGAR", (fail) => this.shares.refreshCompanies(chains, refs, MARKET_BUDGET.edgar, sweep, fail));
   }
 
   /**
@@ -171,11 +191,11 @@ export class MarketDataService {
   }
 
   /** The tokens in use or on screen, most important first, each with the age its figures may reach. */
-  private wanted(chains: readonly ChainKey[]): { ref: TokenRef; dueMs: number }[] {
+  private wanted(chains: readonly ChainKey[]): Wanted[] {
     const { held, baskets, followed } = this.rows.inUse(chains);
     const now = Date.now();
     for (const [key, v] of this.visible) if (v.until < now) this.visible.delete(key);
-    const out = new Map<string, { ref: TokenRef; dueMs: number }>();
+    const out = new Map<string, Wanted>();
     const add = (refs: readonly TokenRef[], dueMs: number) => {
       for (const ref of refs) if (!out.has(keyOf(ref)) && chains.includes(ref.chain)) out.set(keyOf(ref), { ref, dueMs });
     };
@@ -187,7 +207,7 @@ export class MarketDataService {
     return [...out.values()];
   }
 
-  private async refreshDex(chains: readonly ChainKey[], fail: (message: string) => void): Promise<void> {
+  private async refreshDex(chains: readonly ChainKey[], wanted: readonly Wanted[], sweep: boolean, fail: (message: string) => void): Promise<void> {
     const { refreshDex, store } = this.deps;
     if (!refreshDex || !store.getSettings().marketData.dexscreener) return;
     const now = Date.now();
@@ -204,8 +224,8 @@ export class MarketDataService {
       batch.addresses.push(ref.address);
       taken.add(keyOf(ref));
     };
-    for (const { ref, dueMs } of this.wanted(chains)) if (now - this.rows.dexCheckedAt(ref) >= dueMs) take(ref);
-    if (this.deps.sweepCatalog !== false) {
+    for (const { ref, dueMs } of wanted) if (now - this.rows.dexCheckedAt(ref) >= dueMs) take(ref);
+    if (sweep) {
       const room = MARKET_BUDGET.dexscreener * DEX_BATCH;
       if (taken.size < room) for (const ref of this.rows.dexDue(chains, now - DUE_MS.catalog, room + this.resting.size)) take(ref);
     }

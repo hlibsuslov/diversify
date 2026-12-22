@@ -102,6 +102,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     chainEnabled: (c) => chains.enabled(c),
     refreshDex: (chain, addresses, onError) => catalog.refreshMarket(chain, addresses, { background: true, onError }),
     coingecko: { apiKey: config.coingeckoApiKey },
+    secContact: config.secContact,
     // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
     sweepCatalog: config.mode === "always",
   });

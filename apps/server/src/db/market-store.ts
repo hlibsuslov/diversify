@@ -1,4 +1,5 @@
 import { MAX_WATCHED_KEPT, normalizeAsset, type ChainKey, type WatchToken } from "@diversify/shared";
+import type { SharesOutstanding } from "../tokens/providers/edgar.ts";
 import type { Store } from "./store.ts";
 
 export type TokenRef = Pick<WatchToken, "chain" | "address">;
@@ -6,7 +7,7 @@ export type TokenRef = Pick<WatchToken, "chain" | "address">;
 /** Tokens new to the catalog are looked for this often once every other was asked for (a page showing one comes first anyway). */
 const ALL_ASKED_MS = 10 * 60_000;
 
-/** What the market data service keeps besides the tokens' own figures: the owner's watchlist, and which tokens are due. */
+/** What the market data service keeps besides the tokens' own figures: the owner's watchlist, which tokens are due, and companies' share counts. */
 export class MarketStore {
   private readonly store: Store;
   /** Until then no search for tokens never asked for: the last one found the end of them, and it reads the whole catalog. */
@@ -104,5 +105,43 @@ export class MarketStore {
         limit - never.length,
       ),
     ];
+  }
+
+  // ---------- tokenized stocks ----------
+
+  stockTokens(chains: readonly ChainKey[]): (TokenRef & { symbol: string; ticker: string; provider: string })[] {
+    return this.db
+      .prepare(
+        `SELECT chain, address, symbol, json_extract(stock, '$.ticker') AS ticker, json_extract(stock, '$.provider') AS provider FROM tokens
+         WHERE asset_class = 'stock' AND chain IN (SELECT value FROM json_each(?)) ORDER BY chain, address`,
+      )
+      .all(JSON.stringify(chains))
+      .flatMap((r) =>
+        r.ticker
+          ? [{ chain: r.chain as ChainKey, address: String(r.address), symbol: String(r.symbol), ticker: String(r.ticker), provider: String(r.provider) }]
+          : [],
+      );
+  }
+
+  /** A company's share count as last answered; `shares: null`: it reports none; null: never asked. */
+  companyShares(ticker: string): { shares: SharesOutstanding | null } | null {
+    const r = this.db.prepare("SELECT shares, as_of FROM company_shares WHERE ticker = ?").get(ticker);
+    return r ? { shares: r.shares === null ? null : { shares: Number(r.shares), asOf: String(r.as_of) } } : null;
+  }
+
+  /** When each company's share count was last answered (ms), by ticker. */
+  companyChecks(): Map<string, number> {
+    return new Map(
+      this.db
+        .prepare("SELECT ticker, checked_at FROM company_shares")
+        .all()
+        .map((r) => [String(r.ticker), Number(r.checked_at)]),
+    );
+  }
+
+  setCompanyShares(ticker: string, shares: SharesOutstanding | null): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO company_shares (ticker, shares, as_of, checked_at) VALUES (?, ?, ?, ?)")
+      .run(ticker, shares?.shares ?? null, shares?.asOf ?? null, Date.now());
   }
 }

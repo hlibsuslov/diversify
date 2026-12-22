@@ -261,6 +261,11 @@ export const MarketQuote = z.object({
   marketCapSource: MarketSource.optional(),
   /** The date the shares outstanding are as of (the filing's cover page). */
   sharesAsOf: Iso.optional(),
+  /**
+   * Why a stock has no company market cap: `off`: the operator set no contact for SEC EDGAR, so it is not asked; `pending`: not asked
+   * yet; `unreported`: EDGAR has no current count for the company (a foreign filer, several share classes).
+   */
+  marketCapMissing: z.enum(["off", "pending", "unreported"]).optional(),
 });
 export type MarketQuote = z.infer<typeof MarketQuote>;
 

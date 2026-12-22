@@ -1,5 +1,6 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
 import {
+  assetKindOf,
   CHAIN_STABLES,
   CHAINS,
   defaultSources,
@@ -832,6 +833,7 @@ export function buildTokens(): Token[] {
  * the index only, so the shared generator's numbers stay as they were.
  */
 function withMarketGaps(t: Token, generatedIndex: number): Token {
+  if (t.stock && t.market) return { ...t, quote: shareQuote(t) };
   const out: Token = t.rank !== null && t.market ? { ...t, quote: coinGeckoQuote(t.market.priceUsd ?? 1, t.rank, t.market.priceChange24hPct) } : t;
   if (generatedIndex < 0 || generatedIndex >= 360) return out;
   // A ranked coin without a DEX pair still has CoinGecko's figures (volume: every venue's).
@@ -839,6 +841,16 @@ function withMarketGaps(t: Token, generatedIndex: number): Token {
   if (generatedIndex % 11 === 5) return out.quote ? { ...out, market: null } : { ...out, market: null, marketCheckedAt: null };
   if (generatedIndex % 11 === 7 && out.market) return { ...out, market: { ...out.market, updatedAt: iso(3 * 60 * MIN) } };
   return out;
+}
+
+/** A share's price and its company's market cap (SEC EDGAR's share count), which an ETF has none of and some companies don't report. */
+function shareQuote(t: Token): NonNullable<Token["quote"]> {
+  const priceUsd = t.stock?.referencePriceUsd ?? t.market?.priceUsd ?? null;
+  const base = { priceUsd, volume24hUsd: null, change24hPct: null, scope: "asset", source: "xstocks", asOf: iso(9 * MIN) } as const;
+  if (assetKindOf(t) === "etf") return { ...base, marketCapUsd: null };
+  // Visa counts its share classes apart, so EDGAR's one number is missing.
+  if (t.stock?.ticker === "V") return { ...base, marketCapUsd: null, marketCapMissing: "unreported" };
+  return { ...base, marketCapUsd: Math.round((priceUsd ?? 1) * 2.4e9), marketCapSource: "sec-edgar", sharesAsOf: iso(60 * DAY) };
 }
 
 /** CoinGecko's figures for a ranked asset, a little older than the DEX pair so the pair's price is the one shown. */
