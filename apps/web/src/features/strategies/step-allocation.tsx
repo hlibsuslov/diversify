@@ -1,6 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
-import { CATCH_UP_PRESETS, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
+import { CATCH_UP_PRESETS, laneShares, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,7 +12,7 @@ import { WeightBar } from "@/features/baskets/weight-bar";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
-import { SendLine } from "./send-amounts";
+import { MoveForMe, SendLine } from "./send-amounts";
 import { RotationNote } from "./rotation-timeline";
 import { CATCH_UP_ORDER, catchUpPreset, minDepositValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Decision, Reveal } from "./step-section";
@@ -29,9 +29,11 @@ interface Props {
   onChange: (patch: Partial<StrategyDraft>) => void;
   /** The strategy moves nothing between chains, so the owner sends to each: said under the basket. */
   sends?: boolean;
+  /** A strategy being created: it also offers the moves. */
+  creating?: boolean;
 }
 
-export function StepAllocation({ draft, errors, chain, baskets, onChange, sends = false }: Props) {
+export function StepAllocation({ draft, errors, chain, baskets, onChange, sends = false, creating = false }: Props) {
   const t = useT();
   const byId = new Map(baskets.map((b) => [b.id, b]));
   const selected = byId.get(draft.basketId);
@@ -106,7 +108,10 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange, sends 
                 legendLimit={6}
               />
             )}
-            {sends && <SendLine basket={selected} minDepositUsd={minDepositValue(draft)} />}
+            {sends && !(creating && draft.laneTransfers) && <SendLine basket={selected} minDepositUsd={minDepositValue(draft)} />}
+            {creating && selected && laneShares(selected).length > 1 && (
+              <MoveForMe basket={selected} checked={draft.laneTransfers} onChange={(laneTransfers) => onChange({ laneTransfers })} />
+            )}
           </div>
         </SettingRow>
       ) : (

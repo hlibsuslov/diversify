@@ -387,7 +387,7 @@ function SettingsPanelBody({
         </>
       );
     case "allocation":
-      return <StepAllocation {...fields} chain={chain} baskets={baskets} sends={props.strategy?.laneTransfers !== true} />;
+      return <StepAllocation {...fields} chain={chain} baskets={baskets} sends={props.strategy?.laneTransfers !== true} creating={!props.strategy} />;
     case "timing":
       return (
         <>

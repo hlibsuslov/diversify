@@ -1143,6 +1143,13 @@ export const en = {
       amount: "Deposit",
       other: "Other",
       otherLabel: "Deposit, USD",
+      move: "Move it for me",
+      moved: "One send, moved for you",
+      moveWaits:
+        "Send {usd} once. {share} for {chain} waits for about {count} deposit, then moves for about {fee}. | Send {usd} once. {share} for {chain} waits for about {count} deposits, then moves for about {fee}.",
+      moveAtOnce: "Send {usd} once. {share} for {chain} moves for about {fee}.",
+      moveNever: "Send {usd} once. The {chain} share can't move within the fee limit.",
+      moveUnknown: "Send {usd} once. The other share waits until it is worth moving.",
     },
     lanes: {
       depositTitle: "Deposit addresses",

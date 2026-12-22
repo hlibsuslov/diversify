@@ -1,12 +1,12 @@
 import { CircleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { CHAINS, laneShares } from "@diversify/shared";
+import { CHAINS } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { SendLine } from "./send-amounts";
+import { draftBasket, SendLine, spansChains } from "./send-amounts";
 import { scheduleSummary } from "./advanced-summary";
 import { customizedKeys } from "./details-model";
 import { familyField, minDepositValue, percentValue, triggerAssets } from "./strategy-draft";
@@ -61,7 +61,7 @@ export function StrategyReview({
     .map(named);
   const changed = customizedKeys(draft).filter((k): k is (typeof OPTIONAL_GROUPS)[number] => (OPTIONAL_GROUPS as readonly string[]).includes(k));
 
-  const sendBasket = baskets.find((b) => b.id === (draft.allocMode === "basket" ? draft.basketId : draft.rotationBasketIds[0]));
+  const sendBasket = draftBasket(baskets, draft);
   const rows: Row[] = [
     { target: "general", covers: ["general"], title: title("general"), value: draft.name.trim() || autoStrategyName(draft, baskets) },
     {
@@ -76,7 +76,9 @@ export function StrategyReview({
       covers: ["allocation"],
       title: title("allocation"),
       value: buys,
-      ...(sendBasket && laneShares(sendBasket).length > 1 && { detail: <SendLine basket={sendBasket} minDepositUsd={minDepositValue(draft)} /> }),
+      ...(spansChains(baskets, draft) && {
+        detail: draft.laneTransfers ? t("strategies.send.moved") : <SendLine basket={sendBasket} minDepositUsd={minDepositValue(draft)} />,
+      }),
     },
     {
       target: "timing",

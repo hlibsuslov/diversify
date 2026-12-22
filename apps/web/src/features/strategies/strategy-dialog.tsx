@@ -44,6 +44,7 @@ import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
 import { activeBasketOf } from "./basket-mix";
+import { spansChains } from "./send-amounts";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
 
@@ -357,7 +358,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         setCreated(fresh);
         walletId = fresh.id;
       }
-      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
+      // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
+      const moves = !saved && form.laneTransfers && spansChains(baskets, form);
+      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId, ...(moves && { laneTransfers: true }) } });
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       setProposal(null);

@@ -38,6 +38,8 @@ export interface StrategyDraft {
   triggerNative: boolean;
   triggerTokens: string[];
   percent: string;
+  /** "Move it for me" of a new strategy on several chains; a saved one has its own switch, saved apart from the form. */
+  laneTransfers: boolean;
   allocMode: "basket" | "rotation";
   basketId: string;
   rotationPeriod: "day" | "week" | "month";
@@ -133,6 +135,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   walletId,
   ...defaultTriggers(START_CHAIN),
   percent: "25",
+  laneTransfers: false,
   allocMode: "basket",
   basketId: "",
   rotationPeriod: "week",

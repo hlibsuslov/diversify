@@ -1,11 +1,16 @@
 import { useId, useState } from "react";
 import { laneShares, type Basket, type ChainKey } from "@diversify/shared";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { lanePreviewRequest, moveEstimate } from "@/features/baskets/by-chain";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { formatPct, formatUsd, formatUsdWhole, normalizeDecimal } from "@/lib/format";
+import { useLanePreviewOf } from "@/hooks/use-crosschain";
+import { formatFeeUsd, formatPct, formatUsd, formatUsdWhole, normalizeDecimal } from "@/lib/format";
 import { INTL_TAG, useLocale, useT } from "@/lib/i18n";
 import { sendPlan } from "./lane-model";
+import type { StrategyDraft } from "./strategy-draft";
 
 /** The owner's deposit sizes; the middle one is where every sum starts. */
 const SIZES = [3, 5, 10] as const;
@@ -66,4 +71,54 @@ export function SendShare({ percentBps }: { percentBps: number }) {
   const t = useT();
   if (percentBps >= 10_000) return null;
   return <p className="text-sm text-muted-foreground">{t("strategies.send.share", { pct: formatPct(percentBps / 100, { digits: 0 }) })}</p>;
+}
+
+/** The basket a draft buys first: its own, or the first of a rotation. */
+export const draftBasket = (baskets: readonly Basket[], draft: StrategyDraft): Basket | undefined =>
+  baskets.find((b) => b.id === (draft.allocMode === "basket" ? draft.basketId : draft.rotationBasketIds[0]));
+
+export function spansChains(baskets: readonly Basket[], draft: StrategyDraft): boolean {
+  const basket = draftBasket(baskets, draft);
+  return basket !== undefined && laneShares(basket).length > 1;
+}
+
+/** What moving means for this basket at the usual size, in the engine's own figures; no figure while they are unknown. */
+function useMoveText(basket: Basket): string {
+  const t = useT();
+  const shares = laneShares(basket);
+  const invested = shares.reduce((sum, s) => sum + s.bps, 0);
+  const home = shares.reduce((best, s) => (s.bps > best.bps ? s : best), shares[0]!).chain;
+  const request = lanePreviewRequest(
+    shares.map((s) => ({ ...s, rows: [] })),
+    10_000 - invested,
+    home,
+    SEND_SIZE,
+  );
+  const preview = useLanePreviewOf(request);
+  const others = shares.filter((s) => s.chain !== home);
+  const chain = others[0]!.chain;
+  const move = others.length === 1 && preview.data ? moveEstimate(preview.data, chain) : null;
+  const usd = formatUsdWhole(SEND_SIZE);
+  if (!move) return t("strategies.send.moveUnknown", { usd });
+  if (move.kind === "never") return t("strategies.send.moveNever", { usd, chain: chainShortName(chain) });
+  const vars = { usd, share: formatUsd(move.shareUsd), chain: chainShortName(chain), fee: formatFeeUsd(move.feeUsd) };
+  return move.deposits > 1 ? t.plural("strategies.send.moveWaits", move.deposits, vars) : t("strategies.send.moveAtOnce", vars);
+}
+
+/** The whole choice of who carries money between chains, for a strategy being created. */
+export function MoveForMe({ basket, checked, onChange }: { basket: Basket; checked: boolean; onChange: (checked: boolean) => void }) {
+  const t = useT();
+  const id = useId();
+  const help = useMoveText(basket);
+  return (
+    <Field orientation="horizontal" className="items-start">
+      <Checkbox id={id} className="mt-0.5" checked={checked} onCheckedChange={(v) => onChange(v === true)} aria-describedby={`${id}-help`} />
+      <FieldContent>
+        <FieldLabel htmlFor={id}>{t("strategies.send.move")}</FieldLabel>
+        <FieldDescription id={`${id}-help`} className="tabular-nums">
+          {help}
+        </FieldDescription>
+      </FieldContent>
+    </Field>
+  );
 }
