@@ -425,6 +425,16 @@ export class Executor {
     return rows.filter((r) => openTx(r)?.signed.hash === open.signed.hash);
   }
 
+  private sharesWallets(driver: ChainDriver): boolean {
+    return driver.parallelBuys !== undefined && (this.config.parallelLegs || this.config.sweep);
+  }
+
+  /** Where steps follow each other at once, a node that hasn't seen the last one land would answer with the balance before it. */
+  private readAt(walletId: string, driver: ChainDriver): { atHeight?: bigint } {
+    const landed = this.landedAt.get(walletId);
+    return landed !== undefined && this.sharesWallets(driver) ? { atHeight: landed } : {};
+  }
+
   /** What other work of the wallet may still take: transactions that can land, and steps that are being prepared. */
   private claims(walletId: string, exceptId: string): Map<string, Claim> {
     const out = new Map<string, Claim>();
@@ -1530,7 +1540,7 @@ export class Executor {
     const paysOwnFee = e.kind === "withdraw" && e.assetIn === NATIVE && !vault;
     // On paper too when the coin is real, so the record says what live would send.
     if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
-      const balance = await driver.getBalance(wallet.address, e.assetIn);
+      const balance = await driver.getBalance(wallet.address, e.assetIn, this.readAt(wallet.id, driver));
       if (balance < amount) throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
       // A strategy forwarding the native coin it bought never pays for it out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
       if (e.kind === "forward" && e.assetIn === NATIVE && !vault) {
@@ -1608,8 +1618,7 @@ export class Executor {
     }
     // Taken before the read and again after it: a transaction that settles in between is in neither the old balance nor the new claims.
     const before = this.claims(wallet.id, e.id);
-    const landed = this.landedAt.get(wallet.id);
-    const at = driver.parallelBuys && landed !== undefined ? { atHeight: landed } : {};
+    const at = this.readAt(wallet.id, driver);
     const shares = this.sharing.has(e.id);
     const [native, held, coin] = await Promise.all([
       driver.getBalance(wallet.address, NATIVE, at),
@@ -1619,8 +1628,9 @@ export class Executor {
     const after = this.claims(wallet.id, e.id);
     const others = [...new Map([...before, ...after]).values()];
     const claimedOf = (asset: string) => others.reduce((sum, c) => sum + (c.asset === asset ? c.amount : 0n) + (asset === NATIVE ? c.coin : 0n), 0n);
-    // Only where buys share a wallet: elsewhere at most a transaction nobody has sent is open, and its money is spent as before.
-    if (driver.parallelBuys) {
+    // Only where steps share a wallet (or did, before the settings went off): elsewhere at most a transaction nobody has sent is open,
+    // and its money is spent as before.
+    if (this.sharesWallets(driver) || others.some((c) => c.coin > 0n)) {
       const [input, fees] = [claimedOf(e.assetIn), claimedOf(NATIVE)];
       const needed = coin > reserve / 4n ? coin : reserve / 4n;
       if ((input > 0n && (held ?? native - reserve) - input < amount) || (e.assetIn !== NATIVE && fees > 0n && native - fees < needed)) {
@@ -1794,6 +1804,7 @@ export class Executor {
     if (!this.vault.unlocked) throw new VaultLockedError();
     const e = this.store.getExecution(id);
     if (e?.status !== "simulated") throw new NotSignedError("Not signed: it was stopped meanwhile");
+    if (!this.store.getWallet(e.walletId)?.enabled) throw new NotSignedError("Not signed: its wallet was disabled");
     this.assertLiveAllowed(e);
     const stopped = this.emergencyStopped(e);
     if (stopped) throw new NotSignedError(`Not signed: ${stopped}`);
@@ -2136,18 +2147,19 @@ export class Executor {
     if (rows.length === 0) return;
 
     const before = this.claims(wallet.id, first.id);
+    const at = this.readAt(wallet.id, driver);
     const feeLevel = this.feeLevel(first);
     const build = driver.buildSweep(
       wallet.address,
       to,
       rows.map((e) => ({ asset: e.assetIn, amount: BigInt(e.amountIn) })),
       feeLevel,
+      at,
     );
-    const landed = this.landedAt.get(wallet.id);
     const [{ tx, included, alone, coin }, native, ...values] = await this.timed(first.id, "quote", () =>
       Promise.all([
         build,
-        driver.getBalance(wallet.address, NATIVE, landed === undefined ? {} : { atHeight: landed }),
+        driver.getBalance(wallet.address, NATIVE, at),
         ...rows.map((e) => this.prices.valueUsd(e.chain, e.assetIn, BigInt(e.amountIn)).catch(() => null)),
       ]),
     );

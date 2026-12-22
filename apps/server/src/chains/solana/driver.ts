@@ -1266,7 +1266,7 @@ export class SolanaDriver implements ChainDriver {
 
   readonly sweepMax = SWEEP_MAX;
 
-  async buildSweep(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel): Promise<Sweep> {
+  async buildSweep(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<Sweep> {
     assertAddress(wallet, "wallet");
     assertAddress(to, "recipient");
     for (const i of items) assertAddress(i.asset, "asset");
@@ -1291,7 +1291,7 @@ export class SolanaDriver implements ChainDriver {
     const { value } = await send(
       this.rpc.getMultipleAccounts(
         planned.flatMap((p) => [p.source, p.destination]),
-        { encoding: "jsonParsed", commitment: this.commitment },
+        { encoding: "jsonParsed", commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) },
       ),
     );
     const sendable = planned.flatMap((p, n) => {

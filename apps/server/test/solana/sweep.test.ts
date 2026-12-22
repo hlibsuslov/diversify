@@ -86,6 +86,13 @@ describe("a sweep: several tokens to one recipient in one transaction", () => {
     expect(sweep.coin).toBe(messageFeeLamports(decoded(sweep.tx!, "standard")) + BigInt(6 * RENT));
   });
 
+  it("reads the balances no earlier than the block it is told: a node that is behind would show the token as missing", async () => {
+    const net = await network();
+    await driver().buildSweep(WALLET.address, COLD, items(2), "standard", { atHeight: 4_321n });
+    const read = net.calls("getMultipleAccounts").find((c) => (c.params[0] as string[]).length === 4);
+    expect(read?.params[1]).toMatchObject({ minContextSlot: 4_321 });
+  });
+
   it("counts rent only for the accounts the recipient lacks", async () => {
     await network({ [MINTS[0]!]: { open: true } });
     const sweep = await driver().buildSweep(WALLET.address, COLD, items(2), "economy");

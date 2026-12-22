@@ -1,3 +1,4 @@
+import { isSolanaError, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED } from "@solana/kit";
 import { NoRouteError } from "../chains/evm/errors.ts";
 import { isInfrastructureError, normalizeError } from "../lib/errors.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
@@ -52,6 +53,9 @@ export function classifyFailure(err: unknown): Failure {
         return { class: "market", code: `swap_${err.failure.kind}`, retryable: true };
     }
   }
+  // Every node asked is behind the block the wallet's last transaction landed in.
+  if (isSolanaError(err, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED))
+    return { class: "infrastructure", code: "unreachable", retryable: true };
   // RPC failures (HTTP 429/403/5xx, timeouts, a transaction no node returns yet) are about the infrastructure, not the operation.
   const n = normalizeError(err);
   if (isInfrastructureError(n))

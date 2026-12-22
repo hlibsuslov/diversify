@@ -82,7 +82,7 @@ export interface ChainDriver {
    * One transaction, all or nothing, that sends each of `items` (different tokens) to `to`, opening its accounts where needed. An item it
    * can't carry is named in `alone`; one that only found no room is in neither list and goes with a later one.
    */
-  buildSweep?(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel): Promise<Sweep>;
+  buildSweep?(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel, opts?: { atHeight?: bigint }): Promise<Sweep>;
   /**
    * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
    * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:

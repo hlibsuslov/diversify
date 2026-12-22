@@ -365,11 +365,15 @@ describe("parallel legs under random interleavings", () => {
     },
     60_000,
   );
-  // Three buys and their shared transfer write about 40 times.
-  it.each(Array.from({ length: 48 }, (_, i) => i + 1))(
+  // The process may die before or after each write of the batch, its buys and their shared transfer.
+  const KILLS = 180;
+  it.each(Array.from({ length: KILLS }, (_, i) => i + 1))(
     "killed at write %i of a batch: it ends as if nothing happened",
     async (killAt) => {
-      await run(500, { legs: 4, sweep: true, killAt });
+      const { lives } = await run(500, { legs: 4, sweep: true, killAt });
+      // The last ones find the batch already done: every write before them had its turn.
+      if (killAt === KILLS) expect(lives).toBe(1);
+      if (killAt < 100) expect(lives).toBe(2);
     },
     60_000,
   );
