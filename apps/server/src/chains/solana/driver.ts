@@ -1153,22 +1153,26 @@ export class SolanaDriver implements ChainDriver {
    * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
    * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
    */
-  async estimateSwapFee(level: FeeLevel): Promise<bigint> {
-    return (await this.estimateSwapFeeDetail(level)).total;
+  async estimateSwapFee(level: FeeLevel, opts: { freshForMs?: number } = {}): Promise<bigint> {
+    return (await this.estimateSwapFeeDetail(level, opts)).total;
   }
 
   /**
    * The swap fee split into what every transaction pays (the base fee per signature) and the priority fee at `level`. A refresh that
    * fails (a slow or rate-limited Jupiter) falls back to the last estimate for up to 30 minutes, marked stale; never to a guess.
    */
-  async estimateSwapFeeDetail(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }> {
+  async estimateSwapFeeDetail(
+    level: FeeLevel,
+    opts: { freshForMs?: number } = {},
+  ): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }> {
+    const maxAge = FEE_ESTIMATE_TTL_MS - (opts.freshForMs ?? 0);
     const detail = (fee: bigint, at: number, stale: boolean) => ({ total: fee, base: BASE_FEE_LAMPORTS, priority: fee - BASE_FEE_LAMPORTS, stale, at });
     const cached = this.swapFeeCache.get(level);
-    if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return detail(cached.fee, cached.at, false);
+    if (cached && Date.now() - cached.at < maxAge) return detail(cached.fee, cached.at, false);
     try {
       let inflight = this.swapFeeInflight.get(level);
       if (!inflight) {
-        inflight = this.freshSwapFee(level).finally(() => this.swapFeeInflight.delete(level));
+        inflight = this.freshSwapFee(level, maxAge).finally(() => this.swapFeeInflight.delete(level));
         this.swapFeeInflight.set(level, inflight);
       }
       const fee = await inflight;
@@ -1180,13 +1184,13 @@ export class SolanaDriver implements ChainDriver {
     }
   }
 
-  private async freshSwapFee(level: FeeLevel): Promise<bigint> {
+  private async freshSwapFee(level: FeeLevel, maxAge: number): Promise<bigint> {
     // Devnet has no Jupiter and no fee market worth pricing.
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
     const priority = this.swapPriority(level);
     // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows few).
-    if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= FEE_ESTIMATE_TTL_MS) {
+    if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= maxAge) {
       const q = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
       this.estimateQuote = { raw: q.raw, at: Date.now() };
     }

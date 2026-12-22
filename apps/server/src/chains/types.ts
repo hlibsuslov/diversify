@@ -143,8 +143,9 @@ export interface ChainDriver {
   /**
    * Expected network fee (native base units) of one typical swap at `level` under current conditions.
    * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
+   * `freshForMs`: renews a cached estimate that would run out within that time.
    */
-  estimateSwapFee(level: FeeLevel): Promise<bigint>;
+  estimateSwapFee(level: FeeLevel, opts?: { freshForMs?: number }): Promise<bigint>;
   /** The same estimate split into the base fee and the priority fee, and whether it is a stale fallback (Solana). */
   estimateSwapFeeDetail?(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }>;
   /**

@@ -218,7 +218,7 @@ or 2.6 to 4.2 s (as measured in production). Nothing here was measured with real
 | | healthy chain, before | after | slow chain, before | after |
 |---|---|---|---|---|
 | 4 buys, no Jupiter key | 20 s | 7 s | 35 s | 12 s |
-| 15 buys, no key | 75 s | 37 s | 131 s | 41 s |
+| 15 buys, no key | 75 s | 38 s | 131 s | 42 s |
 | 15 buys, a free key | 75 s | 17 s | 131 s | 27 s |
 
 - **Without a key** Jupiter builds 5 swaps in 10 s (measured, "Jupiter's own limits"): 15 buys can't be built in less than about 20 s.

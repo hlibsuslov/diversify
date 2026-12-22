@@ -1083,7 +1083,8 @@ export class Executor {
     const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
     const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     // Solana's fee estimate takes two of Jupiter's paced requests when its 30 s are over: made now, it doesn't age the quote it is held against.
-    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel).catch(() => undefined);
+    // One about to run out is renewed too, or it would run out while the quote is asked for.
+    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel, { freshForMs: 10_000 }).catch(() => undefined);
     const first = await fairQuote(ask);
     let { quote, verdict } = first;
     ask = first.ask;

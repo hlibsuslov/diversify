@@ -185,6 +185,7 @@ export const EVENTS: ServerTextTable = [
     "Пересилання {n} токенів не потрапило в мережу: {hash}",
     "A transfer of {n} tokens never got on the chain: {hash}",
   ],
+  ["transfer could not be sent again: {why:say}", "Пересилання не вдалося надіслати ще раз. {why}", "The transfer could not be sent again. {why}"],
   ["{label:say} could not be sent again: {why:say}", "{label}: не вдалося надіслати ще раз. {why}", "{label}: could not be sent again. {why}"],
   ["{label:say} expired: {hash:short}", "{label}: термін минув, {hash}"],
   ["{label:say} reverted: {why:say}", "{label}: відхилено в мережі. {why}", "{label}: rejected by the chain. {why}"],
