@@ -253,7 +253,11 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     const chains = guard(app.chains, (name, call) => (name === "get" ? driver : call()));
     const { vault, bus, prices, catalog, config } = app;
     const executor = new Executor({ store, chains, vault, bus, prices, catalog, config });
-    executor.recover();
+    try {
+      executor.recover();
+    } catch (err) {
+      if (!(err instanceof Killed)) throw err; // killed while it starts: the next life starts over
+    }
     return { self, executor };
   };
 
