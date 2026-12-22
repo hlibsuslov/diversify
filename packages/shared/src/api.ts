@@ -858,6 +858,8 @@ export const Strategy = StrategyInput.extend({
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
   movesTurnedOff: MovesTurnedOff.optional(),
+  /** Wallets where this and the other enabled strategies take more than 100% of the same asset together (saved before that was refused). */
+  overAllocated: z.array(z.object({ walletId: Id, percentBps: z.number() })).optional(),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,

@@ -69,13 +69,12 @@ export default function StrategyListPage() {
     setParams({}, { replace: true });
   }, [params, strategies.data, wallets.data, baskets.data, setParams]);
 
-  const walletTotals = useMemo(() => {
+  const overbooked = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const s of strategies.data ?? []) if (s.enabled) totals.set(s.walletId, (totals.get(s.walletId) ?? 0) + s.percentBps / 100);
-    return totals;
+    for (const o of (strategies.data ?? []).flatMap((s) => s.overAllocated ?? [])) totals.set(o.walletId, Math.max(totals.get(o.walletId) ?? 0, o.percentBps / 100));
+    return [...totals];
   }, [strategies.data]);
 
-  const overbooked = [...walletTotals].filter(([, total]) => total > 100);
   const loading = strategies.isPending || wallets.isPending || baskets.isPending;
   const error = strategies.error ?? wallets.error ?? baskets.error;
   // Without any wallet a strategy can still start on a new address, as long as a recovery phrase exists.

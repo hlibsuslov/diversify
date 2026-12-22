@@ -300,6 +300,17 @@ describe("a button does its job once", () => {
     expect(events("strategies")[0]).toMatchObject({ message: "Strategy 'Stack' enabled from Telegram", data: { source: "telegram" } });
   });
 
+  it("does not turn on a strategy that would take more than 100% of the same deposits with another", async () => {
+    const s = await strategy("Second");
+    expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    const { id: _id, ...first } = h.app.store.getStrategy(s.id)!;
+    h.app.store.saveStrategy(null, s.chain, { ...first, name: "First", enabled: true, percentBps: 10_000 });
+    const on = await toggleButton(s);
+    await h.bot.handleUpdate(callback(OWNER, on.callback_data));
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(lastEdit()).toContain("<b>Second</b> stays off: with <b>First</b> it would take");
+  });
+
   it("a confirmation sets a value, it doesn't flip one: an old 'turn off' never turns a strategy back on", async () => {
     const s = await strategy();
     const off = await toggleButton(s);

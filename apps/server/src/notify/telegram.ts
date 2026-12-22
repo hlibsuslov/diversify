@@ -29,6 +29,7 @@ import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
+import { overAllocations } from "../engine/planner.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
 import { VaultLockedError, type Vault } from "../vault/vault.ts";
@@ -635,6 +636,11 @@ export class TelegramBot {
       }
       const enabled = m[2] === "1";
       const changed = s.enabled !== enabled;
+      const over = enabled && changed ? overAllocations(this.deps.store, s)[0] : undefined;
+      if (over) {
+        await ack("Not turned on");
+        return void (await settle(outcome.overAllocated(s.name, over.others.map((o) => o.name), over.percentBps / 100)));
+      }
       if (changed) {
         this.deps.store.setStrategyEnabled(s.id, enabled);
         this.deps.bus.log("info", "strategies", `Strategy '${s.name}' ${enabled ? "enabled" : "disabled"} from Telegram`, {

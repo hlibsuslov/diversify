@@ -65,7 +65,7 @@ import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, creditMissedDeposits, type OverAllocation, overAllocations, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
 import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
@@ -447,6 +447,24 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
   });
 
+  /**
+   * Enabled strategies on one wallet may not take more than 100% of the same asset together. `before` is what was already promised:
+   * strategies saved before this rule keep running, and an edit that doesn't take more than they did is still saved.
+   */
+  const assertNotOverAllocated = (s: StrategyRow, before: OverAllocation[] = []): void => {
+    if (!s.enabled) return;
+    const worse = overAllocations(app.store, s).find(
+      (o) => !before.some((b) => b.walletId === o.walletId && b.asset === o.asset && b.percentBps >= o.percentBps),
+    );
+    if (worse)
+      throw new HttpError(
+        409,
+        "over_allocated",
+        `Together with ${worse.others.map((o) => o.name).join(", ")} this strategy would take ${worse.percentBps / 100}% of the same deposits on this wallet`,
+        "Lower the shares to 100% together, or turn one of the strategies off.",
+      );
+  };
+
   const chainOf = (walletId: string, s: StrategyRow): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
 
   const view = async (s: StrategyRow): Promise<Strategy> => {
@@ -482,9 +500,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           laneRows.map((l) => l.chain),
         )
       : [];
+    const over = new Map<string, number>();
+    if (s.enabled) for (const o of overAllocations(app.store, s)) over.set(o.walletId, Math.max(over.get(o.walletId) ?? 0, o.percentBps));
     return {
       ...s,
       lanes,
+      overAllocated: [...over].map(([walletId, percentBps]) => ({ walletId, percentBps })),
       lifecycle: lifecycleOf(app.store, s),
       state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState },
     };
@@ -672,6 +693,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           laneTransfers,
         );
         ensureLanes(saved);
+        assertNotOverAllocated(saved);
         return saved;
       });
       app.bus.log(
@@ -723,8 +745,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     let movesOff = false;
     const s = app.store.transaction(() => {
       const chainsBefore = strategyChains(app.store, existing);
+      const promised = existing.enabled ? overAllocations(app.store, existing) : [];
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
       ensureLanes(saved);
+      assertNotOverAllocated(saved, promised);
       movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);
       if (!movesOff) releaseStrandedReservations(app.store, saved);
       return app.store.getStrategy(saved.id)!;
@@ -780,6 +804,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.strictObject({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
     const s = strategyOr404(req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
+    if (req.body.enabled && !s.enabled) assertNotOverAllocated({ ...s, enabled: true });
     app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
     if (req.body.enabled && !s.enabled) {

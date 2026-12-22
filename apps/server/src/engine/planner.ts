@@ -39,6 +39,39 @@ export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, de
   return s.walletId === wallet.id && singleChainShareOf(store, s, deposit) !== null;
 }
 
+/** More than all of a deposit promised: the enabled strategies that take the same asset on one wallet, and their shares together. */
+export interface OverAllocation {
+  walletId: string;
+  /** The asset; "*" for one that no strategy names. */
+  asset: string;
+  percentBps: number;
+  others: StrategyRow[];
+}
+
+/**
+ * Where this strategy, counted as on, and the enabled ones beside it take more than 100% of the same asset together: each would be
+ * credited its share, and the wallet can't back them all. Per asset, with the checks crediting makes (takesDeposit).
+ */
+export function overAllocations(store: Store, s: StrategyRow): OverAllocation[] {
+  const out: OverAllocation[] = [];
+  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
+    const wallet = store.getWallet(walletId);
+    const others = store.enabledStrategiesForWallet(walletId).filter((o) => o.id !== s.id);
+    if (!wallet || others.length === 0) continue;
+    const named = [s, ...others].flatMap((x) => x.triggerAssets.filter((t) => t !== "*").map((t) => normalizeAsset(x.chain, t)));
+    const coins = StableCoin.options.flatMap((coin) => laneCoinAddress(wallet.chain, coin) ?? []);
+    for (const asset of new Set(["*", ...named, ...coins])) {
+      // An amount every share of at least one basis point takes something of.
+      const takes = (x: StrategyRow) => takesDeposit(store, x, wallet, { status: "confirmed", asset, amount: "10000" });
+      if (!takes(s)) continue;
+      const sharing = others.filter(takes);
+      const percentBps = sharing.reduce((n, o) => n + o.percentBps, s.percentBps);
+      if (percentBps > 10_000) out.push({ walletId, asset, percentBps, others: sharing });
+    }
+  }
+  return out;
+}
+
 /** What a strategy on one chain takes of a deposit; null when it takes none of it. */
 function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): bigint | null {
   if (basketTokens(store, s).has(deposit.asset)) return null; // never re-spend what we accumulate

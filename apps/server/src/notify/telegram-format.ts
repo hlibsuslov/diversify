@@ -819,6 +819,8 @@ export const outcome = {
     `${on ? "🛑 <b>Emergency stop is ON</b>" : "▶️ <b>Trading resumed</b>"}${changed ? "" : " (it already was)"}\n<i>${esc(hhmm(now))}</i>`,
   toggled: (name: string, enabled: boolean, changed: boolean, now: Date) =>
     `<b>${esc(name)}</b> is now ${enabled ? "on" : "off"}${changed ? "" : " (it already was)"}\n<i>${esc(hhmm(now))}</i>`,
+  overAllocated: (name: string, others: string[], percent: number) =>
+    `<b>${esc(name)}</b> stays off: with ${others.map((o) => `<b>${esc(o)}</b>`).join(", ")} it would take ${percent}% of the same deposits. Lower the shares in the panel, or turn one off first.`,
   cancelled: () => "Cancelled. Nothing changed.",
   expired: () => "This button has expired. Send the command again.",
   gone: () => "This strategy no longer exists.",

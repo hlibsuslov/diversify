@@ -463,6 +463,15 @@ export const REFUSALS: ServerTextTable = [
     'This wallet belongs to the strategy "{strategy}", which buys on several chains. Pick another wallet.',
   ],
   [
+    "Together with {names:list} this strategy would take {pct:num}% of the same deposits on this wallet",
+    "Разом із {names} стратегія братиме {pct}% тих самих депозитів.",
+    "With {names} this strategy would take {pct}% of the same deposits.",
+  ],
+  [
+    "Lower the shares to 100% together, or turn one of the strategies off.",
+    "Зменште частки до 100% разом або вимкніть одну зі стратегій.",
+  ],
+  [
     "Basket '{basket}' is on {chain}, the wallet on {other}",
     "Кошик «{basket}» у мережі {chain}, а гаманець у {other}. Виберіть обидва в одній мережі.",
     'Basket "{basket}" is on {chain}, but the wallet is on {other}. Pick both on one chain.',

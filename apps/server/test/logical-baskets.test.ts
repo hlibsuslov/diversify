@@ -325,7 +325,7 @@ describe("a basket item and its alternatives", () => {
       { token: PRIMARY, weightBps: 6_000 },
       { token: OTHER, weightBps: 4_000 },
     ]);
-    const sPlain = await strategyOf(w.id, plain.id, { name: "Plain" });
+    const sPlain = await strategyOf(w.id, plain.id, { name: "Plain", enabled: false });
     expect(configFingerprint(app.store, app.store.getStrategy(sPlain.id)!)).toMatch(/^[0-9a-f]{16}$/);
   });
 });

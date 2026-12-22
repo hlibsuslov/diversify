@@ -126,3 +126,47 @@ describe("a confirmed buy keeps its forward", () => {
     expect(forwardsOf(id)).toEqual([]);
   });
 });
+
+describe("strategies on one wallet never promise more than a deposit", () => {
+  type Over = Strategy & { overAllocated: { walletId: string; percentBps: number }[] };
+  const body = async (walletId: string, patch: Record<string, unknown> = {}) => {
+    const { body: basket } = await call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+    return { name: "Second", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*"], allocation: { mode: "basket", basketId: basket.id }, ...patch };
+  };
+
+  it("refuses a new one over 100%, saves it when it is off, and refuses turning it on", async () => {
+    const w = await setupWallet();
+    await strategy(w.id, { name: "First", percentBps: 6000, triggerAssets: ["*"] });
+    const refused = await call<{ error: { code: string; message: string } }>("POST", "/api/strategies", await body(w.id));
+    expect(refused).toMatchObject({ status: 409 });
+    expect(JSON.stringify(refused.body)).toContain("Together with First this strategy would take 110% of the same deposits on this wallet");
+    expect(app.store.listStrategies()).toHaveLength(1);
+
+    const off = await call<Strategy>("POST", "/api/strategies", await body(w.id, { enabled: false }));
+    expect(off.status).toBe(200);
+    expect((await call("PATCH", `/api/strategies/${off.body.id}`, { enabled: true })).status).toBe(409);
+    expect(app.store.getStrategy(off.body.id)!.enabled).toBe(false);
+    expect((await call("PUT", `/api/strategies/${off.body.id}`, await body(w.id, { percentBps: 4000 }))).status).toBe(200);
+  });
+
+  it("counts per asset: two that take different coins may each take all of theirs", async () => {
+    const w = await setupWallet();
+    await strategy(w.id, { percentBps: 10_000, triggerAssets: [mUSD] });
+    expect((await call("POST", "/api/strategies", await body(w.id, { percentBps: 10_000, triggerAssets: [NATIVE] }))).status).toBe(200);
+    expect((await call("POST", "/api/strategies", await body(w.id, { percentBps: 1, triggerAssets: ["*"] }))).status).toBe(409);
+  });
+
+  it("leaves stored ones running, says so, and takes an edit that doesn't make it worse", async () => {
+    const w = await setupWallet();
+    const a = await strategy(w.id, { percentBps: 10_000, triggerAssets: ["*"] });
+    const input = await body(w.id, { enabled: false, percentBps: 10_000 });
+    const b = (await call<Strategy>("POST", "/api/strategies", input)).body;
+    app.store.setStrategyEnabled(b.id, true); // as an older version saved it
+    for (const id of [a.id, b.id]) {
+      const got = (await call<Over>("GET", `/api/strategies/${id}`)).body;
+      expect(got).toMatchObject({ enabled: true, overAllocated: [{ walletId: w.id, percentBps: 20_000 }] });
+    }
+    expect((await call("PUT", `/api/strategies/${b.id}`, { ...input, enabled: true, name: "Renamed", percentBps: 9000 })).status).toBe(200);
+    expect((await call("PUT", `/api/strategies/${b.id}`, { ...input, enabled: true, percentBps: 9500 })).status).toBe(409);
+  });
+});

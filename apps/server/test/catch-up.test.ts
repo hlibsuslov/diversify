@@ -163,13 +163,14 @@ describe("through the engine", () => {
   it("API: catchUpBps wins, rebalance alone is mapped, neither starts at 0, and both are returned", async () => {
     const w = await setupWallet();
     const b = await newBasket([{ token: mBTC, weightBps: 10_000 }]);
+    const share = { percentBps: 1_000 }; // several strategies on one wallet: together within 100%
     const speed = (s: Strategy) => [s.catchUpBps, s.rebalance];
-    expect(speed(await strategy(w.id, b, {}))).toEqual([0, "weights"]);
-    expect(speed(await strategy(w.id, b, { rebalance: "drift" }))).toEqual([10_000, "drift"]);
-    expect(speed(await strategy(w.id, b, { rebalance: "weights" }))).toEqual([0, "weights"]);
-    expect(speed(await strategy(w.id, b, { catchUpBps: 3_000 }))).toEqual([3_000, "drift"]);
-    expect(speed(await strategy(w.id, b, { rebalance: "weights", catchUpBps: 3_000 }))).toEqual([3_000, "drift"]);
-    const both = await strategy(w.id, b, { rebalance: "drift", catchUpBps: 0 });
+    expect(speed(await strategy(w.id, b, share))).toEqual([0, "weights"]);
+    expect(speed(await strategy(w.id, b, { ...share, rebalance: "drift" }))).toEqual([10_000, "drift"]);
+    expect(speed(await strategy(w.id, b, { ...share, rebalance: "weights" }))).toEqual([0, "weights"]);
+    expect(speed(await strategy(w.id, b, { ...share, catchUpBps: 3_000 }))).toEqual([3_000, "drift"]);
+    expect(speed(await strategy(w.id, b, { ...share, rebalance: "weights", catchUpBps: 3_000 }))).toEqual([3_000, "drift"]);
+    const both = await strategy(w.id, b, { ...share, rebalance: "drift", catchUpBps: 0 });
     expect(speed(both)).toEqual([0, "weights"]);
 
     // An older client sends back what it read, without the field it does not know: the speed follows rebalance.
