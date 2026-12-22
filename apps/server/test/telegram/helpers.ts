@@ -6,7 +6,7 @@ import { buildServer } from "../../src/api/http.ts";
 import { analytics } from "../../src/api/routes-strategies.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { TelegramBot, type TelegramOptions, type TgUpdate } from "../../src/notify/telegram.ts";
+import { TELEGRAM_KV, TelegramBot, type TelegramConfig, type TelegramOptions, type TgUpdate } from "../../src/notify/telegram.ts";
 
 export const TOKEN = "123456789:AAH-test_token_value_abcdefghijklmnop";
 export const PASSWORD = "correct horse battery staple";
@@ -104,6 +104,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
         chains: app.chains,
         prices: app.prices,
         scheduler: app.scheduler,
+        monitor: app.monitor,
         analytics: (p) => analytics(app, "all", p),
       },
       { fetch: tg.fetch, minIntervalMs: 0, burstMs: 60_000, sleep: async (ms) => void sleeps.push(ms), ...extra },
@@ -138,7 +139,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
 
 /** PUT the token and return the one-time bind code from the response. */
 export async function configure(h: Harness, ownerUsername = "@owner_name"): Promise<string> {
-  const res = await h.call<{ bind: { code: string } | null }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername });
+  const res = await h.call<{ bind: { code: string } | null }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername, password: PASSWORD });
   if (res.status !== 200 || !res.body.bind) throw new Error(res.raw);
   return res.body.bind.code;
 }
@@ -147,4 +148,12 @@ export async function configure(h: Harness, ownerUsername = "@owner_name"): Prom
 export async function configureAndBind(h: Harness): Promise<void> {
   const code = await configure(h);
   await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+}
+
+/** Puts the saved token back into the vault, as versions before the key file kept it. */
+export function sealInVault(h: Harness): void {
+  const { sealedBy: _, ...cfg } = h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
+  const sealedToken = h.app.vault.encrypt(Buffer.from(TOKEN, "utf8"), "telegram:bot-token").toString("base64");
+  h.app.store.setKv(TELEGRAM_KV, { ...cfg, sealedToken });
+  rmSync(join(h.app.config.dataDir, "telegram.key"), { force: true });
 }

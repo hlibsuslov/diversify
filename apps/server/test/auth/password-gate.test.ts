@@ -84,6 +84,8 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "POST /api/api-keys": { body: (password) => ({ name: "agent", scope: "full", password }) },
   "PATCH /api/settings/key-sends": { body: (password) => ({ dailyUsd: 501, password }) },
   "PATCH /api/settings/key-buys": { body: (password) => ({ dailyUsd: 501, password }) },
+  "PUT /api/integrations/telegram": { body: (password) => ({ botToken: `123456789:${"A".repeat(35)}`, ownerUsername: "owner_name", password }) },
+  "POST /api/integrations/telegram/rebind": { body: (password) => ({ password }) },
   "DELETE /api/auth/sessions": { body: (password) => ({ password }) },
   "DELETE /api/auth/sessions/:id": { url: () => `/api/auth/sessions/${newest.id}`, body: (password) => ({ password }) },
 };
@@ -107,6 +109,8 @@ beforeAll(async () => {
     return res.body;
   };
   await ok("POST", "/api/vault/init", { password: PASSWORD });
+  // A bot to re-bind; nothing polls for it.
+  app.store.setKv("telegram", { sealedToken: "", ownerUsername: "owner_name", botUsername: null, boundUserId: null, notifications: {} });
   await ok("POST", "/api/vault/seed", { mode: "generate", words: 12 });
   wallet = await ok<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "A" });
   other = await ok<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "B" });

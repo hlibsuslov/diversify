@@ -48,6 +48,39 @@ export function takesDeposit(
   return s.walletId === wallet.id && singleChainShareOf(store, s, deposit) !== null;
 }
 
+/** More than all of a deposit promised: the enabled strategies that take the same asset on one wallet, and their shares together. */
+export interface OverAllocation {
+  walletId: string;
+  /** The asset; "*" for one that no strategy names. */
+  asset: string;
+  percentBps: number;
+  others: StrategyRow[];
+}
+
+/**
+ * Where this strategy, counted as on, and the enabled ones beside it take more than 100% of the same asset together: each would be
+ * credited its share, and the wallet can't back them all. Per asset, with the checks crediting makes (takesDeposit).
+ */
+export function overAllocations(store: Store, s: StrategyRow): OverAllocation[] {
+  const out: OverAllocation[] = [];
+  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
+    const wallet = store.getWallet(walletId);
+    const others = store.enabledStrategiesForWallet(walletId).filter((o) => o.id !== s.id);
+    if (!wallet || others.length === 0) continue;
+    const named = [s, ...others].flatMap((x) => x.triggerAssets.filter((t) => t !== "*").map((t) => normalizeAsset(x.chain, t)));
+    const coins = StableCoin.options.flatMap((coin) => laneCoinAddress(wallet.chain, coin) ?? []);
+    for (const asset of new Set(["*", ...named, ...coins])) {
+      // An amount every share of at least one basis point takes something of.
+      const takes = (x: StrategyRow) => takesDeposit(store, x, wallet, { status: "confirmed", asset, amount: "10000" });
+      if (!takes(s)) continue;
+      const sharing = others.filter(takes);
+      const percentBps = sharing.reduce((n, o) => n + o.percentBps, s.percentBps);
+      if (percentBps > 10_000) out.push({ walletId, asset, percentBps, others: sharing });
+    }
+  }
+  return out;
+}
+
 /** What a strategy on one chain takes of a deposit; null when it takes none of it. */
 function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): bigint | null {
   if (basketTokens(store, s).has(deposit.asset)) return null; // never re-spend what we accumulate
@@ -60,13 +93,15 @@ function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositR
   return amount > 0n ? amount : null;
 }
 
-function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
+/** `atMost`: credits no more than this of the strategy's share. */
+function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow, atMost?: bigint): boolean {
   // The address may have been another strategy's when this money came (ADR 0014).
   if (!leaseCovers(store.db, s.id, wallet.id, deposit)) return false;
   const lanes = store.lanesOf(s);
-  if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit);
-  const amount = singleChainShareOf(store, s, deposit);
-  if (amount === null) return false;
+  if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit, atMost);
+  const share = singleChainShareOf(store, s, deposit);
+  if (share === null) return false;
+  const amount = atMost !== undefined && atMost < share ? atMost : share;
   return store.addCredit({
     strategyId: s.id,
     walletId: wallet.id,
@@ -97,8 +132,16 @@ function laneCoinsOf(s: StrategyRow): Set<StableCoin> {
  * moves between chains only as those (AGENTS.md, Money rule 3), so any other asset on a lane wallet is recorded as a deposit and
  * left alone. A deposit already credited, on whatever shares, is never split again.
  */
-function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): boolean {
-  const amount = laneShareOf(store, s, lanes, wallet, deposit);
+function creditLanes(
+  store: Store,
+  s: StrategyRow,
+  lanes: { chain: ChainKey; walletId: string }[],
+  wallet: WalletRow,
+  deposit: DepositRow,
+  atMost?: bigint,
+): boolean {
+  const share = laneShareOf(store, s, lanes, wallet, deposit);
+  const amount = share !== null && atMost !== undefined && atMost < share ? atMost : share;
   if (amount === null || store.hasDepositCredit(deposit.id, s.id)) return false;
   const { shares, cash } = depositShares(store, s, lanes, wallet.chain);
   const tokensHere = (shares.find((x) => x.chain === wallet.chain)?.bps ?? 0) > cash;
@@ -172,6 +215,51 @@ function safeActiveBasket(store: Store, s: StrategyRow) {
   }
 }
 
+/**
+ * Deposits that arrived while a strategy was still switched off and that it takes a share of: real ones on its wallets made since the
+ * strategy was created (and no older than maxAgeSec), not credited to it yet, oldest first. Money that came before the strategy had the
+ * wallet is not its (takesDeposit).
+ */
+export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, maxAgeSec: number): { wallet: WalletRow; deposit: DepositRow }[] {
+  const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
+  const out: { wallet: WalletRow; deposit: DepositRow }[] = [];
+  // A strategy with lanes takes deposits on the wallet of every lane.
+  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
+    const wallet = store.getWallet(walletId);
+    if (!wallet || wallet.role !== "deposit") continue;
+    const ids = store.db
+      .prepare("SELECT id FROM deposits WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ? ORDER BY detected_at, rowid")
+      .all(wallet.id, since) as { id: string }[];
+    for (const { id } of ids) {
+      const deposit = store.getDeposit(id);
+      if (deposit && takesDeposit(store, s, wallet, deposit, deposit) && !store.hasDepositCredit(id, s.id)) out.push({ wallet, deposit });
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether the wallet's free money of a deposit's coin was used by hand since it arrived: put into a pot, sent, converted or bridged.
+ * That may have been the deposit's money, and no record says which part. The balance alone can't tell: it may already hold a newer
+ * deposit that the scan has not reached, and that will be credited by itself.
+ */
+export function usedByHandSince(store: Store, deposit: DepositRow): boolean {
+  const seen = Date.parse(deposit.detectedAt);
+  const at = {
+    wallet: deposit.walletId,
+    asset: deposit.asset,
+    since: new Date(deposit.blockTime === null ? seen : Math.min(seen, deposit.blockTime)).toISOString(),
+  };
+  const any = (sql: string) => store.db.prepare(sql).get(at) !== undefined;
+  return (
+    any(`SELECT 1 FROM credits WHERE wallet_id = :wallet AND asset = :asset AND created_at >= :since AND deposit_id IS NULL AND simulated = 0
+           AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`) ||
+    any(`SELECT 1 FROM executions WHERE wallet_id = :wallet AND asset_in = :asset AND created_at >= :since AND kind IN ('withdraw', 'manual_buy')
+           AND (status NOT IN ('failed', 'skipped', 'cancelled') OR txs <> '[]')`) ||
+    any(`SELECT 1 FROM bridge_ops WHERE source_wallet_id = :wallet AND source_asset = :asset AND approved_at >= :since AND kind = 'manual'`)
+  );
+}
+
 interface LeftDeposits {
   walletId: string;
   asset: string;
@@ -180,52 +268,37 @@ interface LeftDeposits {
 }
 
 /**
- * Deposits that arrived while a strategy was still switched off: when it is turned on, it picks up real deposits to
- * its wallet made since the strategy was created (and no older than maxAgeSec). The unique (deposit, strategy) credit
- * makes this safe to repeat.
- *
- * Deposits the engine had seen when the wallet's balance was last used by hand (a one-time run, "Use wallet balance") are left alone:
- * that money may be the deposit's, and no record says which part. What is left of them is free on the wallet, for the owner to use.
+ * Credits missed deposits when their strategy is turned on, oldest first and only up to what is still free (`free`, base units per
+ * wallet and asset, read in the wallet's turn): their money may have been withdrawn, bridged or spent meanwhile, and a credit without
+ * money behind it spends the next deposit. For the same reason a deposit whose coin was used by hand since, or that other strategies
+ * took a share of, gives no more than what surely remains of it. `left`: what was not credited, per wallet and asset. The unique
+ * (deposit, strategy) credit makes this safe to repeat.
  */
 export function creditMissedDeposits(
   store: Store,
   s: StrategyRow,
   createdAt: string,
   maxAgeSec: number,
+  free: (walletId: string, asset: string) => bigint,
 ): { credited: number; left: Map<string, LeftDeposits> } {
-  const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
-  let credited = 0;
+  const available = new Map<string, bigint>();
   const left = new Map<string, LeftDeposits>();
-  // A strategy with lanes takes deposits on the wallet of every lane.
-  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
-    const wallet = store.getWallet(walletId);
-    if (!wallet || wallet.role !== "deposit") continue;
-    const ids = store.db
-      .prepare("SELECT id FROM deposits WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ? ORDER BY detected_at")
-      .all(wallet.id, since) as { id: string }[];
-    for (const { id } of ids) {
-      const deposit = store.getDeposit(id);
-      if (!deposit) continue;
-      if (deposit.detectedAt <= (lastFromBalance(store, wallet.id, deposit.asset) ?? "")) {
-        if (!takesDeposit(store, s, wallet, deposit, deposit) || store.depositCredits(id).some((c) => c.strategyId === s.id)) continue;
-        const key = `${wallet.id}:${deposit.asset}`;
-        const before = left.get(key) ?? { walletId: wallet.id, asset: deposit.asset, amount: 0n, count: 0 };
-        left.set(key, { ...before, amount: before.amount + BigInt(deposit.amount), count: before.count + 1 });
-      } else if (creditStrategy(store, s, wallet, deposit)) credited++;
+  let credited = 0;
+  for (const { wallet, deposit } of missedDeposits(store, s, createdAt, maxAgeSec)) {
+    const key = `${wallet.id}:${deposit.asset}`;
+    const share = applyBps(BigInt(deposit.amount), s.percentBps);
+    const taken = store.depositCredits(deposit.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+    const there = available.get(key) ?? free(wallet.id, deposit.asset);
+    const most = usedByHandSince(store, deposit) ? 0n : [share, there, BigInt(deposit.amount) - taken].reduce((a, b) => (a < b ? a : b));
+    const amount = most > 0n && creditStrategy(store, s, wallet, deposit, most) ? most : 0n;
+    if (amount > 0n) credited++;
+    available.set(key, there - amount);
+    if (amount < share) {
+      const before = left.get(key);
+      left.set(key, { walletId: wallet.id, asset: deposit.asset, amount: (before?.amount ?? 0n) + share - amount, count: (before?.count ?? 0) + 1 });
     }
   }
   return { credited, left };
-}
-
-/** When money of this asset was last put into a pot from the wallet's balance, for no deposit (routes-runs.ts, routes-strategies.ts /fund). */
-export function lastFromBalance(store: Store, walletId: string, asset: string): string | null {
-  const row = store.db
-    .prepare(
-      `SELECT MAX(created_at) AS at FROM credits WHERE wallet_id = ? AND asset = ? AND deposit_id IS NULL AND simulated = 0
-        AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`,
-    )
-    .get(walletId, asset) as { at: string | null };
-  return row.at;
 }
 
 /**

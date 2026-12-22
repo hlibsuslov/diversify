@@ -181,7 +181,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
 
   const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
-  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
+  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, cantSign, scans: () => monitor.scanHealth() });
 
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
@@ -220,7 +220,18 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     },
     operations: new Operations(store),
     liquidity,
-    telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
+    telegram: new TelegramBot({
+      config,
+      store,
+      bus,
+      vault,
+      chains,
+      prices,
+      scheduler,
+      monitor,
+      cantSign,
+      analytics: (includePaper) => analytics(app, "all", includePaper),
+    }),
     async start() {
       const startedAt = Date.now();
       const syncTokens = () => void catalog.bootstrap().catch((err) => bus.log("warn", "tokens", `Token bootstrap failed: ${(err as Error).message}`));

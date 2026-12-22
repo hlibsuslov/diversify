@@ -341,8 +341,8 @@ describe("a wallet that is a lane of another strategy", () => {
     expect((await rig.call("PUT", `/api/strategies/${s.id}`, strategyBody(eth.id, basket.id, { name: "Renamed" }))).status).toBe(200);
     const plain = await deriveWallet(rig, "bsc", "Plain");
     const single = await makeBasket(rig, "bsc", [{ token: BSC_TOKEN, weightBps: 10_000 }], "Plain basket");
-    await makeStrategy(rig, plain.id, single.id, { name: "First" });
-    await makeStrategy(rig, plain.id, single.id, { name: "Second" });
+    await makeStrategy(rig, plain.id, single.id, { name: "First", percentBps: 5_000 });
+    await makeStrategy(rig, plain.id, single.id, { name: "Second", percentBps: 5_000 });
     expect(rig.app.store.strategiesOnWallet(plain.id)).toHaveLength(2);
   });
 
@@ -354,8 +354,8 @@ describe("a wallet that is a lane of another strategy", () => {
     const eth = await deriveWallet(rig, "ethereum");
     const one = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "One");
     const two = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "Two");
-    await makeStrategy(rig, eth.id, one.id, { name: "First" });
-    const second = await makeStrategy(rig, eth.id, two.id, { name: "Second" });
+    await makeStrategy(rig, eth.id, one.id, { name: "First", percentBps: 5_000 });
+    const second = await makeStrategy(rig, eth.id, two.id, { name: "Second", percentBps: 5_000 });
     const onTwoChains = {
       name: "One",
       chain: "ethereum",

@@ -1114,14 +1114,15 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       {
         path: "/integrations/telegram",
-        body: { botToken: `123456789:${"A".repeat(35)}`, ownerUsername: "@satoshi_owner", notifications: { deposits: false } },
+        body: { botToken: `123456789:${"A".repeat(35)}`, ownerUsername: "@satoshi_owner", notifications: { deposits: false }, password: PASSWORD },
       },
     ],
   },
   "POST /integrations/telegram/rebind": {
     declared: "TelegramSetupResult",
     schema: TelegramSetupResult,
-    samples: () => [{ path: "/integrations/telegram/rebind", body: {} }],
+    input: PasswordConfirm,
+    samples: () => [{ path: "/integrations/telegram/rebind", body: { password: PASSWORD } }],
   },
   "PATCH /integrations/telegram": {
     declared: "TelegramStatus",

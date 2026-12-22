@@ -892,6 +892,8 @@ export const Strategy = StrategyInput.extend({
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
   movesTurnedOff: MovesTurnedOff.optional(),
+  /** Wallets where this and the other enabled strategies take more than 100% of the same asset together (saved before that was refused). */
+  overAllocated: z.array(z.object({ walletId: Id, percentBps: z.number() })).optional(),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -1142,6 +1144,8 @@ export const Deposit = z.object({
    * `moveId` is the transfer it belongs to; null while a transfer is under way and this can't be told apart from a deposit yet.
    */
   lane: z.object({ moveId: z.string().nullable() }).optional(),
+  /** First seen later than the owner's limit (maxDepositAgeSec): on the wallet, free, and not invested by itself. */
+  tooOld: z.boolean().optional(),
   /** In lists (the deposits page, the activity feed); left out when no strategy took from it or it has no price. */
   summary: DepositSummary.optional(),
 });
@@ -1837,7 +1841,10 @@ export const TelegramSetup = z.object({
   botToken: z.string().regex(/^\d{5,}:[A-Za-z0-9_-]{30,}$/, "Looks like not a bot token from @BotFather"),
   ownerUsername: z.string().regex(/^@?[A-Za-z0-9_]{5,32}$/, "Telegram username, 5–32 letters, digits or _"),
   notifications: TelegramNotifications.partial().optional(),
+  /** The master password: whoever is bound turns the emergency stop off and outlives the session that bound them. */
+  password: z.string().min(1).max(1024),
 });
+export type TelegramSetup = z.infer<typeof TelegramSetup>;
 export const TelegramPatch = z.object({
   ownerUsername: TelegramSetup.shape.ownerUsername.optional(),
   notifications: TelegramNotifications.partial().optional(),

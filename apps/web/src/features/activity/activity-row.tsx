@@ -93,7 +93,7 @@ function depositLine(d: Deposit, lookups: Lookups, t: Translate, full: boolean) 
   return {
     mark: <GlyphMark icon={ArrowDownToLineIcon} chain={d.chain} />,
     title: wallet ? t("activity.row.depositTo", { wallet }) : t("activity.row.deposit"),
-    status: <StatusTag look={depositLook(d.status, full)} compact={!full} />,
+    status: <StatusTag look={depositLook(d.tooOld ? "too_old" : d.status, full)} compact={!full} />,
     // Where it went says more than who sent it, which the details keep.
     sub: items ? (
       <span className="min-w-0">

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CHAINS, NATIVE, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, MockDriver } from "../src/chains/mock/driver.ts";
@@ -382,6 +382,26 @@ describe("executor guards on the simulator chain", () => {
       expect(next.status, next.error ?? "").toBe("confirmed");
       expect(next.usdValue).toBeCloseTo(10, 6);
       expect(app.store.spentTodayUsd() - before).toBeCloseTo(60, 6);
+    });
+
+    it("a gas top-up runs under a quarter of the reserve while the coin pays for its own swap, and not below that", async () => {
+      const reserve = BigInt(app.store.getSettings().gasReserve.mock ?? CHAINS.mock.defaultGasReserve);
+      const driver = app.chains.mock;
+      const swap = (await driver.estimateSwapFee("standard")) * 2n; // the approval and the swap
+      expect(swap).toBeLessThan(reserve / 4n);
+      const topUp = (w: Wallet) => drive(queue(w, { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(5).toString() }).id);
+
+      const w = await wallet("mock", { [NATIVE]: swap, [mUSD]: usd(100) });
+      // Any other buy still waits for the coin.
+      const buy = await drive(queue(w, { assetIn: mUSD, amountIn: usd(5).toString() }).id);
+      expect(buy.status).toBe("skipped");
+      expect(buy.error).toMatch(/^Not enough \w+ for network fees$/);
+      const done = await topUp(w);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+
+      const short = await topUp(await wallet("mock", { [NATIVE]: swap - 1n, [mUSD]: usd(100) }));
+      expect(short.status).toBe("skipped");
+      expect(short.error).toMatch(/^Not enough \w+ for network fees$/);
     });
 
     it("a buy planned before midnight and run after it counts toward the day it runs", async () => {

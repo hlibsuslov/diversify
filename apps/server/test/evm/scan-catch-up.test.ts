@@ -13,6 +13,7 @@ import type { EvmDriver } from "../../src/chains/evm/index.ts";
 import { loadConfig } from "../../src/config.ts";
 import { insertBridgeOp } from "../../src/db/bridge-store.ts";
 import { addScanGap, openMoveOn, scanGaps, takeFromScanGap } from "../../src/engine/scan-gaps.ts";
+import { pickUpMissed, switchOn } from "../../src/engine/switch-on.ts";
 import { fakeChain } from "./fake-chain.ts";
 import { HttpFailure, RpcError, startFakeRpc } from "./fake-rpc.ts";
 import type { FakeRpc, RpcHandler } from "./fake-rpc.ts";
@@ -184,6 +185,22 @@ const position = (id = "w1") => {
 const fund = async (id: string, amount: string) => {
   const res = await server.inject({ method: "POST", url: `/api/strategies/${id}/fund`, payload: { asset: USDT, amount, runNow: false } });
   return { status: res.statusCode, body: res.json() as StrategyFundResult & { error?: string } };
+};
+/** A strategy that was off while a deposit of 7 came and was scanned. */
+async function missedSeven() {
+  await start(logsOf(KEPT));
+  wallet();
+  const { id } = strategy();
+  app.store.setStrategyEnabled(id, false);
+  await tick(); // a new wallet is scanned from here on
+  arrive(world.head + 1n, 7n);
+  world.head += 40n;
+  await tick();
+  return id;
+}
+const turnOn = async (id: string) => {
+  expect(switchOn(app.store, app.store.getStrategy(id)!)).toBeNull();
+  await pickUpMissed(app, id);
 };
 /** Fixes the position of the wallets, then stops the engine for `blocks`. */
 async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
@@ -570,6 +587,38 @@ describe("the wallet's balance, while deposits are unread", () => {
     await tick();
     expect(credited()).toBe(10n * E18);
     expect(credited()).toBe(held(WALLET, world.head));
+  });
+
+  it("turned on: a missed deposit still there is credited, and one the scan hasn't seen yet is left to the scan", async () => {
+    const id = await missedSeven();
+    arrive(world.head + 1n, 3n);
+    world.head += 3n;
+    await turnOn(id);
+    expect(credited()).toBe(7n * E18);
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(10n * E18);
+  });
+
+  it("turned on: a missed deposit sent away outside the engine is not credited from one the scan hasn't seen yet", async () => {
+    const id = await missedSeven();
+    world.spent.push({ block: world.head + 1n, from: WALLET, amount: 7n * E18 });
+    arrive(world.head + 2n, 7n);
+    world.head += 3n; // on the balance, not deep enough for the scan
+    await turnOn(id);
+    expect(credited()).toBe(0n);
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(7n * E18);
+    expect(credited()).toBe(held(WALLET, world.head));
+  });
+
+  it("turned on while the nodes can't say what the scan has seen: nothing is credited, and the deposit is listed without an amount", async () => {
+    const id = await missedSeven();
+    vi.spyOn(app.chains.get("bsc") as EvmDriver, "getScannedBalance").mockResolvedValue(null);
+    await turnOn(id);
+    expect(credited()).toBe(0n);
+    expect((await app.books.tick()).stuck).toMatchObject([{ reason: "deposits_left", asset: USDT, amount: null, action: "dismiss" }]);
   });
 
   it("an RPC failure is not asked again by every look while the wallet's scan is failing", async () => {
@@ -1042,6 +1091,20 @@ describe("a wallet further behind than the nodes keep logs", () => {
       wallet("w2", SECOND);
       await tick();
       expect(await row()).toMatchObject([listed]);
+      expect(events("operation.stuck")).toEqual([]);
+    });
+
+    it("one the owner started can't be marked as lost, so nothing says it can", async () => {
+      await begin();
+      move("BRIDGE_PENDING", { kind: "manual" });
+      await outage(397_000n);
+      await tick();
+      expect((await app.books.tick()).stuck.filter((r) => r.kind === "scan")).toMatchObject([
+        { id: "w1", reason: "scan_waits_own_transfer", action: "open_transfer" },
+      ]);
+      const [event] = events("monitor.scan");
+      expect(event?.message).toContain("open it to see why");
+      expect(event?.message).not.toContain("lost");
       expect(events("operation.stuck")).toEqual([]);
     });
   });

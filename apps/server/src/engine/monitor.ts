@@ -9,13 +9,13 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { addScanGap, openMoveOn, scanGaps, type ScanGap } from "./scan-gaps.ts";
 import { flyingOn, walletClaims } from "./wallet-claims.ts";
-import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
+import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy, TOO_OLD_NOTE } from "./lane-holds.ts";
 import { loopFailed, type Pulse, Steps } from "./loop.ts";
 import { planDeposit } from "./planner.ts";
 import { isPoolWallet } from "./wallet-pool.ts";
 import type { PriceService } from "./prices.ts";
 import { toDepositView } from "./trace.ts";
-import type { ScanHealth } from "./stuck.ts";
+import type { ScanHealth, Waits } from "./stuck.ts";
 
 /** Pause between two scans while a chain is still catching up: just enough to let the rest of the engine run. */
 export const CATCH_UP_DELAY_MS = 50;
@@ -128,7 +128,13 @@ function gapOf(
 const SETTLED_FOR_MS = 10 * 60_000;
 
 /** Blocks nobody can read are not left out while a transfer between chains may have been paid in them (openMoveOn). */
-class WaitsForMove extends Error {}
+class WaitsForMove extends Error {
+  readonly move: Waits;
+  constructor(message: string, move: Waits) {
+    super(message);
+    this.move = move;
+  }
+}
 
 /** A deposit wallet whose strategies are all off (or closed), with nothing in flight, is scanned at most this often. */
 const IDLE_WALLET_SCAN_MS = 10 * 60_000;
@@ -261,7 +267,7 @@ export class DepositMonitor {
   }
 
   /** Wallets whose last scan failed, or could not read their earlier blocks: why, and since when. */
-  private failing = new Map<string, { error: string; code: string | null; since: number; waits?: boolean; told?: string; tries?: number; nextAt?: number }>();
+  private failing = new Map<string, { error: string; code: string | null; since: number; waits?: Waits; told?: string; tries?: number; nextAt?: number }>();
 
   /** How long deposits have gone unread, for engine/stuck.ts: of a whole chain, or of single wallets when the others of the chain are read. */
   scanHealth(): ScanHealth[] {
@@ -356,6 +362,14 @@ export class DepositMonitor {
     }
   }
 
+  /** A whole scan of the wallet's chain that starts after the call; false when it did not read all of this wallet. */
+  async rescan(wallet: WalletRow): Promise<boolean> {
+    // One under way may have passed this wallet already.
+    while (this.running.has(wallet.chain)) await Promise.race(this.inflight);
+    const { ok, behind } = await this.tick(wallet.chain);
+    return ok && !behind && !this.failing.has(wallet.id);
+  }
+
   /** Every wallet a strategy takes deposits on: its own, and each lane's. */
   private walletsOf(s: { id: string; chain: ChainKey; walletId: string }): string[] {
     return [s.walletId, ...this.store.lanesOf(s).map((l) => l.walletId)];
@@ -422,7 +436,7 @@ export class DepositMonitor {
           }
           lag += left;
         } catch (err) {
-          const waits = err instanceof WaitsForMove;
+          const waits = err instanceof WaitsForMove ? err.move : undefined;
           const code = waits ? "waits_for_move" : normalizeError(err).code;
           const known = this.failing.get(wallet.id);
           const since = known?.since ?? this.readAt.get(wallet.id) ?? state.lastOkAt;
@@ -497,9 +511,15 @@ export class DepositMonitor {
     const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe, ...(compare ? { compare } : {}) });
     const move = result.unchecked && openMoveOn(this.store, wallet.id);
     if (move)
-      throw new WaitsForMove(
-        `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.`,
-      );
+      throw move.kind === "lane"
+        ? new WaitsForMove(
+            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.`,
+            "lane",
+          )
+        : new WaitsForMove(
+            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.`,
+            "own",
+          );
     const nextProbe = result.probe ?? null;
     if (result.behind)
       this.failing.set(wallet.id, {
@@ -537,16 +557,17 @@ export class DepositMonitor {
       // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
       const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
       for (const d of result.deposits) {
-        const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
         // The output of one of our own buys or forwards (a direct delivery to this wallet, or a forward from another of ours) is
         // not money that arrived: planning it would buy with what a buy just delivered, and again with that, in a chain.
         const ours = this.ownDelivery(wallet.chain, d.txHash);
         // The fill or the refund of a lane transfer whose transaction the engine already knows: not money that arrived either.
         const laneOp = ours ? null : laneOpPaidBy(this.store, d.txHash);
-        const ignored = stale || ours !== null || laneOp !== null;
         const asset = normalizeAsset(wallet.chain, d.asset);
         // Otherwise it waits (status pending, noted) until the transfer learns which transaction paid it, then is released or ignored.
-        const held = !ignored && holds.has(holdKey(wallet.id, asset));
+        // Whatever its age: an old one marked ignored here could never be settled as the transfer's money.
+        const held = ours === null && laneOp === null && holds.has(holdKey(wallet.id, asset));
+        const stale = !held && d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
+        const ignored = stale || ours !== null || laneOp !== null;
         const row = this.store.insertDeposit({
           chain: wallet.chain,
           walletId: wallet.id,
@@ -563,7 +584,7 @@ export class DepositMonitor {
             : laneOp
               ? `lane:${laneOp}`
               : stale
-                ? "Older than the max deposit age when first seen"
+                ? TOO_OLD_NOTE
                 : held
                   ? HELD_NOTE
                   : null,
@@ -743,7 +764,7 @@ export class DepositMonitor {
       if (d?.status === "pending") continue;
       this.held!.delete(id);
       const wallet = d && this.store.getWallet(d.walletId);
-      if (d && wallet && d.status === "confirmed") await this.announce(wallet, d);
+      if (d && wallet && (d.status === "confirmed" || d.note === TOO_OLD_NOTE)) await this.announce(wallet, d);
     }
   }
 
@@ -764,6 +785,16 @@ export class DepositMonitor {
         "info",
         "monitor.lane_arrival",
         `${amount} arrived on ${wallet.label} ${view.lane.moveId ? "from your own move between chains" : "while a move between chains is under way"}; not counted as a deposit`,
+        { depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash },
+      );
+      return;
+    }
+    if (view.tooOld) {
+      const hours = Math.round(this.store.getSettings().maxDepositAgeSec / 360) / 10;
+      this.bus.log(
+        "warn",
+        "deposit.too_old",
+        `${amount} on ${wallet.label} was first seen more than ${hours} h after it arrived, so it is not invested by itself: use 'Use wallet balance' to invest it`,
         { depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash },
       );
       return;

@@ -9,6 +9,35 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (money at the edges)
+
+- A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one
+  that is missing. If the bought tokens may have been moved by hand since, nothing is sent: Home lists the buy until you dismiss it.
+- Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused, and so is
+  a basket edit that would lead to it. Strategies that already do keep running, and the Strategies page shows it.
+- A deposit first seen more than 24 hours late is still not invested by itself, but you are told: in the log, in Telegram and on the deposit.
+- Turning a strategy on picks up missed deposits only while their money is still free on the wallet, and not once you used that coin by
+  hand; the same from the panel, an edit and Telegram. Money that arrived meanwhile is left to the deposit scan, so it is never credited
+  twice, even when the missed deposit was sent away outside the engine. A closed strategy can't be turned on from Telegram.
+- A move between chains without the coin for its fee, or with too little on the wallet, says so and waits longer each time instead of
+  starting again every 10 minutes.
+- A refill of the fee coin runs while the coin left pays for its own swap.
+- Unlocking the vault while its password is being changed never keeps the old key, and a check of the old password that overlaps the
+  change no longer passes.
+- Setting the Telegram bot up again can't bring back a used bind link.
+
+### Added (locked vault, updates)
+
+- After a restart with a locked vault the Telegram bot says that buying waits, and reminds once while money waits. The bot token is
+  therefore kept outside the vault, sealed with `telegram.key` in the data directory; it moves there at the next unlock.
+- Money that waits for the locked vault is listed on Home after 15 minutes.
+- An update that changes the database copies it first (the last three copies are kept). It doesn't start without room for the copy, and
+  an older version refuses to start on a newer database.
+
+### Changed (Telegram)
+
+- Connecting a bot and every new bind link need the master password. The bound chat is told of a new link, and of losing the bot.
+
 ### Fixed (deposit scan on EVM chains)
 
 - A wallet that fell further behind than the nodes keep logs (about 75 minutes on BNB Chain with the default public nodes) catches up
@@ -23,7 +52,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
   What is left of them is shown in the Books window until you use or dismiss it.
 - While a move between chains is unfinished, the scan of its wallets does not skip blocks nobody can read: the Books window names the
-  wallet; if the transfer has stopped, mark it as lost, and what did arrive is listed there.
+  wallet; if the transfer has stopped, mark it as lost, and what did arrive is listed there. A transfer you started yourself can't be
+  marked as lost: open it to see why it stopped, or add a node that keeps older blocks.
 - A strategy turned on, or money claimed, while a one-time run is being prepared can no longer have the same money counted twice.
 
 ### Fixed (moves between chains, after the last review)

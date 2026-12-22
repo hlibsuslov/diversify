@@ -252,6 +252,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Single; lookup
             ...(d.simulated ? [[t("activity.details.kind"), t("status.test")] as [string, ReactNode]] : []),
           ]}
         />
+        {d.tooOld && <Notice tone="warning" title={t("activity.details.tooOld")} />}
         {d.status === "confirmed" && <DepositSplitView depositId={d.id} chain={d.chain} />}
         <Technical txs={tx} />
       </div>

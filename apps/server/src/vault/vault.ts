@@ -73,6 +73,8 @@ export class Vault {
   private key: Buffer | null = null;
   private header: VaultHeader | null;
   private store: Store | null = null;
+  /** Unix ms since when it is locked (while it is): this process starts with it locked. */
+  lockedSince = Date.now();
 
   constructor(header: VaultHeader | null) {
     this.header = header;
@@ -108,7 +110,13 @@ export class Vault {
   }
 
   async unlock(password: string): Promise<void> {
-    const key = await openKey(password, this.requireHeader());
+    const header = this.requireHeader();
+    const key = await openKey(password, header);
+    // The password was changed while this key was derived: it opens nothing any more, so the password is asked of the new header.
+    if (this.header !== header) {
+      key.fill(0);
+      return this.unlock(password);
+    }
     this.key?.fill(0);
     this.key = key;
   }
@@ -152,6 +160,7 @@ export class Vault {
   }
 
   lock(): void {
+    if (this.key) this.lockedSince = Date.now();
     this.key?.fill(0);
     this.key = null;
   }
@@ -210,8 +219,15 @@ export class Vault {
 
   /** Proves the person at the screen knows the master password (not just holds a session). Throws on a wrong one. */
   async verifyPassword(password: string): Promise<void> {
-    const key = await openKey(password, this.requireHeader());
-    key.fill(0);
+    const header = this.requireHeader();
+    (await openKey(password, header)).fill(0);
+    // Changed while this one was checked: asked of the new header, as in unlock().
+    if (this.header !== header) return this.verifyPassword(password);
+  }
+
+  /** Changes with the master password: what was confirmed under another one no longer is. */
+  get passwordId(): string | null {
+    return this.header?.salt ?? null;
   }
 
   /** Same password re-check for a wallet's sealed key; `fn` formats it, the buffer is wiped afterwards. */
@@ -249,6 +265,9 @@ export class Vault {
 
   // ---------------- password change ----------------
 
+  /** Re-seals what another part keeps under this key (a bot token not moved out yet), in the transaction of the change. Must not throw. */
+  resealOther: ((reseal: (sealed: Uint8Array, aad: string) => Buffer) => void) | null = null;
+
   /**
    * New master password: new salt and header, and the phrase plus every wallet secret re-sealed under the
    * new key. Everything is written in one transaction (a crash leaves all-old or all-new) and the in-memory
@@ -275,6 +294,7 @@ export class Vault {
         store.setKv(HEADER_KEY, header);
         if (seedSealed !== null) store.setKv(SEED_KEY, seedSealed);
         for (const w of wallets) store.setWalletSecret(w.id, w.secret);
+        this.resealOther?.((sealed, aad) => reseal(oldKey, newKey!, Buffer.from(sealed), aad));
         if (passkeysRemoved > 0) store.setKv(PASSKEYS_KEY, []);
       });
 
@@ -525,7 +545,7 @@ async function deriveKey(password: string, salt: Buffer, p: { n: number; r: numb
 }
 
 /** Layout: version(1) | iv(12) | tag(16) | ciphertext */
-function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
+export function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(aad));
@@ -533,7 +553,7 @@ function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
   return Buffer.concat([Buffer.from([VERSION]), iv, cipher.getAuthTag(), ct]);
 }
 
-function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
+export function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
   if (sealed[0] !== VERSION || sealed.length < 29) throw new Error("Unsupported or corrupt ciphertext");
   const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(1, 13));
   decipher.setAAD(Buffer.from(aad));

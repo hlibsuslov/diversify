@@ -2915,6 +2915,7 @@ function mockBind() {
   return { ...db.telegram, bind: { code, url: `https://t.me/${db.telegram.botUsername}?start=${code}`, expiresAt } };
 }
 route("PUT", "/integrations/telegram", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   db.telegram = {
     ...db.telegram,
     configured: true,
@@ -2927,7 +2928,10 @@ route("PUT", "/integrations/telegram", ({ body }) => {
   };
   return mockBind();
 });
-route("POST", "/integrations/telegram/rebind", () => mockBind());
+route("POST", "/integrations/telegram/rebind", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  return mockBind();
+});
 route("PATCH", "/integrations/telegram", ({ body }) => {
   db.telegram = {
     ...db.telegram,

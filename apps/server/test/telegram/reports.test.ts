@@ -3,7 +3,7 @@ import { NATIVE, type Execution, type Strategy, type TelegramSetupResult, type W
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { CB } from "../../src/notify/telegram-format.ts";
 import { TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, TOKEN, type Harness } from "./helpers.ts";
+import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, TOKEN, type Harness, sealInVault } from "./helpers.ts";
 
 // What the owner is told, and what happens when Telegram or the vault gets in the way: reports reach the bound chat
 // only, alerts don't repeat, the bot token never leaks into an error, and failures are visible in the panel.
@@ -146,9 +146,10 @@ describe("the connection to Telegram", () => {
     expect(h.sleeps).toEqual([2000, 2000, 2000]);
   });
 
-  it("refuses to poll without a configuration or with the vault locked, and resumes on unlock without a restart", async () => {
+  it("refuses to poll without a configuration or with its token in the locked vault, and resumes on unlock without a restart", async () => {
     await expect(h.newBot().pollOnce()).rejects.toThrow("Bot token unavailable");
     await configureAndBind(h);
+    sealInVault(h);
     await h.call("POST", "/api/vault/lock");
 
     const restarted = h.newBot();
@@ -178,7 +179,7 @@ describe("the connection to Telegram", () => {
 
   it("a bot without a public username gets no deep link; the typed code still binds", async () => {
     h.tg.next.set("getMe", [{ body: { ok: true, result: { id: 1, is_bot: true } } }]);
-    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     expect(put.status, put.raw).toBe(200);
     expect(put.body).toMatchObject({ botUsername: null, bind: { url: null } });
     expect(events("telegram")[0]!.message).toBe("Telegram bot @? configured for @owner_name");
@@ -419,16 +420,15 @@ describe("reports", () => {
     expect(textsSince(sent)).toHaveLength(3);
   });
 
-  it("a master password change re-seals the token, so the bot still starts after a restart", async () => {
+  it("a master password change leaves the bot working after a restart, locked or not", async () => {
     await configureAndBind(h);
     h.bot.start();
-    const sealed = config().sealedToken;
     const next = "another correct horse battery staple";
     expect((await h.call("POST", "/api/vault/password", { current: PASSWORD, next })).status).toBe(200);
-    await vi.waitFor(() => expect(config().sealedToken).not.toBe(sealed));
     expect(config().boundUserId).toBe(String(OWNER.id));
 
     await h.call("POST", "/api/vault/lock");
+    await expect(h.newBot().sendTest()).resolves.toBeUndefined();
     expect((await h.call("POST", "/api/vault/unlock", { password: next })).status).toBe(200);
     const restarted = h.newBot();
     await expect(restarted.sendTest()).resolves.toBeUndefined();

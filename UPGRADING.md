@@ -67,6 +67,10 @@ What changes for a running installation:
    (`docker compose stop diversify`) and copy the data file with its WAL out of the volume, e.g.
    `docker compose cp diversify:/data/diversify.sqlite ./backup/` (and `diversify.sqlite-wal` if it exists).
    From this version on: `node apps/server/src/cli.ts backup /data/<file>` makes a consistent copy while it runs.
+   An update that changes the database also copies it first, to `diversify.sqlite.before-v<schema>-<time>` beside it (the last
+   three are kept; the Telegram token in it opens only with `telegram.key` from the same directory). To go back to the older version, stop the engine and put that copy in place of `diversify.sqlite` (remove
+   `diversify.sqlite-wal` and `-shm`); an older version refuses to start on a newer database. A copy opens with the master password
+   of its day: after changing a leaked password, delete the copies made before.
 3. **Deploy** the new version the usual way (`git pull`, then `docker compose up -d --build`, or the image tag).
 4. **Check the start-up log**: no migration error, the version you deployed.
 5. **Check the providers:** `GET /api/diagnostics/providers` (MCP `get_provider_status`): xStocks healthy; Pyth

@@ -10,9 +10,16 @@ import { t } from "../support/i18n.ts";
 const telegram = (page: Page) => page.getByRole("region", { name: new RegExp(`^${t("settings.telegram.title")}`) });
 const reports = (page: Page) => page.getByRole("region", { name: new RegExp(`^${t("settings.telegram.sendWhen")}`) });
 const badge = (page: Page, key: Parameters<typeof t>[0]) => telegram(page).getByRole("heading", { level: 2 }).getByText(t(key));
+/** Every bind link is confirmed with the master password. */
+const confirmPassword = async (page: Page, action: Parameters<typeof t>[0], password = "correct horse") => {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(t("auth.vault.masterPassword")).fill(password);
+  await dialog.getByRole("button", { name: t(action) }).click();
+};
 const TOKEN = `123456789:${"A".repeat(35)}`;
 
-test("notifications: not set up, connect a bot, wait for the bind, then it delivers", async ({ page }) => {
+test("notifications: not set up, connect a bot, wait for the bind, then it delivers", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/401/);
   await page.goto("/settings/notifications");
   await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
   // Nothing to report on while there is no channel.
@@ -22,6 +29,11 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
   await token.fill(TOKEN);
   await page.getByLabel(t("settings.telegram.username")).fill("@satoshi_owner");
   await page.getByRole("button", { name: t("settings.telegram.connect") }).click();
+  // A wrong password is said in the dialog and costs nothing that was typed.
+  await confirmPassword(page, "settings.telegram.connect", "wrong");
+  await expect(page.getByRole("dialog")).toContainText(t("auth.vault.wrongPassword"));
+  await expect(token).toHaveValue(TOKEN);
+  await confirmPassword(page, "settings.telegram.connect");
 
   await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
   await expect(token).toHaveCount(0);
@@ -39,6 +51,7 @@ test("notifications: waiting for the bind — a fresh link, then cancelling the 
   await page.goto("/settings/notifications?mock=tg-waiting");
   await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
   await page.getByRole("button", { name: t("settings.telegram.bindGetLink") }).click();
+  await confirmPassword(page, "settings.telegram.bindGetLink");
   await expect(telegram(page).getByRole("link", { name: t("settings.telegram.bindNow") })).toHaveAttribute("href", /^https:\/\/t\.me\//);
 
   await page.getByRole("button", { name: t("settings.telegram.cancelSetup") }).click();

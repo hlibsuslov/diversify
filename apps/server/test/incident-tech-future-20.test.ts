@@ -1082,7 +1082,7 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);
     expect(credited()).toBe(DEPOSIT + 2_000_000n);
     expect(app.store.listEvents({ type: "strategies", limit: 20 }).map((e) => e.message)).toContainEqual(
-      expect.stringMatching(/did not pick up 2 earlier deposits: the wallet's balance was used by hand since\. Use 'Use wallet balance'/),
+      expect.stringMatching(/could not pick up 2 earlier deposits in full: that money was used since, or can't be read now\. Use 'Use wallet balance'/),
     );
     // What is left of them is listed for the owner until they use it.
     const left = async () => (await app.books.tick()).stuck.filter((x) => x.reason === "deposits_left").map((x) => [x.walletId, x.asset, x.amount, x.action]);

@@ -10,12 +10,13 @@ import { backoffMs } from "../lib/backoff.ts";
 import type { Config } from "../config.ts";
 import type { Vault } from "../vault/vault.ts";
 import { relayMoveOf } from "./bridge-relay.ts";
+import { coinText } from "./coin-text.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
-import { gasUsdOf, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
+import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
 import {
@@ -527,6 +528,22 @@ export class LaneFunder {
     if (gas === null) {
       const reason = `The network fee on ${CHAINS[source.chain].name} can't be read, so what moving it costs is unknown`;
       return this.later(s, g, { reason, wait: waitRecord("provider", { haveUsd: usd }) }, "waiting");
+    }
+
+    // What the stepper would wait for until the transfer's start deadline: without it the transfer ends, its money is owed again and the
+    // next round starts the same one, without end.
+    if (!paper) {
+      const driver = this.deps.chains.get(source.chain);
+      if (!(await hasMoveGas(driver, source.address))) {
+        const reason = `Waiting for ${CHAINS[source.chain].nativeSymbol} on the source wallet to pay network fees`;
+        return this.later(s, g, { reason, wait: waitRecord("other", { haveUsd: usd }) }, "blocked");
+      }
+      const held = await laneBalance(this.store, driver, source, g.asset, null);
+      if (held < g.amount) {
+        const amount = (n: bigint) => coinText(this.store, source.chain, g.asset, n);
+        const reason = `Waiting: only ${amount(held > 0n ? held : 0n)} of ${amount(g.amount)} are free on the source wallet`;
+        return this.later(s, g, { reason, wait: waitRecord("other", { haveUsd: usd }) }, "blocked");
+      }
     }
 
     // Read right now, for exactly this sum. Deposits that land while it is read are other credits: they stay where they are.

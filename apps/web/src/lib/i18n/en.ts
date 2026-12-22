@@ -186,7 +186,7 @@ export const en = {
       skipped: "Skipped",
       cancelled: "Cancelled",
     },
-    deposit: { pending: "Pending", confirmed: "Confirmed", ignored: "Ignored" },
+    deposit: { pending: "Pending", confirmed: "Confirmed", ignored: "Ignored", tooOld: "Not invested" },
     risk: { unchecked: "Not checked", none: "No flags", flags: "{count} flag | {count} flags" },
     note: {
       freezeAuthority: "Issuer can freeze",
@@ -323,12 +323,15 @@ export const en = {
       vault_locked: "Waits for the vault",
       needs_gas: "Waits for network fees",
       waiting: "Waits longer than usual",
+      not_delivered: "Bought, but not sent to its address",
       transfer_needs_owner: "A transfer waits for you",
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",
       scan_waits_transfer: "Deposits can't be read until a transfer is over. If it has stopped, mark it as lost: what did arrive is then listed here",
+      scan_waits_own_transfer:
+        "Deposits can't be read until your transfer is over. If it has stopped, open it to see why, or add a node that keeps older blocks",
       deposits_unchecked: 'Some blocks weren\'t checked for deposits. If you sent money then, add it with "Use wallet balance"',
-      deposits_left: 'Not added to the strategy, because the balance was used by hand before. Add it with "Use wallet balance"',
+      deposits_left: 'Not added to the strategy, because the balance was used or could not be read. Add it with "Use wallet balance"',
     },
     action: {
       return_to_pot: "Return to pot",
@@ -3762,7 +3765,7 @@ export const en = {
       bindGetLink: "Get a bind link",
       rebind: "Re-bind",
       rebindHint: "Reports keep going here until another account binds.",
-      bindFailed: "Could not create a bind link.",
+      passwordWhy: "Whoever binds the bot can pause and resume trading.",
       yourAccount: "your account",
     },
     reports: {
@@ -3945,6 +3948,7 @@ export const en = {
       },
     },
     details: {
+      tooOld: "It was seen too late to be invested by itself. Press Use wallet balance in the strategy.",
       from: "From",
       to: "To",
       steps: "Steps",

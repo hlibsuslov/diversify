@@ -14,6 +14,8 @@ import { planDeposit } from "./planner.ts";
  */
 
 export const HELD_NOTE = "lane:held";
+/** A deposit first seen later than the owner's limit (maxDepositAgeSec): never invested by itself, the owner is told (monitor.ts). */
+export const TOO_OLD_NOTE = "Older than the max deposit age when first seen";
 
 /**
  * Every state in which a live lane transfer may still pay into its wallets: from its money transaction being signed until it is
@@ -58,7 +60,11 @@ export function releaseHeldDeposits(store: Store): number {
     for (const { id } of held) {
       const d = store.getDeposit(id);
       if (!d || holds.has(holdKey(d.walletId, d.asset))) continue;
-      store.db.prepare("UPDATE deposits SET status = 'confirmed', note = NULL WHERE id = ? AND status = 'pending'").run(id);
+      // Held whatever its age, because a transfer waited for it. It was not that transfer's: the age limit counts again.
+      const tooOld = d.blockTime !== null && Date.parse(d.detectedAt) - d.blockTime > store.getSettings().maxDepositAgeSec * 1000;
+      store.db
+        .prepare("UPDATE deposits SET status = ?, note = ? WHERE id = ? AND status = 'pending'")
+        .run(tooOld ? "ignored" : "confirmed", tooOld ? TOO_OLD_NOTE : null, id);
       const wallet = store.getWallet(d.walletId);
       const row = store.getDeposit(id);
       if (wallet && row) planDeposit(store, wallet, row);

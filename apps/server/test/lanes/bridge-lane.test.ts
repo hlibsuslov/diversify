@@ -5,6 +5,7 @@ import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/api/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
+import { releaseHeldDeposits } from "../../src/engine/lane-holds.ts";
 import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
@@ -393,6 +394,7 @@ describe("a payment Relay names that may be the owner's own deposit", () => {
       ...relayPaid(FILL),
       logIndex: 5,
       fromAddress: "0x00000000000000000000000000000000000000aa",
+      blockTime: Date.now(), // seen when it arrived: the rig's clock stands in the past
     });
     const paid = fill(op(id));
     await step(id);
@@ -461,6 +463,13 @@ describe("a lane transfer that fails", () => {
     expect(refused.state).toBe("FAILED");
     expect(refused.error).toMatch(/sum of the credits/);
     expect(credited(id)).toBe(0);
+  });
+
+  it("says what it waited for when it was not started in time", async () => {
+    const { id } = await started();
+    store().db.prepare("UPDATE bridge_ops SET note = 'Waiting for ETH on the source wallet to pay network fees' WHERE id = ?").run(id);
+    clock.now += 11 * 60_000;
+    expect((await step(id)).error).toBe("Not started in time (Waiting for ETH on the source wallet to pay network fees); nothing was sent");
   });
 
   it("is dropped when it was not started in time (its quote is stale), and the credits go back", async () => {
@@ -652,18 +661,18 @@ describe("the owner's switches", () => {
 });
 
 describe("deposits while a transfer is under way", () => {
-  const scanning = (deposits: { txHash: string; asset: string; amount: bigint }[]) =>
+  const scanning = (deposits: { txHash: string; asset: string; amount: bigint; timestamp?: number }[]) =>
     ({
       kind: "evm",
       getSafeHeight: async () => 100n,
       setWatchedTokens: () => undefined,
       scanDeposits: async () => ({
-        deposits: deposits.map((d, i) => ({ ...d, logIndex: i, from: SOLVER, height: 50n, timestamp: Date.now() })),
+        deposits: deposits.map((d, i) => ({ timestamp: Date.now(), ...d, logIndex: i, from: SOLVER, height: 50n })),
         cursor: "100",
         probe: null,
       }),
     }) as unknown as ChainDriver;
-  const scan = async (chain: ChainKey, deposits: { txHash: string; asset: string; amount: bigint }[]) => {
+  const scan = async (chain: ChainKey, deposits: { txHash: string; asset: string; amount: bigint; timestamp?: number }[]) => {
     vi.spyOn(w.rig.app.chains, "get").mockImplementation(() => scanning(deposits));
     await w.rig.app.monitor.tick(chain);
   };
@@ -701,6 +710,31 @@ describe("deposits while a transfer is under way", () => {
     // The owner's own deposit is planned now (split by the lanes), and the fill became exactly one credit.
     expect(credits().length - before).toBe(2 + 2 + 1);
     expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
+  });
+
+  it("are held however late they are seen; a late one that was not the transfer's is never invested by itself", async () => {
+    const { id } = await started();
+    await toPending(id);
+    const dest = op(id).destAsset;
+    const USER = `0x${"a7".repeat(32)}`;
+    const timestamp = Date.now() - 25 * 3_600_000;
+    await scan("bsc", [
+      { txHash: FILL, asset: dest, amount: BigInt(op(id).plan.lane!.quote.outAmount), timestamp },
+      { txHash: USER, asset: dest, amount: 10n * 10n ** 18n, timestamp },
+    ]);
+    expect(stored(FILL)).toEqual({ status: "pending", note: "lane:held" });
+    expect(stored(USER)).toEqual({ status: "pending", note: "lane:held" });
+    const before = credits().length;
+    store().db.prepare("UPDATE bridge_ops SET state = 'SETTLED' WHERE id = ?").run(id);
+    releaseHeldDeposits(store());
+    expect(stored(USER)).toEqual({ status: "ignored", note: "Older than the max deposit age when first seen" });
+    expect(credits()).toHaveLength(before);
+    await scan("bsc", []);
+    expect(
+      store()
+        .listEvents({ limit: 200 })
+        .filter((e) => e.type === "deposit.too_old"),
+    ).toHaveLength(2);
   });
 
   it("hold on the source wallet too, where a refund may land, until the transfer ends", async () => {

@@ -1,7 +1,8 @@
-import { CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/shared";
+import { CASH, CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/shared";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { undeliveredBuys } from "./undelivered.ts";
 import { scanGapId, scanGaps } from "./scan-gaps.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
@@ -37,10 +38,20 @@ export interface ScanHealth {
   lastOkAt: number;
   error: string | null;
   /** It stands still on purpose, until a transfer between chains is over (monitor.ts). */
-  waits?: boolean;
+  waits?: Waits;
 }
 
-export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked: boolean; scans?: readonly ScanHealth[] }): StuckOperation[] {
+/** The transfer it waits for: a lane's, which the owner can mark as lost, or one the owner started, which can't be. */
+export type Waits = "lane" | "own";
+
+export interface StuckOptions {
+  vaultUnlocked: boolean;
+  /** Since when the vault is locked, and the chains whose buys it therefore holds back; absent: pots are not looked at. */
+  held?: { since: number; on: (chain: ChainKey) => boolean };
+  scans?: readonly ScanHealth[];
+}
+
+export function stuckOperations(store: Store, now: number, opts: StuckOptions): StuckOperation[] {
   const out: StuckOperation[] = [];
   const names = new Map(store.listStrategies().map((s) => [s.id, s.name]));
   const coin = (chain: ChainKey, asset: string) => {
@@ -89,6 +100,41 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
     }
   }
 
+  // Behind a locked vault nothing is planned (scheduler.ts), so no buy above says that the money of a pot waits for it.
+  const { held } = opts;
+  if (held && !opts.vaultUnlocked) {
+    const pots = new Map<string, StuckOperation>();
+    for (const s of store.listStrategies().filter((x) => x.enabled)) {
+      for (const c of store.openCredits(s.id)) {
+        const chain = store.getWallet(c.walletId)?.chain;
+        if (!chain || !held.on(chain) || c.simulated || c.reservedForLane === CASH) continue;
+        const id = `${s.id}:${c.walletId}:${c.asset}`;
+        const since = Math.max(held.since, Date.parse(c.createdAt));
+        const pot = pots.get(id);
+        if (pot) pot.amount = (BigInt(pot.amount!) + BigInt(c.amount)).toString();
+        else if (now - since > NORMAL_AGE_MS.vault)
+          // Oldest first (openCredits): what came later waits with it.
+          pots.set(id, {
+            id,
+            kind: "pot",
+            reason: "vault_locked",
+            action: "unlock_vault",
+            strategyId: s.id,
+            strategyName: s.name,
+            walletId: c.walletId,
+            chain,
+            asset: c.asset,
+            ...coin(chain, c.asset),
+            amount: c.amount,
+            since: new Date(since).toISOString(),
+            txHash: null,
+            detail: null,
+          });
+      }
+    }
+    out.push(...pots.values());
+  }
+
   for (const e of unsettledBuys(store)) {
     const since = lastSentAt(e);
     if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "return_to_pot", since);
@@ -98,6 +144,27 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
     const e = store.getExecution(id)!; // read in the same synchronous call
     const since = lastSentAt(e);
     if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "settle_withdrawal", since);
+  }
+
+  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts; the others were sent at the start).
+  for (const { buy, certain } of undeliveredBuys(store)) {
+    if (certain || buy.params.simulated === true) continue;
+    out.push({
+      id: buy.id,
+      kind: "transfer",
+      reason: "not_delivered",
+      action: "dismiss",
+      strategyId: buy.strategyId,
+      strategyName: buy.strategyId ? (names.get(buy.strategyId) ?? null) : null,
+      walletId: buy.walletId,
+      chain: buy.chain,
+      asset: buy.assetOut,
+      ...coin(buy.chain, buy.assetOut!),
+      amount: buy.actualOut,
+      since: buy.updatedAt,
+      txHash: buy.txHash,
+      detail: null,
+    });
   }
 
   const open = ["APPROVED", "SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "DESTINATION_EXECUTION"] as const;
@@ -132,7 +199,7 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
     out.push({
       id: s.walletId ?? s.chain,
       kind: "scan",
-      reason: s.waits ? "scan_waits_transfer" : "scan_failing",
+      reason: s.waits === "own" ? "scan_waits_own_transfer" : s.waits ? "scan_waits_transfer" : "scan_failing",
       action: s.waits ? "open_transfer" : "check_rpc",
       strategyId: null,
       strategyName: null,
