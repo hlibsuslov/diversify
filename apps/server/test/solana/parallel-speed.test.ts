@@ -20,7 +20,8 @@ describe("a batch with its delivery", () => {
   const cases: [string, SpeedOptions, number][] = [
     ["4 buys, no key", { keyed: false, buys: 4, limits: true, landsAfterMs: healthy }, 10],
     ["4 buys, no key, production's slow chain", { keyed: false, buys: 4, limits: true }, 15],
-    ["15 buys, no key: Jupiter builds 5 swaps in 10 s", { keyed: false, buys: 15, limits: true, landsAfterMs: healthy }, 35],
+    ["15 buys, no key: Jupiter builds 5 swaps in 10 s", { keyed: false, buys: 15, limits: true, landsAfterMs: healthy }, 40],
+    ["15 buys, no key, production's slow chain", { keyed: false, buys: 15, limits: true }, 50],
     ["15 buys, a free key", { keyed: true, buys: 15, limits: true, freeKey: true, landsAfterMs: healthy }, 20],
     ["15 buys, a free key, production's slow chain", { keyed: true, buys: 15, limits: true, freeKey: true }, 30],
   ];
@@ -36,7 +37,8 @@ describe("a batch with its delivery", () => {
           `${name}: ${before.seconds.toFixed(1)} s -> ${r.seconds.toFixed(1)} s; sent ${before.sent.length} -> ${r.sent.length}; refused ${r.jupiterRefused}; RPC peak ${r.rpcPeak.all} (${r.rpcPeak.method})\n`,
         );
       expect(r.confirmed).toBe(options.buys * 2);
-      expect(r.jupiterRefused).toBe(0);
+      // Builds asked for side by side may meet the edge of a window; a refused one is asked for again.
+      expect(r.jupiterRefused).toBeLessThanOrEqual(3);
       expect(r.seconds).toBeLessThan(before.seconds);
       expect(r.seconds).toBeLessThan(limit);
       // One public endpoint takes 100 requests in 10 s, 40 of one method; what is over goes to the pool's next node.

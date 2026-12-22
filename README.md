@@ -238,6 +238,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_MODE` | `always` | `always` (a service that stays up) or `on_demand` (catch up with the chains first, readiness at `GET /api/ready`). |
 | `DIVERSIFY_EXIT_WHEN_IDLE_SEC` | `0` | In on-demand runs, exit after this many seconds with nothing left to do (`0` = never). |
 | `DIVERSIFY_POLL_MS` / `DIVERSIFY_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
+| `DIVERSIFY_PARALLEL_LEGS` / `DIVERSIFY_SWEEP` | `false` / `false` | Solana: up to four buys of one batch at a time; up to six bought tokens forwarded in one transaction ([ADR 0015](docs/adr/0015-parallel-legs-and-sweeps.md)). |
 | `DIVERSIFY_SESSION_HOURS` | `12` | Owner session lifetime. |
 | `DIVERSIFY_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
 | `DIVERSIFY_TUNNEL` | `false` | Set `true` when a tunnel publishes the server. Starts nothing; refuses to start without wallet sign-in, `DIVERSIFY_COOKIE_SECURE=true` and the tunnel's name in `DIVERSIFY_ALLOWED_HOSTS`. Design: `docs/design/tunnels.md`. |

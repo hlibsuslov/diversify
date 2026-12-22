@@ -167,7 +167,10 @@ describe("a sweep: several tokens to one recipient in one transaction", () => {
       {
         getBlockHeight: () => 4_000,
         getSignatureStatuses: () => rpcContext([{ slot: 9, confirmations: 1, err: null, confirmationStatus: "confirmed" }]),
-        getTransaction: () => parsedTx({ keys: [WALLET.address, addr(41), addr(42), addr(43), addr(44)], meta } as never),
+        getTransaction: () => ({
+          ...parsedTx({ slot: 9, signers: [WALLET.address], others: [addr(41), addr(42), addr(43), addr(44)], pre: [], post: [] }),
+          meta,
+        }),
       },
     );
     const d = driver();

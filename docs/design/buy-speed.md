@@ -1,7 +1,8 @@
 # Buy speed: the next step (design, awaits the owner)
 
 Status: proposal, 2026-12-18; step 1 (options 0 and 1) built 2026-12-19, see "Reading the measurement"; fewer requests and a sooner
-look at a sent transaction built 2026-12-22, see "What one buy asks Jupiter". Options 2–4 are not built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
+look at a sent transaction built 2026-12-22, see "What one buy asks Jupiter". Option 2 and
+the parallel buys of option 4 built 2026-12-22, off until the owner turns them on: "Parallel buys and shared forwards". Option 3 is not built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
 
 ## Problem, in numbers
 
@@ -207,3 +208,22 @@ and an own endpoint removes those waits; on the Jupiter key row, how many swaps 
 4. Option 3: no.
 
 Questions for the owner are in `docs/tasks/QUESTIONS.md` (2026-12-18, buy speed).
+
+## Parallel buys and shared forwards (built 2026-12-22, ADR 0015)
+
+`DIVERSIFY_PARALLEL_LEGS` and `DIVERSIFY_SWEEP`. From the deposit's credit to the last token delivered, on a simulated clock
+(`test/solana/parallel-speed.test.ts`): Jupiter answers in 250 ms, the node in 60 ms, a transaction is confirmed after 1 to 2 s (healthy)
+or 2.6 to 4.2 s (as measured in production). Nothing here was measured with real money.
+
+| | healthy chain, before | after | slow chain, before | after |
+|---|---|---|---|---|
+| 4 buys, no Jupiter key | 20 s | 7 s | 35 s | 12 s |
+| 15 buys, no key | 75 s | 37 s | 131 s | 41 s |
+| 15 buys, a free key | 75 s | 17 s | 131 s | 27 s |
+
+- **Without a key** Jupiter builds 5 swaps in 10 s (measured, "Jupiter's own limits"): 15 buys can't be built in less than about 20 s.
+- **A free key** is documented as 60 requests in any 60 s, all endpoints together and per organisation, not per key
+  (developers.jup.ag/docs/portal/rate-limits, read 2026-12-22; not measured, there is no key to ask with). 15 buys take about 35 of them, so
+  one such batch fits and a second within the same minute waits.
+- **The node** gets up to about 155 requests in 10 s, where one public endpoint takes 100: the pool passes the rest to its next node. An own
+  RPC endpoint is what makes these times real.
