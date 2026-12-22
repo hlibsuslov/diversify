@@ -7,7 +7,7 @@ import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts"
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { addScanGap, type ScanGap } from "./scan-gaps.ts";
-import { walletClaims } from "./wallet-claims.ts";
+import { flyingOn, walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
@@ -102,13 +102,22 @@ interface ChainState {
 
 /**
  * The gap to record for blocks nobody could read, or null when the balances prove that none of the tokens whose deposits count arrived
- * there: each is exactly what the books, and the deposits just read after those blocks, account for.
+ * there: each is exactly what the pots, and the deposits just read after those blocks, account for. Money in motion (`moving`) proves
+ * nothing: a trade may have left already, a transfer's payout may be here or not, and either can hide a deposit as large.
  */
-function gapOf(walletId: string, range: NonNullable<ScanResult["unchecked"]>, claimed: ReadonlyMap<string, bigint>): ScanGap | null {
-  const over = [...(range.balances ?? [])].map(([asset, held]) => ({ asset, amount: held === null ? null : held - (claimed.get(asset) ?? 0n) }));
-  if (over.length > 0 && over.every((o) => o.amount === 0n)) return null;
-  const above = over.flatMap((o) => (o.amount !== null && o.amount > 0n ? [{ asset: o.asset, amount: o.amount.toString() }] : []));
-  return { walletId, from: range.from.toString(), to: range.to.toString(), at: Date.now(), above };
+function gapOf(
+  walletId: string,
+  range: NonNullable<ScanResult["unchecked"]>,
+  claimed: ReadonlyMap<string, bigint>,
+  moving: (asset: string) => boolean,
+): ScanGap | null {
+  const gap: ScanGap = { walletId, from: range.from.toString(), to: range.to.toString(), at: Date.now(), above: [], unclear: range.balances ? [] : [null] };
+  for (const [asset, held] of range.balances ?? []) {
+    const over = held === null || moving(asset) ? null : held - (claimed.get(asset) ?? 0n);
+    if (over === null || over < 0n) gap.unclear.push(asset);
+    else if (over > 0n) gap.above.push({ asset, amount: over.toString() });
+  }
+  return gap.above.length > 0 || gap.unclear.length > 0 ? gap : null;
 }
 
 /** A deposit wallet whose strategies are all off (or closed), with nothing in flight, is scanned at most this often. */
@@ -216,7 +225,7 @@ export class DepositMonitor {
   }
 
   /** Wallets whose last scan failed, or could not read their earlier blocks: why, and since when. */
-  private failing = new Map<string, { error: string; code: string | null; since: number; told?: string }>();
+  private failing = new Map<string, { error: string; code: string | null; since: number; told?: string; tries?: number; nextAt?: number }>();
 
   /** How long deposits have gone unread, for engine/stuck.ts: of a whole chain, or of single wallets when the others of the chain are read. */
   scanHealth(): ScanHealth[] {
@@ -345,6 +354,9 @@ export class DepositMonitor {
         const idle = withStrategies.has(wallet.id) && !investing.has(wallet.id) && !busy.has(wallet.id) && this.store.getCursor(wallet.id) !== null;
         // Only the timer's scans thin out; a rescan asked for (and the first scan of a wallet) always reads everything.
         if (scheduled && idle && Date.now() - (this.lastScanAt.get(wallet.id) ?? 0) < IDLE_WALLET_SCAN_MS) continue;
+        // One that keeps failing waits longer each time, like a failing chain, whatever the pace of the others.
+        const failure = this.failing.get(wallet.id);
+        if (scheduled && failure?.nextAt && Date.now() < failure.nextAt && wallets.some((w) => !this.failing.has(w.id))) continue;
         this.lastScanAt.set(wallet.id, Date.now());
         try {
           const left = await this.scanWallet(wallet, safe);
@@ -357,7 +369,9 @@ export class DepositMonitor {
           const n = normalizeError(err);
           const known = this.failing.get(wallet.id);
           const since = known?.since ?? this.readAt.get(wallet.id) ?? state.lastOkAt;
-          this.failing.set(wallet.id, { error: errorMessage(err), code: n.code, since, told: known?.told });
+          const tries = (known?.tries ?? 0) + 1;
+          const wait = nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: false, active: false, errorStreak: tries });
+          this.failing.set(wallet.id, { error: errorMessage(err), code: n.code, since, told: known?.told, tries, nextAt: Date.now() + wait });
           if (known?.told !== n.code) failed.push({ wallet, err });
         }
       }
@@ -451,9 +465,10 @@ export class DepositMonitor {
     let gap: ScanGap | null = null;
     const rows = this.store.transaction(() => {
       const claimed = result.unchecked ? walletClaims(this.store, wallet.id) : new Map<string, bigint>();
+      const flying = result.unchecked ? flyingOn(this.store, wallet.id) : new Map<string, bigint>();
       const out: DepositRow[] = [];
       // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
-      const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
+      const holds = result.deposits.length > 0 || result.unchecked ? laneHolds(this.store) : new Set<string>();
       for (const d of result.deposits) {
         const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
         // The output of one of our own buys or forwards (a direct delivery to this wallet, or a forward from another of ours) is
@@ -509,7 +524,7 @@ export class DepositMonitor {
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);
-      gap = result.unchecked ? gapOf(wallet.id, result.unchecked, claimed) : null;
+      gap = result.unchecked ? gapOf(wallet.id, result.unchecked, claimed, (a) => (flying.get(a) ?? 0n) > 0n || holds.has(holdKey(wallet.id, a))) : null;
       if (gap) addScanGap(this.store, gap);
       return out;
     });

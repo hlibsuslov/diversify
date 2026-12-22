@@ -145,26 +145,26 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
     });
   }
 
-  // Blocks nobody could read for deposits: one row per coin the wallet holds beyond the books, or one without an amount.
+  // Money no record explains, a row per coin: each is used or dismissed by itself. Without an amount where that can't be told.
   for (const g of scanGaps(store)) {
     const w = store.getWallet(g.walletId);
     if (!w) continue;
-    for (const a of g.above.length > 0 ? g.above : [null]) {
+    for (const a of [...g.above, ...g.unclear.map((asset) => ({ asset, amount: null }))]) {
       out.push({
-        id: scanGapId(g),
+        id: scanGapId(g, a.asset),
         kind: "scan",
-        reason: "deposits_unchecked",
+        reason: g.kind === "left" ? "deposits_left" : "deposits_unchecked",
         action: "dismiss",
         strategyId: null,
         strategyName: null,
         walletId: w.id,
         chain: w.chain,
-        asset: a?.asset ?? null,
-        ...(a ? coin(w.chain, a.asset) : { symbol: null, decimals: null }),
-        amount: a?.amount ?? null,
+        asset: a.asset,
+        ...(a.asset ? coin(w.chain, a.asset) : { symbol: null, decimals: null }),
+        amount: a.amount,
         since: new Date(g.at).toISOString(),
         txHash: null,
-        detail: `${g.from}-${g.to}`,
+        detail: g.kind === "left" ? null : `${g.from}-${g.to}`,
       });
     }
   }

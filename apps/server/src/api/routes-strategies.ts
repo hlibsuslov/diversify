@@ -62,7 +62,8 @@ import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
-import { takeFromScanGap } from "../engine/scan-gaps.ts";
+import { freeOf } from "./residuals.ts";
+import { addScanGap, takeFromScanGap } from "../engine/scan-gaps.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
@@ -786,11 +787,19 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (req.body.enabled && !s.enabled) {
       const created = (app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string }).created_at;
       const { credited: caught, left } = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
-      if (left)
+      for (const { walletId, asset, amount } of left.values()) {
+        // Listed in the books window until the owner uses it: what is free of it now, or no amount when that can't be read.
+        const free = await freeOf(app, app.store.getWallet(walletId)!, asset).catch(() => null);
+        if (free === 0n) continue;
+        const above = free === null ? [] : [{ asset, amount: (free < amount ? free : amount).toString() }];
+        addScanGap(app.store, { walletId, kind: "left", from: "", to: "", at: Date.now(), above, unclear: free === null ? [asset] : [] });
+      }
+      const count = [...left.values()].reduce((n, l) => n + l.count, 0);
+      if (count)
         app.bus.log(
           "info",
           "strategies",
-          `Strategy '${s.name}' did not pick up ${left} earlier deposit${left > 1 ? "s" : ""}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.`,
+          `Strategy '${s.name}' did not pick up ${count} earlier deposit${count > 1 ? "s" : ""}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.`,
         );
       if (caught) {
         app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${caught} deposit${caught > 1 ? "s" : ""} that arrived while it was off`);
@@ -871,7 +880,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const key = keyBuyer(app, req);
     const amount = await walletTurn(w.id, async () => {
       // Availability is read inside the turn: the request ahead of this one has already credited what it took.
-      const source = (await fundingSources(app, s)).find((f) => f.asset === asset);
+      const source = (await fundingSources(app, s, asset)).find((f) => f.asset === asset);
       if (!source) throw new HttpError(400, "bad_asset", "Nothing of this asset can be spent by this strategy");
       const available = BigInt(source.available);
       const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);

@@ -999,6 +999,11 @@ export class Store {
   /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex). */
   insertDeposit(d: Omit<DepositRow, "id" | "detectedAt">): DepositRow | null {
     const id = randomUUID();
+    // A transaction is in one block: seen again in another, the chain replaced the first, and its logs may be numbered anew.
+    const moved = this.db
+      .prepare("SELECT 1 FROM deposits WHERE chain = ? AND wallet_id = ? AND tx_hash = ? AND block_number <> ? LIMIT 1")
+      .get(d.chain, d.walletId, d.txHash, d.blockNumber);
+    if (moved) return null;
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)

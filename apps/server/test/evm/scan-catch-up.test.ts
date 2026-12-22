@@ -10,6 +10,7 @@ import { buildServer } from "../../src/api/http.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { erc20Abi } from "../../src/chains/evm/abis.ts";
 import { loadConfig } from "../../src/config.ts";
+import { insertBridgeOp } from "../../src/db/bridge-store.ts";
 import { scanGaps } from "../../src/engine/scan-gaps.ts";
 import { fakeChain } from "./fake-chain.ts";
 import { HttpFailure, RpcError, startFakeRpc } from "./fake-rpc.ts";
@@ -39,6 +40,8 @@ interface Transfer {
 }
 interface World {
   head: bigint;
+  /** Tokens whose balance can't be read. */
+  mute: Set<string>;
   /** What the wallets sent out by themselves: each is one transaction, so it moves the nonce. */
   spent: { block: bigint; from: string; amount: bigint }[];
   transfers: Transfer[];
@@ -99,7 +102,10 @@ async function node(getLogs: RpcHandler): Promise<FakeRpc> {
   const token = (symbol: string) => ({
     abi: erc20Abi,
     fns: {
-      balanceOf: ([a]: readonly unknown[]) => (symbol === "USDT" ? held(String(a).toLowerCase(), at) : 0n),
+      balanceOf: ([a]: readonly unknown[]) => {
+        if (world.mute.has(symbol)) throw new RpcError("execution reverted", 3);
+        return symbol === "USDT" ? held(String(a).toLowerCase(), at) : 0n;
+      },
       decimals: () => 18,
       symbol: () => symbol,
       name: () => symbol,
@@ -137,7 +143,7 @@ async function start(...logs: RpcHandler[]): Promise<FakeRpc[]> {
 const wallet = (id = "w1", address = WALLET) =>
   app.store.insertWallet({ id, chain: "bsc", address, label: `BNB ${id}`, role: "deposit", secret: new Uint8Array(1) });
 /** A strategy that takes USDT and never buys by itself in these tests. */
-function strategy(walletId = "w1") {
+function strategy(walletId = "w1", triggerAssets = [USDT]) {
   const basket = app.store.saveBasket(null, { name: "B", chain: "bsc", description: "", sector: "", items: [{ token: CAKE, weightBps: 10_000 }] });
   return app.store.saveStrategy(null, "bsc", {
     name: "S",
@@ -145,7 +151,7 @@ function strategy(walletId = "w1") {
     walletId,
     percentBps: 10_000,
     minDepositUsd: 0,
-    triggerAssets: [USDT],
+    triggerAssets,
     allocation: { mode: "basket", basketId: basket.id },
     rebalance: "weights",
     maxAssetsPerBuy: 5,
@@ -179,7 +185,7 @@ async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
 }
 
 beforeEach(() => {
-  world = { head: 101_000_000n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
+  world = { head: 101_000_000n, mute: new Set(), transfers: [], spent: [], coin: new Map([[1n, E18]]) };
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -444,7 +450,7 @@ describe("a wallet further behind than the nodes keep logs", () => {
     expect(credited()).toBe(5n * E18);
     const [gap, ...more] = scanGaps(app.store);
     expect(more).toEqual([]);
-    expect(gap).toMatchObject({ walletId: "w1", from: "100999986", above: [{ asset: USDT, amount: (25n * E18).toString() }] });
+    expect(gap).toMatchObject({ walletId: "w1", from: "100999986", above: [{ asset: USDT, amount: (25n * E18).toString() }], unclear: [] });
     expect(Number(gap!.to)).toBeGreaterThanOrEqual(101_386_998);
     expect(Number(gap!.to)).toBeLessThanOrEqual(101_387_000);
     expect(events("monitor.unchecked")).toHaveLength(1);
@@ -500,6 +506,134 @@ describe("a wallet further behind than the nodes keep logs", () => {
     expect(position()).toBe(101_000_585n);
     expect(scanGaps(app.store)).toHaveLength(1);
     expect(events("monitor.unchecked")).toHaveLength(1);
+    // The coin's old state is long gone; that must not keep the tokens, which are read, from being used.
+    const s = app.store.listStrategies()[0]!;
+    expect(await fund(s.id, (25n * E18).toString())).toMatchObject({ status: 200 });
+    expect(credited()).toBe(32n * E18);
+  });
+
+  it("what was lost can be used by a strategy that takes any token, though the wallet never had that coin before", async () => {
+    await start(logsOf(KEPT), refusesLogs);
+    wallet();
+    const s = strategy("w1", ["*"]);
+    await outage(397_000n, () => arrive(101_100_000n, 25n));
+    await tick();
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (25n * E18).toString() } });
+    expect(scanGaps(app.store)).toEqual([]);
+  });
+
+  it("a coin whose balance could not be read keeps the gap, and each coin is dismissed by itself", async () => {
+    await start(logsOf(KEPT), refusesLogs);
+    wallet();
+    const s = strategy();
+    world.mute.add("USDC");
+    await outage(397_000n, () => arrive(101_100_000n, 25n));
+    await tick();
+    expect(scanGaps(app.store)).toMatchObject([{ above: [{ asset: USDT }], unclear: [USDC] }]);
+    const { stuck } = await app.books.tick();
+    expect(stuck.map((r) => [r.asset, r.amount])).toEqual([
+      [USDT, (25n * E18).toString()],
+      [USDC, null],
+    ]);
+    world.mute.clear();
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200 });
+    const left = (await app.books.tick()).stuck;
+    expect(left.map((r) => r.asset)).toEqual([USDC]);
+    const res = await server.inject({ method: "POST", url: `/api/diagnostics/scan-gaps/${encodeURIComponent(left[0]!.id)}/dismiss`, payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(scanGaps(app.store)).toEqual([]);
+  });
+
+  it("a transfer's expected payout never explains the balance away, and its gap can't be dismissed while it is open", async () => {
+    await start(logsOf(KEPT), refusesLogs);
+    wallet();
+    app.store.insertWallet({ id: "e1", chain: "ethereum", address: SECOND, label: "ETH", role: "deposit", secret: new Uint8Array(1) });
+    const amount = (25n * E18).toString();
+    const op = insertBridgeOp(app.store, {
+      adapter: "relay",
+      kind: "lane",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "e1",
+      destWalletId: "w1",
+      recipient: WALLET,
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: USDT,
+      amount: "25000000",
+      plan: { lane: { quote: { minOut: amount, outAmount: amount } } } as never,
+      createdBy: "test",
+    });
+    app.store.db
+      .prepare("UPDATE bridge_ops SET state = 'BRIDGE_PENDING', source_txs = ? WHERE id = ?")
+      .run(JSON.stringify([{ label: "deposit", state: "confirmed", signed: {} }]), op.id);
+    await outage(397_000n, () => arrive(101_100_000n, 25n)); // the owner's own, or the transfer's: nobody can say
+    await tick();
+    expect(scanGaps(app.store)).toMatchObject([{ above: [], unclear: [USDT] }]);
+    const [row] = (await app.books.tick()).stuck.filter((r) => r.reason === "deposits_unchecked");
+    expect(row).toMatchObject({ asset: USDT, amount: null });
+    const dismiss = () => server.inject({ method: "POST", url: `/api/diagnostics/scan-gaps/${encodeURIComponent(row!.id)}/dismiss`, payload: {} });
+    expect((await dismiss()).statusCode).toBe(409);
+    app.store.db.prepare("UPDATE bridge_ops SET state = 'DELIVERED' WHERE id = ?").run(op.id);
+    expect((await dismiss()).statusCode).toBe(200);
+  });
+});
+
+describe("nodes behind the chain, and blocks that were replaced", () => {
+  it("an empty answer of a node that has not seen the range yet is not believed", async () => {
+    // The first node knows the head and serves no logs; the second serves them, a hundred blocks late.
+    const [, late] = await start(refusesLogs, (p) => {
+      const f = p[0] as { toBlock: Hex };
+      return (logsOf(KEPT, 5_000n, true)(p) as { blockNumber: Hex }[]).filter((l) => BigInt(l.blockNumber) <= world.head - behind && BigInt(f.toBlock) > 0n);
+    });
+    let behind = 100n;
+    late!.handlers.eth_blockNumber = () => toHex(world.head - behind);
+    wallet();
+    strategy();
+    await tick();
+    const before = position();
+    arrive(world.head + 60n, 9n);
+    world.head += 100n;
+    await tick();
+    expect(position()).toBe(before);
+    behind = 0n;
+    await tick();
+    expect(credited()).toBe(9n * E18);
+  });
+
+  it("a log its node calls removed, or of a block outside the range, is an answer to ask again", async () => {
+    let bad: object | null = { removed: true };
+    await start((p) => (logsOf(KEPT, 5_000n, true)(p) as object[]).map((l) => ({ ...l, ...bad })));
+    wallet();
+    strategy();
+    await tick();
+    arrive(world.head + 5n, 9n);
+    world.head += 100n;
+    await tick();
+    expect(credited()).toBe(0n);
+    bad = { blockNumber: toHex(world.head) };
+    await tick();
+    expect(credited()).toBe(0n);
+    bad = null;
+    await tick();
+    expect(credited()).toBe(9n * E18);
+  });
+
+  it("a deposit whose transaction moved to another block is the same deposit", async () => {
+    await start(logsOf(KEPT));
+    const w = wallet();
+    strategy();
+    await tick();
+    arrive(world.head + 5n, 9n);
+    const first = hash(world.transfers[0]!);
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(9n * E18);
+    const d = app.store.listDeposits({ walletId: "w1", limit: 1, offset: 0 }).items[0]!;
+    const again = { ...d, usdValue: null, blockNumber: (BigInt(d.blockNumber!) + 30n).toString(), logIndex: d.logIndex + 4 };
+    expect(d.txHash).toBe(first);
+    expect(app.store.insertDeposit(again)).toBeNull();
+    expect(app.store.insertDeposit({ ...d, logIndex: d.logIndex + 1 })).not.toBeNull(); // another transfer of the same transaction
+    expect(w.id).toBe("w1");
   });
 });
 
@@ -515,6 +649,14 @@ describe("one wallet that can't be read", () => {
     wallet("w2", SECOND);
     await outage(100n);
     vi.useFakeTimers({ toFake: ["Date"] });
+    // The scheduler's own rounds leave it alone for a while: the others may be scanned twenty times a second.
+    const attempts = () => scans.mock.calls.filter(([address]) => address === WALLET).length;
+    const scans = vi.spyOn(app.chains.get("bsc"), "scanDeposits");
+    for (let i = 0; i < 5; i++) await app.monitor.tick("bsc", { scheduled: true });
+    expect(attempts()).toBe(1);
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await app.monitor.tick("bsc", { scheduled: true });
+    expect(attempts()).toBe(2);
     for (let i = 0; i < 4; i++) {
       expect(await tick()).toMatchObject({ ok: true });
       vi.setSystemTime(Date.now() + 30 * 60_000);

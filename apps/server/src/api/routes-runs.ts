@@ -502,7 +502,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       // A second execute that waited for this turn behind the first finds the run started: nothing more to do, the same answer.
       if (app.store.getRun(view.id)?.status !== "confirmed") return null;
       // The wallet's free balance is read inside its turn, like a funding: what another request credited is already counted.
-      const source = (await fundingSources(app, lane)).find((f) => f.asset === view.bounds.asset);
+      const source = (await fundingSources(app, lane, view.bounds.asset)).find((f) => f.asset === view.bounds.asset);
       if (!source || BigInt(source.available) < amount) supersede(`only ${source?.available ?? "0"} of the asset is free on the wallet now`);
       const plan = await app.scheduler.planRun(lane, virtualCredit(view.id, lane, view.bounds.asset, amount), stored.ownerForced);
       if (typeof plan === "string") supersede(plan);

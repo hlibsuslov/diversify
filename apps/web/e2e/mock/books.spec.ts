@@ -53,12 +53,12 @@ for (const width of [1280, 360]) {
       .getByRole("alertdialog")
       .getByRole("button", { name: t("books.action.return_to_pot") })
       .click();
-    await expect(dialog).toContainText(tPlural("books.stuck", 4));
+    await expect(dialog).toContainText(tPlural("books.stuck", 5));
 
     const gap = items.filter({ hasText: t("books.reason.deposits_unchecked") });
     await expect(gap).toContainText("25 USDC");
     await gap.getByRole("button", { name: t("books.action.dismiss") }).click();
     await expect(gap).toHaveCount(0);
-    await expect(dialog).toContainText(tPlural("books.stuck", 3));
+    await expect(dialog).toContainText(tPlural("books.stuck", 4));
   });
 }

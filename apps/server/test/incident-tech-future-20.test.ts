@@ -1059,6 +1059,8 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
 
   it("turned on after a run took its deposit from the balance, it doesn't credit that deposit again; a later one it does", async () => {
     const { w, s } = await offStrategyWithBalance();
+    app.chains.mock.injectDeposit(w.address, mUSD, 1_500_000n); // a second one, which the run leaves on the wallet
+    await app.monitor.tick("mock");
     const run = (await prepare(s.id)).body;
     await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
     expect((await call("POST", `/api/runs/${run.id}/execute`)).status).toBe(200);
@@ -1077,8 +1079,13 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);
     expect(credited()).toBe(DEPOSIT + 2_000_000n);
     expect(app.store.listEvents({ type: "strategies", limit: 20 }).map((e) => e.message)).toContainEqual(
-      expect.stringMatching(/did not pick up 1 earlier deposit: the wallet's balance was used by hand since\. Use 'Use wallet balance'/),
+      expect.stringMatching(/did not pick up 2 earlier deposits: the wallet's balance was used by hand since\. Use 'Use wallet balance'/),
     );
+    // What is left of them is listed for the owner until they use it.
+    const left = async () => (await app.books.tick()).stuck.filter((x) => x.reason === "deposits_left").map((x) => [x.walletId, x.asset, x.amount, x.action]);
+    expect(await left()).toEqual([[w.id, mUSD, "1500000", "dismiss"]]);
+    expect((await call("POST", `/api/strategies/${s.id}/fund`, { asset: mUSD, amount: "max", runNow: false })).status).toBe(200);
+    expect(await left()).toEqual([]);
   });
 
   it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {

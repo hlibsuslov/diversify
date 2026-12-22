@@ -66,6 +66,9 @@ interface LogNode {
   refusedAt: number | null;
   /** It answered a log query before: a refusal is then a bad moment of it, never a reason to leave it out. */
   serves: boolean;
+  /** The highest block it is known to have. A node behind the range would answer "nothing there" for blocks it has not seen. */
+  head: bigint;
+  getHead(): Promise<bigint>;
 }
 
 /**
@@ -87,6 +90,8 @@ export class TransferLogs {
         span: null,
         refusedAt: null,
         serves: false,
+        head: 0n,
+        getHead: () => client.getBlockNumber({ cacheTime: 0 }),
       };
     });
   }
@@ -139,7 +144,11 @@ export class TransferLogs {
     const blocks = to - from + 1n;
     if (node.span !== null && blocks > node.span) throw new LogRangeError(node.span);
     try {
+      if (node.head < to) node.head = await node.getHead();
+      if (node.head < to) throw new Error(`The node is at block ${node.head}, behind ${to}`);
       const logs = await this.ask(node, wallet, from, to);
+      // Of a block being replaced, or not of what was asked: nothing in such an answer is believed.
+      if (logs.some((l) => l.removed || l.blockNumber < from || l.blockNumber > to)) throw new Error("The node's logs are not of the blocks asked for");
       node.refusedAt = null;
       node.serves = true;
       return logs;

@@ -7,7 +7,7 @@ import type { ChainDriver, PreparedTx } from "../chains/types.ts";
 import { laneBatchId, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
 import { gasUsdOf, originGas, signingRoom, type OriginGas, type OriginGasDeps } from "./lane-gas.ts";
-import { HELD_NOTE } from "./lane-holds.ts";
+import { HELD_NOTE, holdPassedPayout } from "./lane-holds.ts";
 import {
   BridgeRefusal,
   SourceRefusal,
@@ -238,7 +238,12 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     // is already where the transfer was going: it is credited as an arrival, without the fill's floor.
     const refund = status.status === "refund";
     const hashes = status.txHashes ?? [];
-    const paid = [...(refund ? this.paidBy(op, "source", hashes) : []), ...this.paidBy(op, "dest", hashes)];
+    const find = () => [...(refund ? this.paidBy(op, "source", hashes) : []), ...this.paidBy(op, "dest", hashes)];
+    let paid = find();
+    if (paid.length === 0) {
+      for (const hash of hashes) await this.readPayout(op, hash);
+      paid = find();
+    }
     if (paid.length === 0) return { state: "pending" };
     const judged = paid.map((p) => ({ p, doubt: this.doubt(op, p, refund) }));
     const [hit, another] = judged.filter((j) => j.doubt === null);
@@ -246,6 +251,15 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     if (!hit) return { state: "mismatch", error: judged[0]!.doubt! };
     if (another) return { state: "mismatch", error: "Relay names more than one payment that could be this transfer's" };
     return { state: hit.p.side === "source" ? "refunded" : "arrived", amount: hit.p.amount, txHash: hit.p.txHash };
+  }
+
+  /** Looks for a payment to either wallet in one transaction, for when the scan had to pass its block unread. */
+  async readPayout(op: BridgeOpRow, txHash: string): Promise<void> {
+    for (const [chain, walletId, asset] of [
+      [op.destChain, op.destWalletId, op.destAsset],
+      [op.sourceChain, op.sourceWalletId, op.sourceAsset],
+    ] as const)
+      if ((chain === "solana") !== /^0x/.test(txHash)) await holdPassedPayout(this.store, this.chains.get(chain), walletId, asset, txHash);
   }
 
   /**

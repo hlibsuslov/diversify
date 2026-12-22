@@ -344,8 +344,8 @@ export class BooksWatch {
     if (newMismatches.length > 0)
       bus.log("error", "books.mismatch", `The books don't agree: ${newMismatches.map(describe).join("; ")}`, { mismatches: newMismatches });
     else if (report.agree && before?.report.mismatches.some((m) => wasOpen.has(mismatchKey(m)))) bus.log("info", "books.agree", "The books agree again", null);
-    // Blocks that could not be read were told when the scan passed them (monitor.unchecked).
-    const newStuck = stuck.filter((s) => news.has(stuckKey(s)) && s.reason !== "deposits_unchecked");
+    // These were told when they were recorded (monitor.unchecked, or when the strategy was turned on).
+    const newStuck = stuck.filter((s) => news.has(stuckKey(s)) && s.reason !== "deposits_unchecked" && s.reason !== "deposits_left");
     if (newStuck.length > 0) {
       bus.log(
         "warn",

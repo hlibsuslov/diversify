@@ -1,3 +1,5 @@
+import { normalizeAsset } from "@diversify/shared";
+import type { ChainDriver } from "../chains/types.ts";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
 import { planDeposit } from "./planner.ts";
@@ -35,6 +37,39 @@ export function laneHolds(store: Store): Set<string> {
     keys.add(holdKey(op.sourceWalletId, op.sourceAsset));
   }
   return keys;
+}
+
+/**
+ * Stores what a transaction paid to the wallet of a transfer as the deposit the scan would have held for it, when the scan passed its
+ * block without being able to read it (engine/scan-gaps.ts): a payout is only believed, and credited, from such a deposit. Named by
+ * its transaction it can still be read. A block the scan has yet to come to is left to it.
+ */
+export async function holdPassedPayout(store: Store, driver: ChainDriver, walletId: string, asset: string, txHash: string): Promise<void> {
+  const wallet = store.getWallet(walletId);
+  const cursor = store.getCursor(walletId);
+  if (!wallet || cursor === null || !driver.getTokenTransfersTo) return;
+  const paid = await driver.getTokenTransfersTo(wallet.address, txHash, { cursor, probe: store.getKv<string>(`probe:${walletId}`) });
+  store.transaction(() => {
+    if (!laneHolds(store).has(holdKey(walletId, asset))) return;
+    for (const d of paid) {
+      if (normalizeAsset(wallet.chain, d.asset) !== asset) continue;
+      store.insertDeposit({
+        chain: wallet.chain,
+        walletId,
+        txHash: d.txHash,
+        logIndex: d.logIndex,
+        asset,
+        amount: d.amount.toString(),
+        fromAddress: d.from,
+        blockNumber: d.height.toString(),
+        blockTime: d.timestamp,
+        status: "pending",
+        note: HELD_NOTE,
+        usdValue: null,
+        simulated: false,
+      });
+    }
+  });
 }
 
 /** The lane transfer that was paid out by this transaction (its fill or its refund), once the engine has learnt the hash. */

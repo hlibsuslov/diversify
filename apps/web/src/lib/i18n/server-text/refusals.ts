@@ -12,6 +12,10 @@ export const REFUSALS: ServerTextTable = [
     "This is already settled, or it changed. Refresh the page.",
   ],
   [
+    "A transfer between chains may have been paid in these blocks. Wait for it, or settle it, then dismiss this.",
+    "У цих блоках міг надійти переказ між мережами. Дочекайтеся його або вирішіть його, а потім приховайте цей рядок.",
+  ],
+  [
     "This wallet's latest deposits are still being read. Try again in a few minutes.",
     "Останні депозити цього гаманця ще перевіряються. Спробуйте за кілька хвилин.",
     "The wallet's latest deposits are still being checked. Try again in a few minutes.",

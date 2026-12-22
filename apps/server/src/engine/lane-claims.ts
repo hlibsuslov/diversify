@@ -1,7 +1,9 @@
 import type { BridgeState } from "@diversify/shared";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
+import { payoutCeiling } from "./bridge-relay.ts";
 import { HELD_NOTE } from "./lane-holds.ts";
+import { gapUnclear } from "./scan-gaps.ts";
 
 /**
  * Money on a wallet that no pot claims and that is not free either, because a lane transfer (docs/CHAIN_LANES.md, phase 4) speaks for
@@ -14,7 +16,9 @@ import { HELD_NOTE } from "./lane-holds.ts";
  *    the transfer waits for the owner;
  *  - deposits held while a transfer was under way (engine/lane-holds.ts): they are not planned yet, so no pot claims them, and they
  *    are either this transfer's payout or an ordinary deposit about to be planned. A fill that is both held and expected is counted
- *    twice for that short while: the books err on the side of not offering money that is not free.
+ *    twice for that short while: the books err on the side of not offering money that is not free;
+ *  - when blocks of either wallet were passed unread while it was under way (engine/scan-gaps.ts), its fill or its refund may be on the
+ *    wallet already with no deposit to show it: then the most it can pay is claimed, on both.
  *
  * A manual bridge (engine/bridge.ts) is counted the same way: it was approved with free money that no credit claims, so from its
  * approval until its burn is mined (or the owner settles it) that money is its own, not free (ADR 0006).
@@ -37,7 +41,10 @@ export function bridgeClaims(store: Store, walletId: string, exceptOpId: string 
     // plan claims nothing until it is approved.
     const source = SOURCE_STATES.has(op.state) || (op.state === "PLANNED" && op.kind === "lane");
     if (op.sourceWalletId === walletId && source) add(op.sourceAsset, BigInt(op.amount));
-    if (op.destWalletId === walletId && DEST_STATES.has(op.state)) add(op.destAsset, BigInt(op.receivedAmount ?? op.plan.lane?.quote.minOut ?? "0"));
+    const unseen = (asset: string) => op.kind === "lane" && op.receivedAmount === null && gapUnclear(store, walletId, asset);
+    if (op.destWalletId === walletId && DEST_STATES.has(op.state))
+      add(op.destAsset, unseen(op.destAsset) ? payoutCeiling(op, "fill") : BigInt(op.receivedAmount ?? op.plan.lane?.quote.minOut ?? "0"));
+    if (op.sourceWalletId === walletId && !source && DEST_STATES.has(op.state) && unseen(op.sourceAsset)) add(op.sourceAsset, payoutCeiling(op, "refund"));
   }
   const held = store.db
     .prepare("SELECT asset, amount FROM deposits WHERE wallet_id = ? AND status = 'pending' AND note = ? AND simulated = 0")

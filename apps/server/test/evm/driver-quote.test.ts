@@ -357,8 +357,10 @@ describe("deposit scan through the driver", () => {
     const SELF_SWAP = hash(2);
     const { driver, rpc } = await driverWith(
       {
+        eth_blockNumber: () => "0x66",
         eth_getLogs: ([filter]) => {
           if ((filter as { address?: unknown }).address === undefined) throw new RpcError("eth_getLogs needs an address filter", -32602);
+          if (BigInt((filter as { fromBlock: Hex }).fromBlock) > 101n) return []; // the logs below are of block 101
           return [
             erc20Log(TOKEN, SENDER, 500n, hash(1)),
             erc20Log(TOKEN, SENDER, 400n, SELF_SWAP, 1), // our own swap's output: not a deposit
@@ -384,6 +386,7 @@ describe("deposit scan through the driver", () => {
 
   it("a coin transfer to the wallet counts only once its transaction succeeded; the new cursor carries a balance/nonce probe", async () => {
     const { driver } = await driverWith({
+      eth_blockNumber: () => "0x66",
       eth_getLogs: () => [],
       eth_getBlockByNumber: ([n]) => {
         const height = BigInt(n as string);

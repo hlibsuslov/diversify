@@ -219,6 +219,7 @@ function StuckRow({ group, onSettle, onLeave }: { group: StuckOperation[]; onSet
         )
       }
     >
+      {amount === null && s.symbol ? `${s.symbol}: ` : null}
       {t(`books.reason.${s.reason}`)}
       <span className="inline-flex items-center gap-1 whitespace-nowrap">
         &nbsp;·

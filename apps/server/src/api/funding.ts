@@ -5,6 +5,7 @@ import type { StrategyRow } from "../db/store.ts";
 import { type KeyBuyer, noBuyPrice } from "../engine/key-buys.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
+import { scanGaps } from "../engine/scan-gaps.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { modeOf } from "./convert-preview.ts";
 import { HttpError } from "./http.ts";
@@ -57,8 +58,11 @@ export function auditKeyFunding(
 /**
  * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The
  * free amount is the wallet's residual (api/residuals.ts, the same one withdrawals and bridges read), less the gas reserve of the coin.
+ *
+ * `spending` is the one asset about to be used, null to list them all. The coin's scan can be hours behind the tokens' after an outage
+ * (its blocks are read one by one): a list then shows no coin to spend, and only a use of the coin itself is refused.
  */
-export async function fundingSources(app: App, s: StrategyRow): Promise<FundingSource[]> {
+export async function fundingSources(app: App, s: StrategyRow, spending: string | null = null): Promise<FundingSource[]> {
   const w = app.store.getWallet(s.walletId);
   if (!w) throw new HttpError(404, "not_found", "Wallet not found");
   if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
@@ -68,6 +72,8 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     .prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? AND simulated = 0 UNION SELECT DISTINCT asset FROM credits WHERE wallet_id = ?")
     .all(w.id, w.id) as { asset: string }[];
   for (const row of seen) assets.add(row.asset);
+  // What arrived in blocks nobody could read has no deposit to name its asset.
+  for (const g of scanGaps(app.store)) if (g.walletId === w.id) for (const a of [...g.above.map((x) => x.asset), ...g.unclear]) if (a) assets.add(a);
   // On another lane's chain the strategy's trigger list means that chain's stablecoins: the home chain's addresses are no assets there.
   for (const t of isRemoteLane(s) ? triggerAssetsOn(s, w.chain) : s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
   const scanned = app.monitor.scannedBalance(w);
@@ -85,7 +91,7 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   const gas = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
   const out: FundingSource[] = [];
   for (const row of rows) {
-    if (!assets.has(row.asset) || buys.has(row.asset)) continue; // never re-spend what the strategy accumulates
+    if (!assets.has(row.asset) || (spending !== null && row.asset !== spending) || buys.has(row.asset)) continue; // never re-spend what the strategy accumulates
     const balance = BigInt(row.balance);
     if (balance === 0n) continue;
     const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + (row.asset === NATIVE ? gas : 0n);
@@ -93,13 +99,15 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     if (available > 0n && scanned) {
       // What arrived after the scan's position is a deposit it will credit by itself: offered here too, it would be credited twice.
       const seen = await scanned(row.asset).catch(() => null);
-      if (seen === null) {
+      if (seen === null && row.asset === NATIVE && spending === null) available = 0n;
+      else if (seen === null) {
         // Read now, so that the next try finds it done: an idle wallet's turn may be minutes away.
         void app.monitor.tick(w.chain).catch(() => undefined);
         throw new HttpError(409, "deposits_unread", "This wallet's latest deposits are still being read. Try again in a few minutes.");
+      } else {
+        const fresh = balance > seen ? balance - seen : 0n;
+        available = available > fresh ? available - fresh : 0n;
       }
-      const fresh = balance > seen ? balance - seen : 0n;
-      available = available > fresh ? available - fresh : 0n;
     }
     out.push({
       asset: row.asset,

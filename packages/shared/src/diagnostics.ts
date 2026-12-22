@@ -335,6 +335,8 @@ export const StuckReason = z.enum([
   "scan_failing",
   /** Blocks no node keeps any more were not read for deposits; `amount` is what the wallet holds beyond the books. */
   "deposits_unchecked",
+  /** Deposits a strategy did not pick up when turned on, because the balance was used by hand since; `amount` is what is free of them. */
+  "deposits_left",
 ]);
 export type StuckReason = z.infer<typeof StuckReason>;
 

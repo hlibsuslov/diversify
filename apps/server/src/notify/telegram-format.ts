@@ -240,6 +240,7 @@ const STUCK_TEXT: Record<StuckReason, string> = {
   transfer_slow: "a transfer takes longer than usual",
   scan_failing: "deposits can't be read",
   deposits_unchecked: "some blocks weren't checked for deposits",
+  deposits_left: "deposits not added to a strategy",
 };
 const MISMATCH_TEXT: Record<BooksMismatch["kind"], string> = {
   unexplained: "the books can't place it",

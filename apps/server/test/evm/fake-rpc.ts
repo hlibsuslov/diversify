@@ -31,6 +31,8 @@ export type RpcHandler = (params: unknown[]) => unknown;
 export interface FakeRpc {
   url: string;
   calls: { method: string; params: unknown[] }[];
+  /** What it answers, method by method; may be changed while it runs. */
+  handlers: Record<string, RpcHandler>;
   close(): Promise<void>;
 }
 
@@ -87,6 +89,7 @@ export async function startFakeRpc(handlers: Record<string, RpcHandler>): Promis
   return {
     url: `http://127.0.0.1:${port}`,
     calls,
+    handlers,
     close: () => {
       for (const res of silent.splice(0)) res.destroy();
       return new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));

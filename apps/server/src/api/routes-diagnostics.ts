@@ -135,8 +135,10 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/diagnostics/scan-gaps/:id/dismiss", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
     requireOwner(req, "dismissing unread blocks");
-    if (!dismissScanGap(app.store, req.params.id))
-      throw new HttpError(404, "not_found", "This is already settled, or more blocks were added to it. Look again.");
+    const done = dismissScanGap(app.store, req.params.id);
+    if (done === "transfer_open")
+      throw new HttpError(409, "transfer_open", "A transfer between chains may have been paid in these blocks. Wait for it, or settle it, then dismiss this.");
+    if (done === "not_found") throw new HttpError(404, "not_found", "This is already settled, or more blocks were added to it. Look again.");
     await app.books.tick().catch(() => undefined);
     return { ok: true as const };
   });

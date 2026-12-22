@@ -21,6 +21,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - "Use wallet balance" and one-time runs leave out money that has just arrived and is about to be credited as a deposit, so it can't be
   credited twice. If money also left the wallet since the last scan, they ask you to try again in a moment.
 - A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
+  What is left of them is shown in the Books window until you use or dismiss it.
+- A move between chains that was paid out in blocks nobody can read any more is found by its transaction and credited once.
 
 ### Fixed (moves between chains, after the last review)
 

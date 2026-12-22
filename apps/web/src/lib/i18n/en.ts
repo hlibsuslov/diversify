@@ -325,6 +325,7 @@ export const en = {
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",
       deposits_unchecked: 'Some blocks weren\'t checked for deposits. If you sent money then, add it with "Use wallet balance"',
+      deposits_left: 'Not added to the strategy, because the balance was used by hand before. Add it with "Use wallet balance"',
     },
     action: {
       return_to_pot: "Return to pot",
