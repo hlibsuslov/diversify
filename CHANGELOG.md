@@ -19,6 +19,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Duplicate a basket or a strategy** from its menu (also an archived strategy). The copy is a new one, saved only when you say so; a
+  strategy's copy gets its own address and starts switched off, with moves between chains off.
+
 - **Protection modes and retries** (Careful, Balanced, Persistent, Custom): a refused swap is tried again within `retryMinutes` with a
   fresh quote, other venues and then a fixed smaller slice, never with a higher slippage. ADR 0008.
 - **Books check** every five minutes (`GET /api/diagnostics/books`, MCP `get_books_status`): wallet balances against what the strategies

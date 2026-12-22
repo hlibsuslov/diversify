@@ -38,6 +38,7 @@ export function StrategyCard({ variant = "compact", wallet, sharedWith = 0, ...p
         onRunNow={props.onRunNow}
         onFund={props.onFund}
         onDelete={props.onDelete}
+        onDuplicate={props.onDuplicate}
       />
     );
   return <CompactCard {...props} />;

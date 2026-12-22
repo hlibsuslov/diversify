@@ -98,6 +98,8 @@ export interface StrategyDraft {
   delivery: DeliveryPolicy;
   /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
   legacyForward: boolean;
+  /** What the close dialog proposes for the pot. The form has no control for it: a duplicate carries the original's. */
+  onClose: StrategyInput["onClose"];
 }
 
 export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
@@ -179,6 +181,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
   delivery: "direct_or_forward",
   legacyForward: false,
+  onClose: "ask",
   // The default speed decides schedule, fee level, minimum batch, fee cap and slippage.
   ...timingPatch(DEFAULT_TIMING),
   ...feePatch(DEFAULT_FEE),
@@ -383,6 +386,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     retryMinutes,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
+    onClose: d.onClose,
     destination:
       d.destMode === "hold"
         ? { mode: "hold" }

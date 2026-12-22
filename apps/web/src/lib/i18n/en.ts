@@ -4,6 +4,11 @@
  */
 export const en = {
   common: {
+    duplicate: "Duplicate",
+    duplicateNamed: "Duplicate {name}",
+    delete: "Delete",
+    copySuffix: "copy",
+    copySuffixN: "copy {n}",
     cancel: "Cancel",
     close: "Close",
     back: "Back",
@@ -975,6 +980,7 @@ export const en = {
       none: "None",
     },
     errors: {
+      basketGone: "This basket is gone: pick another one.",
       usdRange: "Enter 0 or more, or leave blank for no limit.",
       maxTrade: "Must be at least the minimum trade.",
       percent: "Enter a share above 0% and up to 100%.",
@@ -1437,6 +1443,8 @@ export const en = {
       limits: "Limits",
     },
     dialog: {
+      copyTitle: "Duplicate strategy",
+      copySubtitle: "Starts switched off, moves between chains off, on its own new address.",
       newTitle: "New strategy",
       created: "Strategy created",
       updated: "Strategy updated",
@@ -1623,6 +1631,7 @@ export const en = {
       },
     },
     menu: {
+      duplicateHint: "A new strategy with these settings, off until you start it.",
       groupAct: "Actions",
       groupConfigure: "Configure",
       spendHint: "Buy with the {amount} pot right away.",
@@ -1932,11 +1941,11 @@ export const en = {
       unmeasured: "{count} token not measured yet | {count} tokens not measured yet",
     },
     card: {
+      more: "More actions for {name}",
       stocksCrypto: "Stocks + crypto",
       stocks: "Stocks",
       tokens: "{count} token | {count} tokens",
       edit: "Edit {name}",
-      delete: "Delete {name}",
       usedBy: "Used by {count} strategy | Used by {count} strategies",
       unused: "Not used by any strategy yet",
       chains: "{count} chain | {count} chains",

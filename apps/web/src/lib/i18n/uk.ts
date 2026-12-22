@@ -2,6 +2,11 @@ import type { en } from "./en";
 
 export const uk: typeof en = {
   common: {
+    duplicate: "Дублювати",
+    duplicateNamed: "Дублювати {name}",
+    delete: "Видалити",
+    copySuffix: "копія",
+    copySuffixN: "копія {n}",
     cancel: "Скасувати",
     close: "Закрити",
     back: "Назад",
@@ -973,6 +978,7 @@ export const uk: typeof en = {
       none: "Немає",
     },
     errors: {
+      basketGone: "Цього кошика вже немає: виберіть інший.",
       usdRange: "Введіть 0 або більше чи залиште порожнім, щоб не обмежувати.",
       maxTrade: "Має бути не менше мінімального обміну.",
       percent: "Введіть частку більше 0% і до 100%.",
@@ -1436,6 +1442,8 @@ export const uk: typeof en = {
       limits: "Ліміти",
     },
     dialog: {
+      copyTitle: "Дубль стратегії",
+      copySubtitle: "Вимкнена, без переказів між мережами, на власній новій адресі.",
       newTitle: "Нова стратегія",
       created: "Стратегію створено",
       updated: "Стратегію оновлено",
@@ -1626,6 +1634,7 @@ export const uk: typeof en = {
       },
     },
     menu: {
+      duplicateHint: "Нова стратегія з цими налаштуваннями, вимкнена до запуску.",
       groupAct: "Дії",
       groupConfigure: "Налаштування",
       spendHint: "Купити на накопичені {amount} просто зараз.",
@@ -1939,11 +1948,11 @@ export const uk: typeof en = {
       unmeasured: "{count} токен ще не виміряно | {count} токени ще не виміряно | {count} токенів ще не виміряно",
     },
     card: {
+      more: "Інші дії: {name}",
       stocksCrypto: "Акції + крипто",
       stocks: "Акції",
       tokens: "{count} токен | {count} токени | {count} токенів",
       edit: "Редагувати «{name}»",
-      delete: "Видалити «{name}»",
       usedBy: "Використовується в стратегіях: {count}",
       unused: "Ще не використовується в жодній стратегії",
       chains: "{count} мережа | {count} мережі | {count} мереж",

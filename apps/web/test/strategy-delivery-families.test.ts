@@ -94,7 +94,7 @@ describe("a saved destination and its draft", () => {
     expect([draft.forwardEvm, draft.forwardSolana]).toEqual(["", ""]);
     // The base a draft is compared with: without another family it is what it was before the two fields existed, so no draft of an
     // older strategy turns stale; with one, it changes when the address does.
-    const { forwardEvm, forwardSolana, laneTransfers: _createOnly, ...before } = draft;
+    const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...before } = draft;
     expect(strategyBase(old)).toBe(fingerprint({ ...before, enabled: null, rotationAnchor: "" }));
     expect(strategyBase(withFamily())).not.toBe(strategyBase(old));
     expect(strategyBase({ ...withFamily(), destination: { mode: "forward", address: EVM, delivery: "direct_or_forward", family: { solana: EVM } } })).not.toBe(
