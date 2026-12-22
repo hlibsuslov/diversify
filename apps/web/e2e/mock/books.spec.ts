@@ -25,6 +25,7 @@ for (const width of [1280, 360]) {
     const items = dialog.getByRole("listitem");
     await expect(items.filter({ hasText: t("books.mismatch.orphaned") })).toContainText("4.25 USDC");
     await expect(items.filter({ hasText: t("books.reason.needs_gas") })).toContainText("×2");
+    await expect(items.filter({ hasText: t("books.reason.vault_locked") }).getByRole("link")).toHaveAttribute("href", "/wallets/security");
     await expect(items.filter({ hasText: t("books.reason.transfer_needs_owner") }).getByRole("link")).toHaveAttribute("href", "/activity?transfers=1");
     await expect(dialog).toContainText(t("books.unbackedFees"));
     expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
@@ -53,6 +54,6 @@ for (const width of [1280, 360]) {
       .getByRole("alertdialog")
       .getByRole("button", { name: t("books.action.return_to_pot") })
       .click();
-    await expect(dialog).toContainText(tPlural("books.stuck", 3));
+    await expect(dialog).toContainText(tPlural("books.stuck", 4));
   });
 }

@@ -52,7 +52,9 @@ export interface BooksDeps {
   executor: Pick<Executor, "exclusive">;
   bridge: Pick<BridgeEngine, "resume">;
   bus: Pick<EventBus, "log" | "publish">;
-  vault: { unlocked: boolean };
+  vault: { unlocked: boolean; lockedSince: number };
+  /** Whether the locked vault holds back buys on this chain (app.ts). */
+  cantSign?: (chain: ChainKey) => boolean;
   scans?: () => ScanHealth[];
   now?: () => number;
 }
@@ -317,7 +319,12 @@ export class BooksWatch {
     const suspected = walletsRead ? seen.filter((m) => m.kind === "shortfall" && !sighted.has(mismatchKey(m))) : [];
     const mismatches = [...seen.filter((m) => !suspected.includes(m)), ...known.filter((m) => !walletsRead || unread.has(mismatchKey(m)))];
     const now = this.now();
-    const stuck = stuckOperations(store, now, { vaultUnlocked: this.deps.vault.unlocked, scans: this.deps.scans?.() ?? [] });
+    const { vault, cantSign } = this.deps;
+    const stuck = stuckOperations(store, now, {
+      vaultUnlocked: vault.unlocked,
+      ...(cantSign ? { held: { since: vault.lockedSince, on: cantSign } } : {}),
+      scans: this.deps.scans?.() ?? [],
+    });
     const at = new Date(now).toISOString();
     const report: BooksReport = {
       checkedAt: at,

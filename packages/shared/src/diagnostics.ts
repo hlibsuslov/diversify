@@ -342,9 +342,9 @@ export type StuckAction = z.infer<typeof StuckAction>;
 
 /** An operation beyond the age that is normal for its state, and the money it claims. */
 export const StuckOperation = z.object({
-  /** The execution, the bridge operation, or (scan) the chain. */
+  /** The execution, the bridge operation, (scan) the chain, or (pot) the strategy, its wallet and the coin. */
   id: z.string(),
-  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
+  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan", "pot"]),
   reason: StuckReason,
   action: StuckAction,
   strategyId: z.string().nullable(),

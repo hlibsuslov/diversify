@@ -2522,6 +2522,7 @@ export function buildBooks(s: Strategy | undefined): BooksReport {
       { ...base, id: "ex_unknown", reason: "outcome_unknown", action: "return_to_pot", amount: "892000", since: iso(2 * DAY), txHash: `0x${"ab".repeat(32)}` },
       { ...base, id: "ex_gas1", reason: "needs_gas", action: "add_gas", amount: "1000000", since: iso(5 * HOUR) },
       { ...base, id: "ex_gas2", reason: "needs_gas", action: "add_gas", amount: "1500000", since: iso(2 * HOUR) },
+      { ...base, id: "pot_locked", kind: "pot", reason: "vault_locked", action: "unlock_vault", amount: "25000000", since: iso(HOUR) },
       { ...base, id: "br_stuck", kind: "bridge", reason: "transfer_needs_owner", action: "open_transfer", amount: "60000000", since: iso(3 * HOUR) },
     ],
     unbacked: [{ strategyId: s.id, strategyName: s.name, chain: "ethereum", asset: NATIVE, amount: "6094439000000000" }],

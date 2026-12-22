@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/shared";
+import { CASH, CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/shared";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
@@ -35,7 +35,14 @@ export interface ScanHealth {
   error: string | null;
 }
 
-export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked: boolean; scans?: readonly ScanHealth[] }): StuckOperation[] {
+export interface StuckOptions {
+  vaultUnlocked: boolean;
+  /** Since when the vault is locked, and the chains whose buys it therefore holds back; absent: pots are not looked at. */
+  held?: { since: number; on: (chain: ChainKey) => boolean };
+  scans?: readonly ScanHealth[];
+}
+
+export function stuckOperations(store: Store, now: number, opts: StuckOptions): StuckOperation[] {
   const out: StuckOperation[] = [];
   const names = new Map(store.listStrategies().map((s) => [s.id, s.name]));
   const coin = (chain: ChainKey, asset: string) => {
@@ -82,6 +89,41 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
       // One with its next try set further ahead waits on purpose (a stock for its session).
       push(e, "waiting", "open", due);
     }
+  }
+
+  // Behind a locked vault nothing is planned (scheduler.ts), so no buy above says that the money of a pot waits for it.
+  const { held } = opts;
+  if (held && !opts.vaultUnlocked) {
+    const pots = new Map<string, StuckOperation>();
+    for (const s of store.listStrategies().filter((x) => x.enabled)) {
+      for (const c of store.openCredits(s.id)) {
+        const chain = store.getWallet(c.walletId)?.chain;
+        if (!chain || !held.on(chain) || c.simulated || c.reservedForLane === CASH) continue;
+        const id = `${s.id}:${c.walletId}:${c.asset}`;
+        const since = Math.max(held.since, Date.parse(c.createdAt));
+        const pot = pots.get(id);
+        if (pot) pot.amount = (BigInt(pot.amount!) + BigInt(c.amount)).toString();
+        else if (now - since > NORMAL_AGE_MS.vault)
+          // Oldest first (openCredits): what came later waits with it.
+          pots.set(id, {
+            id,
+            kind: "pot",
+            reason: "vault_locked",
+            action: "unlock_vault",
+            strategyId: s.id,
+            strategyName: s.name,
+            walletId: c.walletId,
+            chain,
+            asset: c.asset,
+            ...coin(chain, c.asset),
+            amount: c.amount,
+            since: new Date(since).toISOString(),
+            txHash: null,
+            detail: null,
+          });
+      }
+    }
+    out.push(...pots.values());
   }
 
   for (const e of unsettledBuys(store)) {

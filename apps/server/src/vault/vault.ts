@@ -73,6 +73,8 @@ export class Vault {
   private key: Buffer | null = null;
   private header: VaultHeader | null;
   private store: Store | null = null;
+  /** Unix ms since when it is locked (while it is): this process starts with it locked. */
+  lockedSince = Date.now();
 
   constructor(header: VaultHeader | null) {
     this.header = header;
@@ -158,6 +160,7 @@ export class Vault {
   }
 
   lock(): void {
+    if (this.key) this.lockedSince = Date.now();
     this.key?.fill(0);
     this.key = null;
   }

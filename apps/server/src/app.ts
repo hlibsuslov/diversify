@@ -161,7 +161,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
 
   const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
-  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
+  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, cantSign, scans: () => monitor.scanHealth() });
 
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
