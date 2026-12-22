@@ -63,7 +63,7 @@ export function StepSource({
     ?.use?.strategies.map((x) => x.name)
     .join(", ");
   /** Said beside a wallet in the list: who has it (when its name doesn't say so already), or that it is free. */
-  const useOf = (w: Wallet) =>
+  const holderOf = (w: Wallet) =>
     w.use?.state === "free"
       ? t("strategies.source.free")
       : w.use?.strategies
@@ -143,7 +143,7 @@ export function StepSource({
                       <span className="flex items-center gap-2">
                         <ChainIcon chain={w.chain} size={14} />
                         {w.label}
-                        {canChooseAddress && useOf(w) && <span className="text-xs text-muted-foreground">· {useOf(w)}</span>}
+                        {canChooseAddress && holderOf(w) && <span className="text-xs text-muted-foreground">· {holderOf(w)}</span>}
                       </span>
                     </SelectItem>
                   ))}
