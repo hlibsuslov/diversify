@@ -178,30 +178,41 @@ export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "
   return "crypto";
 }
 
-/** The smallest order a token's market takes, as data: where it comes from and when it was read. */
-export const MinBuy = z.object({ usd: z.number().positive(), reason: z.string(), source: z.string(), measuredAt: z.string() });
+/** The smallest order one venue takes for a token, as data: where it comes from and when it was read. Other venues may take less. */
+export const MinBuy = z.object({
+  usd: z.number().positive(),
+  /** The engine's id of the venue whose minimum it is (`venue` of a quote). */
+  venue: z.string(),
+  reason: z.string(),
+  source: z.string(),
+  measuredAt: z.string(),
+});
 export type MinBuy = z.infer<typeof MinBuy>;
 
 /**
- * Markets that refuse small orders. Ondo on Solana: Jupiter's order venue, its only market there, answers "Ondo swaps have a minimum
- * size of $1 USD" to an order that names a wallet, while the same request without a wallet still shows a price at $0.30 and $0.50
- * (SLVon, CPERon, PPLTon, PALLon, USOon, SGOVon, TLTon). A quote under the minimum is therefore no proof of anything.
+ * Venues that refuse small orders. Ondo on Solana: Jupiter's order venue answers "Ondo swaps have a minimum size of $1 USD" to an order
+ * that names a wallet, while the same request without a wallet still shows a price at $0.30 and $0.50 (SLVon, CPERon, PPLTon, PALLon,
+ * USOon, SGOVon, TLTon). An order quote under the minimum therefore proves nothing. Jupiter's pool routes have no minimum: USOon built
+ * and simulated at $0.35 on 2026-12-22, while SLVon and TLTon had only routes at 30% and 91% impact.
  */
 const MIN_BUYS: readonly (MinBuy & { provider: string; chain: ChainKey })[] = [
   {
     provider: "ondo",
     chain: "solana",
     usd: 1,
-    reason: "The market makers take orders from $1",
+    venue: "jupiter-order",
+    reason: "Jupiter's market makers take Ondo orders from $1; a pool route has no minimum",
     source: "GET api.jup.ag/swap/v2/order with a taker",
     measuredAt: "2026-12-22",
   },
 ];
 
-/** The smallest buy a token's market takes, or null when none is known. The engine holds a smaller slice until it reaches it. */
+/** The smallest buy a venue of this token takes, or null when none is known. */
 export function minBuyOf(t: { chain: ChainKey; stock: { provider: string } | null }): MinBuy | null {
   const m = MIN_BUYS.find((x) => x.chain === t.chain && x.provider === t.stock?.provider);
-  return m ? { usd: m.usd, reason: m.reason, source: m.source, measuredAt: m.measuredAt } : null;
+  if (!m) return null;
+  const { provider: _provider, chain: _chain, ...min } = m;
+  return min;
 }
 
 /**
