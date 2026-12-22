@@ -9,6 +9,31 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (money at the edges)
+
+- A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one
+  that is missing.
+- Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused. Strategies
+  that already do keep running, and the Strategies page shows it.
+- A deposit first seen more than 24 hours late is still not invested by itself, but you are told: in the log, in Telegram and on the deposit.
+- Turning a strategy on picks up missed deposits only while their money is still free on the wallet.
+- A move between chains without the coin for its fee, or with too little on the wallet, says so and waits longer each time instead of
+  starting again every 10 minutes.
+- A refill of the fee coin runs while the coin left pays for its own swap.
+- Unlocking the vault while its password is being changed never keeps the old key.
+
+### Added (locked vault, updates)
+
+- After a restart with a locked vault the Telegram bot says that buying waits, and reminds once while money waits. The bot token is
+  therefore kept outside the vault, sealed with `telegram.key` in the data directory; it moves there at the next unlock.
+- Money that waits for the locked vault is listed on Home after 15 minutes.
+- An update that changes the database copies it first (the last three copies are kept). It doesn't start without room for the copy, and
+  an older version refuses to start on a newer database.
+
+### Changed (Telegram)
+
+- Connecting a bot and every new bind link need the master password. The bound chat is told of a new link, and of losing the bot.
+
 ### Fixed (moves between chains, after the last review)
 
 - A step working from an old reading of a move can't end it and give its money back once the deposit is signed or sent; a deposit that
