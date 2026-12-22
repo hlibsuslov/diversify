@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowDownToLineIcon, ArrowUpRightIcon, CoinsIcon, FuelIcon, RepeatIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowUpRightIcon, ClockIcon, CoinsIcon, FuelIcon, RepeatIcon } from "lucide-react";
 import { NATIVE, type Deposit, type Execution } from "@diversify/shared";
 import type { FeedItem } from "@/hooks/use-activity-feed";
 import { formatClock, formatFeeUsd, formatUsd } from "@/lib/format";
@@ -9,7 +9,7 @@ import { FeedRow } from "./feed-row";
 import { depositLook, executionLook, FeedLine, GlyphMark, PartyMark, PartyName, partyText, SignedAmount, StatusTag, TokenMark, useSymbol } from "./feed-parts";
 import { summaryItems } from "./split-model";
 
-type Single = Exclude<FeedItem, { kind: "batch" }>;
+export type Single = Extract<FeedItem, { kind: "deposit" | "execution" }>;
 
 /** "$12.40 · 14:05": the dollar value next to the time, when the figure above is in tokens. */
 export function metaLine(usd: number | null, at: string): ReactNode {
@@ -80,6 +80,16 @@ function BuySub({ ex, lookups }: { ex: Execution; lookups: Lookups }) {
 function depositLine(d: Deposit, lookups: Lookups, t: Translate, full: boolean) {
   const wallet = lookups.wallet(d.walletId)?.label;
   const items = d.summary ? summaryItems(d.summary, d.usdValue) : null;
+  // May be the strategy's own money arriving from its other chain: not called a deposit and not added with a plus.
+  if (d.lane)
+    return {
+      mark: <GlyphMark icon={ArrowDownToLineIcon} chain={d.chain} />,
+      title: wallet ? t("activity.row.receivedOn", { wallet }) : t("activity.row.received"),
+      status: <StatusTag look={{ tone: "info", icon: ClockIcon, label: "activity.move.state.checking" }} />,
+      sub: <span className="min-w-0 truncate">{t("activity.row.checkingNote")}</span>,
+      amount: <SignedAmount chain={d.chain} asset={d.asset} amount={d.amount} sign={null} short={!full} />,
+      meta: depositMeta(d.usdValue, d.detectedAt),
+    };
   return {
     mark: <GlyphMark icon={ArrowDownToLineIcon} chain={d.chain} />,
     title: wallet ? t("activity.row.depositTo", { wallet }) : t("activity.row.deposit"),

@@ -33,6 +33,8 @@ import {
   setExplorerOverrides,
   type ChainKey,
   type Sources,
+  type BridgeOp,
+  type StreamEvent,
 } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -43,6 +45,7 @@ import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, t
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { getBridgeOp, publicBridgeOp } from "../db/bridge-store.ts";
 import { keyBuyLimit } from "../engine/key-buys.ts";
 import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
 import { modeOf } from "./convert-preview.ts";
@@ -89,6 +92,13 @@ async function adminAction<T>(run: () => T | Promise<T>): Promise<T> {
     if (err instanceof AuthError) throw new HttpError(400, "link_failed", err.message);
     throw err;
   }
+}
+
+/** The move an engine event is about, or null. */
+function moveOfEvent(app: App, data: unknown): BridgeOp | null {
+  const id = (data as { operationId?: unknown } | null)?.operationId;
+  const op = typeof id === "string" ? getBridgeOp(app.store, id) : null;
+  return op ? publicBridgeOp(op) : null;
 }
 
 export function registerAdminRoutes(r: ZodApi, app: App): void {
@@ -235,7 +245,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         wallets: one("SELECT COUNT(*) FROM wallets"),
         strategies: one("SELECT COUNT(*) FROM strategies"),
         activeStrategies: one("SELECT COUNT(*) FROM strategies WHERE enabled = 1"),
-        deposits24h: one("SELECT COUNT(*) FROM deposits WHERE detected_at >= ?", since),
+        deposits24h: one("SELECT COUNT(*) FROM deposits WHERE detected_at >= ? AND (note IS NULL OR note NOT LIKE 'lane:%')", since),
         executions24h: one("SELECT COUNT(*) FROM executions WHERE created_at >= ?", since),
         failed24h: one("SELECT COUNT(*) FROM executions WHERE status = 'failed' AND created_at >= ?", since),
         held: one("SELECT COUNT(*) FROM executions WHERE status = 'held'"),
@@ -275,6 +285,9 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       if (ended()) return;
       if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
       reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
+      // A move's steps are logged: the move itself follows, as the bridge list gives it, so a screen can show it at once.
+      const op = e.type === "event" && /^(bridge|lanes)\./.test(e.event.type) ? moveOfEvent(app, e.event.data) : null;
+      if (op) reply.raw.write(`data: ${JSON.stringify({ type: "move", move: op } satisfies StreamEvent)}\n\n`);
     });
     const ping = setInterval(() => {
       if (!ended()) reply.raw.write(": ping\n\n");

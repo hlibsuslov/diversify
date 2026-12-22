@@ -11,9 +11,11 @@ import {
   NATIVE,
   type ActivityFeedItem,
   type ActivityFeedPage,
+  type ActivityMove,
   type ActivityTrace,
   type AddressBookEntry,
   type BatchSummary,
+  type BridgeOp,
   type BatchTiming,
   type Basket,
   type ChainKey,
@@ -25,14 +27,27 @@ import {
   type Wallet,
 } from "@diversify/shared";
 import { hex, iso, T } from "./mock-data";
+import { AAPLX, mockMoveView, MOVE_ID, moveScene, SPCXB } from "./mock-move";
+
+const SOL_USDT_ASSET = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const BSC_USDT_ASSET = "0x55d398326f99059ff775485246999027b3197955";
 
 const MIN = 60_000;
 
 interface Deps {
-  db: { wallets: Wallet[]; strategies: Strategy[]; baskets: Basket[]; addressBook: AddressBookEntry[]; deposits: Deposit[]; executions: Execution[] };
+  db: {
+    bridges: BridgeOp[];
+    wallets: Wallet[];
+    strategies: Strategy[];
+    baskets: Basket[];
+    addressBook: AddressBookEntry[];
+    deposits: Deposit[];
+    executions: Execution[];
+  };
   info: (chain: ChainKey, asset: string) => { symbol: string; decimals: number; price: number };
   /** ?mock=errors: the same failures on several buys and chains, to see them grouped. */
   errors?: boolean;
+  flags?: ReadonlySet<string>;
 }
 
 interface Credit {
@@ -45,6 +60,7 @@ interface Credit {
   returnedFrom: string | null;
   reason: string | null;
   at: string;
+  moveId?: string | undefined;
 }
 interface MockBatch {
   id: string;
@@ -58,7 +74,7 @@ interface MockBatch {
 
 type SourceSpec =
   | { kind: "deposit"; asset: string; usd: number; share?: number }
-  | { kind: "wallet"; asset: string; usd: number }
+  | { kind: "wallet"; asset: string; usd: number; moveId?: string }
   | { kind: "returned"; asset: string; usd: number; from: string; reason: string };
 interface LegSpec {
   out: string;
@@ -77,7 +93,11 @@ interface LegSpec {
   notBeforeInMin?: number;
 }
 
-export function createActivityMock({ db, info, errors = false }: Deps) {
+/** Minutes since a clock time of the move scene's day. */
+const minsSince = (clock: string) =>
+  Math.max(1, (Date.now() - Date.parse(`${new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)}T${clock}Z`)) / MIN);
+
+export function createActivityMock({ db, info, errors = false, flags = new Set() }: Deps) {
   const batches: MockBatch[] = [];
   /** The engine's own timing of a waiting buy, which the public execution doesn't carry: what batchProgress reads on the server. */
   const waits = new Map<string, { retryAt: string | null; notBefore: string | null }>();
@@ -115,12 +135,21 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
     };
   }
 
-  function addBatch(opts: { id: string; strategyId: string; minsAgo: number; sources: SourceSpec[]; legs: LegSpec[]; gasTopUp?: { usd: number } }) {
+  function addBatch(opts: {
+    id: string;
+    strategyId: string;
+    minsAgo: number;
+    sources: SourceSpec[];
+    legs: LegSpec[];
+    gasTopUp?: { usd: number };
+    /** A lane's batch: bought on its chain, by that lane's wallet. */
+    lane?: ChainKey;
+  }) {
     // With ?mock=strategies-N some demo strategies don't exist; their history is simply left out.
     const s = strategyOf(opts.strategyId);
     if (!s) return;
-    const w = walletOf(s.walletId)!;
-    const chain = s.chain;
+    const chain = opts.lane ?? s.chain;
+    const w = walletOf(s.lanes.find((l) => l.chain === chain)?.walletId ?? s.walletId)!;
     const at = iso(opts.minsAgo * MIN);
     const basketId = s.allocation.mode === "basket" ? s.allocation.basketId : (s.allocation.basketIds[0] ?? null);
     const inAsset = opts.sources[0]!.asset;
@@ -131,6 +160,7 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
       const credit: Credit = {
         id: `c_act_${opts.id}_${i}`,
         kind: x.kind,
+        moveId: x.kind === "wallet" ? x.moveId : undefined,
         asset: x.asset,
         amount: units(usd / info(chain, x.asset).price, info(chain, x.asset).decimals),
         usdValue: Math.round(usd * 100) / 100,
@@ -548,7 +578,7 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
     return {
       id: b.id,
       createdAt: b.createdAt,
-      chain: s?.chain ?? "ethereum",
+      chain: batchExecutions(b)[0]?.chain ?? s?.chain ?? "ethereum",
       strategyId: b.strategyId,
       strategyName: s?.name ?? null,
       simulated: false,
@@ -591,6 +621,7 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
       },
       sources: b.credits.map((c) => ({
         id: c.id,
+        ...(c.moveId && { moveId: c.moveId }),
         kind: c.kind,
         at: c.at,
         asset: c.asset,
@@ -624,7 +655,34 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
     return batches.find((b) => b.id === root?.batchId) ?? null;
   }
 
+  const scene = moveScene(flags);
+  if (scene) {
+    addBatch({
+      id: "batch_move_aapl",
+      strategyId: "s_lanes",
+      lane: "solana",
+      minsAgo: minsSince("09:01:30"),
+      sources: [{ kind: "deposit", asset: SOL_USDT_ASSET, usd: 5, share: 0.5 }],
+      legs: [{ out: AAPLX, usd: 2.5 }],
+    });
+    if (scene === "done")
+      addBatch({
+        id: "batch_move_spcx",
+        strategyId: "s_lanes",
+        lane: "bsc",
+        minsAgo: minsSince("09:04:55"),
+        sources: [{ kind: "wallet", asset: BSC_USDT_ASSET, usd: 2.47, moveId: MOVE_ID }],
+        legs: [{ out: SPCXB, usd: 2.47 }],
+      });
+  }
+  const moveOf = (op: BridgeOp): ActivityMove =>
+    mockMoveView(
+      op,
+      op.id === MOVE_ID ? { depositIds: ["d_act_batch_move_aapl_0"], batchIds: scene === "done" ? ["batch_move_spcx"] : [] } : { depositIds: [], batchIds: [] },
+    );
+
   return {
+    move: moveOf,
     trace: (id: string): ActivityTrace | null => {
       const b = batchFor(id);
       return b ? trace(b) : null;
@@ -634,7 +692,7 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
       const type = q.get("type") ?? "all";
       const chain = q.get("chain");
       const strategyId = q.get("strategyId");
-      const flat = type === "deposit" || type === "forward" || type === "withdraw";
+      const flat = type === "deposit" || type === "move" || type === "forward" || type === "withdraw";
       const inBatch = new Set(batches.map((b) => b.id));
       const absorbed = new Set(batches.flatMap((b) => b.credits.map((c) => c.depositId).filter((d): d is string => d !== null)));
       const items: ActivityFeedItem[] = [];
@@ -651,7 +709,16 @@ export function createActivityMock({ db, info, errors = false }: Deps) {
         for (const d of db.deposits)
           if ((!chain || d.chain === chain) && (type === "deposit" || !absorbed.has(d.id))) items.push({ kind: "deposit", at: d.detectedAt, deposit: d });
       }
-      if (type !== "deposit") {
+      if (type === "all" || type === "move" || type === "failed") {
+        for (const op of db.bridges) {
+          if (op.state === "FAILED" && !op.sourceTxHash && !op.approvedBy) continue;
+          if ((chain && op.sourceChain !== chain && op.destChain !== chain) || (strategyId && op.strategyId !== strategyId)) continue;
+          if (type === "failed" && !["FAILED", "RECOVERY_REQUIRED", "REQUOTE_REQUIRED"].includes(op.state)) continue;
+          const view = moveOf(op);
+          items.push({ kind: "move", at: view.steps.find((x) => x.key === "approved")?.at ?? op.createdAt, move: view });
+        }
+      }
+      if (type !== "deposit" && type !== "move") {
         const parentInBatch = (e: Execution) =>
           e.parentId !== null && db.executions.some((p) => p.id === e.parentId && p.batchId !== null && inBatch.has(p.batchId));
         for (const e of db.executions) {

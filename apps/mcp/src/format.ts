@@ -526,7 +526,7 @@ export function depositsText(deposits: Deposit[], total: number, lookup: AssetLo
           : d.decimals !== null && d.symbol
             ? { symbol: untrusted(d.symbol, 24), decimals: d.decimals }
             : lookup(d.chain, d.asset);
-      return `${d.detectedAt} ${d.chain} +${units(d.amount, info)} (${usd(d.usdValue)}) ${d.status}${d.simulated ? " SIMULATED" : ""} tx ${shortAddress(d.txHash)} [id ${d.id}]`;
+      return `${d.detectedAt} ${d.chain} +${units(d.amount, info)} (${usd(d.usdValue)}) ${d.status}${d.simulated ? " SIMULATED" : ""}${d.lane ? " NOT A DEPOSIT (own money moving between chains)" : ""} tx ${shortAddress(d.txHash)} [id ${d.id}]`;
     }),
   );
 }

@@ -19,6 +19,7 @@ import {
   type TraceSource,
   TERMINAL_STATUSES,
 } from "@diversify/shared";
+import { HELD_NOTE } from "./lane-holds.ts";
 import {
   publicExecution,
   type BatchCreditRow,
@@ -74,7 +75,9 @@ export function batchIdFor(store: Store, id: string): string | null {
 
 export function toDepositView(store: Store, d: DepositRow): Deposit {
   const meta = d.asset === NATIVE ? { symbol: CHAINS[d.chain].nativeSymbol, decimals: CHAINS[d.chain].nativeDecimals } : store.getToken(d.chain, d.asset);
-  return { ...d, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null };
+  // `lane:<id>` is what a transfer's payout is noted with, `lane:held` money that may be one (engine/lane-holds.ts).
+  const lane = d.note?.startsWith("lane:") ? { moveId: d.note === HELD_NOTE ? null : d.note.slice(5) } : undefined;
+  return { ...d, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, ...(lane && { lane }) };
 }
 
 /** Name of a destination: the address-book label, or the label of one of the server's own wallets. */
@@ -143,6 +146,7 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
     const from = backFrom(c);
     const returnedFrom = from ? store.getExecution(from) : null;
     sources.push({
+      ...(c.transferredFrom && { moveId: c.transferredFrom }),
       id: c.id,
       kind: sourceKind(c),
       at: c.createdAt,

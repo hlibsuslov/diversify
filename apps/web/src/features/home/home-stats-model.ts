@@ -53,9 +53,9 @@ export interface PeriodDeposits {
   more: boolean;
 }
 
-export function periodDeposits(list: { items: Pick<Deposit, "status" | "detectedAt" | "usdValue">[]; total: number }, now: number): PeriodDeposits {
+export function periodDeposits(list: { items: Pick<Deposit, "status" | "detectedAt" | "usdValue" | "lane">[]; total: number }, now: number): PeriodDeposits {
   const since = now - PERIOD_DAYS * DAY_MS;
-  const recent = list.items.filter((d) => d.status !== "ignored" && Date.parse(d.detectedAt) >= since);
+  const recent = list.items.filter((d) => d.status !== "ignored" && !d.lane && Date.parse(d.detectedAt) >= since);
   return {
     count: recent.length,
     usd: recent.reduce((n, d) => n + (d.usdValue ?? 0), 0),

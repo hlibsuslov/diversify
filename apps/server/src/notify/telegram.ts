@@ -1212,7 +1212,11 @@ export class TelegramBot {
     const since = new Date(this.now().getTime() - 86_400_000).toISOString();
     const db = this.deps.store.db;
     const modeFilter = paper ? "" : "AND mode = 'live'";
-    const dep = db.prepare("SELECT COUNT(*) n, COALESCE(SUM(usd_value), 0) usd FROM deposits WHERE detected_at >= ? AND status != 'ignored'").get(since) as {
+    const dep = db
+      .prepare(
+        "SELECT COUNT(*) n, COALESCE(SUM(usd_value), 0) usd FROM deposits WHERE detected_at >= ? AND status != 'ignored' AND (note IS NULL OR note != 'lane:held')",
+      )
+      .get(since) as {
       n: number;
       usd: number;
     };

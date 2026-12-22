@@ -149,3 +149,15 @@ describe("strategies in the block", () => {
     expect(soonestBuy([s(true, null), s(false, "2026-12-16T13:00:00Z")])).toBeNull();
   });
 });
+
+describe("money from the strategy's own other chain", () => {
+  it("is not counted as a deposit, linked to its move or not yet", () => {
+    const at = new Date().toISOString();
+    const items = [
+      { status: "confirmed" as const, detectedAt: at, usdValue: 5 },
+      { status: "ignored" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: "m1" } },
+      { status: "pending" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: null } },
+    ];
+    expect(periodDeposits({ items, total: 3 }, Date.now())).toMatchObject({ count: 1, usd: 5 });
+  });
+});

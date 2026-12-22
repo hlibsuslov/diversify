@@ -99,6 +99,7 @@ import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
+import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
 
 type Json = Record<string, any>;
@@ -166,6 +167,8 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+const scene = moveScene(flags);
+if (scene && !empty) applyMoveScene(db, scene);
 if (flags.has("small")) {
   seed.applySmallLanes(db.strategies, db.baskets);
   // The two-chain strategy never had an Ethereum wallet.
@@ -240,7 +243,7 @@ function assetInfo(chain: ChainKey, asset: string) {
 }
 
 // Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
-const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors") });
+const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors"), flags });
 
 function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
   const a = assetInfo(chain, assetIn);
@@ -2266,7 +2269,11 @@ route("POST", "/deposits/simulate", ({ body }) => {
 });
 route("GET", "/deposits/:id/split", ({ params }) => {
   const d = find(db.deposits, params.id as string, "Deposit");
-  return db.splits[d.id] ?? { depositId: d.id, strategies: [] };
+  const moves = activity && db.bridges.filter((op) => activity.move(op).depositIds.includes(d.id));
+  return {
+    ...(db.splits[d.id] ?? { depositId: d.id, strategies: [] }),
+    moves: (moves ?? []).map(({ id, sourceChain, destChain }) => ({ id, sourceChain, destChain })),
+  };
 });
 
 const cents = (n: number) => Math.round(n * 100) / 100;

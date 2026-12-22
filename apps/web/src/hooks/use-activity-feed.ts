@@ -15,6 +15,7 @@ export interface FeedFilters {
 
 /** A stable React key for a timeline entry. */
 export function feedKey(item: FeedItem): string {
+  if (item.kind === "move") return `m:${item.move.op.id}`;
   return item.kind === "batch" ? `b:${item.batch.id}` : item.kind === "deposit" ? `d:${item.deposit.id}` : `x:${item.execution.id}`;
 }
 

@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import type { ChainKey, DepositAllocation, Strategy } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -162,6 +163,16 @@ export function DepositSplitView({ depositId, chain }: { depositId: string; chai
           ))}
         </ul>
       )}
+      {split.data.moves?.map((m) => (
+        <p key={m.id}>
+          <Link
+            to={`/activity?open=${m.id}`}
+            className="rounded-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {t("activity.move.link", { from: chainShortName(m.sourceChain), to: chainShortName(m.destChain) })}
+          </Link>
+        </p>
+      ))}
     </section>
   );
 }

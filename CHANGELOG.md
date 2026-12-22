@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (moves in Activity)
+
+- **A move between chains is its own row in Activity**, where it happened: from and to, sent and received, what it cost, its state and
+  how long it took; opened, its steps with times, both transactions and links to the deposit and the buy (and back). A waiting one is
+  approved from the row. A "Moves between chains" filter. Money arriving from your own other chain is no longer listed, announced or
+  counted as a deposit (panel, Home, Telegram, MCP).
+
 ### Fixed (notifications)
 
 - **A deposit is never announced in raw base units** ("5000000000000000000"): the pop-up gets the coin and its decimals, and a token

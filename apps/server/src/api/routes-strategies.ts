@@ -56,6 +56,7 @@ import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -585,7 +586,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       });
       out.push({ strategyId: s.id, name: s.name, state: "credited", usd: share, parts, pickup: false, minDepositUsd: s.minDepositUsd });
     }
-    return { depositId: d.id, strategies: out };
+    return { depositId: d.id, strategies: out, moves: movesOfDeposit(app.store, d.id) };
   });
 
   // Whether the client named a pricing policy, itself or in the older stock rules (tradingHours): read from the body as sent,
