@@ -1,0 +1,25 @@
+import { appendFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runBatch, type SpeedResult } from "./speed-world.ts";
+
+/** How much a batch asks Jupiter for, and how long it takes: 16 buys, each forwarded, on a simulated clock (docs/design/buy-speed.md). */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? 0;
+const line = (name: string, r: SpeedResult, buys: number) =>
+  `${name}: ${r.seconds.toFixed(0)} s, Jupiter ${JSON.stringify(r.jupiter)} = ${(r.jupiterTotal / buys).toFixed(2)} per buy; per buy total ${(median(r.buyTimes.map((t) => t.total)) / 1000).toFixed(1)} s, pacing ${(median(r.buyTimes.map((t) => t.pacing)) / 1000).toFixed(1)}, tick ${(median(r.buyTimes.map((t) => t.tick)) / 1000).toFixed(1)}; forward total ${(median(r.forwardTimes.map((t) => t.total)) / 1000).toFixed(1)}, tick ${(median(r.forwardTimes.map((t) => t.tick)) / 1000).toFixed(1)}; RPC ${r.rpcTotal}, peak per 10 s ${r.rpcPeak.all} (one method ${r.rpcPeak.method})`;
+
+describe("a batch of 16 buys and their forwards", () => {
+  for (const keyed of [false, true])
+    for (const busy of [false, true])
+      it(`${keyed ? "with a Jupiter key (1.1 s)" : "without a key (2.1 s)"}${busy ? ", with kept money and old analyses" : ""}`, async () => {
+        const r = await runBatch({ keyed, buys: 16, ...(busy ? { kept: true, analysedHoursAgo: 30 } : {}) });
+        if (process.env.SPEED_OUT) appendFileSync(process.env.SPEED_OUT, `${line(`${keyed ? "keyed" : "keyless"}${busy ? " busy" : ""}`, r, 16)}\n`);
+        expect(r.confirmed).toBe(32);
+      }, 120_000);
+});
