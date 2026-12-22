@@ -195,7 +195,9 @@ function WalletBranch({ wallet, strategies, primary }: { wallet: Wallet; strateg
               (strategies.length > 0 ? (
                 <Badge variant="neutral">{t("wallets.tree.strategyDeposits")}</Badge>
               ) : (
-                <span className="text-xs text-muted-foreground">{t("wallets.card.roleUnassigned")}</span>
+                <span className="text-xs text-muted-foreground">
+                  {t(wallet.use?.state === "free" ? "wallets.card.roleFree" : "wallets.card.roleUnassigned")}
+                </span>
               ))}
             <span data-private className="shrink-0 font-mono text-xs text-muted-foreground">
               {shortMiddle(wallet.address, 6, 4)}

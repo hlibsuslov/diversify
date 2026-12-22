@@ -89,6 +89,8 @@ flowchart LR
     exe -- "quote, simulate, broadcast, status" --> drv
 ```
 
+- **Wallet pool** (`engine/wallet-pool.ts`, ADR 0014). A strategy leases a wallet of the recovery phrase per chain and gives it back when
+  it is archived; a new one takes the lowest free account. A deposit is a strategy's only if it arrived during its lease.
 - **Monitor.** One loop per chain, every `DIVERSIFY_POLL_MS` (slower while idle). It scans each deposit wallet from
   its cursor to the chain's safe height. In one database transaction it stores the deposits, credits each matching
   strategy's pot (`planDeposit`) and moves the cursor.

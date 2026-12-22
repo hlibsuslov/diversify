@@ -596,8 +596,30 @@ route("POST", "/settings/kill-switch", ({ body }) => {
 // Wallets
 const hdIndexOf = (path: string | null): number =>
   Number((path && (/^m\/44'\/60'\/0'\/0\/(\d+)$/.exec(path) ?? /^m\/44'\/501'\/(\d+)'\/0'$/.exec(path))?.[1]) ?? -1);
-route("GET", "/wallets", () => db.wallets);
-route("POST", "/wallets", ({ body }) => {
+/** As the server says it (engine/wallet-pool.ts): who has the wallet, whose it was, and whether a new strategy may get it. */
+function walletUse(w: Wallet): NonNullable<Wallet["use"]> {
+  const on = db.strategies.filter((s) => s.walletId === w.id || s.lanes.some((l) => l.walletId === w.id));
+  const open = on.filter((s) => s.lifecycle !== "archived");
+  const pool =
+    w.enabled && w.role === "deposit" && w.keySource === "seed" && hdIndexOf(w.derivationPath) >= 1 && !primaryWallets.some((p) => p.walletId === w.id);
+  return {
+    state: open.length > 1 ? "shared" : open.length === 1 ? "leased" : pool ? "free" : "outside",
+    strategies: open.map(({ id, name }) => ({ id, name })),
+    before: on.flatMap(({ id, name, lifecycle, closedAt }) => (lifecycle === "archived" ? [{ id, name, until: closedAt ?? new Date().toISOString() }] : [])),
+  };
+}
+/** The wallet of a new strategy: the lowest free one on the chain, else a new one. */
+function takeWallet(chain: ChainKey): string {
+  const free = db.wallets
+    .filter((w) => w.chain === chain && walletUse(w).state === "free")
+    .sort((a, b) => hdIndexOf(a.derivationPath) - hdIndexOf(b.derivationPath));
+  if (free[0]) return free[0].id;
+  const index = Math.max(0, ...db.wallets.filter((w) => w.chain === chain).map((w) => hdIndexOf(w.derivationPath))) + 1;
+  return deriveMockWallet({ mode: "derive", chain, label: `${CHAINS[chain].name} ${index}` }).id;
+}
+route("GET", "/wallets", () => db.wallets.map((w) => ({ ...w, use: walletUse(w) })));
+route("POST", "/wallets", ({ body }) => deriveMockWallet(body));
+function deriveMockWallet(body: Json): Wallet {
   const chain = body.chain as ChainKey;
   const address =
     body.mode === "watch"
@@ -628,7 +650,7 @@ route("POST", "/wallets", ({ body }) => {
   if (keySource === "seed") db.vault.derivedWallets += 1;
   if (keySource === "standalone") db.vault.importedWallets += 1;
   return w;
-});
+}
 route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
 route("DELETE", "/wallets/:id", ({ params }) => {
   find(db.wallets, params.id, "Wallet");
@@ -2116,7 +2138,15 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   else db.strategies.push(next);
   return withState(next);
 };
-route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
+route("POST", "/strategies", ({ body: { shareWallet, ...body } }) => {
+  if (body.walletId === undefined) {
+    const basketId = body.allocation.mode === "basket" ? body.allocation.basketId : body.allocation.basketIds[0];
+    return saveStrategy(undefined, { ...body, walletId: takeWallet(find(db.baskets, basketId, "Basket").chain) });
+  }
+  if (shareWallet === false && walletUse(find(db.wallets, body.walletId, "Wallet")).strategies.length > 0)
+    throw new MockHttpError(409, "wallet_in_use", "Another strategy has this wallet now");
+  return saveStrategy(undefined, body);
+});
 route("PUT", "/strategies/:id", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");
   const one = s.lanes.length === 0;

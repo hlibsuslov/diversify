@@ -27,6 +27,20 @@ Steps:
 The phrase and the backup file restore wallets and keys. Strategies, address book entries and history are not part of
 them and have to be set up again.
 
+## Finding every address of the phrase
+
+Strategies take their addresses from the phrase in order, and a closed strategy's address is given to a later one
+([ADR 0014](adr/0014-wallet-pool.md)), so the numbers in use stay close together. Accounts are `m/44'/60'/0'/0/N` on Ethereum and BNB
+Smart Chain (one address on both) and `m/44'/501'/N'/0'` on Solana.
+
+1. Start at 1 and go up. Account 0 is never given to a strategy; look at it once, older versions made a wallet there.
+2. On a fresh instance, Wallets, **Add wallet**, from the recovery phrase makes the next account of a chain. Any wallet app that lists
+   the accounts of a phrase shows the same addresses.
+3. Look at each number on **every** chain. A number may have been used on one chain only: it counts as used if any chain has history.
+4. Stop after 20 numbers in a row without history on any chain.
+
+Money may be left on an address no strategy uses any more, so check them all, not only the ones you remember.
+
 ## Prevent it
 
 Back up the recovery phrase when you create it, export a backup file after you add imported keys, and keep the password

@@ -1,10 +1,10 @@
 import { Link } from "react-router";
 import type { ChainKey, Wallet } from "@diversify/shared";
+import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { ChainIcon, ChainLabel } from "@/components/common/chain-icon";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { InfoHint } from "@/components/common/hint";
 import { Notice } from "@/components/common/notice";
 import { formatPct } from "@/lib/format";
@@ -37,8 +37,8 @@ interface Props {
 }
 
 /**
- * Where the money comes from: a new address of its own (a new strategy's default) or a share of an existing wallet's deposits,
- * and which tokens pay for the buys.
+ * Where the money comes from: an address of its own that the server assigns (a new strategy's default) or, chosen by hand, a wallet it
+ * may share; and which tokens pay for the buys.
  */
 export function StepSource({
   draft,
@@ -58,28 +58,21 @@ export function StepSource({
   const sliderValue = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
   const total = otherPercent + (draft.enabled && Number.isFinite(percent) ? percent : 0);
   const ownAddress = draft.addressMode === "new";
+  const shared = wallets
+    .find((w) => w.id === draft.walletId)
+    ?.use?.strategies.map((x) => x.name)
+    .join(", ");
+  /** Said beside a wallet in the list: who has it (when its name doesn't say so already), or that it is free. */
+  const useOf = (w: Wallet) =>
+    w.use?.state === "free"
+      ? t("strategies.source.free")
+      : w.use?.strategies
+          .map((x) => x.name)
+          .filter((n) => n !== w.label)
+          .join(", ");
   const formColumns = panel ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : undefined;
   return (
-    <Decision
-      id={sectionId("source")}
-      title={t("strategies.source.title")}
-      aside={
-        canChooseAddress && (
-          <SegmentedControl
-            role="radiogroup"
-            size="default"
-            aria-label={t("strategies.source.addressLabel")}
-            value={draft.addressMode}
-            onValueChange={(v) => onChange({ addressMode: v as StrategyDraft["addressMode"] })}
-          >
-            <SegmentedControlItem value="new" disabled={!canDeriveAddress}>
-              {t("strategies.source.newShort")}
-            </SegmentedControlItem>
-            <SegmentedControlItem value="existing">{t("strategies.source.existingShort")}</SegmentedControlItem>
-          </SegmentedControl>
-        )
-      }
-    >
+    <Decision id={sectionId("source")} title={t("strategies.source.title")}>
       {canChooseAddress && !canDeriveAddress && (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
           {t("strategies.source.needsPhrase")}
@@ -89,7 +82,7 @@ export function StepSource({
         </p>
       )}
       {ownAddress ? (
-        <Reveal key="new">
+        <Reveal key="new" className="flex flex-col gap-5">
           <SettingRow
             id="s-network"
             label={t("strategies.source.network")}
@@ -111,13 +104,24 @@ export function StepSource({
               </SelectContent>
             </Select>
           </SettingRow>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p>
+              <span className="text-muted-foreground">{t("strategies.source.addressLabel")}: </span>
+              {t("strategies.source.assigned")}
+            </p>
+            {wallets.length > 0 && (
+              <Button type="button" variant="link" size="sm" className="h-auto p-0 text-sm" onClick={() => onChange({ addressMode: "existing" })}>
+                {t("strategies.source.chooseAnother")}
+              </Button>
+            )}
+          </div>
         </Reveal>
       ) : (
         <Reveal key="existing" className="flex flex-col gap-5">
           <SettingRow
             id="s-wallet"
             label={t("strategies.source.wallet")}
-            help={canChooseAddress ? undefined : t("strategies.source.walletLocked")}
+            help={canChooseAddress ? shared && t("strategies.source.sharedNote", { names: shared }) : t("strategies.source.walletLocked")}
             error={errors.walletId}
             layout={panel ? "side" : "stack"}
             className={formColumns}
@@ -128,7 +132,7 @@ export function StepSource({
                 size="xl"
                 className="w-full"
                 aria-invalid={Boolean(errors.walletId)}
-                aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), !canChooseAddress)}
+                aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), !canChooseAddress || Boolean(shared))}
               >
                 <SelectValue placeholder={t("strategies.source.chooseWallet")} />
               </SelectTrigger>
@@ -139,12 +143,24 @@ export function StepSource({
                       <span className="flex items-center gap-2">
                         <ChainIcon chain={w.chain} size={14} />
                         {w.label}
+                        {canChooseAddress && useOf(w) && <span className="text-xs text-muted-foreground">· {useOf(w)}</span>}
                       </span>
                     </SelectItem>
                   ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {canChooseAddress && canDeriveAddress && (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="mt-2 h-auto p-0 text-sm"
+                onClick={() => onChange({ addressMode: "new", ...(chain && { newChain: chain }) })}
+              >
+                {t("strategies.source.assign")}
+              </Button>
+            )}
           </SettingRow>
           <SettingRow
             id="s-percent"

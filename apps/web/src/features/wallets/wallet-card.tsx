@@ -32,7 +32,7 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
-import { formatUsd, timeAgo } from "@/lib/format";
+import { formatDate, formatUsd, timeAgo } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { RenameWalletDialog } from "./rename-wallet-dialog";
@@ -156,6 +156,8 @@ function Balances({ wallet }: { wallet: Wallet }) {
 const ROLE: Record<WalletRole, { label: MessageKey; variant: "success" | "neutral" | "info" }> = {
   primary: { label: "wallets.card.primary", variant: "neutral" },
   strategy: { label: "wallets.card.roleStrategy", variant: "neutral" },
+  shared: { label: "wallets.card.roleShared", variant: "neutral" },
+  free: { label: "wallets.card.roleFree", variant: "neutral" },
   vault: { label: "wallets.card.roleVault", variant: "info" },
   archived: { label: "wallets.card.roleArchived", variant: "neutral" },
   watch: { label: "wallets.card.roleWatch", variant: "neutral" },
@@ -175,6 +177,23 @@ function Status({ wallet }: { wallet: Wallet }) {
       {gas.data?.low && <Badge variant="danger">{t("home.lowGas.title")}</Badge>}
       {wallet.vault && !wallet.vault.deployed && <Badge variant="info">{t("wallets.card.vaultConfirming")}</Badge>}
     </>
+  );
+}
+
+/** What is left on a free wallet stays the owner's: said only when there is something. */
+function FreeNote({ walletId }: { walletId: string }) {
+  const t = useT();
+  const balances = useWalletBalances(walletId);
+  return t(balances.data?.some((b) => (b.usdValue ?? 0) >= 0.01) ? "wallets.card.freeMoneyNote" : "wallets.card.freeNote");
+}
+
+/** Whose deposit address it was: money sent to it from old notes reaches whoever has it now. */
+export function UsedBefore({ before }: { before: NonNullable<Wallet["use"]>["before"] }) {
+  const t = useT();
+  return (
+    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      {t("wallets.card.usedBefore", { names: before.map((b) => t("wallets.card.usedUntil", { name: b.name, date: formatDate(b.until) })).join(", ") })}
+    </p>
   );
 }
 
@@ -225,7 +244,9 @@ export function WalletCard({
   const role = walletRole({ wallet, strategies: [...strategies, ...lanes], archived, isPrimary });
   const roleMeta = ROLE[role];
   const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
-  const listed = strategies.length > 0 || lanes.length > 0 ? strategies : archived;
+  // The server says whose address it was, and until when; an older one leaves it to the closed strategies.
+  const before = wallet.use?.before ?? [];
+  const listed = strategies.length > 0 || lanes.length > 0 ? strategies : before.length > 0 ? [] : archived;
   // A lane wallet holds its strategy's pot on that chain and what is owed to its other lanes: nothing offers to empty it, and it
   // is not where a closed strategy's money returns.
   const isLane = lanes.length > 0;
@@ -344,9 +365,10 @@ export function WalletCard({
               {lanes.map((s) => s.name).join(" · ")}
             </p>
           )}
-          {role === "unassigned" && wallet.hasKey && (
+          {before.length > 0 && <UsedBefore before={before} />}
+          {(role === "unassigned" || role === "free") && wallet.hasKey && (
             <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              {t("wallets.card.unusedNote")}
+              {role === "free" ? <FreeNote walletId={wallet.id} /> : t("wallets.card.unusedNote")}
               {onAttach && (
                 <Button
                   variant="link"
