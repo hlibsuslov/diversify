@@ -9,6 +9,8 @@ export function flyingOn(store: Store, walletId: string): Map<string, bigint> {
   const flying = new Map<string, bigint>();
   for (const e of store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
     if (e.walletId !== walletId || e.params.simulated === true) continue;
+    // Planned on paper, it is only ever made on paper (Executor.modeFor): it takes nothing. On the simulator it does.
+    if (e.kind === "withdraw" && e.chain !== "mock" && e.params.runMode === "paper") continue;
     flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
     // And the coin it was let in on for its network fee, or two queued sends would both count on the same coin (ADR 0006). The transfer
     // after a conversion's buy has none of its own: the buy's covers both.

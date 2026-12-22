@@ -678,7 +678,8 @@ export class DepositMonitor {
     if (cursor === null) return async () => null;
     // A vault's money is moved by its operator (the buys) and its owner (withdrawals).
     const senders = wallet.vault ? [wallet.vault.operator, wallet.vault.owner] : [wallet.address];
-    return (asset, balance) => read(wallet.address, asset, { cursor, probe }, senders, balance);
+    const maxAgeMs = this.store.getSettings().maxDepositAgeSec * 1000;
+    return (asset, balance) => read(wallet.address, asset, { cursor, probe, maxAgeMs }, senders, balance);
   }
 
   private async warnUnchecked(wallet: WalletRow, range: ScanGap): Promise<void> {

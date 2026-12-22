@@ -37,7 +37,6 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
-import { undeliveredBuys } from "./undelivered.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
@@ -233,12 +232,6 @@ export class Executor {
   recover(): void {
     for (const e of this.store.executionsByStatus(["quoted", "simulated"])) {
       this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
-    }
-    // Versions before the forward was written with its buy's confirmation could stop between the two.
-    // One whose tokens may have been moved since is listed for the owner instead (stuck.ts).
-    for (const { buy, certain } of undeliveredBuys(this.store)) {
-      const child = certain ? this.createForward(buy) : null;
-      if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
     }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
     if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);

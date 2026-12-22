@@ -16,8 +16,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed (money at the edges)
 
-- A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one
-  that is missing. If the bought tokens may have been moved by hand since, nothing is sent: Home lists the buy until you dismiss it.
+- A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy. A buy an older version
+  left without one is not sent by itself, since its tokens may have been moved by hand: Home lists it until you dismiss it.
 - Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused, and so is
   a basket edit that would lead to it. Strategies that already do keep running, and the Strategies page shows it.
 - A deposit first seen more than 24 hours late is still not invested by itself, but you are told: in the log, in Telegram and on the deposit.
@@ -36,7 +36,16 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - On Solana, 'Use wallet balance' and turning a strategy on use only money whose deposits the scan has read, as on the EVM chains:
   money that arrived a moment ago can't be credited twice. Until it is read they say so.
 - An API key revoked while the signature of its send waits for the node: nothing is signed.
-- A wallet that another strategy had before counts deposits only since the new one got it, also when it was never scanned.
+- A wallet that another strategy had before counts deposits only since the new one got it, also when it was never scanned, and also when
+  both had it before wallets were given out one by one (corrected at the next start).
+- A passkey request started before the vault was locked no longer unlocks it.
+- An engine stopped right after a strategy was turned on picks up its missed deposits at the next start.
+- On Solana, a transaction no node returns holds 'Use wallet balance' back only while its deposit could still be invested (24 hours by
+  default), not for good. A node behind the one that gave the balance is not asked whether something arrived.
+- With strategies already over 100% on one wallet, an edit that drops a token from a basket can't make them share that token too.
+- A withdrawal waiting to be made on paper keeps no real money back.
+- A command of the CLI doesn't update the database while an engine runs on it.
+- The Telegram message that buying waits for the locked vault is sent again when it did not get through.
 
 ### Added (locked vault, updates)
 

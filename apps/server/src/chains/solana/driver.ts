@@ -211,6 +211,8 @@ const TX_NOT_YET_MS = 500;
 const TX_RETRY_BASE_MS = 30_000;
 const TX_RETRY_MAX_MS = 6 * 3_600_000;
 const TX_RETRY_MAX_QUEUE = 500;
+/** From the read of a wallet's balances to the last question about them (a funding asks coin by coin). */
+const BALANCE_SLOT_MEMORY_MS = 60_000;
 
 /** getTransaction answered null for a signature getSignaturesForAddress listed: not served yet (indexing, a pruned node). */
 class TxNotReturnedError extends Error {
@@ -573,7 +575,7 @@ export class SolanaDriver implements ChainDriver {
     for (const [sig, r] of Object.entries(cursor.retry ?? {})) {
       if (candidates.has(sig)) continue;
       if (r.nextAt <= now) candidates.set(sig, { signature: sig, slot: BigInt(r.slot), failed: false });
-      else retry[sig] = r;
+      else retry[sig] = { ...r, since: r.since ?? now };
     }
     const ordered = [...candidates.values()].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : a.signature < b.signature ? -1 : 1));
     // Only "listed but not returned yet" is set aside for later; an RPC failure stops the scan as before (the cursor stays), so a
@@ -588,12 +590,16 @@ export class SolanaDriver implements ChainDriver {
     ordered.forEach((e, i) => {
       const tx = transactions[i]!;
       if (!(tx instanceof Error)) {
-        deposits.push(...extractDeposits(e.signature, tx, wallet));
+        // Without a block time, one that was missing is as old as we know it to be: it can have been taken for free money meanwhile.
+        const since = cursor.retry?.[e.signature]?.since ?? null;
+        deposits.push(...extractDeposits(e.signature, tx, wallet).map((d) => ({ ...d, timestamp: d.timestamp ?? since })));
         return;
       }
       // Not now: the scan goes on past it, and this one is asked for again later (30 s, doubling, at most every 6 h).
-      const attempts = (cursor.retry?.[e.signature]?.attempts ?? 0) + 1;
-      retry[e.signature] = { slot: e.slot.toString(), attempts, nextAt: now + Math.min(TX_RETRY_BASE_MS * 2 ** (attempts - 1), TX_RETRY_MAX_MS) };
+      const known = cursor.retry?.[e.signature];
+      const attempts = (known?.attempts ?? 0) + 1;
+      const nextAt = now + Math.min(TX_RETRY_BASE_MS * 2 ** (attempts - 1), TX_RETRY_MAX_MS);
+      retry[e.signature] = { slot: e.slot.toString(), attempts, nextAt, since: known?.since ?? now };
     });
 
     // Bounded: past this many transactions waiting, the scan stops (cursor kept) instead of growing the queue; nothing is skipped.
@@ -734,12 +740,20 @@ export class SolanaDriver implements ChainDriver {
 
   /**
    * All of it or null: a transaction since the scan may have brought money (which one did isn't looked at, the next scan does that), and
-   * so may one it still waits for. The list is asked of a node that is no older than the balance.
+   * so may one it still waits for, unless that is too old by now to be credited. The list is asked of a node that is no older than the
+   * balance, and that one of none older than the balance the caller read: money that left and came in between would not show.
    */
-  async getScannedBalance(wallet: string, asset: string, at: { cursor: string }, _senders: readonly string[], balance: bigint): Promise<bigint | null> {
+  async getScannedBalance(
+    wallet: string,
+    asset: string,
+    at: { cursor: string; maxAgeMs?: number },
+    _senders: readonly string[],
+    balance: bigint,
+  ): Promise<bigint | null> {
     const cursor = decodeCursor(at.cursor);
-    if (cursor.gap || Object.keys(cursor.retry ?? {}).length > 0) return null;
-    const now = await this.holding(wallet, asset, { atHeight: cursor.height });
+    const lateBefore = Date.now() - (at.maxAgeMs ?? Infinity);
+    if (cursor.gap || Object.values(cursor.retry ?? {}).some((r) => !(r.since !== undefined && r.since < lateBefore))) return null;
+    const now = await this.holding(wallet, asset, { atHeight: max(cursor.height, this.balanceSlot()) });
     if (now.total !== balance) return null;
     const lists = await mapLimit(now.accounts, TX_FETCH_CONCURRENCY, async (addr) => {
       const known = cursor.sigs[addr];
@@ -751,16 +765,25 @@ export class SolanaDriver implements ChainDriver {
     return lists.some((l) => (old && !l.covered) || l.entries.some((e) => !e.failed)) ? null : balance;
   }
 
+  /** The newest slot a balance was read at. Kept for a while only: a node that named one far ahead must not bind the reads for ever. */
+  private newestBalance = { slot: 0n, at: 0 };
+  private balanceSlot = (): bigint => (Date.now() - this.newestBalance.at < BALANCE_SLOT_MEMORY_MS ? this.newestBalance.slot : 0n);
+  private noteBalanceSlot(slot: bigint): void {
+    if (slot >= this.balanceSlot()) this.newestBalance = { slot, at: Date.now() };
+  }
+
   /** What the wallet holds of an asset, on which accounts, and the slot that was read at. */
   private async holding(wallet: string, asset: string, opts: { atHeight?: bigint } = {}): Promise<{ total: bigint; accounts: string[]; slot: bigint }> {
     assertAddress(wallet, "wallet");
     const at = { commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) };
     if (asset === NATIVE) {
       const { context, value } = await send(this.rpc.getBalance(address(wallet), at));
+      this.noteBalanceSlot(context.slot);
       return { total: value, accounts: [wallet], slot: context.slot };
     }
     assertAddress(asset, "asset");
     const { context, value } = await send(this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", ...at }));
+    this.noteBalanceSlot(context.slot);
     let total = 0n;
     for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
     return { total, accounts: value.map((a) => a.pubkey as string), slot: context.slot };
@@ -768,12 +791,13 @@ export class SolanaDriver implements ChainDriver {
 
   async getWalletBalances(wallet: string): Promise<Map<string, bigint>> {
     assertAddress(wallet, "wallet");
-    const out = new Map<string, bigint>([[NATIVE, (await send(this.rpc.getBalance(address(wallet), { commitment: this.commitment }))).value]]);
+    const out = new Map<string, bigint>([[NATIVE, (await this.holding(wallet, NATIVE)).total]]);
     // One read per token program: every token account the wallet owns, associated or not, whatever its mint.
     for (const program of [TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM]) {
-      const { value } = await send(
+      const { context, value } = await send(
         this.rpc.getTokenAccountsByOwner(address(wallet), { programId: address(program) }, { encoding: "jsonParsed", commitment: this.commitment }),
       );
+      this.noteBalanceSlot(context.slot);
       for (const account of value) {
         // A response the driver can't read is an error, never a zero: parse() throws and the whole read fails.
         const info = OwnedTokenAccount.parse(account.account.data).parsed.info;

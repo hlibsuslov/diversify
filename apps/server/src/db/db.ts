@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { copyBeforeUpdate, DataDirError, dropOldCopies } from "./data-files.ts";
@@ -590,6 +590,17 @@ const MIGRATIONS: string[] = [
   INSERT OR IGNORE INTO hd_indexes (chain, hd_index) SELECT chain, n FROM below;
   `,
 ];
+
+/** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */
+export function needsUpdate(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < MIGRATIONS.length;
+  } finally {
+    db.close();
+  }
+}
 
 export function openDb(path: string): Db {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
