@@ -477,6 +477,10 @@ route("GET", "/overview", () => {
 // ?mock=books: a mismatch and operations that need the owner.
 const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
 route("GET", "/diagnostics/books", () => books);
+route("POST", "/diagnostics/scan-gaps/:id/dismiss", ({ params }) => {
+  books.stuck = books.stuck.filter((s) => s.id !== params.id);
+  return { ok: true };
+});
 route("POST", "/diagnostics/reconciliation/repair", ({ body }) => {
   const ids = new Set(body.executionIds as string[]);
   books.stuck = books.stuck.filter((s) => !ids.has(s.id));

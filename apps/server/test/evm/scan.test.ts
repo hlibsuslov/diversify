@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LogsGoneError } from "../../src/chains/evm/logs.ts";
 import { scanDeposits } from "../../src/chains/evm/scan.ts";
 import type { ScanLog, ScanOptions, ScanSource, ScanTx } from "../../src/chains/evm/scan.ts";
 
@@ -318,5 +319,22 @@ describe("scanDeposits: vault mode (operator-sent transactions are not deposits)
     const { source } = fakeSource(chain);
     const { deposits } = await scanDeposits(source, options(), VAULT, "100", 101n, { ignoreSenders: [OPERATOR] });
     expect(deposits.map((d) => [d.txHash, d.amount])).toEqual([[hash(151), 7n]]);
+  });
+});
+
+describe("scanDeposits: logs no node keeps", () => {
+  it("without native scanning the cursor goes to the tip at once, past the unreadable part", async () => {
+    const chain = emptyChain();
+    chain.logs.push({ token: TOKEN_A, txHash: hash(1), logIndex: 0, blockNumber: 990_500n, from: OTHER, amount: 5n });
+    chain.senders.set(hash(1), OTHER);
+    const { source } = fakeSource(chain);
+    const read = source.getTransferLogs.bind(source);
+    source.getTransferLogs = async (wallet, from, to) => {
+      if (from < 990_000n) throw new LogsGoneError(new Error("pruned"));
+      return read(wallet, from, to);
+    };
+    const result = await scanDeposits(source, options({ scanNative: false }), WALLET, "0", 1_000_000n);
+    expect(result).toMatchObject({ cursor: "1000000", unchecked: { from: 1n, to: 989_999n } });
+    expect(result.deposits.map((d) => d.amount)).toEqual([5n]);
   });
 });

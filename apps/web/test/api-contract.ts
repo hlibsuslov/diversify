@@ -325,6 +325,12 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/diagnostics/reconciliation/repair", body: { executionIds: ["ex_unknown"], expiredVerified: ["ex_unknown"], confirm: REPAIR_CONFIRMATION } },
     ],
   },
+  "POST /diagnostics/scan-gaps/:id/dismiss": {
+    declared: "Ok",
+    schema: Ok,
+    flags: ["books"],
+    samples: () => [{ path: "/diagnostics/scan-gaps/gap%3Aw_eth%3A140850000/dismiss", body: {} }],
+  },
   "GET /settings": { declared: "Settings", schema: Settings, samples: () => [{ path: "/settings" }] },
   "PATCH /settings": {
     declared: "Settings",

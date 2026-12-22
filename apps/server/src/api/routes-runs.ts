@@ -16,6 +16,7 @@ import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
+import { takeFromScanGap } from "../engine/scan-gaps.ts";
 
 /**
  * One-time runs: one batch of a strategy's basket from money already on its wallet, without switching the strategy on.
@@ -530,6 +531,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
             amount: amount.toString(),
             note: `One-time run ${view.id}`,
           });
+          takeFromScanGap(app.store, w.id, view.bounds.asset, amount);
           // All of it, as a funding: what the run doesn't buy stays in the pot. Its buys are this money, so they don't count again.
           if (key) countKeyFunding(app.store, creditId, { keyId: key.keyId, mode: view.bounds.mode, usd });
           auditKeyFunding(app, req, s, { walletId: w.id, asset: view.bounds.asset, amount, runId: view.id });

@@ -2,6 +2,7 @@ import { CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/s
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { scanGapId, scanGaps } from "./scan-gaps.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
 /**
@@ -30,6 +31,8 @@ export const NORMAL_AGE_MS = {
 
 export interface ScanHealth {
   chain: ChainKey;
+  /** The one wallet it is about, when the others of the chain are read. */
+  walletId?: string;
   /** Unix ms of the last scan without an error, or of the start of this process. */
   lastOkAt: number;
   error: string | null;
@@ -124,13 +127,13 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
   for (const s of opts.scans ?? []) {
     if (!s.error || now - s.lastOkAt <= NORMAL_AGE_MS.scan) continue;
     out.push({
-      id: s.chain,
+      id: s.walletId ?? s.chain,
       kind: "scan",
       reason: "scan_failing",
       action: "check_rpc",
       strategyId: null,
       strategyName: null,
-      walletId: null,
+      walletId: s.walletId ?? null,
       chain: s.chain,
       asset: null,
       symbol: null,
@@ -140,6 +143,30 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
       txHash: null,
       detail: s.error,
     });
+  }
+
+  // Blocks nobody could read for deposits: one row per coin the wallet holds beyond the books, or one without an amount.
+  for (const g of scanGaps(store)) {
+    const w = store.getWallet(g.walletId);
+    if (!w) continue;
+    for (const a of g.above.length > 0 ? g.above : [null]) {
+      out.push({
+        id: scanGapId(g),
+        kind: "scan",
+        reason: "deposits_unchecked",
+        action: "dismiss",
+        strategyId: null,
+        strategyName: null,
+        walletId: w.id,
+        chain: w.chain,
+        asset: a?.asset ?? null,
+        ...(a ? coin(w.chain, a.asset) : { symbol: null, decimals: null }),
+        amount: a?.amount ?? null,
+        since: new Date(g.at).toISOString(),
+        txHash: null,
+        detail: `${g.from}-${g.to}`,
+      });
+    }
   }
   return out;
 }

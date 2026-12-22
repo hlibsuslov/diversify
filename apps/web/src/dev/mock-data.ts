@@ -2523,6 +2523,18 @@ export function buildBooks(s: Strategy | undefined): BooksReport {
       { ...base, id: "ex_gas1", reason: "needs_gas", action: "add_gas", amount: "1000000", since: iso(5 * HOUR) },
       { ...base, id: "ex_gas2", reason: "needs_gas", action: "add_gas", amount: "1500000", since: iso(2 * HOUR) },
       { ...base, id: "br_stuck", kind: "bridge", reason: "transfer_needs_owner", action: "open_transfer", amount: "60000000", since: iso(3 * HOUR) },
+      {
+        ...base,
+        id: `gap:${s.walletId}:140850000`,
+        kind: "scan",
+        reason: "deposits_unchecked",
+        action: "dismiss",
+        strategyId: null,
+        strategyName: null,
+        amount: "25000000",
+        since: iso(5 * HOUR),
+        detail: "140452394-140850000",
+      },
     ],
     unbacked: [{ strategyId: s.id, strategyName: s.name, chain: "ethereum", asset: NATIVE, amount: "6094439000000000" }],
   };

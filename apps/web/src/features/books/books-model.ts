@@ -4,8 +4,13 @@ import type { BooksReport, StuckAction, StuckOperation } from "@diversify/shared
 export function groupStuck(stuck: readonly StuckOperation[]): StuckOperation[][] {
   const groups = new Map<string, StuckOperation[]>();
   for (const s of stuck) {
-    // Settling one names its own transaction, so those stay apart.
-    const key = s.reason === "outcome_unknown" ? s.id : `${s.reason}:${s.strategyId ?? s.chain}:${s.asset ?? ""}`;
+    // Settling one names its own transaction, and dismissing one its own wallet, so those stay apart.
+    const key =
+      s.reason === "outcome_unknown"
+        ? s.id
+        : s.reason === "deposits_unchecked"
+          ? `${s.id}:${s.asset ?? ""}`
+          : `${s.reason}:${s.strategyId ?? s.chain}:${s.asset ?? ""}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   return [...groups.values()];
@@ -16,7 +21,7 @@ export const claimed = (group: readonly StuckOperation[]): string | null =>
   group.some((s) => s.amount !== null) ? group.reduce((sum, s) => sum + BigInt(s.amount ?? 0), 0n).toString() : null;
 
 /** Where each action is done, for those done elsewhere in the panel. */
-export const ACTION_ROUTE: Record<Exclude<StuckAction, "return_to_pot" | "settle_withdrawal">, string> = {
+export const ACTION_ROUTE: Record<Exclude<StuckAction, "return_to_pot" | "settle_withdrawal" | "dismiss">, string> = {
   open_transfer: "/activity?transfers=1",
   unlock_vault: "/wallets/security",
   add_gas: "/wallets",

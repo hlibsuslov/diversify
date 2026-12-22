@@ -17,6 +17,7 @@ import { laneViews } from "../engine/lanes.ts";
 import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { reconcile, repairOrphans } from "../engine/reconcile.ts";
+import { dismissScanGap } from "../engine/scan-gaps.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
 
 /**
@@ -86,6 +87,8 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
  * wallets' balances on request), a dry run of returning orphaned money, and the state of the outside providers. Everything here
  * reads, except the repair, which only the owner's own session can run, with the confirmation phrase, on buys picked from a dry run.
  */
+const Ok = z.object({ ok: z.literal(true) });
+
 export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
   r.get("/api/diagnostics/assets", { schema: { response: { 200: z.array(AssetStatus) } } }, async () =>
     app.store.listAssetStatus().map((s) => ({
@@ -128,6 +131,14 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
     // The report the panel shows is of before the repair: checked again now, so what was just settled is gone from it.
     await app.books.tick().catch(() => undefined);
     return result;
+  });
+
+  r.post("/api/diagnostics/scan-gaps/:id/dismiss", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
+    requireOwner(req, "dismissing unread blocks");
+    if (!dismissScanGap(app.store, req.params.id))
+      throw new HttpError(404, "not_found", "This is already settled, or more blocks were added to it. Look again.");
+    await app.books.tick().catch(() => undefined);
+    return { ok: true as const };
   });
 
   r.get("/api/strategies/:id/readiness", { schema: { params: z.object({ id: z.string() }), response: { 200: StrategyReadiness } } }, async (req) => {

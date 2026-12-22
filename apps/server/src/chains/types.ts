@@ -51,6 +51,8 @@ export interface ChainDriver {
   readonly cctp?: CctpEvmReader;
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
+  /** What the wallet held where a scan stands (its cursor and probe). Rejects when the node no longer keeps that state. */
+  getScannedBalance?(wallet: string, asset: string, at: { cursor: string; probe: string | null }): Promise<bigint>;
   /**
    * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
    * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:
@@ -363,7 +365,12 @@ export interface ScanResult {
    * Blocks no node had any more when the scan came to them (the cursor was older than the history the nodes keep): a deposit in
    * there was not seen. Reported once: the cursor returned with it is past them.
    */
-  unchecked?: { from: bigint; to: bigint };
+  unchecked?: {
+    from: bigint;
+    to: bigint;
+    /** What the wallet held, per token whose deposits count, at the height the scan read up to (null: not readable). Absent: not compared. */
+    balances?: ReadonlyMap<string, bigint | null>;
+  };
   /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
   behind?: string;
 }

@@ -62,6 +62,7 @@ import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
+import { takeFromScanGap } from "../engine/scan-gaps.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
@@ -874,6 +875,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       app.store.transaction(() => {
         const id = randomUUID();
         app.store.addCredit({ id, strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+        takeFromScanGap(app.store, w.id, asset, wanted);
         if (key) countKeyFunding(app.store, id, { ...key, usd });
         auditKeyFunding(app, req, s, { walletId: w.id, asset, amount: wanted });
       });

@@ -70,6 +70,7 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   for (const row of seen) assets.add(row.asset);
   // On another lane's chain the strategy's trigger list means that chain's stablecoins: the home chain's addresses are no assets there.
   for (const t of isRemoteLane(s) ? triggerAssetsOn(s, w.chain) : s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  const scanned = app.monitor.scannedBalance(w);
   let rows: WalletResiduals["assets"];
   try {
     rows = (await walletResiduals(app, w, [...assets])).assets;
@@ -88,7 +89,15 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     const balance = BigInt(row.balance);
     if (balance === 0n) continue;
     const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + (row.asset === NATIVE ? gas : 0n);
-    const available = balance > reserved ? balance - reserved : 0n;
+    let available = balance > reserved ? balance - reserved : 0n;
+    if (available > 0n && scanned) {
+      // What arrived after the scan's position is a deposit it will credit by itself: offered here too, it would be credited twice.
+      const seen = await scanned(row.asset).catch(() => {
+        throw new HttpError(409, "deposits_unread", "This wallet's latest deposits are still being read. Try again in a few minutes.");
+      });
+      const fresh = balance > seen ? balance - seen : 0n;
+      available = available > fresh ? available - fresh : 0n;
+    }
     out.push({
       asset: row.asset,
       symbol: row.symbol,

@@ -323,6 +323,7 @@ export const uk: typeof en = {
       transfer_needs_owner: "Переказ чекає на вас",
       transfer_slow: "Переказ триває довше, ніж зазвичай",
       scan_failing: "Не вдається прочитати надходження",
+      deposits_unchecked: "Частину блоків не перевірено на депозити. Якщо ви тоді надсилали гроші, додайте їх через «Використати баланс гаманця»",
     },
     action: {
       return_to_pot: "Повернути",
@@ -332,6 +333,7 @@ export const uk: typeof en = {
       add_gas: "Поповнити",
       check_rpc: "Перевірити вузли",
       open: "Відкрити",
+      dismiss: "Приховати",
     },
     settle: {
       pot: "Повернути гроші до стратегії?",

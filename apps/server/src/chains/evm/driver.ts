@@ -39,6 +39,7 @@ import type {
 import { erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
 import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
 import { createEvmClient } from "./client.ts";
+import { TransferLogs } from "./logs.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
@@ -57,7 +58,7 @@ import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
 import type { RouteQuote } from "./quote.ts";
-import { scanDeposits } from "./scan.ts";
+import { scanDeposits, tokensReadTo } from "./scan.ts";
 import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
@@ -155,27 +156,23 @@ function bytes32ToString(value: Hex): string {
     .trim();
 }
 
-/** Adapts a viem client to the narrow interface the scanner reads. */
-/**
- * Many public RPCs reject eth_getLogs without a contract filter. The first rejection switches this
- * source to a filtered query over `watched()` (stablecoins, wrapped native, strategy trigger tokens),
- * so deposits of those tokens are still seen; a private RPC keeps the unfiltered, catch-all query.
- */
-function viemScanSource(client: EvmClient, watched: () => Address[]): ScanSource {
-  let filtered = false;
-  const query = async (wallet: Address, fromBlock: bigint, toBlock: bigint) => {
-    if (!filtered) {
-      try {
-        return await client.getLogs({ event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
-      } catch {
-        filtered = true;
-      }
-    }
-    return client.getLogs({ address: watched(), event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
-  };
+/** Adapts a viem client, and the nodes' logs, to the narrow interface the scanner reads. */
+function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () => Address[]): ScanSource {
   return {
+    logSpan: () => transfers.span,
+    async getTokenBalances(wallet, blockNumber) {
+      const tokens = watched();
+      const read = await client.multicall({
+        allowFailure: true,
+        blockNumber,
+        contracts: tokens.map((address) => ({ address, abi: erc20Abi, functionName: "balanceOf" as const, args: [wallet as Address] as const })),
+      });
+      // multicall reports a node that doesn't answer as a failure of every call: that is an outage, asked again.
+      if (read.every((r) => r.status === "failure")) throw read[0]?.error ?? new Error("No token balance could be read");
+      return new Map(tokens.map((t, i) => [t.toLowerCase(), read[i]?.status === "success" ? (read[i].result as bigint) : null]));
+    },
     async getTransferLogs(wallet, fromBlock, toBlock): Promise<ScanLog[]> {
-      const logs = await query(wallet as Address, fromBlock, toBlock);
+      const logs = await transfers.read(wallet as Address, fromBlock, toBlock);
       const out: ScanLog[] = [];
       for (const log of logs) {
         const fromTopic = log.topics[1];
@@ -286,10 +283,11 @@ export class EvmDriver implements ChainDriver {
       factoryEnvName: `DIVERSIFY_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
     });
     this.cctp = new EvmCctp(this.client);
-    this.scanSource = viemScanSource(this.client, () => {
+    const watched = () => {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
       return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
-    });
+    };
+    this.scanSource = viemScanSource(this.client, new TransferLogs(options.chain, options.rpcUrls, watched), watched);
   }
 
   private extraWatched: string[] = [];
@@ -316,14 +314,23 @@ export class EvmDriver implements ChainDriver {
 
   // --- balances and token info ----------------------------------------------------------------
 
-  async getBalance(wallet: string, asset: string): Promise<bigint> {
+  getBalance(wallet: string, asset: string): Promise<bigint> {
+    return this.balanceAt(wallet, asset);
+  }
+
+  getScannedBalance(wallet: string, asset: string, at: { cursor: string; probe: string | null }): Promise<bigint> {
+    return this.balanceAt(wallet, asset, asset === NATIVE ? BigInt(at.cursor) : tokensReadTo(at));
+  }
+
+  private async balanceAt(wallet: string, asset: string, atHeight?: bigint): Promise<bigint> {
     const owner = toAddress(wallet);
-    if (asset === NATIVE) return this.client.getBalance({ address: owner });
+    if (asset === NATIVE) return this.client.getBalance({ address: owner, blockNumber: atHeight });
     return this.client.readContract({
       address: toAddress(asset),
       abi: erc20Abi,
       functionName: "balanceOf",
       args: [owner],
+      blockNumber: atHeight,
     });
   }
 

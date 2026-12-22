@@ -120,6 +120,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
+  [/^POST$/, /^\/api\/diagnostics\/scan-gaps\/[^/]+\/dismiss$/],
 ];
 
 /** POSTs that only read (quotes, previews, dry runs): open to every key scope, like GET. */

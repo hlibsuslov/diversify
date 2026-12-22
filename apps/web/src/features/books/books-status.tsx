@@ -11,7 +11,7 @@ import { TokenAmount } from "@/components/common/token-amount";
 import { Button } from "@/components/ui/button";
 import { RadioRows } from "@/features/strategies/strategy-ui";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { useBooks, useRepair } from "@/hooks/use-books";
+import { useBooks, useDismissGap, useRepair } from "@/hooks/use-books";
 import { useLookups } from "@/hooks/use-lookups";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -92,7 +92,7 @@ function BooksDialog({ report, open, onOpenChange }: { report: BooksReport; open
                 <MismatchRow key={`${m.kind}:${m.strategyId ?? m.walletId}:${m.asset}`} mismatch={m} onSettle={setSettling} />
               ))}
               {groupStuck(report.stuck).map((g) => (
-                <StuckRow key={g[0]?.id} group={g} onSettle={setSettling} onLeave={close} />
+                <StuckRow key={`${g[0]?.id}:${g[0]?.asset}`} group={g} onSettle={setSettling} onLeave={close} />
               ))}
             </ul>
           )}
@@ -180,13 +180,15 @@ function MismatchRow({ mismatch: m, onSettle }: { mismatch: BooksMismatch; onSet
 
 function StuckRow({ group, onSettle, onLeave }: { group: StuckOperation[]; onSettle: (s: Settling) => void; onLeave: () => void }) {
   const t = useT();
+  const lookups = useLookups();
+  const dismiss = useDismissGap();
   const s = group[0];
   if (!s) return null;
   const { action, asset, amount } = s;
   const oldest = group.reduce((a, b) => (a.since < b.since ? a : b)).since;
   return (
     <Row
-      name={`${s.strategyName ?? chainShortName(s.chain)}${group.length > 1 ? ` ×${group.length}` : ""}`}
+      name={`${s.strategyName ?? (s.kind === "scan" && s.walletId ? lookups.wallet(s.walletId)?.label : undefined) ?? chainShortName(s.chain)}${group.length > 1 ? ` ×${group.length}` : ""}`}
       chain={s.chain}
       asset={asset}
       amount={claimed(group)}
@@ -204,6 +206,10 @@ function StuckRow({ group, onSettle, onLeave }: { group: StuckOperation[]; onSet
               {t(`books.action.${action}`)}
             </Button>
           )
+        ) : action === "dismiss" ? (
+          <Button variant="outline" size="sm" disabled={dismiss.isPending} onClick={() => dismiss.mutate(s.id)}>
+            {t("books.action.dismiss")}
+          </Button>
         ) : (
           <Button asChild variant="outline" size="sm">
             <Link to={ACTION_ROUTE[action]} onClick={onLeave}>

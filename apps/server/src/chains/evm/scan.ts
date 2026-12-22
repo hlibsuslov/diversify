@@ -1,4 +1,5 @@
 import type { DetectedDeposit, ScanDepositsOptions, ScanResult } from "../types.ts";
+import { LogsGoneError } from "./logs.ts";
 import { mapLimit } from "./util.ts";
 
 /** An ERC-20 Transfer(from, to = wallet, value) log, already reduced to what the scanner needs. */
@@ -20,8 +21,12 @@ export interface ScanTx {
 
 /** The few RPC reads the scanner needs; the driver adapts a viem client to this, tests fake it. */
 export interface ScanSource {
-  /** ERC-20 Transfer logs to `wallet` from any contract in [fromBlock, toBlock] (no address filter). */
+  /** ERC-20 Transfer logs to `wallet` from any contract in [fromBlock, toBlock] (no address filter). LogsGoneError: no node keeps them. */
   getTransferLogs(wallet: string, fromBlock: bigint, toBlock: bigint): Promise<ScanLog[]>;
+  /** Optional: the widest log range the nodes are known to accept, null if none was refused. */
+  logSpan?(): bigint | null;
+  /** Optional: what the wallet holds at a block of every token whose deposits count (null: that token could not be read). */
+  getTokenBalances?(wallet: string, blockNumber: bigint): Promise<Map<string, bigint | null>>;
   getBlockWithTxs(blockNumber: bigint): Promise<{ timestamp: bigint; transactions: ScanTx[] }>;
   getBlockTimestamp(blockNumber: bigint): Promise<bigint>;
   /** Sender and recipient of a transaction (`to` is null for contract creations). */
@@ -64,6 +69,18 @@ export interface ScanOptions {
   maxNativeBlocks: number;
 }
 
+/**
+ * Kept behind the probe while the token logs are read further than the blocks: past logs no node keeps, they are read up to the safe
+ * height at once (the nodes' window moves on), and the coin's blocks follow at their own pace.
+ */
+const TOKENS_READ_TO = /\|tokens:(\d+)$/;
+
+/** The last block whose token logs were read: the cursor, or further. */
+export function tokensReadTo(at: { cursor: string; probe?: string | null }): bigint {
+  const [last, ahead] = [BigInt(at.cursor), BigInt(TOKENS_READ_TO.exec(at.probe ?? "")?.[1] ?? 0)];
+  return ahead > last ? ahead : last;
+}
+
 const LOG_REQUESTS_PER_SCAN = 50;
 const LOOKUP_CONCURRENCY = 8;
 const LOG_CONCURRENCY = 4;
@@ -99,8 +116,13 @@ export async function scanDeposits(
   if (last >= toHeight) return { deposits: [], cursor: fromCursor, ...(opts?.probe ? { probe: opts.probe } : {}) };
 
   const start = last + 1n;
-  const logSpan = BigInt(options.maxLogBlocks) * BigInt(LOG_REQUESTS_PER_SCAN);
-  const capped = (span: bigint) => (start + span - 1n < toHeight ? start + span - 1n : toHeight);
+  const accepted = source.logSpan?.() ?? null;
+  const chunk = accepted !== null && accepted < BigInt(options.maxLogBlocks) ? accepted : BigInt(options.maxLogBlocks);
+  const logSpan = chunk * BigInt(LOG_REQUESTS_PER_SCAN);
+  const capped = (span: bigint, from = start) => (from + span - 1n < toHeight ? from + span - 1n : toHeight);
+  const ahead = tokensReadTo({ cursor: fromCursor, probe: opts?.probe });
+  const tokensRead = ahead > last ? ahead : null;
+  const stored = opts?.probe?.replace(TOKENS_READ_TO, "");
 
   // Coin deposits are found by reading every block, which is by far the most expensive part of a scan (a BNB Chain block is
   // ~200 KB, one every 0.45 s). If the wallet's balance and nonce now are what they were at the cursor and it is a plain
@@ -112,14 +134,12 @@ export async function scanDeposits(
   let skipBlocks = false;
   let probe: string | null = null;
   const probing = options.scanNative && source.getAccountState !== undefined;
-  const baseline = probing ? decodeProbe(opts?.probe) : null;
+  const baseline = probing ? decodeProbe(stored) : null;
   if (probing) {
     // The shortcut only skips the block reads for coin: the token logs below are always read for the whole range.
     if (baseline && (await isQuiet(source, self, last, toHeight, baseline))) {
       skipBlocks = true;
       end = capped(logSpan);
-      // Nothing moved up to toHeight, so the state at any earlier point is the baseline's: no read needed for the new one.
-      probe = encodeProbe({ ...baseline, height: end });
     }
   }
 
@@ -133,11 +153,26 @@ export async function scanDeposits(
     return tx;
   };
 
-  // A wide range (a day of downtime) is up to 50 log queries: a few at a time, any failure fails the whole scan as before.
-  const chunk = BigInt(options.maxLogBlocks);
-  const ranges: [bigint, bigint][] = [];
-  for (let from = start; from <= end; from += chunk) ranges.push([from, from + chunk - 1n < end ? from + chunk - 1n : end]);
-  const logs: ScanLog[] = (await mapLimit(ranges, LOG_CONCURRENCY, ([from, to]) => source.getTransferLogs(self, from, to))).flat();
+  const tokensFrom = (tokensRead ?? last) + 1n;
+  let tokensTo = tokensRead === null ? end : tokensFrom > toHeight ? tokensRead : capped(logSpan, tokensFrom);
+  let logs: ScanLog[];
+  let unchecked: ScanResult["unchecked"];
+  try {
+    logs = await readLogs(source, self, tokensFrom, tokensTo, chunk);
+  } catch (err) {
+    if (!(err instanceof LogsGoneError)) throw err;
+    const rest = await readWhatIsLeft(source, self, tokensFrom, toHeight, chunk, err);
+    // At the height the logs above were read to: a transfer after it is in neither, and the next scan finds it.
+    const balances = await source.getTokenBalances?.(self, toHeight);
+    logs = rest.logs;
+    tokensTo = toHeight;
+    unchecked = { from: tokensFrom, to: rest.from - 1n, ...(balances ? { balances } : {}) };
+  }
+  if ((unchecked || tokensRead !== null) && (skipBlocks || !options.scanNative)) end = tokensTo < toHeight ? tokensTo : toHeight; // no blocks to follow
+  if (skipBlocks && baseline) {
+    // Nothing moved up to toHeight, so the state at any earlier point is the baseline's: no read needed for the new one.
+    probe = encodeProbe({ ...baseline, height: end });
+  }
 
   const timestamps = new Map<bigint, Promise<number>>();
   const timestampOf = (block: bigint): Promise<number> => {
@@ -200,7 +235,7 @@ export async function scanDeposits(
   // The state at the new cursor becomes the baseline of the next range (after a block scan it costs a few calls once).
   let unexplained: ScanResult["unexplained"];
   if (probing && !probe) {
-    if (opts?.probe === CONTRACT) probe = CONTRACT;
+    if (stored === CONTRACT) probe = CONTRACT;
     else {
       const now = await stateAt(source, self, end, true);
       if (now === CONTRACT) probe = CONTRACT;
@@ -210,7 +245,62 @@ export async function scanDeposits(
       }
     }
   }
-  return { deposits, cursor: end.toString(), ...(probe ? { probe } : {}), ...(unexplained ? { unexplained } : {}) };
+  if (tokensTo > end) probe = `${probe ?? ""}|tokens:${tokensTo}`;
+  return {
+    deposits,
+    cursor: end.toString(),
+    ...(probe ? { probe } : {}),
+    ...(unexplained ? { unexplained } : {}),
+    ...(unchecked ? { unchecked } : {}),
+  };
+}
+
+/** A wide range (a day of downtime) is up to 50 log queries: a few at a time, any failure fails the whole scan. */
+async function readLogs(source: ScanSource, wallet: string, start: bigint, end: bigint, chunk: bigint): Promise<ScanLog[]> {
+  const ranges: [bigint, bigint][] = [];
+  for (let from = start; from <= end; from += chunk) ranges.push([from, from + chunk - 1n < end ? from + chunk - 1n : end]);
+  return (await mapLimit(ranges, LOG_CONCURRENCY, ([from, to]) => source.getTransferLogs(wallet, from, to))).flat();
+}
+
+/** How far the edge is moved when the nodes dropped more blocks meanwhile (a BNB Chain block is 0.45 s), and how often. */
+const EDGE_STEP = 50n;
+const EDGE_TRIES = 10;
+
+/** The logs from the oldest block a node still answers for up to `to`, when those of `from` are gone. Throws when no block is left. */
+async function readWhatIsLeft(
+  source: ScanSource,
+  wallet: string,
+  from: bigint,
+  to: bigint,
+  chunk: bigint,
+  gone: LogsGoneError,
+): Promise<{ from: bigint; logs: ScanLog[] }> {
+  const readable = async (block: bigint): Promise<boolean> => {
+    try {
+      await source.getTransferLogs(wallet, block, block);
+      return true;
+    } catch (err) {
+      if (err instanceof LogsGoneError) return false;
+      throw err;
+    }
+  };
+  // Nodes that answer for the first block after all refused something else: the next scan asks again.
+  if (!(await readable(to)) || (await readable(from))) throw gone;
+  let low = from;
+  let edge = to;
+  while (edge - low > 1n) {
+    const middle = (low + edge) / 2n;
+    if (await readable(middle)) edge = middle;
+    else low = middle;
+  }
+  for (let tries = 1; ; tries++) {
+    try {
+      return { from: edge, logs: await readLogs(source, wallet, edge, to, chunk) };
+    } catch (err) {
+      if (!(err instanceof LogsGoneError) || tries === EDGE_TRIES || edge + EDGE_STEP > to) throw err;
+      edge += EDGE_STEP;
+    }
+  }
 }
 
 /**

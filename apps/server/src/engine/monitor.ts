@@ -6,6 +6,8 @@ import type { ScanResult } from "../chains/types.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
+import { addScanGap, type ScanGap } from "./scan-gaps.ts";
+import { walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
@@ -82,6 +84,8 @@ interface ChainState {
   error: string | null;
   /** Unix ms of the last tick without an error, or of the start of this process. */
   lastOkAt: number;
+  /** The kind of failure of the chain's nodes the owner was told of; null while they answer. */
+  told: string | null;
 }
 
 /**
@@ -94,6 +98,17 @@ interface ChainState {
  * kept in memory and written at most once a minute (and on shutdown): losing it only means re-scanning a few blocks,
  * and deposits are deduplicated on insert, so nothing can be processed twice.
  */
+
+/**
+ * The gap to record for blocks nobody could read, or null when the balances prove that none of the tokens whose deposits count arrived
+ * there: each is exactly what the books, and the deposits just read after those blocks, account for.
+ */
+function gapOf(walletId: string, range: NonNullable<ScanResult["unchecked"]>, claimed: ReadonlyMap<string, bigint>): ScanGap | null {
+  const over = [...(range.balances ?? [])].map(([asset, held]) => ({ asset, amount: held === null ? null : held - (claimed.get(asset) ?? 0n) }));
+  if (over.length > 0 && over.every((o) => o.amount === 0n)) return null;
+  const above = over.flatMap((o) => (o.amount !== null && o.amount > 0n ? [{ asset: o.asset, amount: o.amount.toString() }] : []));
+  return { walletId, from: range.from.toString(), to: range.to.toString(), at: Date.now(), above };
+}
 
 /** A deposit wallet whose strategies are all off (or closed), with nothing in flight, is scanned at most this often. */
 const IDLE_WALLET_SCAN_MS = 10 * 60_000;
@@ -108,6 +123,8 @@ export class DepositMonitor {
   private attempted = new Set<string>();
   /** When each wallet was last scanned: a wallet whose strategies are all off is scanned less often (see IDLE_WALLET_SCAN_MS). */
   private lastScanAt = new Map<string, number>();
+  /** When each wallet was last scanned without trouble. */
+  private readAt = new Map<string, number>();
   private watcher: NodeJS.Timeout | null = null;
   private stopped = true;
   /** Deposits held for a transfer, not announced yet (null: not read from the database). Announced if it lets them go. */
@@ -196,20 +213,28 @@ export class DepositMonitor {
     return out;
   }
 
-  /** Chains with a wallet whose earlier blocks could not be read in the last tick, and why. */
-  private unread = new Map<ChainKey, string>();
+  /** Wallets whose last scan failed, or could not read their earlier blocks: why, and since when. */
+  private failing = new Map<string, { error: string; code: string | null; since: number; told?: string }>();
 
-  /** How long each chain's deposits have gone unread, for engine/stuck.ts. */
+  /** How long deposits have gone unread, for engine/stuck.ts: of a whole chain, or of single wallets when the others of the chain are read. */
   scanHealth(): ScanHealth[] {
     return (Object.keys(CHAINS) as ChainKey[])
       .filter((chain) => this.chains.enabled(chain) && this.depositWallets(chain).length > 0)
-      .map((chain) => ({ chain, lastOkAt: this.state(chain).lastOkAt, error: this.state(chain).error }));
+      .flatMap((chain): ScanHealth[] => {
+        const { lastOkAt, error } = this.state(chain);
+        const wallets = this.depositWallets(chain);
+        const single = wallets.flatMap((w) => {
+          const f = this.failing.get(w.id);
+          return f ? [{ chain, walletId: w.id, lastOkAt: f.since, error: f.error }] : [];
+        });
+        return error || single.length === 0 ? [{ chain, lastOkAt, error }] : single;
+      });
   }
 
   private state(chain: ChainKey): ChainState {
     let s = this.states.get(chain);
     if (!s) {
-      s = { lastActiveAt: 0, errorStreak: 0, behind: false, lag: 0n, lastTickAt: null, caughtUp: false, error: null, lastOkAt: Date.now() };
+      s = { lastActiveAt: 0, errorStreak: 0, behind: false, lag: 0n, lastTickAt: null, caughtUp: false, error: null, lastOkAt: Date.now(), told: null };
       this.states.set(chain, s);
     }
     return s;
@@ -291,7 +316,8 @@ export class DepositMonitor {
     let ok = true;
     let behind = false;
     let lag = 0n;
-    this.unread.delete(chain);
+    let unread: string | null = null;
+    const failed: { wallet: WalletRow; err: unknown }[] = [];
     try {
       const driver = this.chains.get(chain);
       if (driver.setWatchedTokens) {
@@ -305,6 +331,7 @@ export class DepositMonitor {
       }
       const safe = await driver.getSafeHeight();
       this.chains.reportOk(chain, safe);
+      state.told = null;
       // Wallets whose strategies are all off, with nothing of theirs in flight, are scanned every IDLE_WALLET_SCAN_MS:
       // deposits to them are still recorded, but nothing waits on them, so they don't cost an active strategy's RPC budget.
       const strategies = this.store.listStrategies();
@@ -319,27 +346,49 @@ export class DepositMonitor {
         this.lastScanAt.set(wallet.id, Date.now());
         try {
           const left = await this.scanWallet(wallet, safe);
-          if (left > 0n) behind = true;
+          if (left > 0n) {
+            behind = true;
+            this.lastScanAt.delete(wallet.id); // it only catches up if it is scanned on, idle or not
+          }
           lag += left;
         } catch (err) {
-          ok = false;
-          state.error = errorMessage(err);
-          // One line per chain and kind of failure, counting the wallets it hit: twenty identical scan errors read as one.
           const n = normalizeError(err);
-          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `${CHAINS[chain].name} deposit scan: ${errorMessage(err)}`, {
-            walletId: wallet.id,
-            chain,
-            code: n.code,
-            detail: n.detail,
-            groupKey: `monitor.scan|${chain}|${n.code}`,
-          });
+          const known = this.failing.get(wallet.id);
+          const since = known?.since ?? this.readAt.get(wallet.id) ?? state.lastOkAt;
+          this.failing.set(wallet.id, { error: errorMessage(err), code: n.code, since, told: known?.told });
+          if (known?.told !== n.code) failed.push({ wallet, err });
         }
+      }
+      // A chain is broken when none of its wallets can be read: one that can't is that wallet's trouble, and the others go on.
+      const broken = wallets.map((w) => this.failing.get(w.id)).filter((f) => f !== undefined);
+      const all = broken.length === wallets.length;
+      if (all) {
+        unread = broken[0]!.error;
+        ok = broken.some((f) => f.code === null); // only behind: the node answers, no need to back off
+      }
+      // Told when it starts, and again only if the reason changes. One line per chain and kind of failure, counting the wallets it hit:
+      // twenty identical scan errors read as one.
+      for (const { wallet, err } of failed) {
+        const n = normalizeError(err);
+        const message = all
+          ? `${CHAINS[chain].name} deposit scan: ${errorMessage(err)}`
+          : `${wallet.label}: deposits can't be read, the other ${CHAINS[chain].name} wallets are fine: ${errorMessage(err)}`;
+        const told = this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", message, {
+          walletId: wallet.id,
+          chain,
+          code: n.code,
+          detail: n.detail,
+          groupKey: `monitor.scan|${chain}|${n.code}`,
+        });
+        if (told) this.failing.get(wallet.id)!.told = n.code;
       }
     } catch (err) {
       ok = false;
-      state.error = errorMessage(err);
+      unread = errorMessage(err);
       this.chains.reportError(chain, err);
-      this.bus.logThrottled(`chain:${chain}`, 60_000, "warn", "monitor.rpc", `${CHAINS[chain].name} RPC error: ${errorMessage(err)}`, { chain });
+      const { code } = normalizeError(err);
+      const message = `${CHAINS[chain].name} RPC error: ${errorMessage(err)}`;
+      if (state.told !== code && this.bus.logThrottled(`chain:${chain}`, 60_000, "warn", "monitor.rpc", message, { chain })) state.told = code;
     } finally {
       this.running.delete(chain);
     }
@@ -348,14 +397,9 @@ export class DepositMonitor {
     state.behind = behind;
     state.lag = lag;
     state.errorStreak = ok ? 0 : state.errorStreak + 1;
-    if (ok) {
-      const unread = this.unread.get(chain) ?? null;
-      if (!unread) state.lastOkAt = Date.now();
-      state.error = unread;
-      state.caughtUp = !behind;
-    } else {
-      state.caughtUp = false;
-    }
+    state.error = unread;
+    if (!unread) state.lastOkAt = Date.now();
+    state.caughtUp = ok && !behind;
     if (behind && ok && lag > 0n)
       this.bus.logThrottled(`catchup:${chain}`, 30_000, "info", "monitor.catchup", `${CHAINS[chain].name}: catching up, ${lag.toString()} blocks behind`, {
         chain,
@@ -377,7 +421,16 @@ export class DepositMonitor {
     const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
     const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe });
     const nextProbe = result.probe ?? null;
-    if (result.behind) this.unread.set(wallet.chain, result.behind);
+    if (result.behind)
+      this.failing.set(wallet.id, {
+        error: result.behind,
+        code: null,
+        since: this.failing.get(wallet.id)?.since ?? this.readAt.get(wallet.id) ?? this.state(wallet.chain).lastOkAt,
+      });
+    else {
+      this.failing.delete(wallet.id);
+      this.readAt.set(wallet.id, Date.now());
+    }
     const maxAgeMs = this.store.getSettings().maxDepositAgeSec * 1000;
 
     // Moving past a range nobody can read any more is written at once, with the event that says so: never only in memory.
@@ -393,7 +446,9 @@ export class DepositMonitor {
     }
 
     const own = new Map<string, ExecutionRow>();
+    let gap: ScanGap | null = null;
     const rows = this.store.transaction(() => {
+      const claimed = result.unchecked ? walletClaims(this.store, wallet.id) : new Map<string, bigint>();
       const out: DepositRow[] = [];
       // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
       const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
@@ -434,6 +489,7 @@ export class DepositMonitor {
         if (!row) continue; // already known: dedupe
         if (ours) own.set(row.id, ours);
         out.push(row);
+        if (laneOp === null) claimed.set(asset, (claimed.get(asset) ?? 0n) + d.amount); // seen now, so not from the blocks nobody could read
         planDeposit(this.store, wallet, row); // only confirmed deposits are planned (a held one waits, see lane-holds.ts)
         // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
         // to its sender by itself: the owner is told, and decides.
@@ -451,9 +507,11 @@ export class DepositMonitor {
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);
+      gap = result.unchecked ? gapOf(wallet.id, result.unchecked, claimed) : null;
+      if (gap) addScanGap(this.store, gap);
       return out;
     });
-    if (result.unchecked) this.warnUnchecked(wallet, result.unchecked);
+    if (gap) await this.warnUnchecked(wallet, gap);
     this.pending.delete(wallet.id);
     this.persistedAt.set(wallet.id, Date.now());
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
@@ -479,13 +537,35 @@ export class DepositMonitor {
     return e && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "forward") ? e : null;
   }
 
-  private warnUnchecked(wallet: WalletRow, range: { from: bigint; to: bigint }): void {
+  /**
+   * What a wallet held of an asset where its scan stands, for a funding: money that arrived after it is a deposit the scan will credit,
+   * and must not be credited from the balance as well. Fixed at the call, before the balance is read. Null: the driver can't say.
+   */
+  scannedBalance(wallet: WalletRow): ((asset: string) => Promise<bigint>) | null {
+    const driver = this.chains.get(wallet.chain);
+    const stored = this.store.getCursor(wallet.id);
+    const held = this.pending.get(wallet.id);
+    const { cursor, probe } = held?.base === stored ? held : { cursor: stored, probe: this.store.getKv<string>(probeKey(wallet.id)) };
+    const read = driver.getScannedBalance?.bind(driver);
+    return read && cursor !== null ? (asset) => read(wallet.address, asset, { cursor, probe }) : null;
+  }
+
+  private async warnUnchecked(wallet: WalletRow, range: ScanGap): Promise<void> {
     const chain = CHAINS[wallet.chain];
+    const amounts = await Promise.all(
+      range.above.map(async (a) => {
+        const decimals = await this.catalog.decimals(wallet.chain, a.asset).catch(() => null);
+        const symbol = await this.catalog.symbol(wallet.chain, a.asset);
+        return decimals === null ? symbol : `${formatUnits(BigInt(a.amount), decimals)} ${symbol}`;
+      }),
+    );
     this.bus.log(
       "warn",
       "monitor.unchecked",
-      `${wallet.label} (${wallet.address}): ${chain.name} blocks ${range.from} to ${range.to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.`,
-      { walletId: wallet.id, address: wallet.address, chain: wallet.chain, from: range.from.toString(), to: range.to.toString() },
+      amounts.length > 0
+        ? `${wallet.label} (${wallet.address}): ${chain.name} blocks ${range.from} to ${range.to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it. The wallet holds more than the books know: ${amounts.join(", ")}.`
+        : `${wallet.label} (${wallet.address}): ${chain.name} blocks ${range.from} to ${range.to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.`,
+      { walletId: wallet.id, address: wallet.address, chain: wallet.chain, from: range.from, to: range.to, above: amounts },
     );
   }
 

@@ -324,6 +324,7 @@ export const en = {
       transfer_needs_owner: "A transfer waits for you",
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",
+      deposits_unchecked: 'Some blocks weren\'t checked for deposits. If you sent money then, add it with "Use wallet balance"',
     },
     action: {
       return_to_pot: "Return to pot",
@@ -333,6 +334,7 @@ export const en = {
       add_gas: "Add funds",
       check_rpc: "Check nodes",
       open: "Open",
+      dismiss: "Dismiss",
     },
     settle: {
       pot: "Return the money to the pot?",

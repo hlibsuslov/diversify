@@ -6,6 +6,16 @@ export const REFUSALS: ServerTextTable = [
   ["Not found", "Нічого не знайдено. Оновіть сторінку.", "Nothing found here. Refresh the page."],
   ["Strategy not found", "Цієї стратегії вже немає. Оновіть сторінку.", "This strategy no longer exists. Refresh the page."],
   ["Wallet not found", "Цього гаманця вже немає. Оновіть сторінку.", "This wallet no longer exists. Refresh the page."],
+  [
+    "This is already settled, or more blocks were added to it. Look again.",
+    "Це вже вирішено або змінилося. Оновіть сторінку.",
+    "This is already settled, or it changed. Refresh the page.",
+  ],
+  [
+    "This wallet's latest deposits are still being read. Try again in a few minutes.",
+    "Останні депозити цього гаманця ще перевіряються. Спробуйте за кілька хвилин.",
+    "The wallet's latest deposits are still being checked. Try again in a few minutes.",
+  ],
   ["Basket not found", "Цього кошика вже немає. Оновіть сторінку.", "This basket no longer exists. Refresh the page."],
   ["Basket {id} not found", "Вибраного кошика вже немає. Виберіть інший.", "The chosen basket no longer exists. Pick another one."],
   ["Deposit not found", "Цей депозит не знайдено"],

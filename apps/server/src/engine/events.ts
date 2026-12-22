@@ -23,11 +23,13 @@ export class EventBus {
   }
 
   /** Same as log, but at most once per `windowMs` for a key (noisy RPC errors). */
-  logThrottled(key: string, windowMs: number, level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null = null): void {
+  /** Returns whether it was logged, or held back. */
+  logThrottled(key: string, windowMs: number, level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null = null): boolean {
     const last = this.lastByKey.get(key) ?? 0;
-    if (Date.now() - last < windowMs) return;
+    if (Date.now() - last < windowMs) return false;
     this.lastByKey.set(key, Date.now());
     this.log(level, type, message, data);
+    return true;
   }
 
   publish(e: StreamEvent): void {
