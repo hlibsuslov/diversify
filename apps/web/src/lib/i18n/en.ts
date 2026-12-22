@@ -1784,6 +1784,8 @@ export const en = {
       small_pools: "Small pools: {usd}",
       costly: "Too costly: {pct}",
       network_fee: "Fee needs a {usd}+ buy",
+      below_minimum: "Orders from {usd}",
+      foreign_listing: "Listed outside the US: its hours are not supported yet",
       no_share_price: "No share price",
       venue_down: "Venue didn't answer",
       pools_unknown: "Pool size unknown",
