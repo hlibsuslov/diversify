@@ -513,6 +513,7 @@ export const uk: typeof en = {
     requestFailed: "Запит не виконано ({status})",
     notReachable: "Сервер diversify недоступний.",
     cannotReach: "Немає зв’язку із сервером diversify.",
+    serverSaid: "Сервер не виконав запит. Його повідомлення: {text}",
     somethingWrong: "Щось пішло не так",
   },
   addressCheck: {

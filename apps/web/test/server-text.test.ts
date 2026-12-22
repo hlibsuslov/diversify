@@ -1,0 +1,223 @@
+import path from "node:path";
+import { BRIDGE_STATES, ExecutionKind, ExecutionStatus, RunStatus } from "@diversify/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
+import { parseTemplate, SERVER_TEXTS, type SlotKind } from "@/lib/i18n/server-text/read";
+import { sameShape, sentencesOf, SLOT, sourceFiles, type Sentence } from "./support/server-source";
+
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+const known = new Set(SERVER_TEXTS.map(([server]) => sameShape(parseTemplate(server).parts.join(SLOT))));
+
+/** Files whose texts never reach the panel as they are, each with its reason. */
+const SILENT: Record<string, string> = {
+  "apps/server/src/chains/": "what a chain or a venue answers is named by its error code; in a sentence it stays a quotation",
+  "apps/server/src/db/": "SQL and the data file's own faults, which stop the server before the panel opens",
+  "apps/server/src/notify/": "Telegram's messages",
+  "apps/server/src/cli.ts": "the command line",
+  "apps/server/src/main.ts": "the console at start",
+  "apps/server/src/config.ts": "the console at start",
+  "apps/server/src/vault/webauthn.ts": "faults of a passkey's bytes; the panel shows the refusal around them",
+  "packages/shared/src/env.ts": "the console at start",
+  "packages/shared/src/error-codes.ts": "worded by code in features/help/error-code-text.ts",
+  "packages/shared/src/error-fixes.ts": "worded by key in the panel",
+  "packages/shared/src/failure-facts.ts": "worded by key in the panel",
+  "packages/shared/src/liquidity-status.ts": "worded by key in the panel",
+  "packages/shared/src/placement.ts": "the panel words a token's checks by their code (features/tokens)",
+  "packages/shared/src/token-search.ts": "company names",
+  "packages/shared/src/token-rank.ts": "keys",
+  "packages/shared/src/redact.ts": "masks",
+  "apps/server/src/tokens/order.ts": "SQL",
+  "apps/server/src/tokens/search.ts": "SQL",
+  "apps/server/src/engine/key-providers.ts": "worded by id in features/settings/connections-text.ts",
+};
+/** Places whose words are for the code, an agent or the log, not for the panel. */
+const QUIET_WHERE: RegExp[] = [
+  /(?:^|\.)(?:prepare|exec|run|all|get)#\d/,
+  /^console\./,
+  /^(?:new RegExp|parseAbi|parseAbiParameters|header|defineChain)#/,
+  // The second sentence of a refusal tells an agent which tool to call next; the panel never shows it.
+  /^new \w*(?:Error|Refusal)#[3-9]/,
+  /^(?:new (?:Bridge|Convert|Preview|Placement|LaneWallet|Close)Error|block)#2/,
+  /\.nextAction$/,
+  // What the owner did, for the audit of settings that need the owner.
+  /^requireOwner(?:For)?#/,
+  // Which edit retired the old plans; the panel's sentence leaves it out.
+  /^replanAfterChange#2/,
+  /^(?:one|sum|once)#0/,
+  /\.(?:name|purpose|freeTier|getItAt|authorization|cache-control|description|sql)$/,
+  /^reply\./,
+  /describe#0/,
+  /^ownerTx#1/,
+];
+/** Single texts the panel leaves out or never gets. */
+const LEFT_OUT = new Set(
+  [
+    // The message a wallet signs (EIP-4361) and the setup code: the standard's and the console's words.
+    " First sign-in setup code: {}  (makes the signing wallet the owner)",
+    " To have it filled in, open your panel's address with this at the end: /#setup={}",
+    "{} wants you to sign in with your {} account:",
+    "Link this wallet as another owner of diversify. This request does not trigger a transaction or cost any fees.",
+    "Sign in to diversify. This request does not trigger a transaction or cost any fees.",
+    "Chain ID: 1",
+    "Chain ID: mainnet",
+    "Nonce: {}",
+    "Issued At: {}",
+    "Expiration Time: {}",
+    // Ends of a sentence whose wording does without them ({_} in its line).
+    " beyond the gas reserve",
+    " in the pot",
+    " and the recipient's new token account",
+    " (approval, then swap)",
+    " (it would save {}% of the amount)",
+    " (code {})",
+    " — its encrypted key was deleted",
+    "; {} unsigned buy{} returned to the pot",
+    "; {} stock leg{} for the US market to open ({} UTC)",
+    "; {} token{} for {} to open {}",
+    "; {} set aside",
+    "s wait",
+    "s are",
+    "their accounts",
+    "its account",
+    // Next steps for an agent, kept in constants.
+    "Pick a smaller amount, or another wallet (list_wallet_residuals shows what is free).",
+    "Buy less, wait until earlier buys are more than 24 hours old, or ask the owner: only they can raise the limit, in Settings.",
+    "Try again in a few minutes, or the owner does it in the panel.",
+    "Send less, wait until earlier sends are more than 24 hours old, or ask the owner to raise the limit in Settings.",
+    // Facts of GET /api/capabilities and /api/providers, which the panel words by id or doesn't show.
+    "on-chain quoter, router pinned in code",
+    "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)",
+    "issuer API (xStocks; Ondo tokens use the xStocks price of the same share); overnight only while its quote moves",
+    "{} RPC endpoints",
+    "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
+    "bStocks count their multiplier as shares per token in the premium check",
+    // Names, headers, the log's technical detail and a route's label.
+    "invalid url",
+    "public, max-age=604800",
+    "public, max-age=3600",
+    "default-src 'none'; sandbox",
+    "the engine",
+    "{}; then {}",
+    "Close {} token account{}",
+    "Solana RPC HTTP {}{}",
+    "SolanaError {}: {}",
+    "xStocks (issuer API)",
+    "Pyth (US equity feeds)",
+    "Etherscan Sepolia",
+    "BscScan Testnet",
+    "Solscan Devnet",
+    "I understand real funds will be spent",
+    "{} does not start with {}",
+    "by measured liquidity",
+    " (the key is refused)",
+    " (rate limited)",
+    "below the minimum",
+  ].map((s) => sameShape(s.replaceAll("{}", SLOT))),
+);
+
+const read = (): Sentence[] =>
+  ["apps/server/src", "packages/shared/src"]
+    .flatMap((dir) => sourceFiles(path.join(ROOT, dir)))
+    .flatMap((file) => {
+      const name = path.relative(ROOT, file).replaceAll("\\", "/");
+      return Object.keys(SILENT).some((s) => name.startsWith(s)) ? [] : sentencesOf(file, name);
+    })
+    .filter((s) => !QUIET_WHERE.some((re) => re.test(s.where)) && !LEFT_OUT.has(sameShape(s.shape)) && !s.shape.startsWith("<svg "));
+
+describe("the server's texts", () => {
+  it("each has its wording in the panel's languages", async () => {
+    const missing = read().filter((s) => !known.has(sameShape(s.shape)));
+    const lines = missing.map((s) => `${s.file}:${s.line} [${s.where}] ${s.shape.replaceAll(SLOT, "{}")}`);
+    if (process.env.MISSING_OUT) (await import("node:fs")).writeFileSync(process.env.MISSING_OUT, lines.join("\n"));
+    expect(lines).toEqual([]);
+  });
+
+  it("every state and kind a sentence may name has its word", () => {
+    const words = [...BRIDGE_STATES, ...ExecutionKind.options, ...ExecutionStatus.options, ...RunStatus.options];
+    expect(words.filter((w) => !known.has(w))).toEqual([]);
+  });
+
+  it("a wording uses only the slots its text has, in both languages, and no text is listed twice", () => {
+    const faults: string[] = [];
+    const seen = new Set<string>();
+    for (const [server, uk, en] of SERVER_TEXTS) {
+      const { parts, slots } = parseTemplate(server);
+      const shape = parts.join(SLOT);
+      if (seen.has(shape)) faults.push(`twice: ${server}`);
+      seen.add(shape);
+      const names = new Set(slots.map((s) => s.name));
+      for (const [lang, wording, forms] of [
+        ["uk", uk, 3],
+        ["en", en ?? "", 2],
+      ] as const) {
+        for (const m of wording.matchAll(/\{(\w+)(\|[^{}]*)?\}/g)) {
+          if (!names.has(m[1] ?? "") || m[1] === "_") faults.push(`${lang} has no such slot {${m[1]}}: ${server}`);
+          if (m[2] && m[2].split("|").length - 1 !== forms) faults.push(`${lang} needs ${forms} forms: ${wording}`);
+        }
+        if (/\{\w+:/.test(wording)) faults.push(`${lang} names a slot's kind: ${wording}`);
+      }
+      if (!/[А-Яа-яІіЇїЄєҐґ]/.test(uk) && !/^[^A-Za-z]*$/.test(uk.replace(/\{[^{}]*\}/g, ""))) faults.push(`not translated: ${server}`);
+    }
+    expect(faults).toEqual([]);
+  });
+
+  /** A value of each kind, as the server writes it. */
+  const SAMPLE: Record<SlotKind, string> = {
+    plain: "MOVERS",
+    name: "MOVERS",
+    num: "3",
+    usd: "12.50",
+    money: "$12.50",
+    time: "2026-12-22 14:05",
+    short: "0x1111111111111111111111111111111111111111",
+    list: "AAA and BBB",
+    say: "Nothing to buy",
+    skip: "x",
+  };
+
+  it("each text the server can say comes out in Ukrainian", () => {
+    setLocale("uk");
+    const faults = SERVER_TEXTS.flatMap(([server]) => {
+      const { parts, slots } = parseTemplate(server);
+      const said = parts.map((p, i) => p + (slots[i] ? SAMPLE[slots[i].kind] : "")).join("");
+      const text = serverText(said);
+      return text.startsWith("Сервер не виконав запит") || /Nothing to buy|\{\w+/.test(text) || (text === said && /[a-z]{4}/.test(said))
+        ? [`${said} -> ${text}`]
+        : [];
+    });
+    expect(faults).toEqual([]);
+  });
+
+  afterEach(() => setLocale("en"));
+});
+
+describe("serverText", () => {
+  afterEach(() => setLocale("en"));
+  const uk = (text: string) => (setLocale("uk"), serverText(text).replaceAll("\u00a0", " "));
+  const en = (text: string) => (setLocale("en"), serverText(text));
+
+  it("writes numbers and dollars the way the language does", () => {
+    expect(uk("Accumulating: $1.20 of $3.00")).toBe("Накопичуємо: 1,20 $ із 3,00 $");
+    expect(en("Accumulating: $1.20 of $3.00")).toBe("Saving up: $1.20 of $3.00");
+  });
+
+  it("words a reason inside a reason", () => {
+    expect(uk("Deferred: Price impact 5.2% exceeds the 3% limit; returned to the pot")).toBe(
+      "Відкладено: купівля зрушила б ціну на 5,2%, а ліміт 3%. Гроші повернулися до стратегії.",
+    );
+  });
+
+  it("names a fault it doesn't know by its error code", () => {
+    expect(uk("Attempt 2 failed: custom program error: 0x1771")).toMatch(/^Спроба 2 не вдалася: [а-яіїєґ]/);
+  });
+
+  it("introduces an unknown text instead of showing it bare, without its secrets", () => {
+    const said = uk("Flux capacitor offline at https://rpc.example.com/v2/abcdef0123456789");
+    expect(said).toBe("Сервер не виконав запит. Його повідомлення: Flux capacitor offline at rpc.example.com");
+  });
+
+  it("tells one fault of a refused request", () => {
+    expect(uk("body/items/0/weightBps Too small: expected number to be >0, body/name Invalid input")).toBe("Має бути більше ніж 0 (поле items/0/weightBps)");
+  });
+});

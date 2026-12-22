@@ -514,6 +514,7 @@ export const en = {
     requestFailed: "Request failed ({status})",
     notReachable: "The diversify server is not reachable.",
     cannotReach: "Cannot reach the diversify server.",
+    serverSaid: "The server refused. Its message: {text}",
     somethingWrong: "Something went wrong",
   },
   addressCheck: {
