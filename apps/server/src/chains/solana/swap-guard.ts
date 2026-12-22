@@ -25,6 +25,7 @@ export const PROGRAMS = {
 
 const SYSTEM_TRANSFER = 2;
 const TOKEN_CLOSE_ACCOUNT = 9;
+const TOKEN_TRANSFER_CHECKED = 12;
 const TOKEN_SYNC_NATIVE = 17;
 const ATA_CREATE = 0;
 const ATA_CREATE_IDEMPOTENT = 1;
@@ -506,6 +507,61 @@ export function assertSafeCloseAccountsTx(tx: Pick<Transaction, "messageBytes">,
   const approved = new Set(intent.accounts);
   if (closed.length !== approved.size || closed.some((a) => !approved.has(a)))
     throw new SwapGuardError("The transaction closes other accounts than the approved ones");
+  if ((microLamports * limit) / 1_000_000n > BigInt(intent.maxPriorityLamports)) throw new SwapGuardError("Priority fee above the allowed maximum");
+}
+
+export interface SweepIntent {
+  wallet: string;
+  recipient: string;
+  items: readonly { mint: string; tokenProgram: string; amount: bigint; decimals: number }[];
+  /** Highest priority fee (lamports) the transaction may carry. */
+  maxPriorityLamports: number;
+}
+
+/**
+ * The transaction that forwards several bought tokens to one recipient: for each approved item, in order, the idempotent creation of the
+ * recipient's canonical account and a TransferChecked of exactly the approved amount from the wallet's canonical account, plus the
+ * compute-budget instructions. The addresses are derived here, not taken from the plan. Whatever else it carried, it is not signed.
+ */
+export async function assertSafeSweepTx(tx: Pick<Transaction, "messageBytes">, intent: SweepIntent): Promise<void> {
+  const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+  if (!("instructions" in msg)) throw new SwapGuardError(`Unsupported transaction message version ${String(msg.version)}`, "unsupported");
+  if ("addressTableLookups" in msg && msg.addressTableLookups && msg.addressTableLookups.length > 0)
+    throw new SwapGuardError("The transaction uses address lookup tables");
+  const keys = msg.staticAccounts.map(String);
+  if (keys[0] !== intent.wallet) throw new SwapGuardError("The wallet is not the fee payer");
+  if (msg.header.numSignerAccounts !== 1) throw new SwapGuardError("The transaction needs signatures other than the wallet's");
+  if (new Set(intent.items.map((i) => i.mint)).size !== intent.items.length) throw new SwapGuardError("The plan sends a token twice");
+
+  let limit = DEFAULT_COMPUTE_UNITS;
+  let microLamports = 0n;
+  const rest: { program: string | undefined; data: ArrayLike<number>; accounts: (string | null)[] }[] = [];
+  for (const ins of msg.instructions) {
+    const program = keys[ins.programAddressIndex];
+    const data = ins.data ?? new Uint8Array();
+    if (program === PROGRAMS.computeBudget && data[0] === CB_SET_LIMIT && data.length === 5) limit = BigInt(readU32(data, 1));
+    else if (program === PROGRAMS.computeBudget && data[0] === CB_SET_PRICE && data.length === 9) microLamports = readU64(data, 1);
+    else rest.push({ program, data, accounts: (ins.accountIndices ?? []).map((i) => keys[i] ?? null) });
+  }
+  if (intent.items.length === 0 || rest.length !== intent.items.length * 2)
+    throw new SwapGuardError("The transaction holds other instructions than the planned transfers");
+  const same = (a: (string | null)[], b: string[]) => a.length === b.length && b.every((key, i) => a[i] === key);
+  for (const [n, item] of intent.items.entries()) {
+    if (item.tokenProgram !== PROGRAMS.token && item.tokenProgram !== PROGRAMS.token2022) throw new SwapGuardError("Not a token program");
+    const ataOf = async (owner: string) =>
+      String((await findAssociatedTokenPda({ owner: address(owner), mint: address(item.mint), tokenProgram: address(item.tokenProgram) }))[0]);
+    const [source, destination] = await Promise.all([ataOf(intent.wallet), ataOf(intent.recipient)]);
+    const [create, transfer] = [rest[n * 2]!, rest[n * 2 + 1]!]; // the count was checked above
+    if (create.program !== PROGRAMS.ata || create.data.length !== 1 || create.data[0] !== ATA_CREATE_IDEMPOTENT)
+      throw new SwapGuardError("Unexpected instruction where the recipient's account is opened");
+    if (!same(create.accounts, [intent.wallet, destination, intent.recipient, item.mint, PROGRAMS.system, item.tokenProgram]))
+      throw new SwapGuardError("The token account instruction names other accounts than intended");
+    if (transfer.program !== item.tokenProgram || transfer.data.length !== 10 || transfer.data[0] !== TOKEN_TRANSFER_CHECKED)
+      throw new SwapGuardError("Unexpected instruction where a token is transferred");
+    if (!same(transfer.accounts, [source, item.mint, destination, intent.wallet])) throw new SwapGuardError("A transfer names other accounts than intended");
+    if (readU64(transfer.data, 1) !== item.amount || transfer.data[9] !== item.decimals)
+      throw new SwapGuardError("A transfer moves another amount than planned");
+  }
   if ((microLamports * limit) / 1_000_000n > BigInt(intent.maxPriorityLamports)) throw new SwapGuardError("Priority fee above the allowed maximum");
 }
 

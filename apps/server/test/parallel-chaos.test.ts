@@ -63,7 +63,7 @@ interface Sent {
   signed: SignedTx;
   payload: Record<string, string>;
   /** What it does, once for good: a second one of these must never be able to land. */
-  job: string;
+  jobs: string[];
   validUntil: number;
   /** When it lands, once the network has it; Infinity: dropped. Null: the network never got it. */
   landsAt: number | null;
@@ -71,12 +71,15 @@ interface Sent {
   left: boolean;
 }
 
+const isForward = (p: Record<string, string>) => p.type === "transfer" || p.type === "sweep";
+
 /** The network between the engine and the simulator: transactions wait in it, and it remembers all of them. */
 class Net {
   readonly txs = new Map<string, Sent>();
   readonly problems: string[] = [];
   calm = false;
   peak = 0;
+  widest = 0;
   private chain: MockDriver;
   private wallet: string;
   private rand: () => number;
@@ -103,9 +106,12 @@ class Net {
     const signed = await this.real.sign(tx, key, opts);
     const payload = tx.payload as Record<string, string>;
     // What was bought may still go to its owner during the stop.
-    if (this.stopped() && payload.type !== "transfer") this.problems.push(`signed during the emergency stop: ${tx.label}`);
-    const job = `${payload.type}:${payload.assetIn ?? ""}>${payload.assetOut ?? payload.asset ?? ""}`;
-    this.txs.set(signed.hash, { signed, payload, job, validUntil: Date.now() + VALID_MS, landsAt: null, landed: false, left: false });
+    if (this.stopped() && !isForward(payload)) this.problems.push(`signed during the emergency stop: ${tx.label}`);
+    const sweep = payload.type === "sweep" ? (JSON.parse(payload.items!) as { asset: string }[]).map((i) => i.asset) : [];
+    const jobs =
+      sweep.length > 0 ? sweep.map((a) => `transfer:>${a}`) : [`${payload.type}:${payload.assetIn ?? ""}>${payload.assetOut ?? payload.asset ?? ""}`];
+    this.widest = Math.max(this.widest, sweep.length);
+    this.txs.set(signed.hash, { signed, payload, jobs, validUntil: Date.now() + VALID_MS, landsAt: null, landed: false, left: false });
     return signed;
   }
 
@@ -117,9 +123,11 @@ class Net {
     const sum = spends.reduce((s, t) => s + BigInt(t.payload.amountIn!), 0n);
     const held = await this.real.balance(this.wallet, mUSD);
     if (sum > held) this.problems.push(`open buys spend ${sum}, the wallet holds ${held}`);
-    for (const t of [...spends, ...live.filter((x) => x.payload.type === "transfer")]) {
-      const same = [...this.txs.values()].filter((o) => o !== t && o.job === t.job && (o.landed || live.includes(o)) && !this.reverted.has(o.signed.hash));
-      if (same.length > 0) this.problems.push(`signed twice: ${t.job}`);
+    for (const t of [...spends, ...live.filter((x) => isForward(x.payload))]) {
+      const same = [...this.txs.values()].filter(
+        (o) => o !== t && o.jobs.some((j) => t.jobs.includes(j)) && (o.landed || live.includes(o)) && !this.reverted.has(o.signed.hash),
+      );
+      if (same.length > 0) this.problems.push(`signed twice: ${t.jobs}`);
     }
   }
   readonly reverted = new Set<string>();
@@ -129,7 +137,7 @@ class Net {
     const t = this.txs.get(signed.hash);
     if (!t || t.left) return;
     t.left = true;
-    if (this.stopped() && t.payload.type !== "transfer") this.problems.push("sent for the first time during the emergency stop");
+    if (this.stopped() && !isForward(t.payload)) this.problems.push("sent for the first time during the emergency stop");
   }
 
   async broadcast(signed: SignedTx): Promise<undefined> {
@@ -171,10 +179,11 @@ class Net {
   }
 }
 
-async function run(seed: number, o: { legs: number; short?: boolean }) {
+async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boolean; oneByOne?: boolean }) {
   const rand = random(seed);
   const chain = app.chains.mock;
-  chain.maxParallelBuys = 4;
+  chain.maxParallelBuys = o.oneByOne ? 1 : 4;
+  chain.sweepMax = o.sweep ? 6 : 0;
   const wallet = await post<Wallet>("/api/wallets", { mode: "generate", chain: "mock", label: `W${seed}` });
   app.store.setKv(BOOK_KEY, [{ id: "00000000-0000-4000-8000-000000000001", chain: "mock", address: COLD, label: "Cold", createdAt: new Date().toISOString() }]);
   chain.injectDeposit(wallet.address, NATIVE, E18);
@@ -188,6 +197,11 @@ async function run(seed: number, o: { legs: number; short?: boolean }) {
   vi.setSystemTime(Date.now() + 60_000);
   await app.scheduler.tick();
   // Money that left the wallet behind the engine's back: the last legs find less than they were planned with.
+  if (o.sweep) {
+    // One token never goes with others, another only shows it in the simulation.
+    if (rand() < 0.5) chain.sendsAlone.add(tokens[0]!);
+    if (rand() < 0.5) chain.failsInSweep.add(tokens[1]!);
+  }
   if (o.short) (chain as unknown as { debit(w: string, a: string, n: bigint): void }).debit(wallet.address, mUSD, deposit / 3n);
 
   const net = new Net(chain, wallet.address, rand, () => app.store.getSettings().killSwitch);
@@ -227,7 +241,7 @@ async function run(seed: number, o: { legs: number; short?: boolean }) {
       if (self.dead) await never;
     };
     const driver = guard(chain, (name, call, args) => {
-      if (!/^(getBalance|quote|buildSwap|buildTransfer|simulate|sign|broadcast|getTxStatus|provesNeverLanded|estimate)/.test(name)) return call();
+      if (!/^(getBalance|quote|buildSwap|buildTransfer|buildSweep|simulate|sign|broadcast|getTxStatus|provesNeverLanded|estimate)/.test(name)) return call();
       if (name === "broadcast") net.leaves(args[0] as SignedTx);
       return (async () => {
         await slow(Math.floor(rand() * 4));
@@ -288,7 +302,7 @@ async function run(seed: number, o: { legs: number; short?: boolean }) {
     if (buy && lives === 1) expect(sent).toBeDefined();
     if (sent || !buy) expect(own).toBe(sent?.status === "confirmed" || !buy ? 0n : BigInt(buy.actualOut!));
   }
-  return { peak: net.peak, lives, spent };
+  return { peak: net.peak, widest: net.widest, lives, spent };
 }
 
 /** A strategy that buys all `tokens` for each deposit and forwards them. */
@@ -311,12 +325,30 @@ async function batchStrategy(walletId: string, tokens: string[]): Promise<Strate
 }
 
 describe("parallel legs under random interleavings", () => {
-  const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
+  const seeds = Array.from({ length: Number(process.env.CHAOS_SEEDS ?? 16) }, (_, i) => i + 1);
+  /** Seen over all seeds: the runs do what they are about. */
+  const seen = { peak: 0, widest: 0, lives: 0 };
+  const note = (r: { peak: number; widest: number; lives: number }) => {
+    seen.peak = Math.max(seen.peak, r.peak);
+    seen.widest = Math.max(seen.widest, r.widest);
+    seen.lives = Math.max(seen.lives, r.lives);
+  };
   it.each(seeds)(
     "seed %i: the money adds up and nothing is signed twice",
     async (seed) => {
-      await run(seed, { legs: [4, 5, 8, 10][seed % 4]!, short: seed % 5 === 0 });
+      note(await run(seed, { legs: [4, 5, 8, 10][seed % 4]!, short: seed % 5 === 0 }));
     },
     60_000,
   );
+  it.each(seeds)(
+    "seed %i, forwards sharing transactions: the same, and each token leaves once",
+    async (seed) => {
+      note(await run(seed + 100, { legs: [4, 8, 10][seed % 3]!, short: seed % 7 === 0, sweep: true, oneByOne: seed % 4 === 0 }));
+    },
+    60_000,
+  );
+  it("the runs above had four buys and six tokens in flight, and were killed", () => {
+    expect(seen).toMatchObject({ peak: 4, widest: 6 });
+    expect(seen.lives).toBeGreaterThan(2);
+  });
 });

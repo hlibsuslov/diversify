@@ -52,8 +52,8 @@ export interface SpeedOptions {
   analysedHoursAgo?: number;
   /** Jupiter names its limits and holds to them, as it does (2026-12-22): per 10 s 100 quotes, 20 orders and 5 of everything else. */
   limits?: boolean;
-  /** With `limits`: builds and other requests in 10 s (5 without a key). */
-  builds?: number;
+  /** With `limits`: a free key's in place of the keyless ones: 60 requests in any 60 s, all of them together (developers.jup.ag, read 2026-12-22). */
+  freeKey?: boolean;
   /** Buys of the batch run in parallel, and forwards share transactions (ADR 0015). Default: neither. */
   together?: boolean;
   /** How long the chain takes to confirm the n-th transaction, in ms. */
@@ -117,6 +117,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       DIVERSIFY_RPC_SOLANA: RPC_URL,
       DIVERSIFY_LOG_LEVEL: process.env.SPEED_LOG ?? "error",
       DIVERSIFY_PARALLEL_LEGS: String(o.together === true),
+      DIVERSIFY_SWEEP: String(o.together === true),
       ...(o.keyed ? { DIVERSIFY_JUPITER_API_KEY: "test-key" } : {}),
     }),
   );
@@ -143,12 +144,25 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const rate = o.metisRate ?? 1;
   const jupiter: Record<string, number> = {};
   let jupiterRefused = 0;
+  const slid: number[] = [];
   const windows = new Map<string, { until: number; used: number }>();
   /** Counts one request against its window; the headers its answer carries, and whether it is refused. */
   const limitOf = (kind: string) => {
     if (!o.limits) return { headers: {}, refused: false };
+    if (o.freeKey) {
+      const now = Date.now();
+      while (slid[0] !== undefined && slid[0] <= now - 60_000) slid.shift();
+      const refused = slid.length >= 60;
+      if (refused) jupiterRefused++;
+      else slid.push(now);
+      const reset = Math.ceil((slid[0]! + 60_000) / 1000); // just pushed, or full
+      return {
+        headers: { "x-ratelimit-current": String(slid.length), "x-ratelimit-remaining": String(60 - slid.length), "x-ratelimit-reset": String(reset) },
+        refused,
+      };
+    }
     const group = kind === "quote" || kind === "order" ? kind : "other";
-    const max = { quote: 100, order: 20, other: o.builds ?? 5 }[group];
+    const max = { quote: 100, order: 20, other: 5 }[group];
     const now = Date.now();
     let w = windows.get(group);
     if (!w || w.until <= now) {
@@ -211,6 +225,9 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       return rpcContext([{ pubkey: addr(30), account: parsedTokenAccount({ mint, owner: wallet, amount: balances.get(mint) ?? 0n }) }]);
     },
     getAccountInfo: ([key]: unknown[]) => rpcContext(key === USDC || key === WSOL || mints.has(key as string) ? parsedMint() : null),
+    // Only a sweep reads several accounts: the wallet's own and the recipient's of each token in turn.
+    getMultipleAccounts: ([list]: unknown[]) =>
+      rpcContext((list as string[]).map((_, i) => (i % 2 === 0 ? parsedTokenAccount({ mint: USDC, owner: wallet, amount: 10n ** 15n }) : null))),
     getMinimumBalanceForRentExemption: () => 2_039_280,
     getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 5_000 }),
     getBlockHeight: () => 4_000,
@@ -404,6 +421,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   Object.assign(app.executor, { clock: new StepClock(() => Date.now()) });
   app.executor.start();
   app.scheduler.start();
+  if (o.together !== undefined) app.scheduler.wake(); // as a stored deposit does
   if (o.scan) {
     const tick = app.monitor.tick.bind(app.monitor);
     vi.spyOn(app.monitor, "tick").mockImplementation(async (...args) => {

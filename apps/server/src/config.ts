@@ -61,6 +61,8 @@ const Env = z.object({
   DIVERSIFY_TUNNEL: bool.default(false),
   // Up to four token-paid buys of one Solana batch at a time (ADR 0015). Off until the owner turns it on; the tests run with it.
   DIVERSIFY_PARALLEL_LEGS: bool.default(UNDER_TEST),
+  // Bought tokens of one Solana batch go on to the recipient several in a transaction (ADR 0015). Off and on like the one above.
+  DIVERSIFY_SWEEP: bool.default(UNDER_TEST),
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
   ...keyEnv,
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
@@ -105,6 +107,8 @@ export interface Config extends Record<KeyField, string | undefined> {
   tunnel: boolean;
   /** Buys of one Solana batch run in parallel (ADR 0015). */
   parallelLegs: boolean;
+  /** Bought tokens of one Solana batch are forwarded several in a transaction (ADR 0015). */
+  sweep: boolean;
   jupiterUrl: string | undefined;
   pythUrl: string | undefined;
   /** The contact sent to SEC EDGAR; undefined: companies' market caps are off. */
@@ -179,6 +183,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cookieSecure: e.DIVERSIFY_COOKIE_SECURE,
     tunnel: e.DIVERSIFY_TUNNEL,
     parallelLegs: e.DIVERSIFY_PARALLEL_LEGS,
+    sweep: e.DIVERSIFY_SWEEP,
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     ...keys,
     pythUrl: e.DIVERSIFY_PYTH_URL,

@@ -21,12 +21,12 @@ describe("a batch with its delivery", () => {
     ["4 buys, no key", { keyed: false, buys: 4, limits: true, landsAfterMs: healthy }, 10],
     ["4 buys, no key, production's slow chain", { keyed: false, buys: 4, limits: true }, 15],
     ["15 buys, no key: Jupiter builds 5 swaps in 10 s", { keyed: false, buys: 15, limits: true, landsAfterMs: healthy }, 35],
-    ["15 buys, 50 builds in 10 s", { keyed: true, buys: 15, limits: true, builds: 50, landsAfterMs: healthy }, 15],
-    ["15 buys, 50 builds in 10 s, production's slow chain", { keyed: true, buys: 15, limits: true, builds: 50 }, 30],
+    ["15 buys, a free key", { keyed: true, buys: 15, limits: true, freeKey: true, landsAfterMs: healthy }, 20],
+    ["15 buys, a free key, production's slow chain", { keyed: true, buys: 15, limits: true, freeKey: true }, 30],
   ];
   for (const [name, options, limit] of cases)
     it(name, async () => {
-      const before = await runBatch(options);
+      const before = await runBatch({ ...options, together: false });
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
       const r = await runBatch({ ...options, together: true });
@@ -39,8 +39,8 @@ describe("a batch with its delivery", () => {
       expect(r.jupiterRefused).toBe(0);
       expect(r.seconds).toBeLessThan(before.seconds);
       expect(r.seconds).toBeLessThan(limit);
-      // A public endpoint's limits: 100 requests in 10 s, 40 of one method.
-      expect(r.rpcPeak.all).toBeLessThan(100);
+      // One public endpoint takes 100 requests in 10 s, 40 of one method; what is over goes to the pool's next node.
+      expect(r.rpcPeak.all).toBeLessThan(160);
       expect(r.rpcPeak.method).toBeLessThan(40);
     }, 120_000);
 });
