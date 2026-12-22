@@ -414,7 +414,6 @@ describe("scanDeposits", () => {
     const net = fakeNode(ledger);
     const first = await driver().scanDeposits(WALLET, encodeCursor({ height: 100n, sigs: {} }), 130n);
     expect(first.deposits).toEqual([]);
-    expect(first.unread).toBe(true);
     const cursor = decodeCursor(first.cursor);
     expect(cursor.sigs[WALLET]).toBe(sig(31)); // the scan moved on
     expect(cursor.retry?.[sig(31)]).toMatchObject({ slot: "110", attempts: 1, nextAt: 1_030_000 });
@@ -432,7 +431,6 @@ describe("scanDeposits", () => {
     const later = await driver().scanDeposits(WALLET, waiting.cursor, 130n);
     expect(later.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
     expect(decodeCursor(later.cursor).retry).toBeUndefined();
-    expect(later.unread).toBeUndefined();
     vi.useRealTimers();
   });
 
@@ -465,3 +463,68 @@ function tokenDepositTo(account: string, slot: number) {
     ],
   });
 }
+
+describe("getScannedBalance: what of a balance the scan has seen", () => {
+  const OLD = sig(20);
+  /** A node at `slot` where the wallet holds `amount` USDC in one account, with these signatures on it. */
+  function holding(amount: bigint, slot: number, sigs: ReturnType<typeof sigInfo>[]) {
+    return mockNetwork({
+      rpc: {
+        getTokenAccountsByOwner: () => ({
+          context: { slot },
+          value: [
+            {
+              pubkey: WALLET_ATA,
+              account: {
+                data: {
+                  program: "spl-token",
+                  parsed: { type: "account", info: { mint: USDC, owner: WALLET, tokenAmount: { amount: amount.toString(), decimals: 6 } } },
+                  space: 165,
+                },
+                executable: false,
+                lamports: 2039280,
+                owner: TOKEN_PROGRAM,
+                rentEpoch: 0,
+                space: 165,
+              },
+            },
+          ],
+        }),
+        getSignaturesForAddress: ([, config]) => {
+          const { until, minContextSlot } = config as { until?: string; minContextSlot?: number };
+          expect(minContextSlot).toBe(slot); // never the list of a node older than the balance
+          const stop = sigs.findIndex((s) => s.signature === until);
+          return stop < 0 ? sigs : sigs.slice(0, stop);
+        },
+      },
+    });
+  }
+  const at = (more: Partial<Parameters<typeof encodeCursor>[0]> = {}) => ({
+    cursor: encodeCursor({ height: 100n, sigs: { [WALLET_ATA]: OLD }, ...more }),
+    probe: null,
+  });
+  const seen = (balance: bigint, where = at()) => driver().getScannedBalance(WALLET, USDC, where, [WALLET], balance);
+
+  it("all of it when nothing touched the accounts since; a failed transaction moved nothing", async () => {
+    holding(10n, 200, [{ ...sigInfo(sig(21), 150), err: { InstructionError: [0, "Custom"] } } as never, sigInfo(OLD, 90)]);
+    expect(await seen(10n)).toBe(10n);
+  });
+
+  it("can't be told when a transaction came after the scan", async () => {
+    holding(20n, 200, [sigInfo(sig(21), 150), sigInfo(OLD, 90)]);
+    expect(await seen(20n)).toBeNull();
+  });
+
+  it("can't be told on an account the scan never saw, or when the wallet holds another amount by now", async () => {
+    holding(10n, 200, [sigInfo(sig(21), 150)]);
+    expect(await seen(10n, at({ sigs: {} }))).toBeNull();
+    holding(10n, 200, [sigInfo(OLD, 90)]);
+    expect(await seen(9n)).toBeNull();
+  });
+
+  it("can't be told while the scan still waits for a transaction, or for older blocks", async () => {
+    holding(10n, 200, [sigInfo(OLD, 90)]);
+    expect(await seen(10n, at({ retry: { [sig(19)]: { slot: "80", attempts: 1, nextAt: 0 } } }))).toBeNull();
+    expect(await seen(10n, at({ gap: { tries: 1, nextAt: 0 } }))).toBeNull();
+  });
+});

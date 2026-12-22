@@ -447,6 +447,21 @@ describe("master password change", () => {
     expect(rig.app.vault.unlocked).toBe(true);
   });
 
+  it("a lock that comes while the vault is created or restored wins too", async () => {
+    const [rig, other] = [await fresh({ vault: false }), await fresh({ seed: ABANDON })];
+    const creating = rig.app.vault.init(PASSWORD);
+    rig.app.vault.lock();
+    await creating;
+    expect(rig.app.vault).toMatchObject({ initialized: true, unlocked: false });
+    const target = await fresh({ vault: false });
+    const restoring = target.app.vault.restoreBackup(await other.app.vault.exportBackup(PASSWORD), PASSWORD);
+    target.app.vault.lock();
+    await restoring;
+    expect(target.app.vault).toMatchObject({ initialized: true, unlocked: false });
+    await target.app.vault.unlock(PASSWORD);
+    expect(target.app.vault.unlocked).toBe(true);
+  });
+
   it.each([
     ["a locked", true],
     ["an unlocked", false],

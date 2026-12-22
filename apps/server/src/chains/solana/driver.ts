@@ -600,16 +600,14 @@ export class SolanaDriver implements ChainDriver {
     if (Object.keys(retry).length > TX_RETRY_MAX_QUEUE)
       throw new Error(`${Object.keys(retry).length} listed transactions are not returned by any RPC endpoint yet`);
     const height = toHeight > cursor.height ? toHeight : cursor.height;
-    const unread = Object.keys(retry).length > 0 ? { unread: true } : {};
     // What was found counts (a deposit is stored once); the place to go on from stays, until the blocks before it are read or given up.
     if (keep)
       return {
         deposits,
         cursor: encodeCursor({ height: cursor.height, sigs: cursor.sigs, retry, gap }),
         behind: `No node with the history since block ${cursor.height + 1n} has answered yet: older deposits may be missing`,
-        ...unread,
       };
-    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }), ...unread, ...(unchecked ? { unchecked } : {}) };
+    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }), ...(unchecked ? { unchecked } : {}) };
   }
 
   /**
@@ -731,16 +729,39 @@ export class SolanaDriver implements ChainDriver {
   }
 
   async getBalance(wallet: string, asset: string, opts: { atHeight?: bigint } = {}): Promise<bigint> {
+    return (await this.holding(wallet, asset, opts)).total;
+  }
+
+  /**
+   * All of it or null: a transaction since the scan may have brought money (which one did isn't looked at, the next scan does that), and
+   * so may one it still waits for. The list is asked of a node that is no older than the balance.
+   */
+  async getScannedBalance(wallet: string, asset: string, at: { cursor: string }, _senders: readonly string[], balance: bigint): Promise<bigint | null> {
+    const cursor = decodeCursor(at.cursor);
+    if (cursor.gap || Object.keys(cursor.retry ?? {}).length > 0) return null;
+    const now = await this.holding(wallet, asset);
+    if (now.total !== balance) return null;
+    const lists = await mapLimit(now.accounts, TX_FETCH_CONCURRENCY, async (addr) => {
+      const known = cursor.sigs[addr];
+      const since = known ? await this.listSince(addr, known, now.slot) : null;
+      return since ?? (await this.listSignatures(addr, { afterSlot: cursor.height }, { minContextSlot: now.slot })).entries;
+    });
+    return lists.some((entries) => entries.some((e) => !e.failed)) ? null : balance;
+  }
+
+  /** What the wallet holds of an asset, on which accounts, and the slot that was read at. */
+  private async holding(wallet: string, asset: string, opts: { atHeight?: bigint } = {}): Promise<{ total: bigint; accounts: string[]; slot: bigint }> {
     assertAddress(wallet, "wallet");
     const at = { commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) };
     if (asset === NATIVE) {
-      return send(this.rpc.getBalance(address(wallet), at)).then((r) => r.value);
+      const { context, value } = await send(this.rpc.getBalance(address(wallet), at));
+      return { total: value, accounts: [wallet], slot: context.slot };
     }
     assertAddress(asset, "asset");
-    const { value } = await send(this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", ...at }));
+    const { context, value } = await send(this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", ...at }));
     let total = 0n;
     for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
-    return total;
+    return { total, accounts: value.map((a) => a.pubkey as string), slot: context.slot };
   }
 
   async getWalletBalances(wallet: string): Promise<Map<string, bigint>> {

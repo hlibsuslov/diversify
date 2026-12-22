@@ -38,7 +38,7 @@ export function syncLeases(db: Db): void {
              s.lifecycle != 'archived' AND 1 < (SELECT COUNT(*) FROM (${USES}) o JOIN strategies os ON os.id = o.strategy_id
                                                  WHERE o.wallet_id = u.wallet_id AND os.lifecycle != 'archived'),
              s.created_at,
-             CASE WHEN EXISTS (SELECT 1 FROM wallet_leases p WHERE p.wallet_id = u.wallet_id) THEN NULL ELSE 0 END, -- somebody had it before: block times decide
+             CASE WHEN EXISTS (SELECT 1 FROM wallet_leases p WHERE p.wallet_id = u.wallet_id) THEN NULL ELSE 0 END, -- written again for a wallet somebody had: block times decide
              CASE WHEN s.lifecycle = 'archived' THEN COALESCE(s.closed_at, s.updated_at) END
         FROM (${USES}) u JOIN strategies s ON s.id = u.strategy_id
        WHERE NOT EXISTS (SELECT 1 FROM wallet_leases l WHERE l.strategy_id = s.id AND l.wallet_id = u.wallet_id

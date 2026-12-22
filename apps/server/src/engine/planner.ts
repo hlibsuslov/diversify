@@ -256,7 +256,7 @@ export function usedByHandSince(store: Store, deposit: DepositRow): boolean {
            AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`) ||
     any(`SELECT 1 FROM executions WHERE wallet_id = :wallet AND asset_in = :asset AND created_at >= :since AND kind IN ('withdraw', 'manual_buy')
            AND (status NOT IN ('failed', 'skipped', 'cancelled') OR txs <> '[]')
-           AND NOT (mode = 'paper' AND status = 'confirmed' AND chain <> 'mock')`) ||
+           AND (chain = 'mock' OR NOT ((mode = 'paper' AND status = 'confirmed') OR json_extract(params, '$.runMode') IS 'paper'))`) ||
     any(`SELECT 1 FROM bridge_ops WHERE source_wallet_id = :wallet AND source_asset = :asset AND approved_at >= :since AND kind = 'manual' AND mode = 'live'`)
   );
 }

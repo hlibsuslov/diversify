@@ -73,7 +73,7 @@ export class Vault {
   private key: Buffer | null = null;
   private header: VaultHeader | null;
   private store: Store | null = null;
-  /** Counts lock(): an unlock that began before one must not undo it. */
+  /** Counts lock(): what began before one and ends after it must not open the vault. */
   private locks = 0;
   /** Unix ms since when it is locked (while it is): this process starts with it locked. */
   lockedSince = Date.now();
@@ -105,9 +105,11 @@ export class Vault {
   async init(password: string): Promise<VaultHeader> {
     if (this.header) throw new Error("Vault is already initialized");
     const salt = randomBytes(16);
+    const locks = this.locks;
     const key = await deriveKey(password, salt, KDF);
     this.header = newHeader(key, salt);
-    this.key = key;
+    if (this.locks === locks) this.key = key;
+    else key.fill(0);
     return this.header;
   }
 
@@ -355,6 +357,7 @@ export class Vault {
   async restoreBackup(backup: VaultBackup, password: string): Promise<RestoreResult> {
     const store = this.db();
     const backupHeader = parseHeader(backup.header);
+    const locks = this.locks;
     const backupKey = await openKey(password, backupHeader);
     let adopted = false;
     try {
@@ -433,8 +436,10 @@ export class Vault {
 
       if (adopt) {
         this.header = backupHeader;
-        this.key = backupKey;
-        adopted = true;
+        if (this.locks === locks) {
+          this.key = backupKey;
+          adopted = true;
+        }
       }
       return { restored: rows.length, skipped, seedAdopted: seedSealed !== null };
     } finally {

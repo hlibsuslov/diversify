@@ -1820,7 +1820,7 @@ export class Executor {
   private lastLook(id: string): void {
     if (!this.vault.unlocked) throw new VaultLockedError();
     const e = this.store.getExecution(id);
-    if (e?.status !== "simulated") throw new NotSignedError("Not signed: it was stopped meanwhile");
+    if (e?.status !== "simulated" || this.keyRevoked(e)) throw new NotSignedError("Not signed: it was stopped meanwhile");
     if (!this.store.getWallet(e.walletId)?.enabled) throw new NotSignedError("Not signed: its wallet was disabled");
     this.assertLiveAllowed(e);
     const stopped = this.emergencyStopped(e);

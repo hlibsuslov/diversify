@@ -419,8 +419,6 @@ export interface ScanResult {
    * reach (null: that token could not be read). Absent when it didn't reach it, or the nodes keep no state of it.
    */
   balances?: ReadonlyMap<string, bigint | null>;
-  /** Transactions the scan found but could not read yet: it goes on past them and asks again, so its deposits may be incomplete. */
-  unread?: boolean;
   /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
   behind?: string;
 }

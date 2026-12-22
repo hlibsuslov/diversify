@@ -349,13 +349,20 @@ describe("turning a strategy on", () => {
     expect(pot(s.id)).toBe(usd(10));
   });
 
-  it("credits nothing while the scan waits for a transaction it could not read: that one may be the money on the balance", async () => {
-    const { s } = await offWith(10);
-    const scan = app.chains.mock.scanDeposits.bind(app.chains.mock);
-    vi.spyOn(app.chains.mock, "scanDeposits").mockImplementation(async (...args) => ({ ...(await scan(...args)), unread: true }));
+  it("a withdrawal waiting to be made on paper takes nothing either", async () => {
+    const { w, s } = await offWith(10);
+    app.store.insertExecution({
+      ...{ kind: "withdraw", mode: "paper", status: "pending", chain: "solana", walletId: w.id, depositId: null, strategyId: null, parentId: null },
+      ...{ assetIn: mUSD, assetOut: null, amountIn: "0", toAddress: null, params: { runMode: "paper" } },
+    });
     await turnOn(s.id);
-    expect(pot(s.id)).toBe(0n);
-    expect(toldShort()).toBe(true);
+    expect(pot(s.id)).toBe(usd(10));
+  });
+
+  it("a wallet that is not scanned any more counts as not read", async () => {
+    const { w } = await offWith(10);
+    app.store.db.prepare("UPDATE wallets SET enabled = 0 WHERE id = ?").run(w.id);
+    expect(await app.monitor.rescan(app.store.getWallet(w.id)!)).toBe(false);
   });
 
   it("credits nothing for money that has left, and says so", async () => {
