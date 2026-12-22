@@ -204,7 +204,7 @@ describe("what it waits for", () => {
     expect(relay.asked).toHaveLength(0);
     expect(ops()).toHaveLength(0);
     have = null;
-    clock.now += 31 * 60_000;
+    clock.now += 37 * 60_000; // the longest pause is 30 minutes, give or take a fifth
     expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
   });
 
