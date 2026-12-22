@@ -233,6 +233,8 @@ describe("updating the database", () => {
 
   it("leaves the database as it was, and no copy, when an update fails", () => {
     const path = old();
+    const kept = ["20260101T000000Z", "20260201T000000Z", "20260301T000000Z"].map((t) => `diversify.sqlite.before-v20-${t}`);
+    for (const f of kept) writeFileSync(join(dir, f), "x");
     const db = new DatabaseSync(path);
     // Its columns are there already, and none can be made twice.
     db.exec("PRAGMA user_version = 20");
@@ -241,7 +243,18 @@ describe("updating the database", () => {
     const after = new DatabaseSync(path);
     expect(after.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
     after.close();
-    expect(files()).toEqual([]);
+    expect(files().sort()).toEqual(kept);
+  });
+
+  it("clears its own unfinished copy of an interrupted start, before it looks for room", () => {
+    const path = old();
+    const left = "diversify.sqlite.before-v27-20260101T000000Z.partial";
+    const other = "diversify.sqlite.before-v27-mine.partial";
+    for (const f of [left, other]) writeFileSync(join(dir, f), "x");
+    const db = new DatabaseSync(path);
+    expect(() => copyBeforeUpdate(db, path, 27, 1_000_000)).toThrow(/Not enough disk space/);
+    db.close();
+    expect(files()).toEqual([other]);
   });
 
   it("doesn't start the update without room for the copy", () => {

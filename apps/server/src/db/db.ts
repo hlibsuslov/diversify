@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { copyBeforeUpdate, DataDirError } from "./data-files.ts";
+import { copyBeforeUpdate, DataDirError, dropOldCopies } from "./data-files.ts";
 
 export type Db = DatabaseSync;
 
@@ -613,6 +613,11 @@ function migrate(db: Db, path: string): void {
   } catch (err) {
     if (copy) rmSync(copy, { force: true });
     throw err;
+  }
+  try {
+    if (copy) dropOldCopies(path);
+  } catch (err) {
+    console.warn(`An older copy of the database could not be deleted: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

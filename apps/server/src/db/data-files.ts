@@ -68,8 +68,7 @@ export const UPDATE_COPIES_KEPT = 3;
 const UPDATE_ROOM_BYTES = 64 * 1024 * 1024;
 
 /** The copies the engine made of this database before updates, oldest first: only files named exactly as it names them. */
-function updateCopies(path: string): string[] {
-  const name = /^\.before-v\d+-(\d{8}T\d{6}Z)$/;
+function updateCopies(path: string, name = /^\.before-v\d+-\d{8}T\d{6}Z$/): string[] {
   const file = basename(path);
   return readdirSync(dirname(path))
     .filter((f) => f.startsWith(file) && name.test(f.slice(file.length)))
@@ -81,30 +80,36 @@ function updateCopies(path: string): string[] {
  * A complete copy of the database as it is before an update to schema `to`: the schema only moves forward, so going back to the older
  * version needs it. Without room for it the update doesn't start and nothing is changed.
  */
-export function copyBeforeUpdate(db: DatabaseSync, path: string, to: number, freeBytes = roomIn(dirname(path))): string {
+export function copyBeforeUpdate(db: DatabaseSync, path: string, to: number, freeBytes?: number): string {
+  // A copy that a power cut stopped is of no use, and may hold the room this one needs.
+  for (const left of updateCopies(path, /^\.before-v\d+-\d{8}T\d{6}Z\.partial$/)) rmSync(left, { force: true });
+  const free = freeBytes ?? roomIn(dirname(path));
   const { pages } = db.prepare("SELECT page_count * page_size AS pages FROM pragma_page_count, pragma_page_size").get() as { pages: number };
   const needed = pages + UPDATE_ROOM_BYTES;
-  if (freeBytes < needed) {
+  if (free < needed) {
     const mb = (n: number) => Math.ceil(n / 1_000_000);
     throw new DataDirError(
-      `Not enough disk space in ${dirname(path)} to copy the database before updating it: ${mb(needed)} MB needed, ${mb(freeBytes)} MB free. ` +
+      `Not enough disk space in ${dirname(path)} to copy the database before updating it: ${mb(needed)} MB needed, ${mb(free)} MB free. ` +
         `Free some space and start again. Nothing was changed.`,
     );
   }
   const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
   const target = `${path}.before-v${to}-${stamp}`;
   const partial = `${target}.partial`;
-  rmSync(partial, { force: true });
   try {
     db.prepare("VACUUM INTO ?").run(partial);
     chmodSync(partial, 0o600);
     renameSync(partial, target);
-    for (const old of updateCopies(path).slice(0, -UPDATE_COPIES_KEPT)) if (statSync(old).isFile()) rmSync(old, { force: true });
   } catch (err) {
     rmSync(partial, { force: true });
     throw new DataDirError(`The database could not be copied before updating it (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
   }
   return target;
+}
+
+/** Called once the update is committed: one that fails must not cost an older copy. */
+export function dropOldCopies(path: string): void {
+  for (const old of updateCopies(path).slice(0, -UPDATE_COPIES_KEPT)) if (statSync(old).isFile()) rmSync(old, { force: true });
 }
 
 const roomIn = (dir: string): number => {
