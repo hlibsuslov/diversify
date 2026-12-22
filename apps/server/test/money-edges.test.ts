@@ -323,6 +323,10 @@ describe("turning a strategy on", () => {
     app.store.addCredit({ strategyId: other.id, walletId: w.id, depositId: null, asset: mUSD, amount: usd(1).toString() });
     await turnOn(s.id);
     expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([usd(10).toString(), usd(2).toString()]);
+    // The details of the second deposit show the $2, not the $5 of its share.
+    const second = app.store.db.prepare("SELECT id FROM deposits WHERE amount = ?").get(usd(5).toString()) as { id: string };
+    const split = (await call<{ strategies: { strategyId: string; parts: { usd: number }[] }[] }>("GET", `/api/deposits/${second.id}/split`)).body;
+    expect(split.strategies.find((x) => x.strategyId === s.id)!.parts.map((p) => p.usd)).toEqual([2]);
   });
 
   describe("a new deposit is on the balance, not scanned yet", () => {

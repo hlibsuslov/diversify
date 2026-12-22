@@ -649,7 +649,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const parts = depositParts(own, {
         chain: d.chain,
         amount,
-        usd: share,
+        // Of what it was credited: turned on late, it may have got less than its share.
+        usd: usd === null ? null : Math.round(((usd * Number(amount)) / Number(d.amount)) * 100) / 100,
         dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
         transfer: trail.transfer,
         returned: (batchId) => trail.batch(batchId, d.asset),
