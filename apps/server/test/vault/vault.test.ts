@@ -460,6 +460,20 @@ describe("master password change", () => {
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
   });
 
+  it("the old password proves nothing once the change is done", async () => {
+    const { vault, store } = (await fresh({ seed: ABANDON })).app;
+    let check: Promise<void> | null = null;
+    const real = store.transaction.bind(store);
+    const spy = vi.spyOn(store, "transaction").mockImplementation((fn) => {
+      check ??= vault.verifyPassword(PASSWORD);
+      check.catch(() => undefined);
+      return real(fn);
+    });
+    await vault.changePassword(PASSWORD, OTHER_PASSWORD);
+    spy.mockRestore();
+    await expect(check).rejects.toThrow("Wrong master password");
+  });
+
   it("keeps a locked vault locked", async () => {
     const rig = await fresh({ seed: ABANDON });
     await derive(rig, "ethereum");

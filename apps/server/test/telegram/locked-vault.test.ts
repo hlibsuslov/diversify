@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +97,29 @@ describe("the bot token outside the vault", () => {
     rmSync(keyFile(), { recursive: true });
   });
 
+  it("still in the vault, it opens after the master password is changed while locked", async () => {
+    sealInVault(h);
+    h.app.vault.lock();
+    const bot = restart();
+    expect((await h.call("POST", "/api/vault/password", { current: PASSWORD, next: NEXT })).status).toBe(200);
+    await h.app.vault.unlock(NEXT);
+    await expect(bot.sendTest()).resolves.toBeUndefined();
+    expect(config().sealedBy).toBe("file");
+  });
+
+  it("one that can't be opened doesn't keep the master password from being changed", async () => {
+    sealInVault(h);
+    h.app.store.setKv(TELEGRAM_KV, { ...config(), sealedToken: Buffer.alloc(64).toString("base64") });
+    h.app.vault.lock();
+    expect((await h.call("POST", "/api/vault/password", { current: PASSWORD, next: NEXT })).status).toBe(200);
+  });
+
+  it.skipIf(process.platform === "win32")("a key file put back with wider rights is the owner's alone again once read", async () => {
+    chmodSync(keyFile(), 0o644);
+    await expect(h.newBot().sendTest()).resolves.toBeUndefined();
+    expect(statSync(keyFile()).mode & 0o777).toBe(0o600);
+  });
+
   it("a database put back in place works with its key file; without it the panel asks for the token again", async () => {
     const copy = join(h.app.config.dataDir, "copy.sqlite");
     h.app.store.db.prepare("VACUUM INTO ?").run(copy);
@@ -187,6 +210,23 @@ describe("a start with a locked vault", () => {
     expect(lockedNews()).toHaveLength(1);
     await bot["watchLock"]();
     expect(lockedNews()).toHaveLength(1);
+  });
+
+  it("a network down for longer than the reminder waits: still said once when it is back", async () => {
+    const s = await strategy();
+    powerCut();
+    h.tg.next.set("getMe", [new Error("getaddrinfo ENOTFOUND")]);
+    const bot = restart();
+    await settle();
+    h.tg.next.set("sendMessage", [new Error("getaddrinfo ENOTFOUND")]);
+    h.app.bus.log("warn", "operation.stuck", "1 operation needs the owner", { stuck: [stuck(s)] });
+    await settle();
+    h.tg.next.delete("sendMessage");
+    const before = lockedNews().length;
+    await bot["watchLock"]();
+    expect(lockedNews()).toHaveLength(before + 1);
+    await bot["watchLock"]();
+    expect(lockedNews()).toHaveLength(before + 1);
   });
 
   it("says nothing while no strategy is on or the vault is open, and a lock by hand is told once, as a lock", async () => {

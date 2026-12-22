@@ -56,6 +56,12 @@ export function openBotToken(dataDir: string, sealed: string): string {
   const key = readKey(dataDir);
   if (!key) throw new Error("The bot token's key file is missing");
   try {
+    // One put back from a backup may be readable by others.
+    chmodSync(keyPath(dataDir), 0o600);
+  } catch {
+    // Not ours to change (a read-only mount): it still opens the token.
+  }
+  try {
     return open(key, Buffer.from(sealed, "base64"), AAD).toString("utf8");
   } finally {
     key.fill(0);

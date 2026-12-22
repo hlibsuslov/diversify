@@ -33,7 +33,7 @@ import { isClosed } from "../engine/lifecycle.ts";
 import { pickUpMissed, switchOn } from "../engine/switch-on.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
-import { VaultLockedError, type Vault } from "../vault/vault.ts";
+import { VaultError, VaultLockedError, type Vault } from "../vault/vault.ts";
 import { forgetBotKey, openBotToken, sealBotToken } from "./bot-token.ts";
 import {
   addressesMessages,
@@ -265,6 +265,16 @@ export class TelegramBot {
     this.burstMs = opts.burstMs ?? 3000;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.now = opts.now ?? (() => new Date());
+    deps.vault.resealOther = (reseal) => {
+      const cfg = this.config();
+      if (!cfg || cfg.sealedBy === "file") return;
+      try {
+        const sealedToken = reseal(Buffer.from(cfg.sealedToken, "base64"), TOKEN_AAD).toString("base64");
+        deps.store.setKv(TELEGRAM_KV, { ...cfg, sealedToken } satisfies TelegramConfig);
+      } catch {
+        // It could not be opened before either (loadToken says so), and must not keep the owner from a new password.
+      }
+    };
   }
 
   // ================================================================== configuration
@@ -305,25 +315,33 @@ export class TelegramBot {
     ownerUsername: string;
     notifications?: Partial<TelegramNotifications>;
   }): Promise<TelegramStatus & { bind: TelegramBind | null }> {
-    if (!this.deps.vault.unlocked) throw new VaultLockedError();
+    const { vault } = this.deps;
+    if (!vault.unlocked) throw new VaultLockedError();
+    const confirmedBy = vault.passwordId;
     const me = await this.request<{ username?: string; is_bot: boolean }>(input.botToken, "getMe", {});
-    const prev = this.config();
     const owner = normalizeUsername(input.ownerUsername);
     const botUsername = me.username ?? null;
+    const keeps = (cfg: TelegramConfig | null) => cfg !== null && cfg.botUsername === botUsername && cfg.ownerUsername === owner && cfg.boundUserId !== null;
+    await this.halt();
+    // Told by the bot that chat knows, before its token is replaced.
+    const old = this.config();
+    if (!keeps(old)) await this.tellUnbound(old?.boundUserId ?? null);
+    // The password was asked for this change, so a lock or a new password meanwhile takes it back.
+    if (!vault.unlocked) throw new VaultLockedError();
+    if (vault.passwordId !== confirmedBy) throw new VaultError("wrong_password", "The master password was changed meanwhile. Try again with the new one.");
+    // Read only now, with nothing to wait for until it is written: a bind code used meanwhile must not come back.
+    const prev = this.config();
     const sameBot = prev !== null && prev.botUsername === botUsername;
-    const keepBinding = sameBot && prev.ownerUsername === owner && prev.boundUserId !== null;
+    const keepBinding = keeps(prev);
     // Not bound (new bot, new owner or never bound): a fresh one-time code is the only way in.
     const fresh = keepBinding ? null : this.newBindCode();
-    // Told by the bot that chat knows, before its token is replaced.
-    if (!keepBinding) await this.tellUnbound(prev?.boundUserId ?? null);
-    await this.halt();
     const sealed = this.sealToken(input.botToken);
     this.deps.store.transaction(() => {
       this.deps.store.setKv(TELEGRAM_KV, {
         ...sealed,
         ownerUsername: owner,
         botUsername,
-        boundUserId: keepBinding ? prev.boundUserId : null,
+        boundUserId: keepBinding ? prev!.boundUserId : null,
         bindCodeHash: fresh ? fresh.hash : (prev?.bindCodeHash ?? null),
         bindExpiresAt: fresh ? fresh.expiresAt : (prev?.bindExpiresAt ?? null),
         notifications: { ...DEFAULT_NOTIFICATIONS, ...prev?.notifications, ...input.notifications },
@@ -1074,7 +1092,9 @@ export class TelegramBot {
         const news = (items.data ?? []).filter((s) => s.kind !== "bridge" || getBridgeOp(this.deps.store, s.id)?.state !== "RECOVERY_REQUIRED");
         // Money behind the locked vault: one reminder until it is unlocked, whatever the setting, like the lock itself.
         const lock = this.deps.store.getKv<{ reminded: boolean }>(LOCK_KV);
-        const told = news.filter((s) => (s.reason === "vault_locked" ? !lock?.reminded : on.failures));
+        // The first message still waits for the network (watchLock): it is sent then, and says the same.
+        const unsaid = lock === null && this.buysWait();
+        const told = news.filter((s) => (s.reason === "vault_locked" ? !unsaid && !lock?.reminded : on.failures));
         if (told.some((s) => s.reason === "vault_locked")) this.deps.store.setKv(LOCK_KV, { reminded: true });
         if (told.length > 0) await this.notify(stuckMessage(told, this.now()));
         return;

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { TelegramApiError } from "../notify/telegram.ts";
-import { VaultLockedError } from "../vault/vault.ts";
+import { VaultError, VaultLockedError } from "../vault/vault.ts";
 import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -42,6 +42,7 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
         if (err.code === 401 || err.code === 404) throw new HttpError(400, "bad_token", "Telegram rejected this token. Copy it again from @BotFather.");
         throw new HttpError(502, "telegram_error", "Telegram did not accept the request. Try again in a minute.");
       }
+      if (err instanceof VaultError) throw new HttpError(401, "wrong_password", err.message);
       if (!(err instanceof VaultLockedError)) {
         throw new HttpError(502, "telegram_unreachable", "Could not reach Telegram to check the token.");
       }

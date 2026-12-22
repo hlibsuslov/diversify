@@ -219,8 +219,15 @@ export class Vault {
 
   /** Proves the person at the screen knows the master password (not just holds a session). Throws on a wrong one. */
   async verifyPassword(password: string): Promise<void> {
-    const key = await openKey(password, this.requireHeader());
-    key.fill(0);
+    const header = this.requireHeader();
+    (await openKey(password, header)).fill(0);
+    // Changed while this one was checked: asked of the new header, as in unlock().
+    if (this.header !== header) return this.verifyPassword(password);
+  }
+
+  /** Changes with the master password: what was confirmed under another one no longer is. */
+  get passwordId(): string | null {
+    return this.header?.salt ?? null;
   }
 
   /** Same password re-check for a wallet's sealed key; `fn` formats it, the buffer is wiped afterwards. */
@@ -258,6 +265,9 @@ export class Vault {
 
   // ---------------- password change ----------------
 
+  /** Re-seals what another part keeps under this key (a bot token not moved out yet), in the transaction of the change. Must not throw. */
+  resealOther: ((reseal: (sealed: Uint8Array, aad: string) => Buffer) => void) | null = null;
+
   /**
    * New master password: new salt and header, and the phrase plus every wallet secret re-sealed under the
    * new key. Everything is written in one transaction (a crash leaves all-old or all-new) and the in-memory
@@ -284,6 +294,7 @@ export class Vault {
         store.setKv(HEADER_KEY, header);
         if (seedSealed !== null) store.setKv(SEED_KEY, seedSealed);
         for (const w of wallets) store.setWalletSecret(w.id, w.secret);
+        this.resealOther?.((sealed, aad) => reseal(oldKey, newKey!, Buffer.from(sealed), aad));
         if (passkeysRemoved > 0) store.setKv(PASSKEYS_KEY, []);
       });
 

@@ -119,6 +119,7 @@ export const REFUSALS: ServerTextTable = [
 
   // ---- the vault, passwords, the recovery phrase, backups
   ["Wrong master password", "Неправильний головний пароль"],
+  ["The master password was changed meanwhile. Try again with the new one.", "Тим часом головний пароль змінили. Спробуйте ще раз із новим."],
   ["Too many wrong passwords: wait a minute, then try again", "Забагато неправильних паролів. Зачекайте хвилину і спробуйте ще раз."],
   ["Vault is locked: unlock it with the master password first", "Сховище заблоковане. Спершу розблокуйте його.", "The vault is locked. Unlock it first."],
   ["Vault is locked", "Сховище заблоковане", "The vault is locked"],

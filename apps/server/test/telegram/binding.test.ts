@@ -229,6 +229,51 @@ describe("binding and authorization", () => {
     expect(h.app.store.getKv(TELEGRAM_KV)).toBeNull();
   });
 
+  describe("setting the bot up again while something else happens", () => {
+    const setup = () =>
+      h.call<{ bind: unknown; error?: string }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
+    const stored = () => h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
+    /** `what` happens while Telegram checks the token. */
+    const during = (what: () => Promise<unknown>) => {
+      const bot = h.bot as unknown as { request: (...args: unknown[]) => Promise<unknown> };
+      const real = bot.request.bind(bot);
+      let done = false;
+      vi.spyOn(bot, "request").mockImplementation(async (...args) => {
+        const answer = await real(...args);
+        if (args[1] === "getMe" && !done) {
+          done = true;
+          await what();
+        }
+        return answer;
+      });
+    };
+
+    it("a code used meanwhile stays used, and its account stays bound", async () => {
+      await configureAndBind(h);
+      const other = { id: 77, username: OWNER.username };
+      const { code } = h.bot.rebind().bind;
+      const halt = h.bot["halt"].bind(h.bot);
+      vi.spyOn(h.bot as unknown as { halt: () => Promise<void> }, "halt").mockImplementation(async () => {
+        await h.bot.handleUpdate(message(other, `/start ${code}`));
+        await halt();
+      });
+      expect((await setup()).status).toBe(200);
+      expect(stored()).toMatchObject({ boundUserId: "77", bindCodeHash: null });
+    });
+
+    it("a lock or a new master password meanwhile: nothing is saved", async () => {
+      await configureAndBind(h);
+      const before = stored();
+      during(async () => h.app.vault.lock());
+      expect(await setup()).toMatchObject({ status: 423 });
+      vi.restoreAllMocks();
+      await h.app.vault.unlock(PASSWORD);
+      during(() => h.app.vault.changePassword(PASSWORD, "another correct horse battery staple"));
+      expect(await setup()).toMatchObject({ status: 401, body: { error: "wrong_password" } });
+      expect(stored()).toEqual(before);
+    });
+  });
+
   it("re-bind and setup are owner-only: no API key scope may call them", () => {
     for (const scope of ["read", "control", "admin"] as const) {
       expect(apiKeyAllowed(scope, "POST", "/api/integrations/telegram/rebind")).toBe(false);

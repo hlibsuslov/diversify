@@ -12,15 +12,18 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed (money at the edges)
 
 - A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one
-  that is missing.
-- Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused. Strategies
-  that already do keep running, and the Strategies page shows it.
+  that is missing. If the bought tokens may have been moved by hand since, nothing is sent: Home lists the buy instead.
+- Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused, and so is
+  a basket edit that would lead to it. Strategies that already do keep running, and the Strategies page shows it.
 - A deposit first seen more than 24 hours late is still not invested by itself, but you are told: in the log, in Telegram and on the deposit.
-- Turning a strategy on picks up missed deposits only while their money is still free on the wallet.
+- Turning a strategy on picks up missed deposits only while their money is still free on the wallet, and not once you used that coin by
+  hand; the same from the panel, an edit and Telegram. A closed strategy can't be turned on from Telegram.
 - A move between chains without the coin for its fee, or with too little on the wallet, says so and waits longer each time instead of
   starting again every 10 minutes.
 - A refill of the fee coin runs while the coin left pays for its own swap.
-- Unlocking the vault while its password is being changed never keeps the old key.
+- Unlocking the vault while its password is being changed never keeps the old key, and a check of the old password that overlaps the
+  change no longer passes.
+- Setting the Telegram bot up again can't bring back a used bind link.
 
 ### Added (locked vault, updates)
 
