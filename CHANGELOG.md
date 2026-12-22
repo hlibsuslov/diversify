@@ -178,6 +178,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **The baskets page is a table.** One row per basket with its contents, chains and strategies in columns that line up; what is wrong with
+  an asset is marked on it and said under the bar, and a row opens to every asset with its share, money per buy and measured cost.
+
 - **A deposit buys on the chain it lands on while "Moves between chains" is off**, and a new strategy starts with it off. Money set aside
   for another chain by a strategy that is off is freed. Existing strategies keep their settings. ADR 0011.
 - **A second chain starts with moves off.** An edit of a basket or strategy that takes a strategy from one chain to several turns its

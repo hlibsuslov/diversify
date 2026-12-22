@@ -104,6 +104,7 @@ import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
+import { applyBasketScenario } from "./mock-baskets";
 
 type Json = Record<string, any>;
 
@@ -170,6 +171,7 @@ function syncRpcHosts() {
     c.rpcHost = first ? new URL(first).host : (DEFAULT_RPC_HOST[c.key] ?? null);
   }
 }
+applyBasketScenario(flags, db);
 if (flags.has("live")) db.settings.tradingMode = "live";
 const scene = moveScene(flags);
 if (scene && !empty) applyMoveScene(db, scene);
@@ -2871,7 +2873,8 @@ const json = (data: unknown, status = 200) =>
  */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
-  if (asset === NATIVE && fallbackIconLoader(symbol)) return "data:,";
+  // "no-logo": the server has no icon for it, so the initials show.
+  if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;

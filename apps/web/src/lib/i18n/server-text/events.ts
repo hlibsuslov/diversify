@@ -52,6 +52,7 @@ export const EVENTS: ServerTextTable = [
   ["Bridge {id:short}: {_} signed {hash:short}", "Переказ {id}: підписано транзакцію {hash}", "Transfer {id}: signed transaction {hash}"],
   ["Bridge {id:short}: {from:say} → {to:say}", "Переказ {id}: {from} → {to}", "Transfer {id}: {from} → {to}"],
   ["Bridge {id:short}: {from:say} → SETTLED", "Переказ {id}: {from} → завершено", "Transfer {id}: {from} → settled"],
+  ["Bridge {id:short}: {from:say} → FAILED", "Переказ {id}: {from} → не вдалося", "Transfer {id}: {from} → failed"],
   ["SOURCE_SUBMITTED", "відправлено", "sent"],
   ["SOURCE_CONFIRMED", "відправку підтверджено", "sending confirmed"],
   ["BRIDGE_PENDING", "у дорозі", "in transit"],

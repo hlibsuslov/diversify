@@ -1368,6 +1368,26 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Refunded: it stays on the lane it came from", "Гроші повернулися й лишаються в тій самій мережі", "Refunded: the money stays on the chain it came from"],
   [
+    "It was dropped before anything was sent. Nothing was deposited.",
+    "Переказ скасовано до відправлення. Гроші лишилися на гаманці.",
+    "Dropped before anything was sent. Nothing was deposited.",
+  ],
+  [
+    "its price or quote grew old while the chain answered; it is checked again",
+    "поки мережа відповідала, ціна застаріла: перевіряємо ще раз",
+    "the price grew old while the chain answered: checking again",
+  ],
+  [
+    "the smallest deposit that counts was changed: the deposits are checked again",
+    "змінено найменше поповнення, яке враховується: перевіряємо поповнення ще раз",
+    "the smallest deposit that counts was changed: checking the deposits again",
+  ],
+  [
+    "The network fee is too close to the bridge fee limit (Settings › Cross-chain) to be signed safely",
+    "Комісія мережі надто близька до ліміту комісії мосту (Параметри › Між мережами), щоб безпечно підписати",
+    "The network fee is too close to the bridge fee limit (Settings › Cross-chain) to sign safely",
+  ],
+  [
     "Moves between chains were turned off before the {step} was sent. Nothing was deposited.",
     "Перекази між мережами вимкнули раніше, ніж гроші було надіслано. Нічого не переказано.",
     "Moves between chains were turned off before anything was sent. No money moved.",

@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { basketRow } from "../support/basket.ts";
-import { t, tPlural } from "../support/i18n.ts";
+import { t } from "../support/i18n.ts";
 
 // Chain lanes (docs/CHAIN_LANES.md, phase 2): the panel shows a basket across chains, the addresses to deposit to, and what each lane holds.
 
@@ -144,7 +144,12 @@ test("basket: every row of a basket across chains names its chain and why; a tok
   await page.goto("/strategies/baskets");
 
   await test.step("a basket on several chains shows each row's chain, with the engine's reason", async () => {
-    await expect(page.getByText(tPlural("baskets.card.chains", 3), { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole("list", { name: t("baskets.table.chains") })
+        .filter({ has: page.getByRole("listitem").nth(2) })
+        .first(),
+    ).toBeVisible();
     await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
     await expect(basketRow(dialog, 3)).toContainText("Solana");
@@ -205,7 +210,12 @@ test("basket: every row of a basket across chains names its chain and why; a tok
       .click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
-    await expect(page.getByText(tPlural("baskets.card.chains", 2), { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole("list", { name: t("baskets.table.chains") })
+        .filter({ has: page.getByRole("listitem").nth(1) })
+        .first(),
+    ).toBeVisible();
   });
 });
 

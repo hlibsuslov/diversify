@@ -18,8 +18,10 @@ import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { copyName } from "@/lib/copy-name";
 import { AssetFinderDialog } from "./asset-finder-dialog";
-import { BasketCard } from "./basket-card";
+import { buyColumnShown } from "./basket-facts";
+import { BasketTable } from "./basket-table";
 import { BasketDialog, type BasketTarget } from "./basket-dialog";
+import { usesBasket } from "./basket-liquidity";
 
 const ANY = "any";
 /** Group key for baskets without a sector; shown as a translated heading. */
@@ -58,19 +60,9 @@ export default function BasketsPage() {
     setParams({}, { replace: true });
   }, [params, setParams, baskets.data]);
 
-  const usage = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const s of strategies.data ?? []) {
-      const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
-      for (const id of new Set(ids)) map.set(id, (map.get(id) ?? 0) + 1);
-    }
-    return map;
-  }, [strategies.data]);
-
   const sectors = useMemo(() => [...new Set((baskets.data ?? []).map((b) => b.sector).filter(Boolean))].sort(), [baskets.data]);
 
-  // One grid sorted by sector (no sector last), the sector as a small line above each name: a sector with a single basket
-  // never leaves half a row empty.
+  // Sorted by sector (no sector last); each row names its own.
   const shown = useMemo(
     () =>
       (baskets.data ?? [])
@@ -81,6 +73,10 @@ export default function BasketsPage() {
   );
 
   const total = baskets.data?.length ?? 0;
+  const duplicate = (of: Basket) => {
+    const taken = (baskets.data ?? []).map((x) => x.name);
+    setTarget({ copy: { of, name: copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60) } });
+  };
 
   return (
     <div className={PAGE.wide}>
@@ -123,9 +119,9 @@ export default function BasketsPage() {
         </div>
       )}
       {baskets.isPending ? (
-        <div className="grid gap-4 xl:grid-cols-2" role="status" aria-label={t("baskets.page.loading")}>
+        <div className="flex flex-col gap-2" role="status" aria-label={t("baskets.page.loading")}>
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-36" />
+            <Skeleton key={i} className="h-20" />
           ))}
         </div>
       ) : baskets.isError ? (
@@ -154,31 +150,23 @@ export default function BasketsPage() {
           }
         />
       ) : (
-        <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
-          {shown.map(({ basket: b, sector }) => (
-            <BasketCard
-              key={b.id}
-              basket={b}
-              eyebrow={sector === NO_SECTOR ? t("baskets.page.noSector") : sector}
-              usedBy={usage.get(b.id) ?? 0}
-              draft={drafts.has(b.id)}
-              onEdit={(basket) => setTarget({ basket })}
-              onDelete={setDeleting}
-              onDuplicate={(of) => {
-                const taken = (baskets.data ?? []).map((x) => x.name);
-                const name = copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60);
-                setTarget({ copy: { of, name } });
-              }}
-            />
-          ))}
-        </div>
+        <BasketTable
+          baskets={shown.map((x) => x.basket)}
+          drafts={drafts}
+          buyColumn={buyColumnShown(baskets.data ?? [], strategies.data ?? [])}
+          onEdit={(basket) => setTarget({ basket })}
+          onDelete={setDeleting}
+          onDuplicate={duplicate}
+        />
       )}
       <BasketDialog target={target} sectors={sectors} onClose={() => setTarget(null)} />
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={t("baskets.page.deleteTitle", { name: deleting?.name ?? "" })}
-        description={(usage.get(deleting?.id ?? "") ?? 0) > 0 ? t("baskets.page.deleteUsed") : t("baskets.page.deleteUnused")}
+        description={
+          (strategies.data ?? []).some((x) => deleting && usesBasket(x, deleting.id)) ? t("baskets.page.deleteUsed") : t("baskets.page.deleteUnused")
+        }
         confirmLabel={t("baskets.page.deleteConfirm")}
         variant="destructive"
         pending={remove.isPending}

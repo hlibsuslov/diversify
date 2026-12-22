@@ -637,7 +637,7 @@ export class EvmDriver implements ChainDriver {
   /** One read of the fee market; `maxAgeMs` 0 forces a fresh read (signing), FEE_CACHE_MS allows reuse (estimates). */
   private async feeSnapshot(maxAgeMs: number): Promise<FeeSnapshot> {
     const cached = this.feeCache;
-    if (cached && Date.now() - cached.at <= maxAgeMs) return cached.snapshot;
+    if (cached && Date.now() - cached.at < maxAgeMs) return cached.snapshot;
     const snapshot = await loadFeeSnapshot(this.client, this.cfg.feeModel);
     this.feeCache = { at: Date.now(), snapshot };
     return snapshot;
