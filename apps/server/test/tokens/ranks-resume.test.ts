@@ -93,7 +93,7 @@ describe("market-cap ranks survive an interrupted sync", () => {
 
     // Next start: the ranking is reused, the missing token is already known, the ranks land.
     catalog = build();
-    expect(await catalog.syncRanks()).toBe(2);
+    expect(await catalog.syncRanks({ now: true })).toBe(2);
     expect(coingeckoRequests()).toBe(downloaded);
     expect(store.getToken("ethereum", USDC)?.rank).toBe(4);
     expect(store.getToken("ethereum", NEW_TOKEN)?.rank).toBe(10);
@@ -108,7 +108,7 @@ describe("market-cap ranks survive an interrupted sync", () => {
     });
     await catalog.syncRanks();
     const downloaded = coingeckoRequests();
-    await catalog.syncRanks(true);
+    await catalog.syncRanks({ force: true });
     expect(coingeckoRequests()).toBe(downloaded * 2);
   });
 
@@ -125,28 +125,51 @@ describe("market-cap ranks survive an interrupted sync", () => {
   });
 });
 
-describe("a failed download is not retried at every start", () => {
-  it("leaves CoinGecko alone for six hours, then tries again", async () => {
-    coingeckoUp = false;
-    expect(await catalog.syncRanks()).toBe(0);
-    const failedAfter = coingeckoRequests();
+describe("a failed download is tried again soon, with growing pauses", () => {
+  /** Whether a call `minutes` after now asks CoinGecko. */
+  const asksAfter = async (minutes: number, opts?: { now: boolean }) => {
+    vi.setSystemTime(Date.now() + minutes * 60_000);
+    const before = coingeckoRequests();
+    await catalog.syncRanks(opts);
+    return coingeckoRequests() > before;
+  };
 
-    expect(await catalog.syncRanks()).toBe(0);
-    vi.setSystemTime(Date.now() + 5 * HOUR);
-    expect(await catalog.syncRanks()).toBe(0);
-    expect(coingeckoRequests()).toBe(failedAfter);
+  it("after 5 minutes, then 10, 20 ... and never more than 6 hours; the first good read starts over", async () => {
+    coingeckoUp = false;
+    expect(await asksAfter(0)).toBe(true);
+    expect(await asksAfter(4)).toBe(false);
+    expect(await asksAfter(1)).toBe(true); // 2nd failure
+    expect(await asksAfter(9)).toBe(false);
+    expect(await asksAfter(1)).toBe(true); // 3rd
+    for (let i = 0; i < 6; i++) expect(await asksAfter(6 * 60)).toBe(true);
+    expect(await asksAfter(5 * 60)).toBe(false);
 
     coingeckoUp = true;
-    vi.setSystemTime(Date.now() + 2 * HOUR);
+    vi.setSystemTime(Date.now() + HOUR);
     expect(await catalog.syncRanks()).toBe(2);
-    expect(coingeckoRequests()).toBeGreaterThan(failedAfter);
+    coingeckoUp = false;
+    vi.setSystemTime(Date.now() + 25 * HOUR);
+    await catalog.syncRanks();
+    expect(await asksAfter(5)).toBe(true);
+  });
+
+  it("a restart and the owner's Sync don't wait for the pause, only for a minute after the last try", async () => {
+    coingeckoUp = false;
+    for (let i = 0; i < 5; i++) await asksAfter(6 * 60);
+    catalog = build();
+    expect(await asksAfter(0.5, { now: true })).toBe(false);
+    expect(await asksAfter(0.5, { now: true })).toBe(true);
+    coingeckoUp = true;
+    expect(await asksAfter(1, { now: true })).toBe(true);
+    expect(store.getToken("ethereum", USDC)?.rank).toBe(4);
+    expect(await asksAfter(1, { now: true })).toBe(false); // fresh: Sync downloads nothing
   });
 
   it("a forced sync ignores the pause", async () => {
     coingeckoUp = false;
     await catalog.syncRanks();
     coingeckoUp = true;
-    expect(await catalog.syncRanks(true)).toBe(2);
+    expect(await catalog.syncRanks({ force: true })).toBe(2);
   });
 });
 

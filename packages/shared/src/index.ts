@@ -9,6 +9,7 @@ export { FUNDS_AS_OF } from "./funds-snapshot.ts";
 export * from "./api.ts";
 export * from "./destination-icon.ts";
 export * from "./sources.ts";
+export * from "./source-health.ts";
 export * from "./activity.ts";
 export * from "./batch-progress.ts";
 export * from "./buy-timing.ts";

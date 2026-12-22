@@ -199,7 +199,7 @@ describe("TokenCatalog.syncRanks", () => {
     expect(await catalog.syncRanks()).toBe(0);
     expect(requestedUrls(fetchMock)).toHaveLength(requests);
 
-    expect(await catalog.syncRanks(true)).toBe(3);
+    expect(await catalog.syncRanks({ force: true })).toBe(3);
     expect(requestedUrls(fetchMock)).toHaveLength(requests * 2);
   });
 
@@ -207,7 +207,7 @@ describe("TokenCatalog.syncRanks", () => {
     await catalog.syncRanks();
     ranksOk = false;
 
-    expect(await catalog.syncRanks(true)).toBe(0);
+    expect(await catalog.syncRanks({ force: true })).toBe(0);
     expect(store.getToken("ethereum", USDC)?.rank).toBe(4);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("Market-cap ranks not updated"));
   });
@@ -224,7 +224,7 @@ describe("TokenCatalog.syncRanks", () => {
     for (const [page, list] of answers) {
       vi.unstubAllGlobals();
       mockFetch((url) => (url.includes("/coins/markets") ? json(page) : json(list)));
-      expect(await catalog.syncRanks(true)).toBe(0);
+      expect(await catalog.syncRanks({ force: true })).toBe(0);
       expect(store.getToken("ethereum", USDC)).toMatchObject({ rank: 4, coingeckoId: "usd-coin" });
       expect(store.getToken("solana", SOL_MINT)?.rank).toBe(13);
       expect(store.getKv("tokens.ranksSyncedAt")).toBe(syncedAt);

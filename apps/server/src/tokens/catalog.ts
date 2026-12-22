@@ -28,6 +28,7 @@ import { chunk } from "./providers/http.ts";
 import { fetchOndoStocks } from "./providers/ondo.ts";
 import { fetchTokenList, type StockSeed } from "./providers/tokenLists.ts";
 import { fetchXStockMultiplier, fetchXStocks } from "./providers/xstocks.ts";
+import { SourceTries } from "./source-health.ts";
 import { PythReference, ReferencePriceService, XStocksReference, type ReferenceFailureCode, type ReferenceQuote } from "./reference-prices.ts";
 
 const MARKET_STALE_MS = 10 * 60_000;
@@ -37,9 +38,6 @@ const RANKS_TTL_MS = 24 * 3_600_000;
 const RANKS_SYNCED_KEY = "tokens.ranksSyncedAt";
 /** The downloaded ranking, kept until a sync finishes: an interrupted run (stopped container) resumes without the 4 MB download. */
 const RANKS_CACHE_KEY = "tokens.ranksTop";
-/** After a failed download CoinGecko is left alone for this long (the coin list alone is ~4 MB). */
-const RANKS_RETRY_MS = 6 * 3_600_000;
-const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
 /** A new ranking with fewer contracts on a chain than this share of the ones ranked now is taken for a cut answer (the count, not which). */
 const MIN_RANKS_KEPT = 0.9;
 /** When CoinGecko's market figures were last written (the rank sync and the market sweep both write them). */
@@ -75,6 +73,7 @@ export class TokenCatalog {
   /** Reference share prices of tokenized stocks: the issuer API, and Pyth with an API key (see reference-prices.ts). */
   readonly references: ReferencePriceService;
   readonly funds: FundDirectory;
+  private readonly tries: SourceTries;
   private referenceFailures = new Map<string, ReferenceFailure>();
 
   constructor(
@@ -88,6 +87,7 @@ export class TokenCatalog {
     this.chains = chains;
     this.bus = bus;
     this.funds = new FundDirectory(store, bus);
+    this.tries = new SourceTries(store);
     this.coingecko = opts.coingecko ?? {};
     this.ranksTtlMs = opts.ranksTtlMs ?? RANKS_TTL_MS;
   }
@@ -125,7 +125,7 @@ export class TokenCatalog {
     await this.refreshStocks(true);
     await this.addPinnedCommodities();
     await this.refreshFunds();
-    await this.syncRanks();
+    await this.syncRanks({ now: true });
   }
 
   async syncLists(chain?: ChainKey): Promise<number> {
@@ -304,21 +304,23 @@ export class TokenCatalog {
   /**
    * CoinGecko top-1000 market-cap ranks, attached to each coin's canonical contract only (a look-alike
    * with the same symbol stays unranked). Ranked contracts missing from the catalog are added from
-   * on-chain metadata first. Skips when the last successful run is under a day old unless `force`.
+   * on-chain metadata first. Skips when the last successful run is under a day old unless `force`, and while a failed one is
+   * left alone (sourceRetryMs), which a restart and the owner's Sync (`now`) cut to a minute.
    * Never throws: on failure it logs a warning and the previous ranks stay. Returns tokens ranked.
    */
-  syncRanks(force = false): Promise<number> {
-    this.ranksSync ??= this.runRanksSync(force).finally(() => (this.ranksSync = null));
+  syncRanks(opts: { force?: boolean; now?: boolean } = {}): Promise<number> {
+    this.ranksSync ??= this.runRanksSync(opts.force === true, opts.now === true).finally(() => (this.ranksSync = null));
     return this.ranksSync;
   }
 
-  private async runRanksSync(force: boolean): Promise<number> {
+  private async runRanksSync(force: boolean, now: boolean): Promise<number> {
     const chains = RANKED_CHAINS.filter((c) => this.chains.enabled(c));
     if (chains.length === 0 || !this.store.getSettings().marketData.tokenLists) return 0;
     const last = this.store.getKv<string>(RANKS_SYNCED_KEY);
     if (!force && last && Date.now() - Date.parse(last) < this.ranksTtlMs) return 0;
-    const failedAt = this.store.getKv<string>(RANKS_FAILED_KEY);
-    if (!force && failedAt && Date.now() - Date.parse(failedAt) < RANKS_RETRY_MS) return 0;
+    // A ranking already downloaded (a run stopped before it was applied) costs CoinGecko nothing.
+    const wait = now && this.cachedRanking() ? 0 : (this.tries.retryAt("coingecko", now) ?? 0);
+    if (!force && Date.now() < wait) return 0;
 
     const errors: string[] = [];
     try {
@@ -331,7 +333,7 @@ export class TokenCatalog {
           return d?.rows ?? null;
         }));
       if (!top) {
-        this.store.setKv(RANKS_FAILED_KEY, new Date().toISOString());
+        this.tries.failed("coingecko", errors.join("; ") || "no data");
         this.bus.log("warn", "tokens.ranks", `Market-cap ranks not updated, keeping the previous ones: ${errors.join("; ") || "no data"}`);
         return 0;
       }
@@ -344,10 +346,11 @@ export class TokenCatalog {
       }
       this.store.setKv(RANKS_SYNCED_KEY, new Date().toISOString());
       this.store.setKv(RANKS_CACHE_KEY, null);
-      this.store.setKv(RANKS_FAILED_KEY, null);
+      this.tries.good("coingecko");
       this.bus.log("info", "tokens.ranks", `Market-cap ranks: ${ranked} tokens ranked, ${added} added from on-chain data`, { ranked, added });
       return ranked;
     } catch (err) {
+      this.tries.failed("coingecko", errorMessage(err));
       this.bus.log("warn", "tokens.ranks", `Market-cap ranks failed, keeping the previous ones: ${errorMessage(err)}`);
       return 0;
     }
