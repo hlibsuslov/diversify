@@ -2815,7 +2815,8 @@ const json = (data: unknown, status = 200) =>
  */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
-  if (asset === NATIVE && fallbackIconLoader(symbol)) return "data:,";
+  // "no-logo": the server has no icon for it, so the initials show.
+  if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;

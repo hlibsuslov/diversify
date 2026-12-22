@@ -51,7 +51,7 @@ export function applyBasketScenario(
       name: symbol,
       logoUrl: null,
       assetClass: crypto ? "crypto" : "stock",
-      tags: [],
+      tags: symbol === "SPCXB" || symbol === "KOx" ? ["no-logo"] : [],
       stock: crypto
         ? null
         : {
