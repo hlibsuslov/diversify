@@ -64,11 +64,20 @@ import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
-import { getBridgeOp } from "../db/bridge-store.ts";
+import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import { isRemoteLane, laneView, laneViews, nextRunOf, releaseStrandedReservations, switchLaneTransfers, strategyChains } from "../engine/lanes.ts";
+import {
+  isRemoteLane,
+  laneView,
+  laneViews,
+  nextRunOf,
+  releaseStrandedReservations,
+  movesOffOnNewChain,
+  switchLaneTransfers,
+  strategyChains,
+} from "../engine/lanes.ts";
 import { groupWaits, type WaitNote } from "../engine/lane-waits.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
@@ -155,6 +164,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     }
   };
 
+  const logMovesOff = (req: FastifyRequest, s: StrategyRow): void =>
+    app.bus.log(
+      "warn",
+      "strategy.lane_transfers",
+      `'${s.name}' now buys on several chains: its moves between chains were turned off; the owner can turn them on`,
+      {
+        by: req.principal?.address ?? "local",
+        ip: req.ip,
+        strategyId: s.id,
+        before: true,
+        after: false,
+        reason: "second_chain",
+      },
+    );
+
   /**
    * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
    * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
@@ -222,7 +246,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
     const checked = await validateBasket(req.body);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
-    const saved = app.store.transaction(() => {
+    const { saved, movesOff } = app.store.transaction(() => {
+      const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
+      const movesOff: StrategyRow[] = [];
       const b = app.store.saveBasket(req.params.id, checked);
       for (const s of usedBy(b.id)) {
         // A closed strategy buys nothing more: no wallet is made for it (a locked vault would refuse the edit for a strategy that is gone),
@@ -231,11 +257,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
         assertDeliveryFamilies(s);
         ensureLanes(s);
+        if (movesOffOnNewChain(app.store, s.id, chainsBefore.get(s.id) ?? [])) movesOff.push(s);
         // A chain the basket no longer touches no longer waits for the money owed to it.
-        releaseStrandedReservations(app.store, s);
+        else releaseStrandedReservations(app.store, s);
       }
-      return b;
+      return { saved: b, movesOff };
     });
+    for (const s of movesOff) logMovesOff(req, s);
     const diff = diffBasket(saved.chain, existing.items, saved.items);
     // A change of an item's alternatives changes what plans are made of, though no token or weight of the basket moved.
     const alternativesChanged = alternativesOf(existing.items) !== alternativesOf(saved.items);
@@ -261,7 +289,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
       if (returned) void app.scheduler.tick();
     }
-    return saved;
+    return { ...saved, ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
   });
 
   /** The alternatives of every item, as one comparable string. */
@@ -531,6 +559,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!d) throw new HttpError(404, "not_found", "Deposit not found");
     const wallet = app.store.getWallet(d.walletId);
     const credits = app.store.depositCredits(d.id);
+    const trail = moneyTrail(app.store, [d.id]);
     const usd = await app.scheduler.depositUsd(d);
     const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(d.chain, k) === d.asset);
     const out: DepositSplit["strategies"] = [];
@@ -562,16 +591,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         amount,
         usd: share,
         dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
-        transfer: (id) => {
-          const op = getBridgeOp(app.store, id);
-          if (!op) return null;
-          const landed = app.store.transferLandedOn(id);
-          return {
-            state: op.state,
-            landed: landed.includes(op.destWalletId) ? "dest" : landed.includes(op.sourceWalletId) ? "source" : null,
-          };
-        },
-        returned: (batchId) => app.store.batchReturned(batchId, d.asset),
+        transfer: trail.transfer,
+        returned: (batchId) => trail.batch(batchId, d.asset),
+        withdrawn: trail.withdrawn,
         heldReason: (chain) => owedTo(chain)?.reason ?? null,
         heldWait: (chain) => owedTo(chain)?.wait ?? null,
         // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).
@@ -664,12 +686,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "This strategy has a wallet on each chain of its basket, so it can't move to another address",
         "Create a new strategy for that address.",
       );
+    let movesOff = false;
     const s = app.store.transaction(() => {
+      const chainsBefore = strategyChains(app.store, existing);
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
       ensureLanes(saved);
-      releaseStrandedReservations(app.store, saved);
-      return saved;
+      movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);
+      if (!movesOff) releaseStrandedReservations(app.store, saved);
+      return app.store.getStrategy(saved.id)!;
     });
+    if (movesOff) logMovesOff(req, s);
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
@@ -697,7 +723,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
     // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
     releaseStaleHolds(app, existing, s);
-    return view(app.store.getStrategy(s.id)!);
+    return { ...(await view(app.store.getStrategy(s.id)!)), ...(movesOff ? { movesTurnedOff: [{ strategyId: s.id, name: s.name }] } : {}) };
   });
 
   /** Edits of the baskets a strategy buys, newest first: the story behind holdings that differ from today's targets. */

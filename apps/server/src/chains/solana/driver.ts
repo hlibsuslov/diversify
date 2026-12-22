@@ -59,6 +59,7 @@ import {
   type RiskFlag,
   type ScanResult,
   type SecretKey,
+  type SignOptions,
   type SignedTx,
   type SimulationResult,
   type SwapQuote,
@@ -1520,7 +1521,7 @@ export class SolanaDriver implements ChainDriver {
    * Swaps already carry the priority fee Jupiter built into them (buildSwap's level), so `opts` only
    * matters for transfers: economy signs the no-priority variant, standard (default) and fast the others.
    */
-  async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
+  async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const payload = readPayload(tx);
     const txBase64 = variantFor(payload, opts?.feeLevel ?? "standard");
     const signer = await createKeyPairSignerFromBytes(key);
@@ -1552,6 +1553,7 @@ export class SolanaDriver implements ChainDriver {
       }
     }
 
+    opts?.beforeSign?.();
     const signed = await signTransaction([signer.keyPair], unsigned);
     return {
       hash: getSignatureFromTransaction(signed),

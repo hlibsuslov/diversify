@@ -25,6 +25,7 @@ const flip = (on: boolean) => w.rig.call<Strategy>("PATCH", `/api/strategies/${w
 const makeFunder = (world: { rig: DirectWorld["rig"] }, relay = new FakeRelay()) =>
   new LaneFunder({
     store: world.rig.app.store,
+    prices: world.rig.app.prices,
     chains: world.rig.app.chains,
     scheduler: world.rig.app.scheduler,
     vault: { unlocked: true },
@@ -92,6 +93,85 @@ describe("where the switch starts for a new strategy", () => {
     const key = (await w.rig.call<{ secret: string }>("POST", "/api/api-keys", { name: "full", scope: "full", password: PASSWORD })).body.secret;
     expect((await create({}, key)).body.laneTransfers).toBe(false);
     expect(await create({ laneTransfers: true }, key)).toMatchObject({ status: 403 });
+  });
+});
+
+describe("an edit that takes a strategy to a second chain", () => {
+  type Edited = Strategy & { movesTurnedOff?: { strategyId: string; name: string }[] };
+  const SOL = () => ({ token: solToken(0), weightBps: 10_000 });
+  const TWO = () => [
+    { token: solToken(0), weightBps: 5_000 },
+    { token: bnbToken(0), weightBps: 5_000, chain: "bsc" as const },
+  ];
+  const isOn = (id: string) => store().getStrategy(id)!.laneTransfers;
+  const events = () => store().listEvents({ type: "strategy.lane_transfers", limit: 10 });
+  const editBasket = (id: string, items: unknown[], key?: string) => w.rig.call<Edited>("PUT", `/api/baskets/${id}`, { ...store().getBasket(id)!, items }, key);
+  /** A strategy on Solana alone with its stored "on", as every strategy had before the switch meant anything. */
+  async function single(over: Record<string, unknown> = {}) {
+    w = await directWorld();
+    const basket = await makeBasket(w.rig, "solana", [SOL()]);
+    const body = strategyBody(w.spare.pop()!, basket.id, { name: "Single", ...over });
+    const s = (await w.rig.call<Strategy>("POST", "/api/strategies", body)).body;
+    store().setLaneTransfers(s.id, true);
+    return { basket, s };
+  }
+
+  it("turns its moves off, says so in the answer and the log, and the owner can turn them on", async () => {
+    const { basket, s } = await single();
+    const r = await editBasket(basket.id, TWO());
+    expect(r).toMatchObject({ status: 200, body: { movesTurnedOff: [{ strategyId: s.id, name: "Single" }] } });
+    expect(isOn(s.id)).toBe(false);
+    expect(events()).toHaveLength(1);
+    await w.rig.call("PATCH", `/api/strategies/${s.id}/lane-transfers`, { on: true });
+    // On several chains already: an edit keeps the owner's choice and says nothing.
+    const again = await editBasket(basket.id, [...TWO().slice(0, 1), { ...TWO()[1], weightBps: 4_000 }, { token: "cash", weightBps: 1_000 }]);
+    expect(again.status).toBe(200);
+    expect(again.body.movesTurnedOff).toBeUndefined();
+    expect(isOn(s.id)).toBe(true);
+    // The chain removed and added again is a second chain again.
+    await editBasket(basket.id, [SOL()]);
+    expect(isOn(s.id)).toBe(true);
+    await editBasket(basket.id, TWO());
+    expect(isOn(s.id)).toBe(false);
+  });
+
+  it("an API key's edit does the same, and a strategy that was off is not named", async () => {
+    const { basket, s } = await single({ enabled: false });
+    const key = (await w.rig.call<{ secret: string }>("POST", "/api/api-keys", { name: "full", scope: "full", password: PASSWORD })).body.secret;
+    expect((await editBasket(basket.id, TWO(), key)).body.movesTurnedOff).toHaveLength(1);
+    expect(isOn(s.id)).toBe(false);
+    await editBasket(basket.id, [SOL()]);
+    expect((await editBasket(basket.id, TWO())).body.movesTurnedOff).toBeUndefined();
+  });
+
+  it("another basket for the strategy counts too, and so does any basket of a rotation, whichever is current", async () => {
+    const { s } = await single();
+    const two = await makeBasket(w.rig, "solana", TWO());
+    const put = (allocation: unknown) =>
+      w.rig.call<Edited>("PUT", `/api/strategies/${s.id}`, { ...strategyBody(s.walletId, two.id, { name: "Single" }), allocation });
+    const r = await put({ mode: "basket", basketId: two.id });
+    expect(r).toMatchObject({ status: 200, body: { laneTransfers: false, movesTurnedOff: [{ strategyId: s.id }] } });
+
+    const one = await makeBasket(w.rig, "solana", [SOL()]);
+    const other = await makeBasket(w.rig, "solana", [SOL()]);
+    expect(await put({ mode: "rotation", period: "week", basketIds: [one.id, other.id], anchor: "2026-12-07T00:00:00.000Z" })).toMatchObject({ status: 200 });
+    await w.rig.call("PATCH", `/api/strategies/${s.id}/lane-transfers`, { on: true });
+    expect((await editBasket(other.id, TWO())).body.movesTurnedOff).toMatchObject([{ strategyId: s.id }]);
+    await w.rig.call("PATCH", `/api/strategies/${s.id}/lane-transfers`, { on: true });
+    expect((await editBasket(one.id, TWO())).body.movesTurnedOff).toBeUndefined();
+    expect(isOn(s.id)).toBe(true);
+  });
+
+  it("a deposit that follows belongs whole to the lane it lands on; an archived strategy is left as it was", async () => {
+    const { basket, s } = await single();
+    const closed = (await w.rig.call<Strategy>("POST", "/api/strategies", strategyBody(w.spare.pop()!, basket.id, { name: "Old" }))).body;
+    store().setLaneTransfers(closed.id, true);
+    store().db.prepare("UPDATE strategies SET lifecycle = 'archived' WHERE id = ?").run(closed.id);
+    expect((await editBasket(basket.id, TWO())).body.movesTurnedOff).toMatchObject([{ strategyId: s.id }]);
+    expect(isOn(closed.id)).toBe(true);
+    const wallet = store().getWallet(s.walletId)!;
+    planDeposit(store(), wallet, depositOf(w.rig.app, wallet, stable("solana", "USDT"), units("solana", 5)));
+    expect(store().openCredits(s.id)).toMatchObject([{ amount: "5000000", reservedForLane: null }]);
   });
 });
 
@@ -179,6 +259,19 @@ describe("a strategy that was off with stranded money before this version", () =
     expect(reservedElsewhere(w)).toHaveLength(1);
   });
 
+  it("has a proposal it kept ended on the funder's first tick: nobody can approve it, and it holds the money", async () => {
+    lw = await laneWorld();
+    const s = lw.rig.app.store;
+    s.db.prepare("DELETE FROM lane_approvals").run();
+    planDeposit(s, lw.eth, depositOf(lw.rig.app, lw.eth, ethUsdc(), usd(40)));
+    const funder = makeFunder(lw);
+    expect(await funder.tick()).toMatchObject([{ outcome: "proposed" }]);
+    s.setLaneTransfers(lw.strategy.id, false);
+    await funder.tick();
+    expect(listBridgeOps(s)).toMatchObject([{ state: "FAILED", sourceTxs: [] }]);
+    expect(s.spendableCredits(lw.strategy.id, lw.eth.id).reduce((n, c) => n + BigInt(c.amount), 0n)).toBe(usd(40));
+  });
+
   it("changes nothing of a strategy on one chain, its settings byte for byte, in a database of the version before", async () => {
     w = await directWorld();
     const { app } = w.rig;
@@ -213,6 +306,7 @@ describe("a strategy that was off with stranded money before this version", () =
     const upgraded = new Store(db);
     await new LaneFunder({
       store: upgraded,
+      prices: app.prices,
       chains: app.chains,
       scheduler: app.scheduler,
       vault: { unlocked: true },

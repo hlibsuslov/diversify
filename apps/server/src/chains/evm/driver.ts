@@ -43,7 +43,7 @@ import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
-import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
+import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, cappedFees, feesFor, loadFeeSnapshot } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
@@ -645,9 +645,9 @@ export class EvmDriver implements ChainDriver {
   }
 
   /** A send of `asset` at the typical gas of a native or ERC-20 transfer (not a swap's). */
-  async estimateDeliveryFee(asset: string | null, level: FeeLevel): Promise<bigint> {
+  async estimateDeliveryFee(asset: string | null, level: FeeLevel, opts?: { fresh?: boolean }): Promise<bigint> {
     const gas = asset === NATIVE ? NATIVE_TRANSFER_GAS : TOKEN_TRANSFER_GAS;
-    return gas * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+    return gas * feesFor(await this.feeSnapshot(opts?.fresh ? 0 : FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
   /** maxFee mirrors sign(): the node only accepts a tx whose sender holds value + gas limit × max fee per gas. */
@@ -703,7 +703,9 @@ export class EvmDriver implements ChainDriver {
       return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
     };
     const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
-    const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
+    const market = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
+    const fees = opts?.maxFee === undefined ? market : cappedFees(market, opts.maxFee / gas);
+    opts?.beforeSign?.();
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };
     const raw =

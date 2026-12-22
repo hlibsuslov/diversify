@@ -59,7 +59,7 @@ function makeEngine(): BridgeEngine {
     bus: w.rig.app.bus,
     config: { allowLive: true },
     adapter: new CctpAdapter({ chains }),
-    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, now: () => clock.now })],
+    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, prices: w.rig.app.prices, now: () => clock.now })],
     freeBalance: async () => 10n ** 30n,
     executor: { exclusive: async (_id: string, fn: () => Promise<unknown>) => fn(), inFlight: () => false, tick: async () => undefined } as never,
     now: () => clock.now,
@@ -78,6 +78,7 @@ beforeEach(async () => {
   onStarted = vi.fn<() => void>();
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault,
@@ -237,6 +238,63 @@ describe("before the signature", () => {
     laneSwitch(false);
     await engine.step(op(id));
     expect(op(id)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: expect.stringMatching(/off for this strategy/) });
+  });
+});
+
+describe("the strategy's switch turned off at the last moment", () => {
+  const flipOff = () => w.rig.call("PATCH", `/api/strategies/${w.strategy.id}/lane-transfers`, { on: false });
+  async function transfer(): Promise<string> {
+    approveLanes(store(), w.strategy.id);
+    deposit();
+    const [r] = await funder.tick();
+    return (r as { opId: string }).opId;
+  }
+
+  it("while the chain answers sign()'s own reads: the key signs nothing", async () => {
+    const id = await transfer();
+    eth.whileReading = () => laneSwitch(false);
+    await engine.step(op(id));
+    expect(eth.signed).toEqual([]);
+    expect(op(id)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: expect.stringMatching(/off for this strategy/) });
+  });
+
+  for (const label of ["approve", "deposit"])
+    it(`a signed ${label} that was never sent is dropped, not sent, and its money is free where it is`, async () => {
+      const id = await transfer();
+      if (label === "deposit") {
+        await engine.step(op(id));
+        eth.confirm(eth.last().hash);
+        await engine.step(op(id));
+      }
+      eth.afterSign = () => store().updateSettings({ killSwitch: true }); // held back before its first send
+      await engine.step(op(id));
+      eth.afterSign = null;
+      const { hash } = eth.last();
+      expect(eth.labels().at(-1)).toBe(label);
+      store().updateSettings({ killSwitch: false });
+      await flipOff();
+      await engine.step(op(id));
+      expect(eth.sent).not.toContain(hash);
+      expect(op(id)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/turned off before/) });
+      expect(owed().filter((c) => c.reservedForLane === "bsc")).toEqual([]);
+      expect(
+        store()
+          .spendableCredits(w.strategy.id, w.eth.id)
+          .reduce((n, c) => n + BigInt(c.amount), 0n),
+      ).toBe(usd(40));
+    });
+
+  it("a signed transaction a node may hold is sent again, never dropped", async () => {
+    const id = await transfer();
+    eth.broadcastError = new Error("node unreachable");
+    await engine.step(op(id));
+    eth.broadcastError = null;
+    await flipOff();
+    const tries = eth.sent.length;
+    clock.now += 120_000;
+    await engine.step(op(id));
+    expect(eth.sent.length).toBeGreaterThan(tries);
+    expect(op(id).state).toBe("SOURCE_SUBMITTED");
   });
 });
 

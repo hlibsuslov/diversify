@@ -45,7 +45,25 @@ export function releaseStrandedReservations(store: Store, s: StrategyRow): numbe
 export function switchLaneTransfers(store: Store, strategyId: string, on: boolean): { freed: number } {
   return store.transaction(() => {
     store.setLaneTransfers(strategyId, on);
-    if (on) return { freed: 0 };
+    return { freed: on ? 0 : endMoves(store, strategyId) };
+  });
+}
+
+/**
+ * An edit that takes a strategy from one chain to several turns its moves off, whoever makes it (ADR 0011): on one chain the switch meant
+ * nothing, so a stored "on" is a default nobody chose. The owner turns it on afterwards. Call it in the transaction of the edit with the
+ * chains it had before; true when it turned something off. A strategy already on several chains keeps its switch.
+ */
+export function movesOffOnNewChain(store: Store, strategyId: string, chainsBefore: readonly ChainKey[]): boolean {
+  const s = store.getStrategy(strategyId);
+  if (!s?.laneTransfers || chainsBefore.length > 1 || strategyChains(store, s).length < 2) return false;
+  switchLaneTransfers(store, strategyId, false);
+  return true;
+}
+
+/** Gives back what a strategy with its moves off still holds for other lanes, proposals waiting for the owner included. How many credits. */
+export function endMoves(store: Store, strategyId: string): number {
+  return store.transaction(() => {
     let freed = store.releaseLaneReservations(strategyId, []);
     for (const p of listBridgeOps(store, { strategyId, states: ["PLANNED"] })) {
       if (p.kind !== "lane") continue;
@@ -56,7 +74,7 @@ export function switchLaneTransfers(store: Store, strategyId: string, on: boolea
         note: null,
       });
     }
-    return { freed };
+    return freed;
   });
 }
 

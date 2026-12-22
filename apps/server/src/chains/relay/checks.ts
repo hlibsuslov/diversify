@@ -59,8 +59,12 @@ export type RelayRefusal =
   | "slippage_over_limit";
 
 export interface ExpectedRelayMove extends RelayMove {
-  /** What the move may cost: the quoted output after fees is at least `amount x (1 - maxFeePct / 100)`. */
+  /** What the move may cost, network fee included: `amount - quoted output + network fee` is at most this share of the amount. */
   maxFeePct: number;
+  /** Our own estimate of the origin network fee, USD (engine/lane-gas.ts). The larger of it and the quote's figure counts. */
+  ownGasUsd: number;
+  /** What one whole coin of the origin chain is worth, USD: prices the fee a Solana quote's own transaction pays. */
+  coinUsd: number;
   /** The floor the order guarantees may sit at most this far under the quoted output (default DEFAULT_MAX_SLIPPAGE_PCT). */
   maxSlippagePct?: number;
   /** Solana only: the most a compute-budget price x limit in the quote may pay (default DEFAULT_MAX_PRIORITY_LAMPORTS). */
@@ -111,8 +115,16 @@ export type RelayVerdict =
       orderDeadline: number;
       /** Relay's estimate of the origin network fee, USD, approval included; null when not given. */
       originGasUsd: number | null;
+      /** The network fee the limit was held against, USD: the larger of Relay's figure and our own. */
+      networkFeeUsd: number;
+      /** What the move costs in all, network fee included, and its share of the amount: what the limit was held against. */
+      costUsd: number;
+      costPct: number;
+      /** The most the network fee may be before the move is over the limit, USD. */
+      networkFeeRoomUsd: number;
     }
-  | { ok: false; code: RelayRefusal; reason: string /** What the quote costs, when that is what refused it. */; costUsd?: number; costPct?: number };
+  /** `costUsd` and `costPct`: what the move would cost, when that is what refused it. */
+  | { ok: false; code: RelayRefusal; reason: string; costUsd?: number; costPct?: number };
 
 class Refuse extends Error {
   readonly code: RelayRefusal;
@@ -174,6 +186,8 @@ interface Move {
   recipient: string;
   refundTo: string;
   maxFeePpm: bigint;
+  ownGasUsd: number;
+  coinUsd: number;
   maxSlippagePpm: bigint;
   maxPriorityLamports: bigint;
   now: number;
@@ -209,6 +223,8 @@ function readExpected(e: ExpectedRelayMove): Move {
   if (!isWallet(origin.family, e.user) || !isWallet(origin.family, e.refundTo))
     return refuse("bad_expectation", "user and refundTo must be addresses on the origin chain");
   if (!isWallet(dest.family, e.recipient)) return refuse("bad_expectation", "recipient must be an address on the destination chain");
+  if (!Number.isFinite(e.ownGasUsd) || e.ownGasUsd < 0) return refuse("bad_expectation", "ownGasUsd must be a known, non-negative fee");
+  if (!Number.isFinite(e.coinUsd) || e.coinUsd <= 0) return refuse("bad_expectation", "coinUsd must be a known price");
   const maxPriority = e.maxPriorityLamports ?? DEFAULT_MAX_PRIORITY_LAMPORTS;
   if (!Number.isInteger(maxPriority) || maxPriority < 0) return refuse("bad_expectation", "maxPriorityLamports must be a non-negative integer");
   return {
@@ -223,6 +239,8 @@ function readExpected(e: ExpectedRelayMove): Move {
     recipient: e.recipient,
     refundTo: e.refundTo,
     maxFeePpm: pctToPpm("maxFeePct", e.maxFeePct),
+    ownGasUsd: e.ownGasUsd,
+    coinUsd: e.coinUsd,
     maxSlippagePpm: pctToPpm("maxSlippagePct", e.maxSlippagePct ?? DEFAULT_MAX_SLIPPAGE_PCT),
     maxPriorityLamports: BigInt(maxPriority),
     now: e.now,
@@ -240,9 +258,12 @@ async function verify(raw: unknown, expected: ExpectedRelayMove): Promise<RelayV
 
   checkRoute(quote, move);
   const order = checkOrder(quote, move);
-  const steps = move.origin.family === "evm" ? checkEvmSteps(quote.steps, move, order.id) : await checkSolanaSteps(quote.steps, move, order.id);
+  const solana = move.origin.family === "evm" ? null : await checkSolanaSteps(quote.steps, move, order.id);
+  const steps = solana?.steps ?? checkEvmSteps(quote.steps, move, order.id);
+  // A Solana transaction is signed as quoted, so its fee is known exactly; it counts when it is the largest figure.
+  const cost = solana ? checkCost(quote, move, order.expectedOut, (Number(solana.feeLamports) / 1e9) * move.coinUsd) : order.cost;
 
-  const originGas = Number(quote.fees?.gas?.amountUsd);
+  const originGas = quotedGasUsd(quote);
   return {
     ok: true,
     requestId: quote.requestId,
@@ -251,8 +272,14 @@ async function verify(raw: unknown, expected: ExpectedRelayMove): Promise<RelayV
     quotedOut: order.expectedOut,
     minimumOut: order.minimumOut,
     orderDeadline: order.deadline,
-    originGasUsd: Number.isFinite(originGas) && originGas >= 0 ? originGas : null,
+    originGasUsd: originGas,
+    ...cost,
   };
+}
+
+function quotedGasUsd(quote: RelayQuote): number | null {
+  const usd = quote.fees?.gas?.amountUsd === undefined ? Number.NaN : Number(quote.fees.gas.amountUsd);
+  return Number.isFinite(usd) && usd >= 0 ? usd : null;
 }
 
 /** The quote's own summary of the move: who, which coins on which chains, how much. */
@@ -272,6 +299,7 @@ interface CheckedOrder {
   expectedOut: bigint;
   minimumOut: bigint;
   deadline: number;
+  cost: Cost;
 }
 
 /** The fill or refund contract an order names for a chain: one of Relay's pinned routers on EVM (a padded address), nothing on Solana. */
@@ -345,17 +373,7 @@ function checkOrder(quote: RelayQuote, m: Move): CheckedOrder {
   if (BigInt(shown.amount) !== expectedOut || (shown.minimumAmount !== undefined && BigInt(shown.minimumAmount) !== minimumOut))
     return refuse("order_mismatch", "The output the quote shows is not the output of its order");
 
-  // Cost: what comes out against what goes in, both as dollars (the price between the coins is part of the cost).
-  const scale = Math.max(m.originCoin.decimals, m.destCoin.decimals);
-  const inScaled = m.amount * 10n ** BigInt(scale - m.originCoin.decimals);
-  const outScaled = expectedOut * 10n ** BigInt(scale - m.destCoin.decimals);
-  if (outScaled * PPM < inScaled * (PPM - m.maxFeePpm)) {
-    const costPct = Number(((inScaled - outScaled) * PPM) / inScaled) / 10_000;
-    return refuse("fee_over_limit", `The quote costs ${costPct.toFixed(3)}% of the amount, over the ${Number(m.maxFeePpm) / 10_000}% limit`, {
-      costUsd: Number(inScaled - outScaled) / 10 ** scale,
-      costPct,
-    });
-  }
+  const cost = checkCost(quote, m, expectedOut);
   // The order only guarantees its floor, so the floor is bounded too: the quoted output alone proves nothing.
   if (minimumOut * PPM < expectedOut * (PPM - m.maxSlippagePpm)) {
     const slipPct = Number(((expectedOut - minimumOut) * PPM) / expectedOut) / 10_000;
@@ -367,7 +385,36 @@ function checkOrder(quote: RelayQuote, m: Move): CheckedOrder {
 
   const id = relayOrderId(order);
   if (id.toLowerCase() !== proto.orderId.toLowerCase()) return refuse("order_mismatch", "The quote's order id is not the hash of its order data");
-  return { id, expectedOut, minimumOut, deadline: out.deadline };
+  return { id, expectedOut, minimumOut, deadline: out.deadline, cost };
+}
+
+interface Cost {
+  networkFeeUsd: number;
+  costUsd: number;
+  costPct: number;
+  networkFeeRoomUsd: number;
+}
+
+/**
+ * What comes out against what goes in, both as dollars (the price between the coins is part of the cost), and the network fee the source
+ * wallet pays on top: the largest of the quote's figure, our estimate and, where it is known, what the transaction itself pays.
+ */
+function checkCost(quote: RelayQuote, m: Move, expectedOut: bigint, exactGasUsd = 0): Cost {
+  const gasUsd = Math.max(quotedGasUsd(quote) ?? 0, m.ownGasUsd, exactGasUsd);
+  const scale = Math.max(m.originCoin.decimals, m.destCoin.decimals);
+  const inScaled = m.amount * 10n ** BigInt(scale - m.originCoin.decimals);
+  const keptScaled = inScaled - expectedOut * 10n ** BigInt(scale - m.destCoin.decimals);
+  // Rounded up: a fraction of a unit never lets a quote through.
+  const costScaled = keptScaled + BigInt(Math.ceil(gasUsd * 1e6)) * 10n ** BigInt(scale - 6);
+  const usd = (scaled: bigint) => Number(scaled) / 10 ** scale;
+  const costPct = Number((costScaled * PPM) / inScaled) / 10_000;
+  if (costScaled * PPM > inScaled * m.maxFeePpm)
+    return refuse(
+      "fee_over_limit",
+      `The quote costs ${costPct.toFixed(3)}% of the amount with $${gasUsd.toFixed(4)} of network fee, over the ${Number(m.maxFeePpm) / 10_000}% bridge fee limit`,
+      { costUsd: usd(costScaled), costPct },
+    );
+  return { networkFeeUsd: gasUsd, costUsd: usd(costScaled), costPct, networkFeeRoomUsd: usd((inScaled * m.maxFeePpm) / PPM - keptScaled) };
 }
 
 // --- EVM -----------------------------------------------------------------------------------------------------------------
@@ -457,6 +504,9 @@ function decodeDeposit(data: Hex): { depositor: string; token: string; amount: b
 
 // --- Solana ----------------------------------------------------------------------------------------------------------------
 
+/** What the network takes for the one signature of a transaction, before any priority fee. */
+const SIGNATURE_LAMPORTS = 5_000n;
+
 /** The accounts of Relay's `deposit_token` in the program's order, with their flags (docs.relay.link/references/protocol/contracts/solana-depository; flags as the live quotes carry them). */
 const DEPOSIT_KEYS = [
   { role: "relay_depository", signer: false, writable: false },
@@ -478,7 +528,7 @@ function u64le(data: Uint8Array, offset: number): bigint {
   return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true);
 }
 
-async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: Hex): Promise<VerifiedStep[]> {
+async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: Hex): Promise<{ steps: VerifiedStep[]; feeLamports: bigint }> {
   const [step, ...moreSteps] = steps;
   if (!step || moreSteps.length > 0 || step.id !== "deposit") return refuse("unexpected_step", "A Solana quote must be exactly one deposit step");
   const [item, ...moreItems] = step.items;
@@ -568,5 +618,6 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
   const units = limit ?? (work * DEFAULT_COMPUTE_UNITS < MAX_COMPUTE_UNITS ? work * DEFAULT_COMPUTE_UNITS : MAX_COMPUTE_UNITS);
   if ((microLamports * units) / PPM > m.maxPriorityLamports)
     return refuse("priority_fee", "The compute-budget price and limit pay a priority fee above the allowed maximum");
-  return [{ family: "svm", id: "deposit", instructions }];
+  const feeLamports = SIGNATURE_LAMPORTS + (microLamports * units + PPM - 1n) / PPM;
+  return { steps: [{ family: "svm", id: "deposit", instructions }], feeLamports };
 }
