@@ -156,6 +156,16 @@ export const REFUSALS: ServerTextTable = [
     "Розблокуйте сховище: вільного гаманця в мережі {chain} немає, потрібна нова адреса",
     "Unlock the vault: no wallet is free on {chain}, so a new address is needed",
   ],
+  [
+    "The strategy moved to another wallet; nothing was added",
+    "Стратегія перейшла на інший гаманець, нічого не додано. Спробуйте ще раз.",
+    "The strategy moved to another wallet, nothing was added. Try again.",
+  ],
+  [
+    "The strategy moved to another wallet; nothing was closed",
+    "Стратегія перейшла на інший гаманець, її не закрито. Спробуйте ще раз.",
+    "The strategy moved to another wallet and was not closed. Try again.",
+  ],
   ["Another strategy has this wallet now", "Цей гаманець уже має інша стратегія", "Another strategy already has this wallet"],
   [
     "Not a valid recovery phrase: check the words and the checksum",

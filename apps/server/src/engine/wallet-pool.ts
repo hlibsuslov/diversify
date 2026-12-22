@@ -27,7 +27,7 @@ const FIRST_INDEX = 1;
 const NETWORK_TIMEOUT_MS = 4_000;
 const OPEN_EXECUTION = "('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')";
 /** A move between chains counts from the moment it is approved (a strategy's: proposed, which already takes its credits). */
-const OPEN_MOVE = "state NOT IN ('SETTLED', 'DELIVERED', 'FAILED') AND NOT (state = 'PLANNED' AND kind != 'lane')";
+const AND_OPEN_MOVE = "AND state NOT IN ('SETTLED', 'DELIVERED', 'FAILED') AND NOT (state = 'PLANNED' AND kind != 'lane')";
 /** A token worth less than this left on a wallet is a rest of a trade, not money. */
 const HOLDS_MIN_USD = 1;
 
@@ -88,7 +88,7 @@ function isRecipient(store: Store, w: WalletRow): boolean {
        WHERE chain = ? AND to_address IS NOT NULL AND (status IN ${OPEN_EXECUTION} OR (status IN ${ENDED} AND txs != '[]'))`,
     )
     .all(w.chain) as { id: string; to_address: string; open: number }[];
-  const moves = store.db.prepare(`SELECT recipient FROM bridge_ops WHERE dest_chain = ? AND ${OPEN_MOVE}`).all(w.chain) as { recipient: string }[];
+  const moves = store.db.prepare(`SELECT recipient FROM bridge_ops WHERE dest_chain = ? ${AND_OPEN_MOVE}`).all(w.chain) as { recipient: string }[];
   return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
 }
 
@@ -102,7 +102,7 @@ export function isBusy(store: Store, w: WalletRow): boolean {
     any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1") ||
     any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
     any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
-    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) AND ${OPEN_MOVE} LIMIT 1`) ||
+    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`) ||
     unresolvedWithdrawals(store, w.id).length > 0 ||
     unsettledBuys(store, w.id).length > 0 ||
     ended.some((e) => isUnproven(store, e.id)) ||
