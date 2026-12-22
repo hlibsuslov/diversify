@@ -1,6 +1,7 @@
 import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ChainKey, type ExecutionStatus, type SwapFailure } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { withWaitMeter } from "../lib/wait-meter.ts";
+import { WSOL_MINT } from "../chains/solana/balances.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
@@ -1495,17 +1496,24 @@ export class Executor {
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
       return { amount: amount > available ? available : amount, balance: native };
     }
-    if (native < reserve / 4n) {
+    if (native < reserve / 4n && !(e.kind === "gas_topup" && (await this.paysForTopUp(e, wallet, driver, native)))) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
       // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
       if (e.strategyId) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
       if (isPotFunded(e)) this.deferToPot(e, reason, { scope: "strategy", cooldownMs: 10 * 60_000 });
       throw new SkipError(reason);
     }
-    if (e.strategyId) clearNoGas(this.store, e.strategyId, e.chain);
+    if (e.strategyId && native >= reserve / 4n) clearNoGas(this.store, e.strategyId, e.chain);
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
     return { amount: amount > balance ? balance : amount, balance };
+  }
+
+  /** Whether the coin left pays for the refill's own approval and swap (on Solana also the wSOL account it opens and closes). */
+  private async paysForTopUp(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, native: bigint): Promise<boolean> {
+    const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, { vault: false });
+    const rent = driver.kind === "solana" ? ((await driver.accountSetupCost?.(wallet.address, WSOL_MINT)) ?? 0n) : 0n;
+    return native >= fee + rent;
   }
 
   // ------------------------------------------------------------------ paper mode
