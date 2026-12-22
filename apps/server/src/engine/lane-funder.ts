@@ -14,7 +14,7 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
-import { originGas, type OriginGasDeps } from "./lane-gas.ts";
+import { originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
 import {
@@ -130,6 +130,8 @@ export interface StartLaneTransfer {
   creditIds: string[];
   amount: bigint;
   usd: number;
+  /** The smallest deposit that counts, as it was when these credits were checked against it. */
+  minDepositUsd: number | null;
   /** The credits are test money (a simulated deposit): they are never mixed with real ones. */
   simulated: boolean;
   /** Made on paper: simulated deposit money, or paper trading. */
@@ -169,6 +171,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
       const strategy = store.getStrategy(i.strategyId);
       if (!strategy || strategy.lifecycle !== "active") throw new Refused("the strategy is not active");
       if (!strategy.laneTransfers) throw new Refused("moves between chains are off for this strategy");
+      if (strategy.minDepositUsd !== i.minDepositUsd) throw new Refused("the smallest deposit that counts was changed: the deposits are checked again");
       // Paper moves only test money: what a real deposit owes a lane waits for live trading (ADR 0005).
       if (i.paper && !i.simulated) throw new Refused("live trading is off");
       const lanesHash = lanesHashOf(store.lanesOf(strategy).map((l) => l.chain));
@@ -550,6 +553,12 @@ export class LaneFunder {
         const wait = over ? waitRecord("fee", figures) : waitRecord("provider", { haveUsd: usd });
         return this.later(s, g, { reason: verdict.reason, wait }, "waiting", over ? OVER_LIMIT_WAIT_MS : undefined);
       }
+      // It fits, but nothing would be signed: not started, or it would only wait for its quote to grow old, over and over.
+      if (move.originChain !== "solana" && verdict.networkFeeRoomUsd < gas.usd * signingRoom(source.chain)) {
+        const figures = { haveUsd: usd, costUsd: verdict.costUsd, costPct: verdict.costPct, limitPct: cc.maxBridgeFeePct };
+        const reason = "The network fee is too close to the bridge fee limit (Settings › Cross-chain) to be signed safely";
+        return this.later(s, g, { reason, wait: waitRecord("fee", figures) }, "waiting", OVER_LIMIT_WAIT_MS);
+      }
       quoted = {
         requestId: verdict.requestId,
         quotedOut: verdict.quotedOut,
@@ -573,6 +582,7 @@ export class LaneFunder {
       creditIds: g.credits.map((c) => c.id),
       amount: g.amount,
       usd,
+      minDepositUsd: s.minDepositUsd,
       simulated: g.simulated,
       paper,
       quoted,

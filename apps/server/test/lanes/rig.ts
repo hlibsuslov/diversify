@@ -143,6 +143,7 @@ export function stubLaneChains(app: App): void {
       addressFromSecret: (k: Uint8Array) => real(chain).addressFromSecret(k),
     }) as unknown as ChainDriver;
   vi.spyOn(app.chains, "get").mockImplementation((chain) => (chain === "ethereum" || chain === "bsc" ? fake(chain) : real(chain)));
+  vi.spyOn(app.prices, "limitGoodUntil").mockReturnValue(Number.POSITIVE_INFINITY);
   vi.spyOn(app.prices, "limitValueUsd").mockImplementation((chain, asset, amount) => app.prices.valueUsd(chain, asset, amount));
   vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, asset, amount) => {
     if (asset === "native") return (Number(amount) / 1e18) * 2_000;

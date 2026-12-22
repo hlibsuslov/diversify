@@ -185,6 +185,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Moves between chains, review fixes.** The switch is checked again right before the key signs, and a signed transaction never sent is
   dropped when it goes off. A move's cost uses a price at most 15 minutes old and the fee that will be signed (`costUsd`, `costPct` in
   the quote). A cancelled withdrawal no longer brings back a settled debt.
+  Two engines on one database can't send and drop the same transaction, and nothing is signed without the fee room an ordinary
+  transaction has. A deposit's summary follows a withdrawal's fee refund and stays fast however often money went round.
 - **Why money for another chain waits is the engine's own last answer** (a quote over the limit, no answer from the provider, a cap, the
   vault), with a code, figures and a time, in the panel's data, the API and MCP; it survives a restart.
 - **The bridge fee limit covers the network fee too**: a transfer between a strategy's chains moves only when everything it costs fits.

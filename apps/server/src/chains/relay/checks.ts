@@ -616,8 +616,8 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
   }
   if (deposits !== 1) return refuse("unexpected_instruction", `Expected exactly one Relay deposit instruction, found ${deposits}`);
   const units = limit ?? (work * DEFAULT_COMPUTE_UNITS < MAX_COMPUTE_UNITS ? work * DEFAULT_COMPUTE_UNITS : MAX_COMPUTE_UNITS);
-  if ((microLamports * units) / PPM > m.maxPriorityLamports)
+  const priorityLamports = (microLamports * units + PPM - 1n) / PPM; // the network rounds it up
+  if (priorityLamports > m.maxPriorityLamports)
     return refuse("priority_fee", "The compute-budget price and limit pay a priority fee above the allowed maximum");
-  const feeLamports = SIGNATURE_LAMPORTS + (microLamports * units + PPM - 1n) / PPM;
-  return { steps: [{ family: "svm", id: "deposit", instructions }], feeLamports };
+  return { steps: [{ family: "svm", id: "deposit", instructions }], feeLamports: SIGNATURE_LAMPORTS + priorityLamports };
 }

@@ -457,6 +457,9 @@ export interface ProgramInstruction {
   data: Uint8Array;
 }
 
+/** sign() refused: the fee market is too close to SignOptions.maxFee. Nothing was signed; it can be tried again. */
+export class FeeOverCeiling extends Error {}
+
 export interface PreparedTx {
   /** What the tx does, for logs and UI ("approve", "swap", "transfer"). */
   label: string;
@@ -482,6 +485,8 @@ export interface PreparedTx {
   recipient?: string;
   /** The most its network fee may be, native base units: passed to sign() (SignOptions.maxFee). Bridge transactions only. */
   maxFee?: bigint;
+  /** Unix ms after which the price or the quote its cost was checked with is too old to sign on. Bridge transactions only. */
+  signBy?: number;
   /** Costs besides the network fee that this tx causes, in native base units. */
   costs?: {
     /** Rent deposit locked in a new account owned by the recipient (not a fee: it stays on that account). */

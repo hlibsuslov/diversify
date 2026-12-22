@@ -256,6 +256,57 @@ describe("a deposit's summary", () => {
     expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 6 });
   });
 
+  it("money that came back from several buys forty times over is still one short list", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    for (let round = 0; round < 40; round++) {
+      const b = batch([5, 5]);
+      for (const [i, e] of b.ids.entries()) {
+        b.status(i, "failed");
+        store().addCredit({
+          strategyId: w.strategy.id,
+          walletId: w.sol.id,
+          depositId: null,
+          asset: stable("solana", "USDT"),
+          amount: "5000000",
+          sourceExecutionId: e,
+        });
+      }
+    }
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 10 });
+    batch([10]).status(0, "confirmed");
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
+  });
+
+  it("what a withdrawal kept for its fee and didn't need is back, not withdrawn, shared by all the coin that paid", async () => {
+    w = await directWorld({ on: false });
+    const coin = (sol: number) => {
+      const d = depositOf(w.rig.app, w.sol, "native", BigInt(sol * 1e9));
+      planDeposit(store(), w.sol, d);
+      store().setDepositUsd(d.id, sol);
+      if (!store().hasDepositCredit(d.id, w.strategy.id))
+        store().addCredit({ strategyId: w.strategy.id, walletId: w.sol.id, depositId: d.id, asset: "native", amount: d.amount });
+      return d.id;
+    };
+    const whole = coin(2);
+    const part = coin(10);
+    const { id } = queueWithdrawal(store(), w.rig.app.bus, w.sol, {
+      asset: stable("solana", "USDT"),
+      amount: "1",
+      to: store().getWallet(w.spare[0]!)!.address,
+      mode: "live",
+      committed: 0n,
+      committedFee: 6_000_000_000n,
+      feeTake: { reserve: 6_000_000_000n, short: 6_000_000_000n },
+    });
+    store().db.prepare("UPDATE executions SET status = 'confirmed', actual_out = '1', fee_native = '3000000000' WHERE id = ?").run(id);
+    settleUnspent(store(), store().getExecution(id)!, "confirmed");
+    // 6 kept for the fee, 3 paid: half of what each gave is free again.
+    const [a, b] = [await summary(whole), await summary(part)];
+    expect(a).toEqual({ ...none, takenUsd: 2, waitingUsd: 1 });
+    expect(b).toEqual({ ...none, takenUsd: 10, waitingUsd: 8 });
+  });
+
   it("a strategy that takes half says half; one set aside as too small is taken and nothing else; the feed says the same as the list", async () => {
     w = await directWorld({ on: false, over: { percentBps: 5_000, minDepositUsd: 3 } });
     const half = put("sol", 10);

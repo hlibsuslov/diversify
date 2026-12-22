@@ -12,7 +12,7 @@ import {
   type ChainKey,
 } from "@diversify/shared";
 import { errorMessage } from "../chains/registry.ts";
-import type { ChainDriver, PreparedTx } from "../chains/types.ts";
+import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/types.ts";
 import type { Config } from "../config.ts";
 import {
   bridgeHeldWallets,
@@ -607,7 +607,8 @@ export class BridgeEngine {
         if (tracked.record.label === money) {
           // A failed operation says that the money never left (a lane transfer gives its credits back to the pot), and "expired" alone, one
           // node's answer, doesn't show that.
-          if ((tracked.record.sentAt !== undefined || tracked.record.state === "submitted") && !(await this.neverLanded(fresh, tracked.record)))
+          const record = fresh.sourceTxs.find((t) => t.signed.hash === tracked.record.signed.hash) ?? tracked.record;
+          if ((record.sentAt !== undefined || record.state === "submitted") && !(await this.neverLanded(fresh, tracked.record)))
             return this.recover(
               this.markTx(fresh, "source", tracked.record.signed.hash, { expiredChecks: undefined, lastExpiredCheckAt: undefined }),
               "SOURCE_SUBMITTED",
@@ -638,6 +639,10 @@ export class BridgeEngine {
             "error",
           );
         }
+        // Dropped unsent, but the end of the transfer wasn't stored with it (a crash in an older version): it ends now, never signed again.
+        // One that expired in tracking carries its checks, one that was sent its time.
+        if (fresh.kind === "lane" && fresh.sourceTxs.some((t) => t.state === "expired" && t.sentAt === undefined && !t.expiredChecks))
+          return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: "It was dropped before anything was sent. Nothing was deposited." }, "error");
         const blocked = this.startBlocker(fresh, true);
         // Nothing of the money is out: past its time the operation ends instead of waiting for gas, a switch or the wallet for ever.
         if (fresh.kind !== "lane" && fresh.deadlineAt && this.now() > Date.parse(fresh.deadlineAt)) {
@@ -966,11 +971,13 @@ export class BridgeEngine {
         // sign() reads the nonce and the gas first: a switch turned off meanwhile still stops the key.
         beforeSign: () => {
           late = side === "source" ? this.startBlocker(op, true) : this.signingBlocker();
+          if (!late && tx.signBy !== undefined && this.now() > tx.signBy) late = "its price or quote grew old while the chain answered; it is checked again";
           if (late) throw new Error(`Not signed: ${late}`);
         },
       }),
     );
     const signed = await signing.catch((err: unknown) => {
+      if (err instanceof FeeOverCeiling) late = err.message;
       if (late) return null;
       throw err;
     });
@@ -981,14 +988,20 @@ export class BridgeEngine {
         ? { sourceTxs: [...op.sourceTxs, record], ...(tx.label === this.adapterOf(op).moneyTxLabel ? { sourceTxHash: signed.hash } : {}) }
         : { destTxs: [...op.destTxs, record], destTxHash: signed.hash };
     // The raw transaction is the recovery point: stored before it is sent.
-    const stored = transitionBridgeOp(this.store, op.id, [op.state], {
-      ...patch,
-      state: to,
-      attempts: 0,
-      error: null,
-      note: `${tx.label} signed`,
-      nextCheckAt: 0,
-    });
+    const key = side === "source" ? "sourceTxs" : "destTxs";
+    const stored = this.store.transaction(() =>
+      // Another process signed one since this row was read: writing ours would erase a transaction that may be out there.
+      getBridgeOp(this.store, op.id)?.[key].length !== op[key].length
+        ? null
+        : transitionBridgeOp(this.store, op.id, [op.state], {
+            ...patch,
+            state: to,
+            attempts: 0,
+            error: null,
+            note: `${tx.label} signed`,
+            nextCheckAt: 0,
+          }),
+    );
     if (!stored) return;
     this.deps.bus.log("warn", "bridge.signed", `Bridge ${op.id}: ${tx.label} signed ${signed.hash}`, {
       operationId: op.id,
@@ -1007,7 +1020,12 @@ export class BridgeEngine {
       const blocked = side === "source" ? this.startBlocker(op, false) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
-      if (record.sentAt === undefined) op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
+      // Only the engine whose mark is stored sends: one that lost it (dropped or marked by another process) leaves the row to the next step.
+      if (record.sentAt === undefined) {
+        const marked = this.claimUnsent(op, side, record, { sentAt: this.now() });
+        if (!marked) return;
+        op = marked;
+      }
     }
     await driver.broadcast(record.signed);
     this.markTx(op, side, record.signed.hash, { state: "submitted", lastBroadcastAt: this.now() });
@@ -1029,26 +1047,36 @@ export class BridgeEngine {
     if (!off && !(record.label === this.moneyLabel(op) && this.laneOrderExpiring(op))) return false;
     const status = await this.deps.chains.get(op.sourceChain).getTxStatus(record.signed);
     if (status.state !== "pending" && status.state !== "expired") return false;
-    this.markTx(op, side, record.signed.hash, { state: "expired" });
-    this.move(
-      getBridgeOp(this.store, op.id) ?? op,
-      ["SOURCE_SUBMITTED"],
-      {
-        state: "FAILED",
-        error: off
-          ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
-          : "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited.",
-      },
-      "error",
-    );
+    const error = off
+      ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
+      : "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited.";
+    if (this.claimUnsent(op, side, record, { state: "expired" }, { state: "FAILED", error }))
+      this.deps.bus.log("error", "bridge.state", `Bridge ${op.id}: ${op.state} → FAILED`, { operationId: op.id, state: "FAILED", note: error });
+    // Lost: another process has marked it as sent (or ended it) since this row was read. The next step reads what is true now.
     return true;
+  }
+
+  /**
+   * First send or drop of a signed transaction: one compare-and-set on the stored row, so of two engines (a process that froze past its
+   * lock and woke up) only one decides, and money is never freed under a transaction the other has sent. Null: it was decided already.
+   */
+  private claimUnsent(op: BridgeOpRow, side: Side, record: BridgeTxRecord, change: Partial<BridgeTxRecord>, patch: BridgeOpPatch = {}): BridgeOpRow | null {
+    const key = side === "source" ? "sourceTxs" : "destTxs";
+    return this.store.transaction(() => {
+      const txs = getBridgeOp(this.store, op.id)?.[key] ?? [];
+      const mine = txs.find((t) => t.signed.hash === record.signed.hash);
+      if (mine?.state !== "signed" || mine.sentAt !== undefined) return null;
+      return transitionBridgeOp(this.store, op.id, [op.state], { ...patch, [key]: txs.map((t) => (t === mine ? { ...t, ...change } : t)) });
+    });
   }
 
   private markTx(op: BridgeOpRow, side: Side, hash: string, change: Partial<BridgeTxRecord>): BridgeOpRow {
     const key = side === "source" ? "sourceTxs" : "destTxs";
-    const current = getBridgeOp(this.store, op.id) ?? op;
-    const txs = current[key].map((t) => (t.signed.hash === hash ? { ...t, ...change } : t));
-    return transitionBridgeOp(this.store, op.id, [current.state], { [key]: txs }) ?? current;
+    return this.store.transaction(() => {
+      const current = getBridgeOp(this.store, op.id) ?? op;
+      const txs = current[key].map((t) => (t.signed.hash === hash ? { ...t, ...change } : t));
+      return transitionBridgeOp(this.store, op.id, [current.state], { [key]: txs }) ?? current;
+    });
   }
 
   /** Follows the first transaction of a leg that is signed or sent: re-sends it, or reads what became of it. Never signs. */

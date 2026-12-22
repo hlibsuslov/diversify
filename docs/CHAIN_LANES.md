@@ -43,7 +43,8 @@ These hold in every phase. A change that breaks one is a bug.
    quote's figure, our own estimate (`engine/lane-gas.ts`) or, on Solana, what the quoted transaction itself pays, whichever is the
    largest, in the funder, when the owner approves and before every signature. A fee that can't be read, or a coin price older than 15
    minutes, is never taken as zero: the money waits. An EVM transaction is signed under a ceiling: what the limit leaves after the quote
-   and the other transaction (`SignOptions.maxFee`); a market above it signs nothing and the cost is checked again. The model in this document decides only *when to ask*; the
+   and the other transaction (`SignOptions.maxFee`). It is signed with the room over the base fee every transaction has, or not at all, and
+   on Ethereum a transfer without that room isn't started. The price and the quote are held to their age again right before the key signs. The model in this document decides only *when to ask*; the
    fresh quote decides. Nothing raises a limit on its own.
 6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
@@ -451,7 +452,8 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
   switch is off; the switch is read once more after `sign()` has read the nonce and the gas, right before the key signs. A signed
   transaction a node may hold is always sent again. One never sent is dropped when the strategy's switch goes off (the transfer ends
-  FAILED, its money free): its bytes never leave, so its nonce is simply the next transaction's.
+  FAILED, its money free): its bytes never leave, so its nonce is simply the next transaction's. Marking it as sent
+  and dropping it are one compare-and-set on the stored row (`claimUnsent`), so of two engines on one database only one decides.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,

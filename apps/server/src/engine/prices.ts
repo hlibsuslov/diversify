@@ -71,11 +71,15 @@ export class PriceService {
   async limitValueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
     const price = await this.priceUsd(chain, asset);
     if (price === null || !(price > 0)) return null;
-    if (chain !== "mock" && !isStable(chain, asset)) {
-      const readAt = this.catalog.marketReadAt(chain, asset === NATIVE ? WRAPPED_NATIVE[chain]! : asset);
-      if (readAt === null || Date.now() - readAt > LIMIT_MAX_AGE_MS) return null;
-    }
+    if (Date.now() > this.limitGoodUntil(chain, asset)) return null;
     return toFloat(amount, await this.catalog.decimals(chain, asset)) * price;
+  }
+
+  /** Unix ms until which limitValueUsd's price of this asset counts; 0 when it was never read. */
+  limitGoodUntil(chain: ChainKey, asset: string): number {
+    if (chain === "mock" || isStable(chain, asset)) return Number.POSITIVE_INFINITY;
+    const readAt = this.catalog.marketReadAt(chain, asset === NATIVE ? WRAPPED_NATIVE[chain]! : asset);
+    return readAt === null ? 0 : readAt + LIMIT_MAX_AGE_MS;
   }
 
   /** Base-unit amount of `asset` worth `usd`, or null without a price. */
