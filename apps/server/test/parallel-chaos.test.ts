@@ -41,7 +41,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
   dir = mkdtempSync(join(tmpdir(), "diversify-chaos-"));
-  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  app = await createApp(
+    loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", DIVERSIFY_PARALLEL_LEGS: "true", DIVERSIFY_SWEEP: "true" }),
+  );
   server = await buildServer(app);
   await post("/api/vault/init", { password: "correct horse battery staple" });
 });

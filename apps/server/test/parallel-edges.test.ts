@@ -21,7 +21,9 @@ let dir: string;
 let app: App;
 let server: FastifyInstance;
 const start = async (env: Record<string, string> = {}) => {
-  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", ...env }));
+  app = await createApp(
+    loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", DIVERSIFY_PARALLEL_LEGS: "true", DIVERSIFY_SWEEP: "true", ...env }),
+  );
   server = await buildServer(app);
   await post("/api/vault/init", { password: "correct horse battery staple" });
   app.chains.mock.maxParallelBuys = 4;
@@ -69,6 +71,21 @@ async function batch(): Promise<Wallet> {
 const buys = () => app.store.listExecutions({ limit: 50, offset: 0 }).items.filter((e) => e.kind === "auto_buy");
 
 describe("a wallet shared by several steps", () => {
+  it("both settings are off in production until they are set, each by its own variable", async () => {
+    await start();
+    vi.stubEnv("VITEST", "");
+    vi.resetModules();
+    const { loadConfig: production } = await import("../src/config.ts");
+    vi.unstubAllEnvs();
+    const read = (env: Record<string, string>) => {
+      const { parallelLegs, sweep } = production({ DIVERSIFY_DATA_DIR: dir, ...env });
+      return { parallelLegs, sweep };
+    };
+    expect(read({})).toEqual({ parallelLegs: false, sweep: false });
+    expect(read({ DIVERSIFY_PARALLEL_LEGS: "true" })).toEqual({ parallelLegs: true, sweep: false });
+    expect(read({ DIVERSIFY_SWEEP: "true" })).toEqual({ parallelLegs: false, sweep: true });
+  });
+
   it("disabled while its buys are being prepared: none of them is signed", async () => {
     await start();
     const wallet = await batch();
