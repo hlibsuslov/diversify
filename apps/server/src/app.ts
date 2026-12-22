@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
-import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
+import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
 import { analytics } from "./api/routes-strategies.ts";
@@ -23,6 +23,8 @@ import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
 import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
+import { DepositWatch } from "./engine/deposit-watch.ts";
+import type { Pulse } from "./engine/loop.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
@@ -67,6 +69,8 @@ export interface App {
   liquidity: LiquidityWatch;
   /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
   providerStatus(): ProviderStatus[];
+  /** Whether each background loop still goes round (engine/loop.ts). */
+  loops(): LoopHealth[];
   /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
   start(): Promise<void>;
   /** Stops the loops and waits (up to the grace period) for scans and trade steps in progress; call before stop() on shutdown. */
@@ -107,13 +111,26 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
     sweepCatalog: config.mode === "always",
   });
-  const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
+  const monitor = new DepositMonitor({
+    store,
+    chains,
+    bus,
+    prices,
+    catalog,
+    pollMs: config.pollMs,
+    pollIdleMs: config.pollIdleMs,
+    onCredited: () => {
+      scheduler.wake();
+      laneFunder.wake();
+    },
+  });
+  const depositWatch = new DepositWatch({ store, chains, monitor });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
   const executor = new Executor({ store, chains, vault, bus, prices, catalog, config, health });
   // A buy is signed on the simulator always, on a real chain only in live mode: then a locked vault means it can't be.
   const cantSign = (chain: string) => !vault.unlocked && (chain === "mock" || (config.allowLive && store.getSettings().tradingMode === "live"));
-  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign });
+  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign, onPlanned: () => executor.wake() });
   const auth = new Auth(store, config);
   const bridgeAdapter = new CctpAdapter({ chains });
   // The key is optional and only ever sent as Relay's header: it is not logged or stored anywhere.
@@ -130,6 +147,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
     executor,
+    onCredited: () => scheduler.wake(),
+    onAwaited: (chain) => monitor.boost(chain),
   });
   executor.walletsHeldByOthers = () => bridge.walletsHeld();
 
@@ -187,6 +206,18 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     passwords: new PasswordGate(),
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus(), ...catalog.sources()],
+    loops: () => {
+      const now = Date.now();
+      const age = (at: number | null) => (at === null ? null : Math.max(0, Math.round((now - at) / 1000)));
+      const of = (loop: string, p: Pulse): LoopHealth => ({ loop, lastTickAgeSec: age(p.lastTickAt), oldestStepSec: age(p.openSince) });
+      return [
+        of("scheduler", scheduler.pulse()),
+        of("executor", executor.pulse()),
+        of("bridge", bridge.pulse()),
+        of("lane_funder", laneFunder.pulse()),
+        ...monitor.pulses().map((p) => of(`deposits:${p.chain}`, p)),
+      ];
+    },
     operations: new Operations(store),
     liquidity,
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
@@ -197,6 +228,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       // catches up with the chains (the work it was started for) and only then spends bandwidth on token lists.
       if (config.mode === "always") syncTokens();
       monitor.start();
+      depositWatch.start();
       executor.start();
       scheduler.start();
       bridge.start();
@@ -253,6 +285,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       liquidity.stop();
       market.stop();
       monitor.stop();
+      depositWatch.stop();
       executor.stop();
       scheduler.stop();
       bridge.stop();
@@ -273,6 +306,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       liquidity.stop();
       market.stop();
       monitor.stop();
+      depositWatch.stop();
       executor.stop();
       scheduler.stop();
       bridge.stop();

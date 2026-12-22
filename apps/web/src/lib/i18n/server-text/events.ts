@@ -234,7 +234,22 @@ export const EVENTS: ServerTextTable = [
   ],
 
   // ---- deposits and the chains
+  [
+    "{wallet}: deposits can't be read, the other {chain} wallets are fine: {why:say}",
+    "{wallet}: не вдалося перевірити депозити, інші гаманці {chain} працюють. {why}",
+    "{wallet}: deposits could not be checked, the other {chain} wallets are fine. {why}",
+  ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
+  [
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, позначте його втраченим: те, що надійшло, з’явиться у вікні «Облік». Або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, mark it as lost: what did arrive is then listed in Books. Or add a node that keeps older blocks.",
+  ],
+  [
+    "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources",
+    "Жоден із вузлів не показує перекази токенів. Додайте інший вузол у налаштуваннях, розділ «Джерела даних».",
+    "None of the nodes shows token transfers. Add another node in Settings › Data sources.",
+  ],
   ["{chain} RPC error: {why:say}", "{chain}: помилка вузла. {why}", "{chain}: the node failed. {why}"],
   ["{chain}: catching up, {n:num} blocks behind", "{chain}: надолужуємо, лишилося блоків: {n}"],
   [
@@ -274,6 +289,11 @@ export const EVENTS: ServerTextTable = [
     "{wallet}: {_} of {asset:short} arrived from your own {_} {hash:short}; not counted as a deposit",
     "{wallet}: {asset} надійшли з вашої ж операції {hash}, це не депозит",
     "{wallet}: {asset} arrived from your own operation {hash}; it is not a deposit",
+  ],
+  [
+    "{wallet} ({_}): {chain} blocks {from} to {to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it. The wallet holds more than the books know: {above}.",
+    "{wallet}: частину блоків {chain} не перевірено на депозити, бо вузли їх уже не зберігають. На гаманці більше, ніж в обліку: {above}. Якщо це ваш депозит, додайте його до стратегії вручну.",
+    "{wallet}: some {chain} blocks were not checked for deposits, because no node keeps them. The wallet holds more than the books know: {above}. If that is your deposit, add it to the strategy by hand.",
   ],
   [
     "{wallet} ({_}): {chain} blocks {from} to {to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.",
@@ -322,6 +342,10 @@ export const EVENTS: ServerTextTable = [
   [
     "Strategy '{strategy}' picked up {n:num} deposit{_} that arrived while it was off",
     "Стратегія «{strategy}» врахувала депозити, що надійшли, поки вона була вимкнена: {n}",
+  ],
+  [
+    "Strategy '{strategy}' did not pick up {n:num} earlier deposit{_}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.",
+    "Стратегія «{strategy}» не врахувала попередні депозити ({n}): відтоді баланс гаманця використали вручну. Решту можна додати через «Використати баланс гаманця».",
   ],
   [
     "Moves between chains of '{strategy}' turned {how:say}",
@@ -492,6 +516,12 @@ export const EVENTS: ServerTextTable = [
   ["{what:say}: {why:say}", "{what}: {why}"],
 
   // ---- the server and outside services
+  [
+    "The {_} stopped in the middle of a round and goes on with the next: {why:say}",
+    "Рушій спіткнувся й працює далі: {why}",
+    "The engine tripped and goes on: {why}",
+  ],
+  ["A background task failed, the engine goes on: {why:say}", "Фонове завдання не вдалося, рушій працює далі: {why}"],
   [
     "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set",
     "Режим торгівлі повернуто на тест: DIVERSIFY_ALLOW_LIVE не задано",

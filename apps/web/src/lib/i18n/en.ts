@@ -315,6 +315,7 @@ export const en = {
       orphaned: "Left out of the pot after a failed buy",
       shortfall: "Missing on the wallet",
     },
+    blocks: "blocks {range}",
     reason: {
       outcome_unknown: "Sent, but nobody can tell whether it landed",
       unconfirmed: "Sent, still not confirmed",
@@ -325,6 +326,9 @@ export const en = {
       transfer_needs_owner: "A transfer waits for you",
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",
+      scan_waits_transfer: "Deposits can't be read until a transfer is over. If it has stopped, mark it as lost: what did arrive is then listed here",
+      deposits_unchecked: 'Some blocks weren\'t checked for deposits. If you sent money then, add it with "Use wallet balance"',
+      deposits_left: 'Not added to the strategy, because the balance was used by hand before. Add it with "Use wallet balance"',
     },
     action: {
       return_to_pot: "Return to pot",
@@ -334,6 +338,7 @@ export const en = {
       add_gas: "Add funds",
       check_rpc: "Check nodes",
       open: "Open",
+      dismiss: "Dismiss",
     },
     settle: {
       pot: "Return the money to the pot?",
@@ -877,6 +882,7 @@ export const en = {
       title: "Use wallet balance",
       source: "Money on the wallet",
       nothing: "Nothing free on this wallet. Money already in pots, unfinished trades and the gas reserve are kept aside.",
+      unread: "{coins}: the latest deposits are still being checked. Try again in a few minutes.",
       amount: "Amount",
       max: "Max",
       runNow: "Buy right away",
@@ -3240,8 +3246,8 @@ export const en = {
           label: "Jupiter API key",
           purpose: "Solana swap quotes.",
           removed: "Solana quotes fall back to the keyless limit at once.",
-          speedKeyless: "Without a key: one quote per {keyless} s, ~{perBuy} s per buy. A free key: one per {keyed} s.",
-          speedKeyed: "With the key: one quote per {keyed} s (without it, {keyless} s).",
+          speedKeyless: "Without a key: 5 swaps at once, then about one per {keyless} s.",
+          speedKeyed: "With the key: as fast as Jupiter allows it.",
         },
         uniswap: {
           label: "Uniswap Trading API key",

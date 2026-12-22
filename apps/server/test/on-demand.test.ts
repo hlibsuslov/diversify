@@ -194,29 +194,29 @@ describe("shutdown", () => {
       vi.fn(async () => new Response("{}", { status: 500 })),
     );
     const { app } = await boot({ DIVERSIFY_AUTH: "none" });
-    const executorTick = vi.spyOn(app.executor, "tick");
+    const executorLook = vi.spyOn(app.store, "dueExecutions");
     const schedulerTick = vi.spyOn(app.scheduler, "tick");
     await app.start();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(executorTick).toHaveBeenCalled();
+    expect(executorLook).toHaveBeenCalled();
     await app.drain(50);
-    const before = [executorTick.mock.calls.length, schedulerTick.mock.calls.length];
+    const before = [executorLook.mock.calls.length, schedulerTick.mock.calls.length];
     await vi.advanceTimersByTimeAsync(120_000);
-    expect([executorTick.mock.calls.length, schedulerTick.mock.calls.length]).toEqual(before);
+    expect([executorLook.mock.calls.length, schedulerTick.mock.calls.length]).toEqual(before);
   });
 
   it("the executor waits for a step in progress and gives up at the timeout", async () => {
     vi.useRealTimers();
     const { app } = await boot({ DIVERSIFY_AUTH: "none" });
-    const busy = (app.executor as unknown as { busy: Set<string> }).busy;
-    busy.add("wallet-1");
+    const busy = (app.executor as unknown as { busy: Map<string, number> }).busy;
+    busy.set("wallet-1", Date.now());
     setTimeout(() => busy.delete("wallet-1"), 120);
     let t = Date.now();
     await app.executor.drain(2000);
     expect(Date.now() - t).toBeGreaterThanOrEqual(100);
     expect(Date.now() - t).toBeLessThan(1000);
 
-    busy.add("wallet-2");
+    busy.set("wallet-2", Date.now());
     t = Date.now();
     await app.executor.drain(150);
     expect(Date.now() - t).toBeGreaterThanOrEqual(140);

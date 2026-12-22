@@ -1,4 +1,4 @@
-import { CHAINS, minBuyOf, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey, type MinBuy, type Token } from "@diversify/shared";
+import { CHAIN_STABLES, CHAINS, minBuyOf, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey, type MinBuy, type Token } from "@diversify/shared";
 import { programFailure, SwapSimulationError, type ProgramFailure } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
@@ -21,6 +21,7 @@ import {
   createTransactionMessage,
   getBase58Decoder,
   getBase64Encoder,
+  isAddress,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
@@ -33,6 +34,8 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   signTransaction,
   isSignature,
+  isSolanaError,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
   signature,
   type Address,
   type Base64EncodedWireTransaction,
@@ -43,6 +46,7 @@ import {
   type SolanaRpcApi,
   type TransactionMessageBytesBase64,
 } from "@solana/kit";
+import { DepositLook, MULTIPLE_ACCOUNTS_MAX } from "./deposit-look.ts";
 import { z } from "zod";
 import {
   DirectUnsupportedError,
@@ -198,6 +202,7 @@ interface LandedEntry {
 const mergeEntries = (a: SignatureEntry[], b: SignatureEntry[]): SignatureEntry[] =>
   [...new Map([...a, ...b].map((e) => [e.signature, e])).values()].sort((x, y) => (x.slot === y.slot ? 0 : x.slot > y.slot ? -1 : 1));
 const TX_FETCH_CONCURRENCY = 6;
+const TX_NOT_YET_MS = 500;
 /** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
 const TX_RETRY_BASE_MS = 30_000;
 const TX_RETRY_MAX_MS = 6 * 3_600_000;
@@ -231,8 +236,8 @@ export interface SolanaDriverOptions {
   jupiterBaseUrl?: string;
   jupiterApiKey?: string;
   /**
-   * Minimum gap between Jupiter requests. Default 2100 ms without an API key (keyless is 0.5 RPS and
-   * returned 429 at 1.2 s spacing) and 1100 ms with one (the free tier is 1 RPS); 0 disables it.
+   * Gap between Jupiter requests while its answers name no limit (jupiter-pace.ts). Default 2100 ms without an API key and 1100 ms with
+   * one; 0 disables pacing.
    */
   jupiterMinIntervalMs?: number;
   /** Cap on the priority fee of a "standard" swap (default 200_000 lamports); economy is capped at 10k, fast at 5x this. */
@@ -290,8 +295,6 @@ const TxPayload = z.object({
 type TxPayload = z.infer<typeof TxPayload>;
 
 const Int = z.union([z.number(), z.bigint()]).transform(Number);
-/** The most accounts one getMultipleAccounts call takes. */
-const MULTIPLE_ACCOUNTS_MAX = 100;
 const MintInfo = z.object({
   parsed: z.object({
     type: z.literal("mint"),
@@ -404,6 +407,7 @@ export class SolanaDriver implements ChainDriver {
   private readonly lastSwapFee = new Map<FeeLevel, { fee: bigint; at: number }>();
   /** One estimate per level at a time: callers that ask while it runs share it instead of queueing their own at Jupiter. */
   private readonly swapFeeInflight = new Map<FeeLevel, Promise<bigint>>();
+  private readonly depositLook = new DepositLook((a) => this.holdings(a), [TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM]);
   /** The SOL→USDC quote the estimates are built on, shared by the three levels while fresh. */
   private estimateQuote: { raw: unknown; at: number } | null = null;
   /** Rent a wallet still needs per token (0 once its account exists, which stays true): kept a minute, 0 for good. */
@@ -435,7 +439,15 @@ export class SolanaDriver implements ChainDriver {
   // ── heights ────────────────────────────────────────────────────────────────
 
   async getSafeHeight(): Promise<bigint> {
-    return send(this.rpc.getSlot({ commitment: this.commitment }));
+    // A scan started by a look has to reach the block the look saw, or it finds nothing.
+    const seen = this.depositLook.touchedSlot();
+    const at = (min: { minContextSlot?: bigint }) => send(this.rpc.getSlot({ commitment: this.commitment, ...min }));
+    if (seen === undefined) return at({});
+    // With no node that far the chain is still fine: its wallets are read up to what there is, and the block at the next scan.
+    return at({ minContextSlot: seen }).catch((err: unknown) => {
+      if (isSolanaError(err, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED)) return at({});
+      throw err;
+    });
   }
 
   async getHead(): Promise<bigint> {
@@ -443,6 +455,26 @@ export class SolanaDriver implements ChainDriver {
   }
 
   // ── deposits ───────────────────────────────────────────────────────────────
+
+  setWatchedTokens(assets: string[]): void {
+    const stables = CHAIN_STABLES[this.chain].map((s) => s.address);
+    this.depositLook.setMints([...new Set([...stables, ...assets])].filter((a) => a !== NATIVE && isAddress(a)));
+  }
+
+  async depositsTouched(wallets: string[]): Promise<boolean> {
+    return this.rpcPool.limitedRecently() ? false : this.depositLook.changed(wallets);
+  }
+
+  /** SOL and token balances: a token account's amount is the 8 bytes from 64 on, for both token programs. */
+  private async holdings(addresses: string[]): Promise<{ slot: bigint; states: (string | null)[] }> {
+    const { context, value } = await send(
+      this.rpc.getMultipleAccounts(
+        addresses.map((a) => address(a)),
+        { encoding: "base64", dataSlice: { offset: 64, length: 8 }, commitment: this.commitment },
+      ),
+    );
+    return { slot: context.slot, states: value.map((a) => (a ? `${a.lamports}:${a.data[0]}` : null)) };
+  }
 
   async scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
     // Background work: a withdrawal or a confirmation waiting for the same endpoint goes first.
@@ -452,7 +484,10 @@ export class SolanaDriver implements ChainDriver {
   private async scan(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
     assertAddress(wallet, "wallet");
     const cursor = fromCursor === null ? null : decodeCursor(fromCursor);
-    const watched = await this.watchedAddresses(wallet);
+    // Every list is read at or past `toHeight`: the cursor moves there, so a node behind it would hide a deposit for good. It refuses
+    // instead ("Minimum context slot has not been reached"), the next one is asked, and with none left the scan fails and the cursor stays.
+    const watched = await this.watchedAddresses(wallet, toHeight);
+    this.depositLook.setAccounts(wallet, watched.slice(1));
 
     if (cursor === null) {
       // No history on the first run: remember where each address stands at toHeight.
@@ -471,10 +506,10 @@ export class SolanaDriver implements ChainDriver {
     const old = toHeight - cursor.height > HISTORY_CHECK_SLOTS;
     let lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
       const known = cursor.sigs[addr];
-      const entries = known ? await this.listSince(addr, known) : null;
+      const entries = known ? await this.listSince(addr, known, toHeight) : null;
       if (entries) return { addr, known, entries, doubtful: false };
       // Without `known` in the next cursor the address goes on by height, instead of asking every node for a signature none has.
-      const byHeight = await this.listSignatures(addr, { afterSlot: cursor.height });
+      const byHeight = await this.listSignatures(addr, { afterSlot: cursor.height }, { minContextSlot: toHeight });
       return { addr, known: undefined, entries: byHeight.entries, doubtful: old && !byHeight.covered };
     });
     let gap = cursor.gap;
@@ -573,7 +608,7 @@ export class SolanaDriver implements ChainDriver {
         };
         await askFirst();
         for (const addr of addrs) {
-          const list = await this.listSignatures(addr, { afterSlot: height }, rpc);
+          const list = await this.listSignatures(addr, { afterSlot: height }, { rpc });
           entries.set(addr, mergeEntries(entries.get(addr) ?? [], list.entries));
           if (list.covered) covered.add(addr);
         }
@@ -591,14 +626,14 @@ export class SolanaDriver implements ChainDriver {
   }
 
   /** The wallet plus its token accounts: a transfer into an existing token account never mentions the owner. */
-  private async watchedAddresses(wallet: string): Promise<string[]> {
+  private async watchedAddresses(wallet: string, minContextSlot: bigint): Promise<string[]> {
     const lists = await Promise.all(
       [TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM].map((programId) =>
         send(
           this.rpc.getTokenAccountsByOwner(
             address(wallet),
             { programId: address(programId) },
-            { encoding: "base64", dataSlice: { offset: 0, length: 0 }, commitment: this.commitment },
+            { encoding: "base64", dataSlice: { offset: 0, length: 0 }, commitment: this.commitment, minContextSlot },
           ),
         ),
       ),
@@ -613,9 +648,9 @@ export class SolanaDriver implements ChainDriver {
    * nothing for a few days would never be scanned again. Null then: the cursor's height bounds the list instead, since everything above
    * it is newer than `known` too.
    */
-  private async listSince(addr: string, known: string): Promise<SignatureEntry[] | null> {
+  private async listSince(addr: string, known: string, minContextSlot: bigint): Promise<SignatureEntry[] | null> {
     try {
-      return (await this.listSignatures(addr, { until: known })).entries;
+      return (await this.listSignatures(addr, { until: known }, { minContextSlot })).entries;
     } catch (err) {
       if (!isPrunedSignature(err)) throw err;
       return null;
@@ -623,14 +658,15 @@ export class SolanaDriver implements ChainDriver {
   }
 
   /** Signatures newer than `until` (or above `afterSlot`), newest first. `covered`: the list also held one at or below `afterSlot`. */
-  private async listSignatures(addr: string, bound: { until: string } | { afterSlot: bigint }, rpc: SolanaRpc = this.rpc) {
+  private async listSignatures(addr: string, bound: { until: string } | { afterSlot: bigint }, at: { rpc?: SolanaRpc; minContextSlot?: bigint } = {}) {
     const out: SignatureEntry[] = [];
     let before: ReturnType<typeof signature> | undefined;
     for (;;) {
       const page = await send(
-        rpc.getSignaturesForAddress(address(addr), {
+        (at.rpc ?? this.rpc).getSignaturesForAddress(address(addr), {
           commitment: this.commitment,
           limit: SIGNATURE_PAGE,
+          ...(at.minContextSlot === undefined ? {} : { minContextSlot: at.minContextSlot }),
           ...("until" in bound ? { until: signature(bound.until) } : {}),
           ...(before ? { before } : {}),
         }),
@@ -657,7 +693,10 @@ export class SolanaDriver implements ChainDriver {
 
   private async fetchTransaction(sig: string): Promise<ParsedTransaction> {
     // maxSupportedTransactionVersion 1 (not 0): mainnet carries v1 transactions, which the RPC refuses to return at 0.
-    const tx = await send(this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
+    const ask = () => send(this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
+    // Listed by one node, asked of another that may be a block behind (this call takes no `minContextSlot`): once more, usually of the
+    // next node, before the deposit is set aside for TX_RETRY_BASE_MS.
+    const tx = (await ask()) ?? (await new Promise((resolve) => setTimeout(resolve, TX_NOT_YET_MS)).then(ask));
     if (!tx) throw new TxNotReturnedError(sig);
     return tx;
   }
@@ -1086,8 +1125,9 @@ export class SolanaDriver implements ChainDriver {
 
   /**
    * The 5000-lamport signature fee plus the priority fee of a typical swap (100k CU) at `level`, read from
-   * Jupiter's own fee-market estimate and clamped to the level's cap. Only the fee: the rent for a token
-   * account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
+   * Jupiter's own fee-market estimate and clamped to the level's cap. Not from the RPC's getRecentPrioritizationFees: asked for the same
+   * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
+   * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
    */
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
     return (await this.estimateSwapFeeDetail(level)).total;
@@ -1121,7 +1161,7 @@ export class SolanaDriver implements ChainDriver {
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
     const priority = this.swapPriority(level);
-    // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows one call in 2 s).
+    // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows few).
     if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= FEE_ESTIMATE_TTL_MS) {
       const q = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
       this.estimateQuote = { raw: q.raw, at: Date.now() };
@@ -2449,6 +2489,9 @@ export class RpcPool {
         this.record(endpoint, method, "rate_limited");
         return { kind: "refused", res };
       }
+      // Alive, only behind (-32016, "Minimum context slot has not been reached"): the next node is asked, this one is not marked down.
+      // Number(): the transport reads whole numbers as bigint.
+      if (Number((res as { error?: { code?: number | bigint } } | null)?.error?.code) === -32016) return { kind: "refused", res };
       endpoint.breaker.success();
       endpoint.cooldownUntil = 0;
       this.record(endpoint, method, "ok");

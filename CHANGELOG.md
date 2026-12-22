@@ -9,6 +9,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (deposit scan on EVM chains)
+
+- A wallet that fell further behind than the nodes keep logs (about 75 minutes on BNB Chain with the default public nodes) catches up
+  again. If its balances show that nothing arrived in the blocks no node keeps, it moves on by itself; otherwise you are told once, with
+  the blocks and the amount beyond the books, and it stays in the Books window until you use the wallet balance or dismiss it. An own RPC
+  with archive logs avoids this.
+- A node that serves no logs is no longer asked for them, and its refusal no longer hides the error of the node that does. Nodes with a
+  short range limit are asked in smaller pieces.
+- One wallet that can't be read no longer makes its whole chain look broken, and a failing scan is reported once, not every minute.
+- "Use wallet balance" and one-time runs leave out money that has just arrived and is about to be credited as a deposit, so it can't be
+  credited twice. When that can't be told yet, they ask you to try again in a few minutes.
+- A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
+  What is left of them is shown in the Books window until you use or dismiss it.
+- While a move between chains is unfinished, the scan of its wallets does not skip blocks nobody can read: the Books window names the
+  wallet; if the transfer has stopped, mark it as lost, and what did arrive is listed there.
+- A strategy turned on, or money claimed, while a one-time run is being prepared can no longer have the same money counted twice.
+
 ### Fixed (moves between chains, after the last review)
 
 - A step working from an old reading of a move can't end it and give its money back once the deposit is signed or sent; a deposit that

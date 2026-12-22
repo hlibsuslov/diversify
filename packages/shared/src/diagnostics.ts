@@ -336,16 +336,22 @@ export const StuckReason = z.enum([
   "transfer_slow",
   /** The deposit scan of a chain keeps failing. */
   "scan_failing",
+  /** Blocks no node keeps may hold what an unfinished transfer paid: the wallet's scan goes on once it is over. */
+  "scan_waits_transfer",
+  /** Blocks no node keeps any more were not read for deposits; `amount` is what the wallet holds beyond the books. */
+  "deposits_unchecked",
+  /** Deposits a strategy did not pick up when turned on, because the balance was used by hand since; `amount` is what is free of them. */
+  "deposits_left",
 ]);
 export type StuckReason = z.infer<typeof StuckReason>;
 
 /** The one thing the owner can do about it. */
-export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open"]);
+export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open", "dismiss"]);
 export type StuckAction = z.infer<typeof StuckAction>;
 
 /** An operation beyond the age that is normal for its state, and the money it claims. */
 export const StuckOperation = z.object({
-  /** The execution, the bridge operation, or (scan) the chain. */
+  /** The execution, the bridge operation, or (scan) the chain, the wallet or the recorded gap. */
   id: z.string(),
   kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
   reason: StuckReason,
@@ -392,6 +398,17 @@ export const UnbackedMoney = z.object({
 });
 export type UnbackedMoney = z.infer<typeof UnbackedMoney>;
 
+/** Whether a background loop of the engine still goes round. */
+export const LoopHealth = z.object({
+  /** scheduler, executor, bridge, lane_funder, or deposits:<chain>. */
+  loop: z.string(),
+  /** Seconds since its last round ended; null: none has since the start (or the chain has no wallet to scan). */
+  lastTickAgeSec: z.number().nullable(),
+  /** Seconds its oldest step has been open (a buy's step, a wallet's scan); minutes mean that it hangs. Null: none is open. */
+  oldestStepSec: z.number().nullable(),
+});
+export type LoopHealth = z.infer<typeof LoopHealth>;
+
 /** The last scheduled check of every strategy's books (engine/books.ts). */
 export const BooksReport = z.object({
   /** Null before the first check. */
@@ -403,5 +420,7 @@ export const BooksReport = z.object({
   mismatches: z.array(BooksMismatch),
   stuck: z.array(StuckOperation),
   unbacked: z.array(UnbackedMoney),
+  /** The engine's loops at the moment of the request, not of the check; absent from older servers. */
+  loops: z.array(LoopHealth).optional(),
 });
 export type BooksReport = z.infer<typeof BooksReport>;

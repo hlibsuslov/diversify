@@ -10,12 +10,13 @@ import { isRemoteLane, laneBasket, laneOfWallet, laneViews, triggerAssetsOn } fr
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { assertRead, assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
+import { takeFromScanGap } from "../engine/scan-gaps.ts";
 
 /**
  * One-time runs: one batch of a strategy's basket from money already on its wallet, without switching the strategy on.
@@ -357,6 +358,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     const unread = check.blockers.find((b) => b.code === "balances_unavailable");
     if (unread) throw new HttpError(503, unread.code, unread.message, unread.nextAction);
     const source = check.funding.find((f) => f.asset === asset);
+    assertRead(source);
     if (!source || BigInt(source.available) === 0n) {
       throw new HttpError(
         409,
@@ -501,7 +503,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       // A second execute that waited for this turn behind the first finds the run started: nothing more to do, the same answer.
       if (app.store.getRun(view.id)?.status !== "confirmed") return null;
       // The wallet's free balance is read inside its turn, like a funding: what another request credited is already counted.
-      const source = (await fundingSources(app, lane)).find((f) => f.asset === view.bounds.asset);
+      const source = (await fundingSources(app, lane, view.bounds.asset)).find((f) => f.asset === view.bounds.asset);
       if (!source || BigInt(source.available) < amount) supersede(`only ${source?.available ?? "0"} of the asset is free on the wallet now`);
       const plan = await app.scheduler.planRun(lane, virtualCredit(view.id, lane, view.bounds.asset, amount), stored.ownerForced);
       if (typeof plan === "string") supersede(plan);
@@ -520,6 +522,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
         app.store.transaction(() => {
           // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
           if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
+          assertStillFree(app, w, source!);
           const creditId = `run-${view.id}`;
           app.store.addCredit({
             id: creditId,
@@ -530,6 +533,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
             amount: amount.toString(),
             note: `One-time run ${view.id}`,
           });
+          takeFromScanGap(app.store, w.id, view.bounds.asset, amount);
           // All of it, as a funding: what the run doesn't buy stays in the pot. Its buys are this money, so they don't count again.
           if (key) countKeyFunding(app.store, creditId, { keyId: key.keyId, mode: view.bounds.mode, usd });
           auditKeyFunding(app, req, s, { walletId: w.id, asset: view.bounds.asset, amount, runId: view.id });
