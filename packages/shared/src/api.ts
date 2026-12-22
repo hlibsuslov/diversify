@@ -1424,7 +1424,7 @@ export type CloseTokenAccountsResult = z.infer<typeof CloseTokenAccountsResult>;
 export const CrossChainSettings = z.object({
   /** Execution of bridge operations. Off: the planner still previews, nothing is ever signed for a bridge. */
   enabled: z.boolean(),
-  /** A route whose bridge fee is above this share of the amount (percent) is refused. */
+  /** A route that costs more than this share of the amount (percent) is refused; a lane transfer's cost includes its network fee (ADR 0011). */
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),

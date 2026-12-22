@@ -6,6 +6,7 @@ import type { CctpSupport } from "../chains/cctp/config.ts";
 import type { ChainDriver, PreparedTx } from "../chains/types.ts";
 import { laneBatchId, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
+import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
 import { HELD_NOTE } from "./lane-holds.ts";
 import {
   BridgeRefusal,
@@ -77,6 +78,7 @@ export interface RelayAdapterDeps {
   store: Store;
   chains: { get(chain: ChainKey): ChainDriver };
   client: Pick<RelayClient, "status">;
+  prices: OriginGasDeps["prices"];
   now?: () => number;
 }
 
@@ -86,9 +88,11 @@ export class RelayBridgeAdapter implements BridgeAdapter {
   private store: Store;
   private chains: RelayAdapterDeps["chains"];
   private client: RelayAdapterDeps["client"];
+  private prices: RelayAdapterDeps["prices"];
   private clock: () => number;
 
   constructor(deps: RelayAdapterDeps) {
+    this.prices = deps.prices;
     this.store = deps.store;
     this.chains = deps.chains;
     this.client = deps.client;
@@ -156,6 +160,9 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const sum = credits.reduce((total, c) => total + BigInt(c.amount), 0n);
     if (credits.length === 0 || sum !== BigInt(op.amount)) throw new SourceRefusal("The transfer's amount is not the sum of the credits it consumed");
 
+    // Fees may have risen since the quote was taken. One that can't be read now is not a refusal: the step is tried again.
+    const ownGasUsd = await originGasUsd({ chains: this.chains, prices: this.prices }, op.sourceChain, op.sourceAsset);
+    if (ownGasUsd === null) throw new Error(`The network fee on ${CHAINS[op.sourceChain].name} can't be read, so the transfer's cost is unknown`);
     const verdict = await verifyRelayQuote(lane.quote.raw, {
       ...relayMoveOf({
         sourceChain: op.sourceChain,
@@ -167,6 +174,7 @@ export class RelayBridgeAdapter implements BridgeAdapter {
         destAddress: w.dest,
       }),
       maxFeePct: this.store.getSettings().crossChain.maxBridgeFeePct,
+      ownGasUsd,
       now: Math.floor(this.clock() / 1000),
     });
     if (!verdict.ok) throw new SourceRefusal(`Relay's quote no longer passes (${verdict.code}): ${verdict.reason}`);

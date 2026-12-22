@@ -25,6 +25,7 @@ const flip = (on: boolean) => w.rig.call<Strategy>("PATCH", `/api/strategies/${w
 const makeFunder = (world: { rig: DirectWorld["rig"] }, relay = new FakeRelay()) =>
   new LaneFunder({
     store: world.rig.app.store,
+    prices: world.rig.app.prices,
     chains: world.rig.app.chains,
     scheduler: world.rig.app.scheduler,
     vault: { unlocked: true },
@@ -213,6 +214,7 @@ describe("a strategy that was off with stranded money before this version", () =
     const upgraded = new Store(db);
     await new LaneFunder({
       store: upgraded,
+      prices: app.prices,
       chains: app.chains,
       scheduler: app.scheduler,
       vault: { unlocked: true },

@@ -176,6 +176,8 @@ export const BridgeLanePlan = z.object({
     expiresAt: z.number().int(),
     /** Unix ms by our clock when the quote arrived (a quote has no timestamp of its own). */
     quotedAt: z.number().int(),
+    /** The origin network fee counted against the owner's limit, USD (ADR 0011); absent from transfers made before it was counted. */
+    networkFeeUsd: z.number().optional(),
     raw: z.unknown(),
   }),
 });

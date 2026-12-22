@@ -24,6 +24,9 @@ share was still set aside for the other chain, and nothing could ever carry it t
    A transfer already approved or sent keeps its credits; whatever it gives back is free money. The same is done once for a strategy
    that was already off with money set aside.
 5. **Turning it on** splits only deposits planned from then on.
+6. **The bridge fee limit covers the full cost of a lane transfer**, the origin network fee included. The owner's approval of a proposal
+   and every signature are held to the same rule. A CCTP transfer the owner plans by hand is not: its limit stays on the protocol fee,
+   because the owner names the amount and approves that exact plan.
 
 ## Consequences
 

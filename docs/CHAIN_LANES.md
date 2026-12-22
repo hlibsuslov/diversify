@@ -39,7 +39,9 @@ These hold in every phase. A change that breaks one is a bug.
    unwrapped. A position on one chain stays there.
 4. **Local first.** A lane's share that is already on its chain never moves. A deposit's own chain buys at once, as today.
 5. **Bounded cost, never raised.** A transfer moves only when a quote read right before signing costs at most
-   `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The model in this document decides only *when to ask*; the
+   `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The cost is what the quote keeps plus the origin network fee: the
+   quote's figure or our own estimate (`engine/lane-gas.ts`), whichever is larger, in the funder, when the owner approves and before every
+   signature. A fee that can't be read is never taken as zero: the money waits. The model in this document decides only *when to ask*; the
    fresh quote decides. Nothing raises a limit on its own.
 6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and

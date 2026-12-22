@@ -26,6 +26,7 @@ async function boot(items?: Parameters<typeof laneWorld>[0]) {
   relay = new FakeRelay();
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault: { unlocked: true },
@@ -73,6 +74,7 @@ describe("a deposit below minDepositUsd, on a strategy with lanes", () => {
     deposit(40);
     const offline = new LaneFunder({
       store: store(),
+      prices: w.rig.app.prices,
       chains: w.rig.app.chains,
       scheduler: w.rig.app.scheduler,
       vault: { unlocked: true },
