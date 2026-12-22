@@ -913,7 +913,7 @@ export const uk: typeof en = {
     schedule: {
       perDeposit: "Одразу після кожного депозиту",
       threshold: "Коли накопичення сягне {amount}",
-      thresholdPerChain: "Коли накопичення мережі сягне {amount}",
+      thresholdPerChain: "Від {amount} у мережі",
       hourly: "Щогодини",
       daily: "Щодня о {time} UTC",
       weekly: {

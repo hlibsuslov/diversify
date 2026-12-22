@@ -915,7 +915,7 @@ export const en = {
     schedule: {
       perDeposit: "Right after each deposit",
       threshold: "When the pot reaches {amount}",
-      thresholdPerChain: "When a chain's pot reaches {amount}",
+      thresholdPerChain: "At {amount} per chain",
       hourly: "Every hour",
       daily: "Every day at {time} UTC",
       weekly: {
