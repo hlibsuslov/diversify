@@ -1,6 +1,6 @@
 # ADR 0012: The asset catalog: what a token follows, and what is not offered
 
-- Status: accepted
+- Status: proposed
 - Date: 2026-12-22
 - Scope: `packages/shared/src` (`asset-catalog.ts`, `asset-rows.ts`, `funds.ts`, `share-identity.ts`, `placement.ts`),
   `apps/server/src/tokens` (`funds.ts`, `providers/xstocks.ts`), `apps/server/src/engine/asset-catalog.ts`
