@@ -40,7 +40,7 @@ export const costWithPct = (pct: number, buyUsd: number): string => `${costUsdTe
 
 /**
  * The state in one phrase: the winner, how much more a fitting one costs, or the one reason an option can't be picked. Null for one
- * not measured, or whose market is closed: its liquidity chip says so.
+ * not measured, or whose venue is closed: its liquidity chip says so.
  */
 export function stateText(o: PlacementOption, best: PlacementOption | undefined, t: Translate, buyUsd: number): string | null {
   if (o.state === "best") return t("compare.best");
@@ -48,7 +48,8 @@ export function stateText(o: PlacementOption, best: PlacementOption | undefined,
     const more = best?.costPct.total != null && o.costPct.total !== null ? o.costPct.total - best.costPct.total : 0;
     return more >= 0.005 ? t("compare.more", { cost: costUsdText(more, buyUsd) }) : t("compare.fine");
   }
-  if (!o.why || o.why.code === "not_measured" || o.why.code === "outdated" || o.why.code === "market_closed") return null;
+  if (!o.why || o.why.code === "not_measured" || o.why.code === "outdated") return null;
+  if (o.why.code === "market_closed") return o.costPct.total === null ? null : t("compare.measuredClosed");
   const { code, usd, pct } = o.why;
   // A figure the server doesn't know leaves the sentence that needs none.
   if ((code === "too_large" || code === "small_pools") && usd === null) return t("compare.why.no_market");
@@ -74,6 +75,15 @@ export function splitOptions(options: readonly PlacementOption[], current?: Toke
   const failing = options.filter((o) => o.state === "fails" && !sameToken(o, current));
   if (failing.length <= FAILS_SHOWN) return { shown: [...options], folded: [] };
   return { shown: options.filter((o) => !failing.includes(o)), folded: failing };
+}
+
+/** Why nothing is recommended, in one line. */
+export function noneText(placement: Placement, t: Translate): string {
+  const waiting = placement.options.filter((o) => o.eligible === null);
+  const all = (code: string) => waiting.length > 0 && waiting.every((o) => o.why?.code === code && o.costPct.total !== null);
+  if (all("market_closed")) return t("baskets.finder.noneClosed");
+  if (all("no_share_price")) return t("baskets.finder.noneNoPrice");
+  return t(waiting.length > 0 ? "baskets.finder.noneYet" : "baskets.finder.noneFits");
 }
 
 export function legendText(placement: Placement, moving: boolean, t: Translate): string {

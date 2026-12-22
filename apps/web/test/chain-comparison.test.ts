@@ -1,7 +1,16 @@
 /** The words of the chain comparison: one state and one reason per option, and nothing claimed that wasn't measured. */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Placement, PlacementOption } from "@diversify/shared";
-import { compareRequest, costUsdText, costWithPct, legendText, noteText, splitOptions, stateText } from "../src/components/common/chain-comparison-model.ts";
+import {
+  compareRequest,
+  costUsdText,
+  costWithPct,
+  legendText,
+  noneText,
+  noteText,
+  splitOptions,
+  stateText,
+} from "../src/components/common/chain-comparison-model.ts";
 import { placementLine } from "../src/features/baskets/row-placement.tsx";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
@@ -54,6 +63,17 @@ describe("state", () => {
     expect(stateText(fails("too_large", 100), best, t, 100)).toBe("Fills up to $100");
     expect(stateText(fails("network_fee", 12), best, t, 100)).toBe("Fee needs a $12+ buy");
     expect(stateText(fails("small_pools"), best, t, 100)).toBe("No market");
+  });
+
+  it("a stock quoted while its market is closed says so, and why nothing is recommended", () => {
+    const at = (code: "market_closed" | "no_share_price", total: number | null = 0.4) =>
+      option({ state: "unmeasured", eligible: null, why: { code, usd: null, pct: null, text: "" }, costPct: { impact: total, network: 0, funding: 0, total } });
+    expect(stateText(at("market_closed"), undefined, t, 5)).toBe("Measured while the market is closed");
+    expect(stateText(at("market_closed", null), undefined, t, 5)).toBeNull();
+    const none = (...options: PlacementOption[]) => noneText({ options } as Placement, t);
+    expect(none(at("market_closed"))).toBe("Nothing recommended now: measured while the market is closed.");
+    expect(none(at("no_share_price"))).toBe("Nothing recommended: no current share price to check against.");
+    expect(none(at("market_closed"), at("market_closed", null))).toBe("Nothing recommended yet: some options need a check.");
   });
 
   it("an option not measured leaves it to its liquidity chip", () => {

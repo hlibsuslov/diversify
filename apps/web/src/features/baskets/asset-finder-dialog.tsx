@@ -29,7 +29,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { ErrorState, LoadingRows } from "@/components/common/states";
-import { costWithPct, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
+import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
 import { sizeText } from "@/components/common/liquidity-chip-model";
 import { useAssetCatalog, usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
@@ -295,7 +295,7 @@ function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow;
       : status.kind === "fine"
         ? t("baskets.finder.enough", { usd })
         : status.kind === "closed"
-          ? t("baskets.finder.marketClosed")
+          ? t(cost ? "compare.measuredClosed" : "baskets.finder.marketClosed")
           : status.kind === "queued" && status.position !== null
             ? t("baskets.finder.measuring", { position: status.position })
             : status.kind === "blocked"
@@ -536,7 +536,7 @@ function PlacementResult({ placement, moving, add }: { placement: Placement; mov
               what: `${optionWho(recommended)} · ${chainName(recommended.chain)}`,
               cost: costWithPct(recommended.costPct.total ?? 0, placement.buyUsd),
             })
-          : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
+          : noneText(placement, t)}
       </p>
       <ChainComparison placement={placement} moving={moving} {...(add && { action: (o: PlacementOption) => <AddOption option={o} add={add} /> })} />
     </div>

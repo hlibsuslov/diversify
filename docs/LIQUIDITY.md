@@ -121,8 +121,8 @@ MCP `get_tradability` and in the liquidity chip's table):
 | EXCESSIVE_PRICE_IMPACT | impact over the limit (default 3%), or selling straight back loses more than twice it | thin |
 | NO_BUY_ROUTE | the buy quote failed for a reason of the token (failure class "asset", `engine/failure.ts`): no route (Jupiter `NO_ROUTES_FOUND`, `COULD_NOT_FIND_ANY_ROUTE`, EVM no route), a token Jupiter calls `TOKEN_NOT_TRADABLE`, any other 4xx refusal of the request (`quote_rejected`, e.g. an amount below the venue's minimum) or a token account it can't open. So it does not always mean "no market" | no_buy_quote (softer than no_market) |
 | NO_SELL_ROUTE | the buy quotes, and the sale back failed for any reason other than a venue outage or a closed market | no_sell |
-| MARKET_CLOSED | the venue or the reference says the market is closed | market_closed |
-| REFERENCE_PRICE_UNAVAILABLE | quotes exist, but no current share price | no_reference |
+| MARKET_CLOSED | the venue or the reference says the market is closed. Quoted both ways, the size keeps its cost: profile, slice cap and comparison read it, and placement says "measured while the market is closed" | market_closed |
+| REFERENCE_PRICE_UNAVAILABLE | quotes exist, but no current share price; their cost is kept as above | no_reference |
 | PROVIDER_UNAVAILABLE | a venue failed (429, 5xx, timeout) or one that might route couldn't be reached | provider_down |
 | HALTED | the catalog marks the issuer's halt | halted |
 | UNKNOWN | a size below the stablecoin's unit, or an unclassified error | unknown |

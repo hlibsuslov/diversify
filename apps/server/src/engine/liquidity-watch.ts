@@ -7,6 +7,7 @@ import {
   liquidityRefreshMs,
   measurementCovers,
   NO_FILL_STATUSES,
+  quotedBothWays,
   normalizeAsset,
   ownSizeUsd,
   type ChainKey,
@@ -112,6 +113,8 @@ interface Row {
 
 const ORDER = "ORDER BY priority, queued_at, rowid";
 const unanswered = (s: Tradability["sizes"][number]) => s.status === "PROVIDER_UNAVAILABLE";
+/** The venue is shut: it said nothing about the token. */
+const shut = (s: Tradability["sizes"][number]) => s.status === "MARKET_CLOSED" && !quotedBothWays(s);
 const sizesOf = (row: Row): number[] => JSON.parse(row.sizes) as number[];
 const missingOf = (row: Row): number[] | null => (row.missing === null ? null : (JSON.parse(row.missing) as number[]));
 
@@ -122,7 +125,7 @@ function addSize(sizes: number[], usd: number): number[] {
 
 /**
  * One measurement out of the last one and a new one (ADR 0007, partial profiles). A full measurement keeps from the last one only
- * the sizes it asked about and the venue didn't answer, and only when they are less than a day old; a retry of missing sizes keeps
+ * the sizes it asked about and the venue didn't answer or was shut for, and only when they are less than a day old; a retry of missing sizes keeps
  * everything else of the last one. Sizes past the first one that doesn't fill are dropped (the ladder stops there). Each size keeps
  * when it was quoted; the measurement's own time is the oldest of them. Null when no size is answered at all.
  */
@@ -132,8 +135,8 @@ export function mergeMeasurement(prev: Tradability | null, next: Tradability, re
   if (retry && prev) for (const s of prev.sizes) bySize.set(s.usd, { ...s, checkedAt: at(s, prev) });
   for (const s of next.sizes) {
     const old = prev?.sizes.find((p) => p.usd === s.usd);
-    const young = old !== undefined && prev !== null && !unanswered(old) && now - Date.parse(at(old, prev)) < LIQUIDITY_CAP_MAX_AGE_MS;
-    if (!unanswered(s)) bySize.set(s.usd, { ...s, checkedAt: at(s, next) });
+    const young = old !== undefined && prev !== null && !unanswered(old) && !shut(old) && now - Date.parse(at(old, prev)) < LIQUIDITY_CAP_MAX_AGE_MS;
+    if (!unanswered(s) && !(shut(s) && young)) bySize.set(s.usd, { ...s, checkedAt: at(s, next) });
     else if (young && prev) bySize.set(s.usd, { ...old, checkedAt: at(old, prev) });
     else if (!bySize.has(s.usd)) bySize.set(s.usd, { ...s, checkedAt: at(s, next) });
   }
@@ -329,7 +332,9 @@ export class LiquidityWatch {
     if (last === null) return true;
     const now = this.now();
     const age = now.getTime() - Date.parse(last.checkedAt);
-    const ttl = w.priority === PRIORITY.buySoon ? Math.min(liquidityRefreshMs(last), P0_MAX_AGE_MS) : liquidityRefreshMs(last);
+    // Outside the session a stock isn't measured again by its class: the night's quotes have no share price to be checked against.
+    const byClass = w.stock && !isUsMarketOpen(now) ? LIQUIDITY_CAP_MAX_AGE_MS : liquidityRefreshMs(last);
+    const ttl = w.priority === PRIORITY.buySoon ? Math.min(byClass, P0_MAX_AGE_MS) : byClass;
     if (age >= ttl) return true;
     // Every size: a large one that failed covers itself, and says nothing about a smaller one.
     if (w.own.some((usd) => !measurementCovers(last, usd, w.maxCostPct))) return true;

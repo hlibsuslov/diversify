@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
 import { FUND_TICKERS, type FundInfo, fundOf } from "./funds.ts";
-import { NO_FILL_STATUSES, type SizeAssessment, type Tradability } from "./tradability.ts";
+import { NO_FILL_STATUSES, NO_SHARE_PRICE_STATUSES, quotedBothWays, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
 /**
@@ -277,7 +277,8 @@ export function placementQuote(
   const covering = sizes.find((x) => x.usd >= buyUsd) ?? sizes.at(-1)!;
   const below = sizes.filter((x) => x.usd < buyUsd).at(-1);
   const s = below && sizeFails(covering, maxCostPct) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, maxCostPct) ? below : covering;
-  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: buyCostPct(s), venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+  const costs = quotedBothWays(s) || NO_FILL_STATUSES.has(s.status);
+  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: costs ? buyCostPct(s) : null, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
 }
 
 /** The quote's cost is this buy's: its size covers the buy, and either fits or is close enough to prove that the buy doesn't. */
@@ -290,7 +291,7 @@ export function quotesBuy(q: PlacementCandidate["quote"], buyUsd: number, maxCos
 /** A measured size that doesn't fill, or fills over the cost limit. One that wasn't answered fails nothing. */
 export function sizeFails(s: z.infer<typeof SizeAssessment>, maxCostPct: number): boolean {
   if (NO_FILL_STATUSES.has(s.status)) return true;
-  const cost = s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS" ? buyCostPct(s) : null;
+  const cost = quotedBothWays(s) ? buyCostPct(s) : null;
   return cost !== null && cost > maxCostPct;
 }
 
@@ -465,6 +466,12 @@ const statusWords = (status: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** Why a quoted stock is not recommended. */
+const NO_SHARE_TEXT: Record<string, string> = {
+  MARKET_CLOSED: "measured while the market is closed",
+  REFERENCE_PRICE_UNAVAILABLE: "with no current share price",
+};
+
 function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: RankedPlacement["costPct"] } {
   const r = ctx.rules;
   const checks: PlacementCheck[] = [];
@@ -487,10 +494,13 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const q = c.quote;
   const fresh = q !== null && Date.parse(ctx.now) - Date.parse(q.checkedAt) <= r.maxQuoteAgeHours * 3_600_000;
   const tradable = q !== null && (q.status === "TRADABLE" || q.status === "TRADABLE_WITH_LIMITS");
+  // Quoted, without a current share price: what it costs is said, and it is not recommended.
+  const noShare = q !== null && NO_SHARE_PRICE_STATUSES.has(q.status) && q.oneWayCostPct !== null;
   // Too much at a size above one buy: the buy itself is not measured, which is not a failure.
   const above = q !== null && !provesFailure(q.sizeUsd, ctx.buyUsd, false);
   if (!q) checks.push({ code: "assessed", ok: null, text: "Not assessed yet" });
   else if (!fresh) checks.push({ code: "assessed", ok: null, text: "The assessment is old" });
+  else if (noShare) checks.push({ code: "assessed", ok: null, text: `Quoted at ${usd(q.sizeUsd)}, ${NO_SHARE_TEXT[q.status]}` });
   else if (!tradable)
     checks.push({ code: "assessed", ok: NO_FILL_STATUSES.has(q.status) && !above ? false : null, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
@@ -509,7 +519,9 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
         ? { code: "liquidity", ok: null, text: `No fill at ${usd(q.sizeUsd)}; not measured at ${usd(ctx.buyUsd)} yet` }
         : NO_FILL_STATUSES.has(q.status)
           ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
-          : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
+          : noShare
+            ? { code: "liquidity", ok: null, text: `Fills ${usd(q.sizeUsd)}, ${NO_SHARE_TEXT[q.status]}` }
+            : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
     );
   else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
   else if (!trusted)
@@ -520,7 +532,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
     });
   else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
 
-  const quoted = tradable && fresh ? q.oneWayCostPct : null;
+  const quoted = (tradable || noShare) && fresh ? q.oneWayCostPct : null;
   // Another size's cost is no price for this buy: it can fail the buy, never stand for what it costs.
   const sized = quotesBuy(q, ctx.buyUsd, r.maxOneWayCostPct);
   const impact = sized ? quoted : null;
@@ -612,7 +624,10 @@ export function placementReason(options: RankedPlacement[]): string {
     const where = `${best.symbol}${best.issuer ? ` (${best.issuer})` : ""} on ${best.chain}`;
     return `${where}: about ${pct(c.total ?? 0)} per buy (impact ${pct(c.impact ?? 0)}, network ${pct(c.network ?? 0)}, moving money ${pct(c.funding ?? 0)}), and it passes every rule`;
   }
-  if (options.some((o) => o.eligible === null)) return "None can be recommended yet: assess the options marked unknown (get_tradability)";
+  const untold = options.filter((o) => o.eligible === null);
+  const noShare = Object.values(NO_SHARE_TEXT).find((why) => untold.every((o) => o.checks.some((c) => c.code === "assessed" && c.text.endsWith(why))));
+  if (untold.length > 0 && noShare) return `None can be recommended now: ${noShare}`;
+  if (untold.length > 0) return "None can be recommended yet: assess the options marked unknown (get_tradability)";
   return options.length ? "No option passes every rule at this buy size" : "No token of this asset is in the catalog";
 }
 

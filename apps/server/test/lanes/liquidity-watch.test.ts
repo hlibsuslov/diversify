@@ -289,6 +289,37 @@ describe("tokenized stocks (ADR 0007)", () => {
   });
 });
 
+describe("a stock's night", () => {
+  const EVENING = new Date("2026-12-16T22:00:00Z"); // 17:00 in New York
+  it("doesn't spend the budget on a stock measured in the last session, whatever its class; after a day it does", () => {
+    const thin = token("solana", SOL, true);
+    const coin = token("ethereum", addr(0x730));
+    for (const [chain, t] of [
+      ["solana", thin],
+      ["ethereum", coin],
+    ] as const)
+      app.store.setKv(`tradability:${chain}:${t}`, tradability(chain, t, WED_OPEN, "EXCESSIVE_PRICE_IMPACT"));
+    const w = watch(assessing(measure));
+    clock = EVENING;
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: coin })).toBe("queued");
+    clock = new Date("2026-12-17T14:00:00Z"); // 09:00, 23 h later
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("fresh");
+    clock = new Date("2026-12-19T15:00:00Z"); // Saturday
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("queued");
+  });
+
+  it("a venue that is shut doesn't erase what it quoted less than a day ago", () => {
+    const prev = deep("solana", SOL, WED_OPEN);
+    const shut = tradability("solana", SOL, EVENING, "MARKET_CLOSED", [...LIQUIDITY_LADDER_USD]);
+    for (const s of shut.sizes) s.roundTripCostPct = null;
+    const merged = mergeMeasurement(prev, shut, false, EVENING.getTime())!;
+    expect(merged.sizes.map((s) => s.status)).toEqual(prev.sizes.map((s) => s.status));
+    expect(merged.checkedAt).toBe(WED_OPEN.toISOString());
+    expect(mergeMeasurement(prev, shut, false, SAT.getTime())!.status).toBe("MARKET_CLOSED");
+  });
+});
+
 describe("priorities", () => {
   it("about to be bought, then the baskets, then what was looked at; in order of arrival within each", async () => {
     const [a, b, c, d] = [0x730, 0x731, 0x732, 0x733].map((n) => token("ethereum", addr(n)));
