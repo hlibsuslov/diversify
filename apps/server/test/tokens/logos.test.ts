@@ -154,6 +154,9 @@ describe("logos through the catalog's syncs", () => {
           symbol: "TSLAx",
           name: "Tesla xStock",
           underlyingSymbol: "TSLA",
+          underlyingIsin: "US88160R1014",
+          isin: "CH1412858490",
+          isTradingHalted: false,
           logo: "https://xstocks-metadata.backed.fi/logos/tokens/TSLAx.png",
           deployments: [{ address: `svm:${TSLAX_SOL}`, network: "Solana" }],
         };

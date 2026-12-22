@@ -637,6 +637,16 @@ export const EVENTS: ServerTextTable = [
     "it would change the kind of {n} known tickers",
   ],
   [
+    "xstocks: {n:num} tokens came without their ticker, ISIN or halt",
+    "у списку xStocks {n} токенів без тикера, ISIN чи позначки зупинки",
+    "{n} tokens in xStocks' list came without their ticker, ISIN or halt",
+  ],
+  [
+    "a second token for the share of {symbol}, with no second source yet",
+    "другий токен тієї самої акції, що й {symbol}, ще без підтвердження з другого джерела",
+    "a second token for the same share as {symbol}, not confirmed by a second source yet",
+  ],
+  [
     "xstocks-listings: {n:num} xStocks are missing, the list was cut",
     "у списку xStocks бракує {n} токенів: він неповний",
     "{n} tokens are missing from xStocks' list: it was cut",

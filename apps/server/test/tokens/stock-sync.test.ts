@@ -1,4 +1,4 @@
-import type { ChainKey, StockInfo } from "@diversify/shared";
+import { type ChainKey, sameShare, type StockInfo } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainRegistry } from "../../src/chains/registry.ts";
 import { openDb } from "../../src/db/db.ts";
@@ -35,6 +35,8 @@ let store: Store;
 let catalog: TokenCatalog;
 let lists: { v1: Node[] | null; v2: unknown[]; ondo: unknown[] | null };
 let calls: string[];
+/** Addresses whose decimals the chain doesn't say. */
+let mute: Set<string>;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
@@ -44,12 +46,13 @@ beforeEach(() => {
   store = new Store(openDb(":memory:"));
   const chains = {
     enabled: (c: ChainKey) => c === "ethereum",
-    get: () => ({ getDecimals: async (a: readonly string[]) => new Map(a.map((x) => [x, 18])) }),
+    get: () => ({ getDecimals: async (a: readonly string[]) => new Map(a.filter((x) => !mute.has(x)).map((x) => [x, 18])) }),
   } as unknown as ChainRegistry;
   catalog = new TokenCatalog(store, chains, new EventBus(store));
   const v1 = many();
   lists = { v1, v2: v1.map((n) => listing(n.symbol)), ondo: [{ chainId: 1, address: addr(900), symbol: "NVDAon", name: "NVIDIA", decimals: 18 }] };
   calls = [];
+  mute = new Set();
   const page = (nodes: unknown[] | null) => (nodes ? json({ nodes, page: { currentPage: 0, hasNextPage: false } }) : json({}, 503));
   mockFetch((url) => {
     calls.push(url);
@@ -112,12 +115,34 @@ describe("what a list may not change", () => {
     expect(warnings().join()).toMatch(/ZZx.*CAKE/);
   });
 
-  it("a token another list already carried under the same name becomes the stock it is; a ranked coin never does", async () => {
+  it("a token another list already carried under the same name becomes the stock it is, ranked before its issuer's list was read or not", async () => {
+    // Ranked alone used to keep it a coin: it was then bought without the halt, premium and market-hours checks of a stock. CoinGecko's
+    // id says whose token it is, and the issuer's list can't write it (all 4,068 stock tokens it lists say so, read 2026-12-22).
     coin(100, "T0x", "jupiter");
     coin(101, "T1x");
-    store.setTokenRanks([{ chain: "ethereum", address: addr(101), rank: 5, coingeckoId: "t-one" }]);
+    store.setTokenRanks([{ chain: "ethereum", address: addr(101), rank: 5, coingeckoId: "t-one-xstock" }]);
     await catalog.syncStocks();
-    expect([at(100)?.assetClass, at(101)?.assetClass]).toEqual(["stock", "crypto"]);
+    expect([at(100)?.assetClass, at(101)?.assetClass]).toEqual(["stock", "stock"]);
+  });
+
+  it("a ranked coin never becomes a stock, not even under its own symbol", async () => {
+    coin(1, "CAKE");
+    store.setTokenRanks([{ chain: "ethereum", address: addr(1), rank: 90, coingeckoId: "pancakeswap-token" }]);
+    const cake = at(1);
+    lists.v1 = [...many(), share("CAKE", 1, { isTradingHalted: true })];
+    await catalog.syncStocks();
+    expect(at(1)).toEqual(cake);
+  });
+
+  it("a new symbol for a share its issuer already has a token of waits for a second source", async () => {
+    await catalog.syncStocks();
+    lists.v1 = [...many(), share("T0newx", 700, { underlyingIsin: at(100)!.stock!.underlyingIsin })];
+    await catalog.syncStocks();
+    expect(at(700)).toBeNull();
+    expect(warnings().join()).toMatch(new RegExp(`T0newx.*${addr(700)}`));
+    coin(700, "T0newx", "uniswap");
+    await catalog.syncStocks();
+    expect(at(700)?.stock?.provider).toBe("xstocks");
   });
 
   it("a second address for a symbol on a chain waits for a second source, and is logged", async () => {
@@ -147,6 +172,57 @@ describe("what a list may not change", () => {
     lists.v1 = [...many(), share("PAXGx", 1, { deployments: [{ address: fake, network: "Ethereum" }] })];
     await catalog.syncStocks();
     expect(store.getToken("ethereum", fake)).toBeNull();
+  });
+});
+
+describe("an entry without all its fields", () => {
+  const xstocks = () => calls.filter((u) => u.includes("/api/v1/token")).length;
+  const hours = (n: number) => vi.setSystemTime(Date.now() + n * HOUR);
+
+  it.each(["underlyingSymbol", "underlyingIsin", "isin"])("without %s keeps the share it is known by, and is read again after 6 hours", async (field) => {
+    lists.ondo = [{ chainId: 1, address: addr(901), symbol: "T0on", name: "T0", decimals: 18 }];
+    await catalog.refreshStocks(true);
+    const known = at(100);
+    hours(25);
+    lists.v1 = many().map((n, i) => (i === 0 ? { ...n, [field]: null } : n));
+    await catalog.refreshStocks();
+    expect(at(100)?.stock).toEqual(known?.stock);
+    expect(sameShare(at(100)!, at(901)!)).toBe(true);
+    hours(6.1);
+    await catalog.refreshStocks();
+    expect(xstocks()).toBe(3);
+  });
+
+  it("isn't taken in as new until its share is known", async () => {
+    lists.v1 = [...many(), share("NEWx", 700, { underlyingSymbol: null }), share("NEW2x", 701, { underlyingIsin: null })];
+    await catalog.syncStocks();
+    expect([at(700), at(701)]).toEqual([null, null]);
+    lists.v1 = [...many(), share("NEWx", 700), share("NEW2x", 701)];
+    await catalog.syncStocks();
+    expect([at(700)?.stock?.ticker, at(701)?.stock?.ticker]).toEqual(["NEW", "NEW2"]);
+  });
+
+  it("without the halt lifts none, and is read again after 6 hours", async () => {
+    lists.v1 = many().map((n, i) => (i === 0 ? { ...n, isTradingHalted: true } : n));
+    await catalog.refreshStocks(true);
+    hours(25);
+    lists.v1 = many().map((n) => ({ ...n, isTradingHalted: undefined as unknown as boolean }));
+    await catalog.refreshStocks();
+    expect([halted(), at(100)?.stock?.halted]).toEqual([1, true]);
+    hours(6.1);
+    lists.v1 = many();
+    await catalog.refreshStocks();
+    expect([xstocks(), halted()]).toEqual([3, 0]);
+  });
+
+  it("whose decimals can't be read is tried again after 6 hours, not a day", async () => {
+    mute.add(addr(100));
+    await catalog.refreshStocks(true);
+    expect(at(100)).toBeNull();
+    mute.clear();
+    hours(6.1);
+    await catalog.refreshStocks();
+    expect(at(100)?.assetClass).toBe("stock");
   });
 });
 

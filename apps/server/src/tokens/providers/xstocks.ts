@@ -119,7 +119,9 @@ function shareTickerOf(symbol: string, ticker: string, listing: Listing, isin: s
   return base.includes(".") ? base : `${base}.${listing.country ?? isin?.slice(0, 2) ?? "INTL"}`;
 }
 
-function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<string, unknown>; complete: boolean }, out: Map<string, StockSeed>): void {
+/** Returns how many tokens came without a field that every one of 1,500 had on 2026-12-22: ticker, ISINs or halt. */
+function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<string, unknown>; complete: boolean }, out: Map<string, StockSeed>): number {
+  let partial = 0;
   for (const raw of rawNodes) {
     const parsed = XStockNode.safeParse(raw);
     if (!parsed.success) continue;
@@ -133,7 +135,10 @@ function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<st
     // out (1 of 1,554 on 2026-12-22; more means it was cut): unknown this time.
     const listing = raw2 !== undefined || (listings.complete && !isXStock(symbol)) ? listingOf(raw2, underlyingIsin) : undefined;
     const closed = redeemOnly(node.allowedOperations);
-    const doubt = node.isTradingHalted === true || closed === false ? undefined : closed ? ("redeem_only" as const) : ("unread" as const);
+    const haltRead = typeof node.isTradingHalted === "boolean";
+    const doubt = node.isTradingHalted === true || (closed === false && haltRead) ? undefined : closed ? ("redeem_only" as const) : ("unread" as const);
+    const shareUnread = !node.underlyingSymbol || !underlyingIsin;
+    if (shareUnread || !node.isin || !haltRead) partial++;
     for (const deployment of node.deployments) {
       const chain = CHAIN_BY_NETWORK[deployment.network];
       const address = chain ? deploymentAddress(chain, deployment.address) : null;
@@ -154,12 +159,14 @@ function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<st
           isin: node.isin ? cleanText(node.isin, 16) : null,
           underlyingIsin,
           ...(listing ? { listing } : {}),
+          ...(shareUnread ? { shareUnread } : {}),
           halted: node.isTradingHalted === true || closed === true,
           ...(doubt ? { haltDoubt: doubt } : {}),
         },
       });
     }
   }
+  return partial;
 }
 
 /**
@@ -189,7 +196,8 @@ export async function fetchXStocks(opts: XStocksOptions = {}): Promise<StockSeed
   const seeds = new Map<string, StockSeed>();
   if (nodes.length > 0) {
     const listings = await fetchListings(opts);
-    toSeeds(nodes, listings, seeds);
+    const partial = toSeeds(nodes, listings, seeds);
+    if (partial > 0) opts.onError?.(`xstocks: ${partial} tokens came without their ticker, ISIN or halt`);
     const absent = new Set([...seeds.values()].map((s) => s.symbol).filter((s) => isXStock(s) && !listings.nodes.has(s)));
     if (listings.complete && absent.size > MAX_UNLISTED) opts.onError?.(`xstocks-listings: ${absent.size} xStocks are missing, the list was cut`);
   }

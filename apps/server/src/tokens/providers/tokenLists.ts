@@ -30,11 +30,13 @@ export type StockSeed = Omit<TokenSeed, "decimals"> & {
     underlyingIsin?: string | null;
     /** Where the share is listed; missing when the list didn't say this time (the stored one stays). */
     listing?: { country: string | null; mic: string | null };
+    /** The list left out the share's ticker or ISIN this time: the stored share stays, and a new token waits. */
+    shareUnread?: true;
     /** The issuer halted trading or minting: never buy while true. */
     halted: boolean;
     /**
      * Set when `halted` doesn't rest on the issuer's own halt: "redeem_only", true because the token can only be given back; "unread",
-     * false because what may be done with it couldn't be read.
+     * false because the halt, or what may be done with it, couldn't be read.
      */
     haltDoubt?: "redeem_only" | "unread";
     /** Corporate-action multiplier when the list carries one (bStocks); otherwise it is read later or stays unknown. */

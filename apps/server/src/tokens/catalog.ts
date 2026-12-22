@@ -50,6 +50,8 @@ const STOCK_SOURCES = ["xstocks", "ondo", "bstocks"] as const satisfies readonly
 type StockSource = (typeof STOCK_SOURCES)[number];
 /** xStocks symbols one sync may newly read as "only taken back": 10 were in all on 2026-12-22, and they come a few at a time. */
 const MAX_NEWLY_CLOSED = 20;
+/** How CoinGecko's id names each issuer's tokens: all 4,068 stock tokens it lists have it, and no list of an issuer writes it (read 2026-12-22). */
+const COINGECKO_ISSUER: Partial<Record<StockProvider, RegExp>> = { xstocks: /xstock|backed/, ondo: /ondo-/, bstocks: /bstock/ };
 const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
 
 /** Why a token has no reference price now: a code for the hold, the words, the check that said no, and when to look again if known. */
@@ -161,15 +163,21 @@ export class TokenCatalog {
   /**
    * Why an entry of an issuer's list is not taken, or null. A list describes its issuer's own tokens; it never turns a token known as
    * something else into one, and a second address under one symbol is what a tampered list would add, so it waits until another source
-   * (a curated list, CoinGecko) carries that very address too. `addresses`: every address known or listed per issuer, chain and symbol.
+   * (a curated list, CoinGecko) carries that very address too. So does a new symbol for a share the issuer already has a token of.
+   * `addresses`: every address known or listed per issuer, chain and symbol; `shares`: the stored token of each issuer, chain and ISIN.
    */
-  private refusal(s: StockSeed, addresses: ReadonlyMap<string, ReadonlySet<string>>): string | null {
+  private refusal(s: StockSeed, addresses: ReadonlyMap<string, ReadonlySet<string>>, shares: ReadonlyMap<string, string>): string | null {
     if (isLookalike(s.chain, s.address)) return "a known look-alike";
     const known = this.store.getToken(s.chain, s.address);
     if (known?.stock) return known.stock.provider === s.stock.provider ? null : `already ${known.symbol} of ${known.stock.provider}`;
-    if (known && (known.rank !== null || known.symbol.toUpperCase() !== s.symbol.toUpperCase())) return `already known as ${known.symbol}`;
+    // A ranked token may be a coin with a price of its own: CoinGecko has to call it this issuer's too.
+    const itsOwn = known?.rank == null || COINGECKO_ISSUER[s.stock.provider]?.test(known.coingeckoId ?? "") === true;
+    if (known && (!itsOwn || known.symbol.toUpperCase() !== s.symbol.toUpperCase())) return `already known as ${known.symbol}`;
     const vouched = known?.verified === true && known.sources.some((x) => x !== s.source && x !== "onchain");
-    return vouched || addresses.get(symbolKey(s))!.size === 1 ? null : "a second address for that symbol, with no second source yet";
+    if (vouched) return null;
+    if (addresses.get(symbolKey(s))!.size > 1) return "a second address for that symbol, with no second source yet";
+    const other = shares.get(shareKey(s) ?? "");
+    return other ? `a second token for the share of ${other}, with no second source yet` : null;
   }
 
   /** The metal tokens pinned by address, read from the chain: no list may carry them, and the catalog offers them. */
@@ -201,7 +209,8 @@ export class TokenCatalog {
   /**
    * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter mints, Binance's bStocks list).
    * Decimals are read on chain, never assumed per issuer: the old Backed tokens have 9 on Solana where newer xStocks have 8 (bTSLA,
-   * read 2026-12-22). A new token whose decimals can't be read is left out until they can; a stored one is corrected.
+   * read 2026-12-22). A new token whose decimals can't be read is left out until they can, and its list counts as failed; a stored one
+   * is corrected.
    */
   async syncStocks(sources: readonly StockSource[] = STOCK_SOURCES): Promise<number> {
     const failed = new Set<StockSource>();
@@ -221,11 +230,17 @@ export class TokenCatalog {
     const listed = [...x, ...ondo, ...b].filter((s) => this.chains.enabled(s.chain)).map((s) => ({ ...s, address: normalizeAsset(s.chain, s.address) }));
     const addresses = new Map<string, Set<string>>();
     const note = (key: string, address: string) => addresses.set(key, (addresses.get(key) ?? new Set()).add(address));
-    for (const t of this.store.stockTokens()) note(symbolKey({ ...t, stock: t.stock! }), t.address);
+    const shares = new Map<string, string>();
+    for (const t of this.store.stockTokens()) {
+      const stored = { ...t, stock: t.stock! };
+      note(symbolKey(stored), t.address);
+      const share = shareKey(stored);
+      if (share) shares.set(share, t.symbol);
+    }
     for (const s of listed) note(symbolKey(s), s.address);
     const refused: string[] = [];
     const seeds = listed.filter((s) => {
-      const why = this.refusal(s, addresses);
+      const why = this.refusal(s, addresses, shares);
       if (why) refused.push(`${s.symbol} at ${s.address} on ${CHAINS[s.chain].name} (${why})`);
       return why === null;
     });
@@ -244,7 +259,11 @@ export class TokenCatalog {
         const read = onChain.get(`${s.chain}:${address}`);
         const known = this.store.getToken(s.chain, address);
         const decimals = read ?? s.decimals ?? known?.decimals;
-        if (decimals === undefined) continue;
+        if (decimals === undefined) {
+          failed.add(s.stock.provider as StockSource);
+          continue;
+        }
+        if (s.stock.shareUnread && !known?.stock) continue;
         if (known && read !== undefined && known.decimals !== read) {
           this.store.setTokenDecimals(s.chain, address, read);
           this.bus.log(
@@ -255,14 +274,16 @@ export class TokenCatalog {
         }
         if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...new Set([...s.tags, "stock", s.stock.provider])] })) added++;
         const prev = this.store.getToken(s.chain, address)?.stock;
+        const keep = s.stock.shareUnread === true;
+        const listing = (keep ? null : s.stock.listing) ?? prev?.listing;
         this.store.setTokenStock(s.chain, address, {
           provider: s.stock.provider,
-          ticker: s.stock.listing || !prev?.listing ? s.stock.ticker : prev.ticker,
-          isin: s.stock.isin,
+          ticker: prev && (keep || (!s.stock.listing && prev.listing)) ? prev.ticker : s.stock.ticker,
+          isin: s.stock.isin ?? prev?.isin ?? null,
           ...(prev?.fund !== undefined ? { fund: prev.fund } : {}),
-          underlyingIsin: s.stock.underlyingIsin ?? null,
+          underlyingIsin: (keep ? prev?.underlyingIsin : s.stock.underlyingIsin) ?? null,
           // A listing not read this time keeps the one known: a failed page must not make a foreign share look like an unread one.
-          ...((s.stock.listing ?? prev?.listing) ? { listing: s.stock.listing ?? prev?.listing } : {}),
+          ...(listing ? { listing } : {}),
           halted: s.stock.haltDoubt === "unread" || (s.stock.haltDoubt && !believed) ? (prev?.halted ?? false) : s.stock.halted,
           multiplier: s.stock.multiplier ?? prev?.multiplier ?? null,
           referencePriceUsd: prev?.referencePriceUsd ?? null,
@@ -602,6 +623,9 @@ export class TokenCatalog {
 }
 
 const symbolKey = (t: { chain: ChainKey; symbol: string; stock: { provider: string } }) => `${t.stock.provider}:${t.chain}:${t.symbol.toUpperCase()}`;
+/** The issuer, the chain and the share; null for a list that gives no ISIN (Ondo, bStocks). */
+const shareKey = (t: { chain: ChainKey; stock: { provider: string; underlyingIsin?: string | null } }) =>
+  t.stock.underlyingIsin ? `${t.stock.provider}:${t.chain}:${t.stock.underlyingIsin}` : null;
 
 /** `logoUrl` is missing in a ranking cached by a version before logos were kept. */
 type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId"> & { logoUrl?: string | null };

@@ -48,7 +48,9 @@ fund holds, and Ondo tokens on Solana could not be proven liquid.
     basket, but the engine doesn't buy it when its ISIN, or its ticker and company, are known to be others, and the owner is warned.
     What can't be told apart is bought as before.
 11. **An issuer's list describes its own tokens and changes nobody else's.** It never changes the class or issuer of a token known as
-    something else. A second address for one symbol on a chain waits for a second source (a curated list). More than 20 tokens newly
+    something else. A second address for one symbol on a chain waits for a second source (a curated list), and so
+    does a new symbol for a share the issuer already has a token of. A ranked token becomes a stock only when CoinGecko's id names that
+    issuer. An entry without its ticker, ISIN or halt changes none of them, and its list counts as cut. More than 20 tokens newly
     "only taken back" in one read are not believed; the issuer's own halt always is. Words not known halt nothing and lift nothing.
     Each source is read again a day after its own full answer, or 6 hours after a try that failed or was cut.
 
