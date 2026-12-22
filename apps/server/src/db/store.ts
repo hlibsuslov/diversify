@@ -324,6 +324,18 @@ export class Store {
       return written;
     });
   }
+  /**
+   * One token's own quotes, from a source that priced it on its chain. Never in place of a quote for the asset (CoinGecko's, a share's
+   * price): that one has more figures, and its own refresh keeps it.
+   */
+  setTokenQuotes(quotes: readonly { chain: ChainKey; address: string; quote: MarketQuote }[]): void {
+    this.transaction(() => {
+      const write = this.db.prepare(
+        "UPDATE tokens SET quote = ? WHERE chain = ? AND address = ? AND (quote IS NULL OR json_extract(quote, '$.scope') != 'asset')",
+      );
+      for (const { chain, address, quote } of quotes) if (write.run(JSON.stringify(quote), chain, address).changes > 0) this.writeFigureColumns(chain, address);
+    });
+  }
   /** Records that DexScreener was asked for these tokens now, found or not ("no source" vs "not asked yet"). */
   markMarketChecked(chain: ChainKey, addresses: readonly string[]): void {
     this.transaction(() => {

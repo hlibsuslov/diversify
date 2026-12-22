@@ -123,6 +123,59 @@ describe("the order of refresh", () => {
   });
 });
 
+describe("tokens without a DEX pair", () => {
+  const at = Math.floor(T0 / 1000) - 600;
+  const llama = (coins: Record<string, unknown>, status = 200) => mockFetch((url) => (url.includes("dexscreener") ? json([]) : json({ coins }, status)));
+
+  it("are priced by DefiLlama, as of its own time; a price it is not sure of is left out", async () => {
+    for (const n of [1, 2, 3]) seed("ethereum", evm(n));
+    const fetchMock = llama({
+      [`ethereum:${evm(1)}`]: { price: 0.5, timestamp: at, confidence: 0.99 },
+      [`ethereum:${evm(2)}`]: { price: 7, timestamp: at, confidence: 0.5 },
+    });
+    await service().tick();
+    expect(requestedUrls(fetchMock).at(-1)).toBe(`https://coins.llama.fi/prices/current/${[1, 2, 3].map((n) => `ethereum:${evm(n)}`).join(",")}`);
+    const f = marketFigures(app.store.getToken("ethereum", evm(1))!);
+    expect(f.price).toMatchObject({ value: 0.5, source: "defillama", scope: "token", asOf: new Date(at * 1000).toISOString() });
+    expect(f.volume).toMatchObject({ value: null, state: "none" });
+    for (const n of [2, 3]) expect(marketFigures(app.store.getToken("ethereum", evm(n))!).price.state).toBe("none");
+  });
+
+  it("an asset's own quote is not asked for again, nor replaced; a failure is retried and takes nothing away", async () => {
+    for (const n of [1, 2]) seed("ethereum", evm(n));
+    app.store.setTokenRanks([{ chain: "ethereum", address: evm(1), rank: 5, coingeckoId: "x" }]);
+    const quote = {
+      priceUsd: 1,
+      marketCapUsd: 1,
+      volume24hUsd: 1,
+      change24hPct: 1,
+      scope: "asset",
+      source: "coingecko",
+      asOf: new Date(T0).toISOString(),
+    } as const;
+    app.store.setAssetQuotes(new Map([["x", quote]]));
+    app.store.setTokenQuotes([{ chain: "ethereum", address: evm(1), quote: { ...quote, scope: "token", source: "defillama", priceUsd: 9 } }]);
+    expect(app.store.getToken("ethereum", evm(1))?.quote?.priceUsd).toBe(1);
+    const market = service();
+    llama({}, 503);
+    await market.tick();
+    vi.setSystemTime(T0 + 3 * MIN);
+    const fetchMock = llama({ [`ethereum:${evm(2)}`]: { price: 3, timestamp: at, confidence: 1 } });
+    await market.tick();
+    expect(requestedUrls(fetchMock)).toEqual([`https://coins.llama.fi/prices/current/ethereum:${evm(2)}`]);
+    expect(app.store.getToken("ethereum", evm(2))?.quote?.priceUsd).toBe(3);
+  });
+
+  it("DefiLlama's price is for show: no buy is checked against it", async () => {
+    seed("ethereum", evm(1));
+    llama({ [`ethereum:${evm(1)}`]: { price: 0.5, timestamp: at, confidence: 1 } });
+    await service().tick();
+    const prices = new PriceService(app.catalog);
+    expect(await prices.priceUsd("ethereum", evm(1))).toBeNull();
+    expect(await prices.limitValueUsd("ethereum", evm(1), 10n ** 18n)).toBeNull();
+  });
+});
+
 describe("a failed or partial answer", () => {
   it("keeps the old figures and their time, says so once, and leaves the provider alone for a while", async () => {
     seed("ethereum", evm(1));

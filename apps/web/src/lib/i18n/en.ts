@@ -812,6 +812,7 @@ export const en = {
     source: {
       coingecko: "CoinGecko",
       dexscreener: "DexScreener",
+      defillama: "DefiLlama",
       jupiter: "Jupiter",
       xstocks: "xStocks",
       pyth: "Pyth",

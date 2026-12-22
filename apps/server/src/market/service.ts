@@ -6,6 +6,7 @@ import type { EventBus } from "../engine/events.ts";
 import { Breaker } from "../lib/backoff.ts";
 import { QUOTES_SWEPT_KEY } from "../tokens/catalog.ts";
 import { fetchCoinGeckoQuotes, type CoinGeckoOptions } from "../tokens/providers/coingecko.ts";
+import { fetchLlamaPrices, LLAMA_BATCH } from "../tokens/providers/defillama.ts";
 import { BATCH_SIZE as DEX_BATCH } from "../tokens/providers/dexscreener.ts";
 
 /**
@@ -24,8 +25,9 @@ export const MARKET_TICK_MS = 30_000;
  * Jupiter or a chain's RPC: real buys and the liquidity measurer need those.
  *
  * - dexscreener: 30 tokens a request; 8 a minute beside the 240 the shared pace allows, under the provider's 300.
+ * - defillama: 50 tokens a request, for those DexScreener has no pair for (about 60% of the lists).
  */
-export const MARKET_BUDGET = { dexscreener: 4 } as const;
+export const MARKET_BUDGET = { dexscreener: 4, defillama: 2 } as const;
 
 const MIN = 60_000;
 /** A token's DEX figures are asked for again once they are this old. */
@@ -33,6 +35,8 @@ const DUE_MS = { held: 5 * MIN, baskets: 5 * MIN, followed: 10 * MIN, visible: 1
 /** What a page showed stays ahead of the catalog this long. */
 const VISIBLE_KEEP_MS = 5 * MIN;
 const VISIBLE_MAX = 500;
+/** Tokens without a pair waiting for DefiLlama; past it the oldest wait for DexScreener's next round. */
+const NO_PAIR_MAX = 2_000;
 /** Tokens of a request that failed are left alone this long, so that they don't hold up the rest. */
 const RETRY_MS = 10 * MIN;
 
@@ -67,6 +71,8 @@ export class MarketDataService {
   private visible = new Map<string, { ref: TokenRef; until: number }>();
   /** Tokens of failed requests, until when they are left alone (ms). */
   private resting = new Map<string, number>();
+  /** Tokens DexScreener answered it has no pair for, still to be asked of DefiLlama. */
+  private noPair = new Map<string, TokenRef>();
   private breakers = new Map<string, Breaker>();
 
   constructor(deps: MarketDataDeps) {
@@ -141,6 +147,7 @@ export class MarketDataService {
     const chains = this.chains();
     if (chains.length === 0) return;
     await this.lane("dexscreener", "DexScreener", (fail) => this.refreshDex(chains, fail));
+    await this.lane("defillama", "DefiLlama", (fail) => this.refreshLlama(fail));
   }
 
   /**
@@ -205,13 +212,41 @@ export class MarketDataService {
     for (const { chain, addresses } of batches) {
       if (this.stopped) return;
       let failed = false;
-      await refreshDex(chain, addresses, (message) => {
+      const found = await refreshDex(chain, addresses, (message) => {
         failed = true;
         fail(message);
       });
-      if (!failed) continue;
+      if (!failed) {
+        for (const address of addresses) if (!found.has(address)) this.askLlama({ chain, address });
+        continue;
+      }
       for (const address of addresses) this.resting.set(keyOf({ chain, address }), Date.now() + RETRY_MS);
       return;
+    }
+  }
+
+  private askLlama(ref: TokenRef): void {
+    // The asset's own quote is the better figure.
+    if (this.deps.store.getToken(ref.chain, ref.address)?.quote?.scope === "asset") return;
+    this.noPair.set(keyOf(ref), ref);
+    const oldest = this.noPair.keys().next();
+    if (this.noPair.size > NO_PAIR_MAX && !oldest.done) this.noPair.delete(oldest.value);
+  }
+
+  private async refreshLlama(fail: (message: string) => void): Promise<void> {
+    for (let i = 0; i < MARKET_BUDGET.defillama && this.noPair.size > 0 && !this.stopped; i++) {
+      const refs = [...this.noPair.values()].slice(0, LLAMA_BATCH);
+      const prices = await fetchLlamaPrices(refs, { onError: fail });
+      // Failed: they stay in the queue for the next round.
+      if (!prices || this.stopped) return;
+      for (const ref of refs) this.noPair.delete(keyOf(ref));
+      this.deps.store.setTokenQuotes(
+        prices.map(({ chain, address, priceUsd, asOf }) => ({
+          chain,
+          address,
+          quote: { priceUsd, marketCapUsd: null, volume24hUsd: null, change24hPct: null, scope: "token", source: "defillama", asOf },
+        })),
+      );
     }
   }
 }

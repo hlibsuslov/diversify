@@ -239,7 +239,7 @@ export const TokenMarket = z.object({
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
 /** Who measured a market figure. `simulator`: the built-in test chain's fixed numbers. */
-export const MarketSource = z.enum(["coingecko", "dexscreener", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
+export const MarketSource = z.enum(["coingecko", "dexscreener", "defillama", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
 export type MarketSource = z.infer<typeof MarketSource>;
 
 /**

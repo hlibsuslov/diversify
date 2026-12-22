@@ -34,6 +34,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   owner changes it (`/api/watchlist`).
 - **Market figures for the whole catalog**: DexScreener is asked for what you hold first, then baskets, the watchlist, the page on screen
   and the rest, within a budget of its own that no buy waits behind.
+- **A price for tokens without a DEX pair**, from DefiLlama, with its own time. For show only: no buy is checked against it.
 
 ### Fixed
 
