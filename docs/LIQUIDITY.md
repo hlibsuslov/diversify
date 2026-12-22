@@ -73,11 +73,14 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 - A measured token always shows its last profile. While it is measured again the dot pulses; once the profile is older than 6 h
   the chip says its age ("Deep · up to $10K · 8h"). Older than 24 h it reads "Outdated · 2d" and is not graded.
 - "Measuring…" only for a token with no measurement at all, with its place in the queue ("#3 in queue").
+- A wait that is more than a turn in the queue is named, with the time of the next try: the daily limit, a venue that didn't answer,
+  buys that go first, a full queue. A buy nobody has started for ten minutes (the emergency stop, a stuck transaction) holds nothing.
 - A stock measured outside the US session says so in the chip's table.
 - No measurement: the pools' size is shown as context, "Not measured · pools $1.2M, not a quote"; never a grade (rule 4).
 - The basket editor's advice keeps reading the last profile while a new one is measured.
 - The first look at a list asks the server to measure; the panel then only reads, every 30 s while something waits, so an open
-  dialog never queues a token again.
+  dialog never queues a token again, except one that found the queue full. An open catalog list looks again every 30 s while
+  its rows wait, and each look asks for the next five.
 
 ## Statuses in the panel
 

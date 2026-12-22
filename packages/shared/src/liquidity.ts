@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
-import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, provesFailure, sizeFails } from "./placement.ts";
+import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, MeasureWait, provesFailure, sizeFails } from "./placement.ts";
 import { NO_FILL_STATUSES, quotedBothWays, type Tradability } from "./tradability.ts";
 
 /**
@@ -327,6 +327,7 @@ export const LiquidityAnswer = z.object({
       queued: z.boolean(),
       /** Its place in the measuring queue (1 is next); null when it doesn't wait. */
       position: z.number().int().nullable().optional(),
+      wait: MeasureWait.nullable().default(null),
     }),
   ),
   /** Measurements waiting in the queue, all tokens. */

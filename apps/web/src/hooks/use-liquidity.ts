@@ -40,10 +40,14 @@ export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOK
   return out;
 }
 
-/** Look again every 30 s while any profile is queued for a measurement; stop when none is. */
+/** Look again every 30 s while any profile waits for a measurement that can start today; stop when none does. */
 export function liquidityPollMs(answer: LiquidityAnswer | undefined): number | false {
-  return answer?.profiles.some((p) => p.queued) ? POLL_MS : false;
+  return answer?.profiles.some((p) => (p.queued && p.wait?.why !== "budget") || p.wait?.why === "queue_full") ? POLL_MS : false;
 }
+
+/** The first look asks for measurements, and so does one that finds the queue free again after some tokens got no place in it. */
+export const asksToMeasure = (before: LiquidityAnswer | undefined): boolean =>
+  before === undefined || (before.profiles.some((p) => p.wait?.why === "queue_full") && !before.profiles.some((p) => p.queued));
 
 /** Something waited, by the last answer or (before the first one) by the caller's, and nothing does now. */
 export function measurementEnded(before: LiquidityAnswer | undefined, answer: LiquidityAnswer, waiting: readonly string[] = []): boolean {
@@ -68,7 +72,7 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
     queryKey: key,
     queryFn: async () => {
       const before = qc.getQueryData<LiquidityAnswer>(key);
-      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && before === undefined });
+      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && asksToMeasure(before) });
       // A measurement just ended. Placement reads the same quotes, so it looks again.
       if (measurementEnded(before, answer, waiting)) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
       return answer;

@@ -26,7 +26,7 @@ import {
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
 import { previewPlacement, type PlacementDeps } from "../../src/engine/placement.ts";
-import { assessTradability, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
+import { assessTradability, buysDue, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 
 // The queue is driven one step at a time with a fake clock and a fake assessment: nothing waits, nothing is quoted.
 
@@ -814,5 +814,46 @@ describe("running", () => {
     w.enqueue({ chain: "ethereum", address: token("ethereum", addr(62)) });
     await vi.advanceTimersByTimeAsync(GAP_MS * 3);
     expect(assess).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("why a token isn't measured yet", () => {
+  it("names the day's budget with when it opens again, and nothing for an ordinary place in the queue", () => {
+    const t = token("ethereum", addr(0x71));
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const w = watch(assessing(measure), { budget });
+    w.enqueueLook([{ chain: "ethereum", address: t }]);
+    expect(w.waitOf("ethereum", t)).toBeNull();
+    budget.spend("evm", MEASURE_BUDGET.evm.perDay * LOOKED_SHARE, clock.getTime());
+    const midnight = `${new Date(clock.getTime() + 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z`;
+    expect(w.waitOf("ethereum", t)).toEqual({ why: "budget", until: midnight });
+  });
+
+  it("names a try that failed, then the cool-down, each with the next try", async () => {
+    const t = token("ethereum", addr(0x72));
+    const w = watch(assessing(() => new Error("down")));
+    w.enqueueLook([{ chain: "ethereum", address: t }]);
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const pause = await w.step();
+      const until = new Date(clock.getTime() + (i < MAX_ATTEMPTS - 1 ? pause : COOLDOWN_BASE_MS)).toISOString();
+      expect(w.waitOf("ethereum", t)).toEqual({ why: i < MAX_ATTEMPTS - 1 ? "retry" : "cooldown", until });
+      clock = new Date(clock.getTime() + pause);
+    }
+  });
+
+  it("names the buys it gives way to, and a queue with no room", () => {
+    const tokens = Array.from({ length: MAX_LOOKED + 1 }, (_, i) => token("ethereum", addr(0x7300 + i)));
+    const w = watch(assessing(measure));
+    w.enqueueLook(tokens.map((address) => ({ chain: "ethereum" as const, address })));
+    expect(w.waitOf("ethereum", tokens.at(-1)!)).toEqual({ why: "queue_full", until: null });
+    buys = true;
+    expect(w.waitOf("ethereum", tokens[0]!)).toEqual({ why: "buys", until: null });
+  });
+
+  it("a buy nobody has started for ten minutes (the emergency stop, a held wallet) doesn't hold the measuring", () => {
+    const due = (minutes: number) =>
+      ({ executionsByStatus: () => [{ status: "pending", nextAttemptAt: Date.now() - minutes * 60_000 }] }) as unknown as typeof app.store;
+    expect(buysDue(due(1))).toBe(true);
+    expect(buysDue(due(11))).toBe(false);
   });
 });

@@ -1892,6 +1892,13 @@ export const en = {
     beyond: "Untested above {usd}",
     notAtSize: "Not measured at {usd}",
     inQueue: "#{n} in queue",
+    wait: {
+      budget: "daily limit, next at {at}",
+      cooldown: "no answer, next try at {at}",
+      retry: "no answer, next try at {at}",
+      buys: "buys go first",
+      queue_full: "the queue is full",
+    },
     offSession: "Measured outside US market hours",
     poolsNotQuote: "pools {usd}, not a quote",
     upTo: "up to {usd}",

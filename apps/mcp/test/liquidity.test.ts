@@ -32,8 +32,8 @@ const profile = liquidityProfile("solana", NVDAX, measured, { now: NOW, buyUsd: 
 const unmeasured = liquidityProfile("solana", "So11111111111111111111111111111111111111112", null, { now: NOW });
 const answer: LiquidityAnswer = {
   profiles: [
-    { ...profile, queued: false },
-    { ...unmeasured, queued: true },
+    { ...profile, queued: false, wait: null },
+    { ...unmeasured, queued: true, wait: null },
   ],
   pending: 3,
 };
@@ -74,7 +74,7 @@ describe("get_liquidity", () => {
 
   it("an old measurement is said to be too old, and a token that isn't comfortable says so", () => {
     const old = liquidityProfile("solana", NVDAX, { ...measured, sizes: [size(10, 4)] }, { now: "2026-12-20T22:00:00.000Z" });
-    const text = liquidityText({ profiles: [{ ...old, queued: false }], pending: 0 }, Date.parse("2026-12-20T22:00:00.000Z"));
+    const text = liquidityText({ profiles: [{ ...old, queued: false, wait: null }], pending: 0 }, Date.parse("2026-12-20T22:00:00.000Z"));
     expect(text).toContain("measured 3 days ago (too old to grade)");
     expect(text).toContain("not comfortable even at the smallest size");
     expect(text).not.toContain("waiting in the queue");

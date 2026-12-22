@@ -27,6 +27,7 @@ const view = (over: Partial<LiquidityView> = {}): LiquidityView => ({
   poolsUsd: null,
   volume24hUsd: null,
   queued: false,
+  wait: null,
   ...over,
 });
 
@@ -143,5 +144,14 @@ describe("a picker row's label (issue #65)", () => {
     expect(lookupChipModel(view(), "failed")).toMatchObject({ tone: "failed", usd: null, muted: true });
     expect(chipLabel(lookupChipModel(undefined, "failed"), t)).toBe(t("liquidity.failed"));
     expect(chipLabel(lookupChipModel(view(), "ready"), t)).toBe(chipLabel(chipModel(view()), t));
+  });
+});
+
+describe("a wait has its reason", () => {
+  it("names it with the next try, and an earlier profile doesn't pulse meanwhile", () => {
+    const wait = { why: "budget", until: "2026-12-18T00:00:00.000Z" } as const;
+    const label = chipLabel(chipModel(view({ steps: [], checkedAt: null, queued: true, position: 3, wait })), TRANSLATORS.en);
+    expect(label).toMatch(/^Not measured · daily limit, next at \d\d:\d\d/);
+    expect(chipModel(view({ queued: true, wait })).refreshing).toBe(false);
   });
 });

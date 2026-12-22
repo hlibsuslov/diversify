@@ -31,7 +31,7 @@ import { ChainComparison } from "@/components/common/chain-comparison";
 import { OldSources } from "@/components/common/catalog-sources";
 import { ErrorState, LoadingRows } from "@/components/common/states";
 import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
-import { sizeText } from "@/components/common/liquidity-chip-model";
+import { sizeText, waitText } from "@/components/common/liquidity-chip-model";
 import { useAssetCatalog, usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatFeeUsd, formatPct, normalizeDecimal } from "@/lib/format";
@@ -302,7 +302,7 @@ function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow;
             ? t("baskets.finder.measuring", { position: status.position })
             : status.kind === "blocked"
               ? whyText(status.why, t)
-              : t("baskets.finder.notMeasured");
+              : [t("baskets.finder.notMeasured"), status.kind === "unmeasured" && status.wait && waitText(status.wait, t)].filter(Boolean).join(" · ");
   const Mark = min !== null || status.kind === "blocked" ? TriangleAlertIcon : status.kind === "fine" ? CheckIcon : ClockIcon;
   const notes = [
     row.leverage < 0 ? t("baskets.finder.inverse") : null,

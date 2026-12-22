@@ -153,6 +153,7 @@ function toRow(s: Seed, buyUsd: number): AssetCatalogRow {
     session: s.pct === null ? null : "closed",
     queued: s.pct === null && !s.closed,
     position: s.pct === null && !s.closed ? 3 : null,
+    wait: null,
     premiumPct: null,
     ...s.extra,
   };

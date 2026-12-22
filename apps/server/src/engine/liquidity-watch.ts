@@ -11,6 +11,7 @@ import {
   normalizeAsset,
   ownSizeUsd,
   type ChainKey,
+  type MeasureWait,
   type Tradability,
 } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
@@ -204,6 +205,24 @@ export class LiquidityWatch {
     const token = normalizeAsset(chain, address);
     const at = this.waiting().findIndex((r) => r.chain === chain && r.token === token);
     return at === -1 ? null : at + 1;
+  }
+
+  /** What keeps the token from being measured, beyond its turn in the queue; null when nothing does. */
+  waitOf(chain: ChainKey, address: string): MeasureWait | null {
+    const token = normalizeAsset(chain, address);
+    const now = this.now().getTime();
+    const until = (ms: number) => new Date(ms).toISOString();
+    const row = this.row(chain, token);
+    if (!row) {
+      const full = this.waiting().filter((r) => r.priority === PRIORITY.looked).length >= MAX_LOOKED;
+      return full && lastTradability(this.deps.store, chain, token) === null ? { why: "queue_full", until: null } : null;
+    }
+    if (row.cooldown_until > now) return { why: "cooldown", until: until(row.cooldown_until) };
+    const provider = providerOf(chain);
+    const spent = provider && this.deps.budget?.spentUntil(provider, this.cost(row), now, { looked: row.priority === PRIORITY.looked });
+    if (spent) return { why: "budget", until: until(spent) };
+    if (row.not_before > now) return { why: "retry", until: until(row.not_before) };
+    return this.deps.buysDue() && this.running !== `${chain}:${token}` ? { why: "buys", until: null } : null;
   }
 
   /**

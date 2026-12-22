@@ -28,6 +28,7 @@ import {
   LiquidityAnswer,
   type LiquidityAnswer as LiquidityAnswerT,
   type LiquidityGrade,
+  type MeasureWait,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 
@@ -44,7 +45,8 @@ function comparisonText(o: PlacementT["options"][number]): string[] {
     parts.push(
       `${untrusted(o.betterVenue.venue, 40)} ${o.betterVenue.gainPct === null ? "quotes this buy" : `would pay ${o.betterVenue.gainPct.toFixed(2)}% more`}, but is turned off here`,
     );
-  if (o.queued) parts.push(`waiting for a measurement${o.position === null ? "" : ` (${o.position} in the queue)`}`);
+  if (o.wait) parts.push(waitText(o.wait));
+  else if (o.queued) parts.push(`waiting for a measurement${o.position === null ? "" : ` (${o.position} in the queue)`}`);
   return parts.length ? [`    ${parts.join("; ")}`] : [];
 }
 
@@ -88,7 +90,7 @@ export function catalogText(c: AssetCatalogT, offset: number): string {
       : `no option passes yet, first ${where}: ${r.why ? `${r.why.code}, ${untrusted(r.why.text, 160)}` : "unknown"}`;
     const extra = [
       ...(o?.minBuy ? [`orders from ${usd(o.minBuy.usd)}`] : []),
-      ...(r.queued ? ["being measured"] : []),
+      ...(r.wait ? [waitText(r.wait)] : r.queued ? ["being measured"] : []),
       `${r.options} option${r.options === 1 ? "" : "s"}`,
     ];
     return `- ${untrusted(r.ticker, 24)} (${untrusted(r.name, 60)}): ${about.join("; ")}. ${verdict}; ${extra.join("; ")}`;
@@ -118,6 +120,16 @@ function ageText(ms: number): string {
   return minutes < 90 ? `${minutes} min` : minutes < 2_880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1_440)} days`;
 }
 
+const WAIT_WORDS: Record<MeasureWait["why"], string> = {
+  budget: "today's measuring budget is used up",
+  cooldown: "its venue failed several times",
+  retry: "its venue didn't answer",
+  buys: "real buys go first",
+  queue_full: "the queue is full",
+};
+/** Why a token isn't measured now, and when it is tried next. */
+const waitText = (w: MeasureWait): string => `not measured now: ${WAIT_WORDS[w.why]}${w.until ? `, next try ${w.until}` : ""}`;
+
 /** One line per token: the grade first, then what a buy costs, how far it stays comfortable, how far it was tested, context, age. */
 export function liquidityText(a: LiquidityAnswerT, nowMs: number = Date.now()): string {
   const lines = a.profiles.map((p) => {
@@ -129,7 +141,8 @@ export function liquidityText(a: LiquidityAnswerT, nowMs: number = Date.now()): 
     if (p.marketMaker) parts.push("a market maker fills it (firm quotes with last look, often only in market hours)");
     parts.push(`context, not graded: pools ${compactUsd(p.poolsUsd)}, 24h volume ${compactUsd(p.volume24hUsd)}`);
     parts.push(p.checkedAt === null ? "never measured" : `measured ${ageText(nowMs - Date.parse(p.checkedAt))} ago${p.stale ? " (too old to grade)" : ""}`);
-    if (p.queued) parts.push("queued for a measurement");
+    if (p.wait) parts.push(waitText(p.wait));
+    else if (p.queued) parts.push("queued for a measurement");
     return `- ${parts.join("; ")}`;
   });
   if (a.pending > 0)

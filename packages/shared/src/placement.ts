@@ -429,6 +429,14 @@ export const PlacementWhy = z.object({ code: PlacementWhyCode, usd: z.number().n
 export type PlacementWhy = z.infer<typeof PlacementWhy>;
 
 /** One line of the chain comparison: the ranking, and what the owner needs to see why (docs/ASSET_PLACEMENT.md, "The comparison"). */
+/**
+ * What keeps a token from being measured now, when it is more than its turn in the queue, and when it is tried next (null: not a set
+ * time). budget: today's quotes are used up; cooldown: the venue failed too often; retry: it failed just now; buys: real buys go
+ * first; queue_full: no place in the queue, the next look asks again.
+ */
+export const MeasureWait = z.object({ why: z.enum(["budget", "cooldown", "retry", "buys", "queue_full"]), until: z.string().nullable() });
+export type MeasureWait = z.infer<typeof MeasureWait>;
+
 export const PlacementOption = RankedPlacement.extend({
   state: PlacementState,
   /** Null for best and fine. */
@@ -456,6 +464,7 @@ export const PlacementOption = RankedPlacement.extend({
   /** Waits for a measurement, and its place in the queue (1 is next). */
   queued: z.boolean(),
   position: z.number().int().nullable(),
+  wait: MeasureWait.nullable().default(null),
 });
 export type PlacementOption = z.infer<typeof PlacementOption>;
 

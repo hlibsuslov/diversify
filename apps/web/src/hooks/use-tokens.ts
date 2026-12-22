@@ -218,12 +218,17 @@ export function usePlacement(req: PlacementRequest | null) {
   });
 }
 
+/** While a row waits for a measurement the open list looks again: each look also asks for the next rows (5 at a time, within the budget). */
+export const catalogPollMs = (page: AssetCatalog | undefined): number | false =>
+  page?.rows.some((r) => (r.queued && r.wait?.why !== "budget") || r.wait?.why === "queue_full") ? 30_000 : false;
+
 /** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
 export function useAssetCatalog(req: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: [...PLACEMENT_KEY, "catalog", req],
     queryFn: ({ signal }) => api.get<AssetCatalog>("/assets/catalog", req, signal),
     enabled: opts.enabled ?? true,
+    refetchInterval: (q) => catalogPollMs(q.state.data),
     placeholderData: (previous) => (previous?.kind === req.kind && previous.theme === (req.theme ?? null) ? previous : undefined),
     staleTime: 30_000,
     retry: false,

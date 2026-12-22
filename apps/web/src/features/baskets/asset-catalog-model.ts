@@ -1,5 +1,5 @@
 /** How a catalog row reads, as plain data (test/asset-catalog-model.test.ts). The ranking and its reasons come from the server. */
-import { type AssetCatalogRow, ownSizeUsd, type PlacementWhy, type UnderlyingKey } from "@diversify/shared";
+import { type AssetCatalogRow, type MeasureWait, ownSizeUsd, type PlacementWhy, type UnderlyingKey } from "@diversify/shared";
 import type { Locale } from "@/lib/i18n";
 import { UNDERLYINGS_UK } from "@/lib/i18n/underlyings";
 
@@ -22,13 +22,18 @@ export function catalogCost(r: AssetCatalogRow): { usd: number; pct: number } | 
 }
 
 export type CatalogStatus =
-  { kind: "fine" } | { kind: "closed" } | { kind: "queued"; position: number | null } | { kind: "unmeasured" } | { kind: "blocked"; why: PlacementWhy };
+  | { kind: "fine" }
+  | { kind: "closed" }
+  | { kind: "queued"; position: number | null }
+  | { kind: "unmeasured"; wait: MeasureWait | null }
+  | { kind: "blocked"; why: PlacementWhy };
 
 export function catalogStatus(r: AssetCatalogRow): CatalogStatus {
   if (r.best) return { kind: "fine" };
   const code = r.why?.code;
   if (code === "market_closed") return { kind: "closed" };
-  if (!r.why || code === "not_measured" || code === "outdated") return r.queued ? { kind: "queued", position: r.position } : { kind: "unmeasured" };
+  if (!r.why || code === "not_measured" || code === "outdated")
+    return r.queued && !r.wait ? { kind: "queued", position: r.position } : { kind: "unmeasured", wait: r.wait };
   return { kind: "blocked", why: r.why };
 }
 

@@ -40,6 +40,7 @@ const option = (over: Partial<PlacementOption> = {}): PlacementOption => ({
   betterVenue: null,
   unlisted: false,
   queued: false,
+  wait: null,
   position: null,
   ...over,
 });

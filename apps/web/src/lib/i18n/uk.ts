@@ -1899,6 +1899,13 @@ export const uk: typeof en = {
     beyond: "Не перевірено вище {usd}",
     notAtSize: "Не виміряно на {usd}",
     inQueue: "№{n} у черзі",
+    wait: {
+      budget: "денний ліміт, далі о {at}",
+      cooldown: "немає відповіді, спроба о {at}",
+      retry: "немає відповіді, спроба о {at}",
+      buys: "спершу купівлі",
+      queue_full: "черга заповнена",
+    },
     offSession: "Виміряно поза годинами біржі США",
     poolsNotQuote: "пули {usd}, не котирування",
     upTo: "до {usd}",

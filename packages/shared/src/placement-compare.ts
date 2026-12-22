@@ -2,6 +2,7 @@ import type { ChainKey } from "./chains.ts";
 import { liquidityProfile } from "./liquidity.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 import {
+  type MeasureWait,
   type MinBuy,
   type PlacementCheck,
   type PlacementContext,
@@ -31,6 +32,7 @@ export interface PlacementFacts {
   minBuy?: MinBuy | null;
   queued: boolean;
   position: number | null;
+  wait?: MeasureWait | null;
 }
 
 type Why = NonNullable<PlacementOption["why"]>;
@@ -165,6 +167,7 @@ export function comparePlacements(
       minBuy: byPool ? null : (f.minBuy ?? null),
       queued: f.queued,
       position: f.position,
+      wait: f.wait ?? null,
     };
   });
 }

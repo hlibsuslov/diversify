@@ -66,7 +66,7 @@ export interface PlacementDeps {
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
   /** Options with no quote, or an old one, are queued for a measurement (check on view). */
-  liquidity?: Pick<LiquidityWatch, "enqueueSpare" | "position">;
+  liquidity?: Pick<LiquidityWatch, "enqueueSpare" | "position" | "waitOf">;
   now?: () => Date;
 }
 
@@ -263,6 +263,7 @@ export function explainRanked(deps: Reads, tokens: readonly PlacementToken[], ra
       minBuy: orderMinimum(deps.store, r?.token),
       queued: position !== null,
       position,
+      wait: deps.liquidity?.waitOf(chain, address) ?? null,
     };
   });
 }
@@ -302,7 +303,8 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
   const options = explainRanked(deps, resolved.tokens, ranked, ctx);
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
     notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
-  if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);
+  const soon = options.filter((o) => o.queued && o.wait === null).length;
+  if (soon > 0) notes.push(`${soon} option${soon === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);
   return {
     kind: resolved.kind,
     underlying: resolved.underlying,

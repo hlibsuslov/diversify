@@ -83,6 +83,7 @@ import {
   CATALOG_SOURCE_NAME,
   CatalogSource,
   type ProviderStatus,
+  type MeasureWait,
   AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
@@ -481,6 +482,10 @@ route("GET", "/overview", () => {
 const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
 route("GET", "/diagnostics/books", () => books);
 // ?mock=old-sources: xStocks' list stopped answering three days ago, and a token of Ondo's left its list.
+/** ?mock=budget: today's quotes for measuring are used up. */
+const mockWait: MeasureWait | null = flags.has("budget")
+  ? { why: "budget", until: `${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z` }
+  : null;
 const oldSources = flags.has("old-sources");
 if (oldSources) {
   const gone = db.tokens.find((x) => x.stock?.provider === "ondo");
@@ -1349,7 +1354,7 @@ function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit
   const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
     const t = tokens.find((x) => x.chain === chain && x.address === address);
     const last = db.assessments[`${chain}:${address}`] ?? null;
-    const queued = flags.has("measuring") && last === null;
+    const queued = (flags.has("measuring") || mockWait !== null) && last === null;
     return {
       tradability: last,
       native: t ? nativeOf(t) : null,
@@ -1357,6 +1362,7 @@ function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit
       poolsUsd: t?.market?.poolsUsd ?? null,
       queued,
       position: queued ? ++waiting : null,
+      wait: queued ? mockWait : null,
     };
   });
   return { rules, options };
@@ -1399,6 +1405,7 @@ route("GET", "/assets/catalog", ({ query: q }) => {
   const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const catalog = mockCatalog(parsed.data);
+  if (mockWait) for (const r of catalog.rows) if (r.queued) r.wait = mockWait;
   return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
@@ -1416,7 +1423,8 @@ route("POST", "/liquidity", ({ body }) => {
       stock: Boolean(t?.stock),
       ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
     });
-    return { ...profile, queued: flags.has("measuring"), position: flags.has("measuring") ? i + 1 : null };
+    const queued = flags.has("measuring") || mockWait !== null;
+    return { ...profile, queued, position: queued ? i + 1 : null, wait: mockWait };
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });

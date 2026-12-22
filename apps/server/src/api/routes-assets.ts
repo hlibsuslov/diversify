@@ -340,7 +340,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
             stock: r.token?.assetClass === "stock",
           });
           const position = app.liquidity.position(r.chain, r.address);
-          return { ...profile, queued: position !== null, position };
+          return { ...profile, queued: position !== null, position, wait: app.liquidity.waitOf(r.chain, r.address) };
         }),
         pending: app.liquidity.pending(),
       };
