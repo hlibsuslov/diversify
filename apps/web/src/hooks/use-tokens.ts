@@ -1,3 +1,4 @@
+import { useBuySize } from "./buy-context";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -217,7 +218,9 @@ export function useSyncTokens() {
 export const PLACEMENT_KEY = ["placement"] as const;
 
 /** Where to buy an asset: every issuer's token on every chain, by the placement rules. Read-only. */
-export function usePlacement(req: PlacementRequest | null) {
+export function usePlacement(asked: PlacementRequest | null) {
+  const { strategyId } = useBuySize();
+  const req = asked && { ...asked, ...(strategyId && { strategyId }) };
   return useQuery({
     queryKey: [...PLACEMENT_KEY, req],
     queryFn: () => api.post<Placement>("/assets/placement", req),
@@ -232,7 +235,9 @@ export const catalogPollMs = (page: AssetCatalog | undefined): number | false =>
   page?.rows.some((r) => (r.queued && r.wait?.why !== "budget") || r.wait?.why === "queue_full") ? 30_000 : false;
 
 /** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
-export function useAssetCatalog(req: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+export function useAssetCatalog(asked: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+  const { strategyId } = useBuySize();
+  const req = { ...asked, ...(strategyId && { strategyId }) };
   return useQuery({
     queryKey: [...PLACEMENT_KEY, "catalog", req],
     queryFn: ({ signal }) => api.get<AssetCatalog>("/assets/catalog", req, signal),

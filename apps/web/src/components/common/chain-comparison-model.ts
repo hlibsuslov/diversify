@@ -24,7 +24,7 @@ export const sameToken = (a: TokenRef, b: TokenRef | undefined): boolean =>
 
 /** What to ask for the asset behind a token. The buy is asked at two digits, as it is measured, so a dragged weight rarely asks again. */
 export function compareRequest(ref: TokenRef, buyUsd: number, deposit?: PlacementRequest["deposit"]): PlacementRequest {
-  return { chain: ref.chain, token: ref.address, buyUsd: ownSizeUsd(Math.max(1, buyUsd)), ...(deposit && { deposit }) };
+  return { chain: ref.chain, token: ref.address, buyUsd: ownSizeUsd(Math.max(0.1, buyUsd)), ...(deposit && { deposit }) };
 }
 
 /** Who issued it, else the token itself. */

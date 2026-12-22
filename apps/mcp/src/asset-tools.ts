@@ -386,10 +386,11 @@ export function assetReadTools(): Tool[] {
         buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
         depositChain: z.enum(["ethereum", "bsc", "solana"]).optional().describe("Where the strategy's money lands."),
         depositCoin: z.enum(["USDT", "USDC"]).optional().describe("With depositChain."),
-        maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default 2."),
+        strategyId: z.string().max(64).optional().describe("The strategy that buys it: its fee limit, vault and sends to a recipient are then counted."),
+        maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default: the strategy's, else 2."),
       },
       annotations: READ_ONLY,
-      async run({ query, kind, chain, token, buyUsd, depositChain, depositCoin, maxFeePct }, { api }) {
+      async run({ query, kind, chain, token, buyUsd, depositChain, depositCoin, strategyId, maxFeePct }, { api }) {
         const body = {
           ...(query !== undefined && { query }),
           ...(kind !== undefined && { kind }),
@@ -397,6 +398,7 @@ export function assetReadTools(): Tool[] {
           ...(token !== undefined && { token }),
           buyUsd,
           ...(depositChain !== undefined && { deposit: { chain: depositChain, coin: depositCoin ?? "USDT" } }),
+          ...(strategyId !== undefined && { strategyId }),
           ...(maxFeePct !== undefined && { maxFeePct }),
         };
         const placement = await api.post("/api/assets/placement", body, Placement, { timeoutMs: 30_000 });

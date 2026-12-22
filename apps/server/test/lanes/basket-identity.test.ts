@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
 import { type App, createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { previewPlacement } from "../../src/engine/placement.ts";
+import { type BuyTerms, buyTerms, networkFees, previewPlacement } from "../../src/engine/placement.ts";
 import { buyableAs, wrongTokens } from "../../src/engine/representations.ts";
 
 // What may stand in a basket: no known look-alike, and as a stock's alternative only another token of the same share (ADR 0012).
@@ -189,4 +189,35 @@ describe("a stock's alternatives", () => {
       expect(buyableAs(app.store, chain, item(main, ...others))).toEqual([main, ...others]);
     },
   );
+});
+
+describe("a token whose address no trusted source confirms", () => {
+  it("is saved, named in the answer every time, and written down once, when it is added", async () => {
+    const odd = token("bsc", addr(), "ODD");
+    const share = token("bsc", addr(), "NVDAon", { ticker: "NVDA" });
+    const items = [
+      { token: share, weightBps: 5_000 },
+      { token: odd, weightBps: 5_000 },
+    ];
+    const warnings = () => app.store.db.prepare("SELECT message FROM events WHERE type = 'baskets' AND level = 'warn'").all();
+    const made = await save("bsc", items);
+    expect(made).toMatchObject({ status: 200, body: { unverified: [{ chain: "bsc", token: odd, symbol: "ODD" }] } });
+    const again = await save("bsc", items, made.body.id);
+    expect(again.body.unverified).toHaveLength(1);
+    expect(warnings()).toHaveLength(1);
+    expect((await save("bsc", [item(share)])).body.unverified).toBeUndefined();
+  });
+});
+
+describe("placement counts a buy's network fee as the executor does", () => {
+  it("a strategy's vault and its send to a recipient are in the fee; without a strategy they aren't", async () => {
+    const driver = { estimateSwapFee: async () => 100n, estimateApprovalFee: async () => 20n, estimateDeliveryFee: async () => 30n };
+    const deps = { chains: { enabled: () => true, get: () => driver }, prices: { valueUsd: async (_c: ChainKey, _a: string, n: bigint) => Number(n) } };
+    const fee = async (terms: Partial<BuyTerms>) =>
+      (await networkFees(deps as unknown as Parameters<typeof networkFees>[0], ["bsc"], { ...buyTerms(app.store, undefined), ...terms })).bsc;
+    expect(await fee({})).toBe(120);
+    expect(await fee({ transfers: 1 })).toBe(150);
+    expect(await fee({ transfers: 1, vaultOn: "bsc" })).toBe(315);
+    expect(await fee({ vaultOn: "ethereum" })).toBe(120);
+  });
 });

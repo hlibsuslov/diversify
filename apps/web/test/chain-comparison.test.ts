@@ -1,6 +1,6 @@
 /** The words of the chain comparison: one state and one reason per option, and nothing claimed that wasn't measured. */
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Placement, PlacementOption } from "@diversify/shared";
+import { ownSizeUsd, type Placement, type PlacementOption } from "@diversify/shared";
 import {
   compareRequest,
   costUsdText,
@@ -102,7 +102,7 @@ it("more than two failing options fold; the token in hand never does", () => {
 
 it("a buy is asked at two digits, so a dragged weight rarely asks again", () => {
   expect(compareRequest({ chain: "bsc", address: addr(1) }, 33.33)).toEqual({ chain: "bsc", token: addr(1), buyUsd: 34 });
-  expect(compareRequest({ chain: "bsc", address: addr(1) }, 0.2).buyUsd).toBe(1);
+  expect(compareRequest({ chain: "bsc", address: addr(1) }, 0.234).buyUsd).toBe(ownSizeUsd(0.234));
 });
 
 it("the legend says whether moving the money is counted, and that the US market is closed", () => {
@@ -128,13 +128,26 @@ describe("a row's line says cheaper only when it is", () => {
     expect(line(fails("too_large", 100))).toEqual({ tone: "warning", text: "Fills up to $100" });
   });
 
-  it("nothing for a row that costs less, costs the same, or isn't measured", () => {
+  it("nothing for a row that costs less, or costs the same", () => {
     const at = (total: number | null, eligible: boolean | null = true) => line(option({ eligible, costPct: { impact: total, network: 0, funding: 0, total } }));
     expect(at(0.02)).toBeNull();
     expect(at(0.05)).toBeNull();
     expect(at(0.052)).toBeNull(); // the same to the two digits shown
-    expect(at(0.4, null)).toBeNull();
-    expect(at(null, null)).toBeNull();
+  });
+
+  it("a token the rules can't judge yet says it isn't recommended, and why", () => {
+    const waits = (code: NonNullable<PlacementOption["why"]>["code"], total: number | null) =>
+      line(
+        option({
+          eligible: null,
+          state: "unmeasured",
+          why: { code, usd: null, pct: null, text: "" },
+          costPct: { impact: total, network: 0, funding: 0, total },
+        }),
+      );
+    expect(waits("not_measured", null)).toEqual({ tone: "muted", text: "Not recommended yet: Not measured" });
+    expect(waits("market_closed", 0.4)).toEqual({ tone: "muted", text: "Not recommended yet: Measured while the market is closed" });
+    expect(waits("no_share_price", 0.4)).toEqual({ tone: "muted", text: "Not recommended yet: No share price" });
   });
 });
 

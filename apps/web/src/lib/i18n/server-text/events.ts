@@ -642,6 +642,11 @@ export const EVENTS: ServerTextTable = [
     "the decimals of {symbol} on {chain} could not be read",
   ],
   ["decimals on {chain} could not be read", "мережа {chain} не відповіла", "{chain} did not answer"],
+  [
+    "Basket '{name:name}' has tokens whose address is not verified: {what}",
+    "У кошику «{name}» є токени з непідтвердженою адресою: {what}",
+    "Basket '{name}' has tokens whose address isn't verified: {what}",
+  ],
   ["a known look-alike", "відома підробка", "a known fake"],
   ["already {symbol} of {issuer}", "ця адреса вже належить {symbol} від {issuer}", "this address already belongs to {symbol} of {issuer}"],
   ["already known as {symbol}", "ця адреса вже відома як {symbol}", "this address is already known as {symbol}"],

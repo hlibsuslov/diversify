@@ -544,7 +544,16 @@ export type BasketInput = z.infer<typeof BasketInput>;
  */
 export const MovesTurnedOff = z.array(z.object({ strategyId: Id, name: z.string() }));
 
-export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso, movesTurnedOff: MovesTurnedOff.optional() });
+/** In the answer to a save only: its tokens whose address no trusted source confirms (placement rule 1). Saved all the same; left out when none. */
+export const UnverifiedTokens = z.array(z.object({ chain: ChainKey, token: z.string(), symbol: z.string() }));
+
+export const Basket = BasketInput.extend({
+  id: Id,
+  createdAt: Iso,
+  updatedAt: Iso,
+  movesTurnedOff: MovesTurnedOff.optional(),
+  unverified: UnverifiedTokens.optional(),
+});
 export type Basket = z.infer<typeof Basket>;
 
 /** One saved edit of a basket's tokens or weights: what it held before and what it holds now. Tokens are addresses; names come from the catalog. */

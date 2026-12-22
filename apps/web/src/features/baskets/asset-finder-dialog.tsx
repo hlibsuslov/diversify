@@ -28,6 +28,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { OldSources } from "@/components/common/catalog-sources";
+import { DEFAULT_BUY_USD, useBuySize } from "@/hooks/buy-context";
 import { ErrorState, LoadingRows, RetryLine } from "@/components/common/states";
 import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
 import { sizeText, waitText } from "@/components/common/liquidity-chip-model";
@@ -37,7 +38,7 @@ import { formatFeeUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { type Locale, type Translate, useLocale, useT } from "@/lib/i18n";
 import { cn } from "cn";
 import { issuerName } from "@/lib/stocks";
-import { catalogCost, catalogStatus, defaultBuyUsd, followsName, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
+import { catalogCost, catalogStatus, followsName, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
 
 const ANYWHERE = "any";
 const PAGE = 20;
@@ -62,8 +63,6 @@ export interface FinderAdd {
   has: (option: PlacementOption) => boolean;
   /** The basket can take no more tokens. */
   full: boolean;
-  /** One row's share of the typical batch, when a strategy says what that is: the list is priced at it. */
-  sliceUsd?: number | undefined;
 }
 
 /**
@@ -81,7 +80,8 @@ export function AssetFinderDialog({ add, open: openProp, onOpenChange }: { add?:
   const [asset, setAsset] = useState<AssetRow | null>(null);
   // One buy, for the list and the asset alike; untouched, it follows the strategies' slice.
   const [buyText, setBuyText] = useState<string | null>(null);
-  const buy = buyText ?? String(defaultBuyUsd(add?.sliceUsd));
+  const buySize = useBuySize().buyUsd;
+  const buy = buyText ?? String(buySize);
   // Closed by the basket after an add, or by the dialog itself: either way the next opening starts at the list.
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
@@ -152,7 +152,7 @@ interface ListProps {
 function AssetList({ kind, search, onSearch, buy, onBuy, onPick }: ListProps) {
   const t = useT();
   const typed = Number(normalizeDecimal(buy));
-  const buyUsd = useDeferredValue(Number.isFinite(typed) && typed > 0 ? typed : defaultBuyUsd(undefined));
+  const buyUsd = useDeferredValue(Number.isFinite(typed) && typed > 0 ? typed : DEFAULT_BUY_USD);
   const q = useDeferredValue(search.trim());
 
   return (

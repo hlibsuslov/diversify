@@ -2020,6 +2020,7 @@ export const uk: typeof en = {
     lanes: {
       best: "Найвигідніше місце: близько {cost} за покупку",
       cheaper: "Дешевше в мережі {chain}: близько {cost} за покупку",
+      notRecommended: "Поки не рекомендовано: {why}",
       cheaperIssuer: "Дешевше: {issuer} у мережі {chain}, близько {cost} за покупку",
     },
     places: {
@@ -2137,6 +2138,8 @@ export const uk: typeof en = {
       rowN: "рядок {n}",
       splitEqually: "Розподілити порівну",
       addToken: "Додати токени…",
+      unverified: "Адресу не підтверджено: {list}",
+      unverifiedHint: "Її немає в жодному надійному списку, а підробка може мати будь-який символ. Перевірте адресу в емітента, перш ніж купувати.",
       foundAdded: "Додано {name} ({chain})",
       heldAsWrapped: "{coin} · зберігається як {wrapped} (обгорнутий {coin})",
       addAlternative: "Додати альтернативу",

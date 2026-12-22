@@ -34,6 +34,9 @@ import {
   type RankedPlacement,
   type Token,
 } from "@diversify/shared";
+import type { FeeLevel } from "../chains/types.ts";
+import { plannedTransfers } from "./delivery.ts";
+import { buyFee } from "./fees.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 import { MEASURED_PER_PLACEMENT, type LiquidityWatch } from "./liquidity-watch.ts";
@@ -209,21 +212,38 @@ function shareKind(store: Store, g: RepresentationGroup): AssetKind {
   return token ? assetKindOf(token) : "stock";
 }
 
+/** Stands for the stablecoin a buy pays with: only that it is a token (which is approved first) counts. */
+const STABLECOIN = "stablecoin";
+
 type Reads = Pick<PlacementDeps, "store" | "chains" | "liquidity">;
 
-/** What one buy costs in network fees (the swap and its approval) on each chain that is on, USD; null: not readable now. */
-export async function networkFees(deps: Pick<PlacementDeps, "chains" | "prices">, chains: readonly ChainKey[]): Promise<PlacementContext["networkFeeUsd"]> {
+/** What a strategy's buy pays for besides the swap and its approval, and its limit; without a strategy, a plain wallet's buy. */
+export interface BuyTerms {
+  level: FeeLevel;
+  transfers: number;
+  /** The chain whose wallet is a vault: its swaps cost more. */
+  vaultOn: ChainKey | null;
+  maxFeePct: number;
+}
+
+export function buyTerms(store: Store, strategyId: string | undefined): BuyTerms {
+  const s = strategyId === undefined ? null : store.getStrategy(strategyId);
+  if (!s) return { level: "standard", transfers: 0, vaultOn: null, maxFeePct: 2 };
+  const vault = store.getWallet(s.walletId)?.keySource === "contract";
+  return { level: s.feeLevel as FeeLevel, transfers: plannedTransfers(s.destination), vaultOn: vault ? s.chain : null, maxFeePct: s.maxFeePct };
+}
+
+/** What one buy costs in network fees on each chain that is on, USD, by the executor's own rule (buyFee); null: not readable now. */
+export async function networkFees(
+  deps: Pick<PlacementDeps, "chains" | "prices">,
+  chains: readonly ChainKey[],
+  terms: BuyTerms,
+): Promise<PlacementContext["networkFeeUsd"]> {
   const networkFeeUsd: Partial<Record<ChainKey, number | null>> = {};
   for (const chain of chains) {
     if (!deps.chains.enabled(chain)) continue;
-    const driver = deps.chains.get(chain);
-    const swap = await driver.estimateSwapFee("standard").catch(() => null);
-    const approval = driver.estimateApprovalFee ? await driver.estimateApprovalFee("standard").catch(() => null) : 0n;
-    if (swap === null || approval === null) {
-      networkFeeUsd[chain] = null;
-      continue;
-    }
-    networkFeeUsd[chain] = await deps.prices.valueUsd(chain, NATIVE, swap + approval).catch(() => null);
+    const fee = await buyFee(deps.chains.get(chain), terms.level, STABLECOIN, { vault: terms.vaultOn === chain, transfers: terms.transfers }).catch(() => null);
+    networkFeeUsd[chain] = fee === null ? null : await deps.prices.valueUsd(chain, NATIVE, fee).catch(() => null);
   }
   return networkFeeUsd;
 }
@@ -272,12 +292,13 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
   const now = (deps.now?.() ?? new Date()).toISOString();
   const settings = deps.store.getSettings();
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
-  const maxFeePct = req.maxFeePct ?? 2;
+  const terms = buyTerms(deps.store, req.strategyId);
+  const maxFeePct = req.maxFeePct ?? terms.maxFeePct;
   const resolved = resolve(deps.store, req);
   const notes: string[] = [];
 
   const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
-  const networkFeeUsd = await networkFees(deps, chains);
+  const networkFeeUsd = await networkFees(deps, chains, terms);
 
   const routes = laneRoutes((c) => deps.chains.enabled(c));
   const fundingPct: Partial<Record<ChainKey, number | null>> = {};

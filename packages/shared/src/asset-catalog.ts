@@ -116,6 +116,8 @@ export const AssetCatalogQuery = z.object({
   theme: AssetTheme.optional(),
   /** One buy, USD. */
   buyUsd: z.coerce.number().positive().max(1_000_000).default(5),
+  /** As in a placement: the strategy whose fees are counted. */
+  strategyId: z.string().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   offset: z.coerce.number().int().min(0).max(10_000).default(0),
 });

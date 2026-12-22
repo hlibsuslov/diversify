@@ -3,14 +3,8 @@ import { type AssetCatalogRow, type MeasureWait, ownSizeUsd, type PlacementWhy, 
 import type { Locale } from "@/lib/i18n";
 import { UNDERLYINGS_UK } from "@/lib/i18n/underlyings";
 
-const DEFAULT_BUY_USD = 5;
-
-export const defaultBuyUsd = (sliceUsd: number | undefined): number => sliceUsd ?? DEFAULT_BUY_USD;
-
-/** One row's share of the typical batch; undefined when no strategy (and nobody) has said what a batch is. */
-export function typicalSliceUsd(known: boolean, batchUsd: number, rows: number): number | undefined {
-  return known && batchUsd > 0 ? ownSizeUsd(Math.max(0.1, batchUsd / Math.max(1, rows))) : undefined;
-}
+/** One row's share of the typical batch, for a token whose weight isn't set yet. */
+export const typicalSliceUsd = (batchUsd: number, rows: number): number => ownSizeUsd(Math.max(0.1, batchUsd / Math.max(1, rows)));
 
 /** The option a row speaks for: the best, else the first in rank order. */
 export const rowOption = (r: AssetCatalogRow) => r.best ?? r.candidate;

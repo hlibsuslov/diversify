@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PlacementOption } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useBuySize } from "@/hooks/buy-context";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
@@ -10,9 +11,6 @@ import { ChainComparison } from "./chain-comparison";
 import { compareRequest, costWithPct, optionWho, type TokenRef } from "./chain-comparison-model";
 import { sizeText } from "./liquidity-chip-model";
 import { RetryLine } from "./states";
-
-/** The picker doesn't know the weight yet: the size the list's own grades are read at. */
-const BUY_USD = 100;
 
 /**
  * Under the picker's list: where the token the person is on is best bought, in one line, with the comparison a click away. Outside the
@@ -34,7 +32,8 @@ export function PickerPlaces({
   // Arrow keys run over many rows: ask about the one they stop on.
   const settled = useDebounced(`${token.chain}|${token.address}|${symbol}`, 400);
   const [chain, address, name] = settled.split("|") as [TokenRef["chain"], string, string];
-  const placement = usePlacement(address.length >= 20 ? compareRequest({ chain, address }, BUY_USD) : null);
+  const { buyUsd } = useBuySize();
+  const placement = usePlacement(address.length >= 20 ? compareRequest({ chain, address }, buyUsd) : null);
   if (!placement.data) {
     if (!placement.isLoading && !placement.isError) return null;
     return (
@@ -49,7 +48,7 @@ export function PickerPlaces({
   }
   const { options } = placement.data;
   const best = options.find((o) => o.state === "best");
-  const usd = sizeText(BUY_USD);
+  const usd = sizeText(placement.data.buyUsd);
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t px-4 py-2 sm:px-6" data-testid="picker-places">
       <div className="flex items-center justify-between gap-3">

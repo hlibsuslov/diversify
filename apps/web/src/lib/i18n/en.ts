@@ -2013,6 +2013,7 @@ export const en = {
     lanes: {
       best: "Cheapest place: about {cost} per buy",
       cheaper: "Cheaper on {chain}: about {cost} per buy",
+      notRecommended: "Not recommended yet: {why}",
       cheaperIssuer: "Cheaper: {issuer} on {chain}, about {cost} per buy",
     },
     places: {
@@ -2129,6 +2130,8 @@ export const en = {
       rowN: "row {n}",
       splitEqually: "Split equally",
       addToken: "Add tokens…",
+      unverified: "Address not verified: {list}",
+      unverifiedHint: "No trusted list confirms it, and a fake can carry any symbol. Check it with the issuer before you buy.",
       foundAdded: "Added {name} on {chain}",
       heldAsWrapped: "{coin} · held as {wrapped} (wrapped {coin})",
       addAlternative: "Add alternative",

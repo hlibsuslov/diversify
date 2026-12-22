@@ -672,7 +672,9 @@ export const PlacementRequest = z
     buyUsd: z.number().positive().max(1_000_000),
     /** Where the strategy's money lands; without it moving money is not counted. */
     deposit: z.strictObject({ chain: ChainKey, coin: z.enum(["USDT", "USDC"]) }).optional(),
-    /** The strategy's fee limit, %. Default 2 (a new strategy's). */
+    /** The strategy that buys it: its fee level, fee limit, vault and sends to a recipient are then counted, as at the buy itself. */
+    strategyId: z.string().max(64).optional(),
+    /** The strategy's fee limit, %. Default: the strategy's, else 2 (a new strategy's). */
     maxFeePct: z.number().min(0.1).max(50).optional(),
     rules: PlacementRules.partial().optional(),
   })

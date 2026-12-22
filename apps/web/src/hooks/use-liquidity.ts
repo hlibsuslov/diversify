@@ -3,6 +3,7 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstac
 import type { ChainKey, LiquidityAnswer } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
+import { useBuySize } from "./buy-context";
 import { useDebounced } from "./use-debounced";
 import { PLACEMENT_KEY } from "./use-tokens";
 
@@ -95,10 +96,10 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
   };
 }
 
-/** A long list's tokens, each once and without a buy size, 40 to a request (the request's own limit). */
-export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[]): LiquidityToken[][] {
+/** A long list's tokens, each once and at one buy size, 40 to a request (the request's own limit). */
+export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[], buyUsd?: number): LiquidityToken[][] {
   const unique = liquidityTokens(
-    tokens.map(({ chain, address }) => ({ chain, address })),
+    tokens.map(({ chain, address }) => ({ chain, address, buyUsd })),
     Number.POSITIVE_INFINITY,
   );
   const chunks: LiquidityToken[][] = [];
@@ -127,10 +128,10 @@ export function lookupState(
 
 /**
  * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
- * is not a request to measure every row, so a token never measured reads "Not measured". At the server's default buy size.
+ * is not a request to measure every row, so a token never measured reads "Not measured". Graded at the buy of the place it is opened from.
  */
 export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {
-  const chunks = lookupChunks(tokens);
+  const chunks = lookupChunks(tokens, useBuySize().buyUsd);
   const answers = useQueries({
     queries: chunks.map((list) => ({
       queryKey: [...qk.liquidity(list), "lookup"] as const,
