@@ -28,9 +28,9 @@ import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-pres
 export interface StrategyDraft {
   name: string;
   enabled: boolean;
-  /** "new": a fresh deposit address for this strategy is derived on Create. "existing": use `walletId`. */
+  /** "new": the server gives the strategy an address on Create (a free one of the pool, or a new one). "existing": use `walletId`. */
   addressMode: "new" | "existing";
-  /** Chain of the new address (addressMode "new"). */
+  /** Chain of that address (addressMode "new"). */
   newChain: ChainKey;
   walletId: string;
   /** "specific": the tokens listed below pay. "any": any token pays, except the native coin unless `triggerNative` says so. */
@@ -282,7 +282,7 @@ function scheduleOf(d: StrategyDraft): Schedule {
 export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
   f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
 
-/** Stand-in for the wallet that does not exist yet while the draft is validated; the caller swaps in the derived wallet's id. */
+/** Stand-in for the wallet the server will pick while the draft is validated; the caller leaves it out of the request. */
 export const NEW_ADDRESS_WALLET = "new-address";
 
 /**

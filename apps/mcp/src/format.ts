@@ -164,7 +164,18 @@ export function chainsText(chains: ChainStatus[]): string {
 
 export function walletLine(w: Wallet): string {
   const key = w.keySource === "seed" ? `derived ${w.derivationPath ?? ""}`.trim() : w.keySource === "standalone" ? "standalone key" : "watch-only";
-  return `${untrusted(w.label, 40)} [id ${w.id}] ${w.chain} ${w.role}${w.enabled ? "" : " (disabled)"} ${w.address} (${key})`;
+  return `${untrusted(w.label, 40)} [id ${w.id}] ${w.chain} ${w.role}${w.enabled ? "" : " (disabled)"} ${w.address} (${key})${walletUseText(w)}`;
+}
+
+/** Which strategies have the wallet now; nothing from a server without the pool. */
+function walletUseText(w: Wallet): string {
+  if (!w.use || w.role !== "deposit") return "";
+  if (w.use.strategies.length > 0) return ` | ${w.use.state} by ${w.use.strategies.map((s) => untrusted(s.name, 60)).join(", ")}`;
+  return w.use.state === "free"
+    ? " | free: the next strategy may get it"
+    : w.use.state === "settling"
+      ? " | no strategy, something on it is still open"
+      : " | no strategy";
 }
 
 export function walletsText(wallets: Wallet[]): string {
@@ -723,7 +734,8 @@ export function depositAddressReport(
   const walletById = new Map(wallets.map((w) => [w.id, w]));
   const basketIds = (s: Strategy) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
   const tokensOf = (ids: string[]) => new Set(ids.flatMap((id) => baskets.find((b) => b.id === id)?.items.map((i) => i.token) ?? []).filter((t) => t !== CASH));
-  const owned = strategies.filter((s) => real(s.chain) && walletById.has(s.walletId));
+  // An archived strategy gave its address back: another may have it now.
+  const owned = strategies.filter((s) => s.lifecycle !== "archived" && real(s.chain) && walletById.has(s.walletId));
 
   const gasFor = (w: Wallet): { gas: AddressGas | null; gasError: string | null } => {
     const r = gasOf(w.id);

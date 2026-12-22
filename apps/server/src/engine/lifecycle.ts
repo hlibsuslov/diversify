@@ -198,8 +198,11 @@ export function assertLaneClose(store: Store, s: StrategyRow, plan: ClosePotActi
     );
 }
 
-export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction, opts: { keepUnsigned?: boolean } = {}): CloseResult {
-  if (isClosed(s)) throw new CloseError("already_closed", "This strategy is already closed", "Nothing to do; its history stays readable.");
+export function closeStrategy(store: Store, seen: StrategyRow, plan: ClosePotAction, opts: { keepUnsigned?: boolean } = {}): CloseResult {
+  // Read again: the caller may have waited for fees or a last batch since it read the strategy.
+  const s = store.getStrategy(seen.id);
+  if (!s || isClosed(s)) throw new CloseError("already_closed", "This strategy is already closed", "Nothing to do; its history stays readable.");
+  if (s.walletId !== seen.walletId) throw new CloseError("strategy_changed", "The strategy moved to another wallet; nothing was closed", "Close it again.");
   assertLaneClose(store, s, plan);
   if (plan.action === "transfer") {
     const target = store.getStrategy(plan.strategyId);

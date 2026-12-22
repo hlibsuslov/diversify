@@ -11,9 +11,11 @@ export interface StrategyWallet {
   lanes: Strategy[];
 }
 
-/** How the Wallets page lists wallets: by strategy, then closed strategies, then what no strategy uses, then the kinds that never run one. */
+/** How the Wallets page lists wallets: by strategy, then the free ones a new strategy may get, then closed strategies, then what no strategy uses, then the kinds that never run one. */
 export interface WalletGroups {
   strategies: StrategyWallet[];
+  /** The pool: given back by closed strategies, or never used (the server says which). */
+  free: Wallet[];
   /** Wallets only closed strategies used (as their deposit wallet or a lane): their history, never spare addresses. */
   closed: StrategyWallet[];
   /** Wallets with a key that no strategy uses: money there is not invested. */
@@ -37,13 +39,14 @@ function users(list: Strategy[], walletId: string): Pick<StrategyWallet, "strate
 
 /** `closed`: the closed (archived) strategies, so their wallets are not mistaken for unused ones. */
 export function groupWallets(wallets: Wallet[], strategies: Strategy[], closed: Strategy[] = []): WalletGroups {
-  const groups: WalletGroups = { strategies: [], closed: [], unassigned: [], watch: [], vaults: [] };
+  const groups: WalletGroups = { strategies: [], free: [], closed: [], unassigned: [], watch: [], vaults: [] };
   for (const wallet of wallets) {
     const open = users(strategies, wallet.id);
     const past = users(closed, wallet.id);
     if (open.strategies.length > 0 || open.lanes.length > 0) groups.strategies.push({ wallet, ...open });
     else if (wallet.keySource === "watch") groups.watch.push(wallet);
     else if (wallet.keySource === "contract" || wallet.role === "vault") groups.vaults.push(wallet);
+    else if (wallet.use?.state === "free") groups.free.push(wallet);
     else if (past.strategies.length > 0 || past.lanes.length > 0) groups.closed.push({ wallet, ...past });
     else groups.unassigned.push(wallet);
   }

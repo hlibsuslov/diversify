@@ -3,7 +3,7 @@ import { chooseStrategySection, createStrategy, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-// The dev mock's wallets (src/dev/mock-data.ts): four that strategies use, "Spare address" that none uses but holds
+// The dev mock's wallets (src/dev/mock-data.ts): four that strategies use, "Spare address" that is free and holds
 // USDC, an empty index-0 address of the kind older versions made at setup, and a watch-only one.
 const SPARE = "Spare address";
 const EMPTY_INDEX_0 = "BNB Smart Chain deposits";
@@ -11,33 +11,34 @@ const MAIN = { label: "Main deposits", strategies: "Weekly rotation from ETH and
 const MIX = "Daily stocks and blue chips";
 const CONTROL = { label: "Cold storage (watch)" };
 
-const group = (page: Page, key: "strategies" | "unassigned" | "watch") => page.getByRole("region", { name: t(`wallets.groups.${key}`) });
+const group = (page: Page, key: "strategies" | "free" | "unassigned" | "watch") => page.getByRole("region", { name: t(`wallets.groups.${key}`) });
 /** A card in a group, found by the wallet's name (its title). */
-const card = (page: Page, key: "strategies" | "unassigned" | "watch", title: string) =>
+const card = (page: Page, key: "strategies" | "free" | "unassigned" | "watch", title: string) =>
   group(page, key)
     .locator("[data-slot=card]")
     .filter({ has: page.locator("[data-slot=card-title]", { hasText: title }) });
 const firstForm = (message: string) => message.split(" | ")[0]!;
 
-test("the Wallets page groups wallets by strategy, then the unassigned ones, then watch-only", async ({ page }) => {
+test("the Wallets page groups wallets by strategy, then the free ones, the unassigned, then watch-only", async ({ page }) => {
   await page.goto("/wallets");
 
   await test.step("a strategy's wallet is named for itself and lists the strategies that take deposits there", async () => {
     const main = card(page, "strategies", MAIN.label);
     await expect(main).toBeVisible();
-    await expect(main.getByText(t("wallets.card.roleStrategy"), { exact: true })).toBeVisible();
+    await expect(main.getByText(t("wallets.card.roleShared"), { exact: true })).toBeVisible();
+    await expect(card(page, "strategies", "BSC deposits").getByText(t("wallets.card.roleStrategy"), { exact: true })).toBeVisible();
     await expect(main).toContainText(`${t("wallets.card.strategies")}: ${MAIN.strategies}`);
     await expect(card(page, "strategies", "BSC deposits")).toContainText("Daily BNB DeFi");
     await expect(card(page, "strategies", "Solana deposits")).toContainText("Solana majors at $20");
     await expect(card(page, "strategies", MIX)).toBeVisible();
   });
 
-  await test.step("a wallet no strategy uses is unassigned, with what it holds, and can be attached to a strategy", async () => {
-    const spare = card(page, "unassigned", SPARE);
+  await test.step("a wallet no strategy uses is free, with what it holds, and can be attached to a strategy", async () => {
+    const spare = card(page, "free", SPARE);
     await expect(spare).toBeVisible();
-    await expect(spare.getByText(t("wallets.card.roleUnassigned"), { exact: true })).toBeVisible();
+    await expect(spare.getByText(t("wallets.card.roleFree"), { exact: true })).toBeVisible();
     await expect(spare.getByText("USDC")).toBeVisible();
-    await expect(spare.getByText(t("wallets.card.unusedNote"))).toBeVisible();
+    await expect(spare.getByText(t("wallets.card.freeMoneyNote"))).toBeVisible();
     await expect(spare.getByRole("button", { name: t("wallets.card.attachAria", { label: SPARE }) })).toBeVisible();
     const watch = card(page, "watch", CONTROL.label);
     await expect(watch).toBeVisible();
@@ -46,8 +47,8 @@ test("the Wallets page groups wallets by strategy, then the unassigned ones, the
     await expect(watch.getByRole("button", { name: t("wallets.card.actions", { label: CONTROL.label }) })).toBeVisible();
   });
 
-  await test.step("groups come in order: strategies, unassigned, watch-only", async () => {
-    const tops = await Promise.all(["strategies", "unassigned", "watch"].map(async (key) => (await group(page, key as "watch").boundingBox())!.y));
+  await test.step("groups come in order: strategies, free, unassigned, watch-only", async () => {
+    const tops = await Promise.all(["strategies", "free", "unassigned", "watch"].map(async (key) => (await group(page, key as "watch").boundingBox())!.y));
     expect(tops).toEqual([...tops].sort((a, b) => a - b));
   });
 
@@ -103,7 +104,7 @@ test("changing the network's primary return wallet updates the hierarchy and lea
   const primary = t("wallets.tree.primaryReturns");
   const deposits = t("wallets.tree.strategyDeposits");
 
-  async function setPrimary(wallet: string, group: "strategies" | "unassigned") {
+  async function setPrimary(wallet: string, group: "strategies" | "free") {
     await card(page, group, wallet)
       .getByRole("button", { name: t("wallets.card.actions", { label: wallet }) })
       .click();
@@ -117,7 +118,7 @@ test("changing the network's primary return wallet updates the hierarchy and lea
   await expect(main.getByText(primary, { exact: true })).toBeVisible();
   await expect(ethereum.getByText(MAIN.label, { exact: true })).toBeVisible();
 
-  await setPrimary(SPARE, "unassigned");
+  await setPrimary(SPARE, "free");
   await expect(spare.getByText(primary, { exact: true })).toBeVisible();
   await expect(ethereum.getByText(SPARE, { exact: true })).toBeVisible();
   await expect(main.getByText(primary, { exact: true })).toHaveCount(0);
@@ -164,9 +165,9 @@ test("a strategy wallet groups technical details and gives the full address its 
   await expect(reveal.getByLabel(t("wallets.reveal.keyLabel"), { exact: true })).toHaveCount(0);
 });
 
-test("Send all from the unassigned wallet lines up what it holds and offers strategy wallets, with nothing picked for the owner", async ({ page }) => {
+test("Send all from a free wallet lines up what it holds and offers strategy wallets, with nothing picked for the owner", async ({ page }) => {
   await page.goto("/wallets");
-  await card(page, "unassigned", SPARE)
+  await card(page, "free", SPARE)
     .getByRole("button", { name: t("wallets.card.actions", { label: SPARE }) })
     .click();
   await page.getByRole("menuitem", { name: t("wallets.card.sendAll") }).click();
@@ -197,7 +198,7 @@ test("Send all from the unassigned wallet lines up what it holds and offers stra
 
 test("the Manage menu: set as primary, view history, rename, pause, technical details", async ({ page }) => {
   await page.goto("/wallets");
-  const spare = card(page, "unassigned", SPARE);
+  const spare = card(page, "free", SPARE);
   const manage = spare.getByRole("button", { name: t("wallets.card.actions", { label: SPARE }) });
 
   await test.step("Technical details start folded; the key, the path and the gas are behind them", async () => {
@@ -222,23 +223,26 @@ test("the Manage menu: set as primary, view history, rename, pause, technical de
     await dialog.getByRole("textbox", { name: t("wallets.card.renameLabel") }).fill("Parking");
     await dialog.getByRole("button", { name: t("wallets.card.renameSave") }).click();
     await expect(dialog).toBeHidden();
-    await expect(card(page, "unassigned", "Parking")).toBeVisible();
+    await expect(card(page, "free", "Parking")).toBeVisible();
   });
 
-  await test.step("pause turns the wallet off and says so; resume turns it back on", async () => {
-    const parking = card(page, "unassigned", "Parking");
-    await parking.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
+  await test.step("pause turns the wallet off, says so and takes it out of the pool; resume turns it back on", async () => {
+    const free = card(page, "free", "Parking");
+    await free.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
     await page.getByRole("menuitem", { name: t("wallets.card.pauseWallet") }).click();
-    await expect(parking.getByText(t("home.brief.paused"), { exact: true })).toBeVisible();
-    await parking.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
+    const paused = card(page, "unassigned", "Parking");
+    await expect(paused.getByText(t("home.brief.paused"), { exact: true })).toBeVisible();
+    await paused.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
     await page.getByRole("menuitem", { name: t("wallets.card.resumeWallet") }).click();
-    await expect(parking.getByText(t("wallets.card.statusActive"), { exact: true })).toBeVisible();
+    await expect(free.getByText(t("wallets.card.statusActive"), { exact: true })).toBeVisible();
   });
 
   await test.step("set as primary marks it, and the menu stops offering it", async () => {
-    const parking = card(page, "unassigned", "Parking");
-    await parking.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
+    await card(page, "free", "Parking")
+      .getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) })
+      .click();
     await page.getByRole("menuitem", { name: t("wallets.card.setPrimary") }).click();
+    const parking = card(page, "unassigned", "Parking");
     await expect(parking.getByText(t("wallets.card.primary"), { exact: true })).toBeVisible();
     await parking.getByRole("button", { name: t("wallets.card.actions", { label: "Parking" }) }).click();
     await expect(page.getByRole("menuitem", { name: t("wallets.card.setPrimary") })).toHaveCount(0);
@@ -258,7 +262,7 @@ test("Receive shows the wallet's address and QR; an address no strategy uses say
   await expect(dialog.getByText(t("wallets.receive.notInvested"))).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  await card(page, "unassigned", SPARE)
+  await card(page, "free", SPARE)
     .getByRole("button", { name: t("wallets.card.receiveAria", { label: SPARE }) })
     .click();
   await expect(
@@ -266,11 +270,11 @@ test("Receive shows the wallet's address and QR; an address no strategy uses say
   ).toBeVisible();
 });
 
-test("attach: a strategy with history keeps its address; a new strategy can start on the unassigned one", async ({ page }) => {
+test("attach: a strategy with history keeps its address; a new strategy can start on the free one", async ({ page }) => {
   await page.goto("/wallets");
 
   await test.step("an existing strategy that already traded is refused, and the dialog says why", async () => {
-    await card(page, "unassigned", SPARE)
+    await card(page, "free", SPARE)
       .getByRole("button", { name: t("wallets.card.attachAria", { label: SPARE }) })
       .click();
     const dialog = page.getByRole("dialog", { name: t("wallets.attach.title", { label: SPARE }) });
@@ -285,11 +289,11 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     await dialog.getByRole("link", { name: t("wallets.attach.newStrategy") }).click();
   });
 
-  await test.step("the new strategy opens on the unassigned address and takes it", async () => {
+  await test.step("the new strategy opens on the free address and takes it", async () => {
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E on the spare address");
     await chooseStrategySection(dialog, "source");
-    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toHaveText(SPARE);
+    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toContainText(SPARE);
     await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
@@ -304,11 +308,11 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     await page.keyboard.press("Escape");
   });
 
-  await test.step("back on Wallets, the address is a strategy's and no longer unassigned", async () => {
+  await test.step("back on Wallets, the address is a strategy's and no longer free", async () => {
     // In-app navigation: a reload would start the dev mock over.
     await goTo(page, "wallets");
     await expect(card(page, "strategies", SPARE)).toContainText(`${t("wallets.card.strategies")}: E2E on the spare address`);
-    await expect(card(page, "unassigned", SPARE)).toHaveCount(0);
+    await expect(card(page, "free", SPARE)).toHaveCount(0);
   });
 });
 

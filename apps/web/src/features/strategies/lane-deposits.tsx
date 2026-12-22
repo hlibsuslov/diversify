@@ -7,6 +7,7 @@ import { QrCode } from "@/features/wallets/qr-code";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { depositGroups, groupLabel, sendPlan, type DepositGroup } from "./lane-model";
+import { UsedBefore } from "@/features/wallets/wallet-card";
 import { NetworkFees } from "./network-fees";
 import { SendShare, useSendAmount } from "./send-amounts";
 
@@ -35,6 +36,8 @@ function GroupCard({
 }: Pick<Props, "wallets" | "gasTopUp" | "tokens" | "forwarding"> & { group: DepositGroup; amounts: ReactNode }) {
   const t = useT();
   const label = groupLabel(group);
+  // One address on two chains is two wallets: a strategy that had both is named once.
+  const before = [...new Map(group.lanes.flatMap((l) => wallets.find((w) => w.id === l.walletId)?.use?.before ?? []).map((b) => [b.id, b])).values()];
   return (
     <section aria-label={label} className="flex min-w-0 flex-col gap-4 rounded-2xl border p-4 sm:p-5">
       <div className="grid min-w-0 items-start gap-4 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-5">
@@ -80,6 +83,7 @@ function GroupCard({
               ]
             : [];
         })}
+        {before.length > 0 && <UsedBefore before={before} />}
       </div>
     </section>
   );

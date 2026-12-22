@@ -10,6 +10,7 @@ import { SourcesGear } from "@/components/common/sources-gear";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { QrCode } from "@/features/wallets/qr-code";
+import { UsedBefore } from "@/features/wallets/wallet-card";
 import { useT } from "@/lib/i18n";
 import { NetworkFees } from "./network-fees";
 
@@ -228,6 +229,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
 
         <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-2 @min-[46rem]/deposit:self-stretch @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6 @min-[46rem]/deposit:pt-4">
           <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
+          {wallet.use && wallet.use.before.length > 0 && <UsedBefore before={wallet.use.before} />}
           {sharedWith > 0 && <p className="text-xs text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
         </div>
       </div>

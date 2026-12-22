@@ -695,7 +695,8 @@ export class TelegramBot {
     const blocks = await Promise.all(
       wallets.map(async (w): Promise<AddressBlock> => {
         const meta = CHAINS[w.chain];
-        const own = store.strategiesOnWallet(w.id);
+        // A closed strategy gave the address back: another may have it now.
+        const own = store.strategiesOnWallet(w.id).filter((s) => s.lifecycle !== "archived");
         // A strategy with lanes has a wallet, and tokens, on each of its chains: this wallet's are those of its chain.
         const tokensOf = (strategies: typeof own) =>
           new Set(

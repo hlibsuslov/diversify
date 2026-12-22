@@ -13,7 +13,6 @@ import {
   VaultStatus,
   Wallet,
   WalletCreate,
-  type ChainKey,
 } from "@diversify/shared";
 import { getBase58Decoder } from "@solana/kit";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -22,7 +21,7 @@ import type { App } from "../app.ts";
 import type { ChainDriver } from "../chains/types.ts";
 import { publicWallet, type WalletRow } from "../db/store.ts";
 import { VaultError, walletAad, type VaultErrorCode } from "../vault/vault.ts";
-import { deriveWalletAt, MAX_DERIVE_SKIPS, nextHdIndex } from "../engine/lane-wallets.ts";
+import { deriveNext, WALLET_POOL_STATUS, WalletPoolError } from "../engine/wallet-pool.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { registerPasskeyRoutes } from "./routes-passkeys.ts";
 
@@ -184,20 +183,6 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
 
   // ---------------- wallets that hold keys ----------------
 
-  /** Next unused seed address for a chain; synchronous from index pick to insert, so no races. */
-  const deriveWallet = (chain: ChainKey, id: string): { address: string; secret: Uint8Array; index: number; path: string } => {
-    if (!app.vault.hasSeed) throw new HttpError(409, "no_seed", "Create or import a recovery phrase first");
-    driver(chain);
-    const taken = (address: string) => app.store.listWallets().some((w) => w.chain === chain && w.address === address);
-    let index = nextHdIndex(app, chain);
-    for (let skips = 0; ; skips++) {
-      const k = deriveWalletAt(app, chain, id, index);
-      if (!taken(k.address)) return k;
-      if (skips >= MAX_DERIVE_SKIPS) throw new HttpError(409, "no_free_index", "No free address found near the next index");
-      index++;
-    }
-  };
-
   r.post("/api/wallets", { schema: { body: WalletCreate, response: { 200: Wallet } } }, async (req) => {
     requireAdmin(req);
     const body = req.body;
@@ -220,7 +205,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       let raw: Uint8Array | null = null;
       try {
         if (body.mode === "derive") {
-          const k = deriveWallet(body.chain, id);
+          const k = deriveNext(app, body.chain, id);
           address = k.address;
           secret = k.secret;
           seedSlot = { index: k.index, path: k.path };
@@ -280,6 +265,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
 }
 
 export function toHttp(err: unknown): unknown {
+  if (err instanceof WalletPoolError) return new HttpError(WALLET_POOL_STATUS[err.code], err.code, err.message, err.nextAction);
   return err instanceof VaultError ? new HttpError(VAULT_ERROR_STATUS[err.code], err.code, err.message) : err;
 }
 

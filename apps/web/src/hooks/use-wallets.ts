@@ -225,6 +225,7 @@ export function useSetPrimaryWallet() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { chain: string; walletId: string }) => api.put(`/primary-wallets/${v.chain}`, { walletId: v.walletId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["primary-wallets"] }),
+    // The primary wallet leaves the pool, and the one before it returns.
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["primary-wallets"] }), qc.invalidateQueries({ queryKey: qk.wallets })]),
   });
 }

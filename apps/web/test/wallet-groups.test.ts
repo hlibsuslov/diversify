@@ -61,6 +61,13 @@ describe("groupWallets", () => {
     expect(groups.closed.find((g) => g.wallet.id === "bsc")).toMatchObject({ strategies: [], lanes: [closed] });
   });
 
+  it("a wallet the pool has back is Free, not its closed strategy's", () => {
+    const free = { ...eth, use: { state: "free" as const, strategies: [], before: [] } };
+    const groups = groupWallets([free], [], [strategy("Old", "eth")]);
+    expect(groups.free).toEqual([free]);
+    expect(groups.closed).toEqual([]);
+  });
+
   it("a wallet an open strategy uses stays under it, whatever closed strategies also used it", () => {
     const closed = strategy("Old", "eth");
     const groups = groupWallets([eth], [multi], [closed]);
