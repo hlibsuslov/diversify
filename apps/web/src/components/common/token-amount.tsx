@@ -1,5 +1,6 @@
 import { formatUnits, type ChainKey } from "@diversify/shared";
 import { useAssetMetaState } from "@/hooks/use-tokens";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { TokenIcon, type TokenIconSize } from "./token-icon";
 
@@ -21,6 +22,7 @@ interface TokenAmountProps {
 
 /** Base-unit amount shown in human units with the token's icon and symbol. */
 export function TokenAmount({ chain, asset, amount, maxFraction = 6, icon = true, iconSize = "xs", className }: TokenAmountProps) {
+  const t = useT();
   const { meta, pending } = useAssetMetaState(chain, asset);
   if (amount === null || amount === undefined || !asset) return <span className="text-muted-foreground">{"—"}</span>;
   return (
@@ -33,7 +35,7 @@ export function TokenAmount({ chain, asset, amount, maxFraction = 6, icon = true
       ) : pending ? (
         <InlineSkeleton className="w-16" />
       ) : (
-        <span className="text-muted-foreground">{amount} units</span>
+        <span className="text-muted-foreground">{t("common.baseUnits", { amount })}</span>
       )}
     </span>
   );

@@ -23,6 +23,7 @@ import { useRefreshToken, useToggleFavorite, useToken } from "@/hooks/use-tokens
 import { dexscreenerUrl } from "@/lib/chains";
 import { formatAge, formatCompactUsd, formatDate, formatPct, formatPriceUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 
@@ -67,7 +68,7 @@ function NotesSection({ token }: { token: Token }) {
                 <InfoIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="font-medium">{title}</span>
-                  {title !== f.message && <span className="block text-muted-foreground">{f.message}</span>}
+                  {title !== serverText(f.message) && <span className="block text-muted-foreground">{serverText(f.message)}</span>}
                 </span>
               </li>
             );

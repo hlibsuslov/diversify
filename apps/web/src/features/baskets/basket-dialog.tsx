@@ -15,7 +15,7 @@ import {
 } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -39,9 +39,11 @@ import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-dra
 import { useLiquidity } from "@/hooks/use-liquidity";
 import { useTokensOnChains } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
+import { ApiError } from "@/lib/api";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
@@ -52,6 +54,7 @@ import { BasketEffect } from "./basket-effect";
 import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBasket } from "./basket-liquidity";
 import { copyBasketForm } from "./duplicate";
 import { BasketPlaces } from "./basket-places";
+import { SaveProblem } from "./save-problem";
 import { SameCompany } from "./same-company";
 import { useBasketDeposit } from "./use-basket-deposit";
 import {
@@ -137,6 +140,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const { name, chain, sector, description, rows } = form;
 
   const [error, setError] = useState<string | null>(null);
+  /** The strategies a refused save comes from; read only while there is an error. */
+  const [errorAbout, setErrorAbout] = useState<ApiError["about"]>(null);
   /** Pinned rows the last edit had to take a share from: named in the summary so a pinned weight never moves silently. */
   const [released, setReleased] = useState<string[]>([]);
   /** The row pointed at or being edited, by its place in the list: the bar highlights its segment. */
@@ -271,13 +276,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     setError(null);
     const fail = (message: string) => {
       setError(message);
+      setErrorAbout(null);
       focusProblem();
     };
     if (rows.some((r) => !r.token)) return fail(t("baskets.dialog.chooseEveryRow"));
     if (rows.every((r) => r.token === CASH)) return fail(t("baskets.dialog.addOne"));
     if (!name.trim()) return fail(t("baskets.dialog.nameNeeded"));
     const parsed = BasketInput.safeParse(basketPayload(form));
-    if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
+    if (!parsed.success) return fail(serverText(parsed.error.issues[0]?.message) ?? t("strategies.errors.checkForm"));
     submitting.current = true;
     try {
       let after: AfterSave | null = null;
@@ -299,6 +305,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("baskets.dialog.saveFailed"));
+      setErrorAbout(err instanceof ApiError ? err.about : null);
     } finally {
       submitting.current = false;
     }
@@ -390,7 +397,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         footer={
           <>
             <div className="mr-auto flex min-w-0 flex-col gap-1 text-sm empty:hidden max-sm:basis-full sm:flex-1" aria-live="polite">
-              {error && <FieldError role="alert">{error}</FieldError>}
+              {error && <SaveProblem message={error} about={errorAbout} atRisk={atRisk} />}
               {!ready && (
                 <p id="b-save-reason" className="text-muted-foreground">
                   {t("baskets.dialog.saveNeedsShares")}

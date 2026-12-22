@@ -21,6 +21,7 @@ import { Hint } from "@/components/common/hint";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT, type MessageKey, type Translate } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import {
   AGE_UNITS,
   ageUnitFor,
@@ -152,7 +153,7 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
       confirmations: { ...settings.confirmations, ...confirmations },
       marketData: form.marketData,
     });
-    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
+    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: serverText(parsed.error.issues[0]?.message) });
     // mutateAsync: a save remounts this form with the server state, and mutate's own callbacks would be dropped with it.
     // A failure is already reported by the query client's error toast.
     update.mutateAsync(parsed.data as Parameters<typeof update.mutate>[0]).then(

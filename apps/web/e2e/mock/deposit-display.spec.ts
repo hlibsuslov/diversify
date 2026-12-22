@@ -79,7 +79,7 @@ test("pot by chain: the cash kept on a lane and the money in transit to one are 
   const lane = (chain: string) => lanes.getByRole("listitem").filter({ has: page.getByText(chain, { exact: true }) });
   await expect(lane("Ethereum")).toContainText(t("strategies.lanes.cash", { usd: "$1.20" }));
   await expect(lane("Solana")).toContainText(t("strategies.lanes.inTransit", { usd: "$120.00" }));
-  await expect(lane("BNB Chain")).toContainText("Moves when the lane's pot reaches $25.00");
+  await expect(lane("BNB Chain")).toContainText("Goes when $25.00 is saved up");
 });
 
 test("a test deposit on a lane's wallet that is not the strategy's first names the strategy, which takes it", async ({ page }) => {

@@ -37,18 +37,21 @@ export const hasWallet = (kind: WalletKind) =>
 function explain(err: unknown): WalletSignInError {
   if (err instanceof WalletSignInError) return err;
   if (err instanceof ApiError) {
-    if (err.code === "setup_code_required" || /setup code/i.test(err.message)) return new WalletSignInError("wrongCode", tNow("auth.walletErrors.wrongCode"));
-    if (/not an owner/i.test(err.message)) return new WalletSignInError("notOwner", tNow("auth.walletErrors.notOwner"));
+    if (err.code === "setup_code_required" || /setup code/i.test(err.original)) return new WalletSignInError("wrongCode", tNow("auth.walletErrors.wrongCode"));
+    if (/not an owner/i.test(err.original)) return new WalletSignInError("notOwner", tNow("auth.walletErrors.notOwner"));
     if (err.code === "wrong_password") return new WalletSignInError("wrongPassword", tNow("auth.vault.wrongPassword"));
     if (err.status === 429) return new WalletSignInError("generic", tNow("auth.vault.tooManyAttempts"));
-    if (/^challenge/i.test(err.message)) return new WalletSignInError("generic", tNow("auth.walletErrors.expired"));
+    if (/^challenge/i.test(err.original)) return new WalletSignInError("generic", tNow("auth.walletErrors.expired"));
     return new WalletSignInError("generic", err.message);
   }
   const e = err as { code?: number; message?: string } | undefined;
   if (e?.code === 4001 || /reject|denied|cancel|declin|user closed/i.test(e?.message ?? ""))
     return new WalletSignInError("rejected", tNow("auth.walletErrors.rejected"));
   if (e?.code === -32002) return new WalletSignInError("pending", tNow("auth.walletErrors.pending"));
-  return new WalletSignInError("generic", err instanceof Error && err.message ? err.message : tNow("auth.walletErrors.generic"));
+  return new WalletSignInError(
+    "generic",
+    err instanceof Error && err.message ? tNow("auth.walletErrors.walletSaid", { text: err.message }) : tNow("auth.walletErrors.generic"),
+  );
 }
 
 /** Sign-in and linking share the connect-and-sign code; only the challenge endpoint differs. */

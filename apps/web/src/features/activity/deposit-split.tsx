@@ -13,6 +13,7 @@ import { useDepositSplit } from "@/hooks/use-activity";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDateTime, formatFeeUsd, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { gistOf, splitLines, waitingFor, type SplitLine } from "./split-model";
 
 /** How far a waiting share is from moving: all of what waits with it, against the smallest transfer. */
@@ -22,7 +23,7 @@ function WaitingProgress({ strategy, from, line }: { strategy: Strategy; from: C
   const chain = line.chains[0]!;
   const found = waitingFor(strategy, from, chain, line.usd);
   const own = waitText(t, line.wait, { of: "owed", chain });
-  if (!found) return (own?.text ?? line.reason) ? <p>{own?.text ?? line.reason}</p> : null;
+  if (!found) return (own?.text ?? serverText(line.reason)) ? <p>{own?.text ?? serverText(line.reason)}</p> : null;
   const { wait, moreDeposits } = found;
   const kind = owedKind(wait, movesOn);
   const have = formatUsd(wait.usd);
@@ -40,7 +41,7 @@ function WaitingProgress({ strategy, from, line }: { strategy: Strategy; from: C
     return <p>{said.saysAmount ? said.text : `${t("strategies.lanes.waiting", { have })} · ${said.text}`}</p>;
   if (kind === "off") return <p>{t("strategies.lanes.waitingOff", { have })}</p>;
   if (kind === "never") return <p>{t("strategies.lanes.never", { have })}</p>;
-  if (kind === "waiting") return <p>{line.reason ?? t("strategies.lanes.waiting", { have })}</p>;
+  if (kind === "waiting") return <p>{serverText(line.reason) ?? t("strategies.lanes.waiting", { have })}</p>;
   const text = t("strategies.lanes.waitingBelow", { have, need: formatUsd(wait.minTransferUsd) });
   return (
     <>
@@ -75,8 +76,10 @@ function Line({ line, from, strategy, min }: { line: SplitLine; from: ChainKey; 
           <span>{line.chains.map(chainShortName).join(", ")}</span>
           {line.nextAt && <span>· {t("activity.split.nextAt", { at: formatDateTime(line.nextAt) })}</span>}
         </p>
-        {!waits && !line.nextAt && line.reason && <p>{waitText(t, line.wait, { of: "pot", chain: line.chains[0]! })?.text ?? line.reason}</p>}
-        {waits && (strategy ? <WaitingProgress strategy={strategy} from={from} line={line} /> : line.reason && <p>{line.reason}</p>)}
+        {!waits && !line.nextAt && serverText(line.reason) && (
+          <p>{waitText(t, line.wait, { of: "pot", chain: line.chains[0]! })?.text ?? serverText(line.reason)}</p>
+        )}
+        {waits && (strategy ? <WaitingProgress strategy={strategy} from={from} line={line} /> : serverText(line.reason) && <p>{serverText(line.reason)}</p>)}
       </div>
     </li>
   );

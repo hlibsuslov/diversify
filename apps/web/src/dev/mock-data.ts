@@ -2144,14 +2144,14 @@ function recentBuys(): Execution[] {
 /** The category comes from the server's own rule (type and level), so the log's category filter works on the mock as on the server. */
 export function buildEvents(): EventEntry[] {
   const kinds: [EventEntry["level"], string, string, Record<string, unknown>?][] = [
-    ["info", "chain.head", "Ethereum head advanced to block 21,402,118"],
-    ["info", "deposit.detected", "Deposit of 0.42 ETH seen on Main deposits"],
-    ["info", "execution.confirmed", "Bought 28.4 LINK via Uniswap v3"],
-    ["warn", "rpc.slow", "bsc RPC answered in 2,840 ms (threshold 1,500 ms)"],
+    ["info", "scanner", "BNB Smart Chain: catching up, 120 blocks behind"],
+    ["info", "scheduler.dust", "Weekly blue chips: deposit of $0.42 ignored (below $1)"],
+    ["info", "baskets", "Basket 'Blue chips' created (3 tokens)"],
+    ["warn", "tokens.market", "Market data failed for LINK: fetch failed"],
     ["error", "execution.failed", "Price impact 4.8% exceeds the strategy limit of 3.0%"],
-    ["debug", "quote.received", "uniswap-v3 quote: 1.25 LINK for 0.02 ETH"],
-    ["info", "tokens.sync", "Synced token lists: 214 added"],
-    ["warn", "risk.flagged", "ZKAI: owner can mint new tokens"],
+    ["debug", "tokens.sync", "Token lists for Ethereum: 214 tokens"],
+    ["info", "tokens.ranks", "Market-cap ranks: 980 tokens ranked, 12 added from on-chain data"],
+    ["info", "tokens", "Imported ZKAI on Ethereum (risk: high)"],
     ["info", "auth", "Signed in: 0x71c7…976f"],
     ["warn", "telegram", "Polling failed: fetch failed"],
     // An RPC endpoint with a key in its path, as providers hand them out: the details show its host only.

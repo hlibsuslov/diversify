@@ -10,6 +10,7 @@ import { BooksLine } from "@/features/books/books-status";
 import { useEvents } from "@/hooks/use-events";
 import { formatDateTime } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { CATEGORIES, impossiblePair, LEVEL_NAME, LEVELS, redactDetails, type CategoryFilter, type LevelFilter } from "./system-log-model";
 
@@ -26,7 +27,7 @@ function EventRow({ event }: { event: EventEntry }) {
     <li className="min-w-0">
       <div className="grid min-h-9 grid-cols-[minmax(0,1fr)_1.75rem] items-center gap-x-2 gap-y-1 py-1.5 @3xl/log:grid-cols-[auto_3rem_minmax(0,1fr)_20%_1.75rem] @3xl/log:gap-x-3">
         <div className="col-start-1 row-start-1 min-w-0 @3xl/log:col-start-3">
-          <p className="text-sm leading-snug wrap-anywhere">{event.message}</p>
+          <p className="text-sm leading-snug wrap-anywhere">{serverText(event.message)}</p>
           {event.count !== undefined && event.count > 1 && (
             <p className="text-xs leading-tight text-muted-foreground tabular-nums">
               {t("activity.log.repeated", { count: event.count, last: formatDateTime(event.lastTs ?? event.ts) })}

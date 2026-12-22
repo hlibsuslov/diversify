@@ -19,6 +19,7 @@ import { TokenStack } from "@/components/common/token-stack";
 import { dexName } from "@/lib/chains";
 import { formatPct, formatPriceUsd, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { ErrorNotice } from "@/features/help/error-notice";
 import { BatchTimingDetails } from "./batch-timing";
@@ -230,7 +231,9 @@ function SourceRow({ source: s, chain, lookups }: { source: TraceSource; chain: 
     );
   if (d?.simulated) sub.push(<span key="test">{t("activity.trace.src.test")}</span>);
   if (s.kind === "returned")
-    sub.push(<span key="why">{s.reason ? t("activity.trace.src.returnedWhy", { reason: s.reason }) : t("activity.trace.src.returnedNoReason")}</span>);
+    sub.push(
+      <span key="why">{s.reason ? t("activity.trace.src.returnedWhy", { reason: serverText(s.reason) }) : t("activity.trace.src.returnedNoReason")}</span>,
+    );
   return (
     <StepLine
       main={
@@ -428,7 +431,7 @@ function SentRow({
   if (d.reason)
     sub.push(
       <span key="why" className={cn(!(d.state === "cancelled" || d.state === "waiting") && "text-danger")}>
-        {d.reason}
+        {serverText(d.reason)}
       </span>,
     );
   return (

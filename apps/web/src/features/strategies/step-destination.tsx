@@ -1,5 +1,6 @@
 import { ZapIcon } from "lucide-react";
 import { CHAINS, type ChainKey, type DeliveryPolicy } from "@diversify/shared";
+import { Button } from "@/components/ui/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Notice } from "@/components/common/notice";
 import { useT } from "@/lib/i18n";
@@ -55,7 +56,14 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
               const id = `s-forward-${f.family}`;
               const error = shownError(errors[field], f.chains.slice(1));
               return (
-                <SettingRow key={f.family} id={id} label={familyLabel(f)} error={error} layout="stack">
+                <SettingRow
+                  key={f.family}
+                  id={id}
+                  label={familyLabel(f)}
+                  help={f.later ? t("strategies.destination.later") : undefined}
+                  error={error}
+                  layout="stack"
+                >
                   <DestinationPicker
                     id={id}
                     chain={f.chains[0]}
@@ -63,8 +71,13 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
                     value={draft[field]}
                     onChange={(address) => onChange({ [field]: address })}
                     invalid={Boolean(errors[field])}
-                    describedBy={describedBy(id, Boolean(error), false)}
+                    describedBy={describedBy(id, Boolean(error), Boolean(f.later))}
                   />
+                  {f.later && draft[field] && (
+                    <Button type="button" variant="ghost" size="sm" className="mt-1" onClick={() => onChange({ [field]: "" })}>
+                      {t("strategies.destination.clear")}
+                    </Button>
+                  )}
                 </SettingRow>
               );
             })

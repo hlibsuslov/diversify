@@ -1,6 +1,7 @@
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { ErrorAbout } from "@diversify/shared";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -53,11 +54,13 @@ export class HttpError extends Error {
   code: string;
   /** What the caller (a person or an agent) can do about it, when there is something to do. */
   nextAction: string | null;
-  constructor(status: number, code: string, message: string, nextAction: string | null = null) {
+  about: ErrorAbout | null;
+  constructor(status: number, code: string, message: string, nextAction: string | null = null, about: ErrorAbout | null = null) {
     super(message);
     this.status = status;
     this.code = code;
     this.nextAction = nextAction;
+    this.about = about;
   }
 }
 
@@ -245,7 +248,12 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
   server.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError)
-      return reply.code(err.status).send({ error: err.code, message: err.message, ...(err.nextAction ? { nextAction: err.nextAction } : {}) });
+      return reply.code(err.status).send({
+        error: err.code,
+        message: err.message,
+        ...(err.nextAction ? { nextAction: err.nextAction } : {}),
+        ...(err.about ? { about: err.about } : {}),
+      });
     if (err instanceof KeyBuyLimitError) return reply.code(409).send({ error: err.code, message: err.message, nextAction: err.nextAction });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
     if (err instanceof TooManyPasswordsError) return reply.code(429).send({ error: "too_many_attempts", message: err.message });

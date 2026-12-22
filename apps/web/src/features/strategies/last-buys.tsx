@@ -7,6 +7,7 @@ import { useExecutions } from "@/hooks/use-activity";
 import { useAssetMetaState } from "@/hooks/use-tokens";
 import { formatUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { Heading } from "./strategy-ui";
 
@@ -36,8 +37,8 @@ function LastBuy({ ex }: { ex: Execution }) {
         </p>
         {/* Why a buy did not happen, in the engine's words, when it says. */}
         {(ex.status === "skipped" || ex.status === "failed") && ex.error && (
-          <p className="truncate text-xs text-muted-foreground" title={ex.error}>
-            {ex.error}
+          <p className="truncate text-xs text-muted-foreground" title={serverText(ex.error)}>
+            {serverText(ex.error)}
           </p>
         )}
       </div>

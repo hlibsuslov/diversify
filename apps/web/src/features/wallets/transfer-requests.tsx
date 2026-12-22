@@ -9,6 +9,7 @@ import { TokenAmount } from "@/components/common/token-amount";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 
 const KEY = ["transfer-requests", "pending"] as const;
 
@@ -56,7 +57,7 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
               ))}
               {r.note && <> · {t("wallets.transferRequests.note", { note: r.note })}</>}
               {" · "}
-              {t("wallets.transferRequests.meta", { who: r.requestedBy, until: formatDateTime(r.expiresAt) })}
+              {t("wallets.transferRequests.meta", { who: serverText(r.requestedBy), until: formatDateTime(r.expiresAt) })}
             </>
           }
           actions={

@@ -1,6 +1,7 @@
 import type { ExecutionStatus, TokenRisk } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { tNow, useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import type { DepositStatus, ExecutionKind } from "@/lib/types";
 
 type Tone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -74,7 +75,7 @@ export function useNoteLabel(): (flag: RiskFlag) => string {
   const t = useT();
   return (flag) => {
     const key = NOTE_LABEL[flag.code];
-    return key ? t(key) : flag.message;
+    return key ? t(key) : serverText(flag.message);
   };
 }
 

@@ -24,6 +24,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Every error in the panel's language**: refusals, waits, notes, connection tests and the system log read in Ukrainian and plainer
+  English; the API and MCP keep the server's text. A basket refused because of a strategy names it and leads to its missing address,
+  which can now be saved before the basket buys on that network. Error bodies may carry `about`.
 - **Duplicate a basket or a strategy** from its menu (also an archived strategy). The copy is a new one, saved only when you say so; a
   strategy's copy gets its own address and starts switched off, with moves between chains off.
 

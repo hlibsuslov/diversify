@@ -4,6 +4,7 @@
  */
 export const en = {
   common: {
+    quoted: "“{text}”",
     duplicate: "Duplicate",
     duplicateNamed: "Duplicate {name}",
     delete: "Delete",
@@ -29,6 +30,7 @@ export const en = {
     tryAgain: "Try again",
     couldNotLoad: "Could not load this data",
     unknownError: "Unknown error",
+    baseUnits: "{amount} base units",
     dialog: "Dialog",
     whatIsThis: "What is this? {text}",
   },
@@ -433,6 +435,7 @@ export const en = {
       rejected: "You declined the request in your wallet. Nothing was signed or sent. Try again when you are ready.",
       pending: "Your wallet already has a request open. Open it and respond.",
       generic: "Wallet error",
+      walletSaid: "Your wallet answered: {text}",
       noEvm: "No Ethereum wallet found in this browser. Install MetaMask or a compatible wallet.",
       noSolana: "No Solana wallet found in this browser. Install Phantom or a compatible wallet.",
       noAccount: "The wallet did not share an account. Unlock it, choose an account and try again.",
@@ -519,6 +522,11 @@ export const en = {
     requestFailed: "Request failed ({status})",
     notReachable: "The diversify server is not reachable.",
     cannotReach: "Cannot reach the diversify server.",
+    usedByStrategies: "The strategy {names} uses it. | These strategies use it: {names}.",
+    strategyLacksAddress:
+      "The strategy {name} uses this basket and sends on what it buys, but it has no {chain} address. Add the address in the strategy, or make a separate basket for {chain}.",
+    serverNote: "The server says: {text}",
+    serverSaid: "The server refused. Its message: {text}",
     somethingWrong: "Something went wrong",
   },
   addressCheck: {
@@ -1103,6 +1111,8 @@ export const en = {
       noneOnChain: "No saved addresses on {chain}",
       addNew: "Add new address",
       addFor: "Add for {chain}",
+      later: "For when the basket buys here too",
+      clear: "Remove",
       sendTo: "Send to",
       delivery: {
         title: "How they get there",
@@ -1988,6 +1998,8 @@ export const en = {
       more: "+{count} more",
     },
     dialog: {
+      addStrategyAddress: "Add the address in the strategy",
+      openStrategy: "Open the strategy",
       nameNeeded: "Give the basket a name.",
       chainFixed: "Fixed once the basket exists",
       baseNetwork: "Base network",

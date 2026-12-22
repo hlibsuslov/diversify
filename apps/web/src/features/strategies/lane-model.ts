@@ -145,10 +145,15 @@ export interface DeliveryFamily {
   chains: ChainKey[];
   /** The strategy's own family: its address is the destination's `address`, the others' are in `family`. */
   own: boolean;
+  /** No basket buys on it yet: the address may be given in advance, so that a token of this family can be added to a basket. */
+  later?: true;
 }
 
-/** The chain families a strategy on `home` buys on with these baskets, its own first. One entry (or none) for a basket on one family. */
-export function deliveryFamilies(home: ChainKey | undefined, baskets: readonly Basket[]): DeliveryFamily[] {
+/**
+ * The chain families a strategy on `home` buys on with these baskets, its own first. One entry (or none) for a basket on one family.
+ * `ahead`: chains it keeps, or is asked for, an address on without buying there yet; their families come last.
+ */
+export function deliveryFamilies(home: ChainKey | undefined, baskets: readonly Basket[], ahead: readonly ChainKey[] = []): DeliveryFamily[] {
   if (!home) return [];
   const chains = [home];
   for (const basket of baskets) for (const chain of basketChains(basket)) if (!chains.includes(chain)) chains.push(chain);
@@ -159,6 +164,13 @@ export function deliveryFamilies(home: ChainKey | undefined, baskets: readonly B
     const found = out.find((f) => f.family === family);
     if (found) found.chains.push(chain);
     else out.push({ family, chains: [chain], own: family === addressFamily(home) });
+  }
+  const buying = out.length;
+  for (const chain of ahead) {
+    const family = addressFamily(chain);
+    const found = out.findIndex((f) => f.family === family);
+    if (family && found < 0) out.push({ family, chains: [chain], own: false, later: true });
+    else if (found >= buying) out[found]!.chains.push(chain);
   }
   return out;
 }

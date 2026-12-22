@@ -9,6 +9,7 @@ import { useSettings } from "@/hooks/use-settings";
 import { useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { FeeChoices } from "./fee-choices";
 import { laneMoveGate } from "./lane-gate";
 import { LaneTransit } from "./lane-transit";
@@ -47,7 +48,7 @@ export function OwedLine({ wait, chain, showSource, movesOn }: { wait: LaneWait;
             ? t("strategies.lanes.never", { have })
             : kind === "off"
               ? t("strategies.lanes.waitingOff", { have })
-              : [t("strategies.lanes.waiting", { have }), wait.reason].filter(Boolean).join(" · ")}
+              : [t("strategies.lanes.waiting", { have }), serverText(wait.reason)].filter(Boolean).join(" · ")}
       {showSource && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
     </p>
   );
