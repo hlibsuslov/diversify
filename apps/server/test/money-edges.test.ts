@@ -8,6 +8,7 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { walletTurn } from "../src/lib/wallet-turn.ts";
 import { Executor } from "../src/engine/executor.ts";
 import { stuckOperations } from "../src/engine/stuck.ts";
@@ -107,6 +108,23 @@ describe("a confirmed buy keeps its forward", () => {
     void app.executor.drive(id);
     await vi.waitFor(() => expect(app.store.getExecution(id)!.status).toBe("confirmed"));
     expect(forwardsOf(id)).toMatchObject([{ status: "pending", amountIn: app.store.getExecution(id)!.actualOut }]);
+  });
+
+  it("but not to an address taken out of the address book while the transfer was simulated", async () => {
+    const { id, dest } = await forwarding();
+    await app.executor.drive(id);
+    const simulate = app.chains.mock.simulate.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (...args) => {
+      const result = await simulate(...args);
+      app.store.setKv(BOOK_KEY, []);
+      return result;
+    });
+    const sent = vi.spyOn(app.chains.mock, "broadcast");
+    const forward = await app.executor.drive(forwardsOf(id)[0]!.id);
+    expect(forward.txs).toEqual([]);
+    expect(forward.error).toMatch(/address book/);
+    expect(sent).not.toHaveBeenCalled();
+    expect(await app.chains.mock.getBalance(dest, mBTC)).toBe(0n);
   });
 
   it("when an older version lost it: the restart creates it once", async () => {
@@ -319,6 +337,32 @@ describe("turning a strategy on", () => {
     const { s } = await offWith(10, 5);
     await turnOn(s.id);
     expect(pot(s.id)).toBe(usd(15));
+  });
+
+  it("a withdrawal that happened only on paper took nothing: the deposit is credited", async () => {
+    const { w, s } = await offWith(10);
+    app.store.insertExecution({
+      ...{ kind: "withdraw", mode: "paper", status: "confirmed", chain: "solana", walletId: w.id, depositId: null, strategyId: null, parentId: null },
+      ...{ assetIn: mUSD, assetOut: null, amountIn: usd(1).toString(), toAddress: null },
+    });
+    await turnOn(s.id);
+    expect(pot(s.id)).toBe(usd(10));
+  });
+
+  it("a withdrawal waiting to be made on paper takes nothing either", async () => {
+    const { w, s } = await offWith(10);
+    app.store.insertExecution({
+      ...{ kind: "withdraw", mode: "paper", status: "pending", chain: "solana", walletId: w.id, depositId: null, strategyId: null, parentId: null },
+      ...{ assetIn: mUSD, assetOut: null, amountIn: "0", toAddress: null, params: { runMode: "paper" } },
+    });
+    await turnOn(s.id);
+    expect(pot(s.id)).toBe(usd(10));
+  });
+
+  it("a wallet that is not scanned any more counts as not read", async () => {
+    const { w } = await offWith(10);
+    app.store.db.prepare("UPDATE wallets SET enabled = 0 WHERE id = ?").run(w.id);
+    expect(await app.monitor.rescan(app.store.getWallet(w.id)!)).toBe(false);
   });
 
   it("credits nothing for money that has left, and says so", async () => {

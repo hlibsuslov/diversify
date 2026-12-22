@@ -30,6 +30,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Unlocking the vault while its password is being changed never keeps the old key, and a check of the old password that overlaps the
   change no longer passes.
 - Setting the Telegram bot up again can't bring back a used bind link.
+- A transfer is not signed once its recipient has left the address book, even while it was being simulated.
+- Locking the vault while an unlock, its creation or a restore is still working on the password keeps it locked.
+- A withdrawal or buy made on paper no longer keeps a real missed deposit from being credited.
+- On Solana, 'Use wallet balance' and turning a strategy on use only money whose deposits the scan has read, as on the EVM chains:
+  money that arrived a moment ago can't be credited twice. Until it is read they say so.
+- An API key revoked while the signature of its send waits for the node: nothing is signed.
+- A wallet that another strategy had before counts deposits only since the new one got it, also when it was never scanned.
 
 ### Added (locked vault, updates)
 

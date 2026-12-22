@@ -679,6 +679,17 @@ describe("converting and sending", () => {
     expect(await app.chains.mock.getBalance(COLD, mUSD)).toBe(0n);
   });
 
+  it("revoked while the signature waits for the node: nothing is signed, then or later", async () => {
+    const id = (await execute(await planned(100))).body.execution.id;
+    const real = app.chains.mock.sign.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "sign").mockImplementationOnce(async (...args) => {
+      await revoke();
+      return real(...args);
+    });
+    expect(await app.executor.drive(id)).toMatchObject({ status: "cancelled", txs: [] });
+    expect(await app.chains.mock.getBalance(COLD, mUSD)).toBe(0n);
+  });
+
   it("a key that no longer has the full scope signs nothing more either", async () => {
     const id = (await execute(await planned(100))).body.execution.id;
     app.store.db.prepare("UPDATE api_keys SET scope = 'read' WHERE id = 'k-full agent'").run();

@@ -8,7 +8,7 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import { leasesOf } from "../src/db/lease-store.ts";
+import { leaseCovers, leasesOf, openLease, releaseLeases, syncLeases } from "../src/db/lease-store.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import type { WalletRow } from "../src/db/store.ts";
 import { addScanGap, dismissScanGap, scanGapId, scanGaps } from "../src/engine/scan-gaps.ts";
@@ -449,6 +449,28 @@ describe("whose deposit it is", () => {
     await call("PATCH", `/api/strategies/${b.id}`, { enabled: true });
     expect(pot(b)).toBe(usd(1));
     expect(scanGaps(app.store)).toEqual([]);
+  });
+
+  it("a wallet had before and never scanned still counts only from the new lease's block", async () => {
+    const [a, b] = [await open("A"), await open("B")];
+    expect(b.walletId).not.toBe(a.walletId);
+    app.store.db.prepare("DELETE FROM cursors WHERE wallet_id = ?").run(a.walletId);
+    releaseLeases(app.store.db, a.id);
+    openLease(app.store.db, a.walletId, b.id, { height: 101n });
+    const at = (blockNumber: number) => ({ blockNumber, blockTime: null }) as unknown as Parameters<typeof leaseCovers>[3];
+    expect(leaseCovers(app.store.db, b.id, a.walletId, at(99))).toBe(false);
+    expect(leaseCovers(app.store.db, b.id, a.walletId, at(101))).toBe(true);
+  });
+
+  it("a lease written again at the start takes nothing from before the strategy when the wallet had another one", async () => {
+    const a = await open("A");
+    await scan();
+    await close(a);
+    const b = await open("B");
+    expect(b.walletId).toBe(a.walletId);
+    app.store.db.prepare("DELETE FROM wallet_leases WHERE strategy_id = ?").run(b.id);
+    syncLeases(app.store.db);
+    expect(leasesOf(app.store.db, b.walletId).at(-1)).toMatchObject({ strategyId: b.id, leasedHeight: null, releasedAt: null });
   });
 
   it("goes by block times when the chain can't be asked for its head", async () => {

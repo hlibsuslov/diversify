@@ -1820,11 +1820,14 @@ export class Executor {
   private lastLook(id: string): void {
     if (!this.vault.unlocked) throw new VaultLockedError();
     const e = this.store.getExecution(id);
-    if (e?.status !== "simulated") throw new NotSignedError("Not signed: it was stopped meanwhile");
+    if (e?.status !== "simulated" || this.keyRevoked(e)) throw new NotSignedError("Not signed: it was stopped meanwhile");
     if (!this.store.getWallet(e.walletId)?.enabled) throw new NotSignedError("Not signed: its wallet was disabled");
     this.assertLiveAllowed(e);
     const stopped = this.emergencyStopped(e);
     if (stopped) throw new NotSignedError(`Not signed: ${stopped}`);
+    // Prepared again, it is then refused for good (prepareTransfer) or given back to its pot (prepareBuy).
+    if (e.toAddress && (isTransfer(e) || e.delivery === "direct") && !this.recipientAllowed(e))
+      throw new NotSignedError("Not signed: the recipient is no longer in the address book");
   }
 
   /** Sends `record`; `rows`: the executions it carries, more than one for a sweep. What is stored of it is stored for all of them at once. */

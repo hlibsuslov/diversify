@@ -487,6 +487,7 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Not signed: it was stopped meanwhile", "Не підписано: операцію тим часом зупинили", "Not signed: it was stopped in the meantime"],
   ["Not signed: its wallet was disabled", "Не підписано: гаманець вимкнено", "Not signed: the wallet is turned off"],
+  ["Not signed: the recipient is no longer in the address book", "Не підписано: адреси отримувача вже немає в адресній книзі"],
   ["Not signed: {why:say}", "Не підписано: {why}"],
   ["the shared one fails", "спільна не проходить перевірку", "the shared one fails its check"],
   ["Signed, not sent: {why:say}", "Підписано, але не надіслано: {why}"],
