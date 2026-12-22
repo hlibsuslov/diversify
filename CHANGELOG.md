@@ -18,7 +18,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - A basket's SOL is bought and sent on as SOL. Every such buy was refused before signing ("Simulation returned 0 below the minimum"):
   the swap pays plain SOL, and the check looked for wrapped SOL.
-- When the fee reserve keeps a part of a bought coin, the transfer says how much stayed on the wallet and why (panel, API, MCP).
+- What the fee reserve keeps of a bought coin stays owed to your address: it is sent by itself once the wallet has room, or with the
+  next transfer. The panel, the API and MCP say how much was kept. A transfer with no room at all waits; it used to end unsent.
+- Bought SOL that stays on the wallet is not offered by "Use wallet balance", and gas is refilled before fees eat into it.
 
 ### Fixed (money at the edges)
 

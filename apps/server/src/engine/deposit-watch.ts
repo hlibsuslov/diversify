@@ -4,6 +4,7 @@ import type { Store } from "../db/store.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { Loop } from "./loop.ts";
 import type { DepositMonitor } from "./monitor.ts";
+import { waitsForReserve } from "./coin-owed.ts";
 
 const LOOK_MS = 2_000;
 /** After a look that failed: the scan says what is wrong with the endpoint, this only stays out of its way. */
@@ -56,7 +57,12 @@ export class DepositWatch {
   /** A wallet that is buying changes by itself, and its chain is scanned at the fast rate meanwhile: it is looked at when it is done. */
   private async look(chain: ChainKey): Promise<boolean> {
     const { store, chains } = this.deps;
-    const busy = new Set(store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"]).map((e) => e.walletId));
+    const busy = new Set(
+      store
+        .executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"])
+        .filter((e) => !waitsForReserve(e))
+        .map((e) => e.walletId),
+    );
     const wallets = store.listWallets().filter((w) => w.chain === chain && w.enabled && w.role === "deposit" && !busy.has(w.id));
     if (wallets.length === 0) return false;
     return withRpcPriority(2, async () => (await chains.get(chain).depositsTouched?.(wallets.map((w) => w.address))) ?? false);

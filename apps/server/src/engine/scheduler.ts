@@ -34,6 +34,7 @@ import { clearNoGas, warnNoGas } from "./gas-warning.ts";
 import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
+import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -702,7 +703,7 @@ export class BatchScheduler {
     if (balance === null) return null;
     const planned = this.store.db
       .prepare(
-        "SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') AND COALESCE(json_extract(params, '$.simulated'), 0) = 0",
+        "SELECT COALESCE(json_extract(params, '$.forwardAsked'), amount_in) AS amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') AND COALESCE(json_extract(params, '$.simulated'), 0) = 0",
       )
       .all(wallet.id, NATIVE) as { amount_in: string }[];
     const reserve = BigInt(this.store.getSettings().gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
@@ -1464,7 +1465,12 @@ export class BatchScheduler {
     const driver = this.chains.get(s.chain);
     const reserve = BigInt(settings.gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
     const native = await driver.getBalance(wallet.address, NATIVE);
-    if (native >= reserve) return null;
+    // Coin that was bought, kept here or still to be sent on, is not for fees: they are refilled before they eat it. A gap wider than
+    // the reserve is not fees (the owner moved the coin out): then only the reserve is looked after.
+    const bought = boughtCoinHeld(this.store, wallet.id) + coinOwed(this.store, wallet.id);
+    const kept = native >= bought ? bought : 0n;
+    const floor = reserve + kept;
+    if (native >= floor) return null;
     let spent: bigint;
     try {
       const level = s.feeLevel as FeeLevel;
@@ -1474,8 +1480,8 @@ export class BatchScheduler {
     } catch {
       return null;
     }
-    const ceiling = (reserve * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n;
-    const wanted = reserve + spent + rent;
+    const ceiling = (reserve * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n + kept;
+    const wanted = floor + spent + rent;
     const target = wanted < ceiling ? wanted : ceiling;
     if (target <= native) return null;
     const needUsd = await this.prices.valueUsd(s.chain, NATIVE, target - native);

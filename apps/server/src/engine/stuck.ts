@@ -2,6 +2,7 @@ import { CASH, CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diver
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { waitsForReserve } from "./coin-owed.ts";
 import { undeliveredBuys } from "./undelivered.ts";
 import { scanGapId, scanGaps } from "./scan-gaps.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
@@ -89,6 +90,7 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
       else push(e, "unconfirmed", "check_rpc", since);
       continue;
     }
+    if (waitsForReserve(e)) continue; // goes out by itself; the transfer says what it waits for
     const waitingFor = e.params.waitingFor;
     if (waitingFor === "vault" && !opts.vaultUnlocked) {
       if (now - due > NORMAL_AGE_MS.vault) push(e, "vault_locked", "unlock_vault", due);

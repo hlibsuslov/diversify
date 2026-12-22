@@ -226,9 +226,9 @@ describe("serverText", () => {
   });
 
   it("says what the fee reserve kept of a transfer", () => {
-    const note = "Kept 0.0013 SOL on the wallet as the reserve for network fees";
-    expect(uk(note)).toBe("0.0013 SOL лишилося на гаманці як запас на комісії");
-    expect(en(note)).toBe("0.0013 SOL kept on the wallet for network fees");
+    const note = "Kept 0.0013 SOL on the wallet for network fees; it follows once the wallet has room";
+    expect(uk(note)).toBe("0.0013 SOL поки на гаманці як запас на комісії, надішлемо згодом");
+    expect(en(note)).toBe("0.0013 SOL stays on the wallet for network fees for now, sent later");
   });
 
   it("gives a coin amount as the server wrote it, and words one it can't tell", () => {

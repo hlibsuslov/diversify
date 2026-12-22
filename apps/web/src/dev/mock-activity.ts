@@ -296,7 +296,7 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
               txHash: fwdStatus === "confirmed" || fwdStatus === "submitted" ? txHash(chain) : null,
               feeUsd: fwdStatus === "confirmed" ? 0.12 : null,
               error: leg.forwardError ?? null,
-              ...(kept ? { note: `Kept ${kept} ${out.symbol} on the wallet as the reserve for network fees` } : {}),
+              ...(kept ? { note: `Kept ${kept} ${out.symbol} on the wallet for network fees; it follows once the wallet has room` } : {}),
               attempts: fwdStatus === "failed" ? 3 : 1,
             }),
           );

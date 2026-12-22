@@ -456,7 +456,7 @@ describe("strategy views", () => {
             mode: "direct",
             address: "0x9999999999999999999999999999999999999999",
             label: null,
-            execution: { ...execution, id: "f2", kind: "forward", note: "Kept 0.0013 ETH on the wallet as the reserve for network fees" },
+            execution: { ...execution, id: "f2", kind: "forward", note: "Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room" },
             reason: null,
             measured: false,
           },
@@ -476,8 +476,8 @@ describe("strategy views", () => {
     expect(textOf(res)).toContain("error No route for this token (DVF-BUY-001): «Deferred: no route»");
     expect(textOf(res)).toMatch(/- e2 confirmed \(paper\): .* -> at least 5000000000000000 \(raw base units\)/);
     expect(data.legs[1]).toMatchObject({ mode: "paper", outMeasured: false, delivery: { measured: false } });
-    expect(data.legs[1]).toMatchObject({ delivery: { note: "Kept 0.0013 ETH on the wallet as the reserve for network fees" } });
-    expect(textOf(res)).toContain("«Kept 0.0013 ETH on the wallet as the reserve for network fees»");
+    expect(data.legs[1]).toMatchObject({ delivery: { note: "Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room" } });
+    expect(textOf(res)).toContain("«Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room»");
     expect(textOf(res), textOf(res)).toContain("- returned 0.001 ETH ($1.00): «price moved»");
   });
 

@@ -8,7 +8,8 @@ import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts"
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { addScanGap, openMoveOn, scanGaps, type ScanGap } from "./scan-gaps.ts";
-import { flyingOn, walletClaims } from "./wallet-claims.ts";
+import { waitsForReserve } from "./coin-owed.ts";
+import { flyingOn, inMotion, walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy, TOO_OLD_NOTE } from "./lane-holds.ts";
 import { loopFailed, type Pulse, Steps } from "./loop.ts";
 import { planDeposit } from "./planner.ts";
@@ -415,7 +416,12 @@ export class DepositMonitor {
       // Only wallets whose strategies are all off (or closed), and the free ones of the pool (a new strategy's lease ends that at once);
       // any other wallet with no strategy yet is where the owner may start one.
       const withStrategies = new Set(strategies.flatMap((s) => this.walletsOf(s)));
-      const busy = new Set(this.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"]).map((e) => e.walletId));
+      const busy = new Set(
+        this.store
+          .executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"])
+          .filter((e) => !waitsForReserve(e))
+          .map((e) => e.walletId),
+      );
       for (const wallet of wallets) {
         const idle =
           (withStrategies.has(wallet.id) || isPoolWallet(wallet)) &&
@@ -657,9 +663,15 @@ export class DepositMonitor {
   /** The wallet's lost blocks whose balances were never compared, once nothing of it is or just was in motion. */
   private uncomparedGap(walletId: string): ScanGap | undefined {
     const gap = scanGaps(this.store).find((g) => g.walletId === walletId && g.kind === undefined && g.unclear.includes(null));
-    if (!gap || flyingOn(this.store, walletId).size > 0) return undefined;
+    if (!gap || inMotion(this.store, walletId)) return undefined;
     const since = new Date(Date.now() - SETTLED_FOR_MS).toISOString();
-    return this.store.db.prepare("SELECT 1 FROM executions WHERE wallet_id = ? AND updated_at > ? LIMIT 1").get(walletId, since) ? undefined : gap;
+    return this.store.db
+      .prepare(
+        "SELECT 1 FROM executions WHERE wallet_id = ? AND updated_at > ? AND NOT (status = 'pending' AND COALESCE(json_extract(params, '$.waitingFor'), '') = 'reserve') LIMIT 1",
+      )
+      .get(walletId, since)
+      ? undefined
+      : gap;
   }
 
   /**

@@ -609,11 +609,11 @@ describe("forwarding the native coin that was bought", () => {
     expect(done.status, done.error ?? "").toBe("confirmed");
     expect(done.amountIn).toBe(((6n * E18) / 10n).toString());
     expect(await app.chains.mock.getBalance(dest, NATIVE)).toBe((6n * E18) / 10n);
-    expect(publicExecution(done).note).toBe(`Kept 0.3 ${CHAINS.mock.nativeSymbol} on the wallet as the reserve for network fees`);
+    expect(publicExecution(done).note).toBe(`Kept 0.3 ${CHAINS.mock.nativeSymbol} on the wallet for network fees; it follows once the wallet has room`);
 
-    reserve(5n * E18); // nothing is free at all
-    const stuck = await app.executor.drive(forward((1n * E18) / 10n).id);
-    expect(stuck.status).toBe("skipped");
+    reserve(5n * E18); // nothing is free at all: it waits for coin
+    const stuck = await app.executor.drive(forward((1n * E18) / 10n).id, 4);
+    expect(stuck.status).toBe("pending");
     expect(stuck.error).toMatch(/gas reserve/);
   });
 
@@ -654,7 +654,7 @@ describe("forwarding the native coin that was bought", () => {
     expect(done.status, done.error ?? "").toBe("confirmed");
     expect(BigInt(done.amountIn)).toBeLessThan(BigInt(failed.amountIn));
     const kept = formatUnits((5n * E18) / 10n - BigInt(done.amountIn), CHAINS.mock.nativeDecimals);
-    expect(publicExecution(done).note).toBe(`Kept ${kept} ${CHAINS.mock.nativeSymbol} on the wallet as the reserve for network fees`);
+    expect(publicExecution(done).note).toBe(`Kept ${kept} ${CHAINS.mock.nativeSymbol} on the wallet for network fees; it follows once the wallet has room`);
   });
 });
 
