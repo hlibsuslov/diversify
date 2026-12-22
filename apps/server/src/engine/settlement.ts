@@ -174,7 +174,12 @@ function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified
   for (const { take, asset, change, back } of parts) {
     const partial = take.partial;
     if (!partial) continue;
-    const dropped = store.db.prepare("DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL").run(change).changes;
+    // Only change still meant for the same lane: netted or freed since, it is no longer that debt, and undoing it would bring the debt back.
+    const dropped = store.db
+      .prepare(
+        "DELETE FROM credits WHERE source_execution_id = ? AND batch_id IS NULL AND reserved_for_lane IS (SELECT reserved_for_lane FROM credits WHERE id = ?)",
+      )
+      .run(change, partial.creditId).changes;
     if (dropped > 0) {
       store.db.prepare("UPDATE credits SET batch_id = NULL WHERE id = ? AND batch_id = ?").run(partial.creditId, batch);
       continue;

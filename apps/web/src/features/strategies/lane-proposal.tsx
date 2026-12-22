@@ -78,9 +78,8 @@ function ProposalBody({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
   const out = lane ? units(lane.quote.outAmount, dstDec) : sent;
   const floor = lane ? units(lane.quote.minOut, dstDec) : sent;
   // What the limit is held against, the network fee included; older proposals carry only the two amounts.
-  const quoted = lane?.quote as { costUsd?: number; costPct?: number } | undefined;
-  const fee = quoted?.costUsd ?? Math.max(0, sent - out);
-  const feePct = quoted?.costPct ?? (sent > 0 ? (fee / sent) * 100 : 0);
+  const fee = lane?.quote.costUsd ?? Math.max(0, sent - out);
+  const feePct = lane?.quote.costPct ?? (sent > 0 ? (fee / sent) * 100 : 0);
   const limit = settings.data?.crossChain.maxBridgeFeePct;
   const now = Date.now();
   const expired = !lane || now - lane.quote.quotedAt > QUOTE_MAX_AGE_MS || now >= lane.quote.expiresAt * 1000;

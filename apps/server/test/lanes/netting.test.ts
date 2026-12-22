@@ -2,6 +2,8 @@ import type { DepositSplit } from "@diversify/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { netOppositeDebts } from "../../src/engine/lane-netting.ts";
+import { settleUnspent } from "../../src/engine/settlement.ts";
+import { queueWithdrawal } from "../../src/engine/withdrawals.ts";
 import { booksOf, creditLines, creditTotals, directWorld, reservedElsewhere, units, type DirectWorld } from "./direct-rig.ts";
 import { FakeRelay } from "./funder-rig.ts";
 import { stable } from "./rig.ts";
@@ -150,6 +152,37 @@ describe("two lanes that owe each other", () => {
   });
 });
 
+describe("a withdrawal cancelled after the netting", () => {
+  it("gives its money back without the debt that was settled meanwhile", async () => {
+    w = await directWorld({ solBps: 0, bnbBps: 10_000 }); // all a Solana deposit brings is owed to BNB Smart Chain
+    w.deposit("sol", 10);
+    const { id } = queueWithdrawal(store(), w.rig.app.bus, w.sol, {
+      asset: stable("solana", "USDT"),
+      amount: "4000000",
+      to: store().getWallet(w.spare[0]!)!.address,
+      mode: "paper",
+      committed: 4_000_000n,
+    });
+    expect(owes()).toEqual([["solana", "6000000", "bsc"]]);
+    store().addCredit({
+      strategyId: w.strategy.id,
+      walletId: w.bnb.id,
+      depositId: null,
+      asset: stable("bsc", "USDT"),
+      amount: units("bsc", 6).toString(),
+      reservedForLane: "solana",
+    });
+    expect(net()).toMatchObject([{ usd: 6 }]);
+    expect(owes()).toEqual([]);
+    store().db.prepare("UPDATE executions SET status = 'cancelled' WHERE id = ?").run(id);
+    expect(settleUnspent(store(), store().getExecution(id)!, "cancelled")).toBeDefined();
+    // The 4 that had left were never settled: they are owed again. The 6 that were, are not.
+    expect(owes()).toEqual([["solana", "4000000", "bsc"]]);
+    const free = store().spendableCredits(w.strategy.id, w.sol.id);
+    expect(free.reduce((n, c) => n + BigInt(c.amount), 0n)).toBe(6_000_000n);
+  });
+});
+
 describe("the funder's round", () => {
   it("nets before it asks for any quote, with moves between chains off for everyone too, but not under the emergency stop", async () => {
     w = await directWorld({ solBps: 5_000, bnbBps: 5_000 });
@@ -163,6 +196,23 @@ describe("the funder's round", () => {
     expect(owes()).toEqual([]);
     expect(relay.asked).toHaveLength(0);
     expect(store().listEvents({ type: "lanes.netted", limit: 5 })).toHaveLength(1);
+  });
+
+  it("checks a deposit that comes in while another is being valued before it nets or moves any part of it", async () => {
+    w = await directWorld({ over: { minDepositUsd: 3 } });
+    w.deposit("bnb", 5);
+    const scheduler = w.rig.app.scheduler;
+    const real = scheduler.depositUsd.bind(scheduler);
+    let late = false;
+    vi.spyOn(scheduler, "depositUsd").mockImplementation(async (d) => {
+      if (!late) {
+        late = true;
+        w.deposit("sol", 2); // dust
+      }
+      return real(d);
+    });
+    await funder().tick();
+    expect(owes()).toEqual([["bsc", units("bsc", 3.5).toString(), "solana"]]);
   });
 
   it("never nets a deposit that is set aside as dust", async () => {

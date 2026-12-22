@@ -40,8 +40,10 @@ These hold in every phase. A change that breaks one is a bug.
 4. **Local first.** A lane's share that is already on its chain never moves. A deposit's own chain buys at once, as today.
 5. **Bounded cost, never raised.** A transfer moves only when a quote read right before signing costs at most
    `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The cost is what the quote keeps plus the origin network fee: the
-   quote's figure or our own estimate (`engine/lane-gas.ts`), whichever is larger, in the funder, when the owner approves and before every
-   signature. A fee that can't be read is never taken as zero: the money waits. The model in this document decides only *when to ask*; the
+   quote's figure, our own estimate (`engine/lane-gas.ts`) or, on Solana, what the quoted transaction itself pays, whichever is the
+   largest, in the funder, when the owner approves and before every signature. A fee that can't be read, or a coin price older than 15
+   minutes, is never taken as zero: the money waits. An EVM transaction is signed under a ceiling: what the limit leaves after the quote
+   and the other transaction (`SignOptions.maxFee`); a market above it signs nothing and the cost is checked again. The model in this document decides only *when to ask*; the
    fresh quote decides. Nothing raises a limit on its own.
 6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
@@ -61,6 +63,8 @@ less the basket's stablecoin share, belongs to the lane it lands on and nothing 
 in the same transaction (`switchLaneTransfers`) and ends a waiting proposal; a transfer already started finishes, and what it gives
 back is free too. The funder's tick frees what an older version left owed by a strategy that is off, paused ones included. A deposit
 held for an open transfer is planned by the switch as it is when the transfer ends. Turning it on changes only later deposits.
+An edit that takes a strategy from one chain to several turns the switch off in the same transaction (`movesOffOnNewChain`); the answer
+names the strategies in `movesTurnedOff`.
 
 ```mermaid
 flowchart LR
@@ -445,7 +449,9 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   `quote_expired`), and the next round proposes afresh. An unanswered proposal ends after 24 hours; open proposals count against
   no cap. A strategy keeps one approval, and a settings change drops those of another policy (no revival). The stepper never makes a
   new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
-  switch is off; a signed transaction is always sent and re-sent.
+  switch is off; the switch is read once more after `sign()` has read the nonce and the gas, right before the key signs. A signed
+  transaction a node may hold is always sent again. One never sent is dropped when the strategy's switch goes off (the transfer ends
+  FAILED, its money free): its bytes never leave, so its nonce is simply the next transaction's.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,

@@ -84,7 +84,7 @@ export function recordedSec(f: RelayFixture): number {
 }
 
 export function expectedFor(f: RelayFixture, over: Partial<ExpectedRelayMove> = {}): ExpectedRelayMove {
-  return { ...moveOf(f), maxFeePct: 1, ownGasUsd: 0, now: recordedSec(f), ...over };
+  return { ...moveOf(f), maxFeePct: 1, ownGasUsd: 0, coinUsd: 58, now: recordedSec(f), ...over };
 }
 
 /** A deep copy of the recorded answer, to be bent by a test. */

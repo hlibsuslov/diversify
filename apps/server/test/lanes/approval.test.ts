@@ -241,6 +241,63 @@ describe("before the signature", () => {
   });
 });
 
+describe("the strategy's switch turned off at the last moment", () => {
+  const flipOff = () => w.rig.call("PATCH", `/api/strategies/${w.strategy.id}/lane-transfers`, { on: false });
+  async function transfer(): Promise<string> {
+    approveLanes(store(), w.strategy.id);
+    deposit();
+    const [r] = await funder.tick();
+    return (r as { opId: string }).opId;
+  }
+
+  it("while the chain answers sign()'s own reads: the key signs nothing", async () => {
+    const id = await transfer();
+    eth.whileReading = () => laneSwitch(false);
+    await engine.step(op(id));
+    expect(eth.signed).toEqual([]);
+    expect(op(id)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: expect.stringMatching(/off for this strategy/) });
+  });
+
+  for (const label of ["approve", "deposit"])
+    it(`a signed ${label} that was never sent is dropped, not sent, and its money is free where it is`, async () => {
+      const id = await transfer();
+      if (label === "deposit") {
+        await engine.step(op(id));
+        eth.confirm(eth.last().hash);
+        await engine.step(op(id));
+      }
+      eth.afterSign = () => store().updateSettings({ killSwitch: true }); // held back before its first send
+      await engine.step(op(id));
+      eth.afterSign = null;
+      const { hash } = eth.last();
+      expect(eth.labels().at(-1)).toBe(label);
+      store().updateSettings({ killSwitch: false });
+      await flipOff();
+      await engine.step(op(id));
+      expect(eth.sent).not.toContain(hash);
+      expect(op(id)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/turned off before/) });
+      expect(owed().filter((c) => c.reservedForLane === "bsc")).toEqual([]);
+      expect(
+        store()
+          .spendableCredits(w.strategy.id, w.eth.id)
+          .reduce((n, c) => n + BigInt(c.amount), 0n),
+      ).toBe(usd(40));
+    });
+
+  it("a signed transaction a node may hold is sent again, never dropped", async () => {
+    const id = await transfer();
+    eth.broadcastError = new Error("node unreachable");
+    await engine.step(op(id));
+    eth.broadcastError = null;
+    await flipOff();
+    const tries = eth.sent.length;
+    clock.now += 120_000;
+    await engine.step(op(id));
+    expect(eth.sent.length).toBeGreaterThan(tries);
+    expect(op(id).state).toBe("SOURCE_SUBMITTED");
+  });
+});
+
 describe("after the security review", () => {
   it("an approved transfer made under one policy is not signed after the owner changes the limits (P1 -> P2)", async () => {
     approveLanes(store(), w.strategy.id);

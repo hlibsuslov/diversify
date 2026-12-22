@@ -5,7 +5,7 @@ import type { Store } from "../db/store.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { LANE_QUOTE_MAX_AGE_MS, relayMoveOf } from "./bridge-relay.ts";
 import type { EventBus } from "./events.ts";
-import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
+import { originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { laneCapRefusal } from "./lane-funder.ts";
 
 /** Within this of its order's deadline a quote counts as expired (the stepper's send margin). */
@@ -56,7 +56,7 @@ function current(store: Store, config: LaneApprovalDeps["config"], strategyId: s
  */
 export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, planHash: string, by: string, ip: string | null): Promise<BridgeOpRow> {
   const { store } = deps;
-  const now = deps.now?.() ?? Date.now();
+  const clock = deps.now ?? Date.now;
   const op = getBridgeOp(store, id);
   if (!op) throw new LaneApprovalError(404, "not_found", "Bridge operation not found");
   const lane = op.plan.lane;
@@ -83,14 +83,15 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
   const before = current(store, deps.config, strategyId);
   if (lane.lanesHash !== before.lanesHash || lane.policyHash !== before.policyHash) throw changed();
 
-  let expired = now - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS || now / 1000 >= lane.quote.expiresAt - SEND_MARGIN_SEC;
+  const stale = () => clock() - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS || clock() / 1000 >= lane.quote.expiresAt - SEND_MARGIN_SEC;
+  let expired = stale();
   if (!expired) {
     const source = store.getWallet(op.sourceWalletId);
     const dest = store.getWallet(op.destWalletId);
     if (!source || !dest) throw new LaneApprovalError(409, "quote_refused", "A wallet of this transfer is gone");
     // The owner approves a cost within the limit, network fee included, as the funder and the signer count it.
-    const ownGasUsd = await originGasUsd(deps, op.sourceChain, op.sourceAsset);
-    if (ownGasUsd === null) throw new LaneApprovalError(503, "fee_unknown", "The network fee can't be read right now: try again in a minute");
+    const gas = await originGas(deps, op.sourceChain, op.sourceAsset, { fresh: true });
+    if (gas === null) throw new LaneApprovalError(503, "fee_unknown", "The network fee can't be read right now: try again in a minute");
     const verdict = await verifyRelayQuote(lane.quote.raw, {
       ...relayMoveOf({
         sourceChain: op.sourceChain,
@@ -102,8 +103,9 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
         destAddress: dest.address,
       }),
       maxFeePct: before.cc.maxBridgeFeePct,
-      ownGasUsd,
-      now: Math.floor(now / 1000),
+      ownGasUsd: gas.usd,
+      coinUsd: gas.coinUsd,
+      now: Math.floor(clock() / 1000),
     });
     if (!verdict.ok && verdict.code !== "expired") {
       // Nobody can approve it any more: it ends unsent now (its money owed again) rather than waiting 24 h; a fresh one follows.
@@ -117,7 +119,8 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
       );
       throw new LaneApprovalError(409, "quote_refused", `Relay's quote no longer passes: ${verdict.reason}. A new proposal with a fresh quote follows`);
     }
-    expired = !verdict.ok;
+    // Reading the fee and checking the quote took time: it may have gone stale meanwhile.
+    expired = !verdict.ok || stale();
   }
   if (expired) {
     // The owner approves an exact quote: a stale one is approved by nobody. Nothing is recorded; the next round proposes a fresh one.
@@ -130,6 +133,7 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
     throw new LaneApprovalError(409, "quote_expired", "Its quote expired: a new proposal with a fresh quote follows");
   }
 
+  const now = clock();
   const approvedAt = new Date(now).toISOString();
   const outcome = store.transaction(() => {
     // Read again after the quote check's await: a switch, the limits or a lane may have changed meanwhile.

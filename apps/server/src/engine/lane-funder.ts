@@ -14,9 +14,9 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
-import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
+import { originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
-import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
 import {
   attemptsOf,
   gateOf,
@@ -135,7 +135,17 @@ export interface StartLaneTransfer {
   /** Made on paper: simulated deposit money, or paper trading. */
   paper: boolean;
   /** What Relay quoted (live and paper), or null on paper when only the route model was available. */
-  quoted: { requestId: string; quotedOut: bigint; minimumOut: bigint; orderDeadline: number; networkFeeUsd: number; receivedAtMs: number; raw: unknown } | null;
+  quoted: {
+    requestId: string;
+    quotedOut: bigint;
+    minimumOut: bigint;
+    orderDeadline: number;
+    networkFeeUsd: number;
+    costUsd: number;
+    costPct: number;
+    receivedAtMs: number;
+    raw: unknown;
+  } | null;
   /** The simulated output, destination base units (paper). */
   paperOut: bigint;
   config: Pick<Config, "allowLive">;
@@ -229,7 +239,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
             expiresAt: i.quoted?.orderDeadline ?? Math.floor(i.nowMs / 1000),
             quotedAt: i.quoted?.receivedAtMs ?? i.nowMs,
             raw: i.quoted?.raw ?? null,
-            ...(i.quoted ? { networkFeeUsd: i.quoted.networkFeeUsd } : {}),
+            ...(i.quoted ? { networkFeeUsd: i.quoted.networkFeeUsd, costUsd: i.quoted.costUsd, costPct: i.quoted.costPct } : {}),
           },
         },
       };
@@ -367,7 +377,7 @@ export class LaneFunder {
       // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011).
       for (const strategy of this.store.listStrategies()) {
         if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
-        const freed = releaseStrandedReservations(this.store, strategy);
+        const freed = strategy.laneTransfers ? releaseStrandedReservations(this.store, strategy) : endMoves(this.store, strategy.id);
         if (freed > 0)
           this.deps.bus.log("info", "lanes.freed", `${strategy.name}: money set aside for another chain is spent where it is`, {
             strategyId: strategy.id,
@@ -383,17 +393,22 @@ export class LaneFunder {
         `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
       );
     }
-    const s = this.store.getSettings();
-    // Books only: nothing moves on a chain, so the switches for moves don't matter. The emergency stop does: freed money is spent.
-    const failed = s.killSwitch ? new Set<string>() : await this.netDebts();
-    if (!s.crossChain.enabled || !s.crossChain.autoLanes || s.killSwitch) return out;
-    for (const strategy of this.store.listStrategies()) {
-      if (strategy.lifecycle !== "active") continue;
+    for (const { id } of this.store.listStrategies()) {
+      let settled: { strategy: StrategyRow; groups: Group[] } | null;
+      try {
+        settled = await this.settleBooks(id);
+      } catch (err) {
+        // Nothing of this strategy moves this round: a part of a dust deposit must never be bridged.
+        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
+          strategyId: id,
+        });
+        continue;
+      }
+      const cc = this.store.getSettings().crossChain;
+      if (!settled || !cc.enabled || !cc.autoLanes) continue;
+      const { strategy, groups } = settled;
       const lanes = this.store.lanesOf(strategy);
-      if (lanes.length < 2) continue;
-      if (failed.has(strategy.id)) continue;
       const chains = strategyChains(this.store, strategy);
-      const groups = owedGroups(this.store, strategy);
       let short: Map<string, PotNeed>;
       try {
         short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
@@ -422,44 +437,40 @@ export class LaneFunder {
   }
 
   /**
-   * Before anything is quoted: deposits too small to count are set aside, and what two lanes owe each other is settled in the books.
-   * Returns the strategies it failed for: nothing of theirs moves this round (a part of a dust deposit must never be bridged).
+   * Before anything is quoted, and in the books only, so the switches for moves don't matter (the emergency stop does: freed money is
+   * spent): deposits too small to count are set aside, and what two lanes owe each other is given back to each. Returns the strategy
+   * and what it still owes, read in the same instant; null when there is nothing to do for it.
+   *
+   * Valuing deposits waits for prices, and a deposit or an edit may come in meanwhile. So values are read first, and the books are only
+   * touched once every deposit owed to a lane has one: a part of a dust deposit must be neither netted nor bridged. A deposit is valued
+   * as its own lane values it (scheduler.depositUsd).
    */
-  private async netDebts(): Promise<Set<string>> {
-    const failed = new Set<string>();
-    for (const strategy of this.store.listStrategies()) {
-      if (strategy.lifecycle !== "active" || this.store.lanesOf(strategy).length < 2) continue;
-      try {
-        await this.setAsideDust(strategy);
-        for (const n of netOppositeDebts(this.store, strategy)) {
-          const [a, b] = n.between.map((c) => CHAINS[c].name);
-          this.deps.bus.log("info", "lanes.netted", `${strategy.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
-            strategyId: strategy.id,
-            ...n,
-          });
+  private async settleBooks(id: string): Promise<{ strategy: StrategyRow; groups: Group[] } | null> {
+    const values = new Map<string, number | null>();
+    for (;;) {
+      const s = this.store.getStrategy(id);
+      if (!s || s.lifecycle !== "active" || this.store.lanesOf(s).length < 2 || this.store.getSettings().killSwitch) return null;
+      const owed =
+        s.minDepositUsd === null
+          ? []
+          : [...new Set(this.store.openCredits(s.id).flatMap((c) => (c.reservedForLane && c.reservedForLane !== CASH && c.depositId ? [c.depositId] : [])))];
+      const unread = owed.filter((d) => !values.has(d));
+      if (unread.length > 0) {
+        for (const d of unread) {
+          const deposit = this.store.getDeposit(d);
+          values.set(d, deposit ? await this.deps.scheduler.depositUsd(deposit) : null);
         }
-      } catch (err) {
-        failed.add(strategy.id);
-        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
-          strategyId: strategy.id,
+        continue;
+      }
+      for (const d of owed) setAsideDust(this.store, this.deps.bus, s, d, values.get(d) ?? null);
+      for (const n of netOppositeDebts(this.store, s)) {
+        const [a, b] = n.between.map((c) => CHAINS[c].name);
+        this.deps.bus.log("info", "lanes.netted", `${s.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
+          strategyId: s.id,
+          ...n,
         });
       }
-    }
-    return failed;
-  }
-
-  /**
-   * A part owed to another lane of a deposit below the strategy's minDepositUsd is not moved: the whole deposit is set aside first
-   * (engine/dust.ts), whether or not its own lane has seen it yet. It is valued as the lane values it (scheduler.depositUsd).
-   */
-  private async setAsideDust(s: StrategyRow): Promise<void> {
-    if (s.minDepositUsd === null) return;
-    const seen = new Set<string>();
-    for (const c of this.store.openCredits(s.id)) {
-      if (!c.reservedForLane || c.reservedForLane === CASH || !c.depositId || seen.has(c.depositId)) continue;
-      seen.add(c.depositId);
-      const d = this.store.getDeposit(c.depositId);
-      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, await this.deps.scheduler.depositUsd(d));
+      return { strategy: s, groups: owedGroups(this.store, s) };
     }
   }
 
@@ -499,8 +510,8 @@ export class LaneFunder {
     });
 
     // What the owner's limit counts beside the quote. Not known: nobody is asked, the money waits and it is read again.
-    const ownGasUsd = await originGasUsd(this.deps, source.chain, g.asset);
-    if (ownGasUsd === null) {
+    const gas = await originGas(this.deps, source.chain, g.asset);
+    if (gas === null) {
       const reason = `The network fee on ${CHAINS[source.chain].name} can't be read, so what moving it costs is unknown`;
       return this.later(s, g, { reason, wait: waitRecord("provider", { haveUsd: usd }) }, "waiting");
     }
@@ -515,7 +526,13 @@ export class LaneFunder {
       // On paper the route model stands in for a quote that couldn't be read.
     }
     if (received) {
-      const verdict = await verifyRelayQuote(received.quote, { ...move, maxFeePct: cc.maxBridgeFeePct, ownGasUsd, now: Math.floor(this.now() / 1000) });
+      const verdict = await verifyRelayQuote(received.quote, {
+        ...move,
+        maxFeePct: cc.maxBridgeFeePct,
+        ownGasUsd: gas.usd,
+        coinUsd: gas.coinUsd,
+        now: Math.floor(this.now() / 1000),
+      });
       if (!verdict.ok) {
         const over = verdict.code === "fee_over_limit" || verdict.code === "slippage_over_limit";
         this.deps.bus.logThrottled(
@@ -539,6 +556,8 @@ export class LaneFunder {
         minimumOut: verdict.minimumOut,
         orderDeadline: verdict.orderDeadline,
         networkFeeUsd: verdict.networkFeeUsd,
+        costUsd: verdict.costUsd,
+        costPct: verdict.costPct,
         receivedAtMs: received.receivedAtMs,
         raw: received.quote,
       };

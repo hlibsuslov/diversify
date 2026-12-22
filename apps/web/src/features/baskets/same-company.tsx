@@ -33,7 +33,7 @@ export function SameCompany({
   const option = token.chain === home ? undefined : homeOption(data, home);
   if (!data || !option) return null;
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="same-company">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-testid="same-company">
       <span className="min-w-0">
         {t("baskets.sameCompany.text", {
           symbol: option.symbol,

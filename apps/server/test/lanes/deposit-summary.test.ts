@@ -212,6 +212,19 @@ describe("a deposit's summary", () => {
     expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
   });
 
+  it("money freed when its strategy closed is not bought", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    store().consumeCredits(
+      store()
+        .openCredits(w.strategy.id)
+        .map((c) => c.id),
+      `released:${w.strategy.id}`,
+    );
+    expect(await parts(id)).toEqual([["solana", "closed", 10]]);
+    expect(await summary(id)).toMatchObject({ boughtUsd: 0, buyingUsd: 0 });
+  });
+
   it("a failed buy nobody can tell the end of needs the owner; money the wallet never had is not buying", async () => {
     w = await directWorld({ on: false });
     const id = put("sol", 10);
