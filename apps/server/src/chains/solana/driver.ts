@@ -231,8 +231,8 @@ export interface SolanaDriverOptions {
   jupiterBaseUrl?: string;
   jupiterApiKey?: string;
   /**
-   * Minimum gap between Jupiter requests. Default 2100 ms without an API key (keyless is 0.5 RPS and
-   * returned 429 at 1.2 s spacing) and 1100 ms with one (the free tier is 1 RPS); 0 disables it.
+   * Gap between Jupiter requests while its answers name no limit (jupiter-pace.ts). Default 2100 ms without an API key and 1100 ms with
+   * one; 0 disables pacing.
    */
   jupiterMinIntervalMs?: number;
   /** Cap on the priority fee of a "standard" swap (default 200_000 lamports); economy is capped at 10k, fast at 5x this. */
@@ -1086,8 +1086,9 @@ export class SolanaDriver implements ChainDriver {
 
   /**
    * The 5000-lamport signature fee plus the priority fee of a typical swap (100k CU) at `level`, read from
-   * Jupiter's own fee-market estimate and clamped to the level's cap. Only the fee: the rent for a token
-   * account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
+   * Jupiter's own fee-market estimate and clamped to the level's cap. Not from the RPC's getRecentPrioritizationFees: asked for the same
+   * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
+   * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
    */
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
     return (await this.estimateSwapFeeDetail(level)).total;
@@ -1121,7 +1122,7 @@ export class SolanaDriver implements ChainDriver {
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
     const priority = this.swapPriority(level);
-    // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows one call in 2 s).
+    // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows few).
     if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= FEE_ESTIMATE_TTL_MS) {
       const q = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
       this.estimateQuote = { raw: q.raw, at: Date.now() };
