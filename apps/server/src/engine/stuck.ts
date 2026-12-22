@@ -2,6 +2,7 @@ import { CASH, CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diver
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { waitsForReserve } from "./coin-owed.ts";
 import { undeliveredBuys } from "./undelivered.ts";
 import { scanGapId, scanGaps } from "./scan-gaps.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
@@ -21,6 +22,8 @@ export const NORMAL_AGE_MS = {
   /** Nothing is bought or sent while the vault is locked: told early (five buys waited 10 h on 2026-12-19). */
   vault: 15 * MIN,
   gas: 30 * MIN,
+  /** Bought coin the gas reserve needs for now. */
+  reserve: 7 * 24 * 60 * MIN,
   /** Retries of an outside service end by themselves within the executor's own window (6 h). */
   waiting: 7 * 60 * MIN,
   /** The engine looks for a proof first (engine/books.ts). */
@@ -89,6 +92,11 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
       else push(e, "unconfirmed", "check_rpc", since);
       continue;
     }
+    if (waitsForReserve(e)) {
+      // It goes with the next purchase, or once coin arrives: worth a word only when neither came for long.
+      if (now - due > NORMAL_AGE_MS.reserve) push(e, "needs_gas", "add_gas", due);
+      continue;
+    }
     const waitingFor = e.params.waitingFor;
     if (waitingFor === "vault" && !opts.vaultUnlocked) {
       if (now - due > NORMAL_AGE_MS.vault) push(e, "vault_locked", "unlock_vault", due);
@@ -146,9 +154,9 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
     if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "settle_withdrawal", since);
   }
 
-  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts; the others were sent at the start).
-  for (const { buy, certain } of undeliveredBuys(store)) {
-    if (certain || buy.params.simulated === true) continue;
+  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts).
+  for (const buy of undeliveredBuys(store)) {
+    if (buy.params.simulated === true) continue;
     out.push({
       id: buy.id,
       kind: "transfer",

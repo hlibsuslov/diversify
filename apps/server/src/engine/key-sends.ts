@@ -30,13 +30,13 @@ export function keySendOf(e: { params: Record<string, unknown> }): KeySend | nul
 /** Whether an API key started this: the send itself, or the transfer that follows a key's conversion. */
 export function startedByKey(store: Store, e: { params: Record<string, unknown>; parentId: string | null }): boolean {
   if (keySendOf(e)) return true;
-  const parent = e.parentId ? store.getExecution(e.parentId) : null;
+  const parent = store.buyBehind(e);
   return parent !== null && keySendOf(parent) !== null;
 }
 
 /** Whether the key that started this is gone or no longer has the `full` scope: nothing more of it may be signed. */
 export function sendKeyRevoked(store: Store, e: { params: Record<string, unknown>; parentId: string | null }): boolean {
-  const parent = e.parentId ? store.getExecution(e.parentId) : null;
+  const parent = store.buyBehind(e);
   const send = keySendOf(e) ?? (parent && keySendOf(parent));
   return send !== null && store.db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND scope = 'full'").get(send.keyId) === undefined;
 }

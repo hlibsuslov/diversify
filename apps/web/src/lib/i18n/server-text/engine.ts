@@ -456,6 +456,38 @@ export const ENGINE: ServerTextTable = [
     "The wallet can't pay the full amount and the network fee. Nothing was sent.",
   ],
   ["Sent balance minus the network fee", "Надіслано залишок мінус комісія мережі"],
+  [
+    "Kept {amount:name} on the wallet for network fees; it follows once the wallet has room",
+    "{amount} поки на гаманці як запас на комісії, надішлемо згодом",
+    "{amount} stays on the wallet for network fees for now, sent later",
+  ],
+  [
+    "Kept {amount:name} on the wallet for network fees and sent it later",
+    "{amount} надіслано пізніше: це був запас на комісії",
+    "{amount} was kept for network fees and sent later",
+  ],
+  ["Kept {amount:name} on the wallet for network fees", "{amount} лишилося на гаманці як запас на комісії", "{amount} kept on the wallet for network fees"],
+  ["Includes {amount:name} kept earlier for network fees", "Разом із {amount}, що були запасом на комісії"],
+  [
+    "Waiting for more {coin}: what was bought is within the gas reserve",
+    "Чекаємо на {coin}: куплене поки потрібне як запас на комісії",
+    "Waiting for more {coin}: what was bought is needed for fees for now",
+  ],
+  [
+    "Waiting for more {coin}: the network fee is too large for the part that can be sent now",
+    "Чекаємо на {coin}: комісія завелика для частини, яку можна надіслати зараз",
+  ],
+  [
+    "Not sent: the strategy is closed, and the rest of the {coin} stays on the wallet for network fees",
+    "Не надіслано: стратегію закрито, решта {coin} лишається на гаманці",
+    "Not sent: the strategy is closed, the rest of the {coin} stays on the wallet",
+  ],
+  [
+    "A transfer had left a part of the bought coin on the wallet; it is owed to the recipient now",
+    "Частина купленої монети лишилася на гаманці після переказу; надішлемо її одержувачу згодом",
+    "A part of the bought coin stayed on the wallet after a transfer; it will be sent to the recipient later",
+  ],
+  ["Sent together with a later transfer to the same address", "Надіслано разом із пізнішим переказом на ту саму адресу"],
   ["This network has no token accounts to close", "У цій мережі немає токен-рахунків, які можна закрити"],
   ["No token accounts to close", "Немає токен-рахунків, які можна закрити"],
   ["Nothing left to close: {why:say}", "Закривати вже нічого: {why}"],

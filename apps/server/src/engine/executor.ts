@@ -37,8 +37,10 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
-import { undeliveredBuys } from "./undelivered.ts";
-import { releaseClosedPot } from "./lifecycle.ts";
+import { unrecordedRests } from "./undelivered.ts";
+import { coinClaimedByOthers } from "./wallet-claims.ts";
+import { owedBy, waitsForReserve } from "./coin-owed.ts";
+import { isClosed, releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
@@ -81,6 +83,8 @@ export class DeferError extends SkipError {
 }
 /** The wallet lacks the chain coin for fees or account rent: wait for it instead of failing. */
 export class WaitForGasError extends Error {}
+/** The bought coin is needed as the gas reserve for now: its transfer waits, however long, without using an attempt. */
+class WaitForReserveError extends Error {}
 /** Only what other work of the wallet has claimed makes its money short: a moment later that work has settled (ADR 0015). */
 class WaitForWalletError extends Error {
   constructor() {
@@ -110,6 +114,10 @@ const EXHAUSTED_COOLDOWN_MS = 5 * 60_000;
 /** A buy skipped for a reason of the strategy or wallet (not of its token) pauses the strategy this long once its money is back. */
 const SKIP_COOLDOWN_MS = 10 * 60_000;
 const GAS_WAIT_MS = 5 * 60_000;
+/** How often a transfer that waits for coin above the gas reserve looks again. */
+const RESERVE_WAIT_MS = 5 * 60_000;
+/** The largest network fee for a part of a bought coin, percent of it, where no strategy sets one. */
+const PART_MAX_FEE_PCT = 2;
 /** A buy that needs a signature checks again this often while the vault is locked. */
 const VAULT_WAIT_MS = 60_000;
 const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed while it is locked";
@@ -147,6 +155,17 @@ export const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
 export async function nativeFeeReserve(driver: ChainDriver, wallet: string, to: string, level: FeeLevel): Promise<{ fee: bigint; reserve: bigint }> {
   const { fee, maxFee } = await driver.estimateTransferFee(wallet, NATIVE, to, level);
   return { fee, reserve: driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee };
+}
+
+const coinAmount = (chain: ChainKey, amount: bigint): string => `${formatUnits(amount, CHAINS[chain].nativeDecimals)} ${CHAINS[chain].nativeSymbol}`;
+
+/** What the gas reserve kept of a transfer, and what becomes of it; nothing for less than is worth showing. */
+function keptNote(chain: ChainKey, amount: bigint, outcome: "follows" | "sent" | "stays"): string | undefined {
+  if (formatUnits(amount, CHAINS[chain].nativeDecimals) === "0") return undefined;
+  const kept = coinAmount(chain, amount);
+  if (outcome === "follows") return `Kept ${kept} on the wallet for network fees; it follows once the wallet has room`;
+  if (outcome === "sent") return `Kept ${kept} on the wallet for network fees and sent it later`;
+  return `Kept ${kept} on the wallet for network fees`;
 }
 
 /** What an execution may take from its wallet, from before it is quoted until its transaction settles. */
@@ -234,11 +253,14 @@ export class Executor {
     for (const e of this.store.executionsByStatus(["quoted", "simulated"])) {
       this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
     }
-    // Versions before the forward was written with its buy's confirmation could stop between the two.
-    // One whose tokens may have been moved since is listed for the owner instead (stuck.ts).
-    for (const { buy, certain } of undeliveredBuys(this.store)) {
-      const child = certain ? this.createForward(buy) : null;
-      if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
+    for (const { forward, bought } of unrecordedRests(this.store)) {
+      this.store.transaction(() => {
+        this.setParams(forward, { forwardAsked: bought, note: keptNote(forward.chain, BigInt(bought) - BigInt(forward.amountIn), "follows") });
+        this.createRest(this.store.getExecution(forward.id)!);
+      });
+      this.bus.log("info", "executor.recover", "A transfer had left a part of the bought coin on the wallet; it is owed to the recipient now", {
+        executionId: forward.id,
+      });
     }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
     if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);
@@ -546,7 +568,7 @@ export class Executor {
     try {
       const e = this.store.getExecution(id);
       if (e?.status !== "confirmed") return;
-      const batchId = e.batchId ?? (e.parentId ? (this.store.getExecution(e.parentId)?.batchId ?? null) : null);
+      const batchId = e.batchId ?? this.store.buyBehind(e)?.batchId ?? null;
       this.bus.log("debug", "executor.timing", `${e.kind} took ${(timing.total / 1000).toFixed(1)} s`, {
         executionId: e.id,
         batchId,
@@ -1488,8 +1510,7 @@ export class Executor {
    */
   private recipientAllowed(e: ExecutionRow): boolean {
     if (!e.toAddress) return false;
-    const asked =
-      e.kind === "withdraw" || e.kind === "manual_buy" || (e.kind === "forward" && this.store.getExecution(e.parentId ?? "")?.kind === "manual_buy");
+    const asked = e.kind === "withdraw" || e.kind === "manual_buy" || (e.kind === "forward" && this.store.buyBehind(e)?.kind === "manual_buy");
     return asked ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
   }
 
@@ -1550,14 +1571,10 @@ export class Executor {
     // On paper too when the coin is real, so the record says what live would send.
     if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
       const balance = await driver.getBalance(wallet.address, e.assetIn, this.readAt(wallet.id, driver));
-      if (balance < amount) throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
-      // A strategy forwarding the native coin it bought never pays for it out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
-      if (e.kind === "forward" && e.assetIn === NATIVE && !vault) {
-        const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
-        const available = balance - reserve;
-        if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol}); not forwarding it`);
-        if (amount > available) amount = available;
-      }
+      if (balance < amount && !(e.kind === "forward" && e.assetIn === NATIVE && !vault))
+        throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
+      // A transfer of bought coin never pays out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
+      if (e.kind === "forward" && e.assetIn === NATIVE && !vault) amount = await this.roomForCoin(e, wallet, driver, balance);
       // Asked for (nearly) all of it, such a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself.
       if (paysOwnFee) {
         const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress, this.feeLevel(e));
@@ -1578,6 +1595,51 @@ export class Executor {
       : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
     const usd = await this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
+  }
+
+  /**
+   * How much of the bought coin this transfer may send now. The gas reserve stays, and so does the coin of the wallet's pots (it may be
+   * the same coin: a pot in the chain's coin pays its own fees). What stays is owed (createRest). Nothing is sent, and it waits, while
+   * there is no room, or while the fee would be out of proportion to a part.
+   */
+  private async roomForCoin(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, balance: bigint): Promise<bigint> {
+    const coin = CHAINS[e.chain].nativeSymbol;
+    const asked = owedBy(e);
+    const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
+    const claimed = coinClaimedByOthers(this.store, wallet.id);
+    const room = balance - (claimed > reserve ? claimed : reserve);
+    const amount = asked < room ? asked : room;
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    const wait = (why: string): never => {
+      if (!e.strategyId || (strategy && !isClosed(strategy))) throw new WaitForReserveError(why);
+      this.noteKept(e, "stays");
+      throw new SkipError(`Not sent: the strategy is closed, and the rest of the ${coin} stays on the wallet for network fees`);
+    };
+    if (amount <= 0n) return wait(`Waiting for more ${coin}: what was bought is within the gas reserve`);
+    const part = amount < asked;
+    if (part || this.keptBefore(e)) {
+      const { fee } = await nativeFeeReserve(driver, wallet.address, e.toAddress!, this.feeLevel(e));
+      if (Number(fee) * 100 > (strategy?.maxFeePct ?? PART_MAX_FEE_PCT) * Number(amount))
+        return wait(`Waiting for more ${coin}: the network fee is too large for the part that can be sent now`);
+    }
+    if (part) this.setParams(e, { forwardAsked: asked.toString(), note: keptNote(e.chain, asked - amount, "follows") });
+    // What is owed stays written: this attempt may never go out, and the next one may have room for a part again.
+    else if (e.params.forwardAsked !== undefined) this.setParams(e, { note: undefined });
+    return amount;
+  }
+
+  /** The transfer this one sends the rest of, or null. */
+  private keptBefore(e: ExecutionRow): ExecutionRow | null {
+    const before = e.parentId ? this.store.getExecution(e.parentId) : null;
+    return before?.kind === "forward" ? before : null;
+  }
+
+  /** Says what became of the coin that this transfer had to send for others: the ones it follows, and those whose rest it took along. */
+  private noteKept(e: ExecutionRow, outcome: "sent" | "stays"): void {
+    const before = this.keptBefore(e);
+    const carried = Array.isArray(e.params.carries) ? e.params.carries.flatMap((id) => this.store.getExecution(String(id)) ?? []) : [];
+    if (before) this.setParams(before, { note: keptNote(before.chain, owedBy(before) - BigInt(before.amountIn), outcome) });
+    for (const t of [...(before ? [before] : []), ...carried]) this.noteKept(t, outcome);
   }
 
   /**
@@ -2083,6 +2145,7 @@ export class Executor {
       this.settle(row, "left over after a smaller buy");
       creditConversion(this.store, row, { simulated: false });
       this.createForward(row);
+      this.createRest(row);
       return row;
     });
     await this.recordFeeUsd(e);
@@ -2371,6 +2434,9 @@ export class Executor {
   private createForward(e: ExecutionRow): ExecutionRow | null {
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return null;
     if (e.delivery === "direct" || e.delivery === "none") return null;
+    const { sum: carried, ids: carries } = this.takeWaitingRests(e);
+    const note = carried > 0n ? { carries, note: `Includes ${coinAmount(e.chain, carried)} kept earlier for network fees` } : {};
+    const groupId = typeof e.params.groupId === "string" ? { groupId: e.params.groupId } : {};
     return this.store.insertExecution({
       kind: "forward",
       mode: e.mode,
@@ -2382,11 +2448,60 @@ export class Executor {
       parentId: e.id,
       assetIn: receivedAsset(e.assetOut!),
       assetOut: null,
-      amountIn: e.actualOut,
+      amountIn: (BigInt(e.actualOut) + carried).toString(),
       toAddress: e.toAddress,
       // The forward of a buy that belongs to an operation (convert and send) is read with it.
-      ...(typeof e.params.groupId === "string" ? { params: { groupId: e.params.groupId } } : {}),
+      params: { ...groupId, ...note },
     });
+  }
+
+  /**
+   * What the gas reserve kept of a transfer of bought coin is a transfer of its own, a child of the one that kept it: at most one per
+   * transfer (executions_parent_kind), written with that transfer's confirmation, so a stop can neither lose it nor send it twice.
+   */
+  private createRest(e: ExecutionRow): void {
+    if (e.kind !== "forward" || e.assetIn !== NATIVE) return;
+    const rest = owedBy(e) - BigInt(e.amountIn);
+    if (rest <= 0n) {
+      this.noteKept(e, "sent");
+      return;
+    }
+    this.store.insertExecution({
+      kind: "forward",
+      mode: e.mode,
+      status: "pending",
+      chain: e.chain,
+      walletId: e.walletId,
+      depositId: null,
+      strategyId: e.strategyId,
+      parentId: e.id,
+      assetIn: NATIVE,
+      assetOut: null,
+      amountIn: rest.toString(),
+      toAddress: e.toAddress,
+      params: { waitingFor: "reserve", ...(typeof e.params.groupId === "string" ? { groupId: e.params.groupId } : {}) },
+      error: `Waiting for more ${CHAINS[e.chain].nativeSymbol}: what was bought is within the gas reserve`,
+      nextAttemptAt: Date.now() + RESERVE_WAIT_MS,
+    });
+  }
+
+  /**
+   * The next transfer of the strategy's bought coin to the same address takes along what earlier ones kept, for one network fee. In the
+   * transaction that creates it. Only what has no transaction: one that may have been sent is never sent again.
+   */
+  private takeWaitingRests(buy: ExecutionRow): { sum: bigint; ids: string[] } {
+    if (!buy.strategyId || receivedAsset(buy.assetOut!) !== NATIVE) return { sum: 0n, ids: [] };
+    let sum = 0n;
+    const ids: string[] = [];
+    for (const e of this.store.executionsByStatus(["pending"])) {
+      if (!waitsForReserve(e) || e.txs.length > 0 || e.strategyId !== buy.strategyId || e.walletId !== buy.walletId || e.mode !== buy.mode) continue;
+      if (e.assetIn !== NATIVE || e.toAddress !== buy.toAddress || !this.keptBefore(e)) continue;
+      const row = this.advance(e, ["pending"], { status: "cancelled", error: "Sent together with a later transfer to the same address" });
+      if (!row) continue;
+      ids.push(row.id);
+      sum += owedBy(row);
+    }
+    return { sum, ids };
   }
 
   private afterConfirmed(e: ExecutionRow): void {
@@ -2521,6 +2636,11 @@ export class Executor {
         `${message}. Send a little ${CHAINS[e.chain].nativeSymbol} to the wallet.`,
         { executionId: e.id, walletId: e.walletId },
       );
+      return;
+    }
+    if (err instanceof WaitForReserveError) {
+      const row = this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + RESERVE_WAIT_MS });
+      this.noteError(row, { waitingFor: "reserve" });
       return;
     }
     if (err instanceof SkipError) {

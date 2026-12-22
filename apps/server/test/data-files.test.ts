@@ -206,6 +206,35 @@ describe("updating the database", () => {
     }
   }, 60_000);
 
+  it("a command of the CLI doesn't update the database under a running engine", () => {
+    const path = old();
+    const cli = () =>
+      spawnSync(process.execPath, ["src/cli.ts", "status"], {
+        cwd: SERVER,
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock" },
+        encoding: "utf8",
+        timeout: 25_000,
+      });
+    const version = () => {
+      const db = new DatabaseSync(path);
+      const v = db.prepare("PRAGMA user_version").get();
+      db.close();
+      return v;
+    };
+    const release = acquireInstanceLock(dir);
+    try {
+      const refused = cli();
+      expect(refused.stderr).toMatch(/Another diversify engine is using/);
+      expect(refused.status).toBe(1);
+      expect(version()).toEqual({ user_version: 26 });
+      expect(files().filter((f) => f.includes(".before-"))).toEqual([]);
+      openDb(path).close(); // the engine updates it itself
+      expect(cli().status).toBe(0); // and commands work next to it again
+    } finally {
+      release();
+    }
+  }, 60_000);
+
   it("copies the database, with its data and its version, before the first migration; a new one and a current one are not copied", () => {
     const path = old();
     expect(files()).toEqual([]);

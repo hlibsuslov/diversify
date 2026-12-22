@@ -60,9 +60,10 @@ export interface OverAllocation {
 
 /**
  * Where this strategy, counted as on, and the enabled ones beside it take more than 100% of the same asset together: each would be
- * credited its share, and the wallet can't back them all. Per asset, with the checks crediting makes (takesDeposit).
+ * credited its share, and the wallet can't back them all. Per asset, with the checks crediting makes (takesDeposit). `also`: assets to
+ * look at beside those the strategies name.
  */
-export function overAllocations(store: Store, s: StrategyRow): OverAllocation[] {
+export function overAllocations(store: Store, s: StrategyRow, also: readonly string[] = []): OverAllocation[] {
   const out: OverAllocation[] = [];
   for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
     const wallet = store.getWallet(walletId);
@@ -70,7 +71,7 @@ export function overAllocations(store: Store, s: StrategyRow): OverAllocation[] 
     if (!wallet || others.length === 0) continue;
     const named = [s, ...others].flatMap((x) => x.triggerAssets.filter((t) => t !== "*").map((t) => normalizeAsset(x.chain, t)));
     const coins = StableCoin.options.flatMap((coin) => laneCoinAddress(wallet.chain, coin) ?? []);
-    for (const asset of new Set(["*", ...named, ...coins])) {
+    for (const asset of new Set(["*", ...named, ...coins, ...also])) {
       // An amount every share of at least one basis point takes something of.
       const takes = (x: StrategyRow) => takesDeposit(store, x, wallet, { status: "confirmed", asset, amount: "10000" });
       if (!takes(s)) continue;

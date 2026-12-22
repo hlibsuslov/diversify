@@ -467,11 +467,11 @@ function tokenDepositTo(account: string, slot: number) {
 describe("getScannedBalance: what of a balance the scan has seen", () => {
   const OLD = sig(20);
   /** A node at `slot` where the wallet holds `amount` USDC in one account, with these signatures on it. */
-  function holding(amount: bigint, slot: number, sigs: ReturnType<typeof sigInfo>[]) {
+  function holding(amount: bigint, slot: number, sigs: ReturnType<typeof sigInfo>[], floors: unknown[] = [100]) {
     return mockNetwork({
       rpc: {
         getTokenAccountsByOwner: ([, , config]) => ({
-          ...(expect((config as { minContextSlot?: number }).minContextSlot).toBe(100), {}), // nor a balance older than the scan
+          ...(expect(floors).toContain((config as { minContextSlot?: number }).minContextSlot), {}), // nor a balance older than the scan
           context: { slot },
           value: [
             {
@@ -535,5 +535,31 @@ describe("getScannedBalance: what of a balance the scan has seen", () => {
     holding(10n, 200, [sigInfo(OLD, 90)]);
     expect(await seen(10n, at({ retry: { [sig(19)]: { slot: "80", attempts: 1, nextAt: 0 } } }))).toBeNull();
     expect(await seen(10n, at({ gap: { tries: 1, nextAt: 0 } }))).toBeNull();
+  });
+
+  it("no longer waits for one nobody returned for longer than a deposit may be old: found later, it would not be invested", async () => {
+    holding(10n, 200, [sigInfo(OLD, 90)]);
+    const day = 86_400_000;
+    const waiting = (since?: number) => ({
+      ...at({ retry: { [sig(19)]: { slot: "80", attempts: 9, nextAt: 0, ...(since === undefined ? {} : { since }) } } }),
+      maxAgeMs: day,
+    });
+    expect(await seen(10n, waiting(Date.now() - day - 1000))).toBe(10n);
+    expect(await seen(10n, waiting(Date.now() - day + 60_000))).toBeNull();
+    expect(await seen(10n, waiting())).toBeNull();
+  });
+
+  it("asks no node behind the one the balance was read from: a deposit on it would stay hidden", async () => {
+    const d = driver();
+    holding(10n, 300, [sigInfo(OLD, 90)], [undefined]);
+    expect(await d.getBalance(WALLET, USDC)).toBe(10n);
+    holding(10n, 300, [sigInfo(OLD, 90)], [300]);
+    expect(await d.getScannedBalance(WALLET, USDC, at(), [WALLET], 10n)).toBe(10n);
+  });
+
+  it("costs two requests per asset, whatever else the wallet holds", async () => {
+    const asked = holding(10n, 200, [sigInfo(OLD, 90)]);
+    await seen(10n, at({ sigs: Object.fromEntries([[WALLET_ATA, OLD], ...Array.from({ length: 5 }, (_, i) => [sig(40 + i), OLD])]) }));
+    expect(asked.rpcCalls.length).toBe(2);
   });
 });

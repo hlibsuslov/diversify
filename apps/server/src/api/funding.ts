@@ -2,6 +2,7 @@ import { CHAINS, type ChainKey, destinationAddresses, NATIVE, normalizeAsset, ty
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow, WalletRow } from "../db/store.ts";
+import { boughtCoinHeld } from "../engine/coin-owed.ts";
 import { type KeyBuyer, noBuyPrice } from "../engine/key-buys.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
@@ -95,7 +96,7 @@ export async function fundingSources(app: App, s: StrategyRow, spending: string 
     if (!assets.has(row.asset) || (spending !== null && row.asset !== spending) || buys.has(row.asset)) continue; // never re-spend what the strategy accumulates
     const balance = BigInt(row.balance);
     if (balance === 0n) continue;
-    const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + gasKept(app, w, row.asset);
+    const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + coinKept(app, w, row.asset);
     let available = balance > reserved ? balance - reserved : 0n;
     let unread = false;
     if (available > 0n && scanned) {
@@ -135,13 +136,14 @@ export function assertRead(source: FundingSource | undefined): void {
  * then. A strategy turned on or a withdrawal queued while prices and quotes were read would otherwise have its money taken again.
  */
 export function assertStillFree(app: App, w: WalletRow, source: FundingSource): void {
-  const claimed = (walletClaims(app.store, w.id).get(source.asset) ?? 0n) + gasKept(app, w, source.asset);
+  const claimed = (walletClaims(app.store, w.id).get(source.asset) ?? 0n) + coinKept(app, w, source.asset);
   if (claimed !== BigInt(source.reserved))
     throw new HttpError(409, "balance_changed", "The wallet's free balance changed while this was being prepared; nothing was added. Try again.");
 }
 
-const gasKept = (app: App, w: WalletRow, asset: string): bigint =>
-  asset === NATIVE ? BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve) : 0n;
+/** The coin that is on the wallet and not free: its gas reserve, and what strategies bought. */
+const coinKept = (app: App, w: WalletRow, asset: string): bigint =>
+  asset === NATIVE ? BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve) + boughtCoinHeld(app.store, w.id) : 0n;
 
 // Funding reads the free balance and then credits it: it takes the wallet's turn (lib/wallet-turn.ts).
 export { walletTurn } from "../lib/wallet-turn.ts";

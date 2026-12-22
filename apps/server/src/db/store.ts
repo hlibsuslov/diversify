@@ -1115,6 +1115,12 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM executions WHERE id = ?").get(id) as Row | undefined;
     return row ? executionRow(row) : null;
   }
+  /** The buy a transfer delivers, also when it sends what an earlier transfer of the same buy kept back; null for anything else. */
+  buyBehind(e: Pick<ExecutionRow, "parentId">): ExecutionRow | null {
+    let p = e.parentId ? this.getExecution(e.parentId) : null;
+    while (p?.kind === "forward") p = p.parentId ? this.getExecution(p.parentId) : null;
+    return p;
+  }
   updateExecution(id: string, patch: Partial<ExecutionPatch>): ExecutionRow {
     this.patchExecution(id, patch);
     return this.getExecution(id)!;
