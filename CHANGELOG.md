@@ -30,6 +30,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **A daily limit on what API keys buy and put into strategies**: $500 per rolling 24 hours for all keys together, apart from the send
   limit; raising it needs the master password. Existing keys fall under it too.
 - **Sign-in**: a shorter first run, the list of sessions and their revocation.
+- **The watchlist lives on the server**: the same on every device, moved there once from the browser. API keys can read it, only the
+  owner changes it (`/api/watchlist`).
+- **Market figures for the whole catalog**: DexScreener is asked for what you hold first, then baskets, the watchlist, the page on screen
+  and the rest, within a budget of its own that no buy waits behind.
+- **A price for tokens without a DEX pair**, from DefiLlama, with its own time. For show only: no buy is checked against it.
+- **The share's price and the company's market cap for tokenized stocks**, the same for every issuer's token. Market caps come from SEC EDGAR and need `DIVERSIFY_SEC_CONTACT`; without it, and for ETFs or companies without a count, the panel says why there is none. Sources, order and request budget: `docs/MARKET_DATA.md`.
 
 ### Fixed
 

@@ -325,11 +325,33 @@ export class Store {
       return written;
     });
   }
-  /** Records that the market sources were asked for these tokens now, found or not ("no source" vs "not asked yet"). */
+  /** A share's price (and its company's market cap) to its tokens: every issuer's, on every chain. */
+  setShareQuote(tokens: readonly { chain: ChainKey; address: string }[], quote: MarketQuote): void {
+    this.transaction(() => {
+      const write = this.db.prepare("UPDATE tokens SET quote = ? WHERE chain = ? AND address = ? AND asset_class = 'stock'");
+      for (const { chain, address } of tokens) if (write.run(JSON.stringify(quote), chain, address).changes > 0) this.writeFigureColumns(chain, address);
+    });
+  }
+  /**
+   * One token's own quotes, from a source that priced it on its chain. Never in place of a quote for the asset (CoinGecko's, a share's
+   * price): that one has more figures, and its own refresh keeps it.
+   */
+  setTokenQuotes(quotes: readonly { chain: ChainKey; address: string; quote: MarketQuote }[]): void {
+    this.transaction(() => {
+      const write = this.db.prepare(
+        "UPDATE tokens SET quote = ? WHERE chain = ? AND address = ? AND (quote IS NULL OR json_extract(quote, '$.scope') != 'asset')",
+      );
+      for (const { chain, address, quote } of quotes) if (write.run(JSON.stringify(quote), chain, address).changes > 0) this.writeFigureColumns(chain, address);
+    });
+  }
+  /** Records that DexScreener was asked for these tokens now, found or not ("no source" vs "not asked yet"). */
   markMarketChecked(chain: ChainKey, addresses: readonly string[]): void {
     this.transaction(() => {
       const mark = this.db.prepare("UPDATE tokens SET market_checked_at = ? WHERE chain = ? AND address = ?");
-      for (const a of addresses) mark.run(now(), chain, a);
+      const dex = this.db.prepare(
+        "INSERT INTO market_checks (chain, address, dex_at) VALUES (?, ?, ?) ON CONFLICT (chain, address) DO UPDATE SET dex_at = excluded.dex_at",
+      );
+      for (const a of addresses) if (mark.run(now(), chain, a).changes > 0) dex.run(chain, a, Date.now());
     });
   }
   /** The sort columns hold what the panel shows (marketFigures), so a list sorts by the numbers it displays. */
@@ -537,25 +559,6 @@ export class Store {
         (!wantsStatus || s.status === q.tradingStatus),
     );
     return { sql: `${key} IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(matching.map(([k]) => k))] };
-  }
-
-  /**
-   * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
-   * group matters after a token leaves its basket: the holding is still valued, so its price must not go stale.
-   */
-  tokensToRefresh(limit: number): { chain: ChainKey; address: string }[] {
-    return this.db
-      .prepare(
-        `SELECT chain, address FROM tokens
-         WHERE favorite = 1
-           OR address IN (SELECT json_extract(j.value, '$.token') FROM baskets, json_each(json_extract(baskets.config, '$.items')) j)
-           OR address IN (
-             SELECT a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a
-           )
-           OR address IN (SELECT DISTINCT asset_out FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL)
-         ORDER BY updated_at ASC LIMIT ?`,
-      )
-      .all(limit) as { chain: ChainKey; address: string }[];
   }
 
   // ---------------- strategies ----------------

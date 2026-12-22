@@ -59,6 +59,8 @@ const Env = z.object({
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
   ...keyEnv,
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
+  // What SEC EDGAR asks automated clients to name in the User-Agent (a company and an e-mail). Unset: EDGAR is never asked.
+  DIVERSIFY_SEC_CONTACT: z.string().trim().max(100).optional(),
   DIVERSIFY_LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
   DIVERSIFY_RPC_ETHEREUM: list.optional(),
   DIVERSIFY_RPC_BSC: list.optional(),
@@ -98,6 +100,8 @@ export interface Config extends Record<KeyField, string | undefined> {
   tunnel: boolean;
   jupiterUrl: string | undefined;
   pythUrl: string | undefined;
+  /** The contact sent to SEC EDGAR; undefined: companies' market caps are off. */
+  secContact: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
   /** Which provider settings the environment set (they win over the ones entered in the panel). */
@@ -170,6 +174,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     ...keys,
     pythUrl: e.DIVERSIFY_PYTH_URL,
+    secContact: e.DIVERSIFY_SEC_CONTACT || undefined,
     logLevel: e.DIVERSIFY_LOG_LEVEL,
     vaultFactory: {
       ethereum: e.DIVERSIFY_VAULT_FACTORY_ETHEREUM,

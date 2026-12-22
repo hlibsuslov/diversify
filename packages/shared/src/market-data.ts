@@ -2,14 +2,15 @@ import type { MarketSource, Token } from "./api.ts";
 import { CHAINS } from "./chains.ts";
 import { assetKindOf } from "./placement.ts";
 
-/** A figure older than this is shown with its age. CoinGecko is swept every 30 min and held tokens' pairs every 10 min. */
+/** A figure older than this is shown with its age. CoinGecko is swept every 30 min, tokens in use every 5 to 15 min, the rest of the catalog every 6 h. */
 export const MARKET_STALE_MS = 60 * 60_000;
 
 /**
  * Why a figure has or lacks a value: `value`; `pending` (no source asked yet); `none` (asked, no source has it); `etf` (a fund has
- * no market cap); `testnet` (test networks have no market).
+ * no market cap); `cap_off`, `cap_unreported` (a company's market cap: SEC EDGAR is not set up, or has no share count for it);
+ * `testnet` (test networks have no market).
  */
-export type FigureState = "value" | "pending" | "none" | "etf" | "testnet";
+export type FigureState = "value" | "pending" | "none" | "etf" | "cap_off" | "cap_unreported" | "testnet";
 
 export interface MarketFigure {
   value: number | null;
@@ -34,6 +35,7 @@ export interface MarketFigures {
 export type FigureToken = Pick<Token, "chain" | "address" | "assetClass" | "stock" | "market" | "quote" | "marketCheckedAt">;
 
 const blank = (state: FigureState): MarketFigure => ({ value: null, state, source: null, scope: null, asOf: null });
+const CAP_MISSING = { off: "cap_off", pending: "pending", unreported: "cap_unreported" } as const;
 const newer = (a: MarketFigure, b: MarketFigure) => Date.parse(b.asOf ?? "") > Date.parse(a.asOf ?? "");
 
 /**
@@ -79,7 +81,7 @@ export function marketFigures(t: FigureToken): MarketFigures {
       : shares
         ? qCap && q?.marketCapSource === "sec-edgar"
           ? { ...qCap, source: q.marketCapSource }
-          : null
+          : blank(q?.marketCapMissing ? CAP_MISSING[q.marketCapMissing] : empty)
         : (qCap ?? fromDex(m?.marketCapUsd));
 
   return {

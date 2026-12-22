@@ -178,7 +178,13 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   <TradingStatusBadge summary={availability?.[key]} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  <MarketValue figure={f.price} chain={tk.chain} format={formatPriceUsd} missing="text" className="whitespace-nowrap" />
+                  <MarketValue
+                    figure={f.price}
+                    chain={tk.chain}
+                    format={formatPriceUsd}
+                    missing="text"
+                    className="whitespace-nowrap @max-[520px]:[&>span:not(.sr-only)]:block"
+                  />
                   <span className="block text-xs @min-[520px]:hidden">
                     <Change figure={f.change} chain={tk.chain} />
                   </span>

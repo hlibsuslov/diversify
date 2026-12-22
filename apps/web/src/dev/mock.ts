@@ -67,6 +67,8 @@ import {
   type StreamEvent,
   type Strategy,
   type Token,
+  type Watchlist,
+  type WatchToken,
   VAULT_BACKUP_FORMAT,
   type VaultBackup,
   type Wallet,
@@ -1371,6 +1373,20 @@ route("POST", "/liquidity", ({ body }) => {
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });
+/** The server's watchlist: kept in the browser, so it outlives a reload like the server's does. */
+const WATCHLIST_KEY = "mock-server-watchlist";
+const watched = (): WatchToken[] => JSON.parse(globalThis.localStorage?.getItem(WATCHLIST_KEY) ?? "[]") as WatchToken[];
+const saveWatched = (tokens: WatchToken[]) => {
+  const byKey = new Map(tokens.map((t) => [`${t.chain}:${t.address.toLowerCase()}`, t]));
+  globalThis.localStorage?.setItem(WATCHLIST_KEY, JSON.stringify([...byKey.values()]));
+  return { tokens: [...byKey.values()] };
+};
+route("GET", "/watchlist", () => ({ tokens: watched() }));
+route("POST", "/watchlist", ({ body }) => saveWatched([...watched(), ...(body as Watchlist).tokens]));
+route("DELETE", "/watchlist/:chain/:address", ({ params }) =>
+  saveWatched(watched().filter((t) => t.chain !== params.chain || t.address.toLowerCase() !== params.address?.toLowerCase())),
+);
+
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
   if (existing) return existing;

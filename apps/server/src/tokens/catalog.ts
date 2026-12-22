@@ -424,39 +424,50 @@ export class TokenCatalog {
     return Number.isNaN(at) ? null : at;
   }
 
-  /** `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept. */
+  /**
+   * `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept.
+   * `background`: the market data service's own refresh, outside the pace buys share. It never takes a price away: a pair that came
+   * without one leaves the stored figures, and their time, as they were.
+   */
   async refreshMarket(
     chain: ChainKey,
     addresses: string[],
-    opts: { pools?: boolean; onError?: (message: string) => void } = {},
+    opts: { pools?: boolean; background?: boolean; onError?: (message: string) => void } = {},
   ): Promise<Map<string, TokenMarket>> {
     if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
     let failed = false;
     const result = await fetchMarketData(chain, addresses, {
-      pools: opts.pools ?? true,
+      pools: opts.background ? false : (opts.pools ?? true),
+      ...(opts.background && { ownPace: true }),
       onError: (message) => {
         failed = true;
         opts.onError?.(message);
       },
     });
-    // Asked and answered: a token DexScreener has no pair for is "no source" now, not "not asked yet". A failed request (429, a
-    // timeout) proves nothing, so it marks nothing.
-    if (!failed)
-      this.store.markMarketChecked(
-        chain,
-        addresses.map((a) => normalizeAsset(chain, a)),
-      );
-    for (const [address, market] of result) {
-      await this.ensure(chain, address).catch(() => undefined);
-      // A pool list that couldn't be read this time must not erase the last sum.
-      const before = this.store.getToken(chain, address)?.market;
-      const merged: TokenMarket =
-        market.poolsUsd === undefined && before?.poolsUsd !== undefined
-          ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null, ...(before.poolsAt && { poolsAt: before.poolsAt }) }
-          : market;
-      this.store.setTokenMarket(chain, address, merged);
-      result.set(address, merged);
-    }
+    for (const address of result.keys()) await this.ensure(chain, address).catch(() => undefined);
+    this.store.transaction(() => {
+      // Asked and answered: a token DexScreener has no pair for is "no source" now, not "not asked yet". A failed request (429, a
+      // timeout) proves nothing, so it marks nothing.
+      if (!failed)
+        this.store.markMarketChecked(
+          chain,
+          addresses.map((a) => normalizeAsset(chain, a)),
+        );
+      for (const [address, market] of result) {
+        const before = this.store.getToken(chain, address)?.market;
+        if (opts.background && market.priceUsd === null && before) {
+          result.set(address, before);
+          continue;
+        }
+        // A pool list that couldn't be read this time must not erase the last sum.
+        const merged: TokenMarket =
+          market.poolsUsd === undefined && before?.poolsUsd !== undefined
+            ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null, ...(before.poolsAt && { poolsAt: before.poolsAt }) }
+            : market;
+        this.store.setTokenMarket(chain, address, merged);
+        result.set(address, merged);
+      }
+    });
     return result;
   }
 
@@ -476,18 +487,6 @@ export class TokenCatalog {
     flags.push(...marketFlags(fresh.market));
     this.store.setTokenRisk(chain, token.address, riskFrom(isTrustedIssuer(fresh) ? flags.map(asIssuerControl) : flags));
     return this.store.getToken(chain, token.address)!;
-  }
-
-  /** Background upkeep: market data for favorites and strategy targets. */
-  async refreshTracked(): Promise<void> {
-    const byChain = new Map<ChainKey, string[]>();
-    for (const t of this.store.tokensToRefresh(200)) byChain.set(t.chain, [...(byChain.get(t.chain) ?? []), t.address]);
-    for (const [chain, addresses] of byChain) {
-      // Prices and volume only: pool lists cost one request per token, and the liquidity queue reads them for what it measures.
-      await this.refreshMarket(chain, addresses, { pools: false }).catch((err) =>
-        this.bus.logThrottled(`market:${chain}`, 30 * 60_000, "warn", "tokens.market", `Market refresh failed: ${errorMessage(err)}`),
-      );
-    }
   }
 }
 
