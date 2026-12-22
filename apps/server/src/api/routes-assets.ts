@@ -287,9 +287,10 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       try {
         return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity }, req.body);
       } catch (err) {
-        if (err instanceof PlacementError)
-          throw new HttpError(err.code === "not_found" || err.code === "not_in_catalog" ? 404 : 400, err.code, err.message, err.nextAction);
-        throw err;
+        if (!(err instanceof PlacementError)) throw err;
+        const answer = new HttpError(err.code === "ambiguous" ? 409 : 404, err.code, err.message, err.nextAction);
+        answer.candidates = err.candidates;
+        throw answer;
       }
     },
   );

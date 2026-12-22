@@ -28,6 +28,7 @@ import {
   type Placement,
   type PlacementCandidate,
   type PlacementContext,
+  type PlacementMatch,
   type PlacementOption,
   type PlacementRequest,
   type RankedPlacement,
@@ -37,7 +38,7 @@ import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 import { MEASURED_PER_PLACEMENT, type LiquidityWatch } from "./liquidity-watch.ts";
 import type { PriceService } from "./prices.ts";
-import { representationsOf } from "./representations.ts";
+import { type RepresentationGroup, representationsOf } from "./representations.ts";
 import { lastTradability, orderMinimum } from "./tradability.ts";
 
 /**
@@ -49,11 +50,14 @@ import { lastTradability, orderMinimum } from "./tradability.ts";
 export class PlacementError extends Error {
   readonly code: string;
   readonly nextAction: string;
-  constructor(code: string, message: string, nextAction: string) {
+  /** Code "ambiguous": what the symbol may mean. */
+  readonly candidates: PlacementMatch[] | undefined;
+  constructor(code: string, message: string, nextAction: string, candidates?: PlacementMatch[]) {
     super(message);
     this.name = "PlacementError";
     this.code = code;
     this.nextAction = nextAction;
+    this.candidates = candidates;
   }
 }
 
@@ -95,42 +99,40 @@ export function placementToken(t: Token): PlacementToken {
   return { token: t, native: isBridgedCopy(t) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
 }
 
-function resolve(store: Store, req: PlacementRequest): Resolved {
-  // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
-  const commodity = req.query
-    ? COMMODITY_ALIASES[req.query.trim().toUpperCase()]
-    : req.chain && req.token
-      ? commodityToken(req.chain, req.token)?.underlying
-      : undefined;
-  if (commodity) {
-    const tokens: Resolved["tokens"] = [];
-    const seen = new Set<string>();
-    const add = (r: Resolved["tokens"][number]) => {
-      const key = `${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      tokens.push(r);
-    };
-    const held = COMMODITY_TOKENS.filter((x) => x.underlying === commodity).flatMap((c) => {
-      const t = store.getToken(c.chain, c.address);
-      return t ? [{ c, t }] : [];
-    });
-    // Pinned first: an address the issuer published keeps its pinned values over what a catalog match says about it.
-    for (const { t } of held) add(placementToken(t));
-    for (const { c, t } of held) {
-      for (const other of store.sameAssetElsewhere(t)) {
-        const o = store.getToken(other.chain, other.address);
-        if (o) add({ token: o, native: false, verified: o.verified && !isLookalike(o.chain, o.address), issuer: c.issuer });
-      }
+/** A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native). */
+function resolveCommodity(store: Store, commodity: string): Resolved {
+  const tokens: Resolved["tokens"] = [];
+  const seen = new Set<string>();
+  const add = (r: Resolved["tokens"][number]) => {
+    const key = `${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    tokens.push(r);
+  };
+  const held = COMMODITY_TOKENS.filter((x) => x.underlying === commodity).flatMap((c) => {
+    const t = store.getToken(c.chain, c.address);
+    return t ? [{ c, t }] : [];
+  });
+  // Pinned first: an address the issuer published keeps its pinned values over what a catalog match says about it.
+  for (const { t } of held) add(placementToken(t));
+  for (const { c, t } of held) {
+    for (const other of store.sameAssetElsewhere(t)) {
+      const o = store.getToken(other.chain, other.address);
+      if (o) add({ token: o, native: false, verified: o.verified && !isLookalike(o.chain, o.address), issuer: c.issuer });
     }
-    if (tokens.length === 0)
-      throw new PlacementError(
-        "not_in_catalog",
-        `No ${commodity} token is in the catalog`,
-        "Import the issuer's token first (import_token), e.g. XAUt on Ethereum.",
-      );
-    return { kind: "commodity", underlying: commodity, name: COMMODITY_TOKENS.find((c) => c.underlying === commodity)?.name ?? null, tokens };
   }
+  if (tokens.length === 0)
+    throw new PlacementError(
+      "not_in_catalog",
+      `No ${commodity} token is in the catalog`,
+      "Import the issuer's token first (import_token), e.g. XAUt on Ethereum.",
+    );
+  return { kind: "commodity", underlying: commodity, name: COMMODITY_TOKENS.find((c) => c.underlying === commodity)?.name ?? null, tokens };
+}
+
+function resolve(store: Store, req: PlacementRequest): Resolved {
+  const pinned = req.chain && req.token ? commodityToken(req.chain, req.token) : null;
+  if (pinned) return resolveCommodity(store, pinned.underlying);
 
   // One token named by address: its asset's other tokens with it.
   if (req.chain && req.token) {
@@ -145,30 +147,66 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     return { kind: "crypto", underlying: t.symbol, name: t.name, tokens: [t, ...others].map(placementToken) };
   }
 
-  const q = (req.query ?? "").trim();
-  const symbolIs = (t: Token) => t.symbol.toUpperCase() === q.toUpperCase();
-  const groups = representationsOf(store, q);
-  const ticker = groups.find((g) => g.underlying === q.toUpperCase());
+  return resolveSymbol(store, (req.query ?? "").trim(), req.kind);
+}
+
+/**
+ * An asset by its symbol or name. The kind decides between a coin and a share with the same letters (SUI is a coin and Sun Communities);
+ * without one, a symbol that is both is answered with what it may mean, never with one of them. Stocks and funds share one set of
+ * tickers, so either kind finds both.
+ */
+function resolveSymbol(store: Store, q: string, kind: AssetKind | undefined): Resolved {
+  const asked = q.toUpperCase();
+  const wants = (...kinds: AssetKind[]) => kind === undefined || kinds.includes(kind);
+  const commodity = wants("commodity") ? COMMODITY_ALIASES[asked] : undefined;
+  const groups = wants("stock", "etf") ? representationsOf(store, q) : [];
+  const tickers = groups.filter((g) => g.underlying === asked);
+  const ticker = tickers[0];
   // Crypto by symbol: only a verified, ranked token, then its deployments by CoinGecko id. Never every token with that symbol.
   // Deepest first among the exact symbols, as before searches were ranked by market cap: the token the placement starts from.
-  const coins = ticker
-    ? []
-    : store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" })).items.filter(symbolIs);
+  const coins = wants("crypto")
+    ? store
+        .queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" }))
+        .items.filter((t) => t.symbol.toUpperCase() === asked && assetKindOf(t) === "crypto" && !isLookalike(t.chain, t.address))
+    : [];
   const known = coins.find((t) => t.rank !== null);
   const hit = known ?? coins[0];
+  // A metal's symbol (XAUT, PAXG) is also what its other deployments are called: those are no other asset.
+  const meanings: PlacementMatch[] = [
+    ...(commodity ? [{ kind: "commodity" as const, symbol: commodity, name: null }] : []),
+    ...tickers.map((g) => {
+      const first = g.representations[0]!;
+      return { kind: shareKind(store, g), symbol: g.underlying, name: g.name, chain: first.chain as ChainKey, token: first.address };
+    }),
+    ...(hit && !commodity ? [{ kind: "crypto" as const, symbol: hit.symbol, name: hit.name, chain: hit.chain, token: hit.address }] : []),
+  ];
+  if (new Set(meanings.map((m) => (m.kind === "etf" ? "stock" : m.kind))).size > 1)
+    throw new PlacementError(
+      "ambiguous",
+      `${asked} is the symbol of several assets: ${meanings.map((m) => `${m.name ?? m.symbol} (${m.kind})`).join(", ")}`,
+      "Ask again with kind (crypto, stock, etf or commodity), or name one token by chain and token.",
+      meanings,
+    );
+  if (commodity) return resolveCommodity(store, commodity);
+
   // A ranked coin comes before a company whose name only contains the query: UNI is Uniswap, not Universal Display. An unranked one
   // doesn't: "Apple" is the company, whatever coin took its name.
   const group = ticker ?? (known ? undefined : groups[0]);
   if (group) {
     const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(placementToken);
-    const first = tokens[0]?.token;
-    return { kind: first ? assetKindOf(first) : "stock", underlying: group.underlying, name: group.name, tokens };
+    return { kind: shareKind(store, group), underlying: group.underlying, name: group.name, tokens };
   }
 
   if (!hit)
     throw new PlacementError("not_found", `Nothing in the catalog matches ${q}`, "Search the catalog (search_tokens), or name the token by chain and address.");
   const others = store.sameAssetElsewhere(hit).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
   return { kind: "crypto", underlying: hit.symbol, name: hit.name, tokens: [hit, ...others].map(placementToken) };
+}
+
+function shareKind(store: Store, g: RepresentationGroup): AssetKind {
+  const first = g.representations[0];
+  const token = first && store.getToken(first.chain as ChainKey, first.address);
+  return token ? assetKindOf(token) : "stock";
 }
 
 type Reads = Pick<PlacementDeps, "store" | "chains" | "liquidity">;

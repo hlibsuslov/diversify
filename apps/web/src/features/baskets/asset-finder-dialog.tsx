@@ -468,7 +468,7 @@ function PlacementView({ asset, buy, onBuy, onBack, add }: { asset: AssetRow; bu
   const req: PlacementRequest | null =
     Number.isFinite(buyUsd) && buyUsd > 0
       ? {
-          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query }),
+          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query, kind: asset.kind }),
           buyUsd,
           ...(deposit !== ANYWHERE && { deposit: DEPOSITS.find((d) => `${d.chain}:${d.coin}` === deposit) }),
         }

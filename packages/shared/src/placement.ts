@@ -638,6 +638,8 @@ export const PlacementRequest = z
   .strictObject({
     /** A ticker (NVDA), a commodity (XAU, gold) or a crypto symbol; or chain and token for one token and its other deployments. */
     query: z.string().min(1).max(40).optional(),
+    /** With `query`: what is meant when a coin and a share have the same letters (SUI). Without it such a query answers 409 `ambiguous`. */
+    kind: AssetKind.optional(),
     chain: ChainKey.optional(),
     token: z.string().min(20).max(100).optional(),
     /** One buy of this asset, USD. */
@@ -651,6 +653,16 @@ export const PlacementRequest = z
   .refine((r) => (r.query !== undefined) !== (r.chain !== undefined && r.token !== undefined), { message: "Give either query, or chain and token" })
   .describe("Where to buy an asset: every issuer's token on every chain, checked against the placement rules and ranked by cost. Read-only.");
 export type PlacementRequest = z.infer<typeof PlacementRequest>;
+
+/** One thing an ambiguous symbol may mean (`candidates` of the 409 answer): ask again with its kind, or its chain and token. */
+export const PlacementMatch = z.object({
+  kind: AssetKind,
+  symbol: z.string(),
+  name: z.string().nullable(),
+  chain: ChainKey.optional(),
+  token: z.string().optional(),
+});
+export type PlacementMatch = z.infer<typeof PlacementMatch>;
 
 export const Placement = z.object({
   kind: AssetKind,

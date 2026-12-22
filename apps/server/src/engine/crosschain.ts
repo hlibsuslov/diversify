@@ -19,7 +19,7 @@ import type { CctpSupport } from "../chains/cctp/config.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import type { BridgeAdapter } from "./bridge-cctp.ts";
 import type { PriceService } from "./prices.ts";
-import { representationsOf, type RepresentationGroup } from "./representations.ts";
+import { isCoinSymbol, representationsOf, type RepresentationGroup } from "./representations.ts";
 import { lastTradability } from "./tradability.ts";
 
 /**
@@ -454,7 +454,8 @@ function resolveReps(store: Store, target: CrossChainPreviewRequest["target"]): 
   if (target.underlying) {
     const wanted = target.underlying.trim().toUpperCase();
     const groups = representationsOf(store, target.underlying);
-    const group = groups.find((g) => g.underlying === wanted) ?? groups[0];
+    // A coin's symbol (UNI) is not the company whose name contains it (Universal Display).
+    const group = groups.find((g) => g.underlying === wanted) ?? (isCoinSymbol(store, wanted) ? undefined : groups[0]);
     if (!group)
       throw new PreviewError("not_found", `No tokenized share matches ${target.underlying}`, "Search the catalog (search_tokens), or name the token itself.");
     return { underlying: group.underlying, reps: group.representations.map((r) => toRep(r, true)) };

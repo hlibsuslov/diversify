@@ -337,7 +337,7 @@ export function assetReadTools(): Tool[] {
       name: "compare_asset_representations",
       title: "Every token of one share, by issuer and chain",
       description:
-        "Groups the catalog's tokenized-stock tokens of one underlying share (by ticker, with the ISIN where the issuer gives it): issuer, chain, multiplier, halted flag, liquidity and each one's last tradability assessment. They are different instruments (issuer, rights, liquidity), never treated as one: assess each with get_tradability before choosing.",
+        "Shares only: a coin with the same letters (SUI, NEAR) is never listed here. Groups the catalog's tokenized-stock tokens of one underlying share (by ticker, with the ISIN where the issuer gives it): issuer, chain, multiplier, halted flag, liquidity and each one's last tradability assessment. They are different instruments (issuer, rights, liquidity), never treated as one: assess each with get_tradability before choosing.",
       inputSchema: { query: z.string().min(1).max(64).describe("Ticker or name, e.g. NVDA or Nvidia.") },
       annotations: READ_ONLY,
       async run({ query }, { api }) {
@@ -364,6 +364,9 @@ export function assetReadTools(): Tool[] {
         "For an asset the owner wants (a stock or ETF ticker such as NVDA or SPY, gold as XAU or gold, a crypto symbol, or one token by chain and address): every issuer's token of it on every chain, each checked against the placement rules (the issuer's own address, not halted, issued on that chain rather than bridged, liquidity deep enough for the buy or a market maker's quote at the size, impact and venue fees, the network fee within the strategy's limit, money able to reach the chain) and ranked by the expected cost of one buy (impact + network fee + moving the money there). Only an option that passes every rule is recommended. Uses the last assessments: options marked unknown need get_tradability first. Read-only.",
       inputSchema: {
         query: z.string().min(1).max(40).optional().describe("Ticker, gold/XAU, or crypto symbol. Or give chain and token."),
+        kind: AssetKind.optional().describe(
+          "With query: crypto, stock, etf or commodity. Give it whenever you know it: SUI, NEAR and others are both a coin and a share, and without a kind such a query is refused with the candidates (code ambiguous). Never pick one for the owner: ask.",
+        ),
         chain: z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]).optional().describe("With token."),
         token: z.string().min(20).max(100).optional().describe("With chain: one token's address."),
         buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
@@ -372,9 +375,10 @@ export function assetReadTools(): Tool[] {
         maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default 2."),
       },
       annotations: READ_ONLY,
-      async run({ query, chain, token, buyUsd, depositChain, depositCoin, maxFeePct }, { api }) {
+      async run({ query, kind, chain, token, buyUsd, depositChain, depositCoin, maxFeePct }, { api }) {
         const body = {
           ...(query !== undefined && { query }),
+          ...(kind !== undefined && { kind }),
           ...(chain !== undefined && { chain }),
           ...(token !== undefined && { token }),
           buyUsd,
