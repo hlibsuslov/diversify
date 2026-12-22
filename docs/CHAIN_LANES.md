@@ -461,7 +461,9 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
   cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
   is signed: FAILED, and its credits are open again in the same write. A deposit proven never to have landed wakes the funder at once (any
-  other end waits for its tick), and a transfer the engine sends again by itself with nothing lost carries `retry` (`pending`, `done`):
+  other end waits for its tick), and a transfer whose deposit is proven never to have landed, up to the second failure in a row, carries `retry` (`pending`, `done`).
+  Every other failure, and the third in a row, is an error at once; after two in a row the next transfer waits 1, 2, 4... minutes, up to 30.
+  With `retry`
   the panel, Telegram and agent tools say it didn't go through and is tried again, not that it failed. Signed transactions are stored before they are sent and re-sent,
   never re-signed. A transaction (the approval too) that was signed and held back (a switch was off) is not sent for the first time within a minute of its
   order's deadline: when no send was ever tried and the chain shows its nonce unused (or taken by another transaction) the transfer

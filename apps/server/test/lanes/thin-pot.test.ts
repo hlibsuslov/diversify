@@ -1,9 +1,10 @@
-import { DEFAULT_CROSS_CHAIN, splitDeposit, type BridgeOp, type ChainKey, type Strategy } from "@diversify/shared";
+import { DEFAULT_CROSS_CHAIN, ErrorReportQuery, splitDeposit, type BridgeOp, type ChainKey, type Strategy } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { relayStable } from "../../src/chains/relay/contracts.ts";
 import { isRelayChain } from "../../src/engine/bridge-relay.ts";
-import { getBridgeOp, transitionBridgeOp } from "../../src/db/bridge-store.ts";
+import { getBridgeOp, transitionBridgeOp, type BridgeTxRecord } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { errorReport } from "../../src/engine/error-report.ts";
 import { readOwed } from "../../src/engine/owed.ts";
 import { planDeposit, topUpFor } from "../../src/engine/planner.ts";
 import { approveLanes, FakeRelay } from "./funder-rig.ts";
@@ -216,7 +217,13 @@ describe("the top-up of a waiting pot", () => {
 
 describe("a transfer that ended before its money left", () => {
   const ops = async () => (await rig.call<BridgeOp[]>("GET", `/api/crosschain/bridges?strategyId=${s.id}`)).body;
-  const fail = (id: string, error: string) => transitionBridgeOp(store(), id, ["APPROVED"], { state: "FAILED", error });
+  const fail = (id: string, error: string, sourceTxs: BridgeTxRecord[] = []) =>
+    transitionBridgeOp(store(), id, ["APPROVED"], { state: "FAILED", error, sourceTxs });
+  /** As bridge.ts ends one whose deposit is proven never to have landed. */
+  const neverLanded = (id: string) =>
+    fail(id, "The deposit was replaced by another transaction and can never be mined. Nothing was deposited.", [
+      { label: "deposit", state: "expired", sentAt: 1, signed: { hash: `0x${id}`, raw: "0x", validity: { nonce: 1 } } },
+    ]);
   const start = async () => {
     const [r] = await funder().tick();
     if (r?.outcome !== "started") throw new Error(JSON.stringify(r));
@@ -226,7 +233,7 @@ describe("a transfer that ended before its money left", () => {
   it("is being tried again, then was, and is a failure when the switches let nobody to retry it", async () => {
     deposit("ethereum", 10);
     const first = await start();
-    fail(first, "The deposit was replaced by another transaction and can never be mined. Nothing was deposited.");
+    neverLanded(first);
     expect((await ops())[0]).toMatchObject({ state: "FAILED", retry: "pending" });
     store().updateSettings({ crossChain: { ...store().getSettings().crossChain, autoLanes: false } });
     expect((await ops())[0]?.retry).toBeNull();
@@ -237,6 +244,68 @@ describe("a transfer that ended before its money left", () => {
     expect(byId.get(first)?.retry).toBe("done");
     expect(byId.get(second)?.retry).toBeNull();
     expect(getBridgeOp(store(), first)?.state).toBe("FAILED");
+  });
+
+  it.each([
+    "Gave up after 5 failed attempts: the node refused it. Nothing was deposited.",
+    "The provider's transaction pays another recipient. Nothing was deposited.",
+    "Source transactions kept expiring; nothing was deposited.",
+  ])("any other failure is an error at once: %s", async (error) => {
+    deposit("ethereum", 10);
+    const approval: BridgeTxRecord = { label: "approve", state: "expired", sentAt: 1, signed: { hash: "0xa", raw: "0x", validity: { nonce: 1 } } };
+    fail(await start(), error, [approval]);
+    expect((await ops())[0]).toMatchObject({ state: "FAILED", retry: null, error });
+    expect(errorReport(rig.app, ErrorReportQuery.parse({})).codes).toHaveLength(1);
+  });
+
+  it("the third in a row that never landed is an error with its text, and a delivered one starts the count again", async () => {
+    deposit("ethereum", 10);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        ids.push(await start());
+        neverLanded(ids[i]!);
+        const op = (await ops()).find((o) => o.id === ids[i])!;
+        expect(op.retry).toBe(i < 2 ? "pending" : null);
+        expect(op.error).toContain("never be mined");
+        vi.setSystemTime(Date.now() + 3_600_000);
+      }
+      const delivered = await start();
+      store().db.prepare("UPDATE bridge_ops SET state = 'DELIVERED' WHERE id = ?").run(delivered);
+      deposit("ethereum", 10);
+      const again = await start();
+      neverLanded(again);
+      expect((await ops()).find((o) => o.id === again)?.retry).toBe("pending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the first retry is immediate, then each waits longer, whatever failed", async () => {
+    deposit("ethereum", 10);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const f = funder();
+      const waited: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const from = Date.now();
+        for (;;) {
+          const [r] = await f.tick();
+          if (r?.outcome === "started") {
+            fail(r.opId, "Gave up after 5 failed attempts: the node refused it. Nothing was deposited.");
+            break;
+          }
+          expect(r).toMatchObject({ outcome: "waiting", reason: expect.stringMatching(/^The last \d+ moves failed/) });
+          vi.setSystemTime(Date.now() + 30_000);
+        }
+        waited.push((Date.now() - from) / 60_000);
+      }
+      expect(waited).toEqual([0, 0, 1, 2, 4]);
+      expect((await state("ethereum")).owed.concat((await state("bsc")).owed)[0]?.wait?.at).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stays a failure when the owner cancelled it", async () => {

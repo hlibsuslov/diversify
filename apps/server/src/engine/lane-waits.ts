@@ -13,8 +13,9 @@ import {
 } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
-import { policyHashOf } from "../db/bridge-store.ts";
+import { failedMovesInARow, policyHashOf } from "../db/bridge-store.ts";
 import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
+import { backoffMs } from "../lib/backoff.ts";
 import type { Vault } from "../vault/vault.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason } from "./lanes.ts";
@@ -199,6 +200,18 @@ export function proposalHold(store: Store, strategyId: string, nowMs: number): W
   return { reason: `The owner said not now: proposed again after ${at.slice(11, 16)} UTC`, wait: waitRecord("declined", { at }) };
 }
 
+const FAILED_PAUSE_MS = 60_000;
+const FAILED_PAUSE_CAP_MS = 30 * 60_000;
+
+/** After one failed transfer the next starts at once; after more in a row each waits longer, so a lane that keeps failing isn't tried every round. */
+function failurePause(store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null {
+  const { count, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
+  if (count < 2 || endedAt === null) return null;
+  const again = Date.parse(endedAt) + backoffMs(FAILED_PAUSE_MS, count - 1, FAILED_PAUSE_CAP_MS, 0);
+  if (again <= nowMs) return null;
+  return { reason: `The last ${count} moves failed; the next try waits`, wait: waitRecord("other", { at: new Date(again).toISOString() }) };
+}
+
 export type Gate =
   | { open: false; blocked: boolean; note: WaitNote }
   | {
@@ -269,6 +282,8 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
     const w = plan.waits[0];
     return waits({ reason: w?.reason ?? "No route this engine can run", wait: w?.wait ?? waitRecord("noRoute", { haveUsd: usd }) });
   }
+  const pause = paper ? null : failurePause(store, s.id, g, nowMs);
+  if (pause) return waits({ ...pause, wait: { ...pause.wait, haveUsd: usd } });
   const cap = paper ? null : laneCapWait(store, cc, usd, nowMs);
   if (cap) return waits(cap);
   return { open: true, paper, source, dest, coin, usd, transfer };

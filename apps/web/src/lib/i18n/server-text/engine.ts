@@ -754,6 +754,11 @@ export const ENGINE: ServerTextTable = [
   ["Relay doesn't move money between these chains here", "Relay не переказує гроші між цими мережами"],
   ["Only USDT and USDC move between chains", "Між мережами переказуються лише USDT та USDC"],
   ["The destination coin is not one that moves", "Цю монету між мережами не переказати", "This coin can't be moved between chains"],
+  [
+    "The last {n:num} moves failed; the next try waits",
+    "Останні спроби переказу ({n}) не вдалися, наступна трохи згодом",
+    "The last {n} moves failed; the next try waits a little",
+  ],
   ["Relay's quote failed: {why:say}", "Relay не дав котирування: {why}", "Relay gave no quote: {why}"],
   ["An error: {why:say}", "Помилка: {why}"],
   [

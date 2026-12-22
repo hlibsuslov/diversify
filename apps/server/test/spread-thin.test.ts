@@ -121,4 +121,49 @@ describe("any basket, any deposits", () => {
         expect(Math.abs((bought.get(token) ?? 0) - (weightBps / 10_000) * total), `seed ${seed} ${token}`).toBeLessThan(largest + 2 * min);
     }
   });
+
+  it("2 to 20 tokens, weights under 0.5% among them: owed plus bought is exactly the share, and the small one is bought", () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const r = rng(seed);
+      const n = 2 + Math.floor(r() * 19);
+      const tiny = 5 + Math.floor(r() * 45);
+      const raw = Array.from({ length: n - 1 }, () => 1 + r() * 9);
+      const sum = raw.reduce((a, b) => a + b, 0);
+      const weights = raw.map((x) => Math.floor((x / sum) * (10_000 - tiny)));
+      weights[0]! += 10_000 - tiny - weights.reduce((a, b) => a + b, 0);
+      const list = items([...weights, tiny]);
+      const small = `T${n - 1}`;
+      const min = 0.61;
+      const pot = 0.7 + r() * 5;
+      const bought = new Map<string, number>();
+      let owed = new Map<string, number>();
+      let total = 0;
+      while (total * (tiny / 10_000) < 6 * min + pot) {
+        const i = auto({ items: list, minLegUsd: min, batchUsd: pot, owedUsd: owed });
+        const legs = splitBatch(i);
+        for (const [token, usd] of usdOf(i, legs)) bought.set(token, (bought.get(token) ?? 0) + usd);
+        owed = owedAfter(i, legs, owed);
+        total += pot;
+      }
+      for (const { token, weightBps } of list)
+        expect(Math.abs((bought.get(token) ?? 0) + (owed.get(token) ?? 0) - (weightBps / 10_000) * total), `seed ${seed} ${token}`).toBeLessThan(1e-3);
+      const share = (tiny / 10_000) * total;
+      expect(Math.abs((bought.get(small) ?? 0) - share), `seed ${seed}: ${tiny} bps of ${total}`).toBeLessThan(pot + 2 * min);
+      expect(bought.get(small) ?? 0, `seed ${seed}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("20 tokens, one at 0.44%, $2 at a time: it gets its $44 of $10,000", () => {
+    const list = items([44, ...Array.from({ length: 18 }, () => 524), 524]);
+    let owed = new Map<string, number>();
+    let got = 0;
+    for (let d = 0; d < 5_000; d++) {
+      const i = auto({ items: list, minLegUsd: 0.61, batchUsd: 2, owedUsd: owed });
+      const legs = splitBatch(i);
+      got += usdOf(i, legs).get("T0") ?? 0;
+      owed = owedAfter(i, legs, owed);
+    }
+    expect(got + (owed.get("T0") ?? 0)).toBeCloseTo(44, 1);
+    expect(got).toBeGreaterThan(42);
+  });
 });

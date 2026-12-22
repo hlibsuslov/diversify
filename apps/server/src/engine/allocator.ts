@@ -295,8 +295,9 @@ export function owedAfter(input: SplitInput, legs: Leg[], owed: Map<string, numb
     let left = before + fair;
     // A number of tokens the owner set works as it always did: only what a token is behind is remembered.
     if (left < 0) left = input.maxAssets === "auto" ? Math.min(0, before + (among?.get(token) ?? fair)) : 0;
-    // Shares are whole bps: up to 2 bps of the batch (and under a cent) is rounding, not money a token waits for.
-    if (Math.abs(left) > Math.max(0.01, batch * 2e-4)) out.set(token, left);
+    // Shares are whole bps: up to 2 bps of the batch (and under a cent) is rounding, not money a token waits for. With "auto" all of it is
+    // kept: a small weight's share of a small batch is under a cent too, and forgotten each time it would never be bought.
+    if (Math.abs(left) > (input.maxAssets === "auto" ? 1e-6 : Math.max(0.01, batch * 2e-4))) out.set(token, left);
   }
   return out;
 }

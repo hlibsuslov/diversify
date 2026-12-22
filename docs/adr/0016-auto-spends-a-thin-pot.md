@@ -16,7 +16,7 @@ decided that. The owner's order: money moved to a chain must not lie there becau
 
 1. **"auto" never holds a share for its size.** A pot worth at least one smallest buy buys as many tokens as it is worth now, those most
    behind first (equal ones in the basket's order). A pot below one smallest buy waits, as before.
-2. **Both sides are written down.** What a token is owed was kept already; now a token that got more than its share is kept too, below
+2. **Both sides are written down, to the fraction of a cent** (a small weight's share of a small batch is less than one). What a token is owed was kept already; now a token that got more than its share is kept too, below
    zero, and gets that much less later. What is written adds up to zero, so the weights come back over the next deposits. Money of a
    token that can't be bought at all (policy "redistribute") goes to the others for good and is not held against them.
 3. **A token that can't be bought now takes no place it can't use**: while what is due to it is below the smallest buy it is owed it, and
