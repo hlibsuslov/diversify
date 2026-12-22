@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Security (first send)
+
+- A transaction that was signed but never sent (the emergency stop or a restart came between) no longer goes out after its wallet was
+  disabled or its recipient was removed from the address book. It is dropped, and the buy, forward or withdrawal ends as if it had never
+  been signed: a buy's money goes back to the pot. A move between chains whose source wallet is disabled ends the same way, and none is
+  signed from a disabled wallet. What was already sent once is still followed and sent again.
+
 ### Changed (small pots buy)
 
 - "Most tokens per batch: Auto" no longer keeps money waiting because it is spread too thin, in every mode. A pot worth at least one

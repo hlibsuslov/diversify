@@ -1125,7 +1125,7 @@ export class BridgeEngine {
     if (record.state === "signed") {
       // First send: the switches are checked again (the emergency stop may have gone on since the signature). The transaction waits, signed.
       // An unsent transaction whose order has expired is dropped first, whatever the switches say: waiting for them would strand its money.
-      if (record.sentAt === undefined && (await this.dropUnsentLaneTx(op, side, record))) return;
+      if (record.sentAt === undefined && (await this.dropUnsent(op, side, record))) return;
       const blocked = side === "source" ? this.startBlocker(op, false) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
@@ -1147,19 +1147,22 @@ export class BridgeEngine {
    * ever tried (`sentAt` is written before the first one), and the chain still shows its nonce unused (or taken by another
    * transaction, which can only mean it can never be mined). The transfer then ends FAILED and its credits return to the pot.
    *
-   * The same once the owner turned the strategy's moves off: kept, it would hold its nonce and
-   * the wallet's turn for a move nobody wants. Dropped, its bytes are never sent, so the nonce is simply the next transaction's.
+   * The same once the owner turned the strategy's moves off or disabled the source wallet (of any bridge): kept, it would hold its
+   * nonce, its money and the wallet's turn for a move nobody wants. Dropped, its bytes are never sent, so the nonce is simply the next transaction's.
    */
-  private async dropUnsentLaneTx(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
-    const lane = op.plan.lane;
-    if (op.kind !== "lane" || side !== "source" || !lane || record.sentAt !== undefined) return false;
-    const off = (op.strategyId ? this.store.getStrategy(op.strategyId) : null)?.laneTransfers === false;
-    if (!off && !this.laneOrderExpiring(op)) return false;
+  private async dropUnsent(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
+    if (side !== "source" || record.sentAt !== undefined) return false;
+    const disabled = !this.wallet(op.sourceWalletId).enabled;
+    if (!disabled && (op.kind !== "lane" || !op.plan.lane)) return false;
+    const off = op.kind === "lane" && (op.strategyId ? this.store.getStrategy(op.strategyId) : null)?.laneTransfers === false;
+    if (!disabled && !off && !this.laneOrderExpiring(op)) return false;
     const status = await this.deps.chains.get(op.sourceChain).getTxStatus(record.signed);
     if (status.state !== "pending" && status.state !== "expired") return false;
-    const error = off
-      ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
-      : `The ${record.label} was signed but never sent, and its Relay order has expired. Nothing was deposited.`;
+    const error = disabled
+      ? `The source wallet was disabled before the ${record.label} was sent. Nothing was ${this.past(op)}.`
+      : off
+        ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
+        : `The ${record.label} was signed but never sent, and its Relay order has expired. Nothing was deposited.`;
     if (this.claimUnsent(op, side, record, { state: "expired" }, { state: "FAILED", error }))
       this.deps.bus.log(this.failLevel(op.id, "error"), "bridge.state", `Bridge ${op.id}: ${op.state} → FAILED`, {
         operationId: op.id,
@@ -1242,15 +1245,16 @@ export class BridgeEngine {
    * `signing`: a new signature is about to be made. ADR 0005 holds every new signature of a live lane transfer (the first and the
    * deposit after a stored approve alike) unless the strategy's switch is on and the owner approved its CURRENT lanes and policy;
    * a transaction that a node may hold is always sent again, whatever these say; one never sent is dropped when the strategy's switch goes
-   * off (dropUnsentLaneTx).
+   * off or its source wallet is disabled (dropUnsent).
    */
-  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode">, signing: boolean): string | null {
+  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode" | "sourceWalletId">, signing: boolean): string | null {
     const cc = this.store.getSettings().crossChain;
     if (!cc.enabled) return "cross-chain execution is off (Settings)";
     if (op.kind === "lane" && !cc.autoLanes) return "automatic lane transfers are off (Settings)";
     // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
     const strategy = op.kind === "lane" && op.strategyId ? this.store.getStrategy(op.strategyId) : null;
     if (op.kind === "lane" && strategy?.lifecycle !== "active") return "the strategy is not active";
+    if (!this.wallet(op.sourceWalletId).enabled) return "the source wallet is disabled";
     const blocked = this.signingBlocker();
     if (blocked) return blocked;
     if (strategy && signing) {

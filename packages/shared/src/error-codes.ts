@@ -827,7 +827,7 @@ const SPECIFIC: readonly Rule[] = [
   [/daily cap of \$|(?:Deposit|Trade) \$\S+ is below the/i, "DVF-FND-004"],
   [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|for network fees$/i, "DVF-FND-002"],
   [/emergency stop is on/i, "DVF-TX-012"],
-  [/disabled wallet|Wallet is disabled/i, "DVF-TX-009"],
+  [/disabled wallet|wallet (?:is|was) disabled/i, "DVF-TX-009"],
   [/Wallet (?:was deleted|not found)/i, "DVF-TX-002"],
   [/(?:not|no longer) in the address book|Invalid destination address/i, "DVF-TX-011"],
   [/reverted on chain:/i, "DVF-TX-006"],

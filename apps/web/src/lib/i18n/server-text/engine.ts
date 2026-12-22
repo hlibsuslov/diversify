@@ -372,6 +372,9 @@ export const ENGINE: ServerTextTable = [
     "Сховище не дозволяє купувати {asset}. Підпишіть нові дозволи в розділі «Гаманці».",
     "The vault doesn't allow buying {asset}. Sign the new permissions in Wallets.",
   ],
+  ["its wallet was disabled", "гаманець вимкнено", "the wallet is turned off"],
+  ["the source wallet is disabled", "гаманець, з якого йдуть гроші, вимкнено", "the wallet the money leaves is turned off"],
+  ["the recipient is no longer in the address book", "адреси отримувача вже немає в адресній книзі"],
   ["emergency stop is on", "екстрену зупинку ввімкнено"],
   ["the emergency stop is on", "екстрену зупинку ввімкнено"],
   ["live trading is off", "торгівлю наживо вимкнено"],
@@ -1469,6 +1472,11 @@ export const ENGINE: ServerTextTable = [
     "Moves between chains were turned off before the {step} was sent. Nothing was deposited.",
     "Перекази між мережами вимкнули раніше, ніж гроші було надіслано. Нічого не переказано.",
     "Moves between chains were turned off before anything was sent. No money moved.",
+  ],
+  [
+    "The source wallet was disabled before the {step} was sent. Nothing was {_}.",
+    "Гаманець вимкнули раніше, ніж гроші було надіслано. Нічого не переказано.",
+    "The wallet was turned off before anything was sent. No money moved.",
   ],
   [
     "Moves between chains were turned off for this strategy; nothing was sent",

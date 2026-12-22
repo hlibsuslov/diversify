@@ -99,7 +99,9 @@ flowchart LR
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
   tracks it. A wallet with a transaction a node may hold (sent, or a send tried) starts nothing else until it settles,
-  also while it waits for its next check; one only signed and parked by the switches doesn't hold the wallet. Two settings
+  also while it waits for its next check; one only signed and parked by the switches doesn't hold the wallet. The first send also needs an
+  enabled wallet and an allowed recipient: without them the never-sent transaction is dropped for good and the row is judged like
+  one that was never signed. Two settings
   let the token-paid buys of one Solana batch, and transactions that forward several bought tokens, share their wallet:
   each claims its input, fee and rent first (`engine/wallet-work.ts`, ADR 0015). On EVM an
   approval covers every open buy of the wallet from that token (at most its balance, never unlimited), and a swap uses an
