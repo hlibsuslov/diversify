@@ -116,13 +116,16 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
     ? null
     : state.nextRunAt
       ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}`
-      : scheduleWords(strategy.schedule);
+      : scheduleWords(strategy.schedule, strategy.lanes.length > 0);
   return (
     <section aria-label={t("strategies.overview.summary")} className="flex min-w-0 flex-col gap-3.5">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pb-2 @min-[44rem]/strategy:grid-cols-[1.2fr_0.9fr_1fr_1.25fr] @min-[44rem]/strategy:gap-x-6">
         <Metric label={<Hint term="pot">{t("strategies.status.pot")}</Hint>}>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-3xl font-semibold tracking-tight">{formatUsd(pot)}</span>
+            {strategy.lanes.length > 0 && (
+              <span className="text-sm font-medium tracking-normal text-muted-foreground">{t("strategies.lanes.acrossChains")}</span>
+            )}
             {target !== null && (
               <span className="text-sm font-medium tracking-normal text-muted-foreground">
                 {t("strategies.status.ofTarget", { target: formatUsd(target) })}
@@ -166,7 +169,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
           )}
         </Metric>
         <Metric label={t("strategies.overview.mode")}>
-          <span className="block text-base leading-snug font-semibold tracking-normal">{scheduleWords(strategy.schedule)}</span>
+          <span className="block text-base leading-snug font-semibold tracking-normal">{scheduleWords(strategy.schedule, strategy.lanes.length > 0)}</span>
         </Metric>
       </dl>
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">

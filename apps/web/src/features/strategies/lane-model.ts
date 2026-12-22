@@ -52,6 +52,13 @@ export function owedStatus(wait: Pick<LaneWait, "usd" | "minTransferUsd">): "nev
   return wait.usd >= wait.minTransferUsd ? "ready" : "waits";
 }
 
+/** How a waiting sum is told: `off` while nothing may move it, `below` the smallest transfer, else waiting for what the reason names. */
+export function owedKind(wait: Pick<LaneWait, "usd" | "minTransferUsd">, movesOn: boolean): "never" | "off" | "below" | "waiting" {
+  if (!movesOn) return "off";
+  const status = owedStatus(wait);
+  return status === "never" ? "never" : status === "waits" ? "below" : "waiting";
+}
+
 /** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */
 export type PlanData = Pick<BatchPreview, "status" | "waitingReason" | "blockingReasons" | "nextCheckAt" | "totalUsd" | "feeEstimateUsd" | "legs" | "delivery">;
 

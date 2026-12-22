@@ -19,7 +19,7 @@ import { useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { previewSections, type PlanData } from "./lane-model";
-import { OwedLine } from "./lane-state";
+import { OwedLine, useMovesOn } from "./lane-state";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
@@ -257,14 +257,14 @@ function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strate
 }
 
 /** A lane of a strategy with a basket on several chains: its chain, what is owed to it from other chains, then its own plan. */
-function LaneSection({ chain, owed, children }: { chain: Strategy["chain"]; owed: LaneWait[]; children: ReactNode }) {
+function LaneSection({ chain, owed, movesOn, children }: { chain: Strategy["chain"]; owed: LaneWait[]; movesOn: boolean; children: ReactNode }) {
   const t = useT();
   return (
     <section aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })} className="flex min-w-0 flex-col gap-4 py-5 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-col items-start gap-1.5">
         <ChainBadge chain={chain} />
         {owed.map((wait) => (
-          <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} />
+          <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} showSource={owed.length > 1} movesOn={movesOn} />
         ))}
       </div>
       {children}
@@ -281,6 +281,7 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
 
   const data = preview.data;
   const sections = data ? previewSections(strategy, data) : [];
+  const movesOn = useMovesOn(strategy);
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -309,7 +310,7 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
         sections.length ? (
           <div className="flex min-w-0 flex-col divide-y divide-border/70">
             {sections.map((section) => (
-              <LaneSection key={section.chain} chain={section.chain} owed={section.owed}>
+              <LaneSection key={section.chain} chain={section.chain} owed={section.owed} movesOn={movesOn}>
                 <PlanView strategy={strategy} chain={section.chain} plan={section.plan} compact />
               </LaneSection>
             ))}
