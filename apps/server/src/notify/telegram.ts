@@ -323,12 +323,16 @@ export class TelegramBot {
     const botUsername = me.username ?? null;
     const keeps = (cfg: TelegramConfig | null) => cfg !== null && cfg.botUsername === botUsername && cfg.ownerUsername === owner && cfg.boundUserId !== null;
     await this.halt();
+    // The password was asked for this change, so a lock or a new password meanwhile takes it back.
+    const assertConfirmed = () => {
+      if (!vault.unlocked) throw new VaultLockedError();
+      if (vault.passwordId !== confirmedBy) throw new VaultError("wrong_password", "The master password was changed meanwhile. Try again with the new one.");
+    };
+    assertConfirmed();
     // Told by the bot that chat knows, before its token is replaced.
     const old = this.config();
     if (!keeps(old)) await this.tellUnbound(old?.boundUserId ?? null);
-    // The password was asked for this change, so a lock or a new password meanwhile takes it back.
-    if (!vault.unlocked) throw new VaultLockedError();
-    if (vault.passwordId !== confirmedBy) throw new VaultError("wrong_password", "The master password was changed meanwhile. Try again with the new one.");
+    assertConfirmed();
     // Read only now, with nothing to wait for until it is written: a bind code used meanwhile must not come back.
     const prev = this.config();
     const sameBot = prev !== null && prev.botUsername === botUsername;
