@@ -50,6 +50,7 @@ import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
 import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBasket } from "./basket-liquidity";
+import { copyBasketForm } from "./duplicate";
 import { BasketPlaces } from "./basket-places";
 import { SameCompany } from "./same-company";
 import { useBasketDeposit } from "./use-basket-deposit";
@@ -98,6 +99,8 @@ import {
 export interface BasketTarget {
   basket?: Basket;
   seed?: BasketSeed;
+  /** Duplicate: a new basket filled with `of`'s contents. */
+  copy?: { of: Basket; name: string };
 }
 
 const MAX_ITEMS = 20;
@@ -107,19 +110,25 @@ const LABEL = "text-sm font-normal text-muted-foreground";
 const weightInputId = (i: number) => `b-w-${i}`;
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
-  return target ? <Editor key={target.basket?.id ?? "new"} target={target} sectors={sectors} onClose={onClose} /> : null;
+  return target ? (
+    <Editor key={target.basket?.id ?? (target.copy ? `copy-${target.copy.of.id}` : "new")} target={target} sectors={sectors} onClose={onClose} />
+  ) : null;
 }
 
 function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: string[]; onClose: () => void }) {
   const t = useT();
   const editing = target.basket;
-  const initial = useMemo(() => initialForm(editing, target.seed), [editing, target.seed]);
+  const copy = target.copy;
+  // A duplicate keeps its own draft, so it never takes the place of an unfinished new basket, or of another duplicate.
+  const newId = copy ? `copy-${copy.of.id}` : "new";
+  const newBase = copy ? `copy:${basketBase(copy.of)}` : NEW_BASE;
+  const initial = useMemo(() => (copy ? copyBasketForm(copy.of, copy.name) : initialForm(editing, target.seed)), [editing, copy, target.seed]);
 
   // An unsaved draft of this basket (or of a new one) left in this browser. It refills the form on its own only when it was made
   // from the version saved now and the editor did not open with a token of its own; otherwise the person is asked first.
   const scope = useDraftScope();
-  const [stored] = useState(() => loadDraft(scope, "basket", editing?.id ?? "new", sanitizeBasketDraft));
-  const autoRestore = stored !== null && stored.base === (editing ? basketBase(editing) : NEW_BASE) && !(target.seed && !editing);
+  const [stored] = useState(() => loadDraft(scope, "basket", editing?.id ?? newId, sanitizeBasketDraft));
+  const autoRestore = stored !== null && stored.base === (editing ? basketBase(editing) : newBase) && !(target.seed && !editing);
   const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing ? "stale" : "found") : null);
   const [restored, setRestored] = useState(autoRestore);
   /** A saved basket's chain never changes, whatever a draft says. */
@@ -155,8 +164,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const autosave = useDraftAutosave({
     scope,
     kind: "basket",
-    id: editing?.id ?? "new",
-    base: editing ? basketBase(editing) : NEW_BASE,
+    id: editing?.id ?? newId,
+    base: editing ? basketBase(editing) : newBase,
     values: form,
     dirty,
     paused: offer !== null,

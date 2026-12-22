@@ -16,6 +16,7 @@ import { useStrategies } from "@/hooks/use-strategies";
 import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { copyName } from "@/lib/copy-name";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketCard } from "./basket-card";
 import { BasketDialog, type BasketTarget } from "./basket-dialog";
@@ -163,6 +164,11 @@ export default function BasketsPage() {
               draft={drafts.has(b.id)}
               onEdit={(basket) => setTarget({ basket })}
               onDelete={setDeleting}
+              onDuplicate={(of) => {
+                const taken = (baskets.data ?? []).map((x) => x.name);
+                const name = copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60);
+                setTarget({ copy: { of, name } });
+              }}
             />
           ))}
         </div>

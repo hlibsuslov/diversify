@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArchiveIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import type { Strategy } from "@diversify/shared";
+import { ArchiveIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { useArchivedStrategies } from "@/hooks/use-strategies";
@@ -10,7 +11,7 @@ import { useT } from "@/lib/i18n";
  * Closed strategies, out of the way: read-only, kept for their history (their buys stay in Activity, their books in
  * reconciliation). Collapsed by default and absent when there are none.
  */
-export function ArchivedStrategies({ walletLabel }: { walletLabel: (id: string) => string }) {
+export function ArchivedStrategies({ walletLabel, onDuplicate }: { walletLabel: (id: string) => string; onDuplicate: (s: Strategy) => void }) {
   const t = useT();
   const archived = useArchivedStrategies();
   const [open, setOpen] = useState(false);
@@ -28,11 +29,15 @@ export function ArchivedStrategies({ walletLabel }: { walletLabel: (id: string) 
       <Collapsible.Content>
         <ul className="divide-y rounded-xl border bg-muted/30" aria-label={t("strategies.archive.title")}>
           {list.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
-              <span className="min-w-0 truncate font-medium">{s.name}</span>
+            <li key={s.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
               <span className="text-muted-foreground">
                 {walletLabel(s.walletId)} · {t("strategies.archive.closedAt", { date: formatDate(s.closedAt) })}
               </span>
+              <Button variant="ghost" size="sm" aria-label={t("common.duplicateNamed", { name: s.name })} onClick={() => onDuplicate(s)}>
+                <CopyIcon data-icon="inline-start" />
+                {t("common.duplicate")}
+              </Button>
             </li>
           ))}
         </ul>

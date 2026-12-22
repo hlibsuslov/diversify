@@ -56,6 +56,8 @@ export interface SheetTarget {
   strategy?: Strategy;
   tab?: SheetTab;
   seed?: Partial<StrategyDraft>;
+  /** Duplicate: a new strategy with `of`'s settings (`draft`), opened at Review. */
+  copy?: { of: Strategy; draft: StrategyDraft };
   /** A setting to open on, with a suggested value filled in and not saved. */
   suggested?: SuggestedSetting;
 }
@@ -75,7 +77,7 @@ export function StrategyDialog({ target, ...rest }: Props) {
   // The leave guard asks before an in-app link or a reload drops unsaved edits (the same one the Settings pages use).
   return target ? (
     <UnsavedChangesProvider>
-      <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} />
+      <Editor key={target.strategy?.id ?? (target.copy ? `copy-${target.copy.of.id}` : "new")} target={target} {...rest} />
     </UnsavedChangesProvider>
   ) : null;
 }
@@ -107,20 +109,27 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const t = useT();
   const { locale } = useLocale();
   const editing = target.strategy;
+  const copy = target.copy;
+  // A duplicate keeps its own draft, so it never takes the place of an unfinished new strategy, or of another duplicate.
+  const newId = copy ? `copy-${copy.of.id}` : "new";
+  const newBase = copy ? `copy:${strategyBase(copy.of)}` : NEW_BASE;
   const suggested = editing ? target.suggested : undefined;
   const settings = useSettings();
   // A new strategy starts on the owner's default stock pricing policy from Settings (the shared constant while those load).
   const defaultPolicy = settings.data?.defaultPricingPolicy ?? DEFAULT_PRICING_POLICY;
   const initial = useMemo<StrategyDraft>(
-    () => (editing ? draftFromStrategy(editing) : { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : "", defaultPolicy), ...target.seed }),
-    [editing, target.seed, wallets, defaultPolicy],
+    () =>
+      editing
+        ? draftFromStrategy(editing)
+        : (copy?.draft ?? { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : "", defaultPolicy), ...target.seed }),
+    [editing, copy, target.seed, wallets, defaultPolicy],
   );
   // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
   // from the version saved now, the window did not open with values of its own, and it leaves the wallet and the destination of a
   // saved strategy as they are; otherwise the person is asked first.
   const scope = useDraftScope();
-  const [stored] = useState(() => loadDraft(scope, "strategy", editing?.id ?? "new", sanitizeStrategyDraft));
-  const fresh = stored !== null && stored.base === (editing ? strategyBase(editing) : NEW_BASE);
+  const [stored] = useState(() => loadDraft(scope, "strategy", editing?.id ?? newId, sanitizeStrategyDraft));
+  const fresh = stored !== null && stored.base === (editing ? strategyBase(editing) : newBase);
   const routing = Boolean(editing && stored && changesRouting(stored.values, initial));
   const autoRestore = fresh && !(target.seed && !editing) && !routing;
   const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing && !fresh ? "stale" : "found") : null);
@@ -138,7 +147,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   );
   /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
   const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(() => (autoRestore ? changedFields(draft, initial) : new Set()));
-  const [attempted, setAttempted] = useState(false);
+  // A duplicate opens on Review, which shows what is no longer valid at once.
+  const [attempted, setAttempted] = useState(Boolean(copy));
   const [failedSaves, setFailedSaves] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Strategy | undefined>(editing);
@@ -147,7 +157,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [tab, setTab] = useState<HeaderTab>(
     editing && !suggested ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings",
   );
-  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(suggested?.section ?? (editing ? "source" : "general"));
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(suggested?.section ?? (editing ? "source" : copy ? "review" : "general"));
   // A suggestion chosen inside the open window (Needs attention): only its field changes, every other unsaved edit stays.
   const [shownTarget, setShownTarget] = useState(target);
   if (shownTarget !== target) {
@@ -171,7 +181,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   // The form opened before Settings arrived: once they do, a policy nobody chose follows the owner's default.
   const [seededPolicy, setSeededPolicy] = useState(defaultPolicy);
-  if (!saved && seededPolicy !== defaultPolicy) {
+  if (!saved && !copy && seededPolicy !== defaultPolicy) {
     setSeededPolicy(defaultPolicy);
     if (!touched.has("pricingPolicy")) setDraft((d) => (d.pricingPolicy === seededPolicy ? { ...d, pricingPolicy: defaultPolicy } : d));
   }
@@ -185,7 +195,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   );
   const canChooseAddress = !saved;
   const ownAddressOf = (d: StrategyDraft) => canChooseAddress && canDerive && d.addressMode === "new";
-  const newChainOf = (d: StrategyDraft) => (newAddressChains.includes(d.newChain) ? d.newChain : (newAddressChains[0] ?? d.newChain));
+  // Until the server says which chains are on, a duplicate keeps the original's: falling back would drop its forward address.
+  const newChainOf = (d: StrategyDraft) =>
+    newAddressChains.includes(d.newChain) || (copy && !overview.data) ? d.newChain : (newAddressChains[0] ?? d.newChain);
   const chainOf = (d: StrategyDraft) => (ownAddressOf(d) ? newChainOf(d) : wallets.find((w) => w.id === d.walletId)?.chain);
   /** The chain a draft's values name, before falling back to an available one: what a stored forward address was picked on. */
   const namedChainOf = (d: StrategyDraft) => (canChooseAddress && d.addressMode === "new" ? d.newChain : wallets.find((w) => w.id === d.walletId)?.chain);
@@ -205,7 +217,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const chain = chainOf(draft);
   // Clears the address during this render, before anything is shown or saved with it ("pick an address" then blocks Save).
   if (!saved && forwardOnChain(draft.forwardTo, forwardChain, chain) !== draft.forwardTo) setDraft((d) => ({ ...d, forwardTo: "" }));
-  const triggersTouched = TRIGGER_KEYS.some((k) => touched.has(k));
+  // A duplicate's payment tokens are the original's: the defaults of a new strategy never replace them.
+  const triggersTouched = Boolean(copy) || TRIGGER_KEYS.some((k) => touched.has(k));
   const form: StrategyDraft = {
     ...draft,
     enabled,
@@ -240,8 +253,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const autosave = useDraftAutosave({
     scope,
     kind: "strategy",
-    id: saved?.id ?? "new",
-    base: saved ? strategyBase(saved) : NEW_BASE,
+    id: saved?.id ?? newId,
+    base: saved ? strategyBase(saved) : newBase,
     values: ownDraft,
     dirty: ownDirty,
     paused: offer !== null,
@@ -285,7 +298,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     }
   }
   const forwardBlocked = Object.keys(forwardErrors).length > 0;
-  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors };
+  // A basket a new strategy names but that is gone (deleted since a duplicate's original or a kept draft) is said, not dropped.
+  const gone = (id: string) => id !== "" && !chainBaskets.some((b) => b.id === id);
+  const goneErrors: DraftErrors = {};
+  if (!saved && form.allocMode === "basket" && gone(form.basketId)) goneErrors.basketId = t("strategies.errors.basketGone");
+  if (!saved && form.allocMode === "rotation" && form.rotationBasketIds.some(gone)) goneErrors.rotationBasketIds = t("strategies.errors.basketGone");
+  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors, ...goneErrors };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -343,7 +361,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     setFormError(null);
     setAttempted(true);
     const { input } = buildInput({ ...form, enabled, name }, families);
-    if (!input || forwardBlocked) {
+    if (!input || forwardBlocked || Object.keys(goneErrors).length > 0) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       const first = firstInvalidSettingsSection(found);
       if (first) setSettingsSection(first);
@@ -561,7 +579,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               draft={dirty || offer !== null}
             />
           ) : (
-            <NewStrategyHeader />
+            <NewStrategyHeader copy={Boolean(copy)} />
           )
         }
         footer={
