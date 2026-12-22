@@ -54,6 +54,7 @@ const TraceLegView = z.object({
     mode: z.string(),
     address: z.string().nullable(),
     reason: z.string().nullable(),
+    note: z.string().nullable().describe("What the engine changed about the transfer, e.g. the part kept on the wallet for network fees."),
     measured: z.boolean().nullable().describe("Direct deliveries: false when only the guaranteed minimum is known."),
   }),
 });
@@ -266,6 +267,7 @@ export function viewTools(): Tool[] {
               mode: l.delivery.mode,
               address: l.delivery.address,
               reason: l.delivery.reason,
+              note: l.delivery.execution?.note ?? null,
               measured: l.delivery.measured ?? null,
             },
           })),
@@ -286,7 +288,7 @@ export function viewTools(): Tool[] {
             const atLeast = l.outMeasured === false || l.delivery.measured === false ? "at least " : "";
             const out = l.actualOut ? `${atLeast}${units(l.actualOut, info)}` : (info?.symbol ?? l.assetOut ?? "n/a");
             const err = l.error ? ` | error ${l.dvfCode ? `${errorLabel(l.dvfCode)}: ` : ""}${untrusted(l.error, 160)}` : "";
-            const where = `${l.delivery.state}${l.delivery.address ? ` to ${l.delivery.address}` : ""}`;
+            const where = `${l.delivery.state}${l.delivery.address ? ` to ${l.delivery.address}` : ""}${l.delivery.note ? ` (${untrusted(l.delivery.note, 160)})` : ""}`;
             return `- ${l.executionId} ${l.status}${l.mode === "paper" ? " (paper)" : ""}: ${units(l.amountIn, lookup(b.chain, l.assetIn))} -> ${out} | fee ${usd(l.feeUsd)}${l.txHash ? ` | tx ${l.txHash}` : ""} | ${where}${err}`;
           }),
         ].join("\n");

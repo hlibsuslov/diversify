@@ -173,6 +173,11 @@ export class Vault {
     return `passkey:v1:${credentialId}:${this.requireHeader().salt}`;
   }
 
+  /** Changes with every lock(), for what is begun outside the vault and ends in it (a passkey request). */
+  get lockCount(): number {
+    return this.locks;
+  }
+
   lock(): void {
     this.locks++;
     if (this.key) this.lockedSince = Date.now();

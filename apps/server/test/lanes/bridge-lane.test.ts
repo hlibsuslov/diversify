@@ -37,7 +37,7 @@ const vault = { unlocked: true, withSecret: vi.fn(async (_s: Uint8Array, _a: str
 const store = () => w.rig.app.store;
 const config = { allowLive: true };
 
-function makeEngine(hooks: Pick<BridgeDeps, "onCredited" | "onAwaited"> = {}): BridgeEngine {
+function makeEngine(hooks: Pick<BridgeDeps, "onCredited" | "onAwaited" | "onNeverLanded"> = {}): BridgeEngine {
   const drivers = new Map<ChainKey, ChainDriver>([
     ["ethereum", eth.driver()],
     ["bsc", bsc.driver()],
@@ -1020,6 +1020,9 @@ describe("a lane deposit that looks expired", () => {
     });
     // The node is asked about it again: stored as mined is not enough.
     eth.statuses.set("0xother", { state: "confirmed", fee: 1n, height: 90n, amountOut: null });
+    const log = vi.spyOn(w.rig.app.bus, "log");
+    const onNeverLanded = vi.fn();
+    engine = makeEngine({ onNeverLanded });
     engine.resume(id, "the engine");
     for (let i = 0; i < 3; i++) {
       await step(id);
@@ -1027,6 +1030,9 @@ describe("a lane deposit that looks expired", () => {
     }
     expect(op(id).state).toBe("FAILED");
     expect(reserved()).toBe(1);
+    // Its money is owed again and nothing was lost: the funder is woken instead of waiting for its tick, and it is no error.
+    expect(onNeverLanded).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.filter((c) => c[1] === "bridge.state" && c[2].endsWith("FAILED")).map((c) => c[0])).toEqual(["warn"]);
     expect(reconcileStrategy(store(), w.strategy.id)!.balanced).toBe(true);
   });
 

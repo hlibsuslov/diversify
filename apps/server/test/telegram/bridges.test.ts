@@ -73,6 +73,12 @@ describe("transfer message wording", () => {
     expect(failed.text.split("\n")[0]).toBe("<b>⚠️ Lane transfer failed</b>");
     expect(failed.text).toContain("Why: Simulation failed &lt;x&gt;");
     expect(failed.text).not.toContain("<x>");
+
+    const again = laneFinishedMessage("retrying", { ...item, reason: "The deposit can never be mined" }, NOW);
+    expect(again.silent).toBe(true);
+    expect(again.text.split("\n")[0]).toBe("<b>🔁 Lane transfer didn't go through, trying again</b>");
+    expect(again.text).toContain("Nothing was lost");
+    expect(again.text).not.toMatch(/failed|Why/i);
   });
 });
 

@@ -116,6 +116,20 @@ describe("list_strategy_lanes", () => {
     expect(text).toContain("owed $4.00 from USDC on Ethereum, moves from $25.00");
   });
 
+  it("says what deposit ends a pot's wait for its size, and where it goes", async () => {
+    const topUp = { chain: "bsc", address: "0x3333333333333333333333333333333333333333", coin: "USDT", missingUsd: 0.34, depositUsd: 0.68 };
+    const wait = { code: "size", haveUsd: 0.3, needUsd: 0.61, costUsd: null, costPct: null, limitPct: 1, at: null };
+    const state = { ...laneStrategy.state, lanes: [{ chain: "bsc", potUsd: 0.3, owed: [], potWait: wait, topUp }] };
+    const { client } = await connectServer({
+      "GET /api/strategies/s1": { body: { ...laneStrategy, state } },
+      "GET /api/wallets": { body: [walletFixture] },
+    });
+    const res = await client.callTool({ name: "list_strategy_lanes", arguments: { strategyId: "s1" } });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect((res.structuredContent as { lanes: unknown[] }).lanes[1]).toMatchObject({ potWait: wait, topUp });
+    expect(textOf(res)).toContain("$0.34 short: a deposit of 0.68 USDT on BNB Smart Chain to 0x3333333333333333333333333333333333333333 fixes it");
+  });
+
   it("shows a strategy on one chain as one lane on its own wallet", async () => {
     const { client } = await connectServer({ "GET /api/strategies/s1": { body: strategyFixture() }, "GET /api/wallets": { body: [walletFixture] } });
     const res = await client.callTool({ name: "list_strategy_lanes", arguments: { strategyId: "s1" } });
@@ -135,6 +149,15 @@ describe("lane transfers", () => {
     "GET /api/crosschain/bridges/br1": { body: bridgeOp() },
     "GET /api/tokens/ethereum/0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": usdcToken,
   };
+
+  it("says of one that never landed that it is tried again, not that it failed", async () => {
+    const op = bridgeOp({ state: "FAILED", error: "The deposit can never be mined", dvfCode: "DVF-TX-005", approvedBy: "policy", retry: "pending" });
+    const { client } = await connectServer({ ...routes, "GET /api/crosschain/bridges": { body: [op] } });
+    const res = await client.callTool({ name: "list_lane_transfers", arguments: {} });
+    expect((res.structuredContent as { transfers: unknown[] }).transfers[0]).toMatchObject({ retry: "pending" });
+    expect(textOf(res)).toContain("didn't go through, nothing lost, the engine tries again by itself");
+    expect(textOf(res)).not.toContain("| error");
+  });
 
   it("lists them newest first, filters open ones and says which wait for the owner", async () => {
     const { client } = await connectServer(routes);
@@ -456,7 +479,7 @@ describe("strategy views", () => {
             mode: "direct",
             address: "0x9999999999999999999999999999999999999999",
             label: null,
-            execution: null,
+            execution: { ...execution, id: "f2", kind: "forward", note: "Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room" },
             reason: null,
             measured: false,
           },
@@ -476,6 +499,8 @@ describe("strategy views", () => {
     expect(textOf(res)).toContain("error No route for this token (DVF-BUY-001): «Deferred: no route»");
     expect(textOf(res)).toMatch(/- e2 confirmed \(paper\): .* -> at least 5000000000000000 \(raw base units\)/);
     expect(data.legs[1]).toMatchObject({ mode: "paper", outMeasured: false, delivery: { measured: false } });
+    expect(data.legs[1]).toMatchObject({ delivery: { note: "Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room" } });
+    expect(textOf(res)).toContain("«Kept 0.0013 ETH on the wallet for network fees; it follows once the wallet has room»");
     expect(textOf(res), textOf(res)).toContain("- returned 0.001 ETH ($1.00): «price moved»");
   });
 

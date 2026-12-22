@@ -25,7 +25,7 @@ import {
 import { z } from "zod";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
-import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { getBridgeOp, moveRetry, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
@@ -532,7 +532,8 @@ export class TelegramBot {
 
   /**
    * Says once that the vault is locked while a strategy buys: after a restart nobody pressed "Lock". Tried again until Telegram answers
-   * (after a power cut the network comes back later than the server), then sent once whatever comes of it.
+   * (after a power cut the network comes back later than the server), and again when it didn't get through: told twice is better than not
+   * at all. One that Telegram refuses is not repeated.
    */
   private async watchLock(): Promise<void> {
     const { store, vault } = this.deps;
@@ -546,8 +547,12 @@ export class TelegramBot {
     try {
       await this.call("getMe", {}, AbortSignal.timeout(TELL_TIMEOUT_MS));
       if (vault.unlocked || !this.started || store.getKv(LOCK_KV) !== null) return;
-      store.setKv(LOCK_KV, { reminded: false });
-      await this.send(chat, buyingWaitsMessage(this.now()));
+      await this.send(chat, buyingWaitsMessage(this.now())).catch((err: unknown) => {
+        const refused = err instanceof TelegramApiError && err.code >= 400 && err.code < 500 && err.code !== 429;
+        if (!refused) throw err;
+        this.warn(`Notification not delivered: ${this.clean(err)}`);
+      });
+      if (this.started && !vault.unlocked && store.getKv(LOCK_KV) === null) store.setKv(LOCK_KV, { reminded: false });
     } catch (err) {
       if (this.lastError !== LOCKED)
         this.deps.bus.logThrottled("telegram.lock", 3600_000, "warn", "telegram", `Notification not delivered: ${this.clean(err)}`);
@@ -1266,6 +1271,7 @@ export class TelegramBot {
     const op = getBridgeOp(this.deps.store, opId);
     if (!op || op.kind !== "lane" || op.mode !== "live") return null;
     const item = this.transferItem(op);
+    if (state === "FAILED" && moveRetry(this.deps.store, op)) return laneFinishedMessage("retrying", item, this.now());
     if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? transferReason(op.state, op.error) : null }, this.now());
     // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
     const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as

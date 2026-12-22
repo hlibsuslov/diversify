@@ -13,8 +13,9 @@ import {
 } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
-import { policyHashOf } from "../db/bridge-store.ts";
+import { failedMovesInARow, policyHashOf } from "../db/bridge-store.ts";
 import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
+import { backoffMs } from "../lib/backoff.ts";
 import type { Vault } from "../vault/vault.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason } from "./lanes.ts";
@@ -30,6 +31,8 @@ import type { BatchScheduler } from "./scheduler.ts";
 export interface WaitNote {
   reason: string;
   wait: WaitRecord;
+  /** The figures are one token's share, not the pot's: what the pot is short of can't be told from them. */
+  oneToken?: true;
 }
 
 /** One group of owed credits: the money one transfer moves. */
@@ -91,16 +94,18 @@ const laneKeyOf = (g: Pick<Group, "toChain" | "simulated">): string => `${g.toCh
 export interface PotNeed {
   minUsd: number;
   haveUsd: number;
+  oneToken?: true;
 }
 
 /**
- * For each destination lane on a threshold schedule (real money and test money apart): the minimum batch its pot plus everything
- * owed to it, from every wallet and coin of the strategy, still falls short of. Read once before any transfer starts, so the groups
- * of one lane are judged on the same sum and move together.
+ * For each destination lane (real money and test money apart): what its pot plus everything owed to it, from every wallet and coin of
+ * the strategy, still falls short of. On a threshold schedule that is the minimum batch; on any other, what the lane's own plan needs to
+ * buy one token (ADR 0016), with the owed money counted as if moving it cost all the owner allows. Read once before any transfer starts,
+ * so the groups of one lane are judged on the same sum and move together.
  */
 export async function potShortfalls(
   store: Store,
-  scheduler: Pick<BatchScheduler, "potUsd">,
+  scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
   s: StrategyRow,
   lanes: LaneRef[],
   groups: Group[],
@@ -116,7 +121,13 @@ export async function potShortfalls(
   for (const [key, o] of owed) {
     const lane = lanes.find((l) => l.chain === o.toChain);
     const view = lane ? laneView(s, lane) : null;
-    if (view?.schedule.mode !== "threshold") continue;
+    if (!view) continue;
+    if (view.schedule.mode !== "threshold") {
+      const arriving = o.usd * (1 - store.getSettings().crossChain.maxBridgeFeePct / 100);
+      const need = await scheduler.shortOnArrival(view, o.simulated, arriving);
+      if (need) out.set(key, need);
+      continue;
+    }
     // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
     const potUsd = (await scheduler.potUsd(view, o.simulated)) ?? 0;
     const min = fundingWaitsForPot(view, potUsd, o.usd);
@@ -189,6 +200,18 @@ export function proposalHold(store: Store, strategyId: string, nowMs: number): W
   return { reason: `The owner said not now: proposed again after ${at.slice(11, 16)} UTC`, wait: waitRecord("declined", { at }) };
 }
 
+const FAILED_PAUSE_MS = 60_000;
+const FAILED_PAUSE_CAP_MS = 30 * 60_000;
+
+/** After one failed transfer the next starts at once; after more in a row each waits longer, so a lane that keeps failing isn't tried every round. */
+function failurePause(store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null {
+  const { count, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
+  if (count < 2 || endedAt === null) return null;
+  const again = Date.parse(endedAt) + backoffMs(FAILED_PAUSE_MS, count - 1, FAILED_PAUSE_CAP_MS, 0);
+  if (again <= nowMs) return null;
+  return { reason: `The last ${count} moves failed; the next try waits`, wait: waitRecord("other", { at: new Date(again).toISOString() }) };
+}
+
 export type Gate =
   | { open: false; blocked: boolean; note: WaitNote }
   | {
@@ -243,7 +266,12 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
   // needed. A strategy that spends deposits as they come needs it now. Paper does the same: it rehearses what would happen.
   const nextBuy = fundingWaitsFor(store, laneView(s, destLane), nowMs);
   if (nextBuy) return waits({ reason: nextBuyReason(nextBuy), wait: waitRecord("nextBuy", { haveUsd: usd, at: nextBuy.toISOString() }) });
-  if (short) return waits({ reason: potReason(short.minUsd), wait: waitRecord("pot", { haveUsd: short.haveUsd, needUsd: short.minUsd }) });
+  if (short)
+    return waits({
+      reason: potReason(short.minUsd),
+      wait: waitRecord("pot", { haveUsd: short.haveUsd, needUsd: short.minUsd }),
+      ...(short.oneToken ? { oneToken: short.oneToken } : {}),
+    });
 
   // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
   // Below that nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
@@ -254,6 +282,8 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
     const w = plan.waits[0];
     return waits({ reason: w?.reason ?? "No route this engine can run", wait: w?.wait ?? waitRecord("noRoute", { haveUsd: usd }) });
   }
+  const pause = paper ? null : failurePause(store, s.id, g, nowMs);
+  if (pause) return waits({ ...pause, wait: { ...pause.wait, haveUsd: usd } });
   const cap = paper ? null : laneCapWait(store, cc, usd, nowMs);
   if (cap) return waits(cap);
   return { open: true, paper, source, dest, coin, usd, transfer };
@@ -299,7 +329,7 @@ export function pruneOutcomes(store: Store, strategyId: string): void {
 
 /** Why each of a strategy's owed groups waits right now, as the funder would say it. */
 export async function groupWaits(
-  deps: GateDeps & { scheduler: Pick<BatchScheduler, "potUsd"> },
+  deps: GateDeps & { scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival"> },
   s: StrategyRow,
   nowMs: number,
 ): Promise<{ group: Group; note: WaitNote }[]> {

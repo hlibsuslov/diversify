@@ -30,6 +30,7 @@ import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
+import { resumePickUps } from "./engine/switch-on.ts";
 import { selfCheck } from "./engine/self-check.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
 import { TelegramBot } from "./notify/telegram.ts";
@@ -149,6 +150,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     executor,
     onCredited: () => scheduler.wake(),
     onAwaited: (chain) => monitor.boost(chain),
+    onNeverLanded: () => laneFunder.wake(),
   });
   executor.walletsHeldByOthers = () => bridge.walletsHeld();
 
@@ -242,6 +244,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       depositWatch.start();
       executor.start();
       scheduler.start();
+      void resumePickUps(app).catch((err) => bus.log("warn", "strategies", `Earlier deposits not picked up: ${(err as Error).message}`));
       bridge.start();
       laneFunder.start();
       books.start();

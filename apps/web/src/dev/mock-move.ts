@@ -1,7 +1,7 @@
 /**
  * Dev-only, `?mock=move`: the move of 2026-12-22 as it happened. $5 USDT lands on Solana, half buys AAPLx there, the other half
  * moves to BNB Smart Chain after the owner's approval and buys SPCXB. `move-waits`, `move-flight`, `move-stuck` and `move-back`
- * show the same move waiting for approval, on its way, stopped and refunded.
+ * show the same move waiting for approval, on its way, stopped and refunded; `move-retry`, one that never landed and is sent again.
  */
 import type { ActivityMove, BridgeOp, BridgeState, ChainKey, Deposit, MoveStep, Strategy, Token } from "@diversify/shared";
 
@@ -17,17 +17,25 @@ const DEST_TX = "0x9d4f7a1c3b8e2065f4a9c7d1e8b30f62a5c4d9e7b1f8a3c6d2e5f0a7b4c9d
 /** The day it happened, at its own clock times (UTC), dated today so it reads as "Today". */
 const at = (clock: string) => `${new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)}T${clock}.000Z`;
 
-export type MoveScene = "done" | "waits" | "flight" | "stuck" | "back";
+export type MoveScene = "done" | "waits" | "flight" | "stuck" | "back" | "retry";
 
 export function moveScene(flags: ReadonlySet<string>): MoveScene | null {
   if (flags.has("move-waits")) return "waits";
   if (flags.has("move-flight")) return "flight";
   if (flags.has("move-stuck")) return "stuck";
   if (flags.has("move-back")) return "back";
+  if (flags.has("move-retry")) return "retry";
   return flags.has("move") ? "done" : null;
 }
 
-const STATE: Record<MoveScene, BridgeState> = { done: "DELIVERED", waits: "PLANNED", flight: "BRIDGE_PENDING", stuck: "RECOVERY_REQUIRED", back: "DELIVERED" };
+const STATE: Record<MoveScene, BridgeState> = {
+  done: "DELIVERED",
+  waits: "PLANNED",
+  flight: "BRIDGE_PENDING",
+  stuck: "RECOVERY_REQUIRED",
+  back: "DELIVERED",
+  retry: "FAILED",
+};
 
 export function moveOp(scene: MoveScene, wallets: { source: string; dest: string; recipient: string }): BridgeOp {
   const approved = scene !== "waits";
@@ -80,7 +88,13 @@ export function moveOp(scene: MoveScene, wallets: { source: string; dest: string
     buyExecutionId: null,
     deadlineAt: null,
     note: scene === "waits" ? "Waits for the owner's approval" : null,
-    error: scene === "stuck" ? "Neither the fill nor a refund showed by the deadline; the deposit is mined, so the money is in transit" : null,
+    error:
+      scene === "stuck"
+        ? "Neither the fill nor a refund showed by the deadline; the deposit is mined, so the money is in transit"
+        : scene === "retry"
+          ? "The deposit was replaced by another transaction and can never be mined. Nothing was deposited."
+          : null,
+    ...(scene === "retry" ? { retry: "pending" as const } : {}),
     resumeState: scene === "stuck" ? "BRIDGE_PENDING" : null,
     createdBy: "policy",
     approvedBy: approved ? "owner" : null,

@@ -283,7 +283,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     // A manual buy paid to another address moves money out, by itself or with the transfer after it; its cap was counted when it was
     // asked for: retrying either is the owner's.
     if (target?.kind === "manual_buy" && target.toAddress) requireOwner(req, "retrying a buy paid to another address");
-    if (target?.kind === "forward" && target.parentId && app.store.getExecution(target.parentId)?.kind === "manual_buy") {
+    if (target?.kind === "forward" && app.store.buyBehind(target)?.kind === "manual_buy") {
       requireOwner(req, "retrying the transfer after a buy paid to another address");
     }
     const retryable = target && (target.status === "failed" || target.status === "skipped");

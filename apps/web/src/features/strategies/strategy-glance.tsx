@@ -14,6 +14,7 @@ import { potProgress } from "./overview-model";
 import { nextBuyText } from "./strategy-card-parts";
 import { idleLabel, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
+import { TopUpLine } from "./top-up-line";
 import { scheduleBrief, sourceWords } from "./strategy-words";
 
 /** `more`: the other values of a rule that has several, as one short mark ("+1") with the full list on hover and for readers. */
@@ -125,6 +126,7 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
           <WaitingReason reason={serverText(s.state.waitingReason)} />
         </span>
       )}
+      {large && s.enabled && s.state.topUp && <TopUpLine topUp={s.state.topUp} />}
     </div>
   );
 }

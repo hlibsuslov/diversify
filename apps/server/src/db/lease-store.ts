@@ -44,6 +44,11 @@ export function syncLeases(db: Db): void {
        WHERE NOT EXISTS (SELECT 1 FROM wallet_leases l WHERE l.strategy_id = s.id AND l.wallet_id = u.wallet_id
                            AND (l.released_at IS NULL OR s.lifecycle = 'archived'))
        ORDER BY s.created_at;
+    -- The first fill (v28) gave every lease block 0. On a wallet another strategy had before, that made its past deposits the next one's:
+    -- block times decide there. openLease never writes 0 for such a wallet, so a 0 here is always that fill's.
+    UPDATE wallet_leases SET leased_height = NULL
+     WHERE released_at IS NULL AND leased_height = 0
+       AND EXISTS (SELECT 1 FROM wallet_leases p WHERE p.wallet_id = wallet_leases.wallet_id AND p.strategy_id != wallet_leases.strategy_id AND p.id < wallet_leases.id);
     UPDATE wallet_leases SET shared = 1
      WHERE released_at IS NULL AND 1 < (SELECT COUNT(*) FROM wallet_leases o WHERE o.wallet_id = wallet_leases.wallet_id AND o.released_at IS NULL);
     INSERT OR IGNORE INTO hd_indexes (chain, hd_index) SELECT chain, hd_index FROM wallets WHERE hd_index IS NOT NULL;

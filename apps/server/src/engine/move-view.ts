@@ -30,7 +30,7 @@ export function moveView(store: Store, id: string): ActivityMove | null {
   const credit = store.db.prepare("SELECT wallet_id FROM credits WHERE transferred_from = ?").get(id) as { wallet_id: string } | undefined;
   const over = op.state === "SETTLED" || op.state === "DELIVERED";
   return {
-    op: publicBridgeOp(op),
+    op: publicBridgeOp(store, op),
     outcome: credit ? (credit.wallet_id === op.sourceWalletId ? "returned" : "arrived") : over ? (op.kind === "lane" ? "lost" : "arrived") : null,
     steps: [...at].map(([key, when]) => ({ key, at: when })).sort((a, b) => a.at.localeCompare(b.at)),
     depositIds: list("SELECT DISTINCT deposit_id id FROM credits WHERE batch_id = ? AND deposit_id IS NOT NULL", laneBatchId(id)),

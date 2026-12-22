@@ -128,6 +128,30 @@ describe("passkey vault unlock", () => {
     expect(app.vault.unlocked).toBe(false);
   });
 
+  it("refuses a request started before the vault was locked, to unlock or to add a passkey", async () => {
+    const auth = new SoftAuthenticator();
+    await register(auth);
+    const before = await assertionFor(auth);
+    const o = (
+      await call<{ rpId: string; challenge: string; assertChallenge: string; prfSalt: string }>("POST", "/api/vault/passkeys/register/options", {
+        password: PASSWORD,
+      })
+    ).body;
+    app.vault.lock();
+    expect(await call("POST", "/api/vault/passkeys/unlock", before)).toMatchObject({ status: 401, body: { error: "challenge" } });
+    expect(app.vault.unlocked).toBe(false);
+
+    await app.vault.unlock(PASSWORD);
+    const second = new SoftAuthenticator();
+    const created = second.create(o.rpId, o.challenge, ORIGIN);
+    const { credentialId: _, ...assertion } = second.get(o.rpId, o.assertChallenge, ORIGIN, o.prfSalt);
+    const added = await call("POST", "/api/vault/passkeys/register", { name: "Late", ...created, transports: ["usb"], assertion });
+    expect(added).toMatchObject({ status: 401, body: { error: "challenge" } });
+
+    app.vault.lock();
+    expect((await call("POST", "/api/vault/passkeys/unlock", await assertionFor(auth))).status).toBe(200);
+  });
+
   it("refuses an assertion made for another origin", async () => {
     const auth = new SoftAuthenticator();
     await register(auth);

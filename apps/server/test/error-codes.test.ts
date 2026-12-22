@@ -326,7 +326,7 @@ describe("a transfer's public view", () => {
       note: "Refund looked up at https://rpc.example/v2/SECRETNOTE?api-key=SECRETQ",
       error: "fetch failed at https://rpc.example/v2/SECRETERR",
     } as unknown as BridgeOpRow;
-    const view = publicBridgeOp(op);
+    const view = publicBridgeOp(null as never, op);
     expect(view.note).not.toMatch(/SECRET/);
     expect(view.error).not.toMatch(/SECRET/);
   });

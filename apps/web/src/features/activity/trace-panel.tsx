@@ -441,6 +441,7 @@ function SentRow({
         {serverText(d.reason)}
       </span>,
     );
+  if (fwd?.note) sub.push(<span key="note">{serverText(fwd.note)}</span>);
   return (
     <StepLine
       main={
