@@ -47,10 +47,11 @@ Nothing here is invented; it is the standard practice of execution desks and agg
 | # | Rule | Default | Why |
 |---|---|---|---|
 | 1 | verified address: the issuer's list, a pinned address, or a CoinGecko-matched contract | always | look-alikes carry any symbol |
-| 2 | not halted; chain enabled | always | |
+| 2 | not halted (a token the issuer only takes back counts as halted); its share listed in the US; chain enabled | always | the engine knows US market hours only (ADR 0012) |
 | 3 | native issuance; a bridged or wrapped copy only if allowed | `allowBridged: false` | a bridge is one more thing that can fail |
 | 4 | liquidity: an executable quote at the buy's size (any venue); pools against stablecoins and majors ≥ `minLiquidityUsd`, or a market maker, as a trust floor | $50,000 | pool size predicts cost badly both ways (ADR 0003, `docs/research/2026-12-17-liquidity.md`); a quote at the size is the measurement |
 | 5 | impact + venue fees one way ≤ `maxOneWayCostPct` | 1.5% | half the round trip at which the engine calls a market "with limits" (3%) |
+| 5a | the buy reaches the smallest order of the venue that fills it, where no pool route does (Ondo on Solana: $1) | `minBuyOf` | with a wallet named, Jupiter refuses smaller Ondo orders (ADR 0012) |
 | 6 | network fee ≤ the strategy's `maxFeePct` of one buy | the strategy's (2%) | a buy over it would never run (`docs/FEES.md`) |
 | 7 | the money can reach the chain within the bridge fee limit | `crossChain.maxBridgeFeePct` | `docs/CHAIN_LANES.md` |
 
@@ -94,6 +95,7 @@ never changes it.
 | `costPct.total` | impact + network fee + moving the money (counted only when `deposit` says where it lands). It and `impact` are null unless a quote proves this buy's own cost: another size's figure appears only in `checks` and `why` |
 | `comfortableUsd`, `comfortableAtMax` | the largest size at 0.5% or less; `AtMax`: also the largest measured, so it may go further |
 | `premiumPct` | stocks: the buy against the share price. Context, not in the cost. Null for Ondo and for a bStock with a multiplier, where dividends can't be told from a premium |
+| `minBuy` | the smallest order of a venue the option needs, with its source and date; null once a pool route was measured to fill it |
 | `betterVenue` | a venue that is off here and pays at least 0.5% more, or is the only one that quotes |
 | `session` | stocks: whether the US session was open when measured; on the answer itself, whether it is open now |
 | `queued`, `position` | waiting for a measurement, and its place in the queue |
@@ -102,13 +104,20 @@ The panel shows it as one component (`chain-comparison.tsx`), a line per token, 
 behind each basket row's reason. Above the rows, one line says which chains the basket's money goes to and which token limits the batch.
 Checked against live quotes: `docs/research/2026-12-21-placement-check.md`.
 
+## The catalog
+
+`GET /api/assets/catalog?kind&theme&buyUsd` (MCP `browse_assets`) lists assets by kind and theme, each row with the option the rules above
+rank first and its cost, or the reason there is none. It ranks nothing itself and reads stored measurements only; a page queues at most five
+(ADR 0007's places). What an asset follows, what stands behind it (the metal, futures, miners) and its unit: `asset-rows.ts`, `funds.ts`.
+Funds are told from companies by the Nasdaq Trader directory, read daily, with a snapshot in the code. Decision: ADR 0012.
+
 ## Examples (live pools, 2026-12-17)
 
 | Asset | Options | Pools | Placement |
 |---|---|---|---|
 | NVDA | NVDAx (xStocks) Solana · NVDAx Ethereum · NVDAon (Ondo) Ethereum · NVDAon BNB | $3.9M · $4.8k · $2.5M · $2.2k | money on Solana: NVDAx on Solana; money on Ethereum: NVDAon there; the thin two never |
 | TSLA | TSLAx Solana · TSLAx Ethereum | $2.4M · $221 | Solana |
-| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum · XAUt0 (Tether's LayerZero copy) BNB · XAUt0 and PAXG Solana | $15.2M · $20.9M · $2.1M · $1.0M and $174k | Ethereum by default; the bridged copies (XAUt0 had the tightest quote on 2026-12-17) only when the owner allows bridged tokens |
+| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum and Solana, both issued by Paxos · XAUm (Matrixdock) on all three · XAUt0 (Tether's LayerZero copy) BNB and Solana | XAUt $15.2M · PAXG $20.9M and $174k · XAUt0 $2.1M and $1.0M | Ethereum on 2026-12-17; since PAXG on Solana and XAUm count as native, small buys fit there too; the bridged copies (XAUt0 had the tightest quote on 2026-12-17) only when the owner allows bridged tokens |
 
 xStocks issues natively on Ethereum, BNB Smart Chain and Solana alike (its docs list 11 networks), so "xStocks belong on Solana"
 is not a rule about the issuer: it is what the liquidity says today, and the algorithm reads it from data. If a BNB market
@@ -195,7 +204,8 @@ so and suggests the size from which it can.
 - A verified source for crypto issuance (native or bridged): today crypto reads "not known" and passes rule 3, except a token
   whose name carries a bridge's mark (Binance-Peg, Wormhole, Portal, Bridged, Axelar, Multichain, Allbridge, Celer), which is a
   bridged copy (`bridgedByName`, 2026-12-18).
-- More commodities (silver, oil) and their issuers' pinned addresses.
+- Direct tokens of metals other than gold: none passed (ADR 0012); silver, copper, oil and the rest are bought as fund shares.
+- Hours of exchanges outside the US: their shares are held back until then.
 
 ## Sources
 

@@ -37,6 +37,13 @@ export function measureCost(stock: boolean, sizes: number): number {
   return (quotes + 1) * sizes;
 }
 
+/**
+ * How much of a day looks and catalog pages may see spent before they wait for the next one. The rest is for the baskets of strategies
+ * and tokens about to be bought: one reader of the catalog used up a whole day, and a buy's token then waited 19.6 hours (2026-12-22).
+ * What is kept is 2,000 EVM requests: ten thin stocks, measured four times a day at four sizes each, take 960.
+ */
+export const LOOKED_SHARE = 0.6;
+
 interface Ledger {
   /** UTC day ("2026-12-19") the counts are for. */
   day: string;
@@ -74,9 +81,9 @@ export class MeasureBudget {
   }
 
   /** How long before a measurement costing `cost` requests may start on `provider`; 0: now. */
-  waitMs(provider: MeasureProvider, cost: number, now: number): number {
+  waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean } = {}): number {
     const l = this.ledger(now);
-    if ((l.used[provider] ?? 0) + cost > this.limits(provider).perDay) return nextDay(now) - now;
+    if ((l.used[provider] ?? 0) + cost > this.limits(provider).perDay * (opts.looked ? LOOKED_SHARE : 1)) return nextDay(now) - now;
     return Math.max(0, (l.freeAt[provider] ?? 0) - now);
   }
 

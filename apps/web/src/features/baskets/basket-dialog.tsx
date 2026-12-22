@@ -48,6 +48,7 @@ import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { addTokens, roomFor } from "./add-tokens";
+import { typicalSliceUsd } from "./asset-catalog-model";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
@@ -192,7 +193,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const byChain = multi && view === "chain";
   const defaultBatch = String(useTypicalBatchUsd(editing?.id));
   const batch = parseBatch(batchText ?? defaultBatch);
-  // $100 only stands in for the liquidity chips: the second-chain advice speaks of a strategy's own batch, else one $5 send.
+  // $100 only stands in for the liquidity chips: the finder and the second-chain advice speak of a strategy's own batch.
   const batchKnown = batchText !== null || (strategies.data ?? []).some((s) => editing && usesBasket(s, editing.id));
   const ownBatch = batchKnown && batch !== null ? batch : SEND_SIZE;
   // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
@@ -807,6 +808,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   onAdd: addFound,
                   has: (o) => listedOn(rows, o.chain === chain ? undefined : o.chain).some((token) => token.toLowerCase() === o.address.toLowerCase()),
                   full: roomFor(rows, MAX_ITEMS) < 1,
+                  sliceUsd: typicalSliceUsd(batchKnown, batch ?? DEFAULT_BATCH_USD, rows.length),
                 }}
               />
               <AssetPicker

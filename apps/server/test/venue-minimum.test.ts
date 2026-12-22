@@ -386,6 +386,21 @@ describe("a token whose only venue takes no order under $1", () => {
     expect(keptFor(s, OIL)).toBeLessThan(0.25);
   });
 
+  it("a hold stored without its weights, as an earlier build wrote it, is freed by an edit and stops nothing", async () => {
+    const { w, s } = await setup();
+    await deposit(w, s, 5);
+    expect(keptFor(s, GOLD)).toBeCloseTo(0.35, 6);
+    app.store.db
+      .prepare("UPDATE batches SET plan = json_set(json_remove(plan, '$.venueHolds.weights'), '$.venueHolds.tokens', json_array(?)) WHERE strategy_id = ?")
+      .run(GOLD, s.id);
+    const { basketId } = app.store.getStrategy(s.id)!.allocation as { basketId: string };
+    const items = WEIGHTS.map((i) => (i.token === A ? { ...i, weightBps: 4_500 } : i.token === B ? { ...i, weightBps: 2_300 } : i));
+    const res = await server.inject({ method: "PUT", url: `/api/baskets/${basketId}`, payload: { name: "Edited", chain: "mock", items } });
+    expect(res.statusCode, res.body).toBe(200);
+    await settle(s);
+    expect([...spentOn(s).values()].reduce((a, b) => a + b, 0) + potOf(s)).toBeCloseTo(5, 3);
+  });
+
   describe("a rotation, its limits and edits of its baskets", () => {
     const basketOf = (name: string, items: { token: string; weightBps: number; chain?: string }[]) =>
       api<{ id: string }>("POST", "/api/baskets", { name: `${name}${++seq}`, chain: "mock", items });
@@ -763,5 +778,16 @@ describe("ordinaryRouteFills", () => {
   it("doesn't count what only the order venue filled, and counts a route quoted while the share market was closed", () => {
     expect(fills(of([size(1, { source: "jupiter-order" }), size(10, { source: "jupiter-order" })]))).toBe(false);
     expect(fills(of([size(10, { status: "MARKET_CLOSED" })]))).toBe(true);
+  });
+
+  it("a pool the order venue only beat is judged by what it paid: within this strategy's limit it fills the buy", () => {
+    const beaten = (amountOut: string | null, roundTripCostPct: number | null = 0.2) => {
+      const buy = { ...size(10).buy!, amountOut: "1000", source: "jupiter-order", priceImpactBps: 0 };
+      const pool = { ...buy, source: "jupiter-metis", amountOut };
+      return fills(of([size(10, { buy, alternatives: [pool], roundTripCostPct })]));
+    };
+    expect([beaten("975"), beaten("700"), beaten(null)]).toEqual([true, false, false]);
+    // Without the venue's own way back there is no cost to count from: not known, never free.
+    expect([beaten("975", null), beaten("700", null), beaten(null, null)]).toEqual([null, false, false]);
   });
 });

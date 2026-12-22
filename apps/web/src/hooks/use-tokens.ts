@@ -17,6 +17,9 @@ import {
   type PlacementRequest,
   type Token,
   type TokenQuery,
+  type AssetCatalog,
+  type AssetKind,
+  type AssetTheme,
 } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -210,6 +213,18 @@ export function usePlacement(req: PlacementRequest | null) {
     queryKey: [...PLACEMENT_KEY, req],
     queryFn: () => api.post<Placement>("/assets/placement", req),
     enabled: req !== null,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
+export function useAssetCatalog(req: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: [...PLACEMENT_KEY, "catalog", req],
+    queryFn: ({ signal }) => api.get<AssetCatalog>("/assets/catalog", req, signal),
+    enabled: opts.enabled ?? true,
+    placeholderData: (previous) => (previous?.kind === req.kind && previous.theme === (req.theme ?? null) ? previous : undefined),
     staleTime: 30_000,
     retry: false,
   });

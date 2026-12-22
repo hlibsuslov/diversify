@@ -14,7 +14,7 @@ import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
 import { assertSameMode, keyBuyer } from "./funding.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
@@ -112,6 +112,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
             "Check the address, or import the token first (import_token).",
           );
         }
+        assertNotLookalike(s.chain, target);
         let recipient: ResolvedRecipient;
         try {
           recipient = resolveRecipient(app.store, w, pot.to, (a) => d.isValidAddress(a));

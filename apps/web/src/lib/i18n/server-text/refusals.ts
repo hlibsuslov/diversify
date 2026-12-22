@@ -1209,4 +1209,39 @@ export const REFUSALS: ServerTextTable = [
   ],
   ["Each chain once", "Кожну мережу можна вказати лише раз", "List each chain once"],
   ["A deposit can't be negative", "Депозит не може бути від’ємним"],
+
+  // ---- what may stand in a basket (ADR 0012)
+  [
+    "{token:short} is a known copy with the name of a real token, not the issuer's own",
+    "Токен {token} — відома підробка з назвою справжнього. Оберіть токен самого емітента.",
+    "Token {token} is a known fake with the name of a real one. Pick the issuer's own token.",
+  ],
+  [
+    "{symbol} ({token:short}) can't stay in a basket: {why:say}",
+    "{symbol} ({token}) не може лишатися в кошику: {why}. Приберіть його й збережіть кошик.",
+    "{symbol} ({token}) can't stay in the basket: {why}. Remove it, then save.",
+  ],
+  [
+    "{symbol} ({token:short}) can't be added to a basket: {why:say}",
+    "{symbol} ({token}) не можна додати до кошика: {why}.",
+    "{symbol} ({token}) can't be added to the basket: {why}.",
+  ],
+  [
+    "it is a known copy with the name of a real token, not the issuer's own",
+    "це відома підробка з назвою справжнього токена",
+    "it is a known fake with the name of a real token",
+  ],
+  [
+    "{alt} can't be an alternative of {symbol}: it is not a token of the same share",
+    "{alt} не може бути запасним токеном для {symbol}: це інша акція.",
+    "{alt} can't stand in for {symbol}: it is another share.",
+  ],
+  [
+    "Not a US listing, and its exchange's hours are not supported yet",
+    "Акція торгується не в США, а години її біржі ще не підтримуються",
+    "Its share is not listed in the US, and its exchange's hours are not supported yet",
+  ],
+  ["Where its share is listed isn't known, so its trading hours aren't either", "Невідомо, на якій біржі торгується акція, тому невідомі й години торгів"],
+  ["Its share is listed in {country}: that exchange's hours are not supported yet", "Акція торгується не в США, а години її біржі ще не підтримуються"],
+  ["another country", "інша країна"],
 ];

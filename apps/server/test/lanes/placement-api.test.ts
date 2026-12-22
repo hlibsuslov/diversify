@@ -139,7 +139,7 @@ describe("POST /api/assets/placement", () => {
       { chain: "ethereum", address: XAUT, rank: 100, coingeckoId: "tether-gold" },
       { chain: "bsc", address: XAUT0_BSC, rank: 101, coingeckoId: "tether-gold" },
     ]);
-    expect(app.store.sameAssetElsewhere({ chain: "ethereum", address: XAUT, stock: null })).toEqual([{ chain: "bsc", address: XAUT0_BSC }]);
+    expect(app.store.sameAssetElsewhere({ chain: "ethereum", address: XAUT, symbol: "XAUt", stock: null })).toEqual([{ chain: "bsc", address: XAUT0_BSC }]);
 
     const gold = await post<Placement>({ query: "gold", buyUsd: 10 });
     expect(gold.body.options.map((o) => `${o.symbol}@${o.chain}`).sort()).toEqual(["XAUt0@bsc", "XAUt@ethereum"]);
@@ -148,6 +148,52 @@ describe("POST /api/assets/placement", () => {
     expect(check("XAUt0", "native").ok).toBe(false);
     expect(check("XAUt0", "verified").ok).toBe(true);
     expect(gold.body.options.find((o) => o.symbol === "XAUt0")!.issuer).toBe("tether");
+  });
+
+  it("a share listed abroad is held back with the reason; the US company with its glued ticker is not touched", async () => {
+    seed("ethereum", addr(40), "AIPon", { provider: "ondo", ticker: "AIP" }, "Arteris (Ondo Tokenized)");
+    seed("ethereum", addr(41), "AI.FRx", { provider: "xstocks", ticker: "AI.FR" }, "Air Liquide xStock");
+    const row = app.store.getToken("ethereum", addr(41))!;
+    app.store.setTokenStock("ethereum", addr(41), { ...row.stock!, underlyingIsin: "FR0000120073", listing: { country: "FR", mic: "XPAR" } });
+    const us = await post<Placement>({ query: "AIP", buyUsd: 10 });
+    expect(us.body.options.map((o) => o.symbol)).toEqual(["AIPon"]);
+    const fr = await post<Placement>({ chain: "ethereum", token: addr(41), buyUsd: 10 });
+    expect(fr.body.options.map((o) => [o.symbol, o.state, o.why?.code])).toEqual([["AI.FRx", "fails", "foreign_listing"]]);
+    expect(fr.body.options[0]!.why!.text).toMatch(/France/);
+  });
+
+  it("a foreign share can't be added to a basket; one already there stays through an edit", async () => {
+    const save = (method: "POST" | "PUT", url: string, tokens: string[]) =>
+      server.inject({
+        method,
+        url,
+        payload: { name: "Mix", chain: "mock", items: tokens.map((token) => ({ token, weightBps: 10_000 / tokens.length })) },
+      });
+    const [us, fr, fr2] = [addr(50), addr(51), addr(52)];
+    for (const [address, symbol, country] of [
+      [us, "NVDAx", "US"],
+      [fr, "AI.FRx", "FR"],
+      [fr2, "ML.FRx", "FR"],
+    ] as const) {
+      const token = { chain: "mock" as const, address, symbol, name: symbol, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] };
+      app.store.upsertTokenSeed(token);
+      app.store.setTokenStock("mock", address, {
+        provider: "xstocks",
+        ticker: symbol.replace(/x$/, ""),
+        isin: null,
+        listing: { country, mic: null },
+        halted: false,
+        multiplier: 1,
+        referencePriceUsd: null,
+        referenceAt: null,
+      });
+    }
+    const refused = await save("POST", "/api/baskets", [us, fr]);
+    expect([refused.statusCode, (refused.json() as { error: string }).error]).toEqual([400, "foreign_listing"]);
+    const items = [us, fr].map((token) => ({ token, weightBps: 5_000 }));
+    const old = app.store.saveBasket(null, { name: "Old", chain: "mock", items } as never);
+    expect((await save("PUT", `/api/baskets/${old.id}`, [us, fr])).statusCode).toBe(200);
+    expect((await save("PUT", `/api/baskets/${old.id}`, [us, fr2])).statusCode).toBe(400);
   });
 
   it("refuses what isn't in the catalog, and a request that names nothing", async () => {

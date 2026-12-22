@@ -358,7 +358,7 @@ export class LiquidityWatch {
       if (!retrying && retry !== null) this.db.prepare("UPDATE liquidity_due SET missing = NULL WHERE chain = ? AND token = ?").run(row.chain, row.token);
       const fresh = { ...row, missing: retrying ? row.missing : null };
       const provider = providerOf(row.chain);
-      const budget = provider && this.deps.budget ? this.deps.budget.waitMs(provider, this.cost(fresh), now) : 0;
+      const budget = provider && this.deps.budget ? this.deps.budget.waitMs(provider, this.cost(fresh), now, { looked: row.priority === PRIORITY.looked }) : 0;
       if (budget > 0) {
         wait = Math.min(wait, budget);
         continue;

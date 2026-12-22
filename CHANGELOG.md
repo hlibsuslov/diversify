@@ -71,6 +71,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   fresh quote, other venues and then a fixed smaller slice, never with a higher slippage. ADR 0008.
 - **Books check** every five minutes (`GET /api/diagnostics/books`, MCP `get_books_status`): wallet balances against what the strategies
   hold. Money returns to a pot only with proof that its transaction never landed.
+- **Asset catalog** (`GET /api/assets/catalog`, MCP `browse_assets`): stocks, funds, metals and coins by theme, each with the issuer and
+  chain the rules choose, what stands behind it (metal, futures, miners) and its unit. Funds are told by the Nasdaq Trader directory.
+  Matrixdock's gold (XAUm) is offered on three chains; 72 known look-alikes are refused by address. ADR 0012.
+- **Ondo tokens on Solana get measured liquidity** while Jupiter's order venue is on, and a buy under its $1 minimum says so.
 - **Where to buy an asset**: chains and issuers compared by cost, depth and rules in the finder, picker and basket.
 - **Error index** at `/help/errors`: what happened, whether money is affected, and a link that prefills a safe fix.
 - **MCP scope `full`**: sends free balance to the owner's own wallets and address book only, $500 per rolling 24 hours by default.
@@ -106,6 +110,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **A stock's alternative must be the same share**: another company's token is refused, and one saved before is no longer bought in its
+  place; the log says which to remove. Known look-alikes are refused in baskets, new strategies, manual buys and conversions.
+- **One odd answer of an issuer's list changes nothing known**: no mass halt, no renamed shares, no second address without a second source.
+- **Two companies with one ticker are never offered for each other** (Air Liquide and Arteris both read `AIP`): a share is told by its ISIN,
+  and one listed outside the US can't be added to a basket until its exchange's hours are known. Baskets that hold one keep buying it.
+  Tokens an issuer only takes back count as halted, PAXG on Solana counts as Paxos' own, and decimals are read on chain.
 - A stock token counts as the shares its issuer says (Ondo on Solana, bStocks), so its premium is no longer overstated. ADR 0010.
 - The chain's own coin under the gas reserve waits for more instead of being planned again and again.
 - A price's age is the age of the price itself; an old one still holds back a bad Jupiter quote.

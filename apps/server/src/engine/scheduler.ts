@@ -20,7 +20,7 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
-import { holdsSmallLegs, legFeePct, planFeePct, pooledFees, representations } from "./execution-mode.ts";
+import { holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import type { WaitNote } from "./lane-waits.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
@@ -34,6 +34,7 @@ import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
+import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 import { venueMinimum } from "./venue-minimum.ts";
@@ -937,7 +938,7 @@ export class BatchScheduler {
    */
   private actualToken(s: StrategyRow, item: Pick<BasketItem, "token" | "alternatives">): string | null {
     if (!this.health) return item.token;
-    return representations(item).find((t) => !this.health!.blockedFor(s.chain, t, s)) ?? null;
+    return buyableAs(this.store, s.chain, item).find((t) => !this.health!.blockedFor(s.chain, t, s)) ?? null;
   }
 
   private async planFree(
@@ -968,6 +969,16 @@ export class BatchScheduler {
     if (!basket) return "The active basket no longer exists";
     // A lane whose chain the active basket has no tokens on has nothing to buy (a basket of a rotation, or one edited since).
     if (basket.items.length === 0) return `The active basket has no tokens on ${CHAINS[s.chain].name}`;
+
+    for (const problem of basket.items.flatMap((i) => (i.token === CASH ? [] : wrongTokens(this.store, s.chain, i))))
+      this.bus.logThrottled(
+        `basket:wrong:${basket.id}:${problem}`,
+        24 * 3_600_000,
+        "warn",
+        "baskets.wrong_token",
+        `Basket '${basket.name}': ${problem}. Remove it from the basket.`,
+        { basketId: basket.id, strategyId: s.id },
+      );
 
     // Tokens set aside (no route, no reference price, a halt, …) get no leg until their next check; they keep their weight. Simulated
     // money skips this: it never asks the DEX for a route that could fail.

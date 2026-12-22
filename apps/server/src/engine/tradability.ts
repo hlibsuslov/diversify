@@ -1,4 +1,17 @@
-import { CHAIN_STABLES, CHAINS, NO_FILL_STATUSES, normalizeAsset, type ChainKey, type Tradability, type TradabilityStatus } from "@diversify/shared";
+import {
+  CHAIN_STABLES,
+  CHAINS,
+  DEFAULT_PLACEMENT_RULES,
+  minBuyOf,
+  NO_FILL_STATUSES,
+  normalizeAsset,
+  sizeFails,
+  type ChainKey,
+  type MinBuy,
+  type Token,
+  type Tradability,
+  type TradabilityStatus,
+} from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { QUOTE_ONLY_WALLET, type ChainDriver, type ReadOnlyQuote, type SwapQuote } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
@@ -50,6 +63,23 @@ function quoteWallet(chain: ChainKey): string {
 
 type Size = Tradability["sizes"][number];
 type Venue = Size["buy"] & object;
+/** A buy against the share price, and why there is none. */
+interface Reference {
+  deviationPct: number | null;
+  note: string | null;
+}
+
+const MARKET_HOURS = /market hours|market is closed/i;
+const hundredths = (n: number) => Math.round(n * 100) / 100;
+const maxTradable = (sizes: Size[]): number | null => {
+  const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
+  return ok.length ? Math.max(...ok.map((s) => s.usd)) : null;
+};
+/** Quotes exist, but a strategy with a premium limit won't buy without a current share price. */
+function withReference(verdict: { status: TradabilityStatus; reason: string | null }, { note }: Reference): typeof verdict {
+  if (note === null || (verdict.status !== "TRADABLE" && verdict.status !== "TRADABLE_WITH_LIMITS")) return verdict;
+  return { status: /closed|session/i.test(note) ? "MARKET_CLOSED" : "REFERENCE_PRICE_UNAVAILABLE", reason: note };
+}
 
 const venueOf = (q: SwapQuote, executable: boolean): Venue => ({
   source: q.venue ?? (q.dex === "jupiter" ? "jupiter-metis" : q.dex),
@@ -71,11 +101,110 @@ const readOnlyVenue = (q: ReadOnlyQuote): Venue => ({
 /** What a failed quote says about the market: no route, the venue is down, the market is closed, or unknown. */
 function statusOfFailure(err: unknown, side: "buy" | "sell"): { status: TradabilityStatus; reason: string } {
   const message = errorMessage(err);
-  if (/market hours|market is closed/i.test(message)) return { status: "MARKET_CLOSED", reason: message };
+  if (MARKET_HOURS.test(message)) return { status: "MARKET_CLOSED", reason: message };
   const f = classifyFailure(err);
   if (f.class === "asset") return { status: side === "buy" ? "NO_BUY_ROUTE" : "NO_SELL_ROUTE", reason: message };
   if (f.class === "infrastructure") return { status: "PROVIDER_UNAVAILABLE", reason: message };
   return { status: "UNKNOWN", reason: message };
+}
+
+/**
+ * The smallest order of the token's order venue (Ondo on Solana), while the owner has that venue on: then its price without a wallet
+ * counts as a measurement from the minimum up, where it equals the price an order with a wallet gets (ADR 0012). Null: it doesn't.
+ */
+export function orderMinimum(store: Store, t: Pick<Token, "chain" | "stock"> | null | undefined): MinBuy | null {
+  const min = t ? minBuyOf(t) : null;
+  return min && store.getSettings().venues.jupiterOrder.enabled ? min : null;
+}
+
+/** What a buy, and the way back, say about one size. */
+function judge(i: {
+  impactBps: number | null;
+  roundTripPct: number | null;
+  sellFailure: { status: TradabilityStatus; reason: string } | null;
+  maxImpactBps: number;
+}): { status: TradabilityStatus; reason: string | null } {
+  const { impactBps: impact, roundTripPct: roundTrip, sellFailure, maxImpactBps: maxImpact } = i;
+  if (sellFailure && sellFailure.status !== "PROVIDER_UNAVAILABLE")
+    return {
+      status: sellFailure.status === "MARKET_CLOSED" ? "MARKET_CLOSED" : "NO_SELL_ROUTE",
+      reason: `buying works, selling back doesn't: ${sellFailure.reason}`,
+    };
+  if (impact !== null && impact > maxImpact)
+    return { status: "EXCESSIVE_PRICE_IMPACT", reason: `price impact ${(impact / 100).toFixed(2)}% is over ${(maxImpact / 100).toFixed(2)}%` };
+  // The venue's own impact figure can't be trusted alone: live, HPEx quoted 0.02% impact for $10, and selling what it
+  // bought back returned under 1% of the input. What comes back out is the measure.
+  if (roundTrip !== null && roundTrip > (2 * maxImpact) / 100)
+    return {
+      status: "EXCESSIVE_PRICE_IMPACT",
+      reason: `selling it straight back returns ${(100 - roundTrip).toFixed(1)}% of the input (quoted impact ${impact === null ? "n/a" : `${(impact / 100).toFixed(2)}%`})`,
+    };
+  if ((impact ?? 0) > LIMITS_IMPACT_BPS || (roundTrip ?? 0) > LIMITS_ROUND_TRIP_PCT || sellFailure)
+    return { status: "TRADABLE_WITH_LIMITS", reason: sellFailure ? `the way out couldn't be quoted: ${sellFailure.reason}` : null };
+  return { status: "TRADABLE", reason: null };
+}
+
+/**
+ * The size as the order venue prices it, where the pool route has none or costs more than a placement accepts. The pool route's own
+ * answer stays among the alternatives (`withoutOrders`). Anything the venue doesn't answer well leaves the size as it was.
+ */
+async function byOrderVenue(
+  driver: ChainDriver,
+  size: Size,
+  i: { min: MinBuy; quoteAsset: string; token: string; maxImpactBps: number; toReference: (out: bigint) => Promise<Reference> },
+): Promise<Size> {
+  if (size.usd < i.min.usd || !sizeFails(size, DEFAULT_PLACEMENT_RULES.maxOneWayCostPct)) return size;
+  const buy = size.alternatives.find((a) => a.source === i.min.venue);
+  if (!buy) return size;
+  if (buy.amountOut === null)
+    return size.status === "NO_BUY_ROUTE" && buy.error !== null && MARKET_HOURS.test(buy.error)
+      ? { ...size, status: "MARKET_CLOSED", reason: buy.error }
+      : size;
+  const out = BigInt(buy.amountOut);
+  if (!buy.executable || out <= 0n) return size;
+  const back = await driver.readOnlyQuotes!({ assetIn: i.token, assetOut: i.quoteAsset, amountIn: out })
+    .then((qs) => qs.find((q) => q.source === i.min.venue))
+    .catch(() => undefined);
+  const sell = back && back.amountOut !== null && back.executable === true ? readOnlyVenue(back) : null;
+  const why = back?.error ?? "the order venue has no verified way back";
+  const down = back === undefined || back.unavailable === true;
+  const sellFailure = sell
+    ? null
+    : { status: down ? ("PROVIDER_UNAVAILABLE" as const) : MARKET_HOURS.test(why) ? ("MARKET_CLOSED" as const) : ("NO_SELL_ROUTE" as const), reason: why };
+  const roundTrip = sell ? (1 - Number(sell.amountOut) / Number(size.amountIn)) * 100 : null;
+  const reference = await i.toReference(out);
+  const pool: Venue = size.buy ?? { source: "jupiter-metis", router: null, executable: true, amountOut: null, priceImpactBps: null, error: size.reason };
+  const ordered: Size = {
+    ...size,
+    buy,
+    sell,
+    alternatives: [...size.alternatives.filter((a) => a !== buy), pool],
+    roundTripCostPct: roundTrip === null ? null : hundredths(roundTrip),
+    referenceDeviationPct: reference.deviationPct,
+    paths: [],
+    ...withReference(judge({ impactBps: buy.priceImpactBps, roundTripPct: roundTrip, sellFailure, maxImpactBps: i.maxImpactBps }), reference),
+  };
+  // It replaces a pool route that costs too much only where it doesn't itself.
+  return size.buy && sizeFails(ordered, DEFAULT_PLACEMENT_RULES.maxOneWayCostPct) ? size : ordered;
+}
+
+/** The measurement without what only the order venue filled, for when the owner has turned it off since. */
+function withoutOrders(t: Tradability): Tradability {
+  const sizes = t.sizes.map((s): Size => {
+    const pool = s.buy?.source === "jupiter-order" ? s.alternatives.find((a) => a.source !== "jupiter-order") : undefined;
+    if (!pool) return s;
+    const found = pool.amountOut !== null;
+    return {
+      ...s,
+      buy: found ? pool : null,
+      sell: null,
+      roundTripCostPct: null,
+      referenceDeviationPct: null,
+      status: found ? "EXCESSIVE_PRICE_IMPACT" : "NO_BUY_ROUTE",
+      reason: found ? "the pool route costs too much, and the order venue is off" : (pool.error ?? "no pool route, and the order venue is off"),
+    };
+  });
+  return { ...t, sizes, maxTradableUsd: maxTradable(sizes), status: sizes[0]?.status ?? "UNKNOWN" };
 }
 
 /**
@@ -190,6 +319,18 @@ export async function assessTradability(
   const maxImpact = i.maxImpactBps ?? 300;
   const wallet = quoteWallet(i.chain);
   const sizes: Size[] = [];
+  const min = orderMinimum(deps.store, meta);
+  const toReference = async (out: bigint, usd: number): Promise<Reference> => {
+    if (meta?.assetClass !== "stock") return { deviationPct: null, note: null };
+    const ref = await deps.catalog.stockReference(i.chain, token).catch(() => null);
+    if (!ref) return { deviationPct: null, note: deps.catalog.referenceFailure(i.chain, token)?.reason ?? "no current reference share price" };
+    const shares = (Number(out) / 10 ** meta.decimals) * ref.unitsPerToken;
+    return { deviationPct: shares > 0 ? hundredths((usd / shares / ref.priceUsd - 1) * 100) : null, note: null };
+  };
+  const add = async (size: Size) => {
+    const reference = (out: bigint) => toReference(out, size.usd);
+    sizes.push(min ? await byOrderVenue(driver, size, { min, quoteAsset, token, maxImpactBps: maxImpact, toReference: reference }) : size);
+  };
 
   for (const usd of [...(i.sizesUsd ?? DEFAULT_SIZES_USD)].sort((a, b) => a - b)) {
     // A larger size than one that didn't fill isn't quoted: it costs requests and can only fail too.
@@ -238,7 +379,7 @@ export async function assessTradability(
         sizes.push({ ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` });
         continue;
       }
-      sizes.push({
+      await add({
         ...base,
         alternatives,
         status: f.status,
@@ -249,7 +390,7 @@ export async function assessTradability(
       continue;
     }
     if (buy.expectedOut <= 0n) {
-      sizes.push({ ...base, alternatives, buy: venueOf(buy, true), status: "INSUFFICIENT_LIQUIDITY", reason: "the route returns nothing for this amount" });
+      await add({ ...base, alternatives, buy: venueOf(buy, true), status: "INSUFFICIENT_LIQUIDITY", reason: "the route returns nothing for this amount" });
       continue;
     }
     let sell: SwapQuote | null = null;
@@ -260,55 +401,21 @@ export async function assessTradability(
       sellFailure = statusOfFailure(err, "sell");
     }
     const roundTrip = sell ? (1 - Number(sell.expectedOut) / Number(amountIn)) * 100 : null;
-    let referenceDeviation: number | null = null;
-    let referenceNote: string | null = null;
-    if (meta?.assetClass === "stock") {
-      const ref = await deps.catalog.stockReference(i.chain, token).catch(() => null);
-      if (ref) {
-        const shares = (Number(buy.expectedOut) / 10 ** meta.decimals) * ref.unitsPerToken;
-        referenceDeviation = shares > 0 ? (usd / shares / ref.priceUsd - 1) * 100 : null;
-      } else {
-        referenceNote = deps.catalog.referenceFailure(i.chain, token)?.reason ?? "no current reference share price";
-      }
-    }
-    const impact = buy.priceImpactBps;
-    let status: TradabilityStatus;
-    let reason: string | null = null;
-    if (sellFailure && sellFailure.status !== "PROVIDER_UNAVAILABLE") {
-      status = sellFailure.status === "MARKET_CLOSED" ? "MARKET_CLOSED" : "NO_SELL_ROUTE";
-      reason = `buying works, selling back doesn't: ${sellFailure.reason}`;
-    } else if (impact !== null && impact > maxImpact) {
-      status = "EXCESSIVE_PRICE_IMPACT";
-      reason = `price impact ${(impact / 100).toFixed(2)}% is over ${(maxImpact / 100).toFixed(2)}%`;
-    } else if (roundTrip !== null && roundTrip > (2 * maxImpact) / 100) {
-      // The venue's own impact figure can't be trusted alone: live, HPEx quoted 0.02% impact for $10, and selling what it
-      // bought back returned under 1% of the input. What comes back out is the measure.
-      status = "EXCESSIVE_PRICE_IMPACT";
-      reason = `selling it straight back returns ${(100 - roundTrip).toFixed(1)}% of the input (quoted impact ${impact === null ? "n/a" : `${(impact / 100).toFixed(2)}%`})`;
-    } else if ((impact ?? 0) > LIMITS_IMPACT_BPS || (roundTrip ?? 0) > LIMITS_ROUND_TRIP_PCT || sellFailure) {
-      status = "TRADABLE_WITH_LIMITS";
-      reason = sellFailure ? `the way out couldn't be quoted: ${sellFailure.reason}` : null;
-    } else status = "TRADABLE";
-    if (referenceNote && (status === "TRADABLE" || status === "TRADABLE_WITH_LIMITS")) {
-      // Quotes exist, but a strategy with a premium limit won't buy without a current share price.
-      status = /closed|session/i.test(referenceNote) ? "MARKET_CLOSED" : "REFERENCE_PRICE_UNAVAILABLE";
-      reason = referenceNote;
-    }
+    const reference = await toReference(buy.expectedOut, usd);
+    const verdict = withReference(judge({ impactBps: buy.priceImpactBps, roundTripPct: roundTrip, sellFailure, maxImpactBps: maxImpact }), reference);
     // A stock bought from the chain's other stablecoins: straight, or through the hub (engine/conversion.ts), as the engine would choose.
     const paths = meta?.assetClass === "stock" ? await stockPaths(driver, deps, i.chain, quoteAsset, token, usd, buy.expectedOut, wallet) : [];
-    sizes.push({
+    await add({
       ...base,
       paths,
       buy: venueOf(buy, true),
       sell: sell ? venueOf(sell, true) : null,
       alternatives,
-      roundTripCostPct: roundTrip === null ? null : Math.round(roundTrip * 100) / 100,
-      referenceDeviationPct: referenceDeviation === null ? null : Math.round(referenceDeviation * 100) / 100,
-      status,
-      reason,
+      roundTripCostPct: roundTrip === null ? null : hundredths(roundTrip),
+      referenceDeviationPct: reference.deviationPct,
+      ...verdict,
     });
   }
-  const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
   const result: Tradability = {
     chain: i.chain,
     token,
@@ -316,7 +423,7 @@ export async function assessTradability(
     quoteAsset,
     checkedAt: new Date().toISOString(),
     sizes,
-    maxTradableUsd: ok.length ? Math.max(...ok.map((s) => s.usd)) : null,
+    maxTradableUsd: maxTradable(sizes),
     status: sizes[0]?.status ?? "UNKNOWN",
   };
   deps.store.setKv(`tradability:${i.chain}:${token}`, result);
@@ -325,5 +432,7 @@ export async function assessTradability(
 
 /** The last assessment of a token, if any (check checkedAt: quotes age fast). */
 export function lastTradability(store: Store, chain: ChainKey, token: string): Tradability | null {
-  return store.getKv<Tradability>(`tradability:${chain}:${normalizeAsset(chain, token)}`);
+  const t = store.getKv<Tradability>(`tradability:${chain}:${normalizeAsset(chain, token)}`);
+  const ordered = t?.sizes.some((s) => s.buy?.source === "jupiter-order") ?? false;
+  return t && ordered && !store.getSettings().venues.jupiterOrder.enabled ? withoutOrders(t) : t;
 }

@@ -56,6 +56,33 @@ const placement = {
   session: null,
 };
 
+describe("browse_assets", () => {
+  const option = { issuer: "ondo", chain: "bsc", address: "0x51", symbol: "SLVon", state: "best", costUsd: 0.01, costPct: 0.2, minBuy: null };
+  const row = {
+    ...{ id: "commodity:silver:SLV", kind: "commodity", theme: "silver", underlying: "silver", underlyingName: "Silver", ticker: "SLV" },
+    ...{ name: "iShares Silver Trust", instrument: "fund", fund: "trust", holds: "physical", unit: { of: "share", perToken: null }, leverage: 1 },
+    ...{ open: { chain: "bsc", token: "0x51" }, best: option, candidate: option, why: null, options: 3, checkedAt: now, session: "open" },
+    ...{ queued: false, position: null, premiumPct: null },
+  };
+  const minBuy = { usd: 1, venue: "jupiter-order", reason: "r", source: "s", measuredAt: "2026-12-22" };
+  const why = { code: "not_measured", usd: null, pct: null, text: "Not assessed yet" };
+  const unmeasured = { ...option, chain: "solana", state: "unmeasured", costUsd: null, costPct: null, minBuy };
+  const body = {
+    ...{ kind: "commodity", theme: null, buyUsd: 5, themes: [{ theme: "silver", count: 2 }], total: 2, session: "open", fundsAsOf: "2026-12-22" },
+    rows: [row, { ...row, ticker: "SIL", holds: "miners", best: null, candidate: unmeasured, why, queued: true }],
+  };
+
+  it("says what each asset holds and its best option, and never a cost for one not measured", async () => {
+    const { api, calls } = fakeApi({ "GET /api/assets/catalog": { body } });
+    const text = textOf(await tool("browse_assets").call({ kind: "commodity", buyUsd: 5 }, createToolContext(api)));
+    expect(calls[0]!.query).toEqual({ kind: "commodity", buyUsd: "5" });
+    expect(text).toMatch(/1 to 2 of 2/);
+    expect(text).toMatch(/SLV.*holds it physically; 1 token = an unknown number of share.*best .*ondo.* on bsc 0x51, cost per buy 0\.20%/);
+    expect(text).toMatch(/SIL.*miners, not the metal.*no option passes yet.*not_measured.*orders from \$1.*being measured/);
+    expect(tool("browse_assets").annotations).toMatchObject({ readOnlyHint: true });
+  });
+});
+
 describe("recommend_asset_placement", () => {
   it("asks the server with the deposit, and says what is recommended and what fails", async () => {
     const { api, calls } = fakeApi({ "POST /api/assets/placement": { body: placement } });

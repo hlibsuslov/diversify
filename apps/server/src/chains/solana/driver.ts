@@ -290,6 +290,8 @@ const TxPayload = z.object({
 type TxPayload = z.infer<typeof TxPayload>;
 
 const Int = z.union([z.number(), z.bigint()]).transform(Number);
+/** The most accounts one getMultipleAccounts call takes. */
+const MULTIPLE_ACCOUNTS_MAX = 100;
 const MintInfo = z.object({
   parsed: z.object({
     type: z.literal("mint"),
@@ -714,6 +716,25 @@ export class SolanaDriver implements ChainDriver {
     return meta;
   }
 
+  async getDecimals(assets: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (let i = 0; i < assets.length; i += MULTIPLE_ACCOUNTS_MAX) {
+      const batch = assets.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
+      const { value } = await send(
+        this.rpc.getMultipleAccounts(
+          batch.map((a) => address(a)),
+          { encoding: "jsonParsed", commitment: this.commitment },
+        ),
+      );
+      value.forEach((account, j) => {
+        if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return;
+        const mint = MintInfo.safeParse(account.data);
+        if (mint.success) out.set(batch[j]!, mint.data.parsed.info.decimals);
+      });
+    }
+    return out;
+  }
+
   async getUiMultiplier(asset: string): Promise<UiMultiplier | null> {
     const state = ScaledUiAmount.safeParse((await this.fetchMint(asset))?.extensions.get("scaledUiAmountConfig"));
     if (!state.success) return null;
@@ -866,7 +887,12 @@ export class SolanaDriver implements ChainDriver {
       const executable = this.orderVenue.settings().enabled && q.router !== null && VERIFIED_ORDER_ROUTERS.includes(q.router);
       return [{ source: "jupiter-order", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error, executable }];
     } catch (err) {
-      return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error: err instanceof Error ? err.message : String(err) }];
+      // A 4xx is an answer ("Failed to get quotes" is a 400); anything else says nothing, which matters only where the venue would be used.
+      const status = err instanceof JupiterError ? err.status : null;
+      const answered = status !== null && status >= 400 && status < 500 && status !== 429;
+      const error = err instanceof Error ? err.message : String(err);
+      const unavailable = this.orderVenue.settings().enabled && !answered;
+      return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error, ...(unavailable ? { unavailable } : {}) }];
     }
   }
 

@@ -39,7 +39,8 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    measurement is estimated per size: buy, sale back and one read-only quote, plus three quotes for a stock's stablecoin paths;
    every Solana quote counts as two requests, Metis plus the order venue (*2026-12-22:* as one: a measuring quote names nobody's
    wallet, which the order venue always refuses, so it is no longer asked there). The next measurement on a provider waits until the
-   average is back within its pace. The daily counts are persisted. Real buys come first in the same provider queue: Jupiter's
+   average is back within its pace. The daily counts are persisted. *2026-12-22:* looks (priority 2) stop at 60% of a day; the
+   rest is kept for priorities 0 and 1, because a reader of the catalog could use up the day before a buy's token was measured. Real buys come first in the same provider queue: Jupiter's
    pacer hands each slot to any waiting request before background work (RPC priority 3), and the measurer starts nothing while a
    buy is due.
 3. **Partial profiles; the ladder stops early.** The ladder ($10, $100, $1k, $10k and up to three own buy sizes) is quoted

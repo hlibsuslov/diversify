@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
+import { FUND_TICKERS, type FundInfo, fundOf } from "./funds.ts";
 import { NO_FILL_STATUSES, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
@@ -14,97 +15,16 @@ import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransfer
 export const AssetKind = z.enum(["crypto", "stock", "etf", "commodity"]);
 export type AssetKind = z.infer<typeof AssetKind>;
 
-/**
- * US-listed ETFs that issuers tokenize. Issuers don't mark them (xStocks' `underlying.type` is null for every asset, read
- * 2026-12-17), so the list is kept here; a ticker not in it reads as a stock, which only changes how it is grouped.
- */
-export const ETF_TICKERS: ReadonlySet<string> = new Set([
-  "SPY",
-  "IVV",
-  "VOO",
-  "VTI",
-  "QQQ",
-  "QQQM",
-  "DIA",
-  "IWM",
-  "RSP",
-  "SPLG",
-  "SCHD",
-  "VYM",
-  "VIG",
-  "VGT",
-  "VUG",
-  "VTV",
-  "XLK",
-  "XLF",
-  "XLE",
-  "XLV",
-  "XLY",
-  "XLP",
-  "XLI",
-  "XLU",
-  "XLB",
-  "XLRE",
-  "XLC",
-  "SMH",
-  "SOXX",
-  "ARKK",
-  "ARKF",
-  "ARKG",
-  "ARKW",
-  "TQQQ",
-  "SQQQ",
-  "SPXL",
-  "SOXL",
-  "UVXY",
-  "QYLD",
-  "JEPI",
-  "JEPQ",
-  "EEM",
-  "EFA",
-  "VEA",
-  "VWO",
-  "EWZ",
-  "EWJ",
-  "FXI",
-  "MCHI",
-  "INDA",
-  "KWEB",
-  "GLD",
-  "IAU",
-  "SLV",
-  "GDX",
-  "GDXJ",
-  "USO",
-  "UNG",
-  "DBC",
-  "COPX",
-  "URA",
-  "TLT",
-  "IEF",
-  "SHY",
-  "BIL",
-  "SGOV",
-  "AGG",
-  "BND",
-  "LQD",
-  "HYG",
-  "TIP",
-  "VNQ",
-  "IBIT",
-  "FBTC",
-  "GBTC",
-  "ETHA",
-  "FETH",
-  "BITO",
-  "MSTY",
-]);
+/** Tickers of the funds issuers tokenize (funds.ts); a token carries its own answer, fundOf. */
+export const ETF_TICKERS: ReadonlySet<string> = FUND_TICKERS;
 
 /**
  * Gold and other commodities as tokens, by the address their issuer publishes: never found by symbol (look-alikes abound).
  * `native: false` marks the issuer's own bridged copies (LayerZero OFT): listed by the issuer, still behind a bridge.
- * Sources (read 2026-12-17): Tether/USDT0 deployments https://docs.tenet.network/api/deployments (xaut0.native), Paxos
- * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md.
+ * PAXG on Solana is Paxos' own Token-2022 issuance ("a Solana-native PAXG token"), not a copy.
+ * Sources (read 2026-12-22): USDT0 deployments https://docs.usdt0.to/api/deployments, Paxos
+ * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md and https://www.paxos.com/blog/bringing-paxg-to-solana, Matrixdock
+ * https://www.matrixdock.com/xaum. Second source for each: CoinGecko's platforms; symbol and decimals read on chain the same day.
  */
 export const COMMODITY_TOKENS: readonly {
   chain: ChainKey;
@@ -158,12 +78,39 @@ export const COMMODITY_TOKENS: readonly {
     issuer: "paxos",
     underlying: "XAU",
     name: "PAX Gold",
-    native: false,
+    native: true,
+  },
+  {
+    chain: "ethereum",
+    address: "0x2103e845c5e135493bb6c2a4f0b8651956ea8682",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
+  },
+  {
+    chain: "bsc",
+    address: "0x23ae4fd8e7844cdbc97775496ebd0e8248656028",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
+  },
+  {
+    chain: "solana",
+    address: "5aLhp9VnUEKcsdtkfsf2DUgpJfomx7GmYVny24dHUZoB",
+    symbol: "XAUm",
+    issuer: "matrixdock",
+    underlying: "XAU",
+    name: "Matrixdock Gold",
+    native: true,
   },
 ];
 
 /** Names an owner may type for a commodity's underlying. */
-export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", XAUT0: "XAU", PAXG: "XAU" };
+export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", XAUT0: "XAU", PAXG: "XAU", XAUM: "XAU" };
 
 export function commodityToken(chain: ChainKey, address: string) {
   // EVM addresses are case-free; Solana mints are not.
@@ -171,10 +118,18 @@ export function commodityToken(chain: ChainKey, address: string) {
   return COMMODITY_TOKENS.find((c) => c.chain === chain && c.address === a) ?? null;
 }
 
-/** What kind of asset a catalog token is: a pinned commodity, an ETF by its ticker, a stock, or crypto. */
-export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "crypto" | "stock"; stock: { ticker: string } | null }): AssetKind {
+/**
+ * What kind of asset a catalog token is: a pinned commodity, a fund (kind "etf": ETFs, trusts, notes, closed-end funds), a stock, or
+ * crypto. It decides how an asset is grouped and shown; what may be bought and within which limits never depends on it.
+ */
+export function assetKindOf(t: {
+  chain: ChainKey;
+  address: string;
+  assetClass: "crypto" | "stock";
+  stock: { provider?: string; ticker: string; fund?: FundInfo | null; listing?: { country: string | null } | null } | null;
+}): AssetKind {
   if (commodityToken(t.chain, t.address)) return "commodity";
-  if (t.assetClass === "stock" && t.stock) return ETF_TICKERS.has(t.stock.ticker.toUpperCase()) ? "etf" : "stock";
+  if (t.assetClass === "stock" && t.stock) return fundOf(t) ? "etf" : "stock";
   return "crypto";
 }
 
@@ -361,7 +316,19 @@ export const PlacementRules = z.object({
 export type PlacementRules = z.infer<typeof PlacementRules>;
 export const DEFAULT_PLACEMENT_RULES: PlacementRules = PlacementRules.parse({});
 
-export const PlacementCheckCode = z.enum(["verified", "halted", "chain", "native", "assessed", "liquidity", "impact", "network_fee", "funding"]);
+export const PlacementCheckCode = z.enum([
+  "verified",
+  "halted",
+  "listing",
+  "chain",
+  "native",
+  "assessed",
+  "liquidity",
+  "impact",
+  "minimum",
+  "network_fee",
+  "funding",
+]);
 export type PlacementCheckCode = z.infer<typeof PlacementCheckCode>;
 
 /** One rule for one option: passed, failed, or unknown (null: not enough data; the option can't be recommended until it is). */
@@ -379,6 +346,8 @@ export interface PlacementCandidate {
   /** Issued on this chain by the issuer itself; false for a bridged or wrapped copy; null when not known (most crypto). */
   native: boolean | null;
   halted: boolean;
+  /** Why the share's listing holds the token back (share-identity.ts, listingHold); null or missing when it doesn't. */
+  listingHold?: string | null;
   chainEnabled: boolean;
   /** The deepest DEX pool, USD (DexScreener). Market makers' quotes (RFQ) are not in it. */
   liquidityUsd: number | null;
@@ -386,6 +355,8 @@ export interface PlacementCandidate {
   poolsUsd?: number | null;
   /** The last executable quote at the size nearest above one buy (get_tradability); null when never assessed. */
   quote: { sizeUsd: number; status: string; oneWayCostPct: number | null; venue: string | null; checkedAt: string } | null;
+  /** The smallest order of one of the token's venues (minBuyOf), while that venue is on here; null or missing: none applies. */
+  minBuy?: MinBuy | null;
 }
 
 export interface PlacementContext {
@@ -475,6 +446,8 @@ export const PlacementOption = RankedPlacement.extend({
    * without a share price, or when the issuer doesn't say how many shares one token is.
    */
   premiumPct: z.number().nullable(),
+  /** The smallest order of a venue it needs here; null when none is known, that venue is off, or a pool route was measured to fill it. */
+  minBuy: MinBuy.nullable(),
   /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
   betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
   /** Waits for a measurement, and its place in the queue (1 is next). */
@@ -501,6 +474,8 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
       : { code: "verified", ok: false, text: "Not on the issuer's list: a look-alike can carry any symbol" },
   );
   checks.push(c.halted ? { code: "halted", ok: false, text: "The issuer halted trading" } : { code: "halted", ok: true, text: "Trading" });
+  // Only said when it holds: a coin or a US share has no line about it.
+  if (c.listingHold) checks.push({ code: "listing", ok: false, text: c.listingHold });
   checks.push(c.chainEnabled ? { code: "chain", ok: true, text: "Chain enabled" } : { code: "chain", ok: false, text: "The chain is off on this server" });
   checks.push(
     c.native === false
@@ -561,6 +536,14 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
             text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(r.maxOneWayCostPct)}`,
           },
     );
+
+  // A venue's minimum holds a buy back only when nothing else fills it: that venue is the one that filled the covering size (it is
+  // taken only where the pool route has none or costs too much), or a size under the minimum was tried and found no route.
+  if (c.minBuy && ctx.buyUsd < c.minBuy.usd && fresh) {
+    const byVenue = tradable && q.venue === c.minBuy.venue && sized && (quoted === null || quoted <= r.maxOneWayCostPct);
+    const tooSmall = NO_FILL_STATUSES.has(q.status) && q.sizeUsd < c.minBuy.usd;
+    if (byVenue || tooSmall) checks.push({ code: "minimum", ok: false, text: `${c.minBuy.reason}, and none fits ${usd(ctx.buyUsd)} within the cost limit` });
+  }
 
   const fee = ctx.networkFeeUsd[c.chain];
   const network = fee === undefined || fee === null ? null : (100 * fee) / ctx.buyUsd;

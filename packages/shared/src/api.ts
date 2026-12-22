@@ -1,6 +1,7 @@
 import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
+import { FundInfo } from "./funds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
@@ -289,7 +290,17 @@ export const StockInfo = z.object({
   provider: StockProvider,
   /** Underlying ticker, e.g. TSLA. */
   ticker: z.string(),
+  /** The token's own ISIN (xStocks: a Swiss one). It says nothing about the share. */
   isin: z.string().nullable(),
+  /** The underlying share's ISIN, where the issuer gives it (xStocks). */
+  underlyingIsin: z.string().nullable().optional(),
+  /**
+   * Where the underlying share is listed. Missing: not read (Ondo and bStocks list US shares only, or a row older than this field);
+   * a null country: the issuer doesn't say. Only US hours are known to the engine (listingHold).
+   */
+  listing: z.object({ country: z.string().nullable(), mic: z.string().nullable() }).nullable().optional(),
+  /** The fund it is, null for a company's share, from the fund directory (funds.ts). Missing: not classified yet, see fundOf. */
+  fund: FundInfo.nullable().optional(),
   /** Issuer halted trading/minting: never buy while true. */
   halted: z.boolean(),
   /**

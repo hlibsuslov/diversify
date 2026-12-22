@@ -7,7 +7,7 @@ import { createApp, type App } from "../../src/app.ts";
 import { NoRouteError } from "../../src/chains/evm/errors.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { loadConfig } from "../../src/config.ts";
-import { MeasureBudget } from "../../src/engine/liquidity-budget.ts";
+import { LOOKED_SHARE, MEASURE_BUDGET, MeasureBudget } from "../../src/engine/liquidity-budget.ts";
 import {
   BACKOFF_BASE_MS,
   BACKOFF_MAX_MS,
@@ -366,6 +366,26 @@ describe("giving way", () => {
     clock = new Date(clock.getTime() + 10 * 60_000);
     expect(await w.step()).toBe(GAP_MS);
     expect(w.pending()).toBe(0);
+  });
+});
+
+describe("a day's budget", () => {
+  it("used up by looks, it still has room for a token about to be bought", async () => {
+    const looked = token("ethereum", addr(0x750));
+    const bought = token("ethereum", addr(0x751));
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const dayBefore = clock.getTime();
+    budget.spend("evm", MEASURE_BUDGET.evm.perDay * LOOKED_SHARE, dayBefore);
+    clock = new Date(Math.min(dayBefore + 3 * 3_600_000, Date.parse(`${clock.toISOString().slice(0, 10)}T23:30:00Z`)));
+    const assess = assessing(measure);
+    const w = watch(assess, { budget });
+    w.enqueue({ chain: "ethereum", address: looked });
+    w.enqueue({ chain: "ethereum", address: bought }, { priority: PRIORITY.buySoon });
+    expect(await w.step()).toBe(GAP_MS);
+    clock = new Date(clock.getTime() + 10 * 60_000);
+    await w.step();
+    expect(assess.mock.calls.map((x) => x[0].token)).toEqual([bought]);
+    expect(w.isQueued("ethereum", looked)).toBe(true);
   });
 });
 

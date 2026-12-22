@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { AssetCatalogRow } from "@diversify/shared";
+import {
+  catalogCost,
+  catalogStatus,
+  defaultBuyUsd,
+  followsName,
+  matchesSearch,
+  minBuyShown,
+  typicalSliceUsd,
+} from "../src/features/baskets/asset-catalog-model";
+import { mockCatalog } from "../src/dev/mock-catalog";
+
+const rows = (kind: "etf" | "commodity", theme?: "leveraged", buyUsd = 5) => mockCatalog({ kind, ...(theme && { theme }), buyUsd, limit: 50, offset: 0 }).rows;
+const row = (id: string, buyUsd = 5) => {
+  const found = [...rows("etf", undefined, buyUsd), ...rows("commodity", undefined, buyUsd)].find((r) => r.id === id);
+  if (!found) throw new Error(id);
+  return found;
+};
+
+describe("asset catalog", () => {
+  it("serves rows the contract accepts, leveraged funds only under their own theme", () => {
+    const all = [...rows("etf"), ...rows("etf", "leveraged"), ...rows("commodity")];
+    for (const r of all) expect(AssetCatalogRow.safeParse(r).success, r.id).toBe(true);
+    expect(rows("etf").every((r) => r.leverage === 1)).toBe(true);
+    expect(rows("etf", "leveraged").every((r) => r.leverage !== 1)).toBe(true);
+  });
+
+  it("reads an unknown cost as not measured, never as zero", () => {
+    expect(catalogCost(row("commodity:precious:gltr"))).toBeNull();
+    expect(catalogCost(row("etf:SPY"))).not.toBeNull();
+  });
+
+  it("says why there is nothing to buy", () => {
+    expect(catalogStatus(row("commodity:precious:gltr"))).toEqual({ kind: "queued", position: 3 });
+    expect(catalogStatus(row("etf:DGRW"))).toEqual({ kind: "closed" });
+    expect(catalogStatus(row("commodity:gold:tether"))).toMatchObject({ kind: "blocked", why: { code: "network_fee" } });
+    expect(catalogStatus(row("etf:SPY"))).toEqual({ kind: "fine" });
+  });
+
+  it("shows the venue's smallest buy only when the slice is under it", () => {
+    expect(minBuyShown(row("commodity:silver:slv", 0.5), 0.5)).toBe(1);
+    expect(minBuyShown(row("commodity:silver:slv"), 5)).toBeNull();
+    // A pool route has no minimum.
+    expect(minBuyShown(row("etf:SPY", 0.5), 0.5)).toBeNull();
+  });
+
+  it("prices the list at the strategy's typical slice, else $5", () => {
+    expect(defaultBuyUsd(undefined)).toBe(5);
+    expect(typicalSliceUsd(false, 100, 4)).toBeUndefined();
+    expect(typicalSliceUsd(true, 10, 4)).toBe(2.5);
+    expect(typicalSliceUsd(true, 3, 4)).toBe(0.75);
+  });
+
+  it("finds a row by ticker or by what it follows", () => {
+    expect(matchesSearch(row("etf:SPY"), "s&p")).toBe(true);
+    expect(matchesSearch(row("commodity:silver:slv"), "silv")).toBe(true);
+    expect(matchesSearch(row("etf:SPY"), "silv")).toBe(false);
+  });
+
+  it("says what a row follows in the panel's language, and finds it by that; a fund's own name stays the issuer's", () => {
+    const silver = row("commodity:silver:slv");
+    expect([followsName(silver, "uk"), followsName(silver, "en")]).toEqual(["Срібло", "Silver"]);
+    expect(matchesSearch(silver, "срібло", "uk")).toBe(true);
+    expect(matchesSearch(silver, "silver", "uk")).toBe(true);
+    expect(silver.name).toBe("Silver fund");
+    // A company, or a key this panel doesn't know, keeps the name it came with.
+    expect(followsName({ underlying: "AAPL", underlyingName: "Apple" }, "uk")).toBe("Apple");
+  });
+});

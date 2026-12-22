@@ -2,6 +2,7 @@ import type { ChainKey } from "./chains.ts";
 import { liquidityProfile } from "./liquidity.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 import {
+  type MinBuy,
   type PlacementCheck,
   type PlacementContext,
   type PlacementOption,
@@ -26,6 +27,8 @@ export interface PlacementFacts {
   stock: { provider: string; multiplier: number | null } | null;
   /** All pools against stablecoins and majors, USD. */
   poolsUsd: number | null;
+  /** As in PlacementCandidate. */
+  minBuy?: MinBuy | null;
   queued: boolean;
   position: number | null;
 }
@@ -34,7 +37,19 @@ type Why = NonNullable<PlacementOption["why"]>;
 type Quote = ReturnType<typeof placementQuote>;
 
 /** What can't change by waiting or by another buy size is said first. */
-const ORDER: readonly PlacementCheck["code"][] = ["verified", "halted", "chain", "native", "funding", "assessed", "liquidity", "impact", "network_fee"];
+const ORDER: readonly PlacementCheck["code"][] = [
+  "verified",
+  "halted",
+  "listing",
+  "chain",
+  "native",
+  "funding",
+  "minimum",
+  "assessed",
+  "liquidity",
+  "impact",
+  "network_fee",
+];
 
 const UNTOLD: Partial<Record<string, PlacementWhyCode>> = {
   MARKET_CLOSED: "market_closed",
@@ -54,12 +69,16 @@ function whyOf(o: RankedPlacement, f: PlacementFacts, ctx: PlacementContext, quo
       return why("unverified");
     case "halted":
       return why("halted");
+    case "listing":
+      return why("foreign_listing");
     case "chain":
       return why("chain_off");
     case "native":
       return why("bridged");
     case "funding":
       return why("unreachable");
+    case "minimum":
+      return why("below_minimum", f.minBuy?.usd ?? null);
     case "network_fee": {
       const fee = ctx.networkFeeUsd[o.chain];
       return failing && fee != null ? why("network_fee", Math.ceil((fee * 10_000) / ctx.maxFeePct) / 100) : why("fee_unknown");
@@ -129,6 +148,7 @@ export function comparePlacements(
     const fits = profile.steps.filter((s) => s.costPct !== null && s.costPct <= ctx.rules.maxOneWayCostPct && s.usd < ctx.buyUsd).at(-1)?.usd ?? null;
     // What is read off the covering quote says something about this buy only when that quote does.
     const told = !profile.stale && quotesBuy(quote, ctx.buyUsd, ctx.rules.maxOneWayCostPct);
+    const byPool = quote !== null && quote.oneWayCostPct !== null && !NO_FILL_STATUSES.has(quote.status) && quote.venue !== f.minBuy?.venue;
     const comfortable = profile.stale ? null : profile.comfortableUsd;
     return {
       ...o,
@@ -141,6 +161,7 @@ export function comparePlacements(
       session: f.stock && t ? (isUsMarketOpen(new Date(t.checkedAt)) ? "open" : "closed") : null,
       premiumPct: told ? premiumOf(t, f.stock, ctx.buyUsd) : null,
       betterVenue: told ? betterVenueOf(t, ctx.buyUsd) : null,
+      minBuy: byPool ? null : (f.minBuy ?? null),
       queued: f.queued,
       position: f.position,
     };

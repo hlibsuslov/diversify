@@ -1,4 +1,13 @@
-import { marketPhaseAt, nextPolicyBuy, type PricingPolicy, type ProviderStatus, type ReferenceCoverage, type StockInfo, type Token } from "@diversify/shared";
+import {
+  listingHold,
+  marketPhaseAt,
+  nextPolicyBuy,
+  type PricingPolicy,
+  type ProviderStatus,
+  type ReferenceCoverage,
+  type StockInfo,
+  type Token,
+} from "@diversify/shared";
 import { z } from "zod";
 import type { Store } from "../db/store.ts";
 import { Breaker } from "../lib/backoff.ts";
@@ -130,7 +139,8 @@ export class PythReference implements ReferenceProvider {
     this.configured = this.apiKey !== undefined;
   }
   supports(token: Token): boolean {
-    return this.configured && TICKER.test(token.stock?.ticker ?? "");
+    // The feeds are US listings: a share listed elsewhere would read another company's price under the same letters.
+    return this.configured && TICKER.test(token.stock?.ticker ?? "") && listingHold(token) === null;
   }
   private headers(): Record<string, string> {
     return this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {};

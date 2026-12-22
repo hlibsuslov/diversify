@@ -80,6 +80,7 @@ import {
   LiquidityRequest,
   liquidityProfile,
   PlacementRequest,
+  AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
   assetKindOf,
@@ -100,6 +101,7 @@ import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
+import { catalogTokens, mockCatalog } from "./mock-catalog";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
@@ -1289,24 +1291,8 @@ route("GET", "/assets/representations", ({ query: q }) => {
   }
   return [...groups.values()];
 });
-route("POST", "/assets/placement", ({ body }) => {
-  const parsed = PlacementRequest.safeParse(body);
-  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
-  const req = parsed.data;
-  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
-  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
-  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
-  const oneGold = one ? commodityToken(one.chain, one.address) : null;
-  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
-  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
-  const tokens = db.tokens.filter((t) =>
-    commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity
-      : t.stock
-        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
-        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
-  );
-  if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
+/** One asset's tokens ranked and explained as the server does it, from the last assessments the mock keeps. */
+function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit" | "maxFeePct" | "rules">) {
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
   const maxFeePct = req.maxFeePct ?? 2;
   const fee: Partial<Record<ChainKey, number>> = { ethereum: 0.18, bsc: 0.01, solana: 0.001, mock: 0.001 };
@@ -1348,6 +1334,28 @@ route("POST", "/assets/placement", ({ body }) => {
       position: queued ? ++waiting : null,
     };
   });
+  return { rules, options };
+}
+route("POST", "/assets/placement", ({ body }) => {
+  const parsed = PlacementRequest.safeParse(body);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const req = parsed.data;
+  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
+  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
+  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
+  const oneGold = one ? commodityToken(one.chain, one.address) : null;
+  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
+  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
+  const tokens = db.tokens.filter((t) =>
+    commodity
+      ? commodityToken(t.chain, t.address)?.underlying === commodity
+      : t.stock
+        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
+        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
+  );
+  if (!tokens.length) tokens.push(...(catalogTokens(q) as unknown as Token[]));
+  if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
+  const { rules, options } = placed(tokens, req);
   const first = tokens[0];
   return {
     kind: first ? assetKindOf(first) : "crypto",
@@ -1360,6 +1368,13 @@ route("POST", "/assets/placement", ({ body }) => {
     notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
     session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
+});
+route("GET", "/assets/catalog", ({ query: q }) => {
+  if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
+  const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const catalog = mockCatalog(parsed.data);
+  return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
 // Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.

@@ -1,4 +1,6 @@
 import {
+  AssetCatalog,
+  AssetCatalogQuery,
   isMultiChain,
   AssetRepresentationGroup,
   BenchmarkReport,
@@ -23,6 +25,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { AssetCatalogPages } from "../engine/asset-catalog.ts";
 import { PlacementError, previewPlacement } from "../engine/placement.ts";
 import { basketAlternatives, representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
@@ -37,6 +40,7 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  *
  *   GET  /api/capabilities                         chains, venues (executable or quotes only), reference sources, issuers in the catalog
  *   POST /api/assets/placement                     where to buy an asset: every issuer's token on every chain, checked by the placement rules, by cost
+ *   GET  /api/assets/catalog?kind&theme&buyUsd     browse assets by kind and theme, each with the option the placement rules rank first
  *   POST /api/liquidity                            liquidity profiles of up to 40 tokens from their last quotes; tokens not measured lately are queued
  *   GET  /api/market                               the US market now (pre, regular, after-hours, overnight, closed), when that changes,
  *                                                  and which reference sources price the share in each part of the day
@@ -288,6 +292,14 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         throw err;
       }
     },
+  );
+
+  // Browsing: stored measurements ranked by the placement rules. A page queues a few measurements at most (engine/asset-catalog.ts).
+  const pages = new AssetCatalogPages({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity, funds: app.catalog.funds });
+  r.get(
+    "/api/assets/catalog",
+    { config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, schema: { querystring: AssetCatalogQuery, response: { 200: AssetCatalog } } },
+    async (req) => pages.page(req.query),
   );
 
   // Liquidity profiles from the last quotes. Looking is enough to measure: tokens never measured, or not lately for their class, go

@@ -11,6 +11,7 @@ import { CHAIN_STABLES, CHAINS, type ChainKey, normalizeAsset, WRAPPED_NATIVE } 
 import type { Token, TokenQuery } from "./api.ts";
 import { marketFigures } from "./market-data.ts";
 import { COMMODITY_TOKENS } from "./placement.ts";
+import { isLookalike } from "./lookalikes.ts";
 import { STOCK_COMPANIES } from "./token-search.ts";
 
 /**
@@ -174,6 +175,7 @@ const tokenKey = (t: Pick<Token, "chain" | "address">) => `${t.chain}:${normaliz
 /** Who vouches for a token (TrustTier). Freeze authority is not held against it: xStocks and Ondo keep it for compliance. */
 export function trustTier(token: Pick<Token, "chain" | "address" | "stock" | "rank" | "coingeckoId" | "verified" | "favorite">): number {
   pinned ??= new Set(pinnedTokenKeys());
+  if (isLookalike(token.chain, token.address)) return TrustTier.unverified;
   if ((token.stock && !token.stock.halted) || token.rank !== null || token.coingeckoId || pinned.has(tokenKey(token))) return TrustTier.vouched;
   return token.verified || token.favorite ? TrustTier.listed : TrustTier.unverified;
 }

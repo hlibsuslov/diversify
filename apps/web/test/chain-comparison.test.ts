@@ -27,6 +27,7 @@ const option = (over: Partial<PlacementOption> = {}): PlacementOption => ({
   checkedAt: null,
   session: null,
   premiumPct: null,
+  minBuy: null,
   betterVenue: null,
   queued: false,
   position: null,

@@ -1,3 +1,4 @@
+import { type ChainKey, isLookalike } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +63,12 @@ export class HttpError extends Error {
     this.nextAction = nextAction;
     this.about = about;
   }
+}
+
+/** Nothing new is bought as a known copy of a real token, whoever asks. Selling one stays possible. */
+export function assertNotLookalike(chain: ChainKey, address: string): void {
+  if (isLookalike(chain, address))
+    throw new HttpError(400, "lookalike", `${address} is a known copy with the name of a real token, not the issuer's own`, "Pick the issuer's token.");
 }
 
 const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/auth/challenge", "/api/auth/verify", "/api/auth/logout"]);

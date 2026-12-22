@@ -58,6 +58,8 @@ export interface ChainDriver {
    */
   getWalletBalances?(wallet: string): Promise<Map<string, bigint>>;
   getTokenMeta(asset: string): Promise<TokenMeta>;
+  /** Decimals of many tokens in as few reads as the chain allows; an address that is no token is missing. Throws when a read fails. */
+  getDecimals?(assets: readonly string[]): Promise<Map<string, number>>;
   /** Solana: the mint's Token-2022 display multiplier, read now; null when the mint has none that can be read. */
   getUiMultiplier?(asset: string): Promise<UiMultiplier | null>;
 

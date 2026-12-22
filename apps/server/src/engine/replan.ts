@@ -100,7 +100,7 @@ export function venueHoldsOf(store: Store, s: StrategyRow, tokens: string[]): St
 function venueHoldStands(store: Store, s: StrategyRow, chain: ChainKey, token: string, plan: StoredPlan): boolean {
   if (plan.venueHolds?.terms !== holdTerms(s)) return false;
   const key = tokenKey(chain, token);
-  const planned = plan.venueHolds.weights[key];
+  const planned = plan.venueHolds.weights?.[key];
   return planned !== undefined && planned.length > 0 && planned.join() === basketWeights(store, s, key).join();
 }
 
