@@ -3798,8 +3798,8 @@ export const en = {
         returned: "Returned",
         needsYou: "Needs you",
         failed: "Failed",
-        retrying: "Didn't go through, trying again",
-        retried: "Didn't go through, sent again",
+        retrying: "Trying again",
+        retried: "Sent again",
         checking: "Checking",
       },
       step: {
@@ -3900,6 +3900,8 @@ export const en = {
       assets: "Assets bought",
     },
     transfers: {
+      retrying: "Didn't go through, trying again",
+      retried: "Didn't go through, sent again",
       loading: "Loading transfers",
       empty: "No transfers yet",
       emptyDesc: "Moves between a strategy's chains show up here.",

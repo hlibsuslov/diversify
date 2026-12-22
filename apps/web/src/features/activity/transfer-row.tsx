@@ -27,7 +27,7 @@ const LOOK: Record<TransferPhase, Pick<StatusLook, "tone" | "icon">> = {
 /** The state in words and a colour: what waits for the owner or went wrong stands out, what is over is quiet. */
 export const transferLook = (op: BridgeOp): StatusLook => ({
   ...LOOK[transferPhase(op)],
-  label: op.state === "FAILED" && op.retry ? `activity.move.state.${op.retry === "pending" ? "retrying" : "retried"}` : `activity.transfers.state.${op.state}`,
+  label: op.state === "FAILED" && op.retry ? `activity.transfers.${op.retry === "pending" ? "retrying" : "retried"}` : `activity.transfers.state.${op.state}`,
 });
 
 /** The bridges the engine and the owner use, as the owner knows them. */

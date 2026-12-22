@@ -198,7 +198,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       return;
     }
     if (news === "retrying") {
-      toast.info(tNow("activity.move.state.retrying"), { id, duration: INFO_MS, description: groupLine([route, strategy]), ...view(href) });
+      toast.info(tNow("activity.transfers.retrying"), { id, duration: INFO_MS, description: groupLine([route, strategy]), ...view(href) });
       return;
     }
     const code = op.dvfCode ?? null;

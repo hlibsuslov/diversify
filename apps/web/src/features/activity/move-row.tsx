@@ -79,6 +79,7 @@ export function MoveRow({ move, at, lookups, onApprove, onResolve, ...row }: Row
   const phase = movePhase(move);
   const f = useMoveFigures(move);
   const facts = [
+    op.retry && t("activity.move.step.notThrough"),
     f.received && t(move.outcome === "returned" ? "activity.move.backGot" : "activity.move.got", { amount: f.received }),
     f.cost && !f.cost.estimate && t("activity.move.cost", { cost: costText(t, f.cost) }),
     f.cost?.estimate && (phase === "waits" || phase === "moving") && t("activity.move.cost", { cost: costText(t, f.cost) }),
