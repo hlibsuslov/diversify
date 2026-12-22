@@ -158,7 +158,7 @@ export function strategyReadiness(
     if (planned?.rentWaits.includes(token)) {
       return { ...base, state: "needs_native", reason: "the wallet needs coin for this token's account rent", plannedUsd: null, nextCheckAt: null };
     }
-    const slice = planned?.minimums?.get(token);
+    const slice = planned?.small?.includes(token) ? planned.minimums?.get(token) : undefined;
     if (slice) {
       const have = slice.haveUsd + (minimums?.reservedUsd.get(token) ?? 0);
       const reason = `${usd(have)} of the ${usd(slice.needUsd)} its venue's smallest order needs: kept in the pot for it until then`;

@@ -20,6 +20,9 @@ const address = (n: number) => `0x00000000000000000000000000000000000002${n.toSt
 const [GOLD, OIL, A, B, C] = [1, 2, 3, 4, 5].map(address) as [string, string, string, string, string];
 for (const [i, a] of [GOLD, OIL, A, B, C].entries()) MOCK_TOKENS.push({ address: a, symbol: `mV${i}`, name: `Mock ${i}`, decimals: 8, priceUsd: 20 + i });
 const mUSD = MOCK_TOKENS[0]!.address;
+/** A second coin deposits arrive in: every coin of the pot is a swap of its own. */
+const EUR = address(6);
+MOCK_TOKENS.push({ address: EUR, symbol: "mEUR", name: "Mock Euro", decimals: 6, priceUsd: 1 });
 const COLD = `0x${"cd".repeat(20)}`;
 const usd = (n: number) => BigInt(Math.round(n * 1e6));
 const coin = (n: number) => BigInt(Math.round((n / MOCK_NATIVE_PRICE_USD) * 1e18));
@@ -55,7 +58,7 @@ beforeEach(() => {
   mock.venueMinBuyUsd = 1;
   for (const t of [GOLD, OIL]) {
     app.executor.health.recordSuccess("mock", t);
-    mock.pairDepthUsd.set(`${mUSD}>${t}`, 0.5);
+    for (const from of [mUSD, EUR]) mock.pairDepthUsd.set(`${from}>${t}`, 0.5);
     measured(t, 0.35, false);
   }
   vi.spyOn(mock, "estimateSwapFee").mockResolvedValue(coin(0.0008));
@@ -102,7 +105,7 @@ async function api<T>(method: "GET" | "POST" | "PATCH", url: string, payload?: u
   return res.json() as T;
 }
 
-async function setup(patch: Record<string, unknown> = {}, items = WEIGHTS): Promise<{ w: Wallet; s: Strategy }> {
+async function setup(patch: Record<string, unknown> = {}, items = WEIGHTS): Promise<{ w: Wallet; s: Strategy; input: object }> {
   const w = await api<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: `W${++seq}` });
   app.chains.mock.injectDeposit(w.address, NATIVE, 10n ** 18n);
   await app.monitor.tick("mock");
@@ -117,7 +120,7 @@ async function setup(patch: Record<string, unknown> = {}, items = WEIGHTS): Prom
       referencePriceUsd: null,
       referenceAt: null,
     });
-  const s = await api<Strategy>("POST", "/api/strategies", {
+  const input = {
     name: `S${seq}`,
     enabled: true,
     walletId: w.id,
@@ -132,8 +135,9 @@ async function setup(patch: Record<string, unknown> = {}, items = WEIGHTS): Prom
     stockRules: { tradingHours: "any", maxPremiumPct: null, closedMarket: "wait" },
     maxPriceImpactBps: 300,
     ...patch,
-  });
-  return { w, s };
+  };
+  const s = await api<Strategy>("POST", "/api/strategies", input);
+  return { w, s, input };
 }
 
 const executions = (s: Strategy) =>
@@ -161,8 +165,8 @@ async function settle(s: Strategy): Promise<void> {
     for (const e of executions(s)) if (["pending", "quoted", "simulated", "signed", "submitted"].includes(e.status)) await app.executor.drive(e.id);
   }
 }
-async function deposit(w: Wallet, s: Strategy, amount: number): Promise<void> {
-  app.chains.mock.injectDeposit(w.address, mUSD, usd(amount));
+async function deposit(w: Wallet, s: Strategy, amount: number, asset = mUSD): Promise<void> {
+  app.chains.mock.injectDeposit(w.address, asset, usd(amount));
   await app.monitor.tick("mock");
   await settle(s);
 }
@@ -239,6 +243,122 @@ describe("a token whose only venue takes no order under $1", () => {
     expect(spentOn(s).get(GOLD)).toBeCloseTo(2.45, 6);
     expect(spentOn(s).get(OIL)).toBeCloseTo(1.75, 6);
     expect(potOf(s)).toBeCloseTo(0, 6);
+  });
+
+  describe("deposits in more than one coin", () => {
+    const TWO = [
+      { token: GOLD, weightBps: 6_000 },
+      { token: OIL, weightBps: 4_000 },
+    ];
+    /** What each coin still holds, kept for a token or free. */
+    const idle = (s: Strategy, asset: string, token: string | null) =>
+      app.store
+        .openCredits(s.id)
+        .filter((c) => c.asset === asset && c.reservedFor === token)
+        .reduce((sum, c) => sum + Number(c.amount) / 1e6, 0);
+
+    it("a coin's small part keeps only itself back, not the other coin's money", async () => {
+      const { w, s } = await setup({ triggerAssets: [mUSD, EUR] }, TWO);
+      app.chains.mock.injectDeposit(w.address, EUR, usd(1.5));
+      await deposit(w, s, 50);
+      expect(spentOn(s).get(GOLD)).toBeCloseTo(30, 4);
+      expect(spentOn(s).get(OIL)).toBeCloseTo(20, 4);
+      expect(potOf(s)).toBeCloseTo(1.5, 4);
+      for (let i = 0; i < 6; i++) await deposit(w, s, 50);
+      expect(potOf(s)).toBeCloseTo(1.5, 4);
+      await deposit(w, s, 1.5, EUR);
+      expect(potOf(s)).toBeCloseTo(0, 4);
+    });
+
+    it("money already kept counts when the next share is small as well", async () => {
+      const { w, s } = await setup({ triggerAssets: [mUSD, EUR] }, TWO);
+      app.chains.mock.injectDeposit(w.address, EUR, usd(1.5));
+      await deposit(w, s, 50); // $0.90 and $0.60 kept in the other coin
+      await deposit(w, s, 0.5, EUR);
+      expect(spentOn(s).get(GOLD)).toBeCloseTo(31.2, 4);
+      expect(idle(s, EUR, OIL)).toBeCloseTo(0.8, 4);
+      expect(potOf(s)).toBeCloseTo(0.8, 4);
+    });
+
+    // Every (token, coin) slice is on its own: what is idle is less than what each one waits for, whatever arrives and in what order.
+    for (const seed of [1, 2, 3, 4, 5, 6])
+      it(`never lets money pile up: random coins, weights and weekly deposits (${seed})`, async () => {
+        let x = seed * 7_919;
+        const random = () => (x = (x * 48_271) % 2_147_483_647) / 2_147_483_647;
+        const raw = [GOLD, OIL, A, B].slice(0, 2 + Math.floor(random() * 3)).map((token) => ({ token, n: 1 + Math.floor(random() * 9) }));
+        const sum = raw.reduce((n, r) => n + r.n, 0);
+        const items = raw.map((r) => ({ token: r.token, weightBps: Math.floor((r.n / sum) * 10_000) }));
+        items[0]!.weightBps += 10_000 - items.reduce((n, i) => n + i.weightBps, 0);
+        const { w, s } = await setup(
+          { triggerAssets: [mUSD, EUR], executionMode: random() < 0.5 ? "instant" : "adaptive", catchUpBps: random() < 0.5 ? 0 : 5_000 },
+          items,
+        );
+        let total = 0;
+        for (let week = 0; week < 14; week++) {
+          for (const asset of [mUSD, EUR]) {
+            if (random() < 0.4) continue;
+            const amount = Math.round((0.5 + random() ** 3 * 40) * 100) / 100;
+            app.chains.mock.injectDeposit(w.address, asset, usd(amount));
+            total += amount;
+          }
+          await app.monitor.tick("mock");
+          await settle(s);
+          const spent = [...spentOn(s).values()].reduce((a, b) => a + b, 0);
+          expect(spent + potOf(s)).toBeCloseTo(total, 3);
+          const venue = items.filter((i) => i.token === GOLD || i.token === OIL);
+          for (const asset of [mUSD, EUR])
+            for (const { token } of venue) expect(idle(s, asset, token), `week ${week}: ${asset} kept for ${token}`).toBeLessThan(1.06);
+          expect(potOf(s), `week ${week}: idle`).toBeLessThan(venue.length * 2 * 1.05 + 0.3);
+        }
+        expect(executions(s).filter((e) => e.status !== "confirmed")).toEqual([]);
+        const last = spentOn(s);
+        for (const { token } of items) expect(last.get(token) ?? 0, token).toBeGreaterThan(0);
+      });
+  });
+
+  describe("a rotation of baskets", () => {
+    it("keeps what a token outside today's basket is owed, and buys it once it is enough", async () => {
+      vi.useFakeTimers({ now: Date.parse("2026-12-21T12:00:00Z"), toFake: ["Date"] });
+      try {
+        const basket = (name: string, items: typeof WEIGHTS) => api<{ id: string }>("POST", "/api/baskets", { name, chain: "mock", items });
+        const [first, other] = [await basket("R1", WEIGHTS), await basket("R2", [{ token: C, weightBps: 10_000 }])];
+        const { w, s } = await setup({
+          allocation: { mode: "rotation", period: "day", basketIds: [first.id, other.id], anchor: "2026-12-21T00:00:00.000Z" },
+        });
+        for (const days of [0, 1, 2, 3, 4, 5]) {
+          vi.setSystemTime(Date.parse("2026-12-21T12:00:00Z") + days * 86_400_000);
+          for (const t of [GOLD, OIL]) measured(t, 0.35, false);
+          await deposit(w, s, 5);
+          expect(keptFor(s, GOLD) + (spentOn(s).get(GOLD) ?? 0)).toBeCloseTo(0.35 * (1 + Math.floor(days / 2)), 4);
+        }
+        expect(spentOn(s).get(GOLD)).toBeCloseTo(1.05, 4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("a change of other weights leaves a hold alone; a change of its own frees it", async () => {
+    const { w, s, input } = await setup();
+    await deposit(w, s, 5);
+    const { basketId } = app.store.getStrategy(s.id)!.allocation as { basketId: string };
+    const reweigh = async (weights: number[]) => {
+      const items = WEIGHTS.map((i, n) => ({ token: i.token, weightBps: weights[n]! }));
+      const res = await server.inject({ method: "PUT", url: `/api/baskets/${basketId}`, payload: { name: "Edited", chain: "mock", items } });
+      expect(res.statusCode, res.body).toBe(200);
+      await app.scheduler.tick();
+    };
+    await reweigh([700, 500, 4_500, 2_300, 2_000]);
+    expect(keptFor(s, GOLD)).toBeCloseTo(0.35, 6);
+    expect(keptFor(s, OIL)).toBeCloseTo(0.25, 6);
+    await reweigh([900, 500, 4_300, 2_300, 2_000]);
+    expect(keptFor(s, OIL)).toBeGreaterThanOrEqual(0.25);
+    expect(keptFor(s, GOLD)).toBeCloseTo(0.0315, 3); // its share of its own freed $0.35
+    // Whether a token keeps its share at all is the policy's: a new one frees everything.
+    const put = await server.inject({ method: "PUT", url: `/api/strategies/${s.id}`, payload: { ...input, unavailableFunds: "redistribute" } });
+    expect(put.statusCode, put.body).toBe(200);
+    await app.scheduler.tick();
+    expect(keptFor(s, OIL)).toBeLessThan(0.25);
   });
 
   describe("the hold ends", () => {
