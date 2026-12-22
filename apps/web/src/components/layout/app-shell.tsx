@@ -1,5 +1,6 @@
 import { Link, Outlet } from "react-router";
 import { useSettings } from "@/hooks/use-settings";
+import { LiveNotifications } from "@/features/live/live-notifications";
 import { useLiveStream } from "@/hooks/use-live-stream";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,7 @@ export function AppShell() {
         <Outlet />
       </main>
       <BottomTabs />
+      <LiveNotifications />
     </div>
   );
 }

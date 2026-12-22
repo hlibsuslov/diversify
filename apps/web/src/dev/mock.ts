@@ -2850,5 +2850,7 @@ export function installMock() {
     }
   };
   window.EventSource = MockEventSource as unknown as typeof EventSource;
+  // Lets a browser check or a test send what the server would push.
+  (window as unknown as { __mockEmit: typeof emit }).__mockEmit = emit;
   console.info("[diversify] mock API enabled", [...flags]);
 }

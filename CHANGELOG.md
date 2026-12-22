@@ -9,6 +9,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (notifications)
+
+- **One pop-up per operation.** A deposit (several at once share one), a finished batch (what was bought, not each buy), money that
+  arrived on the other chain or came back, and failures in the error catalog's words with where to fix them. A move waiting for your
+  approval keeps its pop-up until handled and opens from it. "View" opens that very item. Nothing is repeated by a reload or a second
+  tab, and what you just did on screen is not announced back.
+- Closing a strategy and converting never print raw base units for a coin whose decimals are unknown.
+
 ### Added (moves in Activity)
 
 - **A move between chains is its own row in Activity**, where it happened: from and to, sent and received, what it cost, its state and
