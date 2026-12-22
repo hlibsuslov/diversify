@@ -37,6 +37,7 @@ import type { EventBus } from "./events.ts";
 import { LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";
 import { neverLanded } from "./landing.ts";
+import { hasMoveGas, laneBalance } from "./lane-gas.ts";
 import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
 
 /**
@@ -546,7 +547,8 @@ export class BridgeEngine {
 
   private async stepApproved(op: BridgeOpRow): Promise<void> {
     if (op.deadlineAt && this.now() > Date.parse(op.deadlineAt)) {
-      return this.move(op, ["APPROVED"], { state: "FAILED", error: "Not started in time; nothing was sent" }, "warn");
+      const error = op.note?.startsWith("Waiting") ? `Not started in time (${op.note}); nothing was sent` : "Not started in time; nothing was sent";
+      return this.move(op, ["APPROVED"], { state: "FAILED", error }, "warn");
     }
     const blocked = this.startBlocker(op, true);
     if (blocked) return this.wait(op, `Waiting: ${blocked}`, 30_000);
@@ -582,11 +584,7 @@ export class BridgeEngine {
     // leaves out every open bridge's money (engine/lane-claims.ts), this one's included: its own share is added back.
     let available: bigint;
     if (lane) {
-      const reserved = this.store.db
-        .prepare("SELECT amount FROM bridge_ops WHERE source_wallet_id = ? AND source_asset = ? AND state IN ('APPROVED', 'SOURCE_SUBMITTED') AND id IS NOT ?")
-        .all(wallet.id, asset, exceptId)
-        .reduce<bigint>((sum, row) => sum + BigInt((row as { amount: string }).amount), 0n);
-      available = (await this.deps.chains.get(wallet.chain).getBalance(wallet.address, asset)) - reserved;
+      available = await laneBalance(this.store, this.deps.chains.get(wallet.chain), wallet, asset, exceptId);
     } else {
       const own = (laneClaims(this.store, wallet.id).get(asset) ?? 0n) - (bridgeClaims(this.store, wallet.id, exceptId).get(asset) ?? 0n);
       available = (await this.deps.freeBalance(wallet, asset)) + own;
@@ -610,7 +608,7 @@ export class BridgeEngine {
     const driver = this.deps.chains.get(op.sourceChain);
     const done = await this.deps.executor.exclusive(op.sourceWalletId, async () => {
       if (this.deps.executor.inFlight(op.sourceWalletId)) return this.wait(op, "Waiting: another transaction of the source wallet is in flight", 10_000);
-      if (!(await this.hasGas(driver, w.source)))
+      if (!(await hasMoveGas(driver, w.source)))
         return this.wait(op, `Waiting for ${CHAINS[op.sourceChain].nativeSymbol} on the source wallet to pay network fees`, 60_000);
       const tx = await this.adapterOf(op).nextSourceTx(op, w);
       if (!tx) return this.wait(op, null, TRACK_MS);
@@ -826,7 +824,7 @@ export class BridgeEngine {
     const w = this.addresses(op2);
     const done = await this.deps.executor.exclusive(op2.destWalletId, async () => {
       if (this.deps.executor.inFlight(op2.destWalletId)) return this.wait(op2, "Waiting: another transaction of the destination wallet is in flight", 10_000);
-      if (!(await this.hasGas(driver, w.dest)))
+      if (!(await hasMoveGas(driver, w.dest)))
         return this.wait(op2, `Waiting for ${CHAINS[op2.destChain].nativeSymbol} on the destination wallet to pay for the mint`, 60_000);
       await this.signAndStore(op2, "dest", adapter.receiveTx(op2), "BRIDGE_PENDING");
     });
@@ -1242,11 +1240,6 @@ export class BridgeEngine {
     if (!(this.deps.config.allowLive && s.tradingMode === "live")) return "live trading is off";
     if (!this.deps.vault.unlocked) return "the vault is locked";
     return null;
-  }
-
-  private async hasGas(driver: ChainDriver, address: string): Promise<boolean> {
-    const [balance, fee] = await Promise.all([driver.getBalance(address, NATIVE), driver.estimateSwapFee("standard")]);
-    return balance >= fee * 2n;
   }
 
   private operation(id: string): BridgeOpRow {

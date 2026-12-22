@@ -395,6 +395,13 @@ describe("a lane transfer that fails", () => {
     expect(credited(id)).toBe(0);
   });
 
+  it("says what it waited for when it was not started in time", async () => {
+    const { id } = await started();
+    store().db.prepare("UPDATE bridge_ops SET note = 'Waiting for ETH on the source wallet to pay network fees' WHERE id = ?").run(id);
+    clock.now += 11 * 60_000;
+    expect((await step(id)).error).toBe("Not started in time (Waiting for ETH on the source wallet to pay network fees); nothing was sent");
+  });
+
   it("is dropped when it was not started in time (its quote is stale), and the credits go back", async () => {
     const { id } = await started();
     clock.now += 11 * 60_000;

@@ -754,6 +754,7 @@ export const ENGINE: ServerTextTable = [
   ["Settled by {_}: {how:say}", "Завершено вами: {how}", "Settled by you: {how}"],
   ["arrived", "гроші надійшли", "the money arrived"],
   ["refunded", "гроші повернулися", "the money came back"],
+  ["Not started in time ({why:say}); nothing was sent", "Не почалося вчасно, нічого не надіслано. {why}", "Not started in time, nothing was sent. {why}"],
   ["Not started in time; nothing was sent", "Не почалося вчасно, нічого не надіслано"],
   [
     "Waiting: the source wallet's free balance could not be read in time",

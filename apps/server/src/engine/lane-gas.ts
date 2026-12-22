@@ -1,5 +1,6 @@
 import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../chains/types.ts";
+import type { Store, WalletRow } from "../db/store.ts";
 import type { PriceService } from "./prices.ts";
 
 export interface OriginGasDeps {
@@ -62,4 +63,19 @@ export async function originGas(deps: OriginGasDeps, chain: ChainKey, asset: str
   } catch {
     return null;
   }
+}
+
+/** Whether the wallet can pay for a transfer's transactions: twice a swap's fee, whatever it moves. */
+export async function hasMoveGas(driver: ChainDriver, address: string): Promise<boolean> {
+  const [balance, fee] = await Promise.all([driver.getBalance(address, NATIVE), driver.estimateSwapFee("standard")]);
+  return balance >= fee * 2n;
+}
+
+/** What the wallet holds of an asset for a lane transfer: its balance less what other transfers that have not left yet move. */
+export async function laneBalance(store: Store, driver: ChainDriver, wallet: WalletRow, asset: string, exceptId: string | null): Promise<bigint> {
+  const reserved = store.db
+    .prepare("SELECT amount FROM bridge_ops WHERE source_wallet_id = ? AND source_asset = ? AND state IN ('APPROVED', 'SOURCE_SUBMITTED') AND id IS NOT ?")
+    .all(wallet.id, asset, exceptId)
+    .reduce<bigint>((sum, row) => sum + BigInt((row as { amount: string }).amount), 0n);
+  return (await driver.getBalance(wallet.address, asset)) - reserved;
 }
