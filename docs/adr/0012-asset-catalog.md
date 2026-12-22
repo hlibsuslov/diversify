@@ -39,7 +39,7 @@ fund holds, and Ondo tokens on Solana could not be proven liquid.
 7. **A venue's smallest order is data** (`minBuyOf`: value, venue, source, date). A buy under it fails (`below_minimum`) only when that
    venue is on and the only one that fills the size: a pool route has no minimum. Until something is measured the option is unknown.
 8. **Ondo on Solana is measured by the order venue's price without a wallet**, from $1 up, only while the owner has that venue on, and only
-   where the pool route has none or is over the measurement's own limits. xStocks are not: their quotes without a wallet are refused with one.
+   where the pool route has none or costs more than a placement accepts (the pool's own answer stays readable beside it). xStocks are not: their quotes without a wallet are refused with one.
 9. **`GET /api/assets/catalog`** reads stored measurements and ranks with `rankPlacements`. A page queues at most 5 measurements (ADR 0007's
    budget and places); what isn't measured says so.
 

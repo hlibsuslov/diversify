@@ -36,7 +36,7 @@ import type { Store } from "../db/store.ts";
 import { MEASURED_PER_PLACEMENT, type LiquidityWatch } from "./liquidity-watch.ts";
 import type { PriceService } from "./prices.ts";
 import { representationsOf } from "./representations.ts";
-import { lastTradability } from "./tradability.ts";
+import { lastTradability, orderMinimum } from "./tradability.ts";
 
 /**
  * Gathers the inputs of an asset placement (packages/shared/src/placement.ts): every token of the asked asset in the catalog, by
@@ -205,6 +205,7 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     chainEnabled: deps.chains.enabled(t.chain),
     liquidityUsd: t.market?.liquidityUsd ?? null,
     poolsUsd: t.market?.poolsUsd ?? null,
+    minBuy: orderMinimum(deps.store, t),
     quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd, rules.maxOneWayCostPct),
   }));
   const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct };
@@ -227,6 +228,7 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
       native: r?.native ?? null,
       stock: r?.token.stock ?? null,
       poolsUsd: r?.token.market?.poolsUsd ?? null,
+      minBuy: orderMinimum(deps.store, r?.token),
       queued: position !== null,
       position,
     };

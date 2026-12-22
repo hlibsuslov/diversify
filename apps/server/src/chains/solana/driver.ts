@@ -843,7 +843,12 @@ export class SolanaDriver implements ChainDriver {
       const executable = this.orderVenue.settings().enabled && q.router !== null && VERIFIED_ORDER_ROUTERS.includes(q.router);
       return [{ source: "jupiter-order", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error, executable }];
     } catch (err) {
-      return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error: err instanceof Error ? err.message : String(err) }];
+      // A 4xx is an answer ("Failed to get quotes" is a 400); anything else says nothing, which matters only where the venue would be used.
+      const status = err instanceof JupiterError ? err.status : null;
+      const answered = status !== null && status >= 400 && status < 500 && status !== 429;
+      const error = err instanceof Error ? err.message : String(err);
+      const unavailable = this.orderVenue.settings().enabled && !answered;
+      return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error, ...(unavailable ? { unavailable } : {}) }];
     }
   }
 

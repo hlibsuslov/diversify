@@ -316,7 +316,19 @@ export const PlacementRules = z.object({
 export type PlacementRules = z.infer<typeof PlacementRules>;
 export const DEFAULT_PLACEMENT_RULES: PlacementRules = PlacementRules.parse({});
 
-export const PlacementCheckCode = z.enum(["verified", "halted", "listing", "chain", "native", "assessed", "liquidity", "impact", "network_fee", "funding"]);
+export const PlacementCheckCode = z.enum([
+  "verified",
+  "halted",
+  "listing",
+  "chain",
+  "native",
+  "assessed",
+  "liquidity",
+  "impact",
+  "minimum",
+  "network_fee",
+  "funding",
+]);
 export type PlacementCheckCode = z.infer<typeof PlacementCheckCode>;
 
 /** One rule for one option: passed, failed, or unknown (null: not enough data; the option can't be recommended until it is). */
@@ -343,6 +355,8 @@ export interface PlacementCandidate {
   poolsUsd?: number | null;
   /** The last executable quote at the size nearest above one buy (get_tradability); null when never assessed. */
   quote: { sizeUsd: number; status: string; oneWayCostPct: number | null; venue: string | null; checkedAt: string } | null;
+  /** The smallest order of one of the token's venues (minBuyOf), while that venue is on here; null or missing: none applies. */
+  minBuy?: MinBuy | null;
 }
 
 export interface PlacementContext {
@@ -432,6 +446,8 @@ export const PlacementOption = RankedPlacement.extend({
    * without a share price, or when the issuer doesn't say how many shares one token is.
    */
   premiumPct: z.number().nullable(),
+  /** The smallest order of a venue it needs here; null when none is known, that venue is off, or a pool route was measured to fill it. */
+  minBuy: MinBuy.nullable(),
   /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
   betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
   /** Waits for a measurement, and its place in the queue (1 is next). */
@@ -520,6 +536,14 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
             text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(r.maxOneWayCostPct)}`,
           },
     );
+
+  // A venue's minimum holds a buy back only when nothing else fills it: that venue is the one that filled the covering size (it is
+  // taken only where the pool route has none or costs too much), or a size under the minimum was tried and found no route.
+  if (c.minBuy && ctx.buyUsd < c.minBuy.usd && fresh) {
+    const byVenue = tradable && q.venue === c.minBuy.venue && sized && (quoted === null || quoted <= r.maxOneWayCostPct);
+    const tooSmall = NO_FILL_STATUSES.has(q.status) && q.sizeUsd < c.minBuy.usd;
+    if (byVenue || tooSmall) checks.push({ code: "minimum", ok: false, text: `${c.minBuy.reason}, and none fills ${usd(ctx.buyUsd)}` });
+  }
 
   const fee = ctx.networkFeeUsd[c.chain];
   const network = fee === undefined || fee === null ? null : (100 * fee) / ctx.buyUsd;
