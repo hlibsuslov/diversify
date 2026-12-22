@@ -52,7 +52,7 @@ import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
-import { venueMinimum } from "./venue-minimum.ts";
+import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
@@ -828,6 +828,15 @@ export class Executor {
       if (isPotFunded(e) && /daily cap/i.test(limits.reason))
         this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
       throw new SkipError(limits.reason);
+    }
+    // What is left of today's cap can be under the smallest order of the only venue that fills the token: refused there, it would set the
+    // token aside. The money waits for the next UTC day instead.
+    if (strategy && isPotFunded(e) && limits.usdIn !== null && limits.notes.some((n) => n.endsWith("daily cap"))) {
+      const needUsd = cutUnderMinimum({ store: this.store, driver, health: this.health }, strategy, assetOut, limits.usdIn);
+      if (needUsd !== null) {
+        const why = `The daily cap leaves $${limits.usdIn.toFixed(2)} for today, below the $${needUsd.toFixed(2)} the venue's smallest order needs`;
+        this.deferToPot(e, why, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
+      }
     }
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
@@ -2151,13 +2160,14 @@ export class Executor {
     if (hold.scope === "none") return;
     if (hold.scope === "asset") {
       if (!e.assetOut) return;
+      const buyUsd = this.reserved.get(e.id)?.usd;
       // A conversion's refusal is about reaching its stock: the stock waits, never the hub asset every other buy of it uses.
       this.health.recordFailure(e.chain, conversionFor(e) ?? e.assetOut, {
         code: hold.code,
         class: hold.class,
         reason,
         ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}),
-        ...(hold.detail ? { detail: hold.detail } : {}),
+        detail: { ...hold.detail, ...(buyUsd !== undefined ? { buyUsd } : {}) },
       });
       return;
     }

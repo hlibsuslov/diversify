@@ -10,6 +10,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
+import { venueMinimum } from "../src/engine/venue-minimum.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 
 /**
@@ -284,7 +285,10 @@ describe("a token whose only venue takes no order under $1", () => {
     for (const seed of [1, 2, 3, 4, 5, 6])
       it(`never lets money pile up: random coins, weights and weekly deposits (${seed})`, async () => {
         let x = seed * 7_919;
-        const random = () => (x = (x * 48_271) % 2_147_483_647) / 2_147_483_647;
+        const random = () => {
+          x = (x * 48_271) % 2_147_483_647;
+          return x / 2_147_483_647;
+        };
         const raw = [GOLD, OIL, A, B].slice(0, 2 + Math.floor(random() * 3)).map((token) => ({ token, n: 1 + Math.floor(random() * 9) }));
         const sum = raw.reduce((n, r) => n + r.n, 0);
         const items = raw.map((r) => ({ token: r.token, weightBps: Math.floor((r.n / sum) * 10_000) }));
@@ -359,6 +363,57 @@ describe("a token whose only venue takes no order under $1", () => {
     expect(put.statusCode, put.body).toBe(200);
     await app.scheduler.tick();
     expect(keptFor(s, OIL)).toBeLessThan(0.25);
+  });
+
+  it("a refusal counts for the size and the limit it was judged by, and a premium says nothing about the route", async () => {
+    const { s } = await setup();
+    const row = app.store.getStrategy(s.id)!;
+    const needs = (buyUsd: number) =>
+      venueMinimum({ store: app.store, driver: app.chains.mock, health: app.executor.health }, row, GOLD, buyUsd)?.needUsd ?? null;
+    const refused = (code: string, buyUsd: number, limit: number) =>
+      app.executor.health.recordFailure("mock", GOLD, {
+        code,
+        class: "market",
+        reason: "test",
+        detail: { buyUsd, ...(code === "no_route" ? {} : { limitHit: { kind: "price_impact", measured: 40, limit, unit: "pct" } }) },
+      });
+    unmeasured(GOLD);
+    expect(needs(0.35)).toBeNull();
+    refused("premium", 0.35, 3);
+    expect(needs(0.35)).toBeNull();
+    refused("price_impact", 0.35, 3);
+    expect(needs(0.35)).toBe(1.05);
+    expect(needs(0.6)).toBe(1.05);
+    // A smaller buy, or one under a stricter limit than ours, was never refused.
+    refused("price_impact", 0.9, 3);
+    expect(needs(0.35)).toBeNull();
+    refused("price_impact", 0.35, 0.5);
+    expect(needs(0.35)).toBeNull();
+    refused("no_route", 0.35, 0);
+    expect(needs(0.35)).toBe(1.05);
+  });
+
+  it("waits for the next UTC day when what is left of the daily cap is under the minimum, and sets no token aside", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T12:00:00Z"), toFake: ["Date"] });
+    try {
+      for (const known of [true, false]) {
+        const { w, s } = await setup({ dailyCapUsd: 10 }, [{ token: GOLD, weightBps: 10_000 }]);
+        await deposit(w, s, 9.4);
+        if (known) measured(GOLD, 0.35, false);
+        else unmeasured(GOLD);
+        await deposit(w, s, 3); // with $0.60 of the cap left
+        expect(spentOn(s).get(GOLD)).toBeCloseTo(9.4, 3);
+        expect(app.executor.health.get("mock", GOLD)?.state ?? "available").toBe("available");
+        expect(potOf(s)).toBeCloseTo(3, 3);
+        await settle(s);
+        expect(executions(s)).toHaveLength(2);
+        vi.setSystemTime(Date.now() + 86_400_000);
+        await settle(s);
+        expect(spentOn(s).get(GOLD)).toBeCloseTo(12.4, 3);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe("the hold ends", () => {
