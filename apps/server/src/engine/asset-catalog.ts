@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   type AssetCatalog,
   type AssetCatalogQuery,
@@ -15,15 +16,21 @@ import {
   THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { explainRanked, networkFees, type PlacementDeps, placementToken, rankTokens } from "./placement.ts";
+import { explainRanked, networkFees, type PlacementDeps, type PlacementToken, placementToken, rankTokens } from "./placement.ts";
 
 /**
  * The asset catalog's pages (GET /api/assets/catalog, docs/adr/0012-asset-catalog.md): the assets of a kind, each with the option the
  * placement rules rank first. It has no ranking of its own, reads stored measurements only, and queues a few of a page's options.
  */
 
-/** Browsing pages and themes re-reads thousands of tokens: the grouping and the chains' fees are kept this long. */
+/** The ranked pages and the chains' fees are kept this long. */
 const KEPT_MS = 30_000;
+/** Which tokens make an asset and the order of the assets: thousands of tokens are read for it, and the issuers' lists change once a day. */
+const GROUPS_KEPT_MS = 5 * 60_000;
+/** Stock tokens read at a time, about 5 ms. */
+const READ_AT_ONCE = 250;
+/** Ranked pages kept at once: more than a person turns in half a minute. */
+const MAX_PAGES = 100;
 /** Measurements one page asks for (ADR 0007: a look has 10 places for everyone). */
 export const MEASURED_PER_PAGE = 5;
 /** A new strategy's fee limit, %, as in a placement asked for without one. */
@@ -35,21 +42,35 @@ export interface AssetCatalogDeps extends PlacementDeps {
 
 export class AssetCatalogPages {
   private readonly deps: AssetCatalogDeps;
-  private readonly groups = new Map<AssetKind, { at: number; assets: CatalogAsset[] }>();
+  private readonly groups = new Map<AssetKind, { at: number; assets: Promise<CatalogAsset[]> }>();
+  private readonly pages = new Map<string, { at: number; page: Promise<AssetCatalog> }>();
   private fees: { at: number; usd: Promise<PlacementContext["networkFeeUsd"]> } | null = null;
 
   constructor(deps: AssetCatalogDeps) {
     this.deps = deps;
   }
 
-  private assets(kind: AssetKind, now: number): CatalogAsset[] {
+  private assets(kind: AssetKind, now: number): Promise<CatalogAsset[]> {
     const kept = this.groups.get(kind);
-    if (kept && now - kept.at < KEPT_MS) return kept.assets;
-    const { store } = this.deps;
-    const metals = kind === "commodity" ? COMMODITY_TOKENS.flatMap((c) => store.getToken(c.chain, c.address) ?? []) : [];
-    const assets = catalogAssets(kind, kind === "crypto" ? store.rankedCoins() : [...metals, ...store.stockTokens()]);
+    if (kept && now - kept.at < GROUPS_KEPT_MS) return kept.assets;
+    const assets = this.group(kind);
     this.groups.set(kind, { at: now, assets });
+    assets.catch(() => this.groups.delete(kind));
     return assets;
+  }
+
+  private async group(kind: AssetKind): Promise<CatalogAsset[]> {
+    const { store } = this.deps;
+    if (kind === "crypto") return catalogAssets(kind, store.rankedCoins());
+    const tokens = kind === "commodity" ? COMMODITY_TOKENS.flatMap((c) => store.getToken(c.chain, c.address) ?? []) : [];
+    let at = { chain: "", address: "" };
+    for (;;) {
+      const part = store.stockTokensAfter(at, READ_AT_ONCE);
+      tokens.push(...part);
+      if (part.length < READ_AT_ONCE) return catalogAssets(kind, tokens);
+      at = part.at(-1)!;
+      await nextTurn();
+    }
   }
 
   private networkFees(now: number): Promise<PlacementContext["networkFeeUsd"]> {
@@ -60,9 +81,21 @@ export class AssetCatalogPages {
     return this.fees.usd;
   }
 
-  async page(q: AssetCatalogQuery): Promise<AssetCatalog> {
+  /** A page as ranked at most KEPT_MS ago; asked for twice at once, it is ranked once. */
+  page(q: AssetCatalogQuery): Promise<AssetCatalog> {
     const now = this.deps.now?.() ?? new Date();
-    const all = this.assets(q.kind, now.getTime());
+    const key = JSON.stringify([q.kind, q.theme, q.buyUsd, q.offset, q.limit]);
+    for (const [k, kept] of this.pages) if (now.getTime() - kept.at >= KEPT_MS || this.pages.size > MAX_PAGES) this.pages.delete(k);
+    const kept = this.pages.get(key);
+    if (kept) return kept.page;
+    const page = this.rank(q, now);
+    this.pages.set(key, { at: now.getTime(), page });
+    page.catch(() => this.pages.delete(key));
+    return page;
+  }
+
+  private async rank(q: AssetCatalogQuery, now: Date): Promise<AssetCatalog> {
+    const all = await this.assets(q.kind, now.getTime());
     const shown = all.filter((a) => inTheme(a, q.theme));
     const networkFeeUsd = await this.networkFees(now.getTime());
     // Where the money lands isn't asked: moving it between chains is not counted, as in a placement without a deposit.
@@ -75,14 +108,24 @@ export class AssetCatalogPages {
       networkFeeUsd,
       fundingPct,
     };
-    const ranked = shown.slice(q.offset, q.offset + q.limit).map((asset) => {
+    const ranked: { asset: CatalogAsset; tokens: PlacementToken[]; options: ReturnType<typeof rankTokens> }[] = [];
+    for (const grouped of shown.slice(q.offset, q.offset + q.limit)) {
+      // The tokens as they are now: a halt since the grouping counts.
+      const asset = { ...grouped, tokens: grouped.tokens.map((t) => this.deps.store.getToken(t.chain, t.address) ?? t) };
       const tokens = asset.tokens.map(placementToken);
-      return { asset, tokens, options: rankTokens(this.deps, tokens, ctx) };
-    });
+      ranked.push({ asset, tokens, options: rankTokens(this.deps, tokens, ctx) });
+      // Between rows everything else gets its turn: a page is up to 150 options, and the engine runs on this thread.
+      await nextTurn();
+    }
     this.measure(
       ranked.map((r) => r.options),
       ctx,
     );
+    const rows: AssetCatalog["rows"] = [];
+    for (const r of ranked) {
+      rows.push(catalogRow(r.asset, explainRanked(this.deps, r.tokens, r.options, ctx), q.buyUsd));
+      await nextTurn();
+    }
     const themes = THEMES_OF_KIND[q.kind].map((theme) => ({ theme, count: all.filter((a) => a.theme === theme).length }));
     const crypto = q.kind === "crypto";
     return {
@@ -90,7 +133,7 @@ export class AssetCatalogPages {
       theme: q.theme ?? null,
       buyUsd: q.buyUsd,
       themes: themes.filter((t) => t.count > 0),
-      rows: ranked.map((r) => catalogRow(r.asset, explainRanked(this.deps, r.tokens, r.options, ctx), q.buyUsd)),
+      rows,
       total: shown.length,
       session: crypto ? null : isUsMarketOpen(now) ? "open" : "closed",
       fundsAsOf: crypto ? null : this.deps.funds.asOf(),

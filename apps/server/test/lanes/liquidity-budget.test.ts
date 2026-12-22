@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, type App } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { MEASURE_BUDGET, MeasureBudget, measureCost, providerOf } from "../../src/engine/liquidity-budget.ts";
+import { LOOKED_SHARE, MEASURE_BUDGET, MeasureBudget, measureCost, providerOf } from "../../src/engine/liquidity-budget.ts";
 
 // The measurer's share of each provider (ADR 0007): a pace per minute and a cap per day, kept across restarts.
 
@@ -75,6 +75,16 @@ describe("daily cap", () => {
     expect(b.waitMs("jupiter", 9, later)).toBe(0);
     expect(b.waitMs("jupiter", 25, later)).toBe(midnight - later);
     expect(b.waitMs("jupiter", 25, midnight)).toBe(0);
+  });
+
+  it("a look stops short of the cap: the rest of the day is kept for baskets and tokens about to be bought", () => {
+    const b = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const { perDay } = MEASURE_BUDGET.evm;
+    b.spend("evm", perDay * LOOKED_SHARE, T0);
+    const later = T0 + 12 * 60 * 60_000;
+    expect(b.waitMs("evm", 30, later, { looked: true })).toBe(Date.parse("2026-12-20T00:00:00Z") - later);
+    expect(b.waitMs("evm", 30, later)).toBe(0);
+    expect(perDay * (1 - LOOKED_SHARE)).toBeGreaterThanOrEqual(1_200);
   });
 
   it("is kept across a restart", () => {

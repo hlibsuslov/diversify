@@ -295,6 +295,13 @@ export class Store {
   stockTokens(): Token[] {
     return (this.db.prepare("SELECT * FROM tokens WHERE asset_class = 'stock' ORDER BY chain, address").all() as Row[]).map(tokenRow);
   }
+  /** Part of `stockTokens`, for a reader that lets others in between: `limit` of them after `at` in the same order. */
+  stockTokensAfter(at: { chain: string; address: string }, limit: number): Token[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tokens WHERE asset_class = 'stock' AND (chain, address) > (?, ?) ORDER BY chain, address LIMIT ?")
+      .all(at.chain, at.address, limit);
+    return (rows as Row[]).map(tokenRow);
+  }
   /** The coins CoinGecko ranks and matched to this very contract, by rank. */
   rankedCoins(): Token[] {
     const rows = this.db.prepare("SELECT * FROM tokens WHERE asset_class = 'crypto' AND mcap_rank IS NOT NULL ORDER BY mcap_rank, chain, address").all();

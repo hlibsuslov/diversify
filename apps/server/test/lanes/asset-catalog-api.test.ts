@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
 import { type App, createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
+import { AssetCatalogPages } from "../../src/engine/asset-catalog.ts";
 
 let dir: string;
 let app: App;
@@ -124,6 +125,35 @@ describe("GET /api/assets/catalog", () => {
         .sort(),
     ).toEqual(["foreign_listing", "halted"]);
     expect(app.liquidity.pending()).toBe(1);
+  });
+
+  it("the same page asked again soon is not ranked again; another buy size, or half a minute later, is", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    seed("bsc", addr(1), "NVDAon", "NVDA");
+    const read = vi.spyOn(app.store, "getKv");
+    const ranked = async (query: string) => {
+      read.mockClear();
+      await catalog(query);
+      return read.mock.calls.some(([key]) => key === `tradability:bsc:${addr(1)}`);
+    };
+    expect([await ranked("kind=stock"), await ranked("kind=stock"), await ranked("kind=stock&buyUsd=50")]).toEqual([true, false, true]);
+    vi.setSystemTime(Date.now() + 31_000);
+    expect(await ranked("kind=stock")).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("a page leaves the event loop free between its rows", async () => {
+    for (let i = 0; i < 20; i++) seed("bsc", addr(100 + i), `T${i}on`, `T${i}`);
+    let turns = 0;
+    const { store, chains, prices } = app;
+    const page = new AssetCatalogPages({ store, chains, prices, funds: app.catalog.funds }).page({ kind: "stock", buyUsd: 10, offset: 0, limit: 20 });
+    let done = false;
+    void page.then(() => (done = true));
+    while (!done) {
+      await new Promise((r) => setImmediate(r));
+      turns++;
+    }
+    expect(turns).toBeGreaterThanOrEqual(20);
   });
 
   it("refuses a query it can't answer", async () => {
