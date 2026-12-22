@@ -58,7 +58,7 @@ test("phone: a liquidity chip opens its table inside a 360 px screen, in the fin
   await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();
   const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
   await finder.getByRole("radio", { name: t("baskets.finder.kinds.commodity") }).click();
-  await finder.getByRole("button", { name: /^XAU/ }).click();
+  await finder.getByRole("button", { name: /^XAUt/ }).click();
   await finder.getByRole("button", { name: label("Deep · up to $10K+"), exact: true }).tap();
   await insideScreen(label("Deep · up to $10K+"));
   expect(await overflow(), "the finder scrolls sideways").toBeLessThanOrEqual(0);

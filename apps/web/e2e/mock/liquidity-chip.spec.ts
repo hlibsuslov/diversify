@@ -20,7 +20,7 @@ async function openGold(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.finder.title") });
   await dialog.getByRole("radio", { name: t("baskets.finder.kinds.commodity") }).click();
-  await dialog.getByRole("button", { name: /^XAU/ }).click();
+  await dialog.getByRole("button", { name: /^XAUt/ }).click();
   await expect(dialog.getByTestId("placement-result")).toBeVisible();
   return dialog;
 }

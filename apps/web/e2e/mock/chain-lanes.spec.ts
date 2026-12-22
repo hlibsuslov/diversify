@@ -411,6 +411,8 @@ test("basket: a token on a second chain is answered with the same company on the
   const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
   await finder.getByLabel(t("baskets.finder.searchLabel")).fill("TSLA");
   await finder.getByRole("button", { name: /^TSLA/ }).first().click();
+  // The finder opens at the row's own $2.50, where Ethereum's fee rules it out; at $10 it can be added.
+  await finder.getByLabel(t("baskets.finder.buy")).fill("10");
   await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
 
   const added = basketRow(dialog, 3);
