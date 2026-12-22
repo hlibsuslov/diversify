@@ -69,6 +69,8 @@ interface Sent {
   landsAt: number | null;
   landed: boolean;
   left: boolean;
+  /** Nodes that are behind say it is over, whatever became of it. */
+  hidden: boolean;
 }
 
 const isForward = (p: Record<string, string>) => p.type === "transfer" || p.type === "sweep";
@@ -111,7 +113,16 @@ class Net {
     const jobs =
       sweep.length > 0 ? sweep.map((a) => `transfer:>${a}`) : [`${payload.type}:${payload.assetIn ?? ""}>${payload.assetOut ?? payload.asset ?? ""}`];
     this.widest = Math.max(this.widest, sweep.length);
-    this.txs.set(signed.hash, { signed, payload, jobs, validUntil: Date.now() + VALID_MS, landsAt: null, landed: false, left: false });
+    this.txs.set(signed.hash, {
+      signed,
+      payload,
+      jobs,
+      validUntil: Date.now() + VALID_MS,
+      landsAt: null,
+      landed: false,
+      left: false,
+      hidden: !this.calm && this.rand() < 0.15,
+    });
     return signed;
   }
 
@@ -169,6 +180,7 @@ class Net {
 
   async status(signed: SignedTx, watch?: { owner: string; asset: string }) {
     const t = this.txs.get(signed.hash);
+    if (t?.hidden && !this.calm) return { state: "expired" as const };
     if (!t?.landed) return t && t.validUntil > Date.now() ? { state: "pending" as const } : { state: "expired" as const };
     return this.real.status(signed, watch);
   }
@@ -179,7 +191,7 @@ class Net {
   }
 }
 
-async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boolean; oneByOne?: boolean }) {
+async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boolean; oneByOne?: boolean; killAt?: number }) {
   const rand = random(seed);
   const chain = app.chains.mock;
   chain.maxParallelBuys = o.oneByOne ? 1 : 4;
@@ -211,8 +223,9 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
   vi.spyOn(chain, "provesNeverLanded").mockImplementation((s) => net.neverLands(s));
 
   /** One life of the process: after its death nothing it still waits for comes back, and it writes nothing more. */
-  const life = () => {
-    const self = { dead: false, killIn: net.calm || rand() < 0.5 ? Infinity : Math.floor(rand() * 60) };
+  const life = (killAt?: number) => {
+    const self = { dead: false, killIn: Infinity };
+    self.killIn = killAt ?? (net.calm || rand() < 0.5 ? Infinity : Math.floor(rand() * 60));
     const dying = () => {
       if (self.dead) throw new Killed();
       if (--self.killIn <= 0) {
@@ -261,8 +274,9 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     return { self, executor };
   };
 
-  let now = life();
   let lives = 1;
+  if (o.killAt !== undefined) net.calm = true; // only the kill goes wrong
+  let now = life(o.killAt);
   const active = () =>
     app.store.listExecutions({ limit: 200, offset: 0 }).items.filter((e) => ["pending", "quoted", "simulated", "signed", "submitted"].includes(e.status));
   const checkAll = async () => {
@@ -348,6 +362,14 @@ describe("parallel legs under random interleavings", () => {
     "seed %i, forwards sharing transactions: the same, and each token leaves once",
     async (seed) => {
       note(await run(seed + 100, { legs: [4, 8, 10][seed % 3]!, short: seed % 7 === 0, sweep: true, oneByOne: seed % 4 === 0 }));
+    },
+    60_000,
+  );
+  // Three buys and their shared transfer write about 40 times.
+  it.each(Array.from({ length: 48 }, (_, i) => i + 1))(
+    "killed at write %i of a batch: it ends as if nothing happened",
+    async (killAt) => {
+      await run(500, { legs: 4, sweep: true, killAt });
     },
     60_000,
   );

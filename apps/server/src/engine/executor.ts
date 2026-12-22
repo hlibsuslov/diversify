@@ -80,7 +80,11 @@ export class DeferError extends SkipError {
 /** The wallet lacks the chain coin for fees or account rent: wait for it instead of failing. */
 export class WaitForGasError extends Error {}
 /** Only what other work of the wallet has claimed makes its money short: a moment later that work has settled (ADR 0015). */
-class WaitForWalletError extends Error {}
+class WaitForWalletError extends Error {
+  constructor() {
+    super("Waiting for the other work of this batch");
+  }
+}
 /** Stopped at the last look before the key was used. */
 class NotSignedError extends Error {}
 
@@ -1145,7 +1149,7 @@ export class Executor {
       if (this.sharing.has(e.id)) {
         // What it buys is another buy's input: it goes on once the batch in flight is over, and is quoted anew then.
         this.setParams(e, { runAlone: true });
-        throw new WaitForWalletError("Waiting for the other buys of the batch: this one goes through a conversion");
+        throw new WaitForWalletError();
       }
       const turned = this.saveWithParams(
         e,
@@ -1622,7 +1626,7 @@ export class Executor {
       if ((input > 0n && (held ?? native - reserve) - input < amount) || (e.assetIn !== NATIVE && fees > 0n && native - fees < needed)) {
         // One settled during the read: its end has been announced already, and this buy may go on.
         if ([...before.keys()].some((id) => !after.has(id))) this.wake();
-        throw new WaitForWalletError("Waiting for the other buys of the batch: they have claimed the wallet's money");
+        throw new WaitForWalletError();
       }
     }
     const claim = (n: bigint) => this.claimed.set(e.id, { walletId: wallet.id, asset: e.assetIn, amount: n, coin });
@@ -2163,7 +2167,7 @@ export class Executor {
     const others = [...new Map([...before, ...this.claims(wallet.id, first.id)])].filter(([id]) => !ids.has(id)).map(([, c]) => c);
     const taken = others.reduce((sum, c) => sum + c.coin + (c.asset === NATIVE ? c.amount : 0n), 0n);
     if (native - taken < coin) {
-      if (taken > 0n) throw new WaitForWalletError("Waiting for the other work of the batch: it has claimed the wallet's coin");
+      if (taken > 0n) throw new WaitForWalletError();
       return this.release(rows, null, true); // really short: alone, each opens one account and waits for the coin as before
     }
     for (const [i, e] of rows.entries())

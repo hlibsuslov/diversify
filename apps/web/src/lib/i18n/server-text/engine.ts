@@ -487,6 +487,8 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Not signed: {why:say}", "Не підписано: {why}"],
   ["Signed, not sent: {why:say}", "Підписано, але не надіслано: {why}"],
+  ["Waiting for the other work of this batch", "Чекаємо на інші операції цієї закупівлі", "Waiting for the rest of this batch"],
+  ["Goes in a transaction of its own: {why:say}", "Піде окремою транзакцією: {why}"],
   [
     "In-flight execution without a pending transaction",
     "Операція без транзакції. Перевірте гаманець в оглядачі мережі.",
