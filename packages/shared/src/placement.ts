@@ -178,6 +178,32 @@ export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "
   return "crypto";
 }
 
+/** The smallest order a token's market takes, as data: where it comes from and when it was read. */
+export const MinBuy = z.object({ usd: z.number().positive(), reason: z.string(), source: z.string(), measuredAt: z.string() });
+export type MinBuy = z.infer<typeof MinBuy>;
+
+/**
+ * Markets that refuse small orders. Ondo on Solana: Jupiter's order venue, its only market there, answers "Ondo swaps have a minimum
+ * size of $1 USD" to an order that names a wallet, while the same request without a wallet still shows a price at $0.30 and $0.50
+ * (SLVon, CPERon, PPLTon, PALLon, USOon, SGOVon, TLTon). A quote under the minimum is therefore no proof of anything.
+ */
+const MIN_BUYS: readonly (MinBuy & { provider: string; chain: ChainKey })[] = [
+  {
+    provider: "ondo",
+    chain: "solana",
+    usd: 1,
+    reason: "The market makers take orders from $1",
+    source: "GET api.jup.ag/swap/v2/order with a taker",
+    measuredAt: "2026-12-22",
+  },
+];
+
+/** The smallest buy a token's market takes, or null when none is known. The engine holds a smaller slice until it reaches it. */
+export function minBuyOf(t: { chain: ChainKey; stock: { provider: string } | null }): MinBuy | null {
+  const m = MIN_BUYS.find((x) => x.chain === t.chain && x.provider === t.stock?.provider);
+  return m ? { usd: m.usd, reason: m.reason, source: m.source, measuredAt: m.measuredAt } : null;
+}
+
 /**
  * What buying at one assessed size costs, one way, %: the larger of half the quoted round trip and the venue's own price impact for
  * the buy. A DCA only buys, and the two legs of a thin market are not symmetric (measured 2026-12-17: Wormhole UNI on Solana at
@@ -390,6 +416,7 @@ export const PlacementWhyCode = z.enum([
   // fails
   "unverified",
   "halted",
+  "foreign_listing",
   "chain_off",
   "bridged",
   "unreachable",
@@ -399,6 +426,7 @@ export const PlacementWhyCode = z.enum([
   "small_pools",
   "costly",
   "network_fee",
+  "below_minimum",
   // can't be told yet
   "not_measured",
   "outdated",
@@ -410,14 +438,18 @@ export const PlacementWhyCode = z.enum([
 ]);
 export type PlacementWhyCode = z.infer<typeof PlacementWhyCode>;
 
+/**
+ * `usd`: too_large, the largest size that fills within the limit; network_fee, the smallest buy that fits the fee limit; below_minimum,
+ * the smallest order the market takes; small_pools, the pools; costly and the rest, null. `pct`: costly, what the buy costs one way.
+ */
+export const PlacementWhy = z.object({ code: PlacementWhyCode, usd: z.number().nullable(), pct: z.number().nullable(), text: z.string() });
+export type PlacementWhy = z.infer<typeof PlacementWhy>;
+
 /** One line of the chain comparison: the ranking, and what the owner needs to see why (docs/ASSET_PLACEMENT.md, "The comparison"). */
 export const PlacementOption = RankedPlacement.extend({
   state: PlacementState,
-  /**
-   * Null for best and fine. `usd`: too_large, the largest size that fills within the limit; network_fee, the smallest buy that fits the
-   * fee limit; small_pools, the pools; costly and the rest, null. `pct`: costly, what the buy costs one way.
-   */
-  why: z.object({ code: PlacementWhyCode, usd: z.number().nullable(), pct: z.number().nullable(), text: z.string() }).nullable(),
+  /** Null for best and fine. */
+  why: PlacementWhy.nullable(),
   /** false: a bridged or wrapped copy; null: not known (most crypto). */
   native: z.boolean().nullable(),
   /** The largest measured size, from this buy up, that costs at most COMFORT_COST_PCT; null when this buy doesn't, or isn't measured. */
