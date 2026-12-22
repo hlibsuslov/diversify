@@ -9,6 +9,7 @@ import type { EventBus } from "./events.ts";
 import { addScanGap, openMoveOn, scanGaps, type ScanGap } from "./scan-gaps.ts";
 import { flyingOn, walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
+import { loopFailed, type Pulse, Steps } from "./loop.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
 import { toDepositView } from "./trace.ts";
@@ -132,6 +133,7 @@ const IDLE_WALLET_SCAN_MS = 10 * 60_000;
 export class DepositMonitor {
   private timers = new Map<ChainKey, NodeJS.Timeout>();
   private running = new Set<ChainKey>();
+  private readonly steps = new Steps();
   private inflight = new Set<Promise<unknown>>();
   private states = new Map<ChainKey, ChainState>();
   private pending = new Map<string, { base: string | null; cursor: string; probe: string | null }>();
@@ -153,8 +155,20 @@ export class DepositMonitor {
   private catalog: TokenCatalog;
   private pollMs: number;
   private pollIdleMs: number;
+  private onCredited: () => void;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; pollMs: number; pollIdleMs?: number }) {
+  constructor(deps: {
+    store: Store;
+    chains: ChainRegistry;
+    bus: EventBus;
+    prices: PriceService;
+    catalog: TokenCatalog;
+    pollMs: number;
+    pollIdleMs?: number;
+    /** A deposit that counts was stored, with its credits: what spends them can start now. */
+    onCredited?: () => void;
+  }) {
+    this.onCredited = deps.onCredited ?? (() => undefined);
     this.catalog = deps.catalog;
     this.store = deps.store;
     this.chains = deps.chains;
@@ -171,7 +185,13 @@ export class DepositMonitor {
       this.state(chain).lastActiveAt = Date.now();
       this.schedule(chain, 0);
     }
-    this.watcher = setInterval(() => this.wakeNewWallets(), NEW_WALLET_CHECK_MS);
+    this.watcher = setInterval(() => {
+      try {
+        this.wakeNewWallets();
+      } catch (err) {
+        loopFailed(this.bus, "deposit_scan")(err);
+      }
+    }, NEW_WALLET_CHECK_MS);
     this.watcher.unref();
   }
 
@@ -192,11 +212,18 @@ export class DepositMonitor {
     if (this.inflight.size === 0) this.flushCursors();
   }
 
-  /** Scans a chain soon and keeps it at the fast rate for a while (a wallet was added, the owner is looking). */
-  boost(chain: ChainKey): void {
+  /** Scans a chain soon and keeps it at the fast rate for a while (a wallet was added, the owner is looking). False: not now (see kick). */
+  boost(chain: ChainKey): boolean {
     const state = this.state(chain);
     state.lastActiveAt = Date.now();
-    this.kick(chain);
+    return this.kick(chain);
+  }
+
+  /** Each chain's last finished tick, and its oldest wallet scan still open, epoch ms. */
+  pulses(): (Pulse & { chain: ChainKey })[] {
+    return (Object.keys(CHAINS) as ChainKey[])
+      .filter((chain) => this.chains.enabled(chain))
+      .map((chain) => ({ chain, lastTickAt: this.state(chain).lastTickAt, openSince: this.steps.oldest(`${chain}:`) }));
   }
 
   /** Per-chain progress for readiness checks and the status endpoint. */
@@ -273,8 +300,13 @@ export class DepositMonitor {
   }
 
   private async loop(chain: ChainKey): Promise<void> {
-    const result = await this.tick(chain, { scheduled: true }).catch((): TickResult => ({ ok: false, behind: false }));
-    this.schedule(chain, this.delayAfter(chain, result));
+    let delay = this.pollIdleMs;
+    try {
+      delay = this.delayAfter(chain, await this.tick(chain, { scheduled: true }));
+    } catch (err) {
+      loopFailed(this.bus, "deposit_scan")(err);
+    }
+    this.schedule(chain, delay);
   }
 
   private delayAfter(chain: ChainKey, result: TickResult): number {
@@ -284,12 +316,18 @@ export class DepositMonitor {
     return nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: result.behind, active, errorStreak: s.errorStreak });
   }
 
-  /** Brings a chain's next scan forward to now. */
-  private kick(chain: ChainKey): void {
-    if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return;
+  /**
+   * Brings a chain's next scan forward to now; false when it can't: one is running, or every wallet failed and waits for its next try
+   * (a wake-up must not wear that wait down; the chain's own timer ends with it).
+   */
+  private kick(chain: ChainKey): boolean {
+    if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return false;
+    const wallets = this.depositWallets(chain);
+    if (wallets.length > 0 && wallets.every((w) => (this.failing.get(w.id)?.nextAt ?? 0) > Date.now())) return false;
     const timer = this.timers.get(chain);
     if (timer) clearTimeout(timer);
     this.schedule(chain, 0);
+    return true;
   }
 
   /**
@@ -349,7 +387,8 @@ export class DepositMonitor {
           ...(onThisChain.some((s) => this.store.lanesOf(s).length > 0) ? StableCoin.options.flatMap((c) => laneCoinAddress(chain, c) ?? []) : []),
         ]);
       }
-      const safe = await driver.getSafeHeight();
+      const safe = await this.steps.take(`${chain}:height`, () => driver.getSafeHeight());
+      if (safe === undefined) throw new Error("The question for the newest block does not return");
       this.chains.reportOk(chain, safe);
       state.told = null;
       // Wallets whose strategies are all off, with nothing of theirs in flight, are scanned every IDLE_WALLET_SCAN_MS:
@@ -368,7 +407,8 @@ export class DepositMonitor {
         if (scheduled && failure?.nextAt && Date.now() < failure.nextAt && wallets.some((w) => !this.failing.has(w.id))) continue;
         this.lastScanAt.set(wallet.id, Date.now());
         try {
-          const left = await this.scanWallet(wallet, safe);
+          const left = await this.steps.take(`${chain}:${wallet.id}`, () => this.scanWallet(wallet, safe));
+          if (left === undefined) throw new Error("The scan of this wallet does not return");
           if (left > 0n) {
             behind = true;
             this.lastScanAt.delete(wallet.id); // it only catches up if it is scanned on, idle or not
@@ -551,11 +591,12 @@ export class DepositMonitor {
       }
       return out;
     });
-    if (gap) await this.warnUnchecked(wallet, gap);
     this.pending.delete(wallet.id);
     this.persistedAt.set(wallet.id, Date.now());
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
+    if (rows.some((d) => d.status === "confirmed")) this.onCredited();
 
+    if (gap) await this.warnUnchecked(wallet, gap);
     this.warnUnexplained(wallet, result);
     for (const d of rows) {
       const ours = own.get(d.id);
@@ -676,6 +717,7 @@ export class DepositMonitor {
       planDeposit(this.store, wallet, d); // pots fed by simulated deposits are always spent as paper trades
       return d;
     });
+    this.onCredited();
     void this.announce(wallet, row);
     return row;
   }

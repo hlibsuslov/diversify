@@ -827,6 +827,26 @@ describe("a wallet further behind than the nodes keep logs", () => {
     expect(scanGaps(app.store)).toEqual([]);
   });
 
+  it("a stored deposit wakes what spends it at once, whatever another wallet or the notice of the gap waits for", async () => {
+    await start(logsOf(KEPT), refusesLogs);
+    wallet("w0", SECOND);
+    wallet();
+    strategy();
+    await outage(20_000n, () => arrive(101_005_000n, 25n));
+    arrive(world.head - 100n, 3n);
+    const scan = app.chains.get("bsc").scanDeposits.bind(app.chains.get("bsc"));
+    vi.spyOn(app.chains.get("bsc"), "scanDeposits").mockImplementation((a, ...rest) => (a === SECOND ? Promise.reject(new Error("down")) : scan(a, ...rest)));
+    let answer = (_: string) => {};
+    vi.spyOn(app.catalog, "symbol").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const wake = vi.spyOn(app.scheduler, "wake");
+    const run = tick();
+    await vi.waitFor(() => expect(credited()).toBe(3n * E18), 15_000);
+    await vi.waitFor(() => expect(wake).toHaveBeenCalled());
+    answer("USDT");
+    await run;
+    expect(events("monitor.unchecked")).toHaveLength(1);
+  });
+
   it("a coin whose balance could not be read keeps the gap, and each coin is dismissed by itself", async () => {
     await start(logsOf(KEPT), refusesLogs);
     wallet();
@@ -951,6 +971,53 @@ describe("a wallet further behind than the nodes keep logs", () => {
       await outage(397_000n);
       await tick();
       expect(position()).toBe(world.head - 15n);
+    });
+
+    it("neither that wallet nor one that keeps failing is scanned again by a wake-up before its next try is due", async () => {
+      let down = false;
+      await start((p) => {
+        if (down) throw new RpcError("upstream is overloaded", -32000);
+        return logsOf(KEPT)(p);
+      }, refusesLogs);
+      wallet();
+      app.store.insertWallet({ id: "e1", chain: "ethereum", address: SECOND, label: "ETH", role: "deposit", secret: new Uint8Array(1) });
+      const id = move("RECOVERY_REQUIRED");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await outage(20_000n);
+        const scans = vi.spyOn(app.chains.get("bsc"), "scanDeposits");
+        app.monitor.start();
+        const wakeOften = async () => {
+          for (let i = 0; i < 10; i++) {
+            app.monitor.boost("bsc");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        };
+        const settled = (tries: number) =>
+          vi.waitFor(() => expect(app.monitor.syncStatus().find((c) => c.chain === "bsc")!.state + scans.mock.calls.length).toBe(`error${tries}`), 15_000);
+        await settled(1);
+        await wakeOften();
+        expect(scans).toHaveBeenCalledTimes(1);
+        // Another wallet is read when woken; this one still waits for its turn.
+        wallet("w2", SECOND);
+        await wakeOften();
+        await vi.waitFor(() => expect(position("w2")).toBe(world.head - 15n));
+        expect(scans.mock.calls.filter(([a]) => a === WALLET)).toHaveLength(1);
+        app.store.db.prepare("DELETE FROM wallets WHERE id = 'w2'").run();
+        // The move is over and the node fails now: due again after the wait, then held back the same way.
+        setState(id, "FAILED");
+        down = true;
+        vi.setSystemTime(Date.now() + 60 * 60_000);
+        const before = scans.mock.calls.length;
+        expect(app.monitor.boost("bsc")).toBe(true);
+        await settled(before + 1);
+        await wakeOften();
+        expect(scans).toHaveBeenCalledTimes(before + 1);
+      } finally {
+        app.monitor.stop();
+        await app.monitor.drain(5_000);
+        vi.useRealTimers();
+      }
     });
 
     it("blocks that can be read are scanned as ever", async () => {

@@ -13,6 +13,7 @@ import { relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
+import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
 import { gasUsdOf, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
@@ -314,8 +315,8 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
 
 export class LaneFunder {
   private deps: LaneFunderDeps;
-  private timer: NodeJS.Timeout | null = null;
-  private stopped = true;
+  private loop: Loop | null = null;
+  private readonly steps = new Steps();
   private running: Promise<unknown> | null = null;
 
   constructor(deps: LaneFunderDeps) {
@@ -330,18 +331,25 @@ export class LaneFunder {
   }
 
   start(intervalMs = TICK_MS): void {
-    this.stopped = false;
-    const loop = () => {
-      if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
-    };
-    loop();
+    this.loop = new Loop({ every: intervalMs, run: () => this.tick(), onError: loopFailed(this.deps.bus, "lane_funder") });
+    this.loop.start();
   }
 
   stop(): void {
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.loop?.stop();
+  }
+
+  /** Its last finished round and its oldest open step, epoch ms. */
+  pulse(): Pulse {
+    return { lastTickAt: this.loop?.endedAt || null, openSince: this.steps.oldest() };
+  }
+
+  /**
+   * A deposit was split between lanes: what one owes another is looked at now. Only a deposit wakes it: a transfer that failed or was
+   * refunded waits for the next tick, so it can't start again in a circle.
+   */
+  wake(): void {
+    this.loop?.wake();
   }
 
   async drain(timeoutMs: number): Promise<void> {
@@ -396,47 +404,49 @@ export class LaneFunder {
         `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
       );
     }
-    for (const { id } of this.store.listStrategies()) {
-      let settled: { strategy: StrategyRow; groups: Group[] } | null;
+    for (const { id } of this.store.listStrategies()) await this.steps.take(id, () => this.fundStrategy(id, out));
+    return out;
+  }
+
+  private async fundStrategy(id: string, out: FunderOutcome[]): Promise<void> {
+    let settled: { strategy: StrategyRow; groups: Group[] } | null;
+    try {
+      settled = await this.settleBooks(id);
+    } catch (err) {
+      // Nothing of this strategy moves this round: a part of a dust deposit must never be bridged.
+      this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
+        strategyId: id,
+      });
+      return;
+    }
+    const cc = this.store.getSettings().crossChain;
+    if (!settled || !cc.enabled || !cc.autoLanes) return;
+    const { strategy, groups } = settled;
+    const lanes = this.store.lanesOf(strategy);
+    const chains = strategyChains(this.store, strategy);
+    let short: Map<string, PotNeed>;
+    try {
+      short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
+    } catch (err) {
+      // A threshold lane's need can't be told: nothing of this strategy moves before it can.
+      this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {
+        strategyId: strategy.id,
+      });
+      return;
+    }
+    for (const group of groups) {
+      // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
+      if (!chains.includes(group.toChain)) continue;
       try {
-        settled = await this.settleBooks(id);
+        out.push(await this.fund(strategy, lanes, group, shortfallOf(short, group)));
       } catch (err) {
-        // Nothing of this strategy moves this round: a part of a dust deposit must never be bridged.
-        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
-          strategyId: id,
-        });
-        continue;
-      }
-      const cc = this.store.getSettings().crossChain;
-      if (!settled || !cc.enabled || !cc.autoLanes) continue;
-      const { strategy, groups } = settled;
-      const lanes = this.store.lanesOf(strategy);
-      const chains = strategyChains(this.store, strategy);
-      let short: Map<string, PotNeed>;
-      try {
-        short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
-      } catch (err) {
-        // A threshold lane's need can't be told: nothing of this strategy moves before it can.
-        this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {
+        this.deps.bus.logThrottled(`lanes.fund:${group.key}`, 60_000, "warn", "lanes.funder", `Lane transfer failed to start: ${errorMessage(err)}`, {
           strategyId: strategy.id,
         });
-        continue;
+        out.push(this.later(strategy, group, { reason: `An error: ${errorMessage(err)}`, wait: waitRecord("other") }, "blocked"));
       }
-      for (const group of groups) {
-        // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
-        if (!chains.includes(group.toChain)) continue;
-        try {
-          out.push(await this.fund(strategy, lanes, group, shortfallOf(short, group)));
-        } catch (err) {
-          this.deps.bus.logThrottled(`lanes.fund:${group.key}`, 60_000, "warn", "lanes.funder", `Lane transfer failed to start: ${errorMessage(err)}`, {
-            strategyId: strategy.id,
-          });
-          out.push(this.later(strategy, group, { reason: `An error: ${errorMessage(err)}`, wait: waitRecord("other") }, "blocked"));
-        }
-      }
-      pruneOutcomes(this.store, strategy.id);
     }
-    return out;
+    pruneOutcomes(this.store, strategy.id);
   }
 
   /**

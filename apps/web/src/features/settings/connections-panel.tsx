@@ -164,12 +164,11 @@ function Hint({ children }: { children: ReactNode }) {
   return <p className="text-xs text-muted-foreground">{children}</p>;
 }
 
-/** Jupiter's request spacing with and without a key (the engine's own pacing, JUPITER_MIN_INTERVAL_MS); a buy needs a quote and a swap build. */
+/** How fast Jupiter lets the engine swap: without a key 5 swap builds per 10 s (measured 2026-12-22), which is its documented rate over time. */
 function JupiterPace({ keyed }: { keyed: boolean }) {
   const t = useT();
-  const s = (ms: number) => formatDecimal(ms / 1000, 1);
-  const vars = { keyless: s(JUPITER_MIN_INTERVAL_MS.keyless), keyed: s(JUPITER_MIN_INTERVAL_MS.keyed), perBuy: s(2 * JUPITER_MIN_INTERVAL_MS.keyless) };
-  return <Hint>{t(keyed ? "settings.connections.items.jupiter.speedKeyed" : "settings.connections.items.jupiter.speedKeyless", vars)}</Hint>;
+  if (keyed) return <Hint>{t("settings.connections.items.jupiter.speedKeyed")}</Hint>;
+  return <Hint>{t("settings.connections.items.jupiter.speedKeyless", { keyless: formatDecimal(JUPITER_MIN_INTERVAL_MS.keyless / 1000, 1) })}</Hint>;
 }
 
 function KeyRow({ item }: { item: ProviderItem }) {

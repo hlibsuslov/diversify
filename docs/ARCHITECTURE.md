@@ -273,7 +273,7 @@ Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 bl
 all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Data sources) avoids it.
 
 One wallet that can't be read does not make its chain fail: the other wallets are scanned at the normal pace, and the warning and the
-stuck list name that wallet; it is tried again with growing pauses. `/api/ready` still says no, and an on-demand engine doesn't stop, until every wallet is read.
+stuck list name that wallet; it is tried again with growing pauses, which a wake-up (a look that saw a change, an awaited transfer) does not cut short. `/api/ready` still says no, and an on-demand engine doesn't stop, until every wallet is read.
 
 ### One deposit, from detection to delivery
 
