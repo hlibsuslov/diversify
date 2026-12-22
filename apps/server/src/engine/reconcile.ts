@@ -1,6 +1,6 @@
 import { CASH, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
-import type { ExecutionRow, Store } from "../db/store.ts";
+import type { BatchRow, ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { isStable } from "./prices.ts";
@@ -215,6 +215,24 @@ interface CreditDbRow {
   batch_id: string | null;
 }
 
+/** The stablecoin share a batch left in the wallet, per asset, worked out exactly as the batch split its pot. */
+export function batchCashKept(plan: BatchRow["plan"], strategyChain: ChainKey): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  const legs = plan.legs ?? [];
+  // A share held for its size went back to the pot as a credit instead (scheduler.commitBatch).
+  if (plan.held?.includes(CASH)) return out;
+  // A lane's batch was made on that lane's chain: its stablecoins are that chain's.
+  const chain = plan.lane ?? strategyChain;
+  for (const [asset, amount] of Object.entries((plan as { pot?: Record<string, string> }).pot ?? {})) {
+    if (!isStable(chain, asset)) continue;
+    const parts = splitAmount(BigInt(amount), legs);
+    legs.forEach((leg, i) => {
+      if (leg.token === CASH && parts[i]! > 0n) out.set(asset, (out.get(asset) ?? 0n) + parts[i]!);
+    });
+  }
+  return out;
+}
+
 export function reconcileStrategy(store: Store, strategyId: string): StrategyReconciliation | null {
   const s = store.getStrategy(strategyId);
   if (!s) return null;
@@ -313,17 +331,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   for (const { id } of batches) {
     const batch = store.getBatch(id);
     if (!batch || batch.plan.simulated) continue;
-    const pot = (batch.plan as { pot?: Record<string, string> }).pot ?? {};
-    // A lane's batch was made on that lane's chain: its stablecoins are that chain's.
-    const chain = batch.plan.lane ?? s.chain;
-    for (const [asset, amount] of Object.entries(pot)) {
-      if (!isStable(chain, asset)) continue;
-      const parts = splitAmount(BigInt(amount), batch.plan.legs ?? []);
-      (batch.plan.legs ?? []).forEach((leg, i) => {
-        // A share held for its size went back to the pot as a credit instead (scheduler.commitBatch).
-        if (leg.token === CASH && !batch.plan.held?.includes(CASH) && parts[i]! > 0n) bucket(asset).cashKept += parts[i]!;
-      });
-    }
+    for (const [asset, amount] of batchCashKept(batch.plan, s.chain)) bucket(asset).cashKept += amount;
   }
 
   let balanced = true;

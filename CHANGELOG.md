@@ -129,6 +129,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   vault), with a code, figures and a time, in the panel's data, the API and MCP; it survives a restart.
 - **The bridge fee limit covers the network fee too**: a transfer between a strategy's chains moves only when everything it costs fits.
 - **Chains that owe each other settle it in the books**: only the difference is ever moved, the same coin only.
+- **"Bought" means confirmed**: a deposit's split says "Buying" until then; the API's deposit lists carry a summary of each deposit.
 - **New strategies use the sectioned settings** of a saved strategy: one group at a time with the same list on the left (a
   menu on a phone), opening on the name; "Next" walks name, deposits, what to buy, when and where purchases go; Save opens the
   first group with a problem. The single long form with its summary rail and details list is gone.

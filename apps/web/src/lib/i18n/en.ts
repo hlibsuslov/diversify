@@ -3722,6 +3722,7 @@ export const en = {
       none: "No strategy takes this deposit.",
       scheduled: "Waits for the scheduled buy",
       nextAt: "next buy {at}",
+      buying: "Buying",
       bought: "Bought",
       returned: "Back in the pot: a buy didn't go through",
       held: "Held for transfer",

@@ -256,6 +256,8 @@ export const BridgeOp = z.object({
   approvedBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Lane transfers, in the list: how long this route's last ones took, median seconds. Left out until one has arrived. */
+  usualSec: z.number().int().optional(),
 });
 export type BridgeOp = z.infer<typeof BridgeOp>;
 
