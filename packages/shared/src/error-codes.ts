@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { BridgeState } from "./crosschain.ts";
+import type { SwapFailure } from "./limits.ts";
 import { redactSecrets } from "./redact.ts";
 
 /**
@@ -15,6 +17,36 @@ export type ErrorKind = z.infer<typeof ErrorKind>;
 export const ErrorStage = z.enum(["quote", "check", "simulation", "signing", "sending", "transfer", "network"]);
 export type ErrorStage = z.infer<typeof ErrorStage>;
 
+/** What kind of trouble an error is, as the owner sees it: one icon each in the panel. */
+export const ErrorFamily = z.enum([
+  "route",
+  "liquidity",
+  "market",
+  "reverted",
+  "safety",
+  "funds",
+  "fees",
+  "limit",
+  "access",
+  "bridge",
+  "network",
+  "rate_limit",
+  "provider",
+  "unknown",
+]);
+export type ErrorFamily = z.infer<typeof ErrorFamily>;
+
+/**
+ * What happens next, as the owner reads it: the engine tries again by itself, the attempt is over (nothing more happens to it),
+ * or it waits for the owner. Not the engine's own retry flag: a locked vault is retried, but only the owner unlocks it.
+ */
+export const ErrorNext = z.enum(["retries", "stopped", "needs_you"]);
+export type ErrorNext = z.infer<typeof ErrorNext>;
+
+/** The place in the panel where an error is fixed. */
+export const ErrorFix = z.enum(["rpc", "connections", "cross_chain", "trading_mode", "strategy", "basket", "wallets", "destinations", "vault"]);
+export type ErrorFix = z.infer<typeof ErrorFix>;
+
 export const DvfCode = z.string().regex(/^DVF-[A-Z]{2,3}-\d{3}$/);
 export type DvfCode = z.infer<typeof DvfCode>;
 
@@ -30,18 +62,151 @@ export const ErrorCodeInfo = z.object({
   meaning: z.string(),
   /** One sentence: what the owner can do. */
   action: z.string(),
+  /** What kind of trouble it is, in the owner's words: the panel's icon for it (docs/design/error-display.md). */
+  family: ErrorFamily,
+  /** Where the owner fixes it; null when there is nothing to change. */
+  fixIn: ErrorFix.nullable(),
+  /** What happens next, in the owner's terms. */
+  next: ErrorNext,
+  /** What the original text may carry instead of our code (6001, 0x1771, SlippageToleranceExceeded): found by search. */
+  aliases: z.array(z.string()),
+  /** What else is worth knowing, one line each; most codes need none. */
+  notes: z.array(z.string()),
 });
 export type ErrorCodeInfo = z.infer<typeof ErrorCodeInfo>;
 
-const e = (code: string, kind: ErrorKind, stage: ErrorStage, retryable: boolean, title: string, meaning: string, action: string): ErrorCodeInfo => ({
-  code,
-  kind,
-  stage,
-  retryable,
-  title,
-  meaning,
-  action,
-});
+/** Each code's family, the place it is fixed and what comes next, kept apart so the entries below read as text. */
+const PLACE: Record<string, readonly [ErrorFamily, ErrorFix | null, ErrorNext]> = {
+  "DVF-BUY-001": ["route", "basket", "retries"],
+  "DVF-BUY-002": ["route", "basket", "needs_you"],
+  "DVF-BUY-003": ["route", "strategy", "retries"],
+  "DVF-BUY-004": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-005": ["liquidity", null, "retries"],
+  "DVF-BUY-006": ["reverted", null, "retries"],
+  "DVF-BUY-007": ["reverted", "basket", "retries"],
+  "DVF-BUY-008": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-009": ["liquidity", "basket", "retries"],
+  "DVF-BUY-010": ["market", null, "retries"],
+  "DVF-BUY-011": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-012": ["market", null, "retries"],
+  "DVF-BUY-013": ["liquidity", null, "retries"],
+  "DVF-BUY-014": ["reverted", null, "retries"],
+  "DVF-BUY-015": ["safety", null, "stopped"],
+  "DVF-BUY-016": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-017": ["market", null, "retries"],
+  "DVF-BUY-018": ["market", null, "retries"],
+  "DVF-BUY-019": ["network", null, "retries"],
+  "DVF-BUY-020": ["route", "strategy", "retries"],
+  "DVF-BUY-021": ["liquidity", null, "retries"],
+  "DVF-BUY-022": ["limit", "strategy", "stopped"],
+  "DVF-BUY-023": ["limit", "strategy", "retries"],
+  "DVF-FND-001": ["funds", "wallets", "needs_you"],
+  "DVF-FND-002": ["fees", "wallets", "needs_you"],
+  "DVF-FND-003": ["fees", "strategy", "retries"],
+  "DVF-FND-004": ["limit", "strategy", "retries"],
+  "DVF-FND-005": ["fees", null, "retries"],
+  "DVF-FND-006": ["provider", null, "retries"],
+  "DVF-TX-001": ["access", "vault", "needs_you"],
+  "DVF-TX-002": ["access", "wallets", "needs_you"],
+  "DVF-TX-003": ["access", "trading_mode", "needs_you"],
+  "DVF-TX-004": ["network", null, "retries"],
+  "DVF-TX-005": ["network", "wallets", "retries"],
+  "DVF-TX-006": ["reverted", null, "stopped"],
+  "DVF-TX-007": ["network", null, "retries"],
+  "DVF-TX-008": ["network", null, "retries"],
+  "DVF-TX-009": ["access", "wallets", "needs_you"],
+  "DVF-TX-010": ["access", "wallets", "needs_you"],
+  "DVF-TX-011": ["access", "destinations", "needs_you"],
+  "DVF-TX-012": ["access", "trading_mode", "needs_you"],
+  "DVF-BRG-001": ["bridge", "cross_chain", "needs_you"],
+  "DVF-BRG-002": ["bridge", null, "retries"],
+  "DVF-BRG-003": ["access", "cross_chain", "needs_you"],
+  "DVF-BRG-004": ["bridge", null, "retries"],
+  "DVF-BRG-005": ["bridge", null, "needs_you"],
+  "DVF-BRG-006": ["safety", null, "stopped"],
+  "DVF-BRG-007": ["reverted", null, "stopped"],
+  "DVF-BRG-008": ["bridge", null, "retries"],
+  "DVF-BRG-009": ["bridge", null, "retries"],
+  "DVF-BRG-010": ["bridge", null, "retries"],
+  "DVF-RPC-001": ["rate_limit", "rpc", "retries"],
+  "DVF-RPC-002": ["access", "rpc", "needs_you"],
+  "DVF-RPC-003": ["network", "rpc", "retries"],
+  "DVF-RPC-004": ["network", "rpc", "retries"],
+  "DVF-RPC-005": ["network", "rpc", "stopped"],
+  "DVF-PRV-001": ["rate_limit", "connections", "retries"],
+  "DVF-PRV-002": ["provider", null, "retries"],
+  "DVF-PRV-003": ["access", "connections", "needs_you"],
+  "DVF-PRV-004": ["provider", null, "retries"],
+  "DVF-GEN-000": ["unknown", null, "needs_you"],
+};
+
+/**
+ * What the original texts say instead of our code. The 60xx names and numbers are Jupiter's Swap program errors
+ * (developers.jup.ag/docs/swap/common-errors, read 2026-12-21); -32002 is the Solana RPC's failed preflight check.
+ */
+const ALIASES: Record<string, readonly string[]> = {
+  "DVF-BUY-001": ["NO_ROUTES_FOUND", "COULD_NOT_FIND_ANY_ROUTE", "4008", "NoRouteError"],
+  "DVF-BUY-002": ["TOKEN_NOT_TRADABLE", "4011"],
+  "DVF-BUY-004": ["6001", "0x1771", "SlippageToleranceExceeded", "6017", "0x1781", "INSUFFICIENT_OUTPUT_AMOUNT", "Too little received"],
+  "DVF-BUY-005": ["6016", "SwapNotSupported", "6022", "InvalidFeeWallet", "InvalidProgramAuthority", "NotConsumingFullAmountIn"],
+  "DVF-BUY-006": [
+    "6014",
+    "0x177e",
+    "IncorrectTokenProgramID",
+    "6025",
+    "0x1789",
+    "InvalidTokenAccount",
+    "6015",
+    "TokenProgramNotProvided",
+    "6021",
+    "InvalidOutputTokenAccount",
+  ],
+  "DVF-BUY-007": ["execution reverted", "TRANSFER_FROM_FAILED", "STF"],
+  "DVF-BUY-021": ["TWAP"],
+  "DVF-FND-002": ["gas", "InsufficientFundsForFee", "InsufficientFundsForRent", "account rent"],
+  "DVF-FND-001": ["6024", "0x1788", "InsufficientFunds", "insufficient lamports"],
+  "DVF-TX-004": ["blockhash not found", "block height exceeded"],
+  "DVF-TX-005": ["nonce too low"],
+  "DVF-TX-006": ["6020", "0x1784", "InstructionError"],
+  "DVF-TX-008": ["-32002"],
+  "DVF-BRG-002": ["AMOUNT_TOO_LOW"],
+  "DVF-RPC-001": ["429", "Too Many Requests"],
+  "DVF-RPC-002": ["401", "403", "forbidden"],
+  "DVF-RPC-003": ["8100002", "502", "503", "ECONNRESET", "ECONNREFUSED", "fetch failed"],
+  "DVF-RPC-004": ["timeout", "timed out"],
+};
+
+const NOTES: Record<string, readonly string[]> = {
+  "DVF-BUY-004": [
+    "6001 (0x1771 in hex) is Jupiter's SlippageToleranceExceeded: the swap would have paid less than the quote's minimum.",
+    "Your money stays in the wallet. Caught in simulation it costs nothing; failed on chain, it costs the network fee.",
+    "Usual causes: a fast market, a thin pool, or a limit that is tight for a volatile token.",
+    "Each new try takes a fresh quote, then other venues, then a smaller part. The engine never raises your limit.",
+  ],
+  "DVF-FND-002": ["On Solana every token new to the wallet also needs about 0.002 SOL of account rent, a refundable deposit."],
+  "DVF-TX-006": [
+    "6020 (0x1784) means something else in each program: InvalidProgramAuthority in Jupiter, NotConsumingFullAmountIn in Meteora DLMM Pro. When the error doesn't name its program, its cause is not known.",
+  ],
+};
+
+const e = (code: string, kind: ErrorKind, stage: ErrorStage, retryable: boolean, title: string, meaning: string, action: string): ErrorCodeInfo => {
+  const place = PLACE[code];
+  if (!place) throw new Error(`${code} has no family`);
+  return {
+    code,
+    kind,
+    stage,
+    retryable,
+    title,
+    meaning,
+    action,
+    family: place[0],
+    fixIn: place[1],
+    next: place[2],
+    aliases: [...(ALIASES[code] ?? [])],
+    notes: [...(NOTES[code] ?? [])],
+  };
+};
 
 export const UNKNOWN_ERROR_CODE = "DVF-GEN-000";
 
@@ -80,8 +245,8 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "simulation",
     true,
     "Price moved (slippage)",
-    "The price moved past the quote's minimum before the swap.",
-    "A fresh quote is tried; the slippage limit stays as you set it. Raise it only if this repeats on a thin token.",
+    "The swap would have paid less than your slippage limit allows, so it was refused.",
+    "Usually nothing: it is tried again within the strategy's retry time. If one token keeps failing, try longer first, then raise the limit a little.",
   ),
   e(
     "DVF-BUY-005",
@@ -90,14 +255,14 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     true,
     "A venue in the route failed",
     "A pool inside the route changed since the quote.",
-    "A fresh quote is tried. Nothing to do unless it repeats for hours.",
+    "It is tried again around that venue. Nothing to do unless it repeats for hours.",
   ),
   e(
     "DVF-BUY-006",
     "asset",
     "simulation",
     false,
-    "Token account mismatch",
+    "Token account not ready",
     "A token account is not what the swap expects (token program, not opened).",
     "The token waits. If it repeats, report it with this code.",
   ),
@@ -183,6 +348,78 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "Nothing was sent. Report it with this code; do not switch the check off.",
   ),
   e(
+    "DVF-BUY-016",
+    "market",
+    "check",
+    true,
+    "Quote below the market price",
+    "The best quote pays less for the money than our own prices say, by more than is allowed: your price impact limit, plus the pools' own fees and 1% on an on-chain route.",
+    "Wait for a better quote. On a very small buy the route's fixed cost is the reason: a larger buy passes.",
+  ),
+  e(
+    "DVF-BUY-017",
+    "market",
+    "check",
+    true,
+    "Share price sources disagree",
+    "Two sources give different prices for the share, so neither is trusted.",
+    "Nothing to do: it is checked again until they agree.",
+  ),
+  e(
+    "DVF-BUY-018",
+    "market",
+    "check",
+    true,
+    "Corporate action pending",
+    "A split or a similar change of the share is due, and prices can't be compared until it has applied.",
+    "Nothing to do: the buy runs after it.",
+  ),
+  e(
+    "DVF-BUY-019",
+    "infrastructure",
+    "quote",
+    true,
+    "Quote too old",
+    "Preparing the buy took longer than its quote is good for, so the quote was dropped.",
+    "Nothing to do: a fresh quote is taken. If it repeats, the network node or the quote service is slow.",
+  ),
+  e(
+    "DVF-BUY-020",
+    "asset",
+    "check",
+    true,
+    "Route can't pay your address",
+    "This route can't deliver to the destination directly, and the strategy doesn't allow buying first and sending on.",
+    "Allow buying first and sending on in the strategy's destination, or keep the tokens in the wallet.",
+  ),
+  e(
+    "DVF-BUY-021",
+    "market",
+    "check",
+    true,
+    "Pool price off its average",
+    "The pool pays less than its recent average allows, so the vault would refuse the swap.",
+    "Nothing to do: it is tried again when the price settles.",
+  ),
+  e(
+    "DVF-BUY-022",
+    "config",
+    "check",
+    false,
+    "Strategy switched off",
+    "The strategy was switched off or deleted before this buy ran.",
+    "Switch the strategy on if it should buy. The money stays in the wallet.",
+  ),
+  e(
+    "DVF-BUY-023",
+    "safety",
+    "check",
+    true,
+    "Paused after repeated misses",
+    "Many buys were planned within an hour and none went through, so the strategy pauses for a while.",
+    "Look at what stopped the buys; the strategy goes on by itself after the pause.",
+  ),
+  e(
     "DVF-FND-001",
     "funds",
     "simulation",
@@ -191,7 +428,15 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "The wallet can't pay the amount, the network fee or the account deposit.",
     "Top up the wallet's coin or the network's gas coin.",
   ),
-  e("DVF-FND-002", "funds", "check", true, "Waiting for gas", "The wallet's gas coin is at its reserve.", "Send a little of the network's coin to the wallet."),
+  e(
+    "DVF-FND-002",
+    "funds",
+    "check",
+    true,
+    "No coin for network fees",
+    "The wallet has too little of the network's own coin (SOL, BNB, ETH) to pay the fee.",
+    "Nothing is lost: what waits is bought once the wallet has more of that coin. One small top-up clears every buy that waits for it.",
+  ),
   e(
     "DVF-FND-003",
     "funds",
@@ -210,7 +455,25 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "A limit of the strategy (daily cap, per-trade cap) holds the buy.",
     "Nothing to do, or raise the limit in the strategy.",
   ),
-  e("DVF-TX-001", "config", "signing", true, "Vault locked", "The key vault is locked, so nothing can be signed.", "Unlock the vault in the panel."),
+  e(
+    "DVF-FND-005",
+    "infrastructure",
+    "check",
+    true,
+    "Network fee unknown",
+    "The network fee can't be estimated or valued right now, so the fee limit can't be checked.",
+    "Nothing to do: it is checked again in a few minutes.",
+  ),
+  e(
+    "DVF-FND-006",
+    "infrastructure",
+    "check",
+    true,
+    "No dollar price",
+    "A dollar price is missing, so the limits set in dollars can't be checked.",
+    "Nothing to do: it is checked again when a price is there.",
+  ),
+  e("DVF-TX-001", "config", "signing", true, "Key vault is locked", "The key vault is locked, so nothing can be signed.", "Unlock the vault in the panel."),
   e(
     "DVF-TX-002",
     "config",
@@ -235,7 +498,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "sending",
     true,
     "Transaction expired",
-    "The transaction was not included before its blockhash or deadline expired.",
+    "The network did not include the transaction before its blockhash or deadline expired.",
     "Nothing to do: the same buy is quoted again.",
   ),
   e(
@@ -243,7 +506,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "infrastructure",
     "sending",
     true,
-    "Nonce conflict",
+    "Another transaction got in first",
     "Another transaction of the wallet took the same nonce, or replaced it.",
     "Nothing to do unless it repeats; then check the wallet's pending transactions.",
   ),
@@ -253,8 +516,8 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "sending",
     false,
     "Failed on chain",
-    "The transaction was included and reverted; the network fee was spent.",
-    "Check the transaction in the explorer; the money stayed in the wallet.",
+    "The transaction was included and reverted, and the error doesn't say why; only the network fee was spent.",
+    "The money stayed in the wallet. The explorer shows which program failed.",
   ),
   e(
     "DVF-TX-007",
@@ -265,6 +528,35 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "No node returns the transaction yet.",
     "Nothing to do: it is checked again.",
   ),
+  e(
+    "DVF-TX-008",
+    "infrastructure",
+    "sending",
+    true,
+    "Node refused the transaction",
+    "The network node checked the transaction before passing it on and refused it; the node's answer doesn't say why.",
+    "Nothing to do: it is followed until it lands or expires, then quoted again.",
+  ),
+  e("DVF-TX-009", "config", "check", false, "Wallet is switched off", "The wallet this needs is disabled.", "Switch the wallet on in Wallets."),
+  e(
+    "DVF-TX-010",
+    "config",
+    "check",
+    false,
+    "Vault contract doesn't allow it",
+    "The vault contract is not deployed, is paused, or its policy doesn't allow this token, pool or operator.",
+    "Sign the vault's policy update or its creation in Wallets.",
+  ),
+  e(
+    "DVF-TX-011",
+    "config",
+    "check",
+    false,
+    "Recipient not allowed",
+    "The destination is not a valid address saved in the address book, so nothing is sent there.",
+    "Save the address in Destinations, or choose another one in the strategy.",
+  ),
+  e("DVF-TX-012", "config", "signing", true, "Emergency stop is on", "The emergency stop holds every buy.", "Switch it off when you want buying to go on."),
   e(
     "DVF-BRG-001",
     "asset",
@@ -288,7 +580,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "config",
     "transfer",
     false,
-    "Moving money between chains is off",
+    "Transfers between chains are off",
     "Cross-chain transfers are switched off.",
     "Switch them on in Settings › Cross-chain if you want them.",
   ),
@@ -321,11 +613,38 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "The transfer stops before any money moves. If it repeats, report it with this code.",
   ),
   e(
+    "DVF-BRG-008",
+    "infrastructure",
+    "transfer",
+    true,
+    "Transfer order expired",
+    "The bridge order expired before its deposit was sent; nothing was deposited.",
+    "Nothing to do: the money stays owed to the lane and a new transfer follows.",
+  ),
+  e(
+    "DVF-BRG-009",
+    "infrastructure",
+    "transfer",
+    true,
+    "Transfer not started in time",
+    "The transfer was not approved or not started in time; nothing was sent.",
+    "Nothing to do: the money stays owed to the lane and a new transfer follows.",
+  ),
+  e(
+    "DVF-BRG-010",
+    "infrastructure",
+    "transfer",
+    true,
+    "Transfer's last step fails",
+    "The money has left the source chain; the step that credits it on the destination fails in simulation.",
+    "Nothing to do for now: it is tried again, and the transfer asks for you if it keeps failing.",
+  ),
+  e(
     "DVF-RPC-001",
     "infrastructure",
     "network",
     true,
-    "RPC rate limit",
+    "Network node is busy",
     "The chain's RPC node is rate limiting requests.",
     "Nothing to do for now; add your own RPC in Settings › Connections if it lasts.",
   ),
@@ -334,7 +653,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "config",
     "network",
     false,
-    "RPC access denied",
+    "Network node refused access",
     "The RPC node refused access (key missing, wrong or out of credit).",
     "Check the RPC and its key in Settings › Connections.",
   ),
@@ -343,17 +662,25 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "infrastructure",
     "network",
     true,
-    "RPC unavailable",
+    "Network node unreachable",
     "The chain's RPC node can't be reached or answers with errors.",
     "Nothing to do: another node is tried. Add a second RPC if it lasts.",
   ),
-  e("DVF-RPC-004", "infrastructure", "network", true, "RPC timeout", "The chain's RPC node didn't answer in time.", "Nothing to do: it is tried again."),
+  e(
+    "DVF-RPC-004",
+    "infrastructure",
+    "network",
+    true,
+    "Network node too slow",
+    "The chain's RPC node didn't answer in time.",
+    "Nothing to do: it is tried again.",
+  ),
   e(
     "DVF-RPC-005",
     "infrastructure",
     "network",
     false,
-    "RPC rejected the request",
+    "Network node rejected a request",
     "The RPC node rejected the request.",
     "If it repeats, try another RPC in Settings › Connections.",
   ),
@@ -362,7 +689,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "infrastructure",
     "quote",
     true,
-    "Provider rate limit",
+    "Outside service is busy",
     "An outside service (aggregator, bridge, price source) is rate limiting requests.",
     "Nothing to do; a provider key in Settings › Connections raises the limit.",
   ),
@@ -371,7 +698,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "infrastructure",
     "quote",
     true,
-    "Provider unavailable",
+    "Outside service is down",
     "An outside service is down, slow or unreachable.",
     "Nothing to do: it is tried again.",
   ),
@@ -380,7 +707,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "config",
     "quote",
     false,
-    "Provider refused the key",
+    "Outside service refused the key",
     "An outside service refused the request (key missing or wrong).",
     "Check the provider's key in Settings › Connections.",
   ),
@@ -389,7 +716,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "infrastructure",
     "quote",
     true,
-    "Unexpected provider answer",
+    "Outside service answered oddly",
     "An outside service answered in a shape the engine doesn't accept.",
     "Nothing to do: it is tried again. Report it if it lasts.",
   ),
@@ -434,8 +761,21 @@ const status = (codes: string) => String.raw`(?:${S}(?:${codes})\b|\((?:${codes}
 
 /** Program-specific and route texts: matched before anything else. */
 const SPECIFIC: readonly Rule[] = [
+  // The program that failed is named and is a venue's: its own 6001 is not Jupiter's (chains/solana/program-error.ts).
+  [/the venue program (?:[^\n]{1,60} )?\w{32,44} failed/i, "DVF-BUY-005"],
+  // Before "no route": the vault's own refusal names the route it couldn't use.
+  [/no vault support configured|vault isn't deployed|vault owner (?:paused|revoked)|vault doesn't allow|pools its owner allowlisted/i, "DVF-TX-010"],
   // Safety checks of a provider's transaction (swap-guard, kyber-guard, uniswap-guard, relay order) and the executor's recipient check.
-  [/relay order|RelayOrderError/i, "DVF-BRG-006"],
+  // An order that expired before its deposit went out (engine/bridge.ts) is not a refused one.
+  [/Relay order (?:has )?expired|Relay's quote no longer passes \(expired\)/i, "DVF-BRG-008"],
+  [/Relay's quote (?:no longer passes|was not used)[^\n]*\bfee_over_limit\b/i, "DVF-FND-003"],
+  [/The quote is too old to sign/i, "DVF-BRG-008"],
+  [
+    /verified quote has no deposit step|is not a Relay lane transfer|not both lanes of its strategy|recipient is not its destination wallet|not the sum of the credits|request id is not the one/i,
+    "DVF-BRG-006",
+  ],
+  // The order or quote differs from what was asked (chains/relay/order.ts, relay/checks.ts).
+  [/RelayOrderError|Relay's quote (?:no longer passes|was not used)/i, "DVF-BRG-006"],
   [
     /safety check|SwapGuard|KyberGuard|UniswapGuard|the swap would pay|doesn't say who it pays|pays someone other than|not (?:a|the) pinned|not one of the transaction's signers/i,
     "DVF-BUY-015",
@@ -445,21 +785,72 @@ const SPECIFIC: readonly Rule[] = [
     /SlippageToleranceExceeded|ExactOutAmountNotMatched|custom program error: (?:0x1771|0x1781)\b|\bCustom"?:\s*(?:6001|6017)\b|\berror 60(?:01|17)\b|Error Number: 60(?:01|17)\b/i,
     "DVF-BUY-004",
   ],
+  // An EVM router's revert carries no number, only what the engine says of it.
+  [/The price moved past the quote's minimum/i, "DVF-BUY-004"],
   [/A venue inside the route failed|venue in the route kept failing/i, "DVF-BUY-005"],
   [/The cause isn't known; a fresh quote|swap kept failing in simulation/i, "DVF-BUY-014"],
   [/IncorrectTokenProgramID|InvalidTokenAccount|token account is not what the swap expects/i, "DVF-BUY-006"],
-  [/InsufficientFunds|insufficient (?:funds|lamports)|exceeds balance|not enough for this transfer/i, "DVF-FND-001"],
-  [/Too little received|INSUFFICIENT_OUTPUT_AMOUNT|price kept moving past the quote|returned \d+ below the minimum/i, "DVF-BUY-004"],
-  [/TOKEN_NOT_TRADABLE|token is not tradable|token not found|\bcode 4011\b/i, "DVF-BUY-002"],
+  // Solana's own names for a missing fee or account rent: the coin is short, not the money being spent.
+  [/InsufficientFundsFor(?:Rent|Fee)/i, "DVF-FND-002"],
+  [
+    /InsufficientFunds|insufficient (?:funds|lamports)|exceeds balance|not enough for this transfer|can't pay this withdrawal|Balance \d+ is below|balance is zero|is credited to strategies on this wallet/i,
+    "DVF-FND-001",
+  ],
+  [
+    /Too little received|INSUFFICIENT_OUTPUT_AMOUNT|price kept moving past the quote|returned \d+ below the minimum|moved below what the owner confirmed/i,
+    "DVF-BUY-004",
+  ],
+  [/TOKEN_NOT_TRADABLE|token (?:\S+ )?is not tradable|token not found|is not an ERC-20 token|\bcode 4011\b/i, "DVF-BUY-002"],
   [/AMOUNT_TOO_LOW|amount (?:is )?too low/i, "DVF-BRG-002"],
+  // The executor leads every failed quote with "no route:"; a busy or failing service has said nothing about the route.
+  [/no route: [^\n]*HTTP 429\b/i, "DVF-PRV-001"],
+  [/no route: [^\n]*HTTP 5\d\d\b/i, "DVF-PRV-002"],
   [/No routes? found|NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|could not find any route|route not found|\bcode 40(?:08|09|10)\b|no route/i, "DVF-BUY-001"],
+  // Our own checks and waits, in their own words (engine/buy-checks.ts, reference-prices.ts, limits.ts, scheduler.ts, executor.ts, bridge.ts).
+  [/below our own prices/i, "DVF-BUY-016"],
+  [
+    /quote can't be (?:checked|trusted)|no reference share price|no current (?:extended-hours )?reference|reference prices are needed|shares one token is/i,
+    "DVF-BUY-013",
+  ],
+  [/reference prices disagree/i, "DVF-BUY-017"],
+  [/corporate action/i, "DVF-BUY-018"],
+  [/% above the (?:share price|last close)/i, "DVF-BUY-011"],
+  [/(?:Quote|order) is older than/i, "DVF-BUY-019"],
+  [/Direct delivery (?:is not supported|to \S+ isn't available)/i, "DVF-BUY-020"],
+  [/off its recent average/i, "DVF-BUY-021"],
+  [/Strategy was disabled or deleted/i, "DVF-BUY-022"],
+  [/retry storm/i, "DVF-BUY-023"],
+  [/kept needing preparation steps/i, "DVF-BUY-005"],
+  [/network fee can't be (?:estimated|valued)|Waiting for a network fee estimate/i, "DVF-FND-005"],
+  [/USD price unavailable|can't be valued in dollars|Waiting for a \S+ price to check/i, "DVF-FND-006"],
+  [/^(?:.*: )?fee ~\$|smallest buy within the [\d.]+% fee limit/i, "DVF-FND-003"],
+  [/daily cap of \$|(?:Deposit|Trade) \$\S+ is below the/i, "DVF-FND-004"],
+  [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|for network fees$/i, "DVF-FND-002"],
+  [/emergency stop is on/i, "DVF-TX-012"],
+  [/disabled wallet|Wallet is disabled/i, "DVF-TX-009"],
+  [/Wallet (?:was deleted|not found)/i, "DVF-TX-002"],
+  [/(?:not|no longer) in the address book|Invalid destination address/i, "DVF-TX-011"],
+  [/reverted on chain:/i, "DVF-TX-006"],
+  [/replaced by another transaction/i, "DVF-TX-005"],
+  [/transactions kept expiring|did not land the order|(?:^|: )(?:swap|transfer|approve|close|wrap)\S* expired\b/i, "DVF-TX-004"],
+  [/\(code -32002\)|\B-32002\b/, "DVF-TX-008"],
+  [/Not started in time|No answer from the owner in/i, "DVF-BRG-009"],
+  [/No CCTP route|no CCTP domain|lists no \w+ transfer fee/i, "DVF-BRG-001"],
 ];
+
+/** What an operation may note without anything having failed: a restart, a cancel, a wait for its turn, a pot still filling. */
+const NO_FAILURE =
+  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Its API key was revoked|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
 
 /**
  * Outside services named in the text: their HTTP failures are the provider's, not the RPC's. After the engine's own code (a
  * recorded no_route says more than "Jupiter … failed (HTTP 400)"), before its RPC reading of the same error.
  */
 const PROVIDER: readonly Rule[] = [
+  // Circle's attestation service (chains/cctp/iris.ts) names itself in words.
+  [/Circle's attestation service is rate limiting/i, "DVF-PRV-001"],
+  [/Circle's attestation service .*unreachable|(?:Fee|Attestation) query answered \d/i, "DVF-PRV-002"],
+  [/(?:Fee|Attestation) query answered something unexpected/i, "DVF-PRV-004"],
   [
     new RegExp(
       String.raw`(?:Jupiter|KyberSwap|Kyber|Uniswap API|Relay|dexscreener|coingecko|jupiter-price|Iris)\b[^\n]{0,80}(?:${status("429")}|rate limit)`,
@@ -508,8 +899,14 @@ const HINTS: Record<string, DvfCode> = {
   aggregator_unavailable: "DVF-PRV-002",
   venue_unavailable: "DVF-PRV-002",
   cross_chain_disabled: "DVF-BRG-003",
-  no_quote: "DVF-BRG-004",
 };
+
+/** Engine codes whose meaning depends on the area: a swap's refused quote is read by its text first, then as a refused quote. */
+const AREA_HINTS: Record<"buy" | "transfer", Record<string, DvfCode>> = {
+  transfer: { no_quote: "DVF-BRG-004" },
+  buy: {},
+};
+const BUY_FALLBACK: Record<string, DvfCode> = { no_quote: "DVF-BUY-003" };
 
 const RPC_HINTS: Record<string, DvfCode> = {
   RPC_RATE_LIMITED: "DVF-RPC-001",
@@ -522,9 +919,9 @@ const RPC_HINTS: Record<string, DvfCode> = {
 
 /** Generic texts, after the engine's code. */
 const GENERIC: readonly Rule[] = [
-  [/vault is locked|unlock the vault/i, "DVF-TX-001"],
+  [/vault is locked|unlock the vault|vault to be unlocked/i, "DVF-TX-001"],
   [/watch-only|holds no key/i, "DVF-TX-002"],
-  [/live trading is not enabled|cross-chain execution is off/i, "DVF-TX-003"],
+  [/live trading is (?:not enabled|off)|cross-chain execution is off/i, "DVF-TX-003"],
   [/expired before inclusion|blockhash not found|block height exceeded|blockhash expired/i, "DVF-TX-004"],
   [/nonce too low|replacement transaction underpriced|nonce has already been used/i, "DVF-TX-005"],
   [/On-chain failure/i, "DVF-TX-006"],
@@ -532,15 +929,24 @@ const GENERIC: readonly Rule[] = [
   [/within the gas reserve|needs \S+ for network fees|Waiting for gas|top up gas/i, "DVF-FND-002"],
   [/fee limit|maxFeePct|fee is above/i, "DVF-FND-003"],
   [/price impact/i, "DVF-BUY-008"],
-  [/session (?:is )?closed|market (?:is )?closed|waits for (?:a|the) session/i, "DVF-BUY-010"],
+  [/session (?:is )?closed|market (?:is )?closed|waits for (?:a|the) session|US market (?:to open|session)/i, "DVF-BUY-010"],
   [/premium/i, "DVF-BUY-011"],
   [/\bhalted\b/i, "DVF-BUY-012"],
   [/liquidity|too thin|depth/i, "DVF-BUY-009"],
-  [/transaction .* not found|listed but not retrievable/i, "DVF-TX-007"],
+  [/transaction .* not found|listed but not retrievable|transaction's data couldn't be read/i, "DVF-TX-007"],
   [new RegExp(`${status("429")}|too many requests|rate.?limit`, "i"), "DVF-RPC-001"],
   [new RegExp(`${status("40[13]")}|forbidden|access denied|unauthori[sz]ed`, "i"), "DVF-RPC-002"],
-  [/timed? ?out|timeout/i, "DVF-RPC-004"],
-  [new RegExp(`${status("50[0-4]")}|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network can't be reached`, "i"), "DVF-RPC-003"],
+  [/timed? ?out|timeout|took more than \d+ ms/i, "DVF-RPC-004"],
+  [
+    new RegExp(
+      `${status("50[0-4]")}|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network can't be reached|RPC provider is unavailable`,
+      "i",
+    ),
+    "DVF-RPC-003",
+  ],
+  // @solana/errors 8100002: the node's HTTP error, printed without its decoder and so without its status.
+  [/Solana error #8100002/i, "DVF-RPC-003"],
+  [/RPC provider rejected the request|network answered with an error|node does not show/i, "DVF-RPC-005"],
 ];
 
 /** Codes whose meaning changes for a transfer between chains. */
@@ -561,16 +967,73 @@ export function classifyError(input: ClassifyInput): Classified {
   const detail = redacted.length > MAX_DETAIL ? `${redacted.slice(0, MAX_DETAIL)}…` : redacted;
   const code =
     SPECIFIC.find(([re]) => re.test(redacted))?.[1] ??
-    (input.hint ? HINTS[input.hint] : undefined) ??
+    (input.hint ? (HINTS[input.hint] ?? AREA_HINTS[input.area ?? "buy"][input.hint]) : undefined) ??
     PROVIDER.find(([re]) => re.test(redacted))?.[1] ??
     (input.hint ? RPC_HINTS[input.hint] : undefined) ??
     GENERIC.find(([re]) => re.test(redacted))?.[1] ??
+    (input.hint && input.area !== "transfer" ? BUY_FALLBACK[input.hint] : undefined) ??
     UNKNOWN_ERROR_CODE;
   return { code: (input.area === "transfer" && TRANSFER[code]) || code, detail };
 }
 
-/** The code of a recorded failure, or null when nothing failed. */
+const SWAP_CODES: Partial<Record<SwapFailure["kind"], DvfCode>> = { slippage: "DVF-BUY-004", route: "DVF-BUY-005", token_account: "DVF-BUY-006" };
+
+/**
+ * The code of an execution. A swap that failed on chain is recorded with a bare number, which means something else in every program: the
+ * engine's own reading of it counts when it names the program, else the cause stays unknown.
+ */
+export function executionErrorCode(e: { error: string | null; errorCode?: string | null; swapFailure?: SwapFailure | null }): DvfCode | null {
+  const code = errorCodeOf(e.error, e.errorCode);
+  const swap = e.swapFailure;
+  return (code === "DVF-TX-006" && swap?.onChain && swap.programId !== null && SWAP_CODES[swap.kind]) || code;
+}
+
+/** While an operation is here no money has left the source wallet (BRIDGE_TRANSITIONS: FAILED is not reachable once it has). */
+const BEFORE_MONEY_LEFT: readonly BridgeState[] = ["PLANNED", "APPROVED", "SOURCE_SUBMITTED", "FAILED"];
+
+/** The code of a transfer. Its state decides what the text can't tell: a step that fails after the money left is not "nothing was sent". */
+export function transferErrorCode(op: { state: BridgeState; error: string | null }): DvfCode | null {
+  // Waiting for the owner is the operation's state, whatever its last error says.
+  if (op.state === "RECOVERY_REQUIRED") return "DVF-BRG-005";
+  const code = errorCodeOf(op.error, null, "transfer");
+  return code === "DVF-BRG-007" && !BEFORE_MONEY_LEFT.includes(op.state) ? "DVF-BRG-010" : code;
+}
+
+/** The code of a recorded failure, or null when nothing failed (no text, or a note that is no failure). */
 export function errorCodeOf(text: string | null | undefined, hint?: string | null, area?: "buy" | "transfer"): DvfCode | null {
-  if (!text && !hint) return null;
+  if ((!text && !hint) || (text && NO_FAILURE.test(text))) return null;
   return classifyError({ text: text ?? null, hint: hint ?? null, area: area ?? "buy" }).code;
+}
+
+/** The stable address of a code's entry in the panel: what the notices, Telegram and MCP link to. */
+export const errorCodePath = (code: string): string => `/help/errors#${errorCodeInfo(code).code}`;
+
+const fold = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * The entries a search means, best first: a code (whole or in part), a number or name from the original text (6001, 0x1771), a pasted
+ * error text (read by the classifier), or plain words found in the entry. `words` adds the text of the reader's language.
+ */
+export function searchErrorCodes(query: string, words: (info: ErrorCodeInfo) => string = () => ""): ErrorCodeInfo[] {
+  const q = fold(query);
+  if (!q) return [...ERROR_CODES];
+  const pasted = classifyError({ text: query }).code;
+  const parts = q.split(" ");
+  const scoreOf = (info: ErrorCodeInfo): number => {
+    const code = fold(info.code);
+    if (code === q || info.aliases.some((a) => fold(a) === q)) return 4;
+    if (info.code === pasted && pasted !== UNKNOWN_ERROR_CODE) return 3;
+    // A pasted text may hold an alias that alone doesn't decide its class ("Custom":6020).
+    if (parts.length > 1 && info.aliases.some((a) => /\d{4}/.test(a) && parts.includes(fold(a)))) return 2;
+    const text = `${code} ${fold([info.title, info.meaning, info.action, ...info.notes, ...info.aliases, words(info)].join(" "))}`;
+    return parts.every((p) => text.includes(p)) ? 1 : 0;
+  };
+  return ERROR_CODES.map((info) => ({ info, score: scoreOf(info) }))
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((r) => r.info);
 }

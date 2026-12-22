@@ -4,13 +4,12 @@ import type { ChainKey, LanePreviewRequest } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useLanePreviewOf } from "@/hooks/use-crosschain";
-import { useStrategies } from "@/hooks/use-strategies";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { usesBasket } from "./basket-liquidity";
-import { depositCoin, depositSplit, groupByChain, laneCost, lanePreviewRequest, type LaneCost } from "./by-chain";
+import { depositSplit, groupByChain, laneCost, lanePreviewRequest, type LaneCost } from "./by-chain";
 import { PlacementReason } from "./row-placement";
+import { useBasketDeposit } from "./use-basket-deposit";
 import type { WeightRow } from "./weight-math";
 
 const pct = (bps: number) => formatPct(bps / 100, { digits: bps % 100 === 0 ? 0 : 1 });
@@ -35,11 +34,7 @@ export function BasketByChain({
 }) {
   const t = useT();
   const { groups, cashBps } = groupByChain(rows, chain);
-  const strategies = useStrategies().data ?? [];
-  const coin = depositCoin(
-    chain,
-    strategies.filter((s) => basketId !== undefined && s.chain === chain && usesBasket(s, basketId)).map((s) => s.triggerAssets),
-  );
+  const coin = useBasketDeposit(basketId, chain)?.coin;
   // Weights dragged on a slider ask once they hold still; the same request is the same cache entry.
   // The deposit travels with its request, so a preview is never read against a batch typed after it was asked.
   const key = useDebounced(JSON.stringify({ request: lanePreviewRequest(groups, cashBps, chain, depositUsd, coin), depositUsd }), 400);
@@ -64,7 +59,9 @@ export function BasketByChain({
                 <li key={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="font-medium">{rowName(row, i)}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">{pct(row.bps)}</span>
-                  {row.token && <PlacementReason chain={g.chain} token={row.token} buyUsd={depositUsd * (row.bps / 10_000)} />}
+                  {row.token && (
+                    <PlacementReason chain={g.chain} token={row.token} buyUsd={depositUsd * (row.bps / 10_000)} {...(coin && { deposit: { chain, coin } })} />
+                  )}
                 </li>
               ))}
             </ul>

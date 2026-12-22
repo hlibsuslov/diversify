@@ -5,18 +5,31 @@ import { MOCK_WALLET } from "../support/mock.ts";
 import { askedPositions, wordBox, words } from "../support/setup.ts";
 import { installWallet } from "../support/wallet.ts";
 
-test("first run: setup code, master password, recovery phrase, then Home", async ({ page }) => {
+test("first run: setup code, master password, recovery phrase, then Home", async ({ page, consoleGuard }) => {
   await installWallet(page, MOCK_WALLET);
   // No owner yet, no vault, no recovery phrase.
   await page.goto("/?mock=setup,vault-new,noseed");
 
   await test.step("sign in with the setup code", async () => {
     await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle") })).toBeVisible();
-    const wallet = page.getByRole("button", { name: MOCK_WALLET.name });
-    // The wallet stays disabled until there is a code to send with the signature.
-    await expect(wallet).toBeDisabled();
-    await page.getByRole("textbox", { name: t("auth.signIn.setupCode") }).fill("1A2B-3C4D-5E6F");
-    await wallet.click();
+    const code = page.getByRole("textbox", { name: t("auth.signIn.setupCode") });
+    const next = page.getByRole("button", { name: t("common.continue") });
+    // Something that cannot be a code is caught here, before the wallet is asked to sign.
+    await code.fill("1A2B");
+    await next.click();
+    await expect(page.getByText(t("auth.signIn.setupCodeLooksOff"))).toBeVisible();
+    await expect(code).toBeFocused();
+    // A code the server refuses leads back to its field.
+    consoleGuard.allow(/401/);
+    await code.fill("0000-0000-0000");
+    await next.click();
+    await page.getByRole("button", { name: MOCK_WALLET.name }).click();
+    await expect(page.getByText(t("auth.walletErrors.wrongCode"))).toBeVisible();
+    await expect(code).toBeFocused();
+    await code.fill("1a2b 3c4d 5e6f");
+    await next.click();
+    await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
+    await page.getByRole("button", { name: MOCK_WALLET.name }).click();
   });
 
   await test.step("master password: strength, length and confirmation are checked", async () => {
@@ -48,7 +61,6 @@ test("first run: setup code, master password, recovery phrase, then Home", async
 
   await test.step("recovery phrase: write it down, then prove it", async () => {
     await expect(page.getByRole("heading", { name: t("auth.setup.phraseTitle") })).toBeVisible();
-    await page.getByRole("button", { name: new RegExp(t("auth.setup.createPhrase")) }).click();
     // What the panel asks the API for, read off the mock's fetch: the phrase alone, no wallet.
     await page.evaluate(() => {
       const sent: unknown[] = [];
@@ -59,7 +71,7 @@ test("first run: setup code, master password, recovery phrase, then Home", async
         return mock(input, init);
       };
     });
-    await page.getByRole("button", { name: t("wallets.security.seed.submitCreate") }).click();
+    await page.getByRole("button", { name: t("auth.setup.createPhrase") }).click();
     const phrase = await words(page);
     expect(phrase).toHaveLength(24);
     // Each strategy derives its own address when it is created; setup no longer asks for deposit wallets.
@@ -81,24 +93,27 @@ test("first run: setup code, master password, recovery phrase, then Home", async
     await confirm.click();
   });
 
-  await test.step("destinations: the saved ones are listed", async () => {
-    await expect(page.getByRole("heading", { name: t("auth.setup.destinationsTitle") })).toBeVisible();
-    // The dev mock already has saved addresses, so once they load the step offers Continue instead of Skip.
-    await expect(page.getByRole("status", { name: t("auth.setup.destinationsLoading") })).toHaveCount(0);
-    await expect(page.getByText(t("auth.setup.added")).first()).toBeVisible();
-    await page.getByRole("button", { name: t("common.continue") }).click();
-  });
-
-  await test.step("connections: optional, skipped; the last step leads Home", async () => {
-    await expect(page.getByRole("heading", { name: t("auth.setup.connectionsTitle") })).toBeVisible();
-    await expect(page.getByRole("region", { name: t("settings.connections.keysTitle") })).toBeVisible();
-    await page.getByRole("button", { name: t("common.skip") }).click();
-    await expect(page.getByRole("heading", { name: t("auth.setup.doneTitle") })).toBeVisible();
-    const summary = page.getByRole("list", { name: t("auth.setup.doneSummary") });
-    await expect(summary).toContainText(t("auth.setup.donePhrase"));
-    await expect(summary).not.toContainText(t("auth.setup.doneNoDestinations"));
-    await page.getByRole("link", { name: t("auth.setup.goHome") }).click();
-  });
-
+  // Destinations and own connections are not asked for here: Home's checklist offers the first, Settings both.
   await expectCurrentPage(page, "home");
+});
+
+test("first run: the link from the server log fills in the code and leaves the address bar", async ({ page }) => {
+  await installWallet(page, MOCK_WALLET);
+  await page.goto("/?mock=setup,vault-new,noseed#setup=1A2B-3C4D-5E6F");
+  await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
+  await page.getByRole("button", { name: t("auth.signIn.changeCode") }).click();
+  await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B-3C4D-5E6F");
+});
+
+test("Home: a destination is optional, so its step can be taken off the list for good", async ({ page }) => {
+  await page.goto("/?mock=empty,noseed");
+  await page.getByRole("button", { name: t("auth.setup.later") }).click();
+  const add = page.getByRole("button", { name: t("home.checklist.addDestination"), exact: true });
+  await expect(add).toBeVisible();
+  await page.getByRole("button", { name: t("home.checklist.skipDestination") }).click();
+  await expect(add).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("list", { name: t("home.checklist.label") })).toBeVisible();
+  await expect(add).toHaveCount(0);
 });

@@ -11,11 +11,24 @@ import {
   makeQuote,
   messageBytesOf,
   pda,
+  routeTx,
   verifySignature,
   watchedDriver,
   world,
 } from "./direct-world.ts";
-import { addr, ATA_PROGRAM, JUP, parsedMint, parsedTokenAccount, prefundedSystemAccount, TOKEN_2022, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import {
+  addr,
+  ATA_PROGRAM,
+  JUP,
+  JUPITER_PROGRAM,
+  parsedMint,
+  parsedTokenAccount,
+  prefundedSystemAccount,
+  TOKEN_2022,
+  TOKEN_PROGRAM,
+  USDC,
+  WSOL,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -104,6 +117,8 @@ describe("direct delivery: the recipient's account exists (SPL)", () => {
 
   it("a recipient equal to the wallet keeps the old behaviour: no account lookups, no destination", async () => {
     const w = await world();
+    // With no destinationTokenAccount in the request Jupiter names none.
+    w.swapTransaction = () => routeTx(w, { destination: JUPITER_PROGRAM });
     const { d } = watchedDriver();
     const [tx] = await d.buildSwap(makeQuote(), A, A);
     expect(w.net.calls("getAccountInfo")).toHaveLength(0);
@@ -323,6 +338,8 @@ describe("direct delivery: native SOL and wrapped SOL", () => {
 
   it("still sells into native SOL for the wallet itself (old behaviour)", async () => {
     const w = await world();
+    const own = await pda(A, WSOL);
+    w.swapTransaction = () => routeTx(w, { destination: own, userDestination: own, destinationMint: WSOL, lookup: undefined, before: [] });
     const [tx] = await watchedDriver().d.buildSwap(makeQuote({ assetOut: "native" }), A, A);
     expect(tx).toMatchObject({ label: "swap", payload: { outAsset: "native" } });
     expect(w.swapBodies()[0]).not.toHaveProperty("destinationTokenAccount");

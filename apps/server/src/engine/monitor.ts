@@ -9,6 +9,7 @@ import type { EventBus } from "./events.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
+import type { ScanHealth } from "./stuck.ts";
 
 /** Pause between two scans while a chain is still catching up: just enough to let the rest of the engine run. */
 export const CATCH_UP_DELAY_MS = 50;
@@ -78,6 +79,8 @@ interface ChainState {
   lastTickAt: number | null;
   caughtUp: boolean;
   error: string | null;
+  /** Unix ms of the last tick without an error, or of the start of this process. */
+  lastOkAt: number;
 }
 
 /**
@@ -190,10 +193,20 @@ export class DepositMonitor {
     return out;
   }
 
+  /** Chains with a wallet whose earlier blocks could not be read in the last tick, and why. */
+  private unread = new Map<ChainKey, string>();
+
+  /** How long each chain's deposits have gone unread, for engine/stuck.ts. */
+  scanHealth(): ScanHealth[] {
+    return (Object.keys(CHAINS) as ChainKey[])
+      .filter((chain) => this.chains.enabled(chain) && this.depositWallets(chain).length > 0)
+      .map((chain) => ({ chain, lastOkAt: this.state(chain).lastOkAt, error: this.state(chain).error }));
+  }
+
   private state(chain: ChainKey): ChainState {
     let s = this.states.get(chain);
     if (!s) {
-      s = { lastActiveAt: 0, errorStreak: 0, behind: false, lag: 0n, lastTickAt: null, caughtUp: false, error: null };
+      s = { lastActiveAt: 0, errorStreak: 0, behind: false, lag: 0n, lastTickAt: null, caughtUp: false, error: null, lastOkAt: Date.now() };
       this.states.set(chain, s);
     }
     return s;
@@ -272,6 +285,7 @@ export class DepositMonitor {
     let ok = true;
     let behind = false;
     let lag = 0n;
+    this.unread.delete(chain);
     try {
       const driver = this.chains.get(chain);
       if (driver.setWatchedTokens) {
@@ -328,7 +342,9 @@ export class DepositMonitor {
     state.lag = lag;
     state.errorStreak = ok ? 0 : state.errorStreak + 1;
     if (ok) {
-      state.error = null;
+      const unread = this.unread.get(chain) ?? null;
+      if (!unread) state.lastOkAt = Date.now();
+      state.error = unread;
       state.caughtUp = !behind;
     } else {
       state.caughtUp = false;
@@ -354,9 +370,15 @@ export class DepositMonitor {
     const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
     const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe });
     const nextProbe = result.probe ?? null;
+    if (result.behind) this.unread.set(wallet.chain, result.behind);
     const maxAgeMs = this.store.getSettings().maxDepositAgeSec * 1000;
 
-    const writeDue = result.deposits.length > 0 || stored === null || Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
+    // Moving past a range nobody can read any more is written at once, with the event that says so: never only in memory.
+    const writeDue =
+      result.unchecked !== undefined ||
+      result.deposits.length > 0 ||
+      stored === null ||
+      Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
     if (!writeDue) {
       if (result.cursor !== cursor || nextProbe !== probe) this.pending.set(wallet.id, { base: stored, cursor: result.cursor, probe: nextProbe });
       this.warnUnexplained(wallet, result);
@@ -424,6 +446,7 @@ export class DepositMonitor {
       this.storeProbe(wallet.id, nextProbe);
       return out;
     });
+    if (result.unchecked) this.warnUnchecked(wallet, result.unchecked);
     this.pending.delete(wallet.id);
     this.persistedAt.set(wallet.id, Date.now());
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
@@ -447,6 +470,16 @@ export class DepositMonitor {
   private ownDelivery(chain: ChainKey, txHash: string): ExecutionRow | null {
     const e = this.store.executionByTxHash(chain, txHash);
     return e && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "forward") ? e : null;
+  }
+
+  private warnUnchecked(wallet: WalletRow, range: { from: bigint; to: bigint }): void {
+    const chain = CHAINS[wallet.chain];
+    this.bus.log(
+      "warn",
+      "monitor.unchecked",
+      `${wallet.label} (${wallet.address}): ${chain.name} blocks ${range.from} to ${range.to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.`,
+      { walletId: wallet.id, address: wallet.address, chain: wallet.chain, from: range.from.toString(), to: range.to.toString() },
+    );
   }
 
   /** Coin that arrived without a visible transfer is never credited as a deposit: the owner is told, and can invest it by hand. */

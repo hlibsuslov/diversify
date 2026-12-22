@@ -55,7 +55,16 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `DIVERSIFY_ALLOWED_HOSTS` (`config.ts`; design: `docs/design/tunnels.md`).
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
-  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
+  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min; per session once signed in, else per address).
+- **Sessions** end a fixed time after sign-in (`DIVERSIFY_SESSION_HOURS`, 12 by default). Signing in again from a browser ends the
+  one it had; the owner sees every signed-in browser in Settings › Account and can end it (one newer than the caller only with the
+  master password, so a stolen session cannot keep the owner out). `/api/stream` re-checks its session
+  or API key before every message, so an ended one stops receiving. Refused sign-ins are logged (`auth.refused`).
+- **Wrong master passwords** are counted per session across every route that takes one, 5 a minute (`api/password-gate.ts`): guesses
+  made with a stolen session do not pause the owner's.
+- **Removing an owner wallet** needs an owner session and the master password (once a vault exists); the wallet in use always stays.
+- **Another owner wallet** needs an owner session, that wallet's signature and the master password (once a vault exists), so a
+  stolen session cannot turn itself into a lasting owner. Review: `docs/design/auth-flow.md`.
 - **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched
   (the route pattern, else the percent-decoded path), never on the raw URL, so `/%61pi/vault` cannot slip past the
   owner-only and public-route lists. Absolute-form targets (`GET http://x/api/...`) are refused with 400. The `Host`
@@ -67,16 +76,17 @@ rails that protect funds and keys hold even if that operator is careless, compro
   carries a small inline boot script. The icon route (`/api/icons/...`) keeps its own, stricter
   `default-src 'none'; sandbox` policy, because an icon opened as a page of its own would be on the panel's origin.
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
-  `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
+  `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on. A message is accepted only on the host
+  it names.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
-  mode, withdrawals, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
+  mode, the withdrawal route (`/api/withdraw`), the daily limits for sends and for buying by keys, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
 - **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and turning the kill
   switch on; turning it off lets money move again, so it is the owner's session only), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
   generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and
-  cancelling executions, manual buys into the wallet itself). Watch-only and imported wallets and every
+  cancelling executions, manual buys into the wallet itself), `full` (plus sending free balances within the bounds below; ADR 0009). Watch-only and imported wallets and every
   `/api/vaults/…` route need the owner's session, so an agent cannot bring in an address it controls. Keys are stored
   hashed.
 
@@ -88,6 +98,15 @@ rails that protect funds and keys hold even if that operator is careless, compro
   (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`). A swap
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
   password (`api/routes-book.ts`).
+- **Sends by API keys** (`api/routes-send.ts`, `api/routes-convert.ts`, `engine/key-sends.ts`, ADR 0009): only a `full` key, only a
+  wallet's free balance, only to an own wallet or the address book, never out of a non-custodial vault. A preview returns a
+  confirmation bound by an HMAC to the key, amount, address, mode, fee ceiling and expiry; execute checks everything again in the
+  wallet's turn. An owner-set limit ($500 in any 24 hours by default, all keys together, fees included) is read in the transaction
+  that queues the send and writes the `withdraw.apikey` audit row (kept apart from the other events, so a flood can't push it out). Every send notifies Telegram. Creating a `full` key and raising
+  the limit need the master password (`withPassword` in `api/routes-admin.ts`, counted with every other password check), so a stolen session can do neither. Revoking a key cancels its
+  unsigned sends, and the executor checks the key before every signature, so a swap after an approval or a transfer after a swap is not
+  signed for a revoked key; only what was already signed finishes. The limit covers sends alone: money a key puts into a strategy (`/fund`,
+  a one-time run) and trades are outside it. Such funding writes a `fund.apikey` row and notifies Telegram.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
@@ -100,11 +119,13 @@ rails that protect funds and keys hold even if that operator is careless, compro
   (owner session only, the exact confirmation phrase, an unlocked vault). The executor re-checks both before a buy is
   marked `simulated` and right before signing (`assertLiveAllowed`), and again before the first broadcast of a signed
   transaction (`firstSendBlocked`). A start without the flag switches the panel back to paper.
+- What a person or a key confirmed keeps its mode (`params.runMode`): confirmed on paper, or with no mode stored, it is never signed
+  live (`assertLiveAllowed`).
 - Simulated deposits and the simulator chain are always paper.
 - Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope; on only), Telegram. Only the owner turns it off. It stops new buys and gas
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy
   signed but not yet sent is parked. Transactions already sent are tracked to completion; forwards and withdrawals
-  go on.
+  go on, except those an API key started: they wait unsigned until the owner turns the stop off.
 
 ### Limits (`engine/limits.ts`, `engine/executor.ts`, `engine/scheduler.ts`)
 
@@ -123,8 +144,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
 
 - Quotes come from on-chain quoters (EVM: Uniswap/PancakeSwap QuoterV2 and V2 routers, addresses pinned in
   `chains/evm/dexes.ts`) or Jupiter. Third-party market data is used for display, USD limits and checks that can
-  only hold a buy back, never for amounts or `minOut`. One such check compares a Jupiter quote with our own prices:
-  an output worth less than the input minus the strategy's max price impact returns the money to the pot
+  only hold a buy back, never for amounts or `minOut`. One such check compares every quote with our own prices:
+  an output worth less than the input minus the strategy's max price impact (plus the pools' fees and 1% for an on-chain quote) returns the money to the pot
   (`independentPriceGuard`).
 - `minOut` is derived from the quote and the strategy's slippage and enforced on-chain by the swap; stale quotes are
   refused (EVM 60 s, Solana 30 s); EVM swaps carry a 5-minute deadline.
@@ -158,18 +179,18 @@ taxes or freezes transfers, will be bought if the user chose it.
 ### Recovery
 
 - Every state change is persisted before the side effect that follows. The signed raw transaction is stored before
-  broadcast: after a crash it is re-broadcast or proven expired, never signed twice. `expired` is reported only when
-  provable (EVM nonce consumed, Solana blockhash past its last valid height), and the executor gives a transaction up
-  only after three such answers 15 seconds apart. Its replacement reuses the nonce, and a transaction that turns up
-  after all is tracked again instead of replaced.
+  broadcast: after a crash it is re-broadcast or proven dead, never signed twice. After three `expired` answers 15 seconds
+  apart (EVM nonce consumed, Solana blockhash past its last valid height) what moves money is replaced only with the proof that it
+  never landed (`engine/landing.ts`); without one it waits, then goes to the owner. An approval's replacement reuses the nonce.
 - Without `DIVERSIFY_MASTER_PASSWORD_FILE` the engine waits for the owner to unlock after a reboot.
 - Lost owner wallet: `pnpm cli reset-owner` (needs shell access to the box).
 
 ### MCP server and AI agents (`apps/mcp`)
 
 - The MCP server is an HTTP client with an API key; it has no keys, database or chain access.
-- No tool can switch to live, place a trade, withdraw, edit the address book, touch keys or the vault, or manage
-  API keys. The server refuses all of these for every key except one: an `admin` key can call
+- No tool can switch to live, send outside the owner's wallets and address book, edit the address book, touch keys or the vault, or
+  manage API keys; the server refuses all of these for every key. `send_assets` and `execute_convert` need the `full` scope and work
+  within the bounds under "Moving funds out". An `admin` key can call
   `POST /api/trade/execute` directly for a manual buy into the wallet itself (never to another address).
 - Strategies created through MCP are always disabled; `update_strategy` cannot enable them; enabling needs
   `set_strategy_enabled` (control scope), and the bundled guide and prompts require explicit human approval first.
@@ -229,11 +250,12 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Issuer (tokenized stocks) | Halt, freeze, premium off-hours | Halt flag and premium rule defer the buy | Freeze after purchase |
 | MEV | Sandwich the swap | `minOut` from slippage, price-impact limit, short deadlines | Loss up to the configured slippage on every Ethereum swap through the public mempool |
 | Compromised RPC | Fake deposits, fake quotes, fake balances | Deposit dedupe; balance clamp; simulation; pinned routers; `minOut` enforced on-chain | A lying RPC can invent a deposit (the pot then spends real balance) and return a low quote that sets a low `minOut`; one RPC is trusted at a time (fallbacks are for availability, not cross-checking) |
-| Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
+| Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; its expiry comes from our own node, and an order id from /execute counts only with the wallet's signature in that transaction; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
-| Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
-| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change and new address-book entries | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
+| Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates; the daily limit for buying and funding by keys, which no key can raise | Value loss through bad trades: up to the daily limit by the purchases it starts, all keys together. Past it by what the engine buys on its schedule with a basket, limits or schedule the agent changed, or a strategy it enabled: pots and new deposits, within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
+| Prompt-injected agent or stolen key (`full`) | Send funds to an attacker, or drain a wallet in many small sends | Recipients are the owner's wallets and address book only, and no key can add one; free balances only; the daily limit, counted atomically; preview hash and idempotency key; audit row and Telegram message per send; emergency stop | By sending: up to the daily limit, between the owner's own addresses, plus fees. Past it, and with an `admin` key too, up to the daily limit for buying: free money into a strategy that forwards to an address the owner chose (`/fund`, a one-time run), or into a worthless token. What the engine buys on its schedule after a key changed a strategy has neither limit, as for `admin`. Closing a strategy makes its pot free. The human's yes is a prompt convention |
+| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change, new address-book entries, new sign-in wallets, `full` API keys and a higher limit for what keys send or buy; the owner can end it from another browser | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
 | Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
 
 ## Known gaps and recommendations
@@ -250,13 +272,20 @@ taxes or freezes transfers, will be bought if the user chose it.
    and accepts only the instruction shapes a Jupiter swap uses (compute budget within the requested priority cap,
    token accounts created for the wallet, SOL wrapped only into the wallet's own wSOL account, unwraps back to the
    wallet, the Jupiter program); transfers, approvals, authority changes and unknown programs are refused. The
-   executor also refuses to sign when the simulated output is below `minOut`. Remaining: inner (CPI) behaviour of the
-   Jupiter program itself is trusted.
+   executor also refuses to sign when the simulated output is below `minOut`. Since 2026-12-22 a swap to the wallet
+   itself is held to what was asked like a direct one: one route instruction whose accounts, input amount, minimum and
+   platform fee are decoded and compared, and a simulation showing at most the input, no other token, and SOL only for
+   the fee and account rent. Remaining: the Jupiter program could behave differently on chain than in that simulation.
 5. ~~Watch-only wallets count as "own" wallets.~~ **Fixed:** manual transfers may go to the address book or to a
    wallet whose key the vault holds; a watch-only address (added without the master password) does not qualify
    (`engine/address-book.ts`).
 6. **Single-RPC trust.** Recommendation: optional quorum reads (two RPCs agree on head, deposits and quotes) for
    deposit detection and before signing; document using a private RPC.
+   The proof that a transaction never landed, which returns money to the pot and allows a replacement, also rests on one endpoint:
+   its complete list of the wallet's transactions is believed when no other endpoint says "landed" (public nodes keep only days, so
+   asking for agreement would leave an idle wallet without any proof). An endpoint that hides one transaction from an otherwise
+   complete list, while the others are silent or pruned that time, could make the engine buy twice; with one endpoint configured
+   nothing cross-checks it.
 7. **Public-mempool MEV on Ethereum.** Recommendation: support a private transaction endpoint (Flashbots Protect,
    MEV Blocker) as the broadcast RPC and document it; keep slippage tight for liquid pairs.
 8. **Spam deposits under an "any token" trigger** (new strategies created in the panel pay with the chain's

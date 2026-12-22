@@ -30,9 +30,11 @@ import {
   TrustTier,
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
+import type { FastifyRequest } from "fastify";
+import { assertKeyBuyLimit, countedShareOf, isKeyCountedBuy, type KeyBuy, keyBuyOf, setKeyBuy } from "../engine/key-buys.ts";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
-import { walletTurn } from "./funding.ts";
-import { transferFeeReserve, walletResiduals } from "./residuals.ts";
+import { assertSameMode, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { feeReserveOf, transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { isBlockedAddress } from "../engine/primary-wallet.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
@@ -47,6 +49,7 @@ import { toDepositView } from "../engine/trace.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
+import { registerErrorRoutes } from "./routes-errors.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -54,7 +57,6 @@ const IdParam = z.object({ id: z.string() });
 const TokenParams = z.object({ chain: ChainKey, address: z.string() });
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
 
-/** Limited: a withdrawal may check the master password (a new recipient, strategies' money), which must not be guessed at speed. */
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
 const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
@@ -182,7 +184,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return { items: page.items.map(publicExecution), total: page.total };
   });
 
-  const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string) => {
+  /** What starting this again by a key counts toward the limit for buying by keys; null when it doesn't: the owner's, or not a buy. */
+  const buyAgain = async (req: FastifyRequest, e: ExecutionRow | null): Promise<KeyBuy | null> => {
+    const key = keyBuyer(app, req);
+    if (!key || !e || !isKeyCountedBuy(e)) return null;
+    const usd = await keyBuyUsd(app, e.chain, e.assetIn, BigInt(e.amountIn));
+    return { ...key, usd: usd * (1 - countedShareOf(app.store, key.mode, e)) };
+  };
+  const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string, buy: KeyBuy | null = null) => {
     const e = app.store.getExecution(id);
     if (!e) throw new HttpError(404, "not_found", "Execution not found");
     if (!from.includes(e.status)) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that is ${e.status}`);
@@ -203,6 +212,12 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         nextAttemptAt: 0,
         ...(verb === "retry" ? { attempts: 0 } : {}),
       });
+      if (moved && to === "pending" && (buy || keyBuyOf(moved))) setKeyBuy(app.store, id, buy);
+      // Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one.
+      if (moved && verb === "retry") {
+        app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+        return app.store.getExecution(id);
+      }
       if (moved && to === "cancelled") settleUnspent(app.store, moved, "cancelled by the operator");
       return moved;
     });
@@ -213,6 +228,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   };
 
   registerActivityRoutes(r, app);
+  registerErrorRoutes(r, app);
 
   r.post("/api/executions/:id/retry", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
@@ -248,15 +264,22 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
     }
+    // A manual buy paid to another address moves money out, by itself or with the transfer after it; its cap was counted when it was
+    // asked for: retrying either is the owner's.
+    if (target?.kind === "manual_buy" && target.toAddress) requireOwner(req, "retrying a buy paid to another address");
+    if (target?.kind === "forward" && target.parentId && app.store.getExecution(target.parentId)?.kind === "manual_buy") {
+      requireOwner(req, "retrying the transfer after a buy paid to another address");
+    }
     const retryable = target && (target.status === "failed" || target.status === "skipped");
-    const w = retryable && (target.kind === "withdraw" || target.kind === "manual_buy") ? app.store.getWallet(target.walletId) : undefined;
-    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    const w = retryable && ["withdraw", "manual_buy", "forward"].includes(target.kind) ? app.store.getWallet(target.walletId) : undefined;
+    const buy = retryable ? await buyAgain(req, target) : null;
+    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
       if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
       if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
-      return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+      return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
@@ -265,12 +288,18 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   });
   r.post("/api/executions/:id/release", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
-    return transition(req.params.id, ["held"], "pending", "release");
+    return transition(req.params.id, ["held"], "pending", "release", await buyAgain(req, app.store.getExecution(req.params.id)));
   });
   r.post("/api/executions/release-all", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
     requireAdmin(req);
     const held = app.store.executionsByStatus(["held"]);
-    for (const e of held) transition(e.id, ["held"], "pending", "release");
+    const buys = new Map<string, KeyBuy | null>();
+    for (const e of held) buys.set(e.id, await buyAgain(req, e));
+    // All of them or none: no await from here on.
+    const usd = [...buys.values()].reduce((sum, b) => sum + (b?.usd ?? 0), 0);
+    const key = keyBuyer(app, req);
+    if (key && [...buys.values()].some(Boolean)) assertKeyBuyLimit(app.store, key.mode, usd);
+    for (const e of held) transition(e.id, ["held"], "pending", "release", buys.get(e.id));
     return { count: held.length };
   });
   r.post("/api/executions/cancel-held", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
@@ -297,7 +326,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   r.post("/api/trade/execute", { schema: { body: ManualTrade, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
     const w = wallet(req.body.walletId);
-    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const { killSwitch, tradingMode: mode } = app.store.getSettings();
+    if (killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     // A recipient other than the wallet itself: the owner's choice from the address book. Requests without one are what they were.
     let to: string | null = null;
     if (req.body.to !== undefined) {
@@ -312,9 +342,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
       if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      const key = keyBuyer(app, req);
+      const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
+      assertSameMode(app, mode);
+      // No await between the limit and the insert: two at once can't both take the last of it.
+      if (buy) assertKeyBuyLimit(app.store, buy.mode, buy.usd);
       return app.store.insertExecution({
         kind: "manual_buy",
-        mode: app.store.getSettings().tradingMode,
+        mode,
         status: "pending",
         chain: w.chain,
         walletId: w.id,
@@ -325,7 +360,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         assetOut,
         amountIn: req.body.amountIn,
         toAddress: to,
-        params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
+        params: {
+          slippageBps: req.body.slippageBps,
+          dex: req.body.dex,
+          maxPriceImpactBps: 1_000,
+          runMode: mode,
+          ...(to ? { delivery: req.body.delivery } : {}),
+          ...(buy ? { apiBuy: buy } : {}),
+        },
       })!;
     });
     app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });
@@ -335,6 +377,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/withdraw", { config: WITHDRAW_LIMIT, schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
+    const mode = app.store.getSettings().tradingMode;
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
     if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
@@ -352,10 +395,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
       // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
-      await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(confirm.password),
+        (err) => {
+          app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
+          return new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        },
+      );
       if (confirm.saveAs) {
         const address = normalizeAsset(w.chain, req.body.to);
         const book = addressBook(app.store);
@@ -371,13 +418,17 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     if (spendCommitted) {
       requireOwner(req, "withdrawing money credited to strategies");
       // What the vault says stays in the log: the caller learns only that the password was not accepted.
-      await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
-          walletId: w.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        throw new HttpError(403, "bad_password", "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(spendCommitted.password),
+        (err) => {
+          app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
+            walletId: w.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return new HttpError(403, "bad_password", "Wrong master password");
+        },
+      );
     }
     const a = asset(w.chain, req.body.asset);
     const amount = BigInt(req.body.amount);
@@ -387,6 +438,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       if (again) return again;
       // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
       const room = await roomOf(app, w, a, req.body.to);
+      assertSameMode(app, mode);
       const coin = a === NATIVE;
       // The coin pays its own fee: what the free part can't pay of it is taken from strategies' coin with the amount. A token's fee is
       // paid in coin too, taken apart (committedFee).
@@ -415,7 +467,6 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         }
       }
       if (committed > 0n || committedFee > 0n) {
-        const mode = app.store.getSettings().tradingMode;
         if (mode !== "live") {
           throw new HttpError(
             409,
@@ -430,7 +481,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           asset: a,
           amount: req.body.amount,
           to: req.body.to,
-          mode: app.store.getSettings().tradingMode,
+          mode,
+          feeReserve: room.feeReserve,
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
           ...(committed > 0n ? { committed } : {}),
@@ -496,18 +548,20 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           d.getBalance(w.address, a),
           a === NATIVE
             ? nativeFeeReserve(d, w.address, to, DEFAULT_FEE_LEVEL)
-            : d.estimateTransferFee(w.address, a, to, DEFAULT_FEE_LEVEL).then(({ fee }) => ({ fee, reserve: 0n })),
+            : d.estimateTransferFee(w.address, a, to, DEFAULT_FEE_LEVEL).then((e) => ({ fee: e.fee, reserve: feeReserveOf(d, e) })),
         ]);
       } catch (err) {
         throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
       }
-      const max = balance > estimate.reserve ? balance - estimate.reserve : 0n;
+      const kept = a === NATIVE ? estimate.reserve : 0n;
+      const max = balance > kept ? balance - kept : 0n;
       return {
         asset: a,
         balance: balance.toString(),
         fee: estimate.fee.toString(),
         feeUsd: await app.prices.valueUsd(w.chain, NATIVE, estimate.fee).catch(() => null),
         max: max.toString(),
+        reserve: estimate.reserve.toString(),
       };
     },
   );
@@ -521,7 +575,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
  * `feeShort` is the part of the fee the free coin can't pay, `feeCredited` the strategies' coin that could (for the coin itself, the
  * same as `credited`).
  */
-async function roomOf(
+export async function roomOf(
   app: App,
   w: WalletRow,
   asset: string,

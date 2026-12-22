@@ -1,6 +1,6 @@
 import { decodeFunctionData, getAddress, pad, stringToHex, toHex, zeroAddress } from "viem";
 import type { Abi, Hex } from "viem";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SwapQuoteRequest } from "../../src/chains/types.ts";
 import { erc20Abi, erc20Bytes32Abi, v2RouterAbi, v3FactoryAbi, v3QuoterAbi } from "../../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";
@@ -64,6 +64,8 @@ interface Market {
   v3?: Pays;
   /** Uniswap V2 pair WETH/TOKEN. */
   v2?: Pays;
+  /** Gas the V3 quoter reports. */
+  v3Gas?: bigint;
   /** The token's own contract (metadata), if it has one. */
   token?: FakeContract;
 }
@@ -84,7 +86,7 @@ function market(m: Market) {
         quoteExactInput: ([path, amountIn]) => {
           const wethToken: string[] = [encodeV3Path([WETH, TOKEN], [3000]), encodeV3Path([TOKEN, WETH], [3000])];
           if (!m.v3 || !wethToken.includes(lower(String(path)))) throw revert();
-          return [m.v3(amountIn as bigint), [], [], 0n];
+          return [m.v3(amountIn as bigint), [], [], m.v3Gas ?? 0n];
         },
       },
     },
@@ -121,13 +123,30 @@ describe("quote and its floor", () => {
   it("is the best output across the chain's DEXes, with minOut = output less the slippage, rounded down", async () => {
     const v2Better = await driverWith(market({ v3: deepPool, v2: (x) => x * 1990n, token: TOK }).handlers);
     const viaV2 = await v2Better.driver.quote(buy());
-    expect(viaV2).toMatchObject({ dex: "uniswap-v2", assetIn: "native", assetOut: TOKEN, amountIn: E18, expectedOut: 1990n * E18 });
+    expect(viaV2).toMatchObject({ dex: "uniswap-v2", assetIn: "native", assetOut: TOKEN, amountIn: E18, routeFeeBps: 30, expectedOut: 1990n * E18 });
     expect(viaV2.minOut).toBe((1990n * E18 * 9950n) / 10_000n);
 
     const v3Better = await driverWith(market({ v3: deepPool, v2: (x) => x * 1970n, token: TOK }).handlers);
     const viaV3 = await v3Better.driver.quote(buy({ slippageBps: 0 }));
-    expect(viaV3).toMatchObject({ dex: "uniswap-v3", expectedOut: 1980n * E18, minOut: 1980n * E18, route: "WETH → TOK (uniswap-v3 0.3%)" });
+    expect(viaV3).toMatchObject({ dex: "uniswap-v3", expectedOut: 1980n * E18, minOut: 1980n * E18, routeFeeBps: 30, route: "WETH → TOK (uniswap-v3 0.3%)" });
     expect(viaV3.payload).toEqual({ v: 1, kind: "v3", path: [WETH, TOKEN], fees: [3000], nativeIn: true, nativeOut: false });
+  });
+
+  it("compares routes by what is left after their network fee, when the caller prices it", async () => {
+    // V3 pays 0.5% more but uses 200k gas more; the V2 hop is counted at 80k.
+    const { driver } = await driverWith(market({ v3: (x) => x * 2010n, v3Gas: 280_000n, v2: (x) => x * 2000n, token: TOK }).handlers);
+    expect((await driver.quote(buy())).dex).toBe("uniswap-v3");
+    vi.spyOn(driver as unknown as { gasPriceNow: () => Promise<bigint | null> }, "gasPriceNow").mockResolvedValue(10n ** 9n);
+    // At 1 gwei the difference is 0.0002 ETH: nothing on 1 ETH, 2% of a 0.01 ETH buy.
+    expect((await driver.quote(buy({ outPerNative: 2_000 }))).dex).toBe("uniswap-v3");
+    const small = await driver.quote(buy({ amountIn: E18 / 100n, outPerNative: 2_000 }));
+    expect(small).toMatchObject({ dex: "uniswap-v2", expectedOut: 20n * E18, gasEstimate: 125_000n * 10n ** 9n });
+  });
+
+  it("leaves out a DEX that just failed, and has no route when none is left", async () => {
+    const { driver } = await driverWith(market({ v3: deepPool, v2: (x) => x * 1990n, token: TOK }).handlers);
+    expect((await driver.quote(buy({ excludeVenues: ["uniswap-v2"] }))).dex).toBe("uniswap-v3");
+    await expect(driver.quote(buy({ excludeVenues: ["uniswap-v2", "uniswap-v3"] }))).rejects.toThrow(/left out/);
   });
 
   it("the floor goes unchanged into the swap's calldata, which pays the recipient it was built for", async () => {

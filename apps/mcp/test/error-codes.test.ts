@@ -37,8 +37,8 @@ const failed = {
 
 describe("error codes in the agent's view", () => {
   it("an execution's error carries its public code, then the RPC code when there is one", () => {
-    expect(executionsText([failed as never], 1, lookup)).toContain("| error DVF-BUY-001: «Deferred: no route");
+    expect(executionsText([failed as never], 1, lookup)).toContain("| error No route for this token (DVF-BUY-001): «Deferred: no route");
     const rpc = { ...failed, error: "Waiting for the network: rate limited", dvfCode: "DVF-RPC-001", errorCode: "RPC_RATE_LIMITED" };
-    expect(executionsText([rpc as never], 1, lookup)).toContain("| error DVF-RPC-001 RPC_RATE_LIMITED: «Waiting");
+    expect(executionsText([rpc as never], 1, lookup)).toContain("| error Network node is busy (DVF-RPC-001) RPC_RATE_LIMITED: «Waiting");
   });
 });

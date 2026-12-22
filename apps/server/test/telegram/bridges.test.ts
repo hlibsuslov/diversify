@@ -230,7 +230,7 @@ describe("notifications from lane transfers and bridges", () => {
     await vi.waitFor(() => expect(texts().some((t) => t.includes("Lane transfer failed"))).toBe(true));
     const sent = h.tg.sent().find((s) => s.text.includes("Lane transfer failed"))!;
     expect(sent.params.disable_notification).toBe(true);
-    expect(sent.text).toContain("Why: DVF-BRG-007 · Simulation failed (deposit): reverted &lt;x&gt;. Nothing was deposited.");
+    expect(sent.text).toContain("Why: Transfer fails in simulation (DVF-BRG-007): Simulation failed (deposit): reverted &lt;x&gt;. Nothing was deposited.");
   });
 
   it("says nothing of what the owner did themselves or of bridges that are not lane transfers", async () => {

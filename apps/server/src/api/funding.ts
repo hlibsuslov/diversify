@@ -1,13 +1,58 @@
-import { CHAINS, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
+import { CHAINS, type ChainKey, destinationAddresses, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
+import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { type KeyBuyer, noBuyPrice } from "../engine/key-buys.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { redactSecrets } from "../lib/redact.ts";
+import { modeOf } from "./convert-preview.ts";
 import { HttpError } from "./http.ts";
 import { walletResiduals } from "./residuals.ts";
 
+/** The trading mode a request started in (read before its first await) still holds when it queues: a switch in between was not confirmed. */
+export function assertSameMode(app: App, mode: "paper" | "live"): void {
+  const now = app.store.getSettings().tradingMode;
+  if (now !== mode)
+    throw new HttpError(409, "mode_changed", `Trading mode changed to ${now} while this was checked; nothing was queued`, "Check it and confirm again.");
+}
+
+/** Who the limit for buying by API keys counts a request for; null for the owner, whose buys don't count (ADR 0009). */
+export function keyBuyer(app: App, req: FastifyRequest): KeyBuyer | null {
+  return req.principal?.kind === "apikey" ? { keyId: req.principal.keyId ?? "unknown", mode: modeOf(app) } : null;
+}
+
+/** What spending this counts toward that limit, USD; refused without a current price. */
+export async function keyBuyUsd(app: App, chain: ChainKey, asset: string, amount: bigint): Promise<number> {
+  const usd = await app.prices.limitValueUsd(chain, asset, amount).catch(() => null);
+  if (usd === null) throw noBuyPrice();
+  return usd;
+}
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Free money an API key puts into a strategy: the owner is told (Telegram) and it stays in the audit log, because what it buys may go to
+ * the strategy's destination and it counts toward the limit for buying, not the one for sends (ADR 0009). Call it in the crediting transaction.
+ */
+export function auditKeyFunding(
+  app: App,
+  req: FastifyRequest,
+  s: StrategyRow,
+  money: { walletId: string; asset: string; amount: bigint; runId?: string },
+): void {
+  const p = req.principal;
+  if (p?.kind !== "apikey") return;
+  app.bus.log("warn", "fund.apikey", `API key '${p.keyName}' puts wallet money into ${s.name}`, {
+    keyId: p.keyId,
+    keyName: p.keyName,
+    strategyId: s.id,
+    ...money,
+    amount: money.amount.toString(),
+    to: destinationAddresses(s.destination),
+    mode: modeOf(app),
+  });
+}
 
 /**
  * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The

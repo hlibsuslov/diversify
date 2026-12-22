@@ -18,6 +18,19 @@ export interface Route {
 export interface RouteQuote {
   route: Route;
   out: bigint;
+  /** Gas the swap is expected to use (see routeGas). */
+  gas: bigint;
+}
+
+/**
+ * Gas of a route's swap transaction. The V3 quoter reports what the pools use (about 82k for one hop and 80k for each further one: USDT to
+ * WETH, WBTC, UNI, LINK and AAVE at $10 and $1,000, mainnet, 2026-12-21); a single-hop swap costs about 128k in all (fees.ts), so 45k
+ * of it is around the pools. V2 routers cost 110k to 140k for one hop (fees.ts); a further hop is counted like V3's.
+ */
+const TX_OVERHEAD_GAS = 45_000n;
+const V2_HOP_GAS = 80_000n;
+function routeGas(route: Route, quoterGas: bigint | undefined): bigint {
+  return TX_OVERHEAD_GAS + (quoterGas ?? V2_HOP_GAS * BigInt(route.tokens.length - 1));
 }
 
 function pairKey(a: Address, b: Address): string {
@@ -76,6 +89,10 @@ async function discoverRoutes(client: EvmClient, dex: Dex, paths: readonly Addre
 
 /** Output amount for `amountIn` along `route`. Throws on revert (missing pair / pool, no liquidity). */
 export async function quoteRoute(client: EvmClient, route: Route, amountIn: bigint): Promise<bigint> {
+  return (await quoteWithGas(client, route, amountIn)).out;
+}
+
+async function quoteWithGas(client: EvmClient, route: Route, amountIn: bigint): Promise<RouteQuote> {
   const { dex } = route;
   if (dex.kind === "v2") {
     const amounts = await client.readContract({
@@ -84,7 +101,7 @@ export async function quoteRoute(client: EvmClient, route: Route, amountIn: bigi
       functionName: "getAmountsOut",
       args: [amountIn, route.tokens],
     });
-    return amounts[amounts.length - 1] ?? 0n;
+    return { route, out: amounts[amounts.length - 1] ?? 0n, gas: routeGas(route, undefined) };
   }
   const { result } = await client.simulateContract({
     address: dex.quoter,
@@ -92,14 +109,15 @@ export async function quoteRoute(client: EvmClient, route: Route, amountIn: bigi
     functionName: "quoteExactInput",
     args: [encodeV3Path(route.tokens, route.fees), amountIn],
   });
-  return result[0];
+  return { route, out: result[0], gas: routeGas(route, result[3]) };
 }
 
 /**
  * Quotes every candidate route on every DEX in parallel and returns the one with the highest output.
  * Throws NoRouteError when every failure is a plain revert (no pair / pool / liquidity); an RPC failure
  * is rethrown instead, so callers never mistake an outage for "no liquidity".
- * `routeFilter` narrows the discovered routes before they are quoted (vault mode: only allowlisted pools).
+ * `gasCost` prices a route's gas in the output token: the route that leaves most after it wins (on a small buy a second hop's gas is
+ * worth more than the basis points it gains). `routeFilter` narrows the discovered routes before they are quoted (vault mode: only allowlisted pools).
  */
 export async function bestRoute(
   client: EvmClient,
@@ -107,6 +125,7 @@ export async function bestRoute(
   paths: readonly Address[][],
   amountIn: bigint,
   routeFilter?: (routes: Route[]) => Promise<Route[]>,
+  gasCost: (gas: bigint) => bigint = () => 0n,
 ): Promise<RouteQuote> {
   const failures: unknown[] = [];
 
@@ -118,11 +137,12 @@ export async function bestRoute(
   }
   if (routeFilter) routes = await routeFilter(routes);
 
-  const quoted = await Promise.allSettled(routes.map(async (route): Promise<RouteQuote> => ({ route, out: await quoteRoute(client, route, amountIn) })));
+  const quoted = await Promise.allSettled(routes.map((route) => quoteWithGas(client, route, amountIn)));
+  const net = (q: RouteQuote): bigint => q.out - gasCost(q.gas);
   let best: RouteQuote | null = null;
   for (const result of quoted) {
     if (result.status === "rejected") failures.push(result.reason);
-    else if (result.value.out > 0n && (best === null || result.value.out > best.out)) best = result.value;
+    else if (result.value.out > 0n && (best === null || net(result.value) > net(best))) best = result.value;
   }
   if (best) return best;
 

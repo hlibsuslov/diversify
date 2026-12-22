@@ -45,8 +45,8 @@ export function rowTokens(chain: ChainKey, rows: readonly WeightRow[], batchUsd:
 }
 
 /**
- * One piece of advice per row at most, by the row's key (its token, and its chain when it is not the basket's own). A token still
- * being measured, or measured too long ago, gets none: its chip says so. No fee data reaches the panel, so the "too small for the
+ * One piece of advice per row at most, by the row's key (its token, and its chain when it is not the basket's own). A token never
+ * measured, or measured too long ago, gets none: its chip says so. One measured again keeps its advice from the last profile. No fee data reaches the panel, so the "too small for the
  * network fee" advice stays quiet until it does.
  */
 export function rowAdvice(
@@ -59,7 +59,7 @@ export function rowAdvice(
   const profiles = new Map<string, LiquidityView>();
   for (const row of rows.filter(lookedAt)) {
     const p = profileOf(row.token, row.chain);
-    if (p && !p.queued) profiles.set(rowKey(row), p);
+    if (p) profiles.set(rowKey(row), p);
   }
   const advice = basketLiquidityAdvice(
     rows.filter(lookedAt).map((r) => ({ token: rowKey(r), weightBps: r.bps })),
@@ -85,4 +85,38 @@ export function adviceText(a: LiquidityAdvice, t: Translate, issuers: boolean): 
     case "unmeasured":
       return "";
   }
+}
+
+/** What limits the batch: the first token not measured, over the cost limit or over comfortable, else the one that runs out first. */
+export type BatchLimit =
+  | { kind: "unmeasured"; count: number }
+  | { kind: "over"; row: WeightRow; severity: "limit" | "comfort" | "closed" }
+  /** `atMax`: every size measured is comfortable, so the batch may go further. */
+  | { kind: "upTo"; row: WeightRow; batchUsd: number; atMax: boolean };
+
+/**
+ * How large a batch this basket takes comfortably, from the profiles the rows already show. A token over the limit is said first, then
+ * one over comfortable, then one whose market is closed (no verdict on the batch), then what isn't known: a figure for the whole basket is only given once every token is measured.
+ */
+export function batchLimit(
+  rows: readonly WeightRow[],
+  profileOf: (token: string, chain?: ChainKey) => LiquidityView | undefined,
+  batchUsd: number,
+): BatchLimit | null {
+  const bought = rows.filter((r) => lookedAt(r) && r.bps > 0).map((row) => ({ row, profile: profileOf(row.token, row.chain) }));
+  if (bought.length === 0) return null;
+  const known = bought.flatMap(({ row, profile }) => (profile && !profile.stale && profile.grade !== "unknown" ? [{ row, profile }] : []));
+  const first = (over: (p: LiquidityView) => boolean) => known.find(({ profile }) => over(profile))?.row;
+  const limit = first((p) => p.grade === "none");
+  if (limit) return { kind: "over", row: limit, severity: "limit" };
+  const comfort = first((p) => p.grade !== "closed" && p.comfortableUsd === null);
+  if (comfort) return { kind: "over", row: comfort, severity: "comfort" };
+  const closed = first((p) => p.grade === "closed");
+  if (closed) return { kind: "over", row: closed, severity: "closed" };
+  if (known.length < bought.length) return { kind: "unmeasured", count: bought.length - known.length };
+  const reach = known
+    .map(({ row, profile }) => ({ row, batchUsd: ((profile.comfortableUsd ?? 0) * 10_000) / row.bps, atMax: profile.comfortableUsd === profile.testedUpToUsd }))
+    .sort((a, b) => a.batchUsd - b.batchUsd)[0]!;
+  // The profile is read at this batch, so a comfortable one takes at least it.
+  return { kind: "upTo", ...reach, batchUsd: Math.max(batchUsd, reach.batchUsd) };
 }

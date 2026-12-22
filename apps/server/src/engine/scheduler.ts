@@ -16,6 +16,8 @@ import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
+import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
@@ -98,6 +100,13 @@ export interface TokenMinimums {
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
 export type RunForce = false | "owner" | "agent";
 
+/** A batch planned and not yet committed. */
+interface PlannedBatch {
+  s: StrategyRow;
+  group: PotGroup;
+  plan: BatchPlan;
+}
+
 /**
  * Retry storm: this many buys planned within the window and none confirmed means the strategy keeps planning money that can't be
  * spent (every token refused, an outage the per-token checks don't cover). It is paused for STORM_PAUSE_MS, and again for as long as
@@ -107,6 +116,8 @@ export const STORM_WINDOW_MS = 60 * 60_000;
 export const STORM_MIN_BUYS = 30;
 export const STORM_PAUSE_MS = 60 * 60_000;
 
+/** How long a lane waits before it looks again whether its wallet has coin for fees. */
+const NO_GAS_PAUSE_MS = 10 * 60_000;
 /** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
 const GAS_MAX_SHARE_BPS = 1_500n;
 
@@ -208,16 +219,25 @@ export class BatchScheduler {
    * owner forces also buys stock legs outside the US session; one an API key forces keeps them waiting for the open, so an
    * agent can't move a stock buy out of the session the owner chose.
    */
-  async run(s: StrategyRow, force: RunForce): Promise<string[]> {
+  async run(s: StrategyRow, force: RunForce, key: KeyBuyer | null = null): Promise<string[]> {
+    if (!key) return this.runLanes(s, force, null);
+    // A key's run is held to the limit as a whole: every lane is planned first, then all of it is queued, or nothing.
+    const planned: PlannedBatch[] = [];
+    await this.runLanes(s, force, planned);
+    return this.commitForKey(planned, force === "owner", key);
+  }
+
+  /** With `planned`, the batches are collected there instead of committed. */
+  private async runLanes(s: StrategyRow, force: RunForce, planned: PlannedBatch[] | null): Promise<string[]> {
     // A strategy with lanes runs once per lane, each on its own view (engine/lanes.ts); one on a single chain runs as it always did.
     const views = s.lane ? [] : laneViews(this.store, s);
-    if (views.length === 0) return this.runLane(s, force);
+    if (views.length === 0) return this.runLane(s, force, planned);
     // One lane failing doesn't hold back the others; the first failure is reported once every lane has had its turn.
     const created: string[] = [];
     let failure: unknown = null;
     for (const view of views) {
       try {
-        created.push(...(await this.runLane(view, force)));
+        created.push(...(await this.runLane(view, force, planned)));
       } catch (err) {
         // The lane says why it waits (the strategy's state names its chain), instead of the primary lane carrying a reason that isn't its own.
         this.wait(view, errorMessage(err));
@@ -231,7 +251,50 @@ export class BatchScheduler {
     return created;
   }
 
-  private async runLane(s: StrategyRow, force: RunForce): Promise<string[]> {
+  /** Queues what a key's run planned, if the limit for buying by keys has room for all of it (ADR 0009). */
+  private async commitForKey(planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
+    const spends = planned.map(({ s, group, plan }) => ({ s, group, plan, usdPerUnit: new Map<string, number>() }));
+    for (const { s, group, plan, usdPerUnit } of spends) {
+      if (group.simulated) continue;
+      for (const asset of new Set([...plan.pot.keys(), ...[...plan.reserved.values()].flat().map((c) => c.asset)])) {
+        const unit = 10n ** BigInt(await this.catalog.decimals(s.chain, asset));
+        const usd = await this.prices.limitValueUsd(s.chain, asset, unit).catch(() => null);
+        if (usd === null) throw noBuyPrice();
+        usdPerUnit.set(asset, usd / Number(unit));
+      }
+    }
+    // Nothing is awaited from here on: the limit read now still holds when the last batch is queued.
+    let total = 0;
+    let buys = false;
+    const batches = spends.map(({ s, group, plan, usdPerUnit }) => {
+      const counted = countedShare(this.store, key.mode, [...plan.credits, ...[...plan.reserved.values()].flat()]);
+      const usdOf = (asset: string, amount: bigint) => Number(amount) * (usdPerUnit.get(asset) ?? 0) * (1 - (counted.get(asset) ?? 0));
+      const stable = STABLECOINS[s.chain]?.[0];
+      for (const b of batchBuys(plan)) {
+        const stays = b.leg.token === CASH && (!stable || isStable(s.chain, b.assetIn));
+        if (group.simulated || b.kept || stays) continue;
+        buys = true;
+        total += usdOf(b.assetIn, b.amount);
+      }
+      if (plan.gasTopUp && !group.simulated) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
+      return { s, group, plan, mark: group.simulated ? null : (asset: string, amount: bigint): KeyBuy => ({ ...key, usd: usdOf(asset, amount) }) };
+    });
+    if (buys || total > 0) assertKeyBuyLimit(this.store, key.mode, total);
+    const created: string[] = [];
+    let failure: unknown = null;
+    for (const { s, group, plan, mark } of batches) {
+      try {
+        created.push(...this.commitBatch(s, group.simulated, plan, forced, null, mark).ids);
+        this.wait(s, null);
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+    if (failure !== null) throw failure;
+    return created;
+  }
+
+  private async runLane(s: StrategyRow, force: RunForce, planned: PlannedBatch[] | null): Promise<string[]> {
     // Book-keeping only (nothing is bought or signed), so no pause, wallet switch or schedule holds it back.
     await this.keepCash(s);
     // A cooldown or a retry storm holds back the scheduled run, not one the owner or an agent forces; on a strategy with lanes it holds
@@ -252,15 +315,47 @@ export class BatchScheduler {
         this.wait(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot");
         continue;
       }
-      const plan = await this.plan(s, group, force !== false, force === "owner");
+      const plan = await this.planSpendable(s, group, force !== false, force === "owner");
       if (typeof plan === "string") {
         this.wait(s, plan);
+        continue;
+      }
+      // A batch of kept money alone brings no refill with it, so a wallet that can't pay its fees would refuse every buy and plan it again
+      // after the pause for as long as the coin is missing (seen 2026-12: 37 refused buys of one token). It waits instead.
+      const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await this.outOfGas(s) : null;
+      if (noGas) {
+        const until = Date.now() + NO_GAS_PAUSE_MS;
+        this.store.setKv(cooldownKey(s.id, s.lane), { until, reason: noGas });
+        this.wait(s, `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${noGas}`);
+        continue;
+      }
+      if (planned) {
+        planned.push({ s, group, plan });
         continue;
       }
       created.push(...this.commit(s, group, plan, force === "owner"));
       this.wait(s, null);
     }
     return created;
+  }
+
+  /** The executor's own floor for paying fees (clampToBalance), in its words, asked before a batch is planned; null: the wallet can pay. */
+  private async outOfGas(s: StrategyRow): Promise<string | null> {
+    const wallet = this.store.getWallet(s.walletId);
+    if (!wallet || wallet.keySource === "contract") return null;
+    const reserve = BigInt(this.store.getSettings().gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
+    const native = await this.chains
+      .get(s.chain)
+      .getBalance(wallet.address, NATIVE)
+      .catch(() => null);
+    if (native === null) return null;
+    if (native >= reserve / 4n) {
+      clearNoGas(this.store, s.id, s.chain);
+      return null;
+    }
+    const reason = `Not enough ${CHAINS[s.chain].nativeSymbol} for network fees`;
+    warnNoGas(this.store, this.bus, s.id, s.chain, reason);
+    return reason;
   }
 
   /**
@@ -304,7 +399,7 @@ export class BatchScheduler {
     const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated) ?? groups[0];
     if (!group) return "The pot is empty";
-    return this.plan(s, group, true, true, true);
+    return this.planSpendable(s, group, true, true, true);
   }
 
   /** Forgets why a strategy waited: its configuration changed, or it was switched off (the next tick says it again). */
@@ -322,7 +417,7 @@ export class BatchScheduler {
     const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated);
     if (!group) return "The pot is empty";
-    return this.plan(s, group, false, false);
+    return this.planSpendable(s, group, false, false);
   }
 
   /**
@@ -475,6 +570,54 @@ export class BatchScheduler {
     }
     const usd = usdByAsset ? [...usdByAsset.values()].reduce((sum, v) => sum + v, 0) : null;
     return { simulated, credits, byAsset, usdByAsset, usd };
+  }
+
+  /**
+   * The plan, without the chain's coin the wallet can't spare above its gas reserve: the executor would refuse that part and give it back,
+   * and the next tick would plan it again. It stays open in the pot, whole, until more coin arrives.
+   */
+  private async planSpendable(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational = false): Promise<BatchPlan | string> {
+    const plan = await this.plan(s, group, force, ownerForced, informational);
+    if (typeof plan === "string" || group.simulated) return plan;
+    const spent = new Set([...plan.credits, ...[...plan.reserved.values()].flat()].filter((c) => c.asset === NATIVE).map((c) => c.id));
+    const room = spent.size > 0 ? await this.spareCoin(s) : null;
+    if (room === null) return plan;
+    let left = room;
+    let cut = false;
+    const credits: CreditRow[] = [];
+    for (const c of group.credits) {
+      if (!spent.has(c.id)) {
+        credits.push(c);
+        continue;
+      }
+      const amount = BigInt(c.amount);
+      const part = amount < left ? amount : left;
+      left -= part;
+      if (part < amount) cut = true;
+      if (part > 0n) credits.push({ ...c, amount: part.toString() });
+    }
+    if (!cut) return plan;
+    if (credits.length === 0) return `Waiting for more ${CHAINS[s.chain].nativeSymbol}: what the pot holds is within the gas reserve`;
+    return this.plan(s, await this.potOf(s, credits, false), force, ownerForced, informational);
+  }
+
+  /** The chain's coin the lane's wallet can spend above its gas reserve and what is already planned from it; null: unknown, or a vault (its operator pays gas). */
+  private async spareCoin(s: StrategyRow): Promise<bigint | null> {
+    const wallet = this.store.getWallet(s.walletId);
+    if (!wallet || wallet.keySource === "contract") return null;
+    const balance = await this.chains
+      .get(s.chain)
+      .getBalance(wallet.address, NATIVE)
+      .catch(() => null);
+    if (balance === null) return null;
+    const planned = this.store.db
+      .prepare(
+        "SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') AND COALESCE(json_extract(params, '$.simulated'), 0) = 0",
+      )
+      .all(wallet.id, NATIVE) as { amount_in: string }[];
+    const reserve = BigInt(this.store.getSettings().gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
+    const spare = planned.reduce((rest, e) => rest - BigInt(e.amount_in), balance - reserve);
+    return spare > 0n ? spare : 0n;
   }
 
   /**
@@ -1102,6 +1245,8 @@ export class BatchScheduler {
     plan: BatchPlan,
     forced: boolean,
     run: { id: string; mode: "paper" | "live" } | null,
+    /** Started by an API key: what each swap counts toward the limit for buying by keys. */
+    keyBuy: ((asset: string, amount: bigint) => KeyBuy) | null = null,
   ): { batchId: string; ids: string[] } {
     const group = { simulated };
     const batchId = randomUUID();
@@ -1126,6 +1271,24 @@ export class BatchScheduler {
         throw new Error("Strategy changed while planning; will retry");
       const reservedCredits = [...plan.reserved.values()].flat();
       const spent = [...plan.credits, ...reservedCredits];
+      // A credit the plan spends only a part of (planSpendable): the rest is a credit of this batch's, still the same money's.
+      const open = new Map(this.potCredits(s).map((c) => [c.id, c]));
+      for (const c of spent) {
+        const whole = open.get(c.id);
+        const rest = whole ? BigInt(whole.amount) - BigInt(c.amount) : 0n;
+        if (rest <= 0n) continue;
+        this.store.addCredit({
+          strategyId: s.id,
+          walletId: s.walletId,
+          depositId: null,
+          asset: c.asset,
+          amount: rest.toString(),
+          note: "Left in the pot: within the wallet's gas reserve",
+          simulated: group.simulated,
+          reservedFor: c.reservedFor,
+          sourceBatchId: batchId,
+        });
+      }
       const taken = this.store.consumeCredits(
         spent.map((c) => c.id),
         batchId,
@@ -1175,7 +1338,11 @@ export class BatchScheduler {
           assetIn: plan.gasTopUp.asset,
           assetOut: NATIVE,
           amountIn: plan.gasTopUp.amount.toString(),
-          params: { feeLevel: s.feeLevel, slippageBps: Math.max(s.slippageBps, 100) },
+          params: {
+            feeLevel: s.feeLevel,
+            slippageBps: Math.max(s.slippageBps, 100),
+            ...(keyBuy ? { apiBuy: keyBuy(plan.gasTopUp.asset, plan.gasTopUp.amount) } : {}),
+          },
         });
         if (e) ids.push(e.id);
       }
@@ -1277,6 +1444,7 @@ export class BatchScheduler {
               // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.
               // …in the mode it was confirmed for: a run confirmed on paper never trades live after a switch, and the reverse.
               ...(run ? { runId: run.id, runMode: run.mode } : {}),
+              ...(keyBuy ? { apiBuy: keyBuy(asset, buy.amount) } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
               ...(forced ? { forced: true } : {}),
             },

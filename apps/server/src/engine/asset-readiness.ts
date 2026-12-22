@@ -144,6 +144,7 @@ export function strategyReadiness(
           ...(hold.detail?.premiumPct !== undefined ? { premiumPct: hold.detail.premiumPct } : {}),
           ...(limitPct !== undefined ? { limitPct } : {}),
           ...(hold.detail?.minUsd !== undefined ? { minUsd: hold.detail.minUsd } : {}),
+          ...(hold.detail?.limitHit ? { limitHit: hold.detail.limitHit } : {}),
         },
         // A buy too small for the price check waits for its kept money to grow: that is accumulating, with the size it needs.
         state: hold.detail?.minUsd !== undefined ? "accumulating" : stateOfHold(hold.reasonCode, hold.errorClass),

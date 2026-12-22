@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { CheckIcon, PlusIcon, XIcon } from "lucide-react";
-import type { ChainKey, Token } from "@diversify/shared";
+import { marketFigures, type ChainKey, type Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { TokenIcon } from "@/components/common/token-icon";
+import { MarketValue } from "@/components/common/market-value";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useInfiniteTokens } from "@/hooks/use-tokens";
@@ -155,9 +156,12 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
                         <span className="truncate font-semibold">{ticker}</span>
                         <span className="truncate text-xs text-muted-foreground">{[token.name, detail].filter(Boolean).join(" · ")}</span>
                       </span>
-                      {token.market?.priceUsd != null && (
-                        <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">{formatPriceUsd(token.market.priceUsd)}</span>
-                      )}
+                      <MarketValue
+                        figure={marketFigures(token).price}
+                        chain={token.chain}
+                        format={formatPriceUsd}
+                        className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums"
+                      />
                       <CommandShortcut className="ml-0">
                         {followed ? (
                           <>

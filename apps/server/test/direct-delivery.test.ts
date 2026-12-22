@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
+import { avoidedVenues, avoidVenues } from "../src/engine/swap-retry.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_ACCOUNT_RENT, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { DirectUnsupportedError } from "../src/chains/types.ts";
@@ -455,7 +456,9 @@ describe("a V3 route that can't pay the recipient", () => {
       const onlyV2 = req.dexes !== undefined && req.dexes.every((d) => d.endsWith("-v2"));
       if (onlyV2 && opts.v2 === false) throw new Error("No supported DEX on the simulator for: uniswap-v2");
       const q = await quote(req);
-      return onlyV2 ? { ...q, dex: "uniswap-v2", ...(opts.v2 ? { priceImpactBps: opts.v2.priceImpactBps } : {}) } : { ...q, dex: "uniswap-v3" };
+      return onlyV2
+        ? { ...q, dex: "uniswap-v2", venues: ["uniswap-v2"], ...(opts.v2 ? { priceImpactBps: opts.v2.priceImpactBps } : {}) }
+        : { ...q, dex: "uniswap-v3", venues: ["uniswap-v3"] };
     });
     vi.spyOn(app.chains.mock, "buildSwap").mockImplementation(async (q, wallet, recipient, o) => {
       if (recipient.toLowerCase() !== wallet.toLowerCase() && q.dex === "uniswap-v3") throw new DirectUnsupportedError(WHY);
@@ -475,6 +478,44 @@ describe("a V3 route that can't pay the recipient", () => {
     expect(asked.at(-1)).toEqual(["uniswap-v2", "pancake-v2"]);
     expect(await balance(COLD, mBTC)).toBe(BigInt(done.actualOut!));
     expect(forwards().total).toBe(0);
+  });
+
+  it("the V2 route keeps the venues left out, is named when it is refused, and is held to our own prices", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    await strategy(w.id, { destination: direct() });
+    routerKinds();
+    const quoted = vi.mocked(app.chains.mock.quote);
+    avoidVenues(app.store, "mock", mBTC, ["pancake-v2"]);
+    const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    vi.spyOn(app.chains.mock, "simulate").mockResolvedValue({
+      ok: false,
+      error: "x",
+      fee: null,
+      amountOut: null,
+      failure: { programId: null, code: null, instruction: null, name: null, kind: "route" },
+    });
+    await app.executor.drive(e!.id, 1);
+    expect(quoted.mock.calls.at(-1)![0]).toMatchObject({ dexes: ["uniswap-v2", "pancake-v2"], excludeVenues: ["pancake-v2"] });
+    expect(avoidedVenues(app.store, "mock", mBTC).sort()).toEqual(["pancake-v2", "uniswap-v2"]);
+    app.store.db.exec("DELETE FROM settings WHERE key LIKE 'route-avoid:%'");
+  });
+
+  it("a V2 route that pays half is not taken, whatever impact it reports", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    await strategy(w.id, { destination: direct() });
+    routerKinds();
+    const real = vi.mocked(app.chains.mock.quote).getMockImplementation()!;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      const q = await real(req);
+      return q.dex === "uniswap-v2" ? { ...q, expectedOut: q.expectedOut / 2n, minOut: q.minOut / 2n, priceImpactBps: 0 } : q;
+    });
+    const signed = sign();
+    const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    const done = await app.executor.drive(e!.id);
+    expect(done.status).toBe("skipped");
+    expect(signed).not.toHaveBeenCalled();
   });
 
   it("is not re-quoted when the owner pinned a DEX, and the policy applies as before", async () => {

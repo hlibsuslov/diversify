@@ -29,7 +29,7 @@ export default function ConnectionsSection() {
           </Link>
         </Button>
       )}
-      <ConnectionsPanel layout="page" />
+      <ConnectionsPanel />
     </SettingsPage>
   );
 }

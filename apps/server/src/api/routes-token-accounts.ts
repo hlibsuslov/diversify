@@ -16,6 +16,7 @@ import type { TokenAccountInfo } from "../chains/types.ts";
 import { publicExecution, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { assessTokenAccounts, supportsClosingAccounts, type TokenAccountDriver } from "../engine/token-accounts.ts";
+import { assertSameMode } from "./funding.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
 
 const IdParam = z.object({ id: z.string() });
@@ -106,6 +107,7 @@ export function registerTokenAccountRoutes(r: ZodApi, app: App): void {
       const w = wallet(req.params.id);
       const d = driverOf(w);
       const { idempotencyKey } = req.body;
+      const mode = app.store.getSettings().tradingMode;
 
       // A key seen before for this wallet returns what it queued, whatever has happened to the accounts since.
       const replay = (): ExecutionRow[] => {
@@ -148,10 +150,10 @@ export function registerTokenAccountRoutes(r: ZodApi, app: App): void {
       }
 
       // Another request with the same key may have landed while the chain was read: look again and insert in one step.
-      const mode = app.store.getSettings().tradingMode;
       const created = app.store.transaction((): ExecutionRow[] => {
         const raced = replay();
         if (raced.length > 0) return raced;
+        assertSameMode(app, mode);
         const sizes = chunkSizes(infos.length, d.closeAccountsPerTx);
         return sizes.map((size, i) => {
           // Every transaction but the last is full, so a part starts where the previous full ones ended.
@@ -169,7 +171,7 @@ export function registerTokenAccountRoutes(r: ZodApi, app: App): void {
             assetOut: null,
             amountIn: rentOf(part).toString(),
             toAddress: null,
-            params: { accounts: part.map((a) => a.account), idempotencyKey, part: i + 1, parts: sizes.length },
+            params: { accounts: part.map((a) => a.account), runMode: mode, idempotencyKey, part: i + 1, parts: sizes.length },
           });
           if (!e) throw new Error("The close execution was not stored");
           return e;

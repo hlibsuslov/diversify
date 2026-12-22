@@ -175,6 +175,36 @@ export function strategyFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+export const sendConfirmation = {
+  walletId: "w1",
+  asset: USDC.toLowerCase(),
+  amount: "25123456",
+  recipient: "0x1111111111111111111111111111111111111111",
+  to: { kind: "address", address: "0x1111111111111111111111111111111111111111" },
+  mode: "live",
+  maxFeeNative: "1000000000000",
+  expiresAt: "2026-12-14T12:05:00.000Z",
+  planHash: "b".repeat(64),
+};
+
+export const convertConfirmation = {
+  walletId: "w1",
+  asset: "native",
+  to: { kind: "primary" },
+  inputs: [{ asset: "USDC", amount: "25000000" }],
+  slippageBps: 100,
+  maxImpactBps: 500,
+  maxFeePct: 2,
+  bounds: {
+    minOut: [{ asset: "USDC", amount: "148500000" }],
+    maxFeesUsd: 0.07,
+    recipient: "HomeWallet1111111111111111111111111111111111",
+    mode: "live",
+    expiresAt: "2026-12-14T12:05:00.000Z",
+  },
+  planHash: "a".repeat(64),
+};
+
 export function tool(name: string) {
   const found = createTools().find((t) => t.name === name);
   if (!found) throw new Error(`no tool ${name}`);

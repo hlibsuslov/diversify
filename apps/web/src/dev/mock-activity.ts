@@ -31,6 +31,8 @@ const MIN = 60_000;
 interface Deps {
   db: { wallets: Wallet[]; strategies: Strategy[]; baskets: Basket[]; addressBook: AddressBookEntry[]; deposits: Deposit[]; executions: Execution[] };
   info: (chain: ChainKey, asset: string) => { symbol: string; decimals: number; price: number };
+  /** ?mock=errors: the same failures on several buys and chains, to see them grouped. */
+  errors?: boolean;
 }
 
 interface Credit {
@@ -75,7 +77,7 @@ interface LegSpec {
   notBeforeInMin?: number;
 }
 
-export function createActivityMock({ db, info }: Deps) {
+export function createActivityMock({ db, info, errors = false }: Deps) {
   const batches: MockBatch[] = [];
   /** The engine's own timing of a waiting buy, which the public execution doesn't carry: what batchProgress reads on the server. */
   const waits = new Map<string, { retryAt: string | null; notBefore: string | null }>();
@@ -318,6 +320,28 @@ export function createActivityMock({ db, info }: Deps) {
       { out: T.uni, usd: 14.3, status: "failed", error: "Simulation failed (swap): execution reverted: INSUFFICIENT_OUTPUT_AMOUNT" },
     ],
   });
+  if (errors) {
+    // Production texts, 2026-12-18: Jupiter's answer for a token with no market on Solana, and a public node's rate limit.
+    const noRoute = "Jupiter quote failed (HTTP 400): No routes found";
+    addBatch({
+      id: "batch_act_errors_sol",
+      strategyId: s2,
+      minsAgo: 3 * 60,
+      sources: [{ kind: "deposit", asset: NATIVE, usd: 90 }],
+      legs: [
+        { out: T.jup, usd: 30, status: "failed", error: noRoute },
+        { out: T.bonk, usd: 30, status: "failed", error: noRoute },
+        { out: T.wif, usd: 30, status: "failed", error: "HTTP error (429): Too Many Requests" },
+      ],
+    });
+    addBatch({
+      id: "batch_act_errors_bsc",
+      strategyId: "s_daily",
+      minsAgo: 2 * 60,
+      sources: [{ kind: "deposit", asset: NATIVE, usd: 40, share: 0.25 }],
+      legs: [{ out: T.cake, usd: 10, status: "failed", error: "KyberSwap route failed (HTTP 400): route not found, code 4008" }],
+    });
+  }
   addBatch({
     id: "batch_act_delivered",
     strategyId: "s_fwd",

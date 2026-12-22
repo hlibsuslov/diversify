@@ -11,6 +11,9 @@ import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFix
 const usdcToken = tokenFixture();
 
 const READ_TOOLS = [
+  "get_portfolio",
+  "get_strategy_funding",
+  "get_convert_status",
   "get_overview",
   "get_permissions",
   "list_transfer_requests",
@@ -62,12 +65,18 @@ const READ_TOOLS = [
   "get_lane_transfer",
   "get_cross_chain_capabilities",
   "lookup_error_code",
+  "get_error_report",
+  "get_books_status",
   "preview_next_split",
   "get_activity_trace",
   "list_basket_changes",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop"];
+/** ADR 0009: what only a full key may call. */
+const FULL_TOOLS = ["preview_send", "send_assets", "execute_convert"];
 const ADMIN_TOOLS = [
+  "fund_strategy",
+  "manage_execution",
   "create_basket",
   "update_basket",
   "delete_basket",
@@ -94,18 +103,23 @@ describe("tool catalog", () => {
   const tools = createTools();
 
   it("exposes the agreed tools and nothing that moves funds, reveals keys or changes the mode", () => {
-    expect(tools.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CONTROL_TOOLS, ...ADMIN_TOOLS].sort());
+    expect(tools.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CONTROL_TOOLS, ...ADMIN_TOOLS, ...FULL_TOOLS].sort());
     for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z]+)+$/);
     // execute_run is the one exception: it buys only the strategy's own basket, within bounds the human confirmed for that run
-    // (like run_strategy_now spends a pot); no tool executes an arbitrary trade, transfer or transaction.
-    const allowed = new Set(["execute_run"]);
+    // (like run_strategy_now spends a pot). send_assets and execute_convert move free balances, bound to a preview, to the owner's own
+    // addresses, with the full scope only (ADR 0009); no tool executes an arbitrary trade, transfer or transaction.
+    const allowed = new Set(["execute_run", "execute_convert"]);
+    expect(tools.filter((t) => /send|convert/.test(t.name) && !t.annotations.readOnlyHint).map((t) => [t.name, t.scope])).toEqual([
+      ["send_assets", "full"],
+      ["execute_convert", "full"],
+    ]);
     expect(
       tools.some((t) => !allowed.has(t.name) && /withdraw|trade|live|reveal|export|mode|api_key|address_book_(add|create|delete)|execute/.test(t.name)),
     ).toBe(false);
   });
 
   it("declares read-only and destructive hints", () => {
-    const writes = [...CONTROL_TOOLS, ...ADMIN_TOOLS, "refresh_token_analysis"];
+    const writes = [...CONTROL_TOOLS, ...ADMIN_TOOLS, "send_assets", "execute_convert", "refresh_token_analysis"];
     for (const t of tools) {
       expect(t.description.length).toBeGreaterThan(30);
       if (writes.includes(t.name)) expect(t.annotations.readOnlyHint).toBe(false);
@@ -129,7 +143,8 @@ describe("tool catalog", () => {
         expect(t.annotations.readOnlyHint, t.name).toBe(true);
       }
     }
-    for (const name of ["run_strategy_now", "execute_run"]) expect(tool(name).annotations).toMatchObject({ destructiveHint: true, openWorldHint: true });
+    for (const name of ["run_strategy_now", "execute_run", "fund_strategy", "manage_execution", "send_assets", "execute_convert"])
+      expect(tool(name).annotations).toMatchObject({ destructiveHint: true, openWorldHint: true });
     expect(tool("execute_run").annotations.idempotentHint).toBe(true);
   });
 
@@ -137,7 +152,7 @@ describe("tool catalog", () => {
     // replan_strategy: the dry run is open to every key, applying it is checked by the server; refresh_token_analysis is open to every key.
     const readScope = new Set([...READ_TOOLS, "replan_strategy"]);
     for (const t of tools) {
-      const expected = readScope.has(t.name) ? "read" : CONTROL_TOOLS.includes(t.name) ? "control" : "admin";
+      const expected = readScope.has(t.name) ? "read" : CONTROL_TOOLS.includes(t.name) ? "control" : FULL_TOOLS.includes(t.name) ? "full" : "admin";
       expect(t.scope, t.name).toBe(expected);
     }
   });
@@ -283,11 +298,13 @@ describe("read tool handlers", () => {
       vaultUnlocked: true,
       tradingMode: "live",
       killSwitch: false,
+      buyLimit: { dailyUsd: 500, usedUsd: 100, remainingUsd: 400 },
     };
     const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
     const result = await tool("get_permissions").call({}, createToolContext(api));
     expect(textOf(result)).toContain("Connected as an API key (scope admin)");
     expect(textOf(result)).toContain("transfer: no, withdraw: no");
+    expect(textOf(result)).toContain("May still spend $400.00 of $500.00 on buying and funding strategies in 24 hours.");
     expect(textOf(result)).toContain("Vault unlocked, live mode.");
     expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
   });
@@ -666,7 +683,7 @@ describe("read tool handlers", () => {
     expect(deposits.structuredContent).toMatchObject({ total: 41, deposits: [{ id: "d1" }] });
 
     const executions = await tool("list_executions").call({ status: "confirmed" }, ctx);
-    expect(calls.find((c) => c.path === "/api/executions")?.query).toEqual({ status: "confirmed", limit: "20" });
+    expect(calls.find((c) => c.path === "/api/executions")?.query).toEqual({ status: "confirmed", limit: "20", offset: "0" });
     expect(textOf(executions)).toContain("0.125 ETH -> 374 «USDC» via uniswap-v3");
     expect(executions.structuredContent).toMatchObject({ total: 7 });
   });
@@ -869,7 +886,7 @@ describe("over the MCP protocol", () => {
     expect((guide.contents[0] as { text: string }).text).toContain("What no key can ever do");
 
     const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "diagnose_failure", "review_lanes", "review_portfolio"]);
+    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "diagnose_failure", "rebalance", "review_lanes", "review_portfolio", "send_assets"]);
     expect(prompts.find((p) => p.name === "design_strategy")?.arguments?.map((a) => a.name)).toEqual(["budgetPerDeposit", "chains", "goals"]);
 
     const design = await client.getPrompt({ name: "design_strategy", arguments: { budgetPerDeposit: "10 USD", chains: "solana, bsc" } });

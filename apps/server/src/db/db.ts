@@ -477,6 +477,65 @@ const MIGRATIONS: string[] = [
      -- An install that ever bridged has chosen its switches, whatever the log still holds.
      AND NOT EXISTS (SELECT 1 FROM bridge_ops);
   `,
+  // v23: market figures from sources other than the DEX pair (CoinGecko by asset id, …), when the sources were last asked, and the
+  // shown price as a sort column. An asset's quote is written to every token sharing its CoinGecko id (index tokens_coingecko).
+  `
+  ALTER TABLE tokens ADD COLUMN quote TEXT;
+  ALTER TABLE tokens ADD COLUMN market_checked_at TEXT;
+  ALTER TABLE tokens ADD COLUMN price_usd REAL;
+  UPDATE tokens SET price_usd = json_extract(market, '$.priceUsd') WHERE market IS NOT NULL;
+  -- A stock token's pool supply is not the company's market cap: no longer shown, so no longer sorted by.
+  UPDATE tokens SET market_cap_usd = NULL WHERE asset_class = 'stock';
+  `,
+  // v24 (ADR 0007): the liquidity measurer's queue, kept across restarts. priority 0: about to be bought, 1: a basket of an enabled
+  // strategy, 2: looked at. sizes: own buy sizes besides the ladder (JSON); missing: the sizes a retry still has to measure (JSON,
+  // null: the whole ladder). not_before: a retry's backoff; cooldown_until: after repeated failures, a look doesn't bring it back.
+  `
+  CREATE TABLE IF NOT EXISTS liquidity_due (
+    chain TEXT NOT NULL,
+    token TEXT NOT NULL,
+    priority INTEGER NOT NULL,
+    stock INTEGER NOT NULL DEFAULT 0,
+    sizes TEXT NOT NULL DEFAULT '[]',
+    missing TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    cooldowns INTEGER NOT NULL DEFAULT 0,
+    not_before INTEGER NOT NULL DEFAULT 0,
+    cooldown_until INTEGER NOT NULL DEFAULT 0,
+    queued_at INTEGER NOT NULL,
+    PRIMARY KEY (chain, token)
+  );
+  `,
+  // v25: what the owner's list of signed-in browsers shows, and an id to end one by (never the token's hash). A session from before
+  // this has no start time: it is worked out from its end.
+  `
+  ALTER TABLE sessions RENAME TO sessions_v24;
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    address TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER,
+    last_seen_at INTEGER,
+    user_agent TEXT
+  );
+  INSERT INTO sessions (token_hash, id, address, kind, expires_at)
+    SELECT token_hash, lower(hex(randomblob(12))), address, kind, expires_at FROM sessions_v24;
+  DROP TABLE sessions_v24;
+  `,
+  // v26 (ADR 0009): free money API keys put into strategies, by the credit it became: what the daily limit for buying by keys counts, and
+  // what tells that money from the rest when a key spends the pot.
+  `
+  CREATE TABLE IF NOT EXISTS key_funding (
+    credit_id TEXT PRIMARY KEY,
+    key_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    usd REAL NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS key_funding_created ON key_funding (created_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

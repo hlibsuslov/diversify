@@ -74,7 +74,8 @@ stateDiagram-v2
     APPROVED --> SOURCE_SUBMITTED: approval or burn signed and stored
     APPROVED --> FAILED: cancel, or not started in 6 h
     SOURCE_SUBMITTED --> SOURCE_CONFIRMED: burn mined, its message checked
-    SOURCE_SUBMITTED --> FAILED: reverted, expired or unsimulatable: nothing was burned
+    SOURCE_SUBMITTED --> FAILED: reverted, proven never landed, or unsimulatable: nothing was burned
+    SOURCE_SUBMITTED --> RECOVERY_REQUIRED: burn looks expired, without a proof
     SOURCE_SUBMITTED --> RECOVERY_REQUIRED: burn mined but its message is not the plan
     SOURCE_CONFIRMED --> BRIDGE_PENDING
     BRIDGE_PENDING --> DESTINATION_RECEIVED: mint confirmed (or minted by another relayer)
@@ -117,8 +118,10 @@ Owner commands (owner session only; each refuses API keys at the hook and in the
   same raw transaction is re-sent or read; the step is never signed a second time. Once a send has been tried the transaction is
   marked, because a node may hold it whatever the call answered.
 - **An unknown status is read again, never replaced.** `getTxStatus` errors back off and retry. A source transaction is signed
-  again only if the earlier one was proven expired: three consecutive answers at least 15 s apart, the same rule as the
-  executor's. A reverted burn burned nothing; an expired burn can never be mined.
+  again only if the earlier one was proven expired: three consecutive answers at least 15 s apart. Only an
+  approval is ever signed again, never the transaction that moves the money. A reverted burn burned nothing. A burn or a lane
+  transfer's deposit that looks expired ends `FAILED` (and gives a lane's credits back) only with the proof of `engine/landing.ts`;
+  without it the transfer waits in `RECOVERY_REQUIRED`, is read again by itself, and the owner can settle it as `not_sent`.
 - **Circle's answers are checked byte for byte** (`chains/cctp/message.ts`): version, both domains, the sender (source
   TokenMessengerV2), the recipient (destination TokenMessengerV2), the destination caller, finality, the burn token, the mint
   recipient, the amount, the depositor, the fee ceiling and an empty hook must be exactly what the owner approved; the

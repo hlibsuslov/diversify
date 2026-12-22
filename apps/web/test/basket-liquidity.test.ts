@@ -1,9 +1,9 @@
 /** The basket editor's liquidity: which rows are looked at and at what size, the batch to start from, and the one line a row may carry. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
-import { adviceText, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
+import { adviceText, batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
-import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, type LiquidityView } from "../src/hooks/use-liquidity.ts";
+import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, measurementEnded, type LiquidityView } from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -71,10 +71,20 @@ describe("rows to look at", () => {
 });
 
 describe("polling", () => {
-  it("looks again every 10 s while anything waits, and stops when nothing does", () => {
-    expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(10_000);
+  it("looks again every 30 s while anything waits, and stops when nothing does", () => {
+    expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(30_000);
     expect(liquidityPollMs({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
     expect(liquidityPollMs(undefined)).toBe(false);
+  });
+
+  it("a measurement ended: one waited, by the last answer or by the placement's, and none does now", () => {
+    const answer = (queued: boolean) => ({ profiles: [profile(A, { queued })], pending: 0 });
+    expect(measurementEnded(answer(true), answer(false))).toBe(true);
+    expect(measurementEnded(answer(true), answer(true))).toBe(false);
+    // Measured between the placement's answer and the first look: the placement is asked again, once.
+    expect(measurementEnded(undefined, answer(false), [`ethereum:${A}`])).toBe(true);
+    expect(measurementEnded(answer(false), answer(false), [`ethereum:${A}`])).toBe(false);
+    expect(measurementEnded(undefined, answer(false))).toBe(false);
   });
 });
 
@@ -136,8 +146,12 @@ describe("advice per row", () => {
     expect(at(20_000, { [A]: profile(A), [B]: profile(B) }).get(A)).toEqual({ token: A, code: "above_limit", buyUsd: 10_000, boundUsd: 100 });
   });
 
-  it("says nothing about a token not measured, being measured, or measured long ago", () => {
-    const advice = at(20_000, { [A]: undefined, [B]: profile(B, { queued: true }) });
+  it("keeps the advice of a measured token while it is measured again", () => {
+    expect(at(20_000, { [A]: profile(A, { queued: true }), [B]: profile(B) }).get(A)?.code).toBe("above_limit");
+  });
+
+  it("says nothing about a token not measured, or measured long ago", () => {
+    const advice = at(20_000, { [A]: undefined, [B]: profile(B, { queued: true, steps: [], grade: "unknown" }) });
     expect(advice.size).toBe(0);
     expect(at(20_000, { [A]: profile(A, { stale: true, grade: "unknown" }), [B]: profile(B, { steps: [], grade: "unknown" }) }).size).toBe(0);
   });
@@ -210,5 +224,33 @@ describe("a picker's liquidity lookup (issue #65)", () => {
     expect(lookupState(chunks, [{ isPending: false, isError: false }], "bsc", A)).toBe("ready");
     // A token no request asked about is not claimed either way.
     expect(lookupState(chunks, [{ isPending: false, isError: false }], "bsc", addr(7))).toBe("failed");
+  });
+});
+
+describe("what limits the batch", () => {
+  const rows = [row(A, 8_000), row(B, 2_000)];
+  const limit = (a: Partial<LiquidityView> | null, b: Partial<LiquidityView> | null) =>
+    batchLimit(rows, (token) => ((token === A ? a : b) as LiquidityView | null) ?? undefined, 100);
+  const comfy = (usd: number, tested = 10_000) => ({ stale: false, grade: "ok" as const, comfortableUsd: usd, testedUpToUsd: tested });
+
+  it("the token that runs out first, by its weight", () => {
+    // $1,000 at 80% is a $1,250 batch; $100 at 20% is a $500 one.
+    expect(limit(comfy(1_000), comfy(100))).toEqual({ kind: "upTo", row: rows[1], batchUsd: 500, atMax: false });
+    expect(limit(comfy(10_000), comfy(10_000))).toEqual({ kind: "upTo", row: rows[0], batchUsd: 12_500, atMax: true });
+  });
+
+  it("a token that doesn't fill comes before one that costs too much, and no figure is given while one isn't measured", () => {
+    expect(limit({ stale: false, grade: "thin", comfortableUsd: null }, { stale: false, grade: "none", comfortableUsd: null })).toMatchObject({
+      kind: "over",
+      row: rows[1],
+      severity: "limit",
+    });
+    expect(limit({ stale: false, grade: "thin", comfortableUsd: null }, comfy(100))).toMatchObject({ kind: "over", row: rows[0], severity: "comfort" });
+    // A closed market is no verdict on the batch: it is said as such, after what is one.
+    const closed = { stale: false, grade: "closed" as const, comfortableUsd: null };
+    expect(limit(comfy(1_000), closed)).toMatchObject({ kind: "over", row: rows[1], severity: "closed" });
+    expect(limit(closed, { stale: false, grade: "thin", comfortableUsd: null })).toMatchObject({ row: rows[1], severity: "comfort" });
+    expect(limit(comfy(1_000), null)).toEqual({ kind: "unmeasured", count: 1 });
+    expect(limit(comfy(1_000), { ...comfy(100), stale: true })).toEqual({ kind: "unmeasured", count: 1 });
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { buysMessage, depositMessage, esc, failuresMessage, killSwitchMessage, link } from "../../src/notify/telegram-format.ts";
-import { callback, configureAndBind, harness, message, OWNER, type Harness } from "./helpers.ts";
+import { callback, configureAndBind, harness, message, OWNER, PASSWORD, type Harness } from "./helpers.ts";
 
 const E18 = 10n ** 18n;
 const NOW = new Date("2026-12-09T09:00:00Z");
@@ -161,6 +161,68 @@ describe("notifications from engine events", () => {
         .slice(count)
         .some((s) => s.text.includes("Deposit received")),
     ).toBe(false);
+  });
+
+  it("reports every send an API key makes, with sound", async () => {
+    const [mUSD] = MOCK_TOKENS.map((t) => t.address) as [string];
+    const w = await wallet();
+    h.app.chains.mock.injectDeposit(w.address, mUSD, 50_000_000n);
+    const key = (await h.call<{ secret: string }>("POST", "/api/api-keys", { name: "<laptop>", scope: "full", password: PASSWORD })).body.secret;
+    const to = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Savings" })).body;
+    const headers = { authorization: `Bearer ${key}` };
+    const preview = await h.server.inject({
+      method: "POST",
+      url: "/api/send/preview",
+      headers,
+      payload: { walletId: w.id, asset: mUSD, amount: "20000000", to: { kind: "wallet", walletId: to.id } },
+    });
+    const sent = await h.server.inject({
+      method: "POST",
+      url: "/api/send/execute",
+      headers,
+      payload: { ...preview.json().confirmation, idempotencyKey: "telegram-test", confirm: true },
+    });
+    expect(sent.statusCode, sent.body).toBe(200);
+    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("API key sends funds"))).toBe(true));
+    const [m, ...more] = h.tg.sent().filter((s) => s.text.includes("API key sends funds"));
+    expect(more).toEqual([]);
+    expect(m!.params.disable_notification).toBe(false);
+    expect(m!.text).toContain("20 mUSD");
+    // A key can rename a wallet: the address says where it really goes.
+    expect(m!.text).toContain(`→ Savings (${to.address.slice(0, 6)}…${to.address.slice(-4)})`);
+    expect(m!.text).toContain("&lt;laptop&gt;");
+    expect(m!.text).toContain("PAPER");
+  });
+
+  it("reports free money an API key puts into a strategy, and where its buys go", async () => {
+    const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+    const w = await wallet();
+    h.app.chains.mock.injectDeposit(w.address, mUSD, 50_000_000n);
+    const key = (await h.call<{ secret: string }>("POST", "/api/api-keys", { name: "<laptop>", scope: "admin" })).body.secret;
+    const cold = "0x1111111111111111111111111111111111111111";
+    expect((await h.call("POST", "/api/address-book", { chain: "mock", address: cold, label: "Cold", password: PASSWORD })).status).toBe(200);
+    const basket = (await h.call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] })).body;
+    const s = await h.call<{ id: string }>("POST", "/api/strategies", {
+      name: "Stack <b>",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.id },
+      destination: { mode: "forward", address: cold },
+    });
+    expect(s.status, JSON.stringify(s.body)).toBe(200);
+    const res = await h.server.inject({
+      method: "POST",
+      url: `/api/strategies/${s.body.id}/fund`,
+      headers: { authorization: `Bearer ${key}` },
+      payload: { asset: mUSD, amount: "20000000" },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await vi.waitFor(() => expect(h.tg.sent().some((m) => m.text.includes("API key funds a strategy"))).toBe(true));
+    const m = h.tg.sent().find((x) => x.text.includes("API key funds a strategy"))!;
+    expect(m.params.disable_notification).toBe(false);
+    for (const part of ["20 mUSD", "→ Stack &lt;b&gt;", "0x1111…1111", "&lt;laptop&gt;", "Not in the daily limit"]) expect(m.text).toContain(part);
   });
 
   it("reports an emergency stop from the admin panel, but not its own", async () => {

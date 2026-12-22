@@ -26,7 +26,7 @@ Ondo on Solana has no pools at all and fills $10k through market makers.
 4. One profile per token: cost at $10, $100, $1,000, $10,000; "comfortable up to" the largest size within 0.5% one way (about ±1%
    depth) with every smaller size within it too; "tested up to"; a grade at the buy's size (deep, ok, thin, none, closed,
    unknown). Pool size and volume are shown as context and never graded. Old measurements are shown, never graded.
-5. Looking is measuring: the asset finder and the basket editor queue a measurement for tokens never measured or measured more than
+5. (Amended by ADR 0007: priorities, a budget per provider, refresh by class, stocks at any hour.) Looking is measuring: the asset finder and the basket editor queue a measurement for tokens never measured or measured more than
    6 hours ago; enabled strategies' tokens are re-measured every 12 hours; tokenized stocks only in the US session. There is no
    "check" button.
 6. Advice never changes a weight: a buy above the comfortable size suggests buying more often or capping one buy; a buy above the

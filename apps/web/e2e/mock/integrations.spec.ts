@@ -48,6 +48,7 @@ test("integrations: the setup template is per client and never holds a key", asy
 test("integrations: a Read key is created at once, its secret shown once and gone after", async ({ page }) => {
   await page.goto("/settings/integrations");
   await page.getByLabel(t("settings.keys.name")).fill("E2E reader");
+  await page.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
 
   const dialog = page.getByRole("dialog", { name: t("settings.keys.copyTitle") });
@@ -62,8 +63,8 @@ test("integrations: a Read key is created at once, its secret shown once and gon
   await expect(keysTable(page).getByRole("row")).toHaveCount(4);
   await expect(keysTable(page)).toContainText("E2E reader");
   await expect(page.locator("body")).not.toContainText(value);
-  // The form is back to the lowest level.
-  await expect(page.getByRole("radio", { name: t("settings.keys.scopeRead") })).toHaveAttribute("aria-checked", "true");
+  // The form is back to the level it offers first.
+  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
 });
 
 test("integrations: an Admin key asks first and lists what it may and may never do", async ({ page }) => {
@@ -88,6 +89,59 @@ test("integrations: an Admin key asks first and lists what it may and may never 
   await expect(page.getByRole("dialog", { name: t("settings.keys.copyTitle") })).toBeVisible();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E admin" })).toContainText(t("settings.keys.scopeAdmin"));
+});
+
+test("integrations: Full is offered first, says what it may and never may, and both daily limits are saved", async ({ page }) => {
+  await page.goto("/settings/integrations");
+  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText(t("settings.keys.canFull"))).toBeVisible();
+  await expect(page.getByText(t("settings.keys.neverFull"))).toBeVisible();
+
+  const limit = page.getByLabel(t("settings.keys.sendLimit"), { exact: true });
+  await expect(limit).toHaveValue("500");
+  await limit.fill("-1");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(page.getByText(t("settings.keys.limitRange"))).toBeVisible();
+  await limit.fill("250");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(page.getByText(t("settings.keys.limitSaved"))).toBeVisible();
+  await expect(limit).toHaveValue("250");
+
+  // Raising it asks for the master password; lowering it, above, did not.
+  await limit.fill("300");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  const raise = page.getByRole("dialog");
+  await raise.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await raise.getByRole("button", { name: t("settings.keys.limitRaiseAction") }).click();
+  await expect(raise).toHaveCount(0);
+  await expect(limit).toHaveValue("300");
+
+  // The limit for buying is its own: saving it leaves the other as it was.
+  const buying = page.getByLabel(t("settings.keys.buyLimit"), { exact: true });
+  await expect(buying).toHaveValue("500");
+  await buying.fill("600");
+  await page.getByRole("button", { name: t("settings.form.save"), exact: true }).click();
+  await expect(raise).toContainText(t("settings.keys.buyLimitRaiseDesc"));
+  await raise.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await raise.getByRole("button", { name: t("settings.keys.limitRaiseAction") }).click();
+  await expect(raise).toHaveCount(0);
+  await expect(buying).toHaveValue("600");
+  await expect(limit).toHaveValue("300");
+
+  await page.getByLabel(t("settings.keys.name")).fill("E2E full");
+  await page.getByRole("button", { name: t("settings.keys.create") }).click();
+  const confirm = page.getByRole("dialog");
+  await expect(confirm).toContainText(t("settings.keys.neverFull"));
+  const create = confirm.getByRole("button", { name: t("settings.keys.create") });
+  await expect(create).toBeDisabled();
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("wrong");
+  await create.click();
+  // A wrong password creates nothing and leaves the dialog open for another try.
+  await expect(confirm.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await create.click();
+  await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+  await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E full" })).toContainText(t("settings.keys.scopeFull"));
 });
 
 test("integrations: revoking names the key and can be cancelled", async ({ page }) => {

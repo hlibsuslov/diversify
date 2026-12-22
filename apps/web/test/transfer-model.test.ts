@@ -64,6 +64,9 @@ describe("what the owner can settle", () => {
     expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED" }))).toBe(true);
     expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", mode: "paper" }))).toBe(false);
     expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", kind: "manual" }))).toBe(false);
+    // A manual bridge only while it is open whether its burn landed.
+    expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", kind: "manual", resumeState: "SOURCE_SUBMITTED" }))).toBe(true);
+    expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", kind: "manual", resumeState: "BRIDGE_PENDING" }))).toBe(false);
     expect(canResolve(op({ id: "x", state: "BRIDGE_PENDING" }))).toBe(false);
   });
 });

@@ -267,7 +267,7 @@ export function adminTools(): Tool[] {
       name: "run_strategy_now",
       title: "Spend a strategy's pot now",
       description:
-        "Spend the strategy's pot immediately, ignoring its schedule, minimum batch and fee guard. Stock legs of a strategy that buys stocks during the US session only still wait for the open. In live mode this trades real funds. Refused while the kill switch is on or the pot is empty. Run preview_batch first, show the result to the human and call this only after explicit approval. Needs the admin scope.",
+        "Spend the strategy's pot immediately, ignoring its schedule, minimum batch and fee guard. Stock legs of a strategy that buys stocks during the US session only still wait for the open. In live mode this trades real funds. Refused while the kill switch is on or the pot is empty. Counts toward the owner's daily limit for buying by keys (get_permissions shows what is left); money a key added with fund_strategy isn't counted again, and a run larger than what is left is refused whole (buy_limit). Run preview_batch first, show the result to the human and call this only after explicit approval. Needs the admin scope.",
       inputSchema: {
         strategyId: idField("Strategy"),
         confirm: z.literal(true).describe("Must be true: confirms the human approved spending the pot now."),

@@ -718,7 +718,7 @@ describe("POST /api/trade/execute", () => {
       toAddress: null,
       deliveryPolicy: null,
     });
-    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000 });
+    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000, runMode: "paper" });
     expect(tick).toHaveBeenCalledTimes(1);
   });
 
@@ -937,7 +937,14 @@ describe("GET /api/wallets/:id/withdraw-estimate", () => {
     app.chains.mock.injectDeposit(w.address, mUSD, 5_000_000n);
     const native = await estimate(w.id, "asset=native");
     expect(native.status, JSON.stringify(native.body)).toBe(200);
-    expect(native.body).toEqual({ asset: NATIVE, balance: E18.toString(), fee: FEE.toString(), feeUsd: expect.any(Number), max: (E18 - FEE).toString() });
+    expect(native.body).toEqual({
+      asset: NATIVE,
+      balance: E18.toString(),
+      fee: FEE.toString(),
+      feeUsd: expect.any(Number),
+      max: (E18 - FEE).toString(),
+      reserve: FEE.toString(),
+    });
     expect(native.body.feeUsd).toBeCloseTo((Number(FEE) / 1e18) * MOCK_NATIVE_PRICE_USD, 9);
     const token = await estimate(w.id, `asset=${mUSD}&to=${COLD}`);
     expect(token.body).toMatchObject({ asset: mUSD, balance: "5000000", fee: FEE.toString(), max: "5000000" });

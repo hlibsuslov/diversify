@@ -1,5 +1,5 @@
 import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
-import { programFailure, SwapSimulationError } from "./program-error.ts";
+import { programFailure, SwapSimulationError, type ProgramFailure } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
@@ -32,6 +32,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   signTransaction,
+  isSignature,
   signature,
   type Address,
   type Base64EncodedWireTransaction,
@@ -48,6 +49,7 @@ import {
   type BroadcastResult,
   type ChainDriver,
   type DetectedDeposit,
+  type BroadcastOptions,
   type FeeLevel,
   type FeeOptions,
   type PreparedTx,
@@ -63,6 +65,7 @@ import {
   type TokenAccountInfo,
   type TokenAccountStaticBlock,
   type TokenMeta,
+  type UiMultiplier,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
@@ -97,7 +100,7 @@ import { Breaker, backoffMs } from "../../lib/backoff.ts";
 import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { VERIFIED_ORDER_ROUTERS, assertSafeOrderTransaction, proveOrderSwap, type VerifiedOrder } from "./order-guard.ts";
-import { OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
+import { ORDER_VENUE, OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
 import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
@@ -164,6 +167,34 @@ const HARMLESS_ACCOUNT_EXTENSIONS: ReadonlySet<string> = new Set([
   "transferFeeAmount",
 ]);
 const SIGNATURE_PAGE = 1000;
+/** A cursor further back than this (about 5 h of slots) may be older than a node's history: public ones keep two or three days (2026-12-18). */
+const HISTORY_CHECK_SLOTS = 50_000n;
+/** Looking for one of our own transactions among the wallet's: this many per page, and at most this many pages back. */
+const LANDED_LOOKUP_LIMIT = 100;
+const LANDED_LOOKUP_PAGES = 20;
+/** At most this many transactions are opened to find an order among them; more than that is "unknown". */
+const ORDER_LOOKUP_MAX = 200;
+const LEGACY_ORDER_SLACK_SEC = 86_400;
+/** Two minutes: a blockhash known at signing is finalized long before, so a finalized node that calls it invalid means it is over. */
+const ORDER_SETTLED_SLOTS = 300n;
+const BLOCKHASH_LIFE_BLOCKS = 150n;
+/** All single-endpoint questions of one proof or one look for lost history. */
+const SINGLE_ENDPOINTS_MS = 30_000;
+/** Blocks the nodes may have pruned are looked for on every endpoint this many times, this far apart, before they are given up. */
+const GAP_TRIES = 6;
+const GAP_SILENT_MS = 3 * 60 * 60_000;
+const FIRST_BLOCK_SAMPLES = 3;
+const GAP_RETRY_MS = 10 * 60_000;
+
+type SolanaRpc = Rpc<SolanaRpcApi>;
+interface LandedEntry {
+  signature: string;
+  slot: bigint;
+  blockTime: number | null;
+}
+/** Two lists of one address, newest first, each signature once. */
+const mergeEntries = (a: SignatureEntry[], b: SignatureEntry[]): SignatureEntry[] =>
+  [...new Map([...a, ...b].map((e) => [e.signature, e])).values()].sort((x, y) => (x.slot === y.slot ? 0 : x.slot > y.slot ? -1 : 1));
 const TX_FETCH_CONCURRENCY = 6;
 /** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
 const TX_RETRY_BASE_MS = 30_000;
@@ -248,8 +279,11 @@ const TxPayload = z.object({
   close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
   /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
   order: OrderTxPayload.optional(),
-  /** Program calls that move a coin (a Relay deposit): simulate() proves the wallet gives exactly `amount` of `mint` and nothing else. */
-  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/) }).optional(),
+  /**
+   * Transactions of a provider that move a coin: simulate() proves the wallet gives exactly `amount` of `mint` (a Relay deposit), or
+   * `atMost` that (a swap to the wallet itself), and nothing else.
+   */
+  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/), atMost: z.boolean().optional() }).optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -265,6 +299,12 @@ const MintInfo = z.object({
     }),
   }),
 });
+/** Multipliers are decimal strings in the parsed answer; zero, a negative or no number is unreadable. */
+const Multiplier = z
+  .union([z.string().min(1), z.number()])
+  .transform(Number)
+  .pipe(z.number().positive());
+const ScaledUiAmount = z.looseObject({ multiplier: Multiplier, newMultiplier: Multiplier, newMultiplierEffectiveTimestamp: Int });
 const TransferFeeState = z.looseObject({
   newerTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
   olderTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
@@ -315,7 +355,7 @@ export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   readonly rebroadcastMs = REBROADCAST_MS;
-  private readonly rpc: Rpc<SolanaRpcApi>;
+  private readonly rpc: SolanaRpc;
   /** The RPC endpoints and their health (see RpcPool). */
   readonly rpcPool: RpcPool;
   private readonly commitment: "confirmed" | "finalized";
@@ -392,11 +432,44 @@ export class SolanaDriver implements ChainDriver {
 
     const nextSigs: Record<string, string> = {};
     const candidates = new Map<string, SignatureEntry>();
-    const lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
+    // Listing by height is only as complete as the node's history, which a list that just ends doesn't say. It matters when the cursor
+    // is old enough to be behind that history.
+    const old = toHeight - cursor.height > HISTORY_CHECK_SLOTS;
+    let lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
       const known = cursor.sigs[addr];
-      const entries = await this.listSignatures(addr, known ? { until: known } : { afterSlot: cursor.height });
-      return { addr, known, entries };
+      const entries = known ? await this.listSince(addr, known) : null;
+      if (entries) return { addr, known, entries, doubtful: false };
+      // Without `known` in the next cursor the address goes on by height, instead of asking every node for a signature none has.
+      const byHeight = await this.listSignatures(addr, { afterSlot: cursor.height });
+      return { addr, known: undefined, entries: byHeight.entries, doubtful: old && !byHeight.covered };
     });
+    let gap = cursor.gap;
+    let keep = false;
+    let unchecked: { from: bigint; to: bigint } | null = null;
+    if (!lists.some((l) => l.doubtful)) gap = undefined;
+    else if (gap && gap.nextAt > Date.now()) keep = true;
+    else {
+      const wide = await this.listEverywhere(
+        lists.filter((l) => l.doubtful).map((l) => l.addr),
+        cursor.height,
+      );
+      lists = lists.map((l) => ({ ...l, entries: mergeEntries(l.entries, wide.entries.get(l.addr) ?? []) }));
+      // Only a list that goes back past the cursor settles it at once. What an endpoint says of its first block may be another node's
+      // word, and an address without an older transaction has nothing better: that is believed only when the last of several looks agrees.
+      const missing = lists.some((l) => l.doubtful && !wide.covered.has(l.addr));
+      // Only a look every endpoint answered counts: one that did not may be the one that has the blocks. It is waited for some hours, not
+      // for ever: every scan meanwhile reads everything since the cursor again.
+      const since = gap?.since ?? Date.now();
+      const counts = wide.answered === "all" || (wide.answered === "some" && Date.now() - since >= GAP_SILENT_MS);
+      const tries = (gap?.tries ?? 0) + (counts ? 1 : 0);
+      if (missing && tries < GAP_TRIES) {
+        keep = true;
+        gap = { tries, nextAt: Date.now() + GAP_RETRY_MS, since };
+      } else {
+        if (lists.some((l) => l.doubtful && !wide.covered.has(l.addr) && !wide.hasBlocks)) unchecked = { from: cursor.height + 1n, to: wide.firstBlock - 1n };
+        gap = undefined;
+      }
+    }
     for (const { addr, known, entries } of lists) {
       // Signatures above toHeight are left for the next scan: the cursor must not move past them.
       const settled = entries.filter((e) => e.slot <= toHeight);
@@ -438,7 +511,49 @@ export class SolanaDriver implements ChainDriver {
     if (Object.keys(retry).length > TX_RETRY_MAX_QUEUE)
       throw new Error(`${Object.keys(retry).length} listed transactions are not returned by any RPC endpoint yet`);
     const height = toHeight > cursor.height ? toHeight : cursor.height;
-    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }) };
+    // What was found counts (a deposit is stored once); the place to go on from stays, until the blocks before it are read or given up.
+    if (keep)
+      return {
+        deposits,
+        cursor: encodeCursor({ height: cursor.height, sigs: cursor.sigs, retry, gap }),
+        behind: `No node with the history since block ${cursor.height + 1n} has answered yet: older deposits may be missing`,
+      };
+    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }), ...(unchecked ? { unchecked } : {}) };
+  }
+
+  /**
+   * The addresses' signatures above `height` from every endpoint. `covered`: the addresses with a list that goes back past `height`.
+   * `hasBlocks`: an endpoint has every block since. A URL can be several nodes that answer in turn, so that is asked several times in a
+   * row before and after the lists, and the latest block said counts. `firstBlock`: the earliest any endpoint has.
+   */
+  private async listEverywhere(addrs: string[], height: bigint) {
+    const entries = new Map<string, SignatureEntry[]>();
+    const covered = new Set<string>();
+    const firstBlocks: bigint[] = [];
+    const endpoints = this.singleEndpoints();
+    const look = async (rpc: SolanaRpc) => {
+      try {
+        const firsts: bigint[] = [];
+        const askFirst = async () => {
+          for (let i = 0; i < FIRST_BLOCK_SAMPLES; i++) firsts.push(await send(rpc.getFirstAvailableBlock()));
+        };
+        await askFirst();
+        for (const addr of addrs) {
+          const list = await this.listSignatures(addr, { afterSlot: height }, rpc);
+          entries.set(addr, mergeEntries(entries.get(addr) ?? [], list.entries));
+          if (list.covered) covered.add(addr);
+        }
+        await askFirst();
+        const first = firsts.reduce(max);
+        firstBlocks.push(first);
+      } catch {
+        // Counted below as one that did not answer; what it listed before stays.
+      }
+    };
+    await Promise.all(endpoints.map(look));
+    const answered = firstBlocks.length === endpoints.length ? "all" : firstBlocks.length > 0 ? "some" : "none";
+    const firstBlock = firstBlocks.length > 0 ? firstBlocks.reduce((a, b) => (a < b ? a : b)) : null;
+    return { entries, covered, answered, hasBlocks: firstBlock !== null && firstBlock <= height + 1n, firstBlock: firstBlock ?? height + 1n };
   }
 
   /** The wallet plus its token accounts: a transfer into an existing token account never mentions the owner. */
@@ -458,13 +573,28 @@ export class SolanaDriver implements ChainDriver {
     return [wallet, ...[...new Set(accounts)].sort()];
   }
 
-  /** Signatures newer than `until` (or above `afterSlot`), newest first. */
-  private async listSignatures(addr: string, bound: { until: string } | { afterSlot: bigint }): Promise<SignatureEntry[]> {
+  /**
+   * Signatures newer than the cursor's `known` one. A node that keeps only recent history (public RPCs keep two or three days) no
+   * longer finds a signature from before that and refuses the whole request ("Transaction … not found", -32020): a wallet that saw
+   * nothing for a few days would never be scanned again. Null then: the cursor's height bounds the list instead, since everything above
+   * it is newer than `known` too.
+   */
+  private async listSince(addr: string, known: string): Promise<SignatureEntry[] | null> {
+    try {
+      return (await this.listSignatures(addr, { until: known })).entries;
+    } catch (err) {
+      if (!isPrunedSignature(err)) throw err;
+      return null;
+    }
+  }
+
+  /** Signatures newer than `until` (or above `afterSlot`), newest first. `covered`: the list also held one at or below `afterSlot`. */
+  private async listSignatures(addr: string, bound: { until: string } | { afterSlot: bigint }, rpc: SolanaRpc = this.rpc) {
     const out: SignatureEntry[] = [];
     let before: ReturnType<typeof signature> | undefined;
     for (;;) {
       const page = await send(
-        this.rpc.getSignaturesForAddress(address(addr), {
+        rpc.getSignaturesForAddress(address(addr), {
           commitment: this.commitment,
           limit: SIGNATURE_PAGE,
           ...("until" in bound ? { until: signature(bound.until) } : {}),
@@ -472,10 +602,10 @@ export class SolanaDriver implements ChainDriver {
         }),
       );
       for (const s of page) {
-        if ("afterSlot" in bound && s.slot <= bound.afterSlot) return out;
+        if ("afterSlot" in bound && s.slot <= bound.afterSlot) return { entries: out, covered: true };
         out.push({ signature: s.signature, slot: s.slot, failed: s.err !== null });
       }
-      if (page.length < SIGNATURE_PAGE) return out;
+      if (page.length < SIGNATURE_PAGE) return { entries: out, covered: false };
       before = page[page.length - 1]!.signature;
     }
   }
@@ -552,6 +682,14 @@ export class SolanaDriver implements ChainDriver {
     return meta;
   }
 
+  async getUiMultiplier(asset: string): Promise<UiMultiplier | null> {
+    const state = ScaledUiAmount.safeParse((await this.fetchMint(asset))?.extensions.get("scaledUiAmountConfig"));
+    if (!state.success) return null;
+    const at = state.data.newMultiplierEffectiveTimestamp * 1000;
+    const next = state.data.newMultiplier;
+    return { current: Date.now() >= at ? next : state.data.multiplier, next, at };
+  }
+
   /** Jupiter's token list, best effort: undefined means "could not ask", null means "not listed". */
   private async lookupJupiterToken(mint: string): Promise<JupiterToken | null | undefined> {
     if (this.chain !== "solana") return null;
@@ -590,7 +728,7 @@ export class SolanaDriver implements ChainDriver {
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const venue = this.orderVenue.settings();
-    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true) return this.pinnedQuote(req);
+    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true || req.excludeVenues?.includes(ORDER_VENUE)) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
     const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
     return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
@@ -634,7 +772,13 @@ export class SolanaDriver implements ChainDriver {
   private async pinnedQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const { inputMint, outputMint } = this.checkQuoteRequest(req);
 
-    const { raw, data } = await this.jupiter.quote({ inputMint, outputMint, amount: req.amountIn, slippageBps: req.slippageBps });
+    const { raw, data } = await this.jupiter.quote({
+      inputMint,
+      outputMint,
+      amount: req.amountIn,
+      slippageBps: req.slippageBps,
+      excludeDexes: req.excludeVenues?.filter((v) => v !== ORDER_VENUE) ?? [],
+    });
     if (data.inputMint !== inputMint || data.outputMint !== outputMint || data.inAmount !== req.amountIn.toString() || data.swapMode !== "ExactIn") {
       throw new Error("Jupiter returned a quote for a different swap than requested");
     }
@@ -652,19 +796,17 @@ export class SolanaDriver implements ChainDriver {
 
     // priceImpactPct is a fraction of 1 (0.38 = 38%), not a percentage.
     const impact = Number(data.priceImpactPct);
+    const labels = data.routePlan.map((s) => s.swapInfo.label ?? "unknown");
     return {
       dex: "jupiter",
+      venues: [...new Set(labels)].filter((l) => l !== "unknown"),
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,
       expectedOut,
       minOut,
       priceImpactBps: Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
-      route: this.describeRoute(
-        req.assetIn,
-        req.assetOut,
-        data.routePlan.map((s) => s.swapInfo.label ?? "unknown"),
-      ),
+      route: this.describeRoute(req.assetIn, req.assetOut, labels),
       liquidityUsd: null,
       gasEstimate: null,
       payload: raw,
@@ -715,12 +857,20 @@ export class SolanaDriver implements ChainDriver {
     const decoded = decodeWireTransaction(swap.swapTransaction);
     const signers = Object.keys(decoded.signatures);
     if (signers.length !== 1 || signers[0] !== wallet) throw new Error("Jupiter returned a transaction that needs signers other than the wallet; refusing it");
-    // Never sign what isn't a plain swap: no transfers, approvals or authority changes towards anyone else.
-    await assertSafeSwap(swap.swapTransaction, { wallet, maxPriorityLamports: priority.maxLamports }).catch((err: unknown) => {
+    // Never sign what isn't the swap that was asked for: its own amounts and accounts, and no transfers, approvals or authority changes.
+    const inputMint = toMint(quote.assetIn);
+    const plain = { inputMint, outputMint: toMint(quote.assetOut), amountIn: quote.amountIn, minOut: quote.minOut };
+    await assertSafeSwap(swap.swapTransaction, { wallet, maxPriorityLamports: priority.maxLamports, plain }).catch((err: unknown) => {
       throw new Error(`Jupiter returned a transaction that fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
     });
 
-    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut };
+    const payload: TxPayload = {
+      txBase64: swap.swapTransaction,
+      lastValidBlockHeight: await this.lastValidHeightNow(),
+      outAsset: quote.assetOut,
+      // Jupiter wraps the wallet's SOL whenever the input is wSOL.
+      spend: { mint: inputMint === WSOL_MINT ? NATIVE : inputMint, amount: quote.amountIn.toString(), atMost: true },
+    };
     return [{ label: "swap", payload, recipient: wallet }];
   }
 
@@ -794,8 +944,17 @@ export class SolanaDriver implements ChainDriver {
       throw new Error(`Jupiter returned a transaction that fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
     });
 
-    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut, direct };
+    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: await this.lastValidHeightNow(), outAsset: quote.assetOut, direct };
     return [{ label: "swap", payload, recipient }];
+  }
+
+  /**
+   * The last block height of a transaction a provider built, from our own node: its blockhash is no newer than the newest one now. The
+   * height the provider names is not used: too low, it would declare the swap expired, and sign another, while it can still land.
+   */
+  private async lastValidHeightNow(): Promise<number> {
+    const { value } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    return Number(value.lastValidBlockHeight);
   }
 
   /** The account at `address`, read through our own RPC at the engine's commitment level; null when nothing is there. */
@@ -1085,7 +1244,22 @@ export class SolanaDriver implements ChainDriver {
         // The logs explain the failure; without them the error's text still does.
       }
     }
-    return new SwapSimulationError("Jupiter simulated the swap and it fails", error, programFailure(error, logs));
+    return new SwapSimulationError("Jupiter simulated the swap and it fails", error, await this.swapFailure(error, logs));
+  }
+
+  /** What failed a swap, with the failing venue named as Jupiter's routes name it. */
+  private async swapFailure(error: string, logs: readonly string[]): Promise<ProgramFailure> {
+    const failure = programFailure(error, logs);
+    if (failure.kind !== "route" || !failure.programId) return failure;
+    const venue = await this.jupiter.venueLabel(failure.programId);
+    return venue ? { ...failure, venue } : failure;
+  }
+
+  /** A simulated swap's failure as a market condition; nothing for other transactions and errors no program raised (funds, a blockhash). */
+  private async marketFailure(swap: boolean, err: unknown, logs: readonly string[] | undefined): Promise<{ failure?: ProgramFailure }> {
+    if (!swap || !err || typeof err !== "object" || !("InstructionError" in err)) return {};
+    const failure = await this.swapFailure(describeError(err), logs ?? []);
+    return failure.kind === "slippage" || failure.kind === "route" ? { failure } : {};
   }
 
   /** The fee of the transfer variant sign() picks for `level`, exactly (see compileWithFeeVariants): the signature, plus at standard and
@@ -1170,12 +1344,14 @@ export class SolanaDriver implements ChainDriver {
               },
               wallet,
               0,
-              { mint: payload.spend.mint, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
+              { ...payload.spend, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
             )
           : "the RPC did not return the simulation's balances";
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
-    return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
+    const logs = value.logs ?? undefined;
+    if (value.err === null) return { ok: true, error: null, fee, amountOut, logs };
+    return { ok: false, error: describeError(value.err), fee, amountOut, logs, ...(await this.marketFailure(tx.label === "swap", value.err, logs)) };
   }
 
   /**
@@ -1210,7 +1386,8 @@ export class SolanaDriver implements ChainDriver {
       }),
     );
     const logs = value.logs ?? undefined;
-    if (value.err !== null) return { ok: false, error: describeError(value.err), fee: null, amountOut: null, logs };
+    if (value.err !== null)
+      return { ok: false, error: describeError(value.err), fee: null, amountOut: null, logs, ...(await this.marketFailure(true, value.err, logs)) };
     if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances)
       throw new Error("The RPC did not return balances for the simulation; the swap cannot be proven");
     const proof = proveOrderSwap({
@@ -1278,7 +1455,8 @@ export class SolanaDriver implements ChainDriver {
     }
     fee ??= value.fee;
     const logs = value.logs ?? undefined;
-    if (value.err !== null) return { ok: false, error: describeError(value.err), fee, amountOut: null, logs };
+    if (value.err !== null)
+      return { ok: false, error: describeError(value.err), fee, amountOut: null, logs, ...(await this.marketFailure(true, value.err, logs)) };
 
     if (!value.accounts || value.accounts.length !== tracked.length)
       throw new Error("The RPC did not return the simulated accounts; delivery cannot be proven");
@@ -1364,23 +1542,30 @@ export class SolanaDriver implements ChainDriver {
       nowSec: Math.floor(Date.now() / 1000),
       minTtlSec: SIGN_TIME_MIN_TTL_SEC,
     }).catch(refuseToSign);
+    // Whatever this machine's clock says, the transaction lands after this slot: how it is looked for if /execute's answer is lost. Not
+    // the finalized slot, 13 s older: the deposit it spends may be the wallet's only older transaction, which a proof has to see.
+    const afterSlot = await send(this.rpc.getSlot({ commitment: this.commitment }));
     const partial = await partiallySignTransaction([signer.keyPair], unsigned);
     const takerSignature = getBase58Decoder().decode(partial.signatures[signer.address]!);
     return {
       hash: takerSignature,
       raw: getBase64EncodedWireTransaction(partial),
       validity: { lastValidHeight: String(payload.lastValidBlockHeight) },
-      order: { requestId: order.requestId, signedAt: Math.floor(Date.now() / 1000), taker: signer.address, takerSignature },
+      order: { requestId: order.requestId, signedAt: Math.floor(Date.now() / 1000), taker: signer.address, takerSignature, afterSlot: afterSlot.toString() },
     };
   }
 
-  async broadcast(signed: SignedTx): Promise<BroadcastResult | undefined> {
+  /**
+   * A resend skips preflight: the node that checks it may be a slot behind the one that took it first ("Blockhash not found", -32002) or
+   * see the price of one moment, and would then pass on nothing of a transaction that can still land.
+   */
+  async broadcast(signed: SignedTx, opts: BroadcastOptions = {}): Promise<BroadcastResult | undefined> {
     if (signed.order) return this.executeOrder(signed.raw, signed.order.requestId);
     try {
       await send(
         this.rpc.sendTransaction(signed.raw as Base64EncodedWireTransaction, {
           encoding: "base64",
-          skipPreflight: false,
+          skipPreflight: opts.resend === true,
           maxRetries: 0n,
           // The blockhash may be newer than finalized, so preflight against the same level it was fetched at.
           preflightCommitment: "confirmed",
@@ -1393,21 +1578,38 @@ export class SolanaDriver implements ChainDriver {
 
   /**
    * Hands the wallet-signed order to Jupiter, which adds the market maker's signature, lands it and answers with the transaction's
-   * id. An id is returned whether the transaction succeeded or failed to land: the chain decides which (getTxStatus), never this answer.
+   * id. An id is returned whether the transaction succeeded or failed to land: the chain decides which, and whether that id is our
+   * transaction at all (getTxStatus), never this answer.
    * No id means Jupiter refused it (an unknown or used request id, an invalid transaction): it throws, and the engine asks again until
    * the transaction's blockhash is gone, after which the buy is quoted again.
    */
-  private async executeOrder(raw: string, requestId: string): Promise<BroadcastResult> {
+  private async executeOrder(raw: string, requestId: string): Promise<BroadcastResult | undefined> {
     const result = await this.jupiter.execute({ signedTransaction: raw, requestId });
     if (!result.signature)
       throw new JupiterError(`Jupiter /execute did not land the order (code ${result.code}): ${result.error ?? result.status}`, null, null);
-    return { hash: result.signature };
+    return isSignature(result.signature) ? { hash: result.signature } : undefined;
   }
 
   async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
-    // A Jupiter order has its market maker's signature first: until /execute's answer is stored, its id is found on the chain by the wallet's own.
-    const landed = signed.order ? await this.landedOrderSignature(signed.hash, signed.order) : signed.hash;
-    if (landed === null) return (await this.blockhashAlive(signed.raw)) ? { state: "pending" } : { state: "expired" };
+    // A Jupiter order has its market maker's signature first. The id /execute named is only Jupiter's word: it counts once the
+    // transaction under it carries the wallet's own signature. Without one, ours is looked for on the chain.
+    let landed = signed.hash;
+    if (signed.order) {
+      const { takerSignature } = signed.order;
+      const named = landed === takerSignature ? undefined : await this.signaturesOf(this.rpc, landed, this.commitment);
+      let found: string | null = null;
+      if (named?.includes(takerSignature)) found = landed;
+      // Null: nothing under that id yet, as in the first seconds of every order; no search until the blockhash is over.
+      else if (named !== null) found = await this.findOrder(signed.order);
+      if (found === null) {
+        const blockhash = await this.blockhashState(signed.raw);
+        if (blockhash.alive) return { state: "pending" };
+        // It may have landed after the first look, or on a block that node had not reached: looked for again as of the blockhash's end.
+        found = await this.findOrder(signed.order, blockhash.slot);
+        if (found === null) return { state: "expired" };
+      }
+      landed = found;
+    }
     const sig = signature(landed);
     const lastValid = signed.order || signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
     // The block height is read before the status: a tx that lands in between then shows up in the status
@@ -1417,11 +1619,10 @@ export class SolanaDriver implements ChainDriver {
     const status = value[0];
 
     if (!status) {
-      // An order's expiry is its own blockhash's: the one /execute was told to land it with.
-      const expired = signed.order
-        ? !(await this.blockhashAlive(signed.raw))
-        : height !== null && lastValid !== null && height > lastValid + EXPIRY_MARGIN_BLOCKS;
-      return expired ? { state: "expired" } : { state: "pending" };
+      // An order was seen on the chain above: its status is only not known yet. Anything else is over once both the height and the node
+      // say so: a node that has not seen the blockhash yet calls it invalid, and an older version stored the height a provider named.
+      const past = !signed.order && height !== null && lastValid !== null && height > lastValid + EXPIRY_MARGIN_BLOCKS;
+      return past && !(await this.blockhashState(signed.raw)).alive ? { state: "expired" } : { state: "pending" };
     }
     const level: Commitment = status.confirmationStatus ?? (status.confirmations === null ? "finalized" : "processed");
     if (COMMITMENT_RANK[level] < COMMITMENT_RANK[this.commitment]) return { state: "pending" };
@@ -1429,7 +1630,13 @@ export class SolanaDriver implements ChainDriver {
     const tx = await send(this.rpc.getTransaction(sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
     // The market maker pays the network fee of a Jupiter order, not the wallet.
     const walletFee = (fee: bigint | null | undefined) => (signed.order ? 0n : (fee ?? null));
-    if (status.err !== null) return { state: "failed", fee: walletFee(tx?.meta?.fee), error: describeError(status.err) };
+    // An order's status and transaction are two answers: a failure of ours counts once both are there.
+    if (signed.order && !tx?.meta) return { state: "pending" };
+    if (status.err !== null) {
+      const isSwap = signed.order !== undefined || inspectSignedTransaction(signed.raw)?.kind === "swap";
+      const market = await this.marketFailure(isSwap, status.err, tx?.meta?.logMessages ?? undefined);
+      return { state: "failed", fee: walletFee(tx?.meta?.fee), error: describeError(status.err), ...market };
+    }
     if (!tx?.meta) return { state: "pending" };
 
     let amountOut: bigint | null = null;
@@ -1471,28 +1678,130 @@ export class SolanaDriver implements ChainDriver {
   }
 
   /**
-   * The id of a Jupiter order's transaction on the chain. After /execute answered, that id is the stored hash. Without that answer
-   * (a restart, a lost response) the hash is still the wallet's own signature, which is also in the landed transaction: it is looked for
-   * among the wallet's newest transactions since it signed. Null when it is not there (yet).
+   * The id of a Jupiter order's transaction on the chain while /execute's answer is missing (a restart, a lost response): the hash is
+   * still the wallet's own signature, which is also in the landed transaction, so the wallet's transactions since it signed are opened.
+   * Where "since" begins is a slot stored at signing, never this machine's clock. Null says only that it was not found: provesNeverLanded
+   * decides whether it can't be there.
    */
-  private async landedOrderSignature(hash: string, order: NonNullable<SignedTx["order"]>): Promise<string | null> {
-    if (hash !== order.takerSignature) return hash;
-    const entries = await send(this.rpc.getSignaturesForAddress(address(order.taker), { limit: 20, commitment: this.commitment }));
-    for (const entry of entries) {
-      if (entry.blockTime !== null && Number(entry.blockTime) < order.signedAt - 5) break; // newest first: older than our signature
-      const tx = await send(
-        this.rpc.getTransaction(signature(entry.signature), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }),
-      );
-      if (tx?.transaction.signatures.some((s) => String(s) === order.takerSignature)) return entry.signature;
+  private async findOrder(order: NonNullable<SignedTx["order"]>, minContextSlot?: bigint): Promise<string | null> {
+    const after = order.afterSlot === undefined ? null : BigInt(order.afterSlot);
+    // Orders signed before the slot was stored have only a local time: good to look near, never to prove that nothing is there.
+    const nearness = (e: LandedEntry) => Math.abs((e.blockTime ?? order.signedAt) - order.signedAt);
+    const { entries } = await this.walletHistory(
+      order.taker,
+      (e) => (after !== null ? e.slot <= after : e.blockTime !== null && e.blockTime < order.signedAt - LEGACY_ORDER_SLACK_SEC),
+      { commitment: this.commitment, ...(minContextSlot === undefined ? {} : { minContextSlot }) },
+    );
+    const candidates = after !== null ? entries.reverse() : entries.sort((a, b) => nearness(a) - nearness(b));
+    for (const e of candidates.slice(0, ORDER_LOOKUP_MAX)) {
+      if ((await this.signaturesOf(this.rpc, e.signature, this.commitment))?.includes(order.takerSignature)) return e.signature;
     }
     return null;
   }
 
-  /** Whether the blockhash a signed transaction was built on can still be used by the network (after that it can never land). */
-  private async blockhashAlive(raw: string): Promise<boolean> {
+  private async signaturesOf(rpc: SolanaRpc, sig: string, commitment: "confirmed" | "finalized"): Promise<string[] | null> {
+    const tx = await send(rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment }));
+    return tx && tx.transaction.signatures.map(String);
+  }
+
+  /**
+   * The wallet's transactions, newest first, down to the first one that is `older` (returned apart). `ended`: there was none, the list
+   * just stopped, which a node that pruned the rest does too.
+   */
+  private async walletHistory(
+    wallet: string,
+    older: (e: LandedEntry) => boolean,
+    at: { rpc?: SolanaRpc; commitment: "confirmed" | "finalized"; minContextSlot?: bigint },
+  ): Promise<{ entries: LandedEntry[]; older: LandedEntry | null; ended: boolean }> {
+    const { rpc = this.rpc, ...config } = at;
+    const entries: LandedEntry[] = [];
+    let before: ReturnType<typeof signature> | undefined;
+    for (let page = 0; page < LANDED_LOOKUP_PAGES; page++) {
+      const list = await send(rpc.getSignaturesForAddress(address(wallet), { ...config, limit: LANDED_LOOKUP_LIMIT, ...(before ? { before } : {}) }));
+      for (const s of list) {
+        const e = { signature: s.signature, slot: s.slot, blockTime: s.blockTime === null ? null : Number(s.blockTime) };
+        if (older(e)) return { entries, older: e, ended: false };
+        entries.push(e);
+      }
+      if (list.length < LANDED_LOOKUP_LIMIT) return { entries, older: null, ended: true };
+      before = list[list.length - 1]!.signature; // a full page has a last entry
+    }
+    return { entries, older: null, ended: false };
+  }
+
+  /**
+   * Proof that a transaction can't be on the chain, all at finalized commitment: its blockhash is over, and one unbroken list of the
+   * wallet's transactions, read past that point (`minContextSlot`), goes back to one that is older than it could be, without it. Only
+   * the list itself shows how far back it goes: a URL can be several nodes with different histories (publicnode's were, 2026-12-21),
+   * so what another request says about the first block is no evidence. One endpoint's complete list is enough: public nodes keep days, so
+   * for a wallet idle longer none of them ever has it, and one that is silent, limits or pruned the time abstains. All are asked, since
+   * "landed" from any of them wins. No step uses this machine's clock. Methods as documented by @solana/rpc-api, 2026-12-21.
+   */
+  async provesNeverLanded(signed: SignedTx, from: { wallet: string }): Promise<boolean> {
+    return withRpcPriority(2, async () => {
+      const answers = await Promise.all(this.singleEndpoints().map((rpc) => this.landingOn(rpc, signed, from.wallet).catch(() => "unknown" as const)));
+      return answers.includes("never") && !answers.includes("landed");
+    });
+  }
+
+  private async landingOn(rpc: SolanaRpc, signed: SignedTx, wallet: string): Promise<"landed" | "never" | "unknown"> {
+    const { value } = await send(rpc.getSignatureStatuses([signature(signed.hash)], { searchTransactionHistory: true }));
+    // The id of an order is Jupiter's word (see getTxStatus): it counts only with the wallet's signature inside.
+    if (value[0] && (!signed.order || (await this.signaturesOf(rpc, signed.hash, "finalized"))?.includes(signed.order.takerSignature))) return "landed";
+    const tip = await send(rpc.getEpochInfo({ commitment: "finalized" }));
+    const at = { rpc, commitment: "finalized" as const, minContextSlot: tip.absoluteSlot };
+
+    if (signed.order) {
+      // Without the slot stored at signing nothing but a clock says when it was signed.
+      if (signed.order.afterSlot === undefined) return "unknown";
+      const after = BigInt(signed.order.afterSlot);
+      // Long past its blockhash's 150 blocks; a node that has not seen the blockhash yet calls it invalid too.
+      if (tip.absoluteSlot < after + ORDER_SETTLED_SLOTS || (await this.blockhashState(signed.raw, at)).alive) return "unknown";
+      const { entries, older } = await this.walletHistory(wallet, (e) => e.slot <= after, at);
+      // It lands under its market maker's signature: ours is inside, so each transaction it could be is opened, the earliest first. Also
+      // when the list can't be complete: finding it still counts.
+      let complete = older !== null && entries.length <= ORDER_LOOKUP_MAX;
+      for (const e of entries.reverse().slice(0, ORDER_LOOKUP_MAX)) {
+        const signatures = await this.signaturesOf(rpc, e.signature, "finalized");
+        if (signatures?.includes(signed.order.takerSignature)) return "landed";
+        if (signatures === null) complete = false;
+      }
+      return complete ? "never" : "unknown";
+    }
+
+    if (signed.validity.lastValidHeight === undefined) return "unknown";
+    const lastValid = BigInt(signed.validity.lastValidHeight);
+    if (tip.blockHeight <= lastValid + EXPIRY_MARGIN_BLOCKS || (await this.blockhashState(signed.raw, at)).alive) return "unknown";
+    // A blockhash lives 150 blocks: before this one the transaction could not exist. Lists carry slots, so the block's slot is estimated
+    // (a tenth of the slots skipped is more than ever is) and the height of the transaction found there is then read.
+    const bornAfter = lastValid - BLOCKHASH_LIFE_BLOCKS - EXPIRY_MARGIN_BLOCKS;
+    const slot = tip.absoluteSlot - ((tip.blockHeight - bornAfter) * 11n) / 10n;
+    const { entries, older, ended } = await this.walletHistory(wallet, (e) => e.slot <= slot, at);
+    if (entries.some((e) => e.signature === signed.hash) || older?.signature === signed.hash) return "landed";
+    const oldest = older ?? (ended ? entries.at(-1) : undefined);
+    if (!oldest) return "unknown";
+    const block = await send(
+      rpc.getBlock(oldest.slot, { commitment: "finalized", transactionDetails: "none", rewards: false, maxSupportedTransactionVersion: 1 }),
+    );
+    return block && block.blockHeight !== null && block.blockHeight <= bornAfter ? "never" : "unknown";
+  }
+
+  /** Each endpoint by itself, to be asked side by side: one that hangs takes none of the others' time. The wallet may be waiting. */
+  private singleEndpoints(): SolanaRpc[] {
+    const deadline = Date.now() + SINGLE_ENDPOINTS_MS;
+    return this.rpcPool.endpoints.map((_, i) => createSolanaRpcFromTransport(this.rpcPool.single(i, deadline)));
+  }
+
+  /** Whether the blockhash a signed transaction was built on can still be used by the network (after that it can never land), and as of which slot. */
+  private async blockhashState(raw: string, finalized?: { rpc: SolanaRpc; minContextSlot: bigint }): Promise<{ alive: boolean; slot: bigint }> {
     const msg = getCompiledTransactionMessageDecoder().decode(decodeWireTransaction(raw).messageBytes);
-    const { value } = await send(this.rpc.isBlockhashValid(msg.lifetimeToken as Blockhash, { commitment: this.commitment }));
-    return value;
+    const { value, context } = await send(
+      (finalized?.rpc ?? this.rpc).isBlockhashValid(
+        msg.lifetimeToken as Blockhash,
+        finalized ? { commitment: "finalized", minContextSlot: finalized.minContextSlot } : { commitment: this.commitment },
+      ),
+    );
+    return { alive: value, slot: context.slot };
   }
 
   // ── token safety ───────────────────────────────────────────────────────────
@@ -1967,46 +2276,77 @@ export class RpcPool {
         const queued = Date.now();
         await this.pace(endpoint, priority);
         noteWait("rpcWait", Date.now() - queued);
-        try {
-          const res = await endpoint.send(config);
-          // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
-          if (isEndpointRefusal(res)) {
-            endpoint.breaker.failure("refused the request (rate limit or method not served)");
-            // A JSON-RPC rate limit cools the endpoint too (shortly: these refusals carry no Retry-After).
-            endpoint.cooldownUntil = Date.now() + Math.min(500 * 2 ** Math.max(0, endpoint.breaker.failures - 1), 10_000);
-            endpoint.limitedAt = Date.now();
-            this.record(endpoint, method, "rate_limited");
-            refused = res;
-            continue;
-          }
-          endpoint.breaker.success();
-          endpoint.cooldownUntil = 0;
-          this.record(endpoint, method, "ok");
-          return res;
-        } catch (err) {
-          const n = normalizeError(err);
-          if (n.code === "RPC_FORBIDDEN") {
-            // Not a wait: this endpoint won't serve this method. Marked, never repeated there for a while; the next one is asked.
-            endpoint.denied.set(method, Date.now() + DENIED_MS);
-            endpoint.breaker.failure(`access denied (HTTP ${n.httpStatus}) for ${method}`);
-            this.record(endpoint, method, "access_denied");
-            forbidden = err;
-            continue;
-          }
-          if (n.code === "RPC_RATE_LIMITED") {
-            const seconds = n.serverRetryAfter ?? Math.min(2 ** Math.max(0, endpoint.breaker.failures), 30);
-            endpoint.cooldownUntil = Date.now() + seconds * 1000;
-            endpoint.limitedAt = Date.now();
-            this.record(endpoint, method, "rate_limited");
-          } else this.record(endpoint, method, "unavailable");
-          endpoint.breaker.failure(redactSecrets(n.detail));
-          last = err;
-        }
+        const answer = await this.ask(endpoint, method, config);
+        if (answer.kind === "ok") return answer.res;
+        if (answer.kind === "refused") refused = answer.res;
+        else if (answer.kind === "forbidden") forbidden = answer.err;
+        else last = answer.err;
       }
     }
     if (refused !== null) return refused;
     throw last ?? forbidden ?? new Error("Every Solana RPC endpoint refused the request");
   }) as RpcTransport;
+
+  /** One paced request to one endpoint; what it says about the endpoint's health is kept. */
+  private async ask(
+    endpoint: Endpoint,
+    method: string,
+    config: Parameters<RpcTransport>[0],
+  ): Promise<{ kind: "ok"; res: unknown } | { kind: "refused"; res: unknown } | { kind: "forbidden"; err: unknown } | { kind: "failed"; err: unknown }> {
+    try {
+      const res = await endpoint.send(config);
+      // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
+      if (isEndpointRefusal(res)) {
+        endpoint.breaker.failure("refused the request (rate limit or method not served)");
+        // A JSON-RPC rate limit cools the endpoint too (shortly: these refusals carry no Retry-After).
+        endpoint.cooldownUntil = Date.now() + Math.min(500 * 2 ** Math.max(0, endpoint.breaker.failures - 1), 10_000);
+        endpoint.limitedAt = Date.now();
+        this.record(endpoint, method, "rate_limited");
+        return { kind: "refused", res };
+      }
+      endpoint.breaker.success();
+      endpoint.cooldownUntil = 0;
+      this.record(endpoint, method, "ok");
+      return { kind: "ok", res };
+    } catch (err) {
+      const n = normalizeError(err);
+      if (n.code === "RPC_FORBIDDEN") {
+        // Not a wait: this endpoint won't serve this method. Marked, never repeated there for a while; the next one is asked.
+        endpoint.denied.set(method, Date.now() + DENIED_MS);
+        endpoint.breaker.failure(`access denied (HTTP ${n.httpStatus}) for ${method}`);
+        this.record(endpoint, method, "access_denied");
+        return { kind: "forbidden", err };
+      }
+      if (n.code === "RPC_RATE_LIMITED") {
+        const seconds = n.serverRetryAfter ?? Math.min(2 ** Math.max(0, endpoint.breaker.failures), 30);
+        endpoint.cooldownUntil = Date.now() + seconds * 1000;
+        endpoint.limitedAt = Date.now();
+        this.record(endpoint, method, "rate_limited");
+      } else this.record(endpoint, method, "unavailable");
+      endpoint.breaker.failure(redactSecrets(n.detail));
+      return { kind: "failed", err };
+    }
+  }
+
+  /**
+   * One endpoint alone, for a question it has to answer itself: paced like any other request, never asked while it cools down or after
+   * it refused the method, once, and not past `deadline`.
+   */
+  single(index: number, deadline: number): RpcTransport {
+    const endpoint = this.endpoints[index]!; // the caller maps over endpoints
+    return (async (config: Parameters<RpcTransport>[0]) => {
+      const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
+      if (endpoint.cooldownUntil > Date.now()) throw new Error(`HTTP error (429): ${endpoint.label} is rate limiting requests`);
+      if ((endpoint.denied.get(method) ?? 0) > Date.now()) throw new Error(`${endpoint.label} refuses ${method}`);
+      await this.pace(endpoint, currentRpcPriority());
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error(`${endpoint.label} did not answer in time`);
+      const timeout = AbortSignal.timeout(left);
+      const answer = await this.ask(endpoint, method, { ...config, signal: config.signal ? AbortSignal.any([config.signal, timeout]) : timeout });
+      if (answer.kind === "ok" || answer.kind === "refused") return answer.res;
+      throw answer.err;
+    }) as RpcTransport;
+  }
 
   status(chain: string): ProviderStatus[] {
     const now = Date.now();
@@ -2057,6 +2397,16 @@ function endpointLabel(url: string): string {
   } catch {
     return "rpc";
   }
+}
+
+/**
+ * The node answered that a signature it was given is unknown to it (pruned history): -32020 "Transaction … not found". With
+ * NODE_ENV=production a SolanaError's message is only "Solana error #-32020; …": the server's text is in its context.
+ */
+function isPrunedSignature(err: unknown): boolean {
+  const serverMessage = (err as { context?: { __serverMessage?: unknown } } | null)?.context?.__serverMessage;
+  const text = err instanceof Error ? `${err.message} ${String(serverMessage ?? "")} ${String((err as { cause?: unknown }).cause ?? "")}` : String(err);
+  return /not found/i.test(text) && /transaction|signature|-32020/i.test(text);
 }
 
 /** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */

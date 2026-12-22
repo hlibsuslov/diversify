@@ -1,4 +1,5 @@
 import { EnvConflictError } from "@diversify/shared";
+import { setupNotice } from "./api/auth.ts";
 import { createApp } from "./app.ts";
 import { buildServer } from "./api/http.ts";
 import { loadConfig, type Config } from "./config.ts";
@@ -51,7 +52,7 @@ if (config.mode === "on_demand") {
   );
 }
 const code = app.auth.issueSetupCode();
-if (code) console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
+if (code) for (const text of setupNotice(code)) console.log(text);
 if (config.authMode === "none") console.log(" WARNING: DIVERSIFY_AUTH=none — anyone with access to this port is an admin");
 console.log(`${line}\n`);
 

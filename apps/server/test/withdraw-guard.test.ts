@@ -3,7 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLOSE_CONFIRMATION, NATIVE, REPAIR_CONFIRMATION, type Execution, type RepairResult, type Strategy, type Wallet } from "@diversify/shared";
+import {
+  CLOSE_CONFIRMATION,
+  NATIVE,
+  REPAIR_CONFIRMATION,
+  type Execution,
+  type RepairResult,
+  type Strategy,
+  type Wallet,
+  type WithdrawEstimate,
+} from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -485,6 +494,36 @@ describe("POST /api/withdraw takes only the free balance", () => {
     app.store.db.prepare("DELETE FROM credits WHERE id = 'c-gas'").run();
     expect((await close()).status).toBe(200);
     expect(executions()).toBeGreaterThan(0);
+  });
+
+  it("a queued withdrawal keeps its network fee: two never count on the same free coin", async () => {
+    // Free coin for one transfer's fee, and a half more.
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 - (FEE * 3n) / 2n).toString() });
+    const first = await call<Execution>("POST", "/api/withdraw", body(USD(1)));
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const coin = (await walletResiduals(app, app.store.getWallet(w.id)!)).assets.find((a) => a.asset === NATIVE)!;
+    expect(coin).toMatchObject({ inFlight: FEE.toString(), free: (FEE / 2n).toString() });
+    const second = await call<Err>("POST", "/api/withdraw", body(USD(1)));
+    expect(second.status).toBe(409);
+    expect(second.body.error).toBe("fee_not_free");
+    // Nothing was sent: the fee is free again with the amount.
+    await call("POST", `/api/executions/${first.body.id}/cancel`);
+    expect((await call("POST", "/api/withdraw", body(USD(1)))).status).toBe(200);
+  });
+
+  it("a withdrawal of the coin counts its fee beside its amount", async () => {
+    expect((await call("POST", "/api/withdraw", body(E18 / 2n, { asset: NATIVE }))).status).toBe(200);
+    const coin = (await walletResiduals(app, app.store.getWallet(w.id)!)).assets.find((a) => a.asset === NATIVE)!;
+    expect(coin.free).toBe((E18 / 2n - FEE).toString());
+  });
+
+  it("the estimates leave room for assets sent together: a token, then all of the coin beside both fees", async () => {
+    const estimate = async (asset: string) => (await call<WithdrawEstimate>("GET", `/api/wallets/${w.id}/withdraw-estimate?asset=${asset}&to=${COLD}`)).body;
+    const [token, coin] = [await estimate(mUSD), await estimate(NATIVE)];
+    expect((await call("POST", "/api/withdraw", body(USD(1)))).status).toBe(200);
+    const all = BigInt(coin.max) - BigInt(token.reserve);
+    expect((await call<Err>("POST", "/api/withdraw", body(all + 1n, { asset: NATIVE }))).body.error).toBe("not_available");
+    expect((await call("POST", "/api/withdraw", body(all, { asset: NATIVE }))).status).toBe(200);
   });
 
   it("a manual buy spends only the free balance too", async () => {

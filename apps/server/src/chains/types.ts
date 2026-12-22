@@ -1,4 +1,5 @@
 import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
+import type { ProgramFailure } from "./solana/program-error.ts";
 
 /**
  * One implementation per chain family (EVM, Solana, mock). The engine never talks to RPCs directly.
@@ -10,6 +11,13 @@ import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
  * - Secrets are passed in per call as `SecretKey` and must never be logged, stored or sent anywhere
  *   except as a signature inside a signed transaction.
  */
+/** `current` applies now; `next` is what the mint applies from `at` (ms), or has applied since then. */
+export interface UiMultiplier {
+  current: number;
+  next: number;
+  at: number;
+}
+
 export interface ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind;
@@ -50,6 +58,8 @@ export interface ChainDriver {
    */
   getWalletBalances?(wallet: string): Promise<Map<string, bigint>>;
   getTokenMeta(asset: string): Promise<TokenMeta>;
+  /** Solana: the mint's Token-2022 display multiplier, read now; null when the mint has none that can be read. */
+  getUiMultiplier?(asset: string): Promise<UiMultiplier | null>;
 
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
@@ -142,7 +152,7 @@ export interface ChainDriver {
    * Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. A venue that submits for the wallet (Jupiter's
    * /execute) and learns the transaction's id only then returns it; the engine keeps it as the tx's hash from there on.
    */
-  broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
+  broadcast(signed: SignedTx, opts?: BroadcastOptions): Promise<BroadcastResult | undefined>;
   /**
    * The least time between two sends of a transaction still pending, in ms (the engine's default is 15 s). Solana sets 1.5 s: a node
    * forwards a transaction to the leader once and a congested leader drops it, so only sending it again, as the same signed bytes,
@@ -156,6 +166,12 @@ export interface ChainDriver {
    * on EVM the lower of the unwrap event and the owner's balance change); null when it can't be measured.
    */
   getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus>;
+
+  /**
+   * Whether the chain proves that this transaction never landed and never can: true only on proof, false for "can't tell" (a node
+   * without the history, or behind). Absent where the driver has no such proof (EVM: engine/landing.ts looks at the nonce).
+   */
+  provesNeverLanded?(signed: SignedTx, from: { wallet: string }): Promise<boolean>;
 
   /** Static and simulated safety checks for a token (honeypot / authorities / bytecode / fee on transfer). */
   analyzeToken(asset: string): Promise<RiskFlag[]>;
@@ -325,6 +341,13 @@ export interface ScanResult {
    * contract). It is NOT a deposit and is never credited or invested; the monitor only warns the owner. `height` is the end of the range.
    */
   unexplained?: { amount: bigint; height: bigint };
+  /**
+   * Blocks no node had any more when the scan came to them (the cursor was older than the history the nodes keep): a deposit in
+   * there was not seen. Reported once: the cursor returned with it is past them.
+   */
+  unchecked?: { from: bigint; to: bigint };
+  /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
+  behind?: string;
 }
 
 export interface TokenMeta {
@@ -332,6 +355,11 @@ export interface TokenMeta {
   symbol: string;
   name: string;
   decimals: number;
+}
+
+export interface BroadcastOptions {
+  /** A node already accepted these exact bytes: they are passed on again without being checked again (see the Solana driver). */
+  resend?: boolean;
 }
 
 export interface SwapQuoteRequest {
@@ -354,6 +382,13 @@ export interface SwapQuoteRequest {
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
    */
   venueMarginBps?: number;
+  /** Venues to leave out (as SwapQuote.venues names them): what just failed for this token. The caller asks again without it when nothing is left. */
+  excludeVenues?: readonly string[];
+  /**
+   * What one base unit of the chain's coin is worth in base units of the output, where the caller can price both: routes are then compared
+   * by what is left after their network fee. Absent: by output alone.
+   */
+  outPerNative?: number;
 }
 
 export interface SwapQuote {
@@ -363,6 +398,8 @@ export interface SwapQuote {
    * Absent: the pinned route of the chain (`dex`).
    */
   venue?: string;
+  /** Every venue the route goes through, as `excludeVenues` takes them. */
+  venues?: string[];
   assetIn: string;
   assetOut: string;
   amountIn: bigint;
@@ -370,6 +407,8 @@ export interface SwapQuote {
   minOut: bigint;
   /** Price impact in bps vs a small reference trade or the aggregator's own figure. Null if unknown. */
   priceImpactBps: number | null;
+  /** What the pools of an on-chain route keep, bps, all hops: in the output, and not in the impact. */
+  routeFeeBps?: number;
   /** Human-readable path, e.g. "WBNB → USDT (v3 0.05%)". */
   route: string;
   /** Pool liquidity in USD if the driver can tell; the engine falls back to market data. */
@@ -475,6 +514,8 @@ export interface SimulationResult {
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];
+  /** A swap the market refused (its price moved, a venue of the route failed): what failed. A fresh quote may pass. */
+  failure?: ProgramFailure;
 }
 
 export interface SignedTx {
@@ -494,6 +535,8 @@ export interface SignedTx {
     /** The wallet, and the signature it made: the same signature is in the landed transaction, which is how it is found without /execute's answer. */
     taker: string;
     takerSignature: string;
+    /** A slot read before signing: it can only land after it. Absent on orders signed before 2026-12-21. */
+    afterSlot?: string;
   };
 }
 
@@ -506,7 +549,15 @@ export interface BroadcastResult {
 export type TxStatus =
   | { state: "pending" }
   | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null }
-  | { state: "failed"; fee: bigint | null; error: string }
+  | {
+      state: "failed";
+      fee: bigint | null;
+      error: string;
+      /** EVM: its block. */
+      height?: bigint;
+      /** As SimulationResult.failure. */
+      failure?: ProgramFailure;
+    }
   | { state: "expired" };
 
 export interface RiskFlag {

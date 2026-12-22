@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { classifyError, ERROR_CODES, errorCodeInfo, errorCodeOf, ErrorCodeInfo, redactSecrets, UNKNOWN_ERROR_CODE } from "@diversify/shared";
+import {
+  classifyError,
+  ERROR_CODES,
+  errorCodeInfo,
+  errorCodeOf,
+  ErrorCodeInfo,
+  ErrorFamily,
+  ErrorFix,
+  ErrorNext,
+  redactSecrets,
+  UNKNOWN_ERROR_CODE,
+} from "@diversify/shared";
 import { errorMessage } from "../src/chains/registry.ts";
+import { publicBridgeOp, type BridgeOpRow } from "../src/db/bridge-store.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { KyberApiError } from "../src/chains/evm/kyber-api.ts";
 import { RelayError } from "../src/chains/relay/client.ts";
@@ -22,6 +34,42 @@ describe("error code catalog", () => {
       expect(Number(n), code).toBe(want);
       next.set(area ?? "", want);
     }
+  });
+
+  it("every code is complete for the panel: a plain title of at most 6 words, a cause, a fix, a family", () => {
+    for (const c of ERROR_CODES) {
+      expect(c.title.split(/\s+/).length, c.code).toBeLessThanOrEqual(6);
+      expect(c.title, c.code).not.toMatch(/\bRPC\b|nonce|DVF-/i);
+      expect(c.meaning.length, c.code).toBeGreaterThan(10);
+      expect(c.action.length, c.code).toBeGreaterThan(10);
+      expect(ErrorFamily.options, c.code).toContain(c.family);
+      if (c.fixIn !== null) expect(ErrorFix.options, c.code).toContain(c.fixIn);
+    }
+    // Every family has at least one code, so no icon is dead.
+    expect(new Set(ERROR_CODES.map((c) => c.family))).toEqual(new Set(ErrorFamily.options));
+  });
+
+  it("every code says what comes next, and it matches what the owner reads in its action", () => {
+    for (const c of ERROR_CODES) expect(ErrorNext.options, c.code).toContain(c.next);
+    const next = (code: string) => errorCodeInfo(code).next;
+    // Waits for the owner whatever the engine retries.
+    expect(next("DVF-TX-001")).toBe("needs_you");
+    expect(next("DVF-FND-002")).toBe("needs_you");
+    // An unknown error promises nothing.
+    expect(next("DVF-GEN-000")).not.toBe("retries");
+    // The token waits and is checked again by itself.
+    for (const code of ["DVF-BUY-001", "DVF-BUY-003", "DVF-BUY-006", "DVF-BUY-007"]) expect(next(code), code).toBe("retries");
+    // Refused before signing, or reverted: this attempt is over.
+    for (const code of ["DVF-BUY-015", "DVF-BRG-006", "DVF-TX-006"]) expect(next(code), code).toBe("stopped");
+  });
+
+  it("families follow what the owner sees: a node's limit is a rate limit, a refused key is access", () => {
+    expect(errorCodeInfo("DVF-RPC-001").family).toBe("rate_limit");
+    expect(errorCodeInfo("DVF-PRV-001").family).toBe("rate_limit");
+    expect(errorCodeInfo("DVF-RPC-002")).toMatchObject({ family: "access", fixIn: "rpc" });
+    expect(errorCodeInfo("DVF-BUY-001")).toMatchObject({ family: "route", fixIn: "basket" });
+    expect(errorCodeInfo("DVF-BRG-003")).toMatchObject({ family: "access", fixIn: "cross_chain" });
+    expect(errorCodeInfo("DVF-GEN-000")).toMatchObject({ family: "unknown", fixIn: null });
   });
 
   it("an unknown code reads as DVF-GEN-000", () => {
@@ -127,6 +175,8 @@ describe("classifyError: real errors as the engine records them", () => {
     expect(codeOf("too thin", "low_liquidity")).toBe("DVF-BUY-009");
     expect(codeOf("fee over limit", "fee_limit")).toBe("DVF-FND-003");
     expect(codeOf("Balance is within the gas reserve (SOL)")).toBe("DVF-FND-002");
+    expect(codeOf("Waiting for more SOL: what the pot holds is within the gas reserve")).toBe("DVF-FND-002");
+    expect(errorCodeInfo("DVF-FND-002").action).toMatch(/^Nothing is lost: what waits is bought once/);
   });
 
   it("the engine's own failure class and the public code agree on what a token can't do", () => {
@@ -202,10 +252,47 @@ describe("review fixes", () => {
       "x-api-key: SECRETHEADER refused",
       'body {"apiKey":"SECRETJSON","x":1}',
       'body {"api_key": "SECRETJSON2"}',
+      'headers {"x-api-key":"SECRETXJSON"}',
+      'headers {"X-Access-Token": "SECRETXTOKEN"}',
+      "headers {'x-api-key': 'SECRETSINGLE'}",
+      "fetch failed: eth-mainnet.g.alchemy.com/v2/SECRETALCHEMY",
+      "request to mainnet.infura.io/v3/SECRETINFURA timed out",
+      "quiet-wild-dawn.solana-mainnet.quiknode.pro/SECRETQN/ refused",
+      "Authorization: Basic SECRETBASIC==",
       "GET /v1?auth=SECRETAUTH&x=1",
       "password=SECRETPW",
     ];
     for (const text of cases) expect(redactSecrets(text), text).not.toMatch(/SECRET/);
+  });
+
+  it("an expired Relay order is not a refused one: nothing was signed wrong, the transfer just ends", () => {
+    // bridge.ts dropUnsentLaneDeposit and the switch-off path.
+    expect(codeOf("The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited.", undefined, "transfer")).toBe("DVF-BRG-008");
+    expect(codeOf("Stopped (cross-chain is off) until its Relay order expired; nothing was deposited.", undefined, "transfer")).toBe("DVF-BRG-008");
+    expect(codeOf("Relay's quote no longer passes (expired): the quote expired at 12:00", undefined, "transfer")).toBe("DVF-BRG-008");
+    // The order itself differs from what was asked (relay/checks.ts, relay/order.ts).
+    expect(codeOf("Relay's quote no longer passes (order_mismatch): The order pays fees to third parties", undefined, "transfer")).toBe("DVF-BRG-006");
+    expect(codeOf("Relay's quote was not used: The order runs calls on the destination chain", undefined, "transfer")).toBe("DVF-BRG-006");
+    expect(codeOf("Relay's quote no longer passes (fee_over_limit): fee 2.1% over 1%", undefined, "transfer")).toBe("DVF-FND-003");
+    expect(errorCodeInfo("DVF-BRG-008")).toMatchObject({ family: "bridge", next: "retries" });
+  });
+
+  it("no_quote is the bridge's only for a transfer; a swap's refused quote reads by its text, else as a refused quote", () => {
+    expect(codeOf("anything", "no_quote", "transfer")).toBe("DVF-BRG-004");
+    expect(codeOf("Jupiter quote failed (HTTP 401): unauthorized", "no_quote", "buy")).toBe("DVF-PRV-003");
+    expect(codeOf("Amount below the venue's minimum", "no_quote", "buy")).toBe("DVF-BUY-003");
+  });
+
+  it("masks a seed-like run of 12 or 24 words, and leaves ordinary text alone", () => {
+    const twelve = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+    expect(redactSecrets(`import failed for ${twelve}.`)).not.toContain("absurd");
+    const twentyFour = `${twelve} ${twelve}`;
+    expect(redactSecrets(`phrase: ${twentyFour}`)).not.toContain("abandon");
+    expect(redactSecrets(`seed ${twelve}`)).not.toContain("abandon");
+    const prose = "The token waits and is checked again. If it stays, remove it from the basket or pick another issuer.";
+    expect(redactSecrets(prose)).toBe(prose);
+    const eleven = "abandon ability able about above absent absorb abstract absurd abuse access";
+    expect(redactSecrets(eleven)).toBe(eleven);
   });
 
   it("Jupiter's own no-route text is a missing route, and a recorded engine code beats a provider's HTTP line", () => {
@@ -226,5 +313,21 @@ describe("review fixes", () => {
 
   it("Anchor's Error Number 6001 is slippage", () => {
     expect(codeOf("Program log: AnchorError occurred. Error Number: 6001. Error Message: slippage.")).toBe("DVF-BUY-004");
+  });
+});
+
+describe("a transfer's public view", () => {
+  it("redacts its note as well as its error: both reach the panel, Telegram and MCP", () => {
+    const op = {
+      plan: { lane: null },
+      sourceTxs: [],
+      destTxs: [],
+      state: "FAILED",
+      note: "Refund looked up at https://rpc.example/v2/SECRETNOTE?api-key=SECRETQ",
+      error: "fetch failed at https://rpc.example/v2/SECRETERR",
+    } as unknown as BridgeOpRow;
+    const view = publicBridgeOp(op);
+    expect(view.note).not.toMatch(/SECRET/);
+    expect(view.error).not.toMatch(/SECRET/);
   });
 });

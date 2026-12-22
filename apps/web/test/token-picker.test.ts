@@ -132,7 +132,7 @@ describe("a stock's issuers", () => {
     expect(optionsOf(buildEntries([nvdab, nvdax], { exclude: new Set([nvdax.address]) })).map((o) => o.symbol)).toEqual(["NVDAB"]);
   });
 
-  it("show the premium per share, counting a bStock as min(1, multiplier) shares like the engine", () => {
+  it("show the premium per share, counting the multiplier as shares like the engine", () => {
     const market = {
       priceUsd: 25,
       liquidityUsd: 1,
@@ -148,7 +148,7 @@ describe("a stock's issuers", () => {
     expect(sharesPerToken(bstock)).toBe(0.125);
     expect(stockPremiumPct(bstock)).toBeCloseTo(0, 6);
     expect(stockPremiumPct({ ...bstock, stock: { ...bstock.stock!, multiplier: null } })).toBeNull();
-    expect(stockPremiumPct({ ...bstock, stock: { ...bstock.stock!, multiplier: 1.002 } })).toBeCloseTo(-87.5, 6);
+    expect(stockPremiumPct({ ...bstock, stock: { ...bstock.stock!, multiplier: 1.25 } })).toBeCloseTo(-90, 6);
     const ondo = token("SNXXon", { market, stock: { provider: "ondo", ticker: "SNXX", multiplier: 3, referencePriceUsd: 20 } });
     expect(stockPremiumPct(ondo)).toBeCloseTo(25, 6);
     expect(sharesPerToken({ chain: "solana", stock: { ...ondo.stock!, provider: "xstocks", multiplier: 1.05 } })).toBe(1.05);

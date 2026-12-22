@@ -3,7 +3,7 @@ import { getBase58Decoder, getBase64Encoder, getTransactionDecoder } from "@sola
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SwapQuote, SwapQuoteRequest } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
-import { addr, driver, JUP, json, mockNetwork, rpcContext, RpcError, USDC, WSOL } from "./helpers.ts";
+import { addr, driver, JUP, json, mockNetwork, rpcContext, RpcError, simulation, tokenEntry, USDC, WSOL } from "./helpers.ts";
 import { jupiterLikeTx } from "./helpers.ts";
 
 afterEach(() => {
@@ -71,6 +71,13 @@ describe("quote", () => {
       slippageBps: "100",
       restrictIntermediateTokens: "true",
     });
+  });
+
+  it("leaves out the venues that just failed, by the labels its own quotes carry", async () => {
+    const net = mockNetwork({ http: quoteReply });
+    const q = await driver().quote({ ...REQUEST, excludeVenues: ["Meteora DLMM Pro", "BisonFi", "jupiter-order"] });
+    expect(new URL(net.httpCalls[0]!.url).searchParams.get("excludeDexes")).toBe("Meteora DLMM Pro,BisonFi");
+    expect(q.venues).toEqual(["Meteora DLMM", "Raydium"]);
   });
 
   it("uses wSOL for native on either side", async () => {
@@ -155,7 +162,7 @@ describe("quote", () => {
 });
 
 describe("buildSwap", () => {
-  /** A real unsigned transaction (from buildTransfer) stands in for the one Jupiter would return. */
+  /** The transaction Jupiter would return for the quote. */
   async function unsignedFor(wallet: string): Promise<string> {
     return jupiterLikeTx(wallet);
   }
@@ -172,13 +179,18 @@ describe("buildSwap", () => {
     const swapTransaction = await unsignedFor(WALLET.address);
     const net = mockNetwork({
       http: () => json({ swapTransaction, lastValidBlockHeight: 479_999_000, prioritizationFeeLamports: 9999, simulationError: null }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
     });
 
     const txs = await driver().buildSwap(q, WALLET.address, WALLET.address);
 
     // A swap to the wallet itself: no direct-delivery intent, no destination account, and the tx states who it pays.
     expect(txs).toEqual([
-      { label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP }, recipient: WALLET.address },
+      {
+        label: "swap",
+        payload: { txBase64: swapTransaction, lastValidBlockHeight: 4242, outAsset: JUP, spend: { mint: "native", amount: "10000000", atMost: true } },
+        recipient: WALLET.address,
+      },
     ]);
     const call = net.httpCalls[0]!;
     expect(call.url).toBe("https://api.jup.ag/swap/v1/swap");
@@ -198,7 +210,10 @@ describe("buildSwap", () => {
   it("caps the priority fee at the configured maximum", async () => {
     const q = await quoted();
     const swapTransaction = await unsignedFor(WALLET.address);
-    const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 1 }) });
+    const net = mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }) },
+    });
     await driver({ priorityFeeMaxLamports: 12_345 }).buildSwap(q, WALLET.address, WALLET.address);
     const body = JSON.parse(String(net.httpCalls[0]!.init.body));
     expect(body.prioritizationFeeLamports.priorityLevelWithMaxLamports.maxLamports).toBe(12_345);
@@ -300,6 +315,13 @@ describe("sign / broadcast", () => {
     ]);
   });
 
+  it("a resend of bytes a node already took skips preflight: the same bytes, not checked again", async () => {
+    const signed = await driver().sign(await transfer(WALLET.address), WALLET.secret);
+    const net = mockNetwork({ rpc: { sendTransaction: () => signed.hash } });
+    await driver().broadcast(signed, { resend: true });
+    expect(net.calls("sendTransaction")[0]!.params).toEqual([signed.raw, expect.objectContaining({ skipPreflight: true })]);
+  });
+
   it("asks to be sent again at every look of the engine (1.5 s apart at least), and every send is the same signed bytes", async () => {
     const tx = await transfer(WALLET.address);
     const signed = await driver().sign(tx, WALLET.secret);
@@ -338,5 +360,70 @@ describe("sign / broadcast", () => {
       },
     });
     await expect(driver().broadcast(signed)).rejects.toThrow();
+  });
+});
+
+describe("the simulation proves what a swap to the wallet itself takes", () => {
+  const LAMPORTS = 1_000_000_000;
+  const W = WALLET.address;
+  /** Builds the plain swap of `assetIn` for real, then simulates it with the balances given. */
+  async function simulated(assetIn: string, balances: Record<string, unknown>) {
+    const mint = assetIn === "native" ? WSOL : assetIn;
+    mockNetwork({ http: () => json({ ...JUPITER_QUOTE, inputMint: mint }) });
+    const q = await driver().quote({ ...REQUEST, assetIn });
+    vi.unstubAllGlobals();
+    const swapTransaction = await jupiterLikeTx(W, [], 1_000n, { inputMint: mint, outputMint: JUP, inAmount: 10_000_000n, quotedOut: 3_057_580n });
+    mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
+      rpc: {
+        getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }),
+        getFeeForMessage: () => rpcContext(5_000),
+        simulateTransaction: () => simulation(balances),
+      },
+    });
+    const [tx] = await driver().buildSwap(q, W, W);
+    return driver().simulate(tx!, W);
+  }
+  const usdcSwap = (spent: bigint, over: Record<string, unknown> = {}) => ({
+    preBalances: [LAMPORTS],
+    postBalances: [LAMPORTS - 5_000 - 2_039_280],
+    preTokenBalances: [tokenEntry(1, USDC, W, 50_000_000n)],
+    postTokenBalances: [tokenEntry(1, USDC, W, 50_000_000n - spent), tokenEntry(2, JUP, W, 3_050_000n)],
+    ...over,
+  });
+
+  it("passes when the wallet gives the input, or a little less, and the rent of its new account", async () => {
+    expect(await simulated(USDC, usdcSwap(10_000_000n))).toMatchObject({ ok: true, amountOut: 3_050_000n });
+    expect(await simulated(USDC, usdcSwap(9_999_000n))).toMatchObject({ ok: true });
+  });
+
+  it("refuses more of the input, another token, more SOL than fee and rent, and an answer without balances", async () => {
+    expect(await simulated(USDC, usdcSwap(10_000_001n))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^Safety check failed: .*more than the 10000000/),
+    });
+    const other = usdcSwap(10_000_000n);
+    other.preTokenBalances.push(tokenEntry(3, addr(50), W, 5n));
+    other.postTokenBalances.push(tokenEntry(3, addr(50), W, 4n));
+    expect(await simulated(USDC, other)).toMatchObject({ ok: false, error: expect.stringMatching(/another token/) });
+    expect(await simulated(USDC, usdcSwap(10_000_000n, { postBalances: [LAMPORTS - 6_000_000] }))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/lamports of SOL/),
+    });
+    expect(await simulated(USDC, usdcSwap(10_000_000n, { preTokenBalances: null }))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/did not return/),
+    });
+  });
+
+  it("counts wrapped SOL as SOL: closing the wallet's own wSOL account is no loss, taking it is", async () => {
+    const held = (after: number) => ({
+      preBalances: [LAMPORTS],
+      postBalances: [after],
+      preTokenBalances: [tokenEntry(1, WSOL, W, 70_000_000n)],
+      postTokenBalances: [tokenEntry(2, JUP, W, 3_050_000n)],
+    });
+    expect(await simulated("native", held(LAMPORTS - 10_000_000 - 5_000 + 70_000_000))).toMatchObject({ ok: true });
+    expect(await simulated("native", held(LAMPORTS - 10_000_000 - 5_000))).toMatchObject({ ok: false, error: expect.stringMatching(/lamports of SOL/) });
   });
 });

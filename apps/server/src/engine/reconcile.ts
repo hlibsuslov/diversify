@@ -1,9 +1,10 @@
-import { CASH, type ChainKey } from "@diversify/shared";
+import { CASH, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
+import { releaseClosedPot } from "./lifecycle.ts";
 import { isStable } from "./prices.ts";
-import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
+import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount, unsettledBuys } from "./settlement.ts";
 import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -11,13 +12,14 @@ import { redactSecrets } from "../lib/redact.ts";
 /**
  * Reconciliation: checks every strategy's books (real money only) against the identity
  *
- *   deposited + transferred in = available + ignored + spent + in flight + kept as cash + unbacked + orphaned
- *                                + transferred out + released + withdrawn + unexplained
+ *   deposited + transferred in + moved in = available + ignored + spent + in flight + kept as cash + unbacked + orphaned
+ *                                + transferred out + released + withdrawn + moved out + unexplained
  *
  * per input asset, where deposited is what deposits and wallet fundings credited to the pot, available the open credits,
  * ignored the dust set aside, spent what confirmed buys paid, in flight what open buys hold, kept as cash the stablecoin share
  * a batch left in the wallet, unbacked what the pot claimed beyond the wallet's balance, and orphaned what a settled buy
- * neither spent nor gave back (the leak this engine had before settlement.ts). Unexplained is whatever is left: a batch whose
+ * neither spent nor gave back (the leak this engine had before settlement.ts). Moved out is what lane transfers took to another chain
+ * (still on its way, or arrived there), moved in what they brought, or brought back. Unexplained is whatever is left: a batch whose
  * buys don't add up to what it consumed (older rows whose amount was cut before the pot amount was recorded).
  *
  * The report reads only. A repair is planned from it (orphaned buys only: provably unspent and never returned) and applied
@@ -64,6 +66,9 @@ export interface AssetLedger {
   convertedIn: string;
   /** Sent off the wallet by withdrawals the owner confirmed with the master password (ADR 0006), net of their change. */
   withdrawn: string;
+  /** Brought here by lane transfers from the strategy's other chains (arrivals and refunds), and taken by them. */
+  movedIn: string;
+  movedOut: string;
   unexplained: string;
 }
 
@@ -122,18 +127,20 @@ function audit(store: Store, e: ExecutionRow): LegAudit {
   const planned = potAmount(e);
   const unbacked = unbackedAmount(e);
   const returned = BigInt(store.returnedCredit(e.id)?.amount ?? "0");
-  const spend = spendState(e);
+  // Money already returned after the owner verified an expired swap: the swap stays on the record, but nothing is in doubt any more.
+  const spend = spendState(e, { expiredVerified: returned > 0n });
+  const held = planned - unbacked - returned;
   let spent = 0n;
   let inFlight = 0n;
   let orphaned = 0n;
   let uncertain: string | null = null;
-  if (ACTIVE.has(e.status)) inFlight = planned;
+  if (ACTIVE.has(e.status)) inFlight = held > 0n ? held : 0n;
   else if (spend.kind === "uncertain") {
     uncertain = spend.reason;
-    inFlight = planned;
+    inFlight = held > 0n ? held : 0n;
   } else {
     spent = spend.amount;
-    const left = planned - unbacked - spent - returned;
+    const left = held - spent;
     if (left > 0n && (TERMINAL_UNCONFIRMED.has(e.status) || e.status === "confirmed")) orphaned = left;
   }
   return {
@@ -173,6 +180,8 @@ interface Bucket {
   released: bigint;
   convertedIn: bigint;
   withdrawn: bigint;
+  movedIn: bigint;
+  movedOut: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -190,6 +199,8 @@ const emptyBucket = (): Bucket => ({
   released: 0n,
   convertedIn: 0n,
   withdrawn: 0n,
+  movedIn: 0n,
+  movedOut: 0n,
 });
 
 interface CreditDbRow {
@@ -200,6 +211,7 @@ interface CreditDbRow {
   source_batch_id: string | null;
   source_strategy_id: string | null;
   converted_from: string | null;
+  transferred_from: string | null;
   batch_id: string | null;
 }
 
@@ -217,15 +229,22 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
 
   const credits = store.db
     .prepare(
-      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, converted_from, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
+      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, converted_from, transferred_from, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
     )
     .all(strategyId) as unknown as CreditDbRow[];
+  // A lane transfer took its credits out only while it is under way, arrived, or was lost: one that ended with nothing sent opened them
+  // again, and one that received money credited it.
+  const laneTook = store.db.prepare(
+    `SELECT 1 FROM bridge_ops WHERE id = ? AND state != 'FAILED'
+     AND (received_amount IS NULL OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
+  );
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
     // Money a buy gave back, or a batch kept for a token, came out of the pot before: only the rest came in from outside.
     // What a conversion bought came in as this asset (its input left the pot as that buy's spend).
     if (c.converted_from !== null) b.convertedIn += amount;
+    else if (c.transferred_from !== null) b.movedIn += amount;
     else if (c.source_strategy_id !== null) b.transferredIn += amount;
     else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
     // A withdrawal's change, or what one that sent nothing gave back: out of the withdrawn part again (ADR 0006).
@@ -234,7 +253,9 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
     else if (c.batch_id.startsWith("released:")) b.released += amount;
-    else if (c.batch_id.startsWith("withdraw"))
+    else if (c.batch_id.startsWith("lane:")) {
+      if (laneTook.get(c.batch_id.slice("lane:".length))) b.movedOut += amount; // else it is unexplained
+    } else if (c.batch_id.startsWith("withdraw"))
       b.withdrawn += amount; // withdraw:<id>, and withdraw-fee:<id> (a reverted transfer's fee)
     else b.consumed += amount;
   }
@@ -299,7 +320,8 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       if (!isStable(chain, asset)) continue;
       const parts = splitAmount(BigInt(amount), batch.plan.legs ?? []);
       (batch.plan.legs ?? []).forEach((leg, i) => {
-        if (leg.token === CASH && parts[i]! > 0n) bucket(asset).cashKept += parts[i]!;
+        // A share held for its size went back to the pot as a credit instead (scheduler.commitBatch).
+        if (leg.token === CASH && !batch.plan.held?.includes(CASH) && parts[i]! > 0n) bucket(asset).cashKept += parts[i]!;
       });
     }
   }
@@ -308,8 +330,9 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   const assets: AssetLedger[] = [];
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
-    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn;
-    const unexplained = b.deposited + b.transferredIn + b.convertedIn - accounted;
+    const accounted =
+      b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released + b.withdrawn + b.movedOut;
+    const unexplained = b.deposited + b.transferredIn + b.convertedIn + b.movedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
       asset,
@@ -327,25 +350,40 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       released: b.released.toString(),
       convertedIn: b.convertedIn.toString(),
       withdrawn: b.withdrawn.toString(),
+      movedIn: b.movedIn.toString(),
+      movedOut: b.movedOut.toString(),
       unexplained: unexplained.toString(),
     });
   }
   return { strategyId, name: s.name, chain: s.chain, walletId: s.walletId, assets, orphans, uncertain, balanced };
 }
 
-/** The wallet and chain an asset of a strategy is on: the strategy's own, unless it has lanes and its credits or buys of the asset are elsewhere. */
-function walletOfAsset(
-  store: Store,
-  r: Pick<StrategyReconciliation, "strategyId" | "walletId" | "chain">,
-  asset: string,
-): { walletId: string; chain: ChainKey } {
-  if (store.lanesOf({ id: r.strategyId, chain: r.chain, walletId: r.walletId }).length === 0) return { walletId: r.walletId, chain: r.chain };
-  const row = (store.db.prepare("SELECT wallet_id FROM credits WHERE strategy_id = ? AND asset = ? LIMIT 1").get(r.strategyId, asset) ??
-    store.db.prepare("SELECT wallet_id FROM executions WHERE strategy_id = ? AND asset_in = ? LIMIT 1").get(r.strategyId, asset)) as
-    | { wallet_id: string }
-    | undefined;
-  const wallet = row ? store.getWallet(row.wallet_id) : null;
-  return wallet ? { walletId: wallet.id, chain: wallet.chain } : { walletId: r.walletId, chain: r.chain };
+/**
+ * What the pots claim of each wallet, per asset, read where the money is: open credits and running buys by their wallet, and lane
+ * transfers that have not signed anything. `sure` leaves out what a transaction may have taken off the wallet already.
+ */
+function walletClaims(store: Store): Map<string, { walletId: string; asset: string; claimed: bigint; sure: bigint }> {
+  const claims = new Map<string, { walletId: string; asset: string; claimed: bigint; sure: bigint }>();
+  const add = (walletId: string, asset: string, amount: bigint, sure: boolean) => {
+    const k = `${walletId}:${asset}`;
+    const c = claims.get(k) ?? { walletId, asset, claimed: 0n, sure: 0n };
+    c.claimed += amount;
+    if (sure) c.sure += amount;
+    claims.set(k, c);
+  };
+  const credits = store.db
+    .prepare(
+      `SELECT wallet_id, asset, amount FROM credits WHERE batch_id IS NULL AND simulated = 0
+       UNION ALL SELECT c.wallet_id, c.asset, c.amount FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
+         WHERE b.kind = 'lane' AND b.mode = 'live' AND b.state IN ('PLANNED', 'APPROVED') AND c.simulated = 0`,
+    )
+    .all() as { wallet_id: string; asset: string; amount: string }[];
+  for (const c of credits) add(c.wallet_id, c.asset, BigInt(c.amount), true);
+  for (const e of [...store.executionsByStatus([...ACTIVE] as ExecutionStatus[]), ...unsettledBuys(store)]) {
+    if (!isPotFunded(e) || e.params.simulated === true) continue;
+    add(e.walletId, e.assetIn, BigInt(audit(store, e).inFlight), ACTIVE.has(e.status) && !e.txs.some((t) => t.label === "swap"));
+  }
+  return claims;
 }
 
 /** The books of every strategy, and (with `chains`) whether each wallet holds what its pots claim. */
@@ -356,33 +394,19 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
     .filter((r): r is StrategyReconciliation => r !== null);
   const wallets: WalletCheck[] = [];
   if (chains) {
-    const claims = new Map<string, { walletId: string; chain: ChainKey; asset: string; claimed: bigint }>();
-    for (const r of strategies) {
-      for (const a of r.assets) {
-        // A strategy with lanes has its money on several wallets: an asset's claim is on the wallet its credits and buys are on.
-        const at = walletOfAsset(store, r, a.asset);
-        const k = `${at.walletId}:${a.asset}`;
-        const c = claims.get(k) ?? { walletId: at.walletId, chain: at.chain, asset: a.asset, claimed: 0n };
-        c.claimed += BigInt(a.available) + BigInt(a.inFlight);
-        claims.set(k, c);
-      }
-    }
-    for (const c of claims.values()) {
-      if (c.claimed === 0n) continue;
-      const wallet = store.getWallet(c.walletId);
+    for (const before of walletClaims(store).values()) {
+      if (before.claimed === 0n) continue;
+      const wallet = store.getWallet(before.walletId);
       if (!wallet) continue;
+      const c = { walletId: wallet.id, chain: wallet.chain, asset: before.asset, claimed: before.claimed.toString() };
       try {
-        const balance = await chains.get(c.chain).getBalance(wallet.address, c.asset);
-        const shortfall = c.claimed > balance ? c.claimed - balance : 0n;
-        wallets.push({ ...c, claimed: c.claimed.toString(), balance: balance.toString(), shortfall: shortfall.toString(), error: null });
+        const balance = await chains.get(wallet.chain).getBalance(wallet.address, before.asset);
+        // Read again after the balance: a buy that settled or a deposit credited meanwhile must not look like missing money.
+        const after = walletClaims(store).get(`${wallet.id}:${before.asset}`)?.sure ?? 0n;
+        const sure = after < before.sure ? after : before.sure;
+        wallets.push({ ...c, balance: balance.toString(), shortfall: (sure > balance ? sure - balance : 0n).toString(), error: null });
       } catch (err) {
-        wallets.push({
-          ...c,
-          claimed: c.claimed.toString(),
-          balance: null,
-          shortfall: null,
-          error: redactSecrets(err instanceof Error ? err.message : String(err)),
-        });
+        wallets.push({ ...c, balance: null, shortfall: null, error: redactSecrets(err instanceof Error ? err.message : String(err)) });
       }
     }
   }
@@ -471,6 +495,7 @@ export function repairOrphans(
       if (store.hasReturnedCredit(e.id)) return "already returned";
       if (e.kind === "withdraw" && sentVerified.has(e.id)) return settleSentWithdrawal(store, e);
       const settled = settleUnspent(store, e, item.reason, { expiredVerified: verified.has(e.id) });
+      if (settled.returned > 0n && e.strategyId) releaseClosedPot(store, e.strategyId);
       return settled.returned > 0n ? settled.returned : (settled.held ?? "nothing to return");
     });
     if (typeof result === "string") skipped.push({ executionId: item.executionId, reason: result });

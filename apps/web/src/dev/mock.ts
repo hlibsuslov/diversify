@@ -2,12 +2,15 @@
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
- * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off)
+ * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
+ * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
+ * errors: the same failures on several buys and chains)
  */
 import {
   basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
+  ErrorReportQuery,
   destinationImageProblem,
   destinationOn,
   CASH,
@@ -28,6 +31,7 @@ import {
   stockRulesWithPolicy,
   tradabilitySummary,
   type AssetRepresentationGroup,
+  type AuthSession,
   type SplitPreview,
   type StrategyLane,
   CHAIN_STABLES,
@@ -81,6 +85,10 @@ import {
   placementQuote,
   placementReason,
   rankPlacements,
+  comparePlacements,
+  isBridgedCopy,
+  isUsMarketOpen,
+  type PlacementContext,
   previewLanes,
   subBasket,
 } from "@diversify/shared";
@@ -89,6 +97,7 @@ import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
+import { mockErrorReport } from "./mock-errors";
 import { createActivityMock } from "./mock-activity";
 
 type Json = Record<string, any>;
@@ -212,7 +221,7 @@ function assetInfo(chain: ChainKey, asset: string) {
 }
 
 // Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
-const activity = empty ? null : createActivityMock({ db, info: assetInfo });
+const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors") });
 
 function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
   const a = assetInfo(chain, assetIn);
@@ -315,18 +324,62 @@ const page = <T>(items: T[], q: URLSearchParams, max = 100) => {
 route("GET", "/auth/session", () => db.session);
 const mockAdmins = [{ kind: "evm" as const, address: "0x71c7656ec7ab88b098defb751b7401b5f6d8976f", current: true, configured: false }];
 route("GET", "/auth/admins", () => mockAdmins);
-route("POST", "/auth/link/challenge", ({ body }) => ({
-  message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
-  nonce: seed.hex(16),
-  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+let mockSessions: AuthSession[] = [
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", -2, 0],
+  ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", -6, -3],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0", -1, 0],
+].map(([userAgent, start, seen], i) => ({
+  id: `mock-session-${i}`,
+  kind: "evm" as const,
+  address: seed.OWNER_ADDRESS,
+  userAgent: userAgent as string,
+  createdAt: hoursFromNow(start as number),
+  lastSeenAt: hoursFromNow(seen as number),
+  expiresAt: hoursFromNow(12 + (start as number)),
+  current: i === 0,
 }));
+route("GET", "/auth/sessions", () => mockSessions);
+/** As the server: one that signed in after this browser takes the master password. */
+function endMockSessions(ending: AuthSession[], password: unknown): AuthSession[] {
+  const own = mockSessions.find((s) => s.current)!;
+  if (ending.some((s) => !s.current && s.createdAt >= own.createdAt)) {
+    if (!password) throw new MockHttpError(400, "password_required", "Enter the master password to end a newer session");
+    if (password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  }
+  return (mockSessions = mockSessions.filter((s) => !ending.includes(s)));
+}
+route("DELETE", "/auth/sessions", ({ body }) =>
+  endMockSessions(
+    mockSessions.filter((s) => !s.current),
+    body?.password,
+  ),
+);
+route("DELETE", "/auth/sessions/:id", ({ params, body }) => {
+  if (!mockSessions.some((s) => s.id === params.id)) throw new MockHttpError(404, "not_found", "That session has already ended");
+  return endMockSessions(
+    mockSessions.filter((s) => s.id === params.id),
+    body?.password,
+  );
+});
+route("POST", "/auth/link/challenge", ({ body }) => {
+  if (!body.password) throw new MockHttpError(400, "password_required", "Enter the master password to add a sign-in wallet");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  return {
+    message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
+    nonce: seed.hex(16),
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  };
+});
 route("POST", "/auth/link/verify", ({ body }) => {
   if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
   return mockAdmins;
 });
-route("DELETE", "/auth/admins/:kind/:address", ({ params }) => {
+route("DELETE", "/auth/admins/:kind/:address", ({ params, body }) => {
   const i = mockAdmins.findIndex((a) => a.kind === params.kind && a.address === params.address && !a.current);
   if (i < 0) throw new MockHttpError(409, "cannot_unlink", "This wallet cannot be removed.");
+  if (!body?.password) throw new MockHttpError(400, "password_required", "Enter the master password to remove a sign-in wallet");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   mockAdmins.splice(i, 1);
   return mockAdmins;
 });
@@ -336,7 +389,9 @@ route("POST", "/auth/challenge", ({ body }) => ({
   expiresAt: new Date(Date.now() + 300_000).toISOString(),
 }));
 route("POST", "/auth/verify", ({ body }) => {
-  if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
+  // As the server answers: a missing or wrong code. The mock refuses 0000-0000-0000 and takes anything else.
+  if (db.session.setupRequired && (!body.setupCode || /^[0-]+$/.test(body.setupCode)))
+    throw new MockHttpError(401, "auth_failed", "Setup code is missing or wrong (see the server log)");
   Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
   return db.session;
 });
@@ -383,6 +438,16 @@ route("GET", "/overview", () => {
     fees24hUsd: Math.round(recent.reduce((s, e) => s + (e.feeUsd ?? 0), 0) * 100) / 100,
   };
 });
+// ?mock=books: a mismatch and operations that need the owner.
+const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
+route("GET", "/diagnostics/books", () => books);
+route("POST", "/diagnostics/reconciliation/repair", ({ body }) => {
+  const ids = new Set(body.executionIds as string[]);
+  books.stuck = books.stuck.filter((s) => !ids.has(s.id));
+  books.mismatches = books.mismatches.filter((m) => !m.executionIds.some((id) => ids.has(id)));
+  books.agree = books.mismatches.length === 0;
+  return { dryRun: false, items: [], skipped: [], applied: ids.size };
+});
 route("GET", "/settings", () => db.settings);
 route("PATCH", "/settings", ({ body }) => Object.assign(db.settings, body));
 route("PATCH", "/settings/sources", ({ body }) => {
@@ -401,6 +466,17 @@ route("POST", "/settings/sources/rpc-test", ({ body }) => {
 });
 route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
+  return db.settings;
+});
+// As on the server: raising the limit takes the master password, lowering it doesn't.
+route("PATCH", "/settings/key-sends", ({ body }) => {
+  if (body.dailyUsd > db.settings.keySends.dailyUsd) requireMasterPassword(body.password);
+  db.settings.keySends = { dailyUsd: body.dailyUsd };
+  return db.settings;
+});
+route("PATCH", "/settings/key-buys", ({ body }) => {
+  if (body.dailyUsd > db.settings.keyBuys.dailyUsd) requireMasterPassword(body.password);
+  db.settings.keyBuys = { dailyUsd: body.dailyUsd };
   return db.settings;
 });
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
@@ -431,7 +507,8 @@ route("POST", "/crosschain/bridges/:id/cancel", ({ params }) => {
 });
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
-  if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
+  if ((op.kind !== "lane" && body.outcome !== "not_sent") || op.mode !== "live")
+    throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
   if (op.state !== "RECOVERY_REQUIRED") throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
   const settle = (note: string) => {
     op.state = "SETTLED";
@@ -441,6 +518,11 @@ route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
     op.updatedAt = new Date().toISOString();
     return op;
   };
+  if (body.outcome === "not_sent") {
+    if (op.resumeState !== "SOURCE_SUBMITTED") throw new MockHttpError(409, "already_sent", "It is on the chain: say what became of the money instead");
+    Object.assign(op, { state: "FAILED", resumeState: null, note: null, error: "Settled by owner: it never landed.", updatedAt: new Date().toISOString() });
+    return op;
+  }
   if (body.outcome === "lost") return settle("Settled by owner: the money is lost; nothing was credited");
   if (!body.amount || !body.txHash) throw new MockHttpError(400, "bad_request", "Say which transaction paid it and how much (the deposit the wallet shows)");
   const arrived = body.outcome === "arrived";
@@ -544,7 +626,7 @@ function mockEstimate(w: Wallet, asset: string) {
   const balance = BigInt(held?.amount ?? "0");
   const { fee, reserve } = mockTransferFee(w.chain, asset);
   const keep = asset === NATIVE ? reserve : 0n;
-  return { balance, fee, keep, max: balance > keep ? balance - keep : 0n };
+  return { balance, fee, reserve, keep, max: balance > keep ? balance - keep : 0n };
 }
 route("GET", "/wallets/:id/withdraw-estimate", ({ params, query }) => {
   const w = find(db.wallets, params.id, "Wallet");
@@ -552,7 +634,14 @@ route("GET", "/wallets/:id/withdraw-estimate", ({ params, query }) => {
   if (asset !== NATIVE) assetInfo(w.chain, asset);
   const e = mockEstimate(w, asset);
   const usd = toFloat(e.fee, CHAINS[w.chain].nativeDecimals) * (seed.NATIVE_PRICE[w.chain] ?? 0);
-  return { asset, balance: e.balance.toString(), fee: e.fee.toString(), feeUsd: Math.round(usd * 10_000) / 10_000, max: e.max.toString() };
+  return {
+    asset,
+    balance: e.balance.toString(),
+    fee: e.fee.toString(),
+    feeUsd: Math.round(usd * 10_000) / 10_000,
+    max: e.max.toString(),
+    reserve: e.reserve.toString(),
+  };
 });
 route("POST", "/withdraw", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
@@ -1170,7 +1259,7 @@ route("POST", "/assets/placement", ({ body }) => {
   const parsed = PlacementRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const req = parsed.data;
-  // One token and its other deployments (same issuer, same asset), as a basket row asks.
+  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
   const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
   if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
   const oneGold = one ? commodityToken(one.chain, one.address) : null;
@@ -1178,9 +1267,9 @@ route("POST", "/assets/placement", ({ body }) => {
   const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
   const tokens = db.tokens.filter((t) =>
     commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity && (!oneGold || commodityToken(t.chain, t.address)?.issuer === oneGold.issuer)
+      ? commodityToken(t.chain, t.address)?.underlying === commodity
       : t.stock
-        ? t.stock.ticker.toUpperCase() === q && (!one?.stock || t.stock.provider === one.stock.provider)
+        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
         : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
@@ -1192,7 +1281,9 @@ route("POST", "/assets/placement", ({ body }) => {
   const fundingPct = Object.fromEntries(
     chains.map((c) => [c, req.deposit ? fundingPctOf(routes, req.deposit, c, req.buyUsd, db.settings.crossChain.maxBridgeFeePct) : 0]),
   );
-  const options = rankPlacements(
+  const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct };
+  const nativeOf = (t: Token) => (t.stock ? true : (commodityToken(t.chain, t.address)?.native ?? (isBridgedCopy(t) ? false : null)));
+  const ranked = rankPlacements(
     tokens.map((t) => ({
       chain: t.chain,
       address: t.address,
@@ -1201,14 +1292,28 @@ route("POST", "/assets/placement", ({ body }) => {
       kind: assetKindOf(t),
       // Placement rule 1 as the server reads it: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
       verified: Boolean(t.stock) || trustTier(t) === TrustTier.vouched,
-      native: t.stock || commodity ? true : null,
+      native: nativeOf(t),
       halted: t.stock?.halted ?? false,
       chainEnabled: true,
       liquidityUsd: t.market?.liquidityUsd ?? null,
-      quote: placementQuote(db.assessments[`${t.chain}:${t.address}`] ?? null, req.buyUsd),
+      quote: placementQuote(db.assessments[`${t.chain}:${t.address}`] ?? null, req.buyUsd, rules.maxOneWayCostPct),
     })),
-    { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct },
+    ctx,
   );
+  let waiting = 0;
+  const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
+    const t = tokens.find((x) => x.chain === chain && x.address === address);
+    const last = db.assessments[`${chain}:${address}`] ?? null;
+    const queued = flags.has("measuring") && last === null;
+    return {
+      tradability: last,
+      native: t ? nativeOf(t) : null,
+      stock: t?.stock ?? null,
+      poolsUsd: t?.market?.poolsUsd ?? null,
+      queued,
+      position: queued ? ++waiting : null,
+    };
+  });
   const first = tokens[0];
   return {
     kind: first ? assetKindOf(first) : "crypto",
@@ -1219,25 +1324,27 @@ route("POST", "/assets/placement", ({ body }) => {
     options,
     reason: placementReason(options),
     notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
+    session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
-// Nothing waits in a queue here: a token never assessed is "not measured" for good.
+// Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.
 route("POST", "/liquidity", ({ body }) => {
   const parsed = LiquidityRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const now = new Date().toISOString();
-  const profiles = parsed.data.tokens.map((req) => {
+  const profiles = parsed.data.tokens.map((req, i) => {
     const t = tokenOf(req.chain, req.address);
     const market = t?.market ? { poolsUsd: t.market.poolsUsd ?? t.market.liquidityUsd, volume24hUsd: t.market.volume24hUsd } : null;
     const profile = liquidityProfile(req.chain, t?.address ?? req.address, t ? (db.assessments[`${t.chain}:${t.address}`] ?? null) : null, {
       now,
       market,
+      stock: Boolean(t?.stock),
       ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
     });
-    return { ...profile, queued: false };
+    return { ...profile, queued: flags.has("measuring"), position: flags.has("measuring") ? i + 1 : null };
   });
-  return { profiles, pending: 0 };
+  return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
@@ -2015,6 +2122,7 @@ route("POST", "/strategies/:id/fund", ({ params, body }) => {
 
 // Activity
 route("GET", "/activity/feed", ({ query: q }) => activity?.feed(q) ?? { items: [], total: 0 });
+route("GET", "/errors", ({ query: q }) => mockErrorReport(db, ErrorReportQuery.parse(Object.fromEntries(q)), flags.has("errors")));
 route("GET", "/activity/trace/:id", ({ params }) => {
   const trace = activity?.trace(params.id as string);
   if (!trace) throw new MockHttpError(404, "not_found", "No batch or transaction with this id");
@@ -2276,8 +2384,13 @@ route("GET", "/events", ({ query: q }) => {
     100,
   );
 });
+function requireMasterPassword(password: unknown): void {
+  if (!password) throw new MockHttpError(400, "password_required", "Enter the master password.");
+  if (password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
+}
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
+  if (body.scope === "full") requireMasterPassword(body.password);
   const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
@@ -2340,7 +2453,7 @@ const PROVIDER_KEYS = {
   },
   coingecko: {
     label: "CoinGecko demo key",
-    purpose: "Market-cap ranking of the trusted crypto universe; the keyless limits are enough for the daily sync.",
+    purpose: "Market-cap ranking and prices (market cap, 24h volume and change) of the top 1000 coins; works without a key, a key makes it steadier.",
     freeTier: "Free demo key",
     getItAt: "https://www.coingecko.com/en/api",
     host: "coingecko",

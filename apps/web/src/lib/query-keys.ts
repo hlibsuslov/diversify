@@ -5,6 +5,7 @@ export const qk = {
   session: ["session"] as const,
   vault: ["vault"] as const,
   overview: ["overview"] as const,
+  books: ["books"] as const,
   settings: ["settings"] as const,
   market: ["market"] as const,
   providers: ["providers"] as const,
@@ -30,6 +31,7 @@ export const qk = {
   activityTrace: (id: string) => ["executions", "trace", id] as const,
   // Under "executions" too: a buy or a transfer changes what became of a deposit.
   depositSplit: (id: string) => ["executions", "deposit-split", id] as const,
+  errors: (strategyId: string | null) => ["executions", "errors", strategyId] as const,
   analytics: (q: object) => ["analytics", q] as const,
   analyticsAll: ["analytics"] as const,
   events: (q: object) => ["events", q] as const,

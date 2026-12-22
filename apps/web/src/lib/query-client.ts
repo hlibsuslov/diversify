@@ -22,7 +22,8 @@ export const queryClient: QueryClient = new QueryClient({
   mutationCache: new MutationCache({
     onError: (error, _variables, _onMutateResult, mutation) => {
       handleGateErrors(error);
-      if (mutation.meta?.silent) return;
+      // The sign-in screen that replaces the page already says the session ended.
+      if (mutation.meta?.silent || (error instanceof ApiError && error.code === "unauthorized")) return;
       toast.error(error instanceof Error ? error.message : tNow("api.somethingWrong"));
     },
   }),

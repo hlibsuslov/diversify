@@ -31,6 +31,7 @@ import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StockPolicyLine } from "./stock-policy-line";
+import { StrategyHealth } from "./strategy-health";
 import { StrategyTransfers } from "./strategy-transfers";
 import { StrategyPreview } from "./strategy-preview";
 import { isClosing, potTarget } from "./strategy-state";
@@ -434,6 +435,7 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
   return (
     <div className="@container/strategy flex min-w-0 flex-col gap-5">
       <StrategySummary strategy={strategy} baskets={baskets} />
+      <StrategyHealth strategyId={strategy.id} className={SECTION_LINE} />
       <div className={cn("grid min-w-0 gap-4 @min-[44rem]/strategy:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[44rem]/strategy:gap-6", SECTION_LINE)}>
         <NextBuy strategy={strategy} baskets={baskets} onPreview={() => showPreview(true)} previewTrigger={previewTrigger} />
         <section aria-label={t("strategies.cards.lastBuys")} className={cn("min-w-0", COLUMN_LINE)}>

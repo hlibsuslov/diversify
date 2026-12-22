@@ -13,6 +13,8 @@ export interface ScanCursor {
    * node serves holds up neither the scan of everything after it nor the RPC budget, and its deposit is still found later.
    */
   retry?: Record<string, { slot: string; attempts: number; nextAt: number }>;
+  /** Blocks since `height` that no node listed completely yet: looks at every endpoint so far, when the next is due, and since when. */
+  gap?: { tries: number; nextAt: number; since?: number };
 }
 
 const StoredCursor = z.object({
@@ -20,13 +22,14 @@ const StoredCursor = z.object({
   height: z.string().regex(/^\d+$/),
   sigs: z.record(z.string(), z.string()),
   retry: z.record(z.string(), z.object({ slot: z.string().regex(/^\d+$/), attempts: z.number().int(), nextAt: z.number() })).optional(),
+  gap: z.object({ tries: z.number().int(), nextAt: z.number(), since: z.number().optional() }).optional(),
 });
 
 export function encodeCursor(cursor: ScanCursor): string {
   const sigs: Record<string, string> = {};
   for (const address of Object.keys(cursor.sigs).sort()) sigs[address] = cursor.sigs[address]!;
   const retry = cursor.retry && Object.keys(cursor.retry).length ? cursor.retry : undefined;
-  return JSON.stringify({ v: 1, height: cursor.height.toString(), sigs, ...(retry ? { retry } : {}) });
+  return JSON.stringify({ v: 1, height: cursor.height.toString(), sigs, ...(retry ? { retry } : {}), ...(cursor.gap ? { gap: cursor.gap } : {}) });
 }
 
 export function decodeCursor(text: string): ScanCursor {
@@ -38,5 +41,10 @@ export function decodeCursor(text: string): ScanCursor {
   }
   const parsed = StoredCursor.safeParse(raw);
   if (!parsed.success) throw new Error("Invalid Solana scan cursor");
-  return { height: BigInt(parsed.data.height), sigs: parsed.data.sigs, ...(parsed.data.retry ? { retry: parsed.data.retry } : {}) };
+  return {
+    height: BigInt(parsed.data.height),
+    sigs: parsed.data.sigs,
+    ...(parsed.data.retry ? { retry: parsed.data.retry } : {}),
+    ...(parsed.data.gap ? { gap: parsed.data.gap } : {}),
+  };
 }

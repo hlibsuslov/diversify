@@ -14,7 +14,7 @@ import {
   type BridgeOp as BridgeOpT,
 } from "@diversify/shared";
 import { z } from "zod";
-import { safeText, units, untrusted, usd } from "./format.ts";
+import { errorLabel, safeText, units, untrusted, usd } from "./format.ts";
 import { READ_ONLY, defineTool, idField, limitField, type AssetResolver, type Tool } from "./toolkit.ts";
 
 /**
@@ -123,7 +123,7 @@ async function transferLines(ops: readonly TransferView[], resolve: AssetResolve
     const what = `${o.kind === "lane" ? "lane transfer" : "bridge"}${o.mode === "paper" ? " (paper)" : ""}`;
     const amount = units(o.amount, lookup(o.sourceChain, o.sourceAsset));
     const owner = o.proposal ? " | proposal: waits for the OWNER's one approval in the panel" : o.waitingForOwner ? " | waits for the OWNER in the panel" : "";
-    const err = o.error ? ` | error ${o.dvfCode ? `${o.dvfCode}: ` : ""}${untrusted(o.error, 160)}` : "";
+    const err = o.error ? ` | error ${o.dvfCode ? `${errorLabel(o.dvfCode)}: ` : ""}${untrusted(o.error, 160)}` : "";
     const strategy = o.strategyId ? ` strategy ${o.strategyId}` : "";
     return `- ${o.id} ${what}${strategy}: ${amount} ${CHAINS[o.sourceChain].name} -> ${CHAINS[o.destChain].name} | ${o.state}${owner}${err}`;
   });
@@ -247,7 +247,7 @@ export function laneTools(): Tool[] {
           ...(op.receivedAmount ? [`Received: ${units(op.receivedAmount, lookup(op.destChain, op.destAsset))}.`] : []),
           ...txs.map((t) => `  ${CHAINS[t.chain].name} ${safeText(t.label, 40)}: ${t.hash} (${t.state})`),
           ...(view.note ? [`Note: ${untrusted(view.note, 300)}`] : []),
-          ...(info ? [`${info.code} (${info.title}): ${info.action}`] : []),
+          ...(info ? [`${info.title} (${info.code}): ${info.action}`] : []),
           ...(view.waitingForOwner ? ["Only the owner can move it on, in the panel (Cross-chain). Tell them; do not try another way."] : []),
         ].join("\n");
         return { text, data: { transfer } };

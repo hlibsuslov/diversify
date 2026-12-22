@@ -4,9 +4,9 @@ import { untrusted, usd } from "./format.ts";
 import { READ_ONLY, assetField, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /**
- * Convert and send, for agents: read-only. An agent may preview what turning selected balances into one asset (delivered to a
- * recipient) would do: the quote, price impact, fees and the engine's own checks per input, and whether the recipient can receive.
- * Executing it moves money off a wallet: the owner does it, from the panel, with the plan this preview shows.
+ * Convert and send, the read-only half: what turning selected balances into one asset (delivered to a recipient) would do: the quote,
+ * price impact, fees and the engine's own checks per input, and whether the recipient can receive. Executing the plan takes a full
+ * key (execute_convert in send-tools.ts) or the owner, in the panel.
  */
 
 function legText(l: ConvertLeg, target: string): string {
@@ -41,7 +41,7 @@ export function convertPreviewText(p: z.infer<typeof ConvertPreview>): string {
   ];
   lines.push(
     p.ready
-      ? "Nothing was started. Executing this moves money off the wallet: only the owner does it, from the panel (Wallets, Convert and send), by confirming this plan within its expiry."
+      ? "Nothing was started. After the owner's yes to this plan and mode, execute_convert runs it with this confirmation unchanged (full scope); with any other key the owner does it in the panel (Wallets, Convert and send)."
       : "Not executable as it is: refused inputs stay refused until they are left out (or fixed), blockers have to clear. Preview again afterwards.",
   );
   return lines.join("\n");
@@ -53,7 +53,7 @@ export function convertReadTools(): Tool[] {
       name: "preview_convert",
       title: "Preview converting balances into one asset and sending it",
       description:
-        "Read-only plan of converting SELECTED free balances of a wallet (or, with strategyId, what closing a strategy would release from its pot) into ONE asset, delivered to a recipient: the wallet itself, the primary wallet, another of the owner's wallets (wallet), or an address (address-book, or a new one that only the owner can confirm with the master password). Per input: the quote, price impact, the slippage floor, network fees (the transfer to the recipient included), the reference deviation of a tokenized stock, and the executor's own checks (refused inputs stay refused until left out). Also whether the recipient can receive (Solana opens a token account: rent paid by the wallet) and the wallet's coin covers it. Nothing moves and nothing is executed: only the owner executes it in the panel. Inputs are chosen one by one; nothing already bought is converted unless you list it. Use get_wallet_balances / list_wallet_residuals for what is free.",
+        "Read-only plan of converting SELECTED free balances of a wallet (or, with strategyId, what closing a strategy would release from its pot) into ONE asset, delivered to a recipient: the wallet itself, the primary wallet, another of the owner's wallets (wallet), or an address (address-book, or a new one that only the owner can confirm with the master password). Per input: the quote, price impact, the slippage floor, network fees (the transfer to the recipient included), the reference deviation of a tokenized stock, and the executor's own checks (refused inputs stay refused until left out). Also whether the recipient can receive (Solana opens a token account: rent paid by the wallet) and the wallet's coin covers it. Nothing moves: a ready plan comes with a confirmation for execute_convert (full scope), or the owner executes it in the panel. Inputs are chosen one by one; nothing already bought is converted unless you list it. Use get_wallet_balances / list_wallet_residuals for what is free.",
       inputSchema: {
         walletId: idField("Wallet"),
         asset: assetField("The asset everything is converted into"),
@@ -82,9 +82,8 @@ export function convertReadTools(): Tool[] {
       annotations: READ_ONLY,
       async run(args, { api }) {
         const p = await api.post("/api/convert/preview", args, ConvertPreview, { timeoutMs: 120_000 });
-        // The confirmation (bounds and hash) is for the owner's panel: an agent can't execute, so it isn't handed one.
-        const { confirmation: _confirmation, ...plan } = p;
-        return { text: convertPreviewText(p), data: { preview: plan, ready: p.ready } };
+        const { confirmation, ...plan } = p;
+        return { text: convertPreviewText(p), data: { preview: plan, ready: p.ready, confirmation } };
       },
     }),
   ];

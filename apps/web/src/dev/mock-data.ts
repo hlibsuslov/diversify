@@ -12,6 +12,7 @@ import {
   type Analytics,
   type Basket,
   type BasketChange,
+  type BooksReport,
   type BridgeOp,
   type ChainKey,
   type ChainStatus,
@@ -821,7 +822,36 @@ function toToken(s: Seed, r: () => number): Token {
 
 export function buildTokens(): Token[] {
   // The demo tokens take no numbers from the shared generator, so every other seed value stays as it was.
-  return [...[...CURATED, ...generated()].map((s) => toToken(s, rand)), ...DEMO_BSC.map((s) => toToken(s, () => 0.5))];
+  const tokens = [...[...CURATED, ...generated()].map((s) => toToken(s, rand)), ...DEMO_BSC.map((s) => toToken(s, () => 0.5))];
+  return tokens.map((t, i) => withMarketGaps(t, i - CURATED.length));
+}
+
+/**
+ * The gaps a real catalog has, so the panel's empty states are seen here too: ranked coins carry CoinGecko's figures for the asset;
+ * among the generated tokens some were never fetched, some were asked and no source has them, and some are hours old. Derived from
+ * the index only, so the shared generator's numbers stay as they were.
+ */
+function withMarketGaps(t: Token, generatedIndex: number): Token {
+  const out: Token = t.rank !== null && t.market ? { ...t, quote: coinGeckoQuote(t.market.priceUsd ?? 1, t.rank, t.market.priceChange24hPct) } : t;
+  if (generatedIndex < 0 || generatedIndex >= 360) return out;
+  // A ranked coin without a DEX pair still has CoinGecko's figures (volume: every venue's).
+  if (generatedIndex % 11 === 3) return { ...out, market: null, marketCheckedAt: iso(12 * MIN) };
+  if (generatedIndex % 11 === 5) return out.quote ? { ...out, market: null } : { ...out, market: null, marketCheckedAt: null };
+  if (generatedIndex % 11 === 7 && out.market) return { ...out, market: { ...out.market, updatedAt: iso(3 * 60 * MIN) } };
+  return out;
+}
+
+/** CoinGecko's figures for a ranked asset, a little older than the DEX pair so the pair's price is the one shown. */
+function coinGeckoQuote(priceUsd: number, rank: number, change: number | null): NonNullable<Token["quote"]> {
+  return {
+    priceUsd: priceUsd * 1.001,
+    marketCapUsd: Math.round(4e11 / rank),
+    volume24hUsd: Math.round(2e10 / rank),
+    change24hPct: change,
+    scope: "asset",
+    source: "coingecko",
+    asOf: iso(25 * MIN),
+  };
 }
 
 /**
@@ -873,7 +903,16 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
     {
       chain: "bsc",
       symbol: "NVDAon",
-      sizes: [size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }), size(10, "TRADABLE_WITH_LIMITS"), size(100, "TRADABLE_WITH_LIMITS")],
+      sizes: [
+        size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }),
+        // A venue that is off here pays more: the comparison names it.
+        ...[10, 100].map((usd) =>
+          size(usd, "TRADABLE_WITH_LIMITS", {
+            buy: { ...WAY, amountOut: "1000" },
+            alternatives: [{ ...WAY, source: "kyberswap", executable: false, amountOut: "1014" }],
+          }),
+        ),
+      ],
     },
     { chain: "bsc", symbol: "NVDAB", sizes: [size(1, "MARKET_CLOSED"), size(10, "MARKET_CLOSED")] },
     { chain: "ethereum", symbol: "NVDAon", sizes: [size(1, "HALTED")] },
@@ -953,6 +992,8 @@ export function buildBulkTokens(count: number): Token[] {
           ? ["top1000"]
           : [at(["community", "meme", "token-2022", "launchpad"] as const)],
       market: null,
+      // The daily ranking brings CoinGecko's figures for ranked coins; nothing else has been fetched yet.
+      quote: rank ? coinGeckoQuote(10 ** (3 - Math.log10(rank)), rank, null) : null,
       risk: null,
       rank,
       updatedAt: iso((Math.round(next() * 40) * DAY) / 4),
@@ -1219,7 +1260,12 @@ export function buildBalances(): Record<string, { asset: string; symbol: string;
       mk("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC", 6, 1850.4, 1),
     ],
     w_bsc1: [mk(NATIVE, "BNB", 18, 4.12, 618.2), mk("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "CAKE", 18, 260.3, 2.64)],
-    w_sol1: [mk(NATIVE, "SOL", 9, 38.6, 187.4), mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84)],
+    w_sol1: [
+      mk(NATIVE, "SOL", 9, 38.6, 187.4),
+      mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84),
+      // A token sent to the wallet that no source prices: the total leaves it out and says so.
+      { ...mk("Unpr1cedMint1111111111111111111111111111111", "AIRDROP", 6, 50_000, 0), usdValue: null },
+    ],
     w_eth2: [mk(NATIVE, "ETH", 18, 12.5, 3412.5)],
     w_eth_mix: [mk(NATIVE, "ETH", 18, 1.284, 3412.5), mk("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18, 18.5, 18.74)],
     // No strategy uses it, so these dollars are not invested: the Wallets page offers to sweep or attach them.
@@ -1263,6 +1309,7 @@ export function buildStrategies(): Strategy[] {
     dailyCapUsd: null,
     slippageBps: 100,
     maxPriceImpactBps: 300,
+    retryMinutes: 30,
     minLiquidityUsd: null,
     dex: "auto" as const,
     destination: { mode: "hold" as const },
@@ -2171,6 +2218,8 @@ export function buildSettings(): Settings {
     defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: true, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
+    keySends: { dailyUsd: 500 },
+    keyBuys: { dailyUsd: 500 },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -2418,5 +2467,48 @@ export function buildCrossChainPreview(req: CrossChainPreviewRequest, settings: 
     ],
     recommended: { kind: "local_buy", reason: "Local first: the purchase on the chain the money is on" },
     notes: ["Preview only: nothing was sent, signed or approved."],
+  };
+}
+
+/** The scheduled check of the books: all well, or, for a strategy, one of each thing the owner can act on. */
+export function buildBooks(s: Strategy | undefined): BooksReport {
+  if (!s) return { checkedAt: iso(3 * MIN), walletsCheckedAt: iso(20 * MIN), agree: true, mismatches: [], stuck: [], unbacked: [] };
+  const base = {
+    kind: "buy" as const,
+    strategyId: s.id,
+    strategyName: s.name,
+    walletId: s.walletId,
+    chain: "ethereum" as const,
+    asset: T.usdc,
+    symbol: "USDC",
+    decimals: 6,
+    txHash: null,
+    detail: null,
+  };
+  return {
+    checkedAt: iso(3 * MIN),
+    walletsCheckedAt: iso(20 * MIN),
+    agree: false,
+    mismatches: [
+      {
+        kind: "orphaned",
+        strategyId: s.id,
+        strategyName: s.name,
+        walletId: null,
+        chain: "ethereum",
+        asset: T.usdc,
+        symbol: "USDC",
+        decimals: 6,
+        amount: "4250000",
+        executionIds: ["ex_orphan"],
+      },
+    ],
+    stuck: [
+      { ...base, id: "ex_unknown", reason: "outcome_unknown", action: "return_to_pot", amount: "892000", since: iso(2 * DAY), txHash: `0x${"ab".repeat(32)}` },
+      { ...base, id: "ex_gas1", reason: "needs_gas", action: "add_gas", amount: "1000000", since: iso(5 * HOUR) },
+      { ...base, id: "ex_gas2", reason: "needs_gas", action: "add_gas", amount: "1500000", since: iso(2 * HOUR) },
+      { ...base, id: "br_stuck", kind: "bridge", reason: "transfer_needs_owner", action: "open_transfer", amount: "60000000", since: iso(3 * HOUR) },
+    ],
+    unbacked: [{ strategyId: s.id, strategyName: s.name, chain: "ethereum", asset: NATIVE, amount: "6094439000000000" }],
   };
 }

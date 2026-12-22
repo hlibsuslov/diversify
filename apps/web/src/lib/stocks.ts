@@ -26,13 +26,13 @@ export function premiumPct(dexPriceUsd: number | null | undefined, referenceUsd:
 
 /**
  * How many shares one token counts as, by the rule the engine's premium check uses (TokenCatalog.stockReference): EVM
- * xStocks and Ondo fold the multiplier into balances (1), Solana xStocks keep raw balances (the multiplier), and a
- * bStock counts as min(1, multiplier), unknown without one.
+ * xStocks fold the multiplier into balances (1), Ondo on EVM has no source for it (1), Solana tokens and bStocks keep raw
+ * balances (the multiplier; ADR 0010), and a bStock without one is unknown.
  */
 export function sharesPerToken(token: Pick<Token, "chain" | "stock">): number | null {
   const s = token.stock;
   if (!s) return null;
-  if (s.provider === "bstocks") return s.multiplier === null ? null : Math.min(1, s.multiplier);
+  if (s.provider === "bstocks") return s.multiplier;
   return token.chain === "solana" ? (s.multiplier ?? 1) : 1;
 }
 

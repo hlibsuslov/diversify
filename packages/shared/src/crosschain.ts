@@ -301,10 +301,12 @@ export type BridgeCapabilities = z.infer<typeof BridgeCapabilities>;
  * The owner settles a lane transfer that stopped for them (RECOVERY_REQUIRED): what became of the money. `arrived`: it was paid to the
  * destination wallet; `refunded`: it came back to the source wallet. Both name the deposit the monitor holds for it (its transaction)
  * and the amount that deposit has, so the credit is the wallet's own record and never a number typed in. `lost`: nothing is coming back.
+ * `not_sent`: the owner looked its deposit up and it never landed; the pot gets its money back. The one outcome that also ends a bridge
+ * the owner started, whose burn looks expired without a proof.
  */
 export const BridgeOpResolve = z.strictObject({
   confirm: z.literal(true),
-  outcome: z.enum(["arrived", "refunded", "lost"]),
+  outcome: z.enum(["arrived", "refunded", "lost", "not_sent"]),
   amount: BaseUnits.optional(),
   txHash: z.string().min(1).max(128).optional(),
 });

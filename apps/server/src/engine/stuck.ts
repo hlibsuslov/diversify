@@ -1,0 +1,148 @@
+import { CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diversify/shared";
+import { listBridgeOps } from "../db/bridge-store.ts";
+import type { ExecutionRow, Store } from "../db/store.ts";
+import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
+
+/**
+ * Operations that are in one state for longer than is normal for it: what they are, the money they claim, and the one thing the owner
+ * can do. Reads only; engine/books.ts first settles what the chain can prove, so what is listed here is what the engine can't.
+ */
+
+const MIN = 60_000;
+/** How long each state may last before it is worth the owner's attention. */
+export const NORMAL_AGE_MS = {
+  /** A sent transaction lands, or its blockhash or nonce is gone, within a few minutes. */
+  sent: 30 * MIN,
+  /** A signed one is sent at once, unless a switch or the vault holds it. */
+  signed: 30 * MIN,
+  /** Nothing is bought or sent while the vault is locked: told early (five buys waited 10 h on 2026-12-19). */
+  vault: 15 * MIN,
+  gas: 30 * MIN,
+  /** Retries of an outside service end by themselves within the executor's own window (6 h). */
+  waiting: 7 * 60 * MIN,
+  /** The engine looks for a proof first (engine/books.ts). */
+  unknown: 15 * MIN,
+  /** A lane transfer takes minutes, a standard CCTP transfer up to about 20. */
+  bridge: 2 * 60 * MIN,
+  scan: 60 * MIN,
+} as const;
+
+export interface ScanHealth {
+  chain: ChainKey;
+  /** Unix ms of the last scan without an error, or of the start of this process. */
+  lastOkAt: number;
+  error: string | null;
+}
+
+export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked: boolean; scans?: readonly ScanHealth[] }): StuckOperation[] {
+  const out: StuckOperation[] = [];
+  const names = new Map(store.listStrategies().map((s) => [s.id, s.name]));
+  const coin = (chain: ChainKey, asset: string) => {
+    if (asset === NATIVE) return { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals };
+    const t = store.getToken(chain, asset);
+    return { symbol: t?.symbol ?? null, decimals: t?.decimals ?? null };
+  };
+  const push = (e: ExecutionRow, reason: StuckOperation["reason"], action: StuckOperation["action"], since: number) =>
+    out.push({
+      id: e.id,
+      kind: e.kind === "withdraw" ? "withdrawal" : e.kind === "forward" ? "transfer" : "buy",
+      reason,
+      action,
+      strategyId: e.strategyId,
+      strategyName: e.strategyId ? (names.get(e.strategyId) ?? null) : null,
+      walletId: e.walletId,
+      chain: e.chain,
+      asset: e.assetIn,
+      ...coin(e.chain, e.assetIn),
+      amount: (isPotFunded(e) ? potAmount(e) - unbackedAmount(e) : BigInt(e.amountIn)).toString(),
+      since: new Date(since).toISOString(),
+      txHash: e.txHash,
+      detail: e.error,
+    });
+
+  for (const e of store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"])) {
+    if (e.params.simulated === true) continue;
+    const due = Math.max(Date.parse(e.createdAt), e.notBefore ? Date.parse(e.notBefore) : 0);
+    if (e.status === "signed" || e.status === "submitted") {
+      const tx = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
+      const since = tx?.sentAt ?? tx?.signedAt ?? due;
+      const parked = tx?.state === "signed" && tx.sentAt === undefined;
+      if (now - since <= (parked ? NORMAL_AGE_MS.signed : NORMAL_AGE_MS.sent)) continue;
+      if (parked) push(e, "not_sent", opts.vaultUnlocked ? "open" : "unlock_vault", since);
+      else push(e, "unconfirmed", "check_rpc", since);
+      continue;
+    }
+    const waitingFor = e.params.waitingFor;
+    if (waitingFor === "vault" && !opts.vaultUnlocked) {
+      if (now - due > NORMAL_AGE_MS.vault) push(e, "vault_locked", "unlock_vault", due);
+    } else if (waitingFor === "gas") {
+      if (now - due > NORMAL_AGE_MS.gas) push(e, "needs_gas", "add_gas", due);
+    } else if (now - due > NORMAL_AGE_MS.waiting && e.nextAttemptAt - now < 60 * MIN) {
+      // One with its next try set further ahead waits on purpose (a stock for its session).
+      push(e, "waiting", "open", due);
+    }
+  }
+
+  for (const e of unsettledBuys(store)) {
+    const since = lastSentAt(e);
+    if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "return_to_pot", since);
+  }
+  const withdrawals = store.db.prepare(`SELECT e.id FROM executions e WHERE ${UNRESOLVED_WITHDRAWAL}`).all() as { id: string }[];
+  for (const { id } of withdrawals) {
+    const e = store.getExecution(id)!; // read in the same synchronous call
+    const since = lastSentAt(e);
+    if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "settle_withdrawal", since);
+  }
+
+  const open = ["APPROVED", "SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "DESTINATION_EXECUTION"] as const;
+  for (const op of listBridgeOps(store, { states: [...open, "REQUOTE_REQUIRED", "RECOVERY_REQUIRED"], limit: 1_000 })) {
+    if (op.mode !== "live") continue;
+    const waits = op.state === "RECOVERY_REQUIRED" || op.state === "REQUOTE_REQUIRED";
+    const since = Date.parse(op.approvedAt ?? op.createdAt);
+    if (!waits && now - since <= NORMAL_AGE_MS.bridge) continue;
+    out.push({
+      id: op.id,
+      kind: "bridge",
+      reason: waits ? "transfer_needs_owner" : "transfer_slow",
+      action: "open_transfer",
+      strategyId: op.strategyId,
+      strategyName: op.strategyId ? (names.get(op.strategyId) ?? null) : null,
+      walletId: op.sourceWalletId,
+      chain: op.sourceChain,
+      asset: op.sourceAsset,
+      ...coin(op.sourceChain, op.sourceAsset),
+      amount: op.amount,
+      since: new Date(since).toISOString(),
+      txHash: op.sourceTxHash,
+      detail: op.error ?? op.note,
+    });
+  }
+
+  for (const s of opts.scans ?? []) {
+    if (!s.error || now - s.lastOkAt <= NORMAL_AGE_MS.scan) continue;
+    out.push({
+      id: s.chain,
+      kind: "scan",
+      reason: "scan_failing",
+      action: "check_rpc",
+      strategyId: null,
+      strategyName: null,
+      walletId: null,
+      chain: s.chain,
+      asset: null,
+      symbol: null,
+      decimals: null,
+      amount: null,
+      since: new Date(s.lastOkAt).toISOString(),
+      txHash: null,
+      detail: s.error,
+    });
+  }
+  return out;
+}
+
+/** When its last transaction was sent; for older rows, when it was planned (never later than the send). */
+export function lastSentAt(e: ExecutionRow): number {
+  return Math.max(Date.parse(e.createdAt), ...e.txs.map((t) => t.sentAt ?? 0));
+}

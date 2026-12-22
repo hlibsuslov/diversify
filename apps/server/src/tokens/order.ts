@@ -20,7 +20,7 @@ const SORT_EXPR: Record<Sort, string> = {
   change24h: "change24h",
   symbol: "NULLIF(symbol, '') COLLATE NOCASE",
   updated: "updated_at",
-  price: "json_extract(market, '$.priceUsd')",
+  price: "price_usd",
   chain: "chain",
   // Age grows as the creation time shrinks, so ascending age = newest creation first.
   pairAge: "-unixepoch(json_extract(market, '$.pairCreatedAt'))",

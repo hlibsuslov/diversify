@@ -4,15 +4,20 @@ import {
   Whoami,
   ApiKeyCreate,
   ApiKeyCreated,
+  type ApiKeyScope,
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
+  AuthLinkChallengeRequest,
   AuthLinkRequest,
+  AuthSession,
+  AuthPasswordIfNeeded,
   AuthVerifyRequest,
   ChainStatus,
   CrossChainSettingsPatch,
   EventEntry,
   EventQuery,
+  KeySendChange,
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
   Overview,
@@ -32,11 +37,15 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { errorMessage } from "../chains/registry.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
-import { NOT_CONVERSION } from "../db/store.ts";
+import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { keyBuyLimit } from "../engine/key-buys.ts";
+import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
+import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -83,6 +92,20 @@ async function adminAction<T>(run: () => T | Promise<T>): Promise<T> {
 }
 
 export function registerAdminRoutes(r: ZodApi, app: App): void {
+  /** What the session alone must not do. Before there is a vault there is no password, and nothing to protect with it. */
+  const withPassword = async (req: FastifyRequest, password: string | undefined, action: string): Promise<void> => {
+    if (!app.vault.initialized) return;
+    if (!password) throw new HttpError(400, "password_required", `Enter the master password to ${action}`);
+    await app.passwords.check(
+      req,
+      () => app.vault.verifyPassword(password),
+      (err) => {
+        app.bus.log("warn", "auth.refused", `Refused to ${action}: wrong master password`, { by: req.principal?.address ?? null, ip: req.ip });
+        return new HttpError(401, "wrong_password", errorMessage(err));
+      },
+    );
+  };
+
   r.get("/api/health", { schema: { response: { 200: z.object({ ok: z.boolean(), version: z.string() }) } } }, async () => ({ ok: true, version: pkg.version }));
 
   // ---------------- auth ----------------
@@ -96,11 +119,25 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   }));
 
   r.post("/api/auth/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) =>
-    app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost"),
+    app.auth.challenge(req.body.kind, req.body.address, { host: req.headers.host ?? "localhost", ip: req.ip }),
   );
 
   r.post("/api/auth/verify", { config: authLimit, schema: { body: AuthVerifyRequest, response: { 200: Session } } }, async (req, reply) => {
-    const { token, address } = await app.auth.verify(req.body);
+    const { token, address } = await app.auth
+      .verify(req.body, { host: req.headers.host ?? "localhost", userAgent: req.headers["user-agent"] })
+      .catch((err: unknown) => {
+        // The address is only what the request claimed: its signature may be the thing that failed.
+        if (err instanceof AuthError)
+          app.bus.log("warn", "auth.refused", `Sign-in refused: ${err.message}`, {
+            address: req.body.address.slice(0, 64),
+            ip: req.ip,
+            groupKey: `auth.refused|${req.ip}|${err.message}`,
+          });
+        throw err;
+      });
+    // This browser's former session ends with the new one, instead of living on unseen until it expires.
+    app.auth.logout(req.cookies[SESSION_COOKIE]);
+    app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
     setSessionCookie(app, reply, token);
     app.bus.log("info", "auth", `Signed in: ${address}`);
     return { authenticated: true, address, kind: req.body.kind, authMode: app.auth.mode, setupRequired: false };
@@ -119,26 +156,65 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/auth/admins", { schema: { response: { 200: z.array(AuthAdmin) } } }, async (req) => app.auth.adminList(walletSession(req)));
 
-  r.post("/api/auth/link/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
+  r.post("/api/auth/link/challenge", { config: authLimit, schema: { body: AuthLinkChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
     const owner = walletSession(req);
-    return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost", owner));
+    // Another owner outlives this session, so the session alone is not enough. Asked before the wallet signs anything.
+    await withPassword(req, req.body.password, "add a sign-in wallet");
+    return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, { host: req.headers.host ?? "localhost", ip: req.ip }, owner));
   });
 
   r.post("/api/auth/link/verify", { config: authLimit, schema: { body: AuthLinkRequest, response: { 200: z.array(AuthAdmin) } } }, async (req) => {
     const owner = walletSession(req);
-    const added = await adminAction(() => app.auth.link(owner, req.body));
+    const added = await adminAction(() => app.auth.link(owner, req.body, req.headers.host ?? "localhost"));
     app.bus.log("warn", "auth.audit", "Sign-in wallet linked", { by: owner.address, kind: added.kind, address: added.address, ip: req.ip });
     return app.auth.adminList(owner);
   });
 
   r.delete(
     "/api/auth/admins/:kind/:address",
-    { schema: { params: z.object({ kind: z.enum(["evm", "solana"]), address: z.string().min(20).max(64) }), response: { 200: z.array(AuthAdmin) } } },
+    {
+      config: authLimit,
+      schema: {
+        params: z.object({ kind: z.enum(["evm", "solana"]), address: z.string().min(20).max(64) }),
+        body: AuthPasswordIfNeeded,
+        response: { 200: z.array(AuthAdmin) },
+      },
+    },
     async (req) => {
       const owner = walletSession(req);
+      await adminAction(() => app.auth.removable(owner, req.params.kind, req.params.address));
+      // It ends that wallet's sessions and sign-in for good, so like adding one it takes more than a session.
+      await withPassword(req, req.body?.password, "remove a sign-in wallet");
       const removed = await adminAction(() => app.auth.unlink(owner, req.params.kind, req.params.address));
       app.bus.log("warn", "auth.audit", "Sign-in wallet unlinked", { by: owner.address, kind: removed.kind, address: removed.address, ip: req.ip });
       return app.auth.adminList(owner);
+    },
+  );
+
+  // ---------------- signed-in browsers (owner session only) ----------------
+
+  r.get("/api/auth/sessions", { schema: { response: { 200: z.array(AuthSession) } } }, async (req) => app.auth.sessions(walletSession(req)));
+
+  // A session that started after the caller's may be the owner's, back to end a stolen one: ending it takes the password, or the
+  // stolen one could sign the owner out again and again until it expires.
+  r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } }, async (req) => {
+    const owner = walletSession(req);
+    if (app.auth.startedAfter(owner)) await withPassword(req, req.body?.password, "end a newer session");
+    const ended = app.auth.endOtherSessions(owner);
+    if (ended > 0) app.bus.log("warn", "auth.audit", `Signed out of ${ended} other session${ended === 1 ? "" : "s"}`, { by: owner.address, ip: req.ip });
+    return app.auth.sessions(owner);
+  });
+
+  r.delete(
+    "/api/auth/sessions/:id",
+    { config: authLimit, schema: { params: z.object({ id: z.string().max(64) }), body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } },
+    async (req) => {
+      const owner = walletSession(req);
+      const { id } = req.params;
+      if (app.auth.startedAfter(owner, id)) await withPassword(req, req.body?.password, "end a newer session");
+      if (!app.auth.endSession(id)) throw new HttpError(404, "not_found", "That session has already ended");
+      app.bus.log("warn", "auth.audit", id === owner.sessionId ? "Signed out" : "Signed out of another session", { by: owner.address, ip: req.ip });
+      return app.auth.sessions(owner);
     },
   );
 
@@ -188,15 +264,26 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     reply.raw.write(
       `data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`,
     );
+    // The stream outlives the check that let it in, so it is asked again before anything is sent.
+    const ended = () => {
+      if (app.auth.stillValid(req.principal)) return false;
+      stop();
+      reply.raw.end();
+      return true;
+    };
     const unsubscribe = app.bus.subscribe((e) => {
+      if (ended()) return;
       if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
       reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
     });
-    const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
-    req.raw.on("close", () => {
+    const ping = setInterval(() => {
+      if (!ended()) reply.raw.write(": ping\n\n");
+    }, 20_000);
+    const stop = () => {
       clearInterval(ping);
       unsubscribe();
-    });
+    };
+    req.raw.on("close", stop);
   });
 
   // ---------------- settings ----------------
@@ -215,11 +302,14 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       permissions: {
         read: true,
         control: scope !== "read",
-        manageStrategies: scope === "admin",
-        trade: scope === "admin",
+        manageStrategies: scope === "admin" || scope === "full",
+        trade: scope === "admin" || scope === "full",
         transfer: owner,
         withdraw: owner,
+        send: owner || scope === "full",
       },
+      sendLimit: scope === "full" ? keySendLimit(app.store, modeOf(app)) : null,
+      buyLimit: !owner && (scope === "admin" || scope === "full") ? keyBuyLimit(app.store, modeOf(app)) : null,
       vaultUnlocked: app.vault.unlocked,
       tradingMode: settings.tradingMode,
       killSwitch: settings.killSwitch,
@@ -284,6 +374,26 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     return settingsView(app, req.principal);
   });
 
+  // The most API keys may send, and may spend on buying, in a day (ADR 0009). Owner only: a key that could raise them would have no limit.
+  const setKeyLimit = async (req: FastifyRequest, body: KeySendChange, setting: "keySends" | "keyBuys", what: string) => {
+    requireOwner(req);
+    const { password, ...after } = body;
+    if (after.dailyUsd > app.store.getSettings()[setting].dailyUsd) await withPassword(req, password, `raise the limit for ${what} by API keys`);
+    const before = app.store.getSettings()[setting];
+    app.store.updateSettings({ [setting]: after });
+    app.bus.log("warn", "settings.audit", `Daily limit for ${what} by API keys: $${after.dailyUsd}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after,
+    });
+    return settingsView(app, req.principal);
+  };
+  r.patch("/api/settings/key-sends", { schema: { body: KeySendChange, response: { 200: Settings } } }, (req) =>
+    setKeyLimit(req, req.body, "keySends", "sends"),
+  );
+  r.patch("/api/settings/key-buys", { schema: { body: KeySendChange, response: { 200: Settings } } }, (req) => setKeyLimit(req, req.body, "keyBuys", "buying"));
+
   r.post(
     "/api/settings/sources/rpc-test",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } },
@@ -334,27 +444,54 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     ).map((k) => ({
       id: k.id!,
       name: k.name!,
-      scope: k.scope as "read" | "control" | "admin",
+      scope: k.scope as ApiKeyScope,
       createdAt: k.created_at!,
       lastUsedAt: k.last_used_at ?? null,
     }));
   });
 
   r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
-    requireAdmin(req);
+    requireOwner(req);
+    if (req.body.scope === "full") {
+      // It outlives the vault's set-up: made before there is a password, it would be a key nobody confirmed.
+      if (!app.vault.initialized) throw new HttpError(409, "not_initialized", "Set the master password first, then create a full key");
+      await withPassword(req, req.body.password, "create a full API key");
+    }
     const id = randomUUID();
     const secret = `acr_${randomBytes(24).toString("base64url")}`;
     const createdAt = new Date().toISOString();
     app.store.db
       .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
-    app.bus.log("info", "api-keys", `API key '${req.body.name}' created (${req.body.scope})`);
+    const [level, type] = req.body.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+    app.bus.log(level, type, `API key '${req.body.name}' created (${req.body.scope})`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      keyId: id,
+      scope: req.body.scope,
+    });
     return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
   });
 
   r.delete("/api/api-keys/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+    const { cancelled } = app.store.transaction(() => {
+      const key = app.store.db.prepare("SELECT name, scope FROM api_keys WHERE id = ?").get(req.params.id) as { name: string; scope: ApiKeyScope } | undefined;
+      app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+      const sends = cancelKeySends(app.store, req.params.id);
+      if (key) {
+        const [level, type] = key.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
+        app.bus.log(level, type, `API key '${key.name}' revoked (${key.scope})`, {
+          by: req.principal?.address ?? "local",
+          ip: req.ip,
+          keyId: req.params.id,
+          cancelled: sends.cancelled.map((e) => e.id),
+          inFlight: sends.inFlight,
+        });
+      }
+      return sends;
+    });
+    for (const e of cancelled) app.bus.publish({ type: "execution", execution: publicExecution(e) });
     return { ok: true as const };
   });
 }

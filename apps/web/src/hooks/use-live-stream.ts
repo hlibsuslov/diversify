@@ -48,7 +48,12 @@ export function useLiveStream() {
     const seenFailures = new Set<string>();
     const source = new EventSource("/api/stream");
     source.onopen = () => setStatus("open");
-    source.onerror = () => setStatus(source.readyState === EventSource.CLOSED ? "closed" : "connecting");
+    source.onerror = () => {
+      const closed = source.readyState === EventSource.CLOSED;
+      setStatus(closed ? "closed" : "connecting");
+      // Closed for good means the server refused it, most likely because the session ended while the page sat idle.
+      if (closed) void qc.invalidateQueries({ queryKey: qk.session });
+    };
     source.onmessage = (msg: MessageEvent<string>) => {
       let event: StreamEvent;
       try {
@@ -85,6 +90,7 @@ export function useLiveStream() {
         }
         case "event":
           void qc.invalidateQueries({ queryKey: qk.eventsAll });
+          if (/^(books|operation|reconcile|bridge)\./.test(event.event.type)) void qc.invalidateQueries({ queryKey: qk.books });
           break;
         case "state": {
           const prev = qc.getQueryData<Settings>(qk.settings);

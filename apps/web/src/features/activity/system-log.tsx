@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/common/states";
+import { BooksLine } from "@/features/books/books-status";
 import { useEvents } from "@/hooks/use-events";
 import { formatDateTime } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
@@ -125,6 +126,7 @@ export function SystemLog() {
 
   return (
     <div className="@container/log flex flex-col gap-2">
+      <BooksLine />
       <fieldset className="grid min-w-0 grid-cols-2 items-center gap-2 py-1 sm:flex sm:flex-wrap">
         <legend className="sr-only">{t("activity.log.filters")}</legend>
         <Select value={level} onValueChange={(v) => setLevel(v as LevelFilter)}>

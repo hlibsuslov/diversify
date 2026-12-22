@@ -58,6 +58,12 @@ money out of the wallet while their credits stayed open. Their next batch or lan
 9. One function says what is free: `walletResiduals` (`api/residuals.ts`). Withdrawals, convert, transfer requests, bridges
    (unclamped, so an over-claimed wallet stays short), fundings and one-time runs (`fundingSources`, less the gas reserve) all read
    it, so what counts as claimed can't drift between them.
+   A queued withdrawal, transfer or conversion also counts the coin it was let in on for its network fee (`params.feeReserve`) until
+   it ends, so two of them never count on the same coin. A conversion's preview checks its fees against the free coin, a plain
+   transfer in it by the same reserve as `POST /api/withdraw`. Not kept: the gas of plain buys, of strategies' own forwards and of a
+   close that converts the pot.
+10. What is queued keeps the trading mode its request started in. If the mode changed while the request was read: 409 `mode_changed`,
+   nothing queued or closed.
 5. Such a withdrawal is all or nothing and real only: a withdrawal of the chain's coin that can't pay its fee beside the full
    amount fails before signing (the engine otherwise sends "the balance minus the fee"), and so does one whose execution would be
    a paper fill (live trading turned off since it was queued); its money goes back.

@@ -46,7 +46,9 @@ The placement rules (`packages/shared/src/placement.ts`, `rankPlacements`) decid
 
 Among tokens that pass every rule the cheapest expected buy wins: impact + network fee + moving the money there. A buy's cost
 is the larger of half the quoted round trip and the buy's own impact. An option with missing data is measured (looking queues
-the measurement), then ranked; it is never recommended on a guess. A cheap option that fails a rule stays unrecommended whatever
+the measurement; placement queues only its two best options that break no rule), then ranked; it is never recommended on a
+guess. Measuring runs on a budget per provider, by priority (about to be bought, baskets, looked at), keeps partial profiles and
+refreshes by depth class (ADR 0007). A cheap option that fails a rule stays unrecommended whatever
 its price. The panel shows liquidity as one profile per token (`packages/shared/src/liquidity.ts`): cost at $10 to $10k,
 "comfortable up to", a grade; its advice never changes a weight. A buy larger than a token's measured depth is cut to it and
 the rest bought in later slices (ADR 0004).

@@ -18,7 +18,14 @@ import { addressGroups } from "../src/lib/address-check.ts";
 
 const eth: Balance = { asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1284000000000000000", usdValue: 4381.65 };
 const usdc: Balance = { asset: "0xusdc", symbol: "USDC", decimals: 6, amount: "1850400000", usdValue: 1850.4 };
-const ethEstimate: WithdrawEstimate = { asset: NATIVE, balance: eth.amount, fee: "42000000000000", feeUsd: 0.14, max: "1283874000000000000" };
+const ethEstimate: WithdrawEstimate = {
+  asset: NATIVE,
+  balance: eth.amount,
+  fee: "42000000000000",
+  feeUsd: 0.14,
+  max: "1283874000000000000",
+  reserve: "126000000000000",
+};
 
 describe("typed amounts", () => {
   it("parses a decimal and values it at the balance's price", () => {

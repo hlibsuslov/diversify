@@ -4,6 +4,7 @@ import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
 import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
+import { PasswordGate } from "./api/password-gate.ts";
 import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";
 import type { Config } from "./config.ts";
@@ -12,16 +13,19 @@ import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
 import { EventBus } from "./engine/events.ts";
+import { MeasureBudget } from "./engine/liquidity-budget.ts";
 import { BASKETS_EVERY_MS, LiquidityWatch, type LiquidityWatchDeps } from "./engine/liquidity-watch.ts";
 import { BridgeEngine } from "./engine/bridge.ts";
 import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
+import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
 import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
+import { MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
@@ -37,6 +41,7 @@ export interface App {
   chains: ChainRegistry;
   catalog: TokenCatalog;
   prices: PriceService;
+  market: MarketDataService;
   monitor: DepositMonitor;
   executor: Executor;
   scheduler: BatchScheduler;
@@ -44,11 +49,14 @@ export interface App {
   bridge: BridgeEngine;
   bridgeAdapter: BridgeAdapter;
   /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
+  books: BooksWatch;
   laneFunder: LaneFunder;
   /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
   relay: RelayClient;
   readiness: Readiness;
   auth: Auth;
+  /** Every check of the master password made by the API goes through it. */
+  passwords: PasswordGate;
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
   telegram: TelegramBot;
   autoUnlocked: boolean;
@@ -88,6 +96,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
   const prices = new PriceService(catalog);
+  const market = new MarketDataService({ store, bus, chainEnabled: (c) => chains.enabled(c), coingecko: { apiKey: config.coingeckoApiKey } });
   const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
@@ -135,12 +144,15 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     chainEnabled: (chain) => chains.enabled(chain),
     assess: (i) => assessTradability({ store, chains, catalog }, i),
     buysDue: () => buysDue(store),
+    budget: new MeasureBudget(store, { jupiterKeyed: () => Boolean(config.jupiterApiKey) }),
     refreshMarket: (chain, address) => catalog.refreshMarket(chain, [address]),
     log: (message, data) => bus.log("warn", "liquidity.watch", message, data),
     ...opts.liquidity,
   });
 
   const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+
+  const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
 
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
@@ -151,15 +163,18 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     chains,
     catalog,
     prices,
+    market,
     monitor,
     executor,
     scheduler,
     bridge,
     bridgeAdapter,
     laneFunder,
+    books,
     relay,
     readiness,
     auth,
+    passwords: new PasswordGate(),
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
     operations: new Operations(store),
@@ -176,6 +191,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.start();
       bridge.start();
       laneFunder.start();
+      books.start();
       readiness.markStarted();
       let reported = false;
       const watchReady = setInterval(() => {
@@ -194,6 +210,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       timers.push(setInterval(() => void catalog.refreshTracked(), 10 * 60_000));
       // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
       timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
+      // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
+      timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {
         try {
           const removed = runMaintenance(store, config);
@@ -204,13 +222,12 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       };
       maintain();
       timers.push(setInterval(maintain, 3600_000));
-      // Check-on-view measures in any mode; the baskets' refresh is background work, so an on-demand run (started now and then to
-      // catch up) leaves it alone.
+      // Check-on-view measures in any mode. The baskets' refresh is background work: an on-demand run (started now and then to
+      // catch up) only measures the tokens of a batch that is near (ADR 0007).
       liquidity.start();
-      if (config.mode === "always") {
-        timers.push(setTimeout(() => liquidity.queueBaskets(), FIRST_BASKET_LIQUIDITY_MS));
-        timers.push(setInterval(() => liquidity.queueBaskets(), BASKETS_EVERY_MS));
-      }
+      const baskets = () => liquidity.queueBaskets({ dueOnly: config.mode !== "always" });
+      timers.push(setTimeout(baskets, FIRST_BASKET_LIQUIDITY_MS));
+      timers.push(setInterval(baskets, BASKETS_EVERY_MS));
       app.telegram.start();
     },
     async drain(timeoutMs = config.shutdownGraceSec * 1000) {
@@ -221,6 +238,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.stop();
       bridge.stop();
       laneFunder.stop();
+      books.stop();
       for (const t of timers) clearInterval(t);
       await Promise.all([
         monitor.drain(timeoutMs),
@@ -228,6 +246,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         scheduler.drain(timeoutMs),
         bridge.drain(timeoutMs),
         laneFunder.drain(timeoutMs),
+        books.drain(timeoutMs),
       ]);
     },
     stop() {
@@ -238,6 +257,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler.stop();
       bridge.stop();
       laneFunder.stop();
+      books.stop();
       for (const t of timers) clearInterval(t);
       // Scan positions kept in memory go to the database, then the WAL is folded into the main file.
       try {

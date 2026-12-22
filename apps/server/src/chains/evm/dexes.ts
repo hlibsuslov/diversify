@@ -21,6 +21,8 @@ export interface V2Dex {
   id: DexId;
   kind: "v2";
   router: Address;
+  /** What every pool keeps of a swap, bps: 30 on Uniswap V2 (docs.uniswap.org), 25 on PancakeSwap V2 (docs.pancakeswap.finance), 2026-12-21. */
+  poolFeeBps: number;
 }
 
 export interface V3Dex {
@@ -91,6 +93,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
       {
         id: "uniswap-v2",
         kind: "v2",
+        poolFeeBps: 30,
         // V2Router02, Mainnet: https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments
         router: "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
       },
@@ -127,6 +130,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
       {
         id: "pancake-v2",
         kind: "v2",
+        poolFeeBps: 25,
         // PancakeRouter, BSC: https://developer.pancakeswap.finance/contracts/v2/addresses
         router: "0x10ED43C718714eb63d5aA57B78B54704E256024E",
       },
@@ -156,6 +160,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
       {
         id: "uniswap-v2",
         kind: "v2",
+        poolFeeBps: 30,
         // V2Router02, Sepolia: https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments
         router: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3",
       },
@@ -189,6 +194,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
       {
         id: "pancake-v2",
         kind: "v2",
+        poolFeeBps: 25,
         // PancakeRouter, BSC Testnet: https://developer.pancakeswap.finance/contracts/v2/addresses
         router: "0xD99D1c33F9fC3444f8101754aBC46c52416550D1",
       },

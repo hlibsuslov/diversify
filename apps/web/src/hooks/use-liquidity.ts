@@ -18,8 +18,8 @@ export interface LiquidityToken {
 
 /** The request's own limit. */
 const MAX_TOKENS = 40;
-/** While a measurement waits in the server's queue, look again this often. */
-const POLL_MS = 10_000;
+/** While a measurement waits in the server's queue, look again this often (only reading: a poll never queues anything). */
+const POLL_MS = 30_000;
 /** A new list (a weight dragged, a buy size typed) is sent once it has held still this long. */
 const SETTLE_MS = 300;
 
@@ -40,27 +40,37 @@ export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOK
   return out;
 }
 
-/** Look again every 10 s while any profile is queued for a measurement; stop when none is. */
+/** Look again every 30 s while any profile is queued for a measurement; stop when none is. */
 export function liquidityPollMs(answer: LiquidityAnswer | undefined): number | false {
   return answer?.profiles.some((p) => p.queued) ? POLL_MS : false;
 }
 
+/** Something waited, by the last answer or (before the first one) by the caller's, and nothing does now. */
+export function measurementEnded(before: LiquidityAnswer | undefined, answer: LiquidityAnswer, waiting: readonly string[] = []): boolean {
+  const waited = before ? liquidityPollMs(before) !== false : waiting.length > 0;
+  return waited && liquidityPollMs(answer) === false;
+}
+
 /**
  * The liquidity profile of each token (what a buy costs at $10 to $10k, and the grade at its buy size). Looking is enough to
- * measure: the server queues tokens it has not measured, and this keeps asking until none waits. Read-only.
+ * measure: the first look at a list asks the server to queue what it hasn't measured lately; the polls after it only read, so a
+ * token the server gave up on isn't queued again every 30 s by an open dialog.
+ *
+ * `waiting`: only read, because the caller's own answer (a placement) already queued what it needs, and these tokens of it wait.
  */
-export function useLiquidity(tokens: readonly LiquidityToken[]) {
+export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readonly string[]) {
   const qc = useQueryClient();
   const settled = useDebounced(JSON.stringify(liquidityTokens(tokens)), SETTLE_MS);
   const list = useMemo(() => JSON.parse(settled) as LiquidityToken[], [settled]);
-  const key = qk.liquidity(list);
+  // A new set of waiting tokens is a new look: a placement measures its options two at a time.
+  const key = waiting ? [...qk.liquidity(list), "read", ...waiting] : qk.liquidity(list);
   const query = useQuery({
     queryKey: key,
     queryFn: async () => {
       const before = qc.getQueryData<LiquidityAnswer>(key);
-      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: true });
+      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && before === undefined });
       // A measurement just ended. Placement reads the same quotes, so it looks again.
-      if (liquidityPollMs(before) !== false && liquidityPollMs(answer) === false) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
+      if (measurementEnded(before, answer, waiting)) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
       return answer;
     },
     enabled: list.length > 0,

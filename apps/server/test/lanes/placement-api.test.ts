@@ -23,8 +23,8 @@ afterEach(async () => {
 });
 
 const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
-function seed(chain: "ethereum" | "bsc", address: string, symbol: string, stock?: { provider: StockProvider; ticker: string }) {
-  app.store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
+function seed(chain: "ethereum" | "bsc", address: string, symbol: string, stock?: { provider: StockProvider; ticker: string }, name = symbol) {
+  app.store.upsertTokenSeed({ chain, address, symbol, name, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
   if (stock) app.store.setTokenStock(chain, address, { ...stock, isin: null, halted: false, multiplier: 1, referencePriceUsd: null, referenceAt: null });
 }
 async function post<T>(body: unknown, headers: Record<string, string> = {}) {
@@ -67,6 +67,31 @@ describe("POST /api/assets/placement", () => {
     app.store.setTokenRanks([{ chain: "bsc", address: addr(22), rank: 90, coingeckoId: "pancakeswap-token" }]);
     const ranked = await post<Placement>({ chain: "bsc", token: addr(22), buyUsd: 10 });
     expect(ranked.body.options[0]?.checks.find((c) => c.code === "verified")).toMatchObject({ ok: true });
+  });
+
+  it("a coin's symbol wins over a company whose name contains it; a company's name still finds its share", async () => {
+    seed("ethereum", addr(30), "OLEDx", { provider: "xstocks", ticker: "OLED" }, "Universal Display xStock");
+    seed("ethereum", addr(31), "UNI");
+    app.store.setTokenRanks([{ chain: "ethereum", address: addr(31), rank: 29, coingeckoId: "uniswap" }]);
+    expect((await post<Placement>({ query: "UNI", buyUsd: 10 })).body).toMatchObject({ kind: "crypto", underlying: "UNI" });
+    expect((await post<Placement>({ query: "Universal", buyUsd: 10 })).body).toMatchObject({ kind: "stock", underlying: "OLED" });
+  });
+
+  it("an unranked coin called like a company doesn't take its name; with no company it is still found", async () => {
+    seed("ethereum", addr(32), "AAPLx", { provider: "xstocks", ticker: "AAPL" }, "Apple xStock");
+    seed("bsc", addr(33), "APPLE");
+    seed("bsc", addr(34), "PEAR");
+    expect((await post<Placement>({ query: "Apple", buyUsd: 10 })).body).toMatchObject({ kind: "stock", underlying: "AAPL" });
+    expect((await post<Placement>({ query: "PEAR", buyUsd: 10 })).body).toMatchObject({ kind: "crypto", underlying: "PEAR" });
+  });
+
+  it("Binance's peg of LINK on BNB Chain is a bridged copy though its name doesn't say so (placement rule 3)", async () => {
+    const LINK_BSC = "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd";
+    seed("bsc", LINK_BSC, "LINK");
+    app.store.setTokenRanks([{ chain: "bsc", address: LINK_BSC, rank: 16, coingeckoId: "chainlink" }]);
+    const res = await post<Placement>({ query: "LINK", buyUsd: 25 });
+    expect(res.body.options[0]?.checks.find((c) => c.code === "native")).toMatchObject({ ok: false });
+    expect(res.body.options[0]?.native).toBe(false);
   });
 
   it("lists every issuer's token of a share with its checks, for a read key too", async () => {

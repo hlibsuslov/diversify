@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type ChainStatus, type ProviderStatus, type Sources } from "@diversify/shared";
+import { CHAINS, errorCodeOf, type ChainKey, type ChainStatus, type ProviderStatus, type Sources } from "@diversify/shared";
 import { isSolanaError } from "@solana/kit";
 import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
@@ -144,6 +144,7 @@ export class ChainRegistry {
         healthy: h?.healthy ?? false,
         head: h?.head ?? null,
         lastError: h?.lastError ?? null,
+        lastErrorCode: h?.lastError ? errorCodeOf(h.lastError, null) : null,
         lastCheckedAt: h?.lastCheckedAt ?? null,
         dexes: meta.dexes,
         vaultAvailable: Boolean(this.config.vaultFactory[key]?.trim()),

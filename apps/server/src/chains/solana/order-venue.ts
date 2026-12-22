@@ -64,6 +64,9 @@ export interface OrderVenueDeps {
   log: VenueLog;
 }
 
+/** How the venue is named in a quote (`venue`, `venues`) and left out of one (`excludeVenues`). */
+export const ORDER_VENUE = "jupiter-order";
+
 export class OrderVenue {
   private readonly deps: OrderVenueDeps;
   private readonly tables = new Map<string, { at: number; addresses: readonly string[] }>();
@@ -152,7 +155,8 @@ export class OrderVenue {
     };
     return {
       dex: "jupiter",
-      venue: "jupiter-order",
+      venue: ORDER_VENUE,
+      venues: [ORDER_VENUE],
       assetIn: req.assetIn,
       assetOut: req.assetOut,
       amountIn: req.amountIn,

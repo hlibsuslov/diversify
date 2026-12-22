@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
-import { buyCostPct, isMarketMakerVenue } from "./placement.ts";
+import { isUsMarketOpen } from "./market-hours.ts";
+import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, provesFailure, sizeFails } from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**
@@ -57,6 +58,8 @@ export const LiquidityProfile = z.object({
   /** Shown for context, never graded. */
   poolsUsd: z.number().nullable(),
   volume24hUsd: z.number().nullable(),
+  /** A tokenized stock: whether the US regular session was open when it was measured (DEX quotes run at any hour: ADR 0007). */
+  session: z.enum(["open", "closed"]).nullable().optional(),
 });
 export type LiquidityProfile = z.infer<typeof LiquidityProfile>;
 
@@ -67,9 +70,18 @@ export interface LiquidityProfileOptions {
   maxOneWayCostPct?: number;
   maxAgeHours?: number;
   market?: { poolsUsd: number | null; volume24hUsd: number | null } | null;
+  /** A tokenized stock: the profile says whether its session was open when measured. */
+  stock?: boolean;
 }
 
 const FILLS = new Set(["TRADABLE", "TRADABLE_WITH_LIMITS"]);
+
+const stepFails = (s: LiquidityStep, limitPct: number) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
+/** The measured size just below the buy already fails: so does the buy. */
+function smallerStepFails(steps: readonly LiquidityStep[], buyUsd: number, limitPct: number): boolean {
+  const below = steps.filter((s) => s.usd < buyUsd).at(-1);
+  return below !== undefined && stepFails(below, limitPct);
+}
 
 /** The largest measured size up to which every size from the smallest costs at most `limitPct`; a gap ends it. */
 function capacity(steps: LiquidityStep[], limitPct: number): number | null {
@@ -121,19 +133,51 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
 
   // The cost at the buy: the smallest measured size that covers it. Above the largest measured size nothing is claimed.
   const at = steps.find((s) => s.usd >= buyUsd) ?? null;
-  const cost = at?.costPct ?? null;
+  // A larger size that doesn't fit says nothing about this buy: it is measured at its own size.
+  const unproven = at !== null && stepFails(at, limit) && !provesFailure(at.usd, buyUsd, smallerStepFails(steps, buyUsd, limit));
+  const cost = unproven ? null : (at?.costPct ?? null);
   let grade: LiquidityGrade;
   if (stale) grade = "unknown";
   else if (filled.length === 0 && steps.some((s) => s.status === "MARKET_CLOSED")) grade = "closed";
   else if (!at) grade = "unknown";
   // A size that didn't fill is "none" only when the token itself is the reason; a venue that didn't answer is not a measurement.
+  else if (unproven) grade = "unknown";
   else if (cost === null) grade = at.status === "MARKET_CLOSED" ? "closed" : NO_FILL_STATUSES.has(at.status) ? "none" : "unknown";
   else if (cost <= DEEP_COST_PCT && comfortableUsd !== null && comfortableUsd >= 10 * buyUsd) grade = "deep";
   else if (cost <= COMFORT_COST_PCT) grade = "ok";
   else if (cost <= limit) grade = "thin";
   else grade = "none";
 
-  return { ...base, checkedAt: t.checkedAt, stale, steps, comfortableUsd, limitUsd, testedUpToUsd, grade, buyCostPct: cost, marketMaker };
+  const session = opts.stock ? (isUsMarketOpen(new Date(t.checkedAt)) ? ("open" as const) : ("closed" as const)) : null;
+  return { ...base, checkedAt: t.checkedAt, stale, steps, comfortableUsd, limitUsd, testedUpToUsd, grade, buyCostPct: cost, marketMaker, session };
+}
+
+// ---------- re-measuring (ADR 0007) ----------
+
+/**
+ * How long a measurement is kept before it is measured again, by its class at a $100 buy: a deep market moves slowly, a thin one
+ * fast. Never past 24 h, so what the placement rules and the ADR 0004 cap read (at most a day old) stays measured.
+ */
+export const LIQUIDITY_REFRESH_MS = { deep: 24 * 3_600_000, ok: 12 * 3_600_000, thin: 6 * 3_600_000 } as const;
+
+export function liquidityRefreshMs(t: Tradability): number {
+  const grade = liquidityProfile(t.chain, t.token, t, { now: t.checkedAt }).grade;
+  return grade === "deep" ? LIQUIDITY_REFRESH_MS.deep : grade === "ok" ? LIQUIDITY_REFRESH_MS.ok : LIQUIDITY_REFRESH_MS.thin;
+}
+
+/**
+ * The measurement says something about a buy of `buyUsd`: a size at least as large fills within the placement limit, the buy's own
+ * size was answered, or a smaller size already failed (anything larger does too). A larger size that
+ * doesn't fit proves nothing about a smaller buy. `limit`: the most the asker lets the buy cost, one way, %.
+ */
+export function measurementCovers(t: Tradability, buyUsd: number, limit: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct): boolean {
+  const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
+  const below = sizes.filter((s) => s.usd < buyUsd).at(-1);
+  const smallerFails = below !== undefined && sizeFails(below, limit);
+  const covering = sizes.find((s) => s.usd >= buyUsd && s.status !== "PROVIDER_UNAVAILABLE");
+  if (covering) return !sizeFails(covering, limit) || provesFailure(covering.usd, buyUsd, smallerFails);
+  const last = sizes.at(-1);
+  return last !== undefined && NO_FILL_STATUSES.has(last.status);
 }
 
 // ---------- buy cap ----------
@@ -216,8 +260,13 @@ export function basketLiquidityAdvice(
     }
     // The largest smaller size that is comfortable: what one buy could be capped at.
     const smaller = p.steps.filter((s) => s.usd < covering.usd && s.costPct !== null && s.costPct <= COMFORT_COST_PCT).at(-1)?.usd ?? null;
-    if (covering.costPct === null || covering.costPct > p.limitPct) out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: smaller });
-    else if (covering.costPct > COMFORT_COST_PCT) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: smaller });
+    if (covering.costPct === null || covering.costPct > p.limitPct) {
+      if (!provesFailure(covering.usd, buyUsd, smallerStepFails(p.steps, buyUsd, p.limitPct))) {
+        out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
+        continue;
+      }
+      out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: smaller });
+    } else if (covering.costPct > COMFORT_COST_PCT) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: smaller });
   }
   return out;
 }
@@ -244,7 +293,13 @@ export const LiquidityRequest = z
 export type LiquidityRequest = z.input<typeof LiquidityRequest>;
 
 export const LiquidityAnswer = z.object({
-  profiles: z.array(LiquidityProfile.extend({ queued: z.boolean() })),
+  profiles: z.array(
+    LiquidityProfile.extend({
+      queued: z.boolean(),
+      /** Its place in the measuring queue (1 is next); null when it doesn't wait. */
+      position: z.number().int().nullable().optional(),
+    }),
+  ),
   /** Measurements waiting in the queue, all tokens. */
   pending: z.number().int(),
 });

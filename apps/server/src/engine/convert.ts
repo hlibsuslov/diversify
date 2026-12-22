@@ -13,6 +13,8 @@ import type { ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import { addressBook, inAddressBook, isAllowedTransferDestination, isOwnWallet } from "./address-book.ts";
 import type { EventBus } from "./events.ts";
+import type { KeyBuy } from "./key-buys.ts";
+import type { KeySend } from "./key-sends.ts";
 import { getPrimary, isBlockedAddress } from "./primary-wallet.ts";
 import { queueWithdrawal } from "./withdrawals.ts";
 
@@ -127,9 +129,9 @@ export function resolveRecipient(store: Store, w: WalletRow, to: ConvertRecipien
 /** Lives as long as the process: a plan made before a restart must be previewed again. */
 const PLAN_KEY = randomBytes(32);
 
-function canonical(c: Omit<ConvertConfirmation, "planHash">): string {
+function canonical(c: Omit<ConvertConfirmation, "planHash">): unknown[] {
   const to = c.to.kind === "wallet" ? ["wallet", c.to.walletId] : c.to.kind === "address" ? ["address", c.to.address] : [c.to.kind];
-  return JSON.stringify([
+  return [
     c.walletId,
     c.asset,
     to,
@@ -142,19 +144,28 @@ function canonical(c: Omit<ConvertConfirmation, "planHash">): string {
     c.bounds.recipient,
     c.bounds.mode,
     c.bounds.expiresAt,
-  ]);
+  ];
+}
+
+/** Vouches for a list of values this process put together (a plan's bounds). */
+export function signPlan(parts: unknown[]): string {
+  return createHmac("sha256", PLAN_KEY).update(JSON.stringify(parts)).digest("hex");
+}
+
+export function planHolds(planHash: string, parts: unknown[]): boolean {
+  const expected = Buffer.from(signPlan(parts), "hex");
+  const given = Buffer.from(planHash, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /** Vouches that the bounds are the ones a preview of this server computed for exactly these inputs, and that nobody widened them since. */
 export function planHashOf(c: Omit<ConvertConfirmation, "planHash">): string {
-  return createHmac("sha256", PLAN_KEY).update(canonical(c)).digest("hex");
+  return signPlan(canonical(c));
 }
 
 export function planHashHolds(c: ConvertConfirmation): boolean {
   const { planHash, ...rest } = c;
-  const expected = Buffer.from(planHashOf(rest), "hex");
-  const given = Buffer.from(planHash, "hex");
-  return given.length === expected.length && timingSafeEqual(given, expected);
+  return planHolds(planHash, canonical(rest));
 }
 
 // ---------------- queueing and reading an operation ----------------
@@ -166,6 +177,8 @@ export interface ConvertLegQueue {
   action: "convert" | "send";
   /** What the confirmation promised the swap at least (base units of the target); null for a send. */
   minOut: bigint | null;
+  /** The coin its network fees need (the transfer after a buy included): counted as in flight until it ends. */
+  feeReserve?: bigint | null;
 }
 
 export interface ConvertQueue {
@@ -177,6 +190,10 @@ export interface ConvertQueue {
   slippageBps: number;
   maxImpactBps: number;
   maxFeePct: number;
+  /** Asked for by an API key (ADR 0009): what each input counts toward the cap, by asset. */
+  keySend?: { keyId: string; request: string; usd: ReadonlyMap<string, number> };
+  /** By an API key too: what each input counts toward the limit for buying by keys, by asset: the swapped, and one sent as it is that funds a strategy. */
+  keyBuys?: ReadonlyMap<string, KeyBuy>;
 }
 
 const GROUP_KINDS = "('manual_buy', 'withdraw')";
@@ -208,8 +225,23 @@ export function queueConvert(
     const executions: ExecutionRow[] = [];
     for (const leg of q.legs) {
       const idempotencyKey = `${q.groupId}:${leg.asset}`;
+      const keySend: KeySend | undefined = q.keySend && {
+        keyId: q.keySend.keyId,
+        request: q.keySend.request,
+        usd: q.keySend.usd.get(leg.asset) ?? 0,
+      };
       if (leg.action === "send") {
-        const queued = queueWithdrawal(store, bus, w, { asset: leg.asset, amount: leg.amount.toString(), to: q.to!, idempotencyKey, groupId: q.groupId, mode });
+        const queued = queueWithdrawal(store, bus, w, {
+          asset: leg.asset,
+          amount: leg.amount.toString(),
+          to: q.to!,
+          idempotencyKey,
+          groupId: q.groupId,
+          mode,
+          ...(leg.feeReserve ? { feeReserve: leg.feeReserve } : {}),
+          ...(keySend ? { keySend } : {}),
+          ...(q.keyBuys?.has(leg.asset) ? { keyBuy: q.keyBuys.get(leg.asset)! } : {}),
+        });
         executions.push(store.getExecution(queued.id)!);
         continue;
       }
@@ -238,6 +270,11 @@ export function queueConvert(
           ...(leg.minOut !== null ? { floorOut: leg.minOut.toString(), floorIn: leg.amount.toString() } : {}),
           // A route that can't pay the recipient directly buys to the wallet and sends on: the money still ends up where the owner chose.
           ...(q.to ? { delivery: "direct_or_forward" } : {}),
+          // One confirmed on paper never goes out live, whatever the mode is when its turn comes.
+          runMode: mode,
+          ...(leg.feeReserve ? { feeReserve: leg.feeReserve.toString() } : {}),
+          ...(keySend ? { apiSend: keySend } : {}),
+          ...(q.keyBuys?.has(leg.asset) ? { apiBuy: q.keyBuys.get(leg.asset) } : {}),
         },
       });
       if (e) executions.push(e);

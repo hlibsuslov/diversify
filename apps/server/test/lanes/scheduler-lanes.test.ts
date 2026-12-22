@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Strategy } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Store, StrategyRow } from "../../src/db/store.ts";
+import { keyBuyLimit } from "../../src/engine/key-buys.ts";
 import { laneKey, laneView, laneViews } from "../../src/engine/lanes.ts";
 import { readOwed, writeOwed, oweReturned } from "../../src/engine/owed.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
@@ -114,6 +115,25 @@ describe("the scheduler on a strategy with lanes", () => {
       { strategy_id: strategy.id, lane: null },
       { strategy_id: strategy.id, lane: "bsc" },
     ]);
+  });
+
+  it("a run an API key starts is held to its limit over all lanes together: queued whole, or not at all", async () => {
+    await setup();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    vi.spyOn(rig.app.prices, "limitValueUsd").mockImplementation(async (_chain, _asset, amount) => Number(amount) / 1e6);
+    // Six decimals on both chains, as in the deposits above.
+    vi.spyOn(rig.app.catalog, "decimals").mockResolvedValue(6);
+    const key = { keyId: "k1", mode: "paper" as const };
+    const before = rig.app.store.openCredits(strategy.id);
+    // Room for the first lane, not for both.
+    rig.app.store.updateSettings({ keyBuys: { dailyUsd: 6 } });
+    await expect(rig.app.scheduler.run(row(), "agent", key)).rejects.toMatchObject({ code: "buy_limit" });
+    expect(executions()).toEqual([]);
+    expect(rig.app.store.openCredits(strategy.id)).toEqual(before);
+    rig.app.store.updateSettings({ keyBuys: { dailyUsd: 10 } });
+    expect(await rig.app.scheduler.run(row(), "agent", key)).toHaveLength(2);
+    expect(keyBuyLimit(rig.app.store, "paper").usedUsd).toBeCloseTo(10, 6);
   });
 
   it("plans a lane from its own tokens, weights back to 100%, whichever lane the question is asked of", async () => {

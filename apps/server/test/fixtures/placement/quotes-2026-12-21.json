@@ -1,0 +1,6966 @@
+{
+ "source": "Live read-only quotes by the engine's own assessTradability (USDC in, straight back out), settings at their defaults (order venue and KyberSwap off), public RPCs and keyless Jupiter; nothing signed",
+ "measuredAt": [
+  "2026-12-21T21:00:23.788Z",
+  "2026-12-21T21:15:26.422Z"
+ ],
+ "networkFeeUsd": {
+  "solana": 0.0005,
+  "bsc": 0.0045,
+  "ethereum": 0.049
+ },
+ "sharesPerToken": {
+  "source": "ondo: scaledUiAmountConfig of the Solana mints (api.mainnet-beta.solana.com); xstocks and bstocks: the issuers' lists",
+  "ondo": {
+   "NVDA": 1.0028331738274692,
+   "SPY": 1.011785049427111,
+   "TSLA": 1,
+   "AAPL": 1.0039083015136119,
+   "COIN": 1,
+   "QQQ": 1.005311788577755,
+   "MSTR": 1,
+   "GOOGL": 1.0030026190159078,
+   "GLD": 1
+  }
+ },
+ "assets": [
+  {
+   "query": "NVDA",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0xa34c5e0abe843e10461e2c9586ea03e55dbcc495",
+     "symbol": "bNVDA",
+     "name": "Backed NVIDIA Corp",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:00:23.788Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x02fca66c1d1afb4e2a7884261eb00f63598a7436",
+     "symbol": "NVDAB",
+     "name": "NVIDIA (bStocks)",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1.0019016117525381,
+     "poolsUsd": 2871408.48,
+     "checkedAt": "2026-12-21T21:00:26.393Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "176374215330906046",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, tempest-prop",
+         "executable": false,
+         "amountOut": "176422909347465440",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": 0.21
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "705371165448127827",
+        "priceImpactBps": 3,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, elfomofi",
+         "executable": false,
+         "amountOut": "705717932971735296",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.17,
+       "referenceDeviationPct": 0.23
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "7044996776650099132",
+        "priceImpactBps": 3,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "topazdex-v3, tempest-prop",
+         "executable": false,
+         "amountOut": "7056380743057536000",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.51,
+       "referenceDeviationPct": 0.35
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc845b2894dbddd03858fd2d643b4ef725fe0849d",
+     "symbol": "NVDAx",
+     "name": "NVIDIA xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:00:26.485Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "59288644413219232",
+        "priceImpactBps": 5923,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap, uniswap-v4",
+         "executable": false,
+         "amountOut": "173970675371033582",
+         "priceImpactBps": 168,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.54,
+       "referenceDeviationPct": 198.1
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "59288644413219232",
+        "priceImpactBps": 8981,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap, uniswap-v4",
+         "executable": false,
+         "amountOut": "695165423196992940",
+         "priceImpactBps": 179,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.88,
+       "referenceDeviationPct": 1092.41
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "59288644413219232",
+        "priceImpactBps": 9899,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "goliath-prop, ringswap, uniswap-v4",
+         "executable": false,
+         "amountOut": "6870527382203216202",
+         "priceImpactBps": 293,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.99,
+       "referenceDeviationPct": 11824.14
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xc845b2894dbddd03858fd2d643b4ef725fe0849d",
+     "symbol": "NVDAx",
+     "name": "NVIDIA xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:00:27.874Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1",
+         "executable": false,
+         "amountOut": "176340865333830001",
+         "priceImpactBps": 18,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1",
+         "executable": false,
+         "amountOut": "705263564514320001",
+         "priceImpactBps": 16,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "2215817891210877352",
+         "priceImpactBps": 6864,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x2d1f7226bd1f780af6b9a49dcc0ae00e8df4bdee",
+     "symbol": "NVDAon",
+     "name": "NVIDIA (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 875784.33,
+     "checkedAt": "2026-12-21T21:00:30.383Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAon (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "174140674439282283",
+        "priceImpactBps": 125,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap",
+         "executable": false,
+         "amountOut": "176522035087107858",
+         "priceImpactBps": 16,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.92,
+       "referenceDeviationPct": 1.49
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "693898734235600889",
+        "priceImpactBps": 26,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "metric-propamm/uniswapv3, ringswap",
+         "executable": false,
+         "amountOut": "706064818084010145",
+         "priceImpactBps": 14,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.48,
+       "referenceDeviationPct": 1.88
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → NVDAon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "6784801908180576418",
+        "priceImpactBps": 247,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "goliath-prop, ringswap",
+         "executable": false,
+         "amountOut": "7047879141656606195",
+         "priceImpactBps": 27,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 7.36,
+       "referenceDeviationPct": 4.2
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xa9ee28c80f960b889dfbd1902055218cba016f75",
+     "symbol": "NVDAon",
+     "name": "NVIDIA (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 2287.77,
+     "checkedAt": "2026-12-21T21:00:31.174Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "174272874753877222",
+        "priceImpactBps": 33,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19, uniswap-v4",
+         "executable": false,
+         "amountOut": "176364207210622810",
+         "priceImpactBps": 10,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.63,
+       "referenceDeviationPct": 1.42
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "690437291007221926",
+        "priceImpactBps": 128,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, elfomofi, uniswap-v4",
+         "executable": false,
+         "amountOut": "705332377383358640",
+         "priceImpactBps": 12,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 4.46,
+       "referenceDeviationPct": 2.39
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → NVDAon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "5788601524008708004",
+        "priceImpactBps": 1722,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, pancake-v3, uniswapv3, elfomofi, tempest-prop",
+         "executable": false,
+         "amountOut": "6796625183553454061",
+         "priceImpactBps": 376,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 28.39,
+       "referenceDeviationPct": 22.13
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+     "symbol": "NVDAx",
+     "name": "NVIDIA xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1.0028200945446666,
+     "poolsUsd": 3746280.65,
+     "checkedAt": "2026-12-21T21:00:45.766Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsc9…9qEh via GoonFi V2",
+        "executable": true,
+        "amountOut": "17627552",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "17603901",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0,
+       "referenceDeviationPct": -0.02
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsc9…9qEh via GoonFi V2",
+        "executable": true,
+        "amountOut": "70503361",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "70432371",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": -0.01
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsc9…9qEh via GoonFi V2",
+        "executable": true,
+        "amountOut": "704475515",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "703965270",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.04,
+       "referenceDeviationPct": 0.07
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo",
+     "symbol": "NVDAon",
+     "name": "NVIDIA (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:01:11.039Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → gEGt…ondo via Manifest",
+        "executable": true,
+        "amountOut": "147943067",
+        "priceImpactBps": 1663,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "175634484",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 20.01,
+       "referenceDeviationPct": 19.45
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → gEGt…ondo via Manifest",
+        "executable": true,
+        "amountOut": "523270596",
+        "priceImpactBps": 2628,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "702432610",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 29.55,
+       "referenceDeviationPct": 35.09
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → gEGt…ondo via Manifest",
+        "executable": true,
+        "amountOut": "1054730055",
+        "priceImpactBps": 8514,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "7033491904",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 85.81,
+       "referenceDeviationPct": 570.18
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "SPY",
+   "kind": "etf",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0x90a2a4c76b5d8c0bc892a69ea28aa775a8f2dd48",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:01:19.029Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "4776364056506490",
+        "priceImpactBps": 8592,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, erc4626",
+         "executable": false,
+         "amountOut": "33244752788175115",
+         "priceImpactBps": 276,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 86.57,
+       "referenceDeviationPct": 615.45
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "4776364056506490",
+        "priceImpactBps": 9648,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "kipseli-prop, uniswapv3, uniswap-v4, erc4626",
+         "executable": false,
+         "amountOut": "130584870235186706",
+         "priceImpactBps": 453,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 96.64,
+       "referenceDeviationPct": 2761.82
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "4776364056506490",
+        "priceImpactBps": 9965,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "kipseli-prop, uniswapv3, uniswap-v4, erc4626",
+         "executable": false,
+         "amountOut": "1157152489465896028",
+         "priceImpactBps": 1537,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.66,
+       "referenceDeviationPct": 28518.19
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x90a2a4c76b5d8c0bc892a69ea28aa775a8f2dd48",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:01:19.600Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → SPYx (pancake-v2)",
+        "executable": true,
+        "amountOut": "569973855706",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1",
+         "executable": false,
+         "amountOut": "34082547646727504",
+         "priceImpactBps": 24,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 5995390.69
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → SPYx (pancake-v2)",
+        "executable": true,
+        "amountOut": "569995031873",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "lista-v3, pmm-1",
+         "executable": false,
+         "amountOut": "136328257325999436",
+         "priceImpactBps": 27,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 23980971.81
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → SPYx (pancake-v2)",
+        "executable": true,
+        "amountOut": "570001385029",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19, pancake-infinity-cl, pmm-1",
+         "executable": false,
+         "amountOut": "334877119856616919",
+         "priceImpactBps": 7551,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 239807945.22
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x6a708ead771238919d85930b5a0f10454e1c331a",
+     "symbol": "SPYon",
+     "name": "SPDR S&P 500 ETF (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 816.41,
+     "checkedAt": "2026-12-21T21:01:22.641Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYon (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "33683902229633763",
+        "priceImpactBps": 22,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "33688111513597260",
+         "priceImpactBps": 71,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.94,
+       "referenceDeviationPct": 1.42
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYon (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "133877131809087336",
+        "priceImpactBps": 85,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "lista-v3, pancake-v3",
+         "executable": false,
+         "amountOut": "133893609183858796",
+         "priceImpactBps": 109,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.19,
+       "referenceDeviationPct": 2.07
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYon (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "492280725226546630",
+        "priceImpactBps": 6354,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, kyberswap-limit-order-v2, pancake-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "721893409630388256",
+         "priceImpactBps": 4681,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 64.83,
+       "referenceDeviationPct": 177.59
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xfedc5f4a6c38211c1338aa411018dfaf26612c08",
+     "symbol": "SPYon",
+     "name": "SPDR S&P 500 ETF (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 38556.09,
+     "checkedAt": "2026-12-21T21:01:23.870Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYon (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "33714065039931687",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "33714065039931687",
+         "priceImpactBps": 32,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.62,
+       "referenceDeviationPct": 1.33
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYon (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "134819293154721684",
+        "priceImpactBps": 4,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "134819293154721684",
+         "priceImpactBps": 33,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.67,
+       "referenceDeviationPct": 1.36
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → SPYon (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "1344057109261144098",
+        "priceImpactBps": 35,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, uniswap-v4-fairflow, uniswap-v4",
+         "executable": false,
+         "amountOut": "1345575137449190969",
+         "priceImpactBps": 50,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.3,
+       "referenceDeviationPct": 1.67
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x7138b48df7d98d7e3cc221bfe7192d0a178182d8",
+     "symbol": "SPYB",
+     "name": "SPY",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1.004018790865736,
+     "poolsUsd": 249411.21,
+     "checkedAt": "2026-12-21T21:01:26.465Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "34029433137112130",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "34033694615287446",
+         "priceImpactBps": 11,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.04,
+       "referenceDeviationPct": 0.39
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "136108636211074988",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "lista-v3, pancake-v3",
+         "executable": false,
+         "amountOut": "136125530282832429",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.06,
+       "referenceDeviationPct": 0.4
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → SPYB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "1359995749160094563",
+        "priceImpactBps": 9,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, lista-v3, pancake-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "1360809732407498170",
+         "priceImpactBps": 11,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.22,
+       "referenceDeviationPct": 0.48
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1.0097654634480615,
+     "poolsUsd": 3048062.64,
+     "checkedAt": "2026-12-21T21:01:40.559Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsoC…DF2W via Raydium CLMM",
+        "executable": true,
+        "amountOut": "3382942",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "3379560",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0,
+       "referenceDeviationPct": 0.01
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsoC…DF2W via Byreal",
+        "executable": true,
+        "amountOut": "13531756",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "13518359",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": -0.01,
+       "referenceDeviationPct": 0.01
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsoC…DF2W via GoonFi V2",
+        "executable": true,
+        "amountOut": "135289290",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "135156710",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": 0.03
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "k18WJUULWheRkSpSquYGdNNmtuE2Vbw1hpuUi92ondo",
+     "symbol": "SPYon",
+     "name": "SPDR S&P 500 ETF (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:02:05.881Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → k18W…ondo via Raydium CLMM, Meteora DLMM",
+        "executable": true,
+        "amountOut": "33663315",
+        "priceImpactBps": 66,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "33710032",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 7.71,
+       "referenceDeviationPct": 1.48
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → k18W…ondo via Raydium CLMM, Meteora DLMM",
+        "executable": true,
+        "amountOut": "134650361",
+        "priceImpactBps": 66,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "134862020",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 13.7,
+       "referenceDeviationPct": 1.49
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → k18W…ondo via GoonFi V2, Meteora DLMM",
+        "executable": true,
+        "amountOut": "1346495246",
+        "priceImpactBps": 67,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1348772746",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 16.13,
+       "referenceDeviationPct": 1.49
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "TSLA",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0x14a5f2872396802c3cc8942a39ab3e4118ee5038",
+     "symbol": "bTSLA",
+     "name": "Backed Tesla Inc",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:02:13.365Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "symbol": "TSLAx",
+     "name": "Tesla xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 24.28,
+     "checkedAt": "2026-12-21T21:02:15.603Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "30109090330552369",
+        "priceImpactBps": 5083,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-1",
+         "executable": false,
+         "amountOut": "63677831484729836",
+         "priceImpactBps": 23,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 65.29,
+       "referenceDeviationPct": 111.99
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "30167584036583558",
+        "priceImpactBps": 8766,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-1",
+         "executable": false,
+         "amountOut": "254693825350417757",
+         "priceImpactBps": 26,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 91.31,
+       "referenceDeviationPct": 746.3
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "30171686862199516",
+        "priceImpactBps": 9874,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1, pmm-19, pancake-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "1579061364877051360",
+         "priceImpactBps": 3815,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.13,
+       "referenceDeviationPct": 8361.81
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "symbol": "TSLAx",
+     "name": "Tesla xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 248.58,
+     "checkedAt": "2026-12-21T21:02:15.822Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "60346205119082424",
+        "priceImpactBps": 19,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "60346205119082424",
+         "priceImpactBps": 551,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 3.78,
+       "referenceDeviationPct": 5.77
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "179147950006363169",
+        "priceImpactBps": 2592,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "179147950006363169",
+         "priceImpactBps": 2987,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 41.08,
+       "referenceDeviationPct": 42.51
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "238012298493520931",
+        "priceImpactBps": 9016,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, uniswap-v4",
+         "executable": false,
+         "amountOut": "540700327422797254",
+         "priceImpactBps": 7883,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 93.31,
+       "referenceDeviationPct": 972.66
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+     "symbol": "TSLAon",
+     "name": "Tesla (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 153.93,
+     "checkedAt": "2026-12-21T21:02:18.389Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → WBNB → TSLAon (pancake-v2)",
+        "executable": true,
+        "amountOut": "495715382367770",
+        "priceImpactBps": 9920,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1",
+         "executable": false,
+         "amountOut": "63784369950552501",
+         "priceImpactBps": 21,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.65,
+       "referenceDeviationPct": 12775.69
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → WBNB → TSLAon (pancake-v2)",
+        "executable": true,
+        "amountOut": "498369262207362",
+        "priceImpactBps": 9973,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-1",
+         "executable": false,
+         "amountOut": "255113583214958231",
+         "priceImpactBps": 24,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.91,
+       "referenceDeviationPct": 51128.52
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → WBNB → TSLAon (pancake-v2)",
+        "executable": true,
+        "amountOut": "499170976156889",
+        "priceImpactBps": 9989,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1",
+         "executable": false,
+         "amountOut": "2551574591664100514",
+         "priceImpactBps": 22,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.99,
+       "referenceDeviationPct": 511362.43
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+     "symbol": "TSLAon",
+     "name": "Tesla (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 8113324.86,
+     "checkedAt": "2026-12-21T21:02:19.249Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAon (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "63410763456232646",
+        "priceImpactBps": 24,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "63410763456232646",
+         "priceImpactBps": 78,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.06,
+       "referenceDeviationPct": 0.66
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "251963452152608791",
+        "priceImpactBps": 14,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "251963452152608791",
+         "priceImpactBps": 138,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.25,
+       "referenceDeviationPct": 1.33
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → TSLAon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "2490079027865480356",
+        "priceImpactBps": 131,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "2508811741122211908",
+         "priceImpactBps": 186,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 4.48,
+       "referenceDeviationPct": 2.53
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x5b1910eaad6450e50f816082aa078c41f10c292f",
+     "symbol": "TSLAB",
+     "name": "Tesla (bStocks)",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1,
+     "poolsUsd": 2290780.27,
+     "checkedAt": "2026-12-21T21:02:21.732Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "63554199565213493",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, metric-propamm/uniswapv3",
+         "executable": false,
+         "amountOut": "63807992590234320",
+         "priceImpactBps": 11,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.52,
+       "referenceDeviationPct": 0.43
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "254215946259397974",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, pancake-v3, woofi-v3",
+         "executable": false,
+         "amountOut": "255123964875817077",
+         "priceImpactBps": 15,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.52,
+       "referenceDeviationPct": 0.43
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → TSLAB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "2542057226873601777",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "lista-v3, metric-propamm/flux-prop",
+         "executable": false,
+         "amountOut": "2552442190202407130",
+         "priceImpactBps": 7,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.53,
+       "referenceDeviationPct": 0.43
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "9JMgSynsVkKrDvKCf21npkAW5oacp7XcVYHigNBvmwT7",
+     "symbol": "bTSLA",
+     "name": "Backed Tesla Inc",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:02:22.722Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "Jupiter order quote failed (HTTP 400): Failed to get quotes"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "Jupiter order quote failed (HTTP 400): Failed to get quotes"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "Jupiter order quote failed (HTTP 400): Failed to get quotes"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+     "symbol": "TSLAx",
+     "name": "Tesla xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1,
+     "poolsUsd": 2477120.95,
+     "checkedAt": "2026-12-21T21:02:48.024Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsDo…HzoB via GoonFi V2",
+        "executable": true,
+        "amountOut": "6381416",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "6374694",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": 0.02
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsDo…HzoB via GoonFi V2",
+        "executable": true,
+        "amountOut": "25524053",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "25496610",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": 0.03
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsDo…HzoB via GoonFi V2",
+        "executable": true,
+        "amountOut": "255256102",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "254981539",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": 0.02
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo",
+     "symbol": "TSLAon",
+     "name": "Tesla (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:03:13.319Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → KeGv…ondo via Manifest",
+        "executable": true,
+        "amountOut": "48167228",
+        "priceImpactBps": 2433,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "63717697",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 81.94,
+       "referenceDeviationPct": 32.51
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → KeGv…ondo via Manifest",
+        "executable": true,
+        "amountOut": "102194586",
+        "priceImpactBps": 5986,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "254827410",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 93.34,
+       "referenceDeviationPct": 149.82
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → KeGv…ondo via Manifest",
+        "executable": true,
+        "amountOut": "131845040",
+        "priceImpactBps": 9482,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "2548714589",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.22,
+       "referenceDeviationPct": 1836.42
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "XAU",
+   "kind": "commodity",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0x21caef8a43163eea865baee23b9c2e327696a3bf",
+     "symbol": "XAUt",
+     "name": "Tether Gold",
+     "issuer": "tether",
+     "decimals": 6,
+     "multiplier": null,
+     "poolsUsd": 1384702.21,
+     "checkedAt": "2026-12-21T21:03:21.366Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → XAUt (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "6934",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "6935",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → XAUt (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "27737",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, metric-propamm/pancake-v3",
+         "executable": false,
+         "amountOut": "27726",
+         "priceImpactBps": 7,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → XAUt (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "277334",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/lista-v3, metric-propamm/pancake-v3, pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "277253",
+         "priceImpactBps": 8,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.15,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x68749665ff8d2d112fa859aa293f07a622782f38",
+     "symbol": "XAUT",
+     "name": "Tether Gold",
+     "issuer": "tether",
+     "decimals": 6,
+     "multiplier": null,
+     "poolsUsd": 8975438.26,
+     "checkedAt": "2026-12-21T21:03:22.383Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → USDT → XAUt (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "6937",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "ekubo-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "6954",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.08,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → USDT → XAUt (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "27748",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, uniswap-v4-fairflow",
+         "executable": false,
+         "amountOut": "27755",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.08,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → USDT → XAUt (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "277381",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, uniswap-v4-fairflow, ekubo-v3",
+         "executable": false,
+         "amountOut": "277487",
+         "priceImpactBps": 16,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.18,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x45804880de22913dafe09f4980848ece6ecbaf78",
+     "symbol": "PAXG",
+     "name": "PAX Gold",
+     "issuer": "paxos",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 14329180.55,
+     "checkedAt": "2026-12-21T21:03:24.928Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → PAXG (uniswap-v3 0.05%)",
+        "executable": true,
+        "amountOut": "6953416469191411",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "ekubo-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "6970348594916006",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.03,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → PAXG (uniswap-v3 0.05%)",
+        "executable": true,
+        "amountOut": "27813379741662850",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "27813379741662850",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.05,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → PAXG (uniswap-v3 0.05%)",
+        "executable": true,
+        "amountOut": "278099465795797909",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "278099465795797909",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P",
+     "symbol": "XAUt0",
+     "name": "Tether Gold",
+     "issuer": "tether",
+     "decimals": 6,
+     "multiplier": null,
+     "poolsUsd": 342335.89,
+     "checkedAt": "2026-12-21T21:03:36.500Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AymA…pU9P via Manifest, Meteora DLMM",
+        "executable": true,
+        "amountOut": "6940",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "6933",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.05,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AymA…pU9P via Manifest, Meteora DLMM",
+        "executable": true,
+        "amountOut": "27760",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "27734",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.05,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AymA…pU9P via Raydium CLMM",
+        "executable": true,
+        "amountOut": "277460",
+        "priceImpactBps": 4,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "277328",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.18,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW",
+     "symbol": "PAXG",
+     "name": "PAX Gold",
+     "issuer": "paxos",
+     "decimals": 6,
+     "multiplier": null,
+     "poolsUsd": 5554.82,
+     "checkedAt": "2026-12-21T21:03:55.458Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5GgR…wSwW via Whirlpool",
+        "executable": true,
+        "amountOut": "6950",
+        "priceImpactBps": 9,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "6947",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.1,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5GgR…wSwW via Whirlpool",
+        "executable": true,
+        "amountOut": "27796",
+        "priceImpactBps": 11,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "27783",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.11,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5GgR…wSwW via Raydium CLMM, Whirlpool",
+        "executable": true,
+        "amountOut": "277815",
+        "priceImpactBps": 16,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "277770",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.2,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "AAPL",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0x14c3abf95cb9c93a8b82c1cdcb76d72cb87b2d4c",
+     "symbol": "AAPLon",
+     "name": "Apple (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 10621.85,
+     "checkedAt": "2026-12-21T21:04:03.650Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → AAPLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "72278774617201273",
+        "priceImpactBps": 11,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "72686722193457613",
+         "priceImpactBps": 19,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.19,
+       "referenceDeviationPct": 1.15
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → AAPLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "288217089101344827",
+        "priceImpactBps": 42,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "289820009900167071",
+         "priceImpactBps": 26,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.79,
+       "referenceDeviationPct": 1.47
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → AAPLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "2778604676404986184",
+        "priceImpactBps": 399,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, kipseli-prop, community-v3",
+         "executable": false,
+         "amountOut": "2843597598214896961",
+         "priceImpactBps": 238,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 9.41,
+       "referenceDeviationPct": 5.25
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9d275685dc284c8eb1c79f6aba7a63dc75ec890a",
+     "symbol": "AAPLx",
+     "name": "Apple xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:04:05.024Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "12735206909092713",
+         "priceImpactBps": 8251,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "49756591234064360",
+         "priceImpactBps": 8291,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "419274727318935026",
+         "priceImpactBps": 8560,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x431a3bee82e2ca41e49895cbece5bb0f76a89b7a",
+     "symbol": "AAPLB",
+     "name": "Apple (bStocks)",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1.00113542417086,
+     "poolsUsd": 452438.58,
+     "checkedAt": "2026-12-21T21:04:05.281Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → AAPLB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "73009648767950594",
+        "priceImpactBps": 6,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswapv3",
+         "executable": false,
+         "amountOut": "73011529045968411",
+         "priceImpactBps": 6,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.16,
+       "referenceDeviationPct": 0.14
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → AAPLB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "291663320528728989",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswapv3",
+         "executable": false,
+         "amountOut": "291977938456164016",
+         "priceImpactBps": 7,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.46,
+       "referenceDeviationPct": 0.27
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → AAPLB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "2915697355287316842",
+        "priceImpactBps": 4,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/lista-v3, uniswapv3, pancake-infinity-cl, metric-propamm/pancake-v3",
+         "executable": false,
+         "amountOut": "2918235897843059577",
+         "priceImpactBps": 13,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.59,
+       "referenceDeviationPct": 0.3
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x390a684ef9cade28a7ad0dfa61ab1eb3842618c4",
+     "symbol": "AAPLon",
+     "name": "Apple (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 32.19,
+     "checkedAt": "2026-12-21T21:04:08.140Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLon (pancake-v2)",
+        "executable": true,
+        "amountOut": "48625876770847",
+        "priceImpactBps": 9984,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19, pmm-1, pancake-v3",
+         "executable": false,
+         "amountOut": "72169190650531675",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.94,
+       "referenceDeviationPct": 150254.46
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLon (pancake-v2)",
+        "executable": true,
+        "amountOut": "48648277659273",
+        "priceImpactBps": 9989,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1, pancake-v3",
+         "executable": false,
+         "amountOut": "284406335029707615",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.98,
+       "referenceDeviationPct": 601040.89
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLon (pancake-v2)",
+        "executable": true,
+        "amountOut": "48655001951003",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1, pmm-19/lista-v3, pancake-infinity-cl, pancake-v3, tempest-prop, uniswap-v4",
+         "executable": false,
+         "amountOut": "2185396241674696697",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 6010478.15
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x9d275685dc284c8eb1c79f6aba7a63dc75ec890a",
+     "symbol": "AAPLx",
+     "name": "Apple xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:04:10.705Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLx (pancake-v2)",
+        "executable": true,
+        "amountOut": "6810949635020",
+        "priceImpactBps": 9989,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "14040839628928738",
+         "priceImpactBps": 4316,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.99,
+       "referenceDeviationPct": 1073335.82
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLx (pancake-v2)",
+        "executable": true,
+        "amountOut": "6811564854738",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "55023437217140990",
+         "priceImpactBps": 4432,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 4293255.46
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v2",
+        "router": "USDC → USDT → AAPLx (pancake-v2)",
+        "executable": true,
+        "amountOut": "6811749442327",
+        "priceImpactBps": 9990,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/lista-v3, pancake-infinity-cl, uniswap-v4",
+         "executable": false,
+         "amountOut": "448347035049308444",
+         "priceImpactBps": 5463,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 42932291.14
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo",
+     "symbol": "AAPLon",
+     "name": "Apple (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:04:24.951Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 123m…ondo via Manifest",
+        "executable": true,
+        "amountOut": "19867912",
+        "priceImpactBps": 7282,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "72711619",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 76.16,
+       "referenceDeviationPct": 267.99
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 123m…ondo via Manifest",
+        "executable": true,
+        "amountOut": "78870602",
+        "priceImpactBps": 7303,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "290865862",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 76.34,
+       "referenceDeviationPct": 270.79
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 123m…ondo via Manifest",
+        "executable": true,
+        "amountOut": "93916057",
+        "priceImpactBps": 9679,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "2908993940",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 97.18,
+       "referenceDeviationPct": 3013.89
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+     "symbol": "AAPLx",
+     "name": "Apple xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1.0038023030588032,
+     "poolsUsd": 549177.27,
+     "checkedAt": "2026-12-21T21:04:50.266Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsbE…JzJp via Byreal",
+        "executable": true,
+        "amountOut": "7288966",
+        "priceImpactBps": 21,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "7281687",
+         "priceImpactBps": 4,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.03,
+       "referenceDeviationPct": -0.08
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsbE…JzJp via Whirlpool",
+        "executable": true,
+        "amountOut": "29147275",
+        "priceImpactBps": 26,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "29120990",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.06,
+       "referenceDeviationPct": -0.05
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsbE…JzJp via Whirlpool",
+        "executable": true,
+        "amountOut": "291148980",
+        "priceImpactBps": 40,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "291001223",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.28,
+       "referenceDeviationPct": 0.06
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "COIN",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0x364f210f430ec2448fc68a49203040f6124096f0",
+     "symbol": "COINx",
+     "name": "Coinbase xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:04:57.159Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "28721221999168803",
+         "priceImpactBps": 8883,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "111109927017354299",
+         "priceImpactBps": 8920,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "796884712055458893",
+         "priceImpactBps": 9225,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xbbcb0356bb9e6b3faa5cbf9e5f36185d53403ac9",
+     "symbol": "bCOIN",
+     "name": "Backed Coinbase Global",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:04:58.948Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x364f210f430ec2448fc68a49203040f6124096f0",
+     "symbol": "COINx",
+     "name": "Coinbase xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:04:59.240Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "102950976559651166",
+        "priceImpactBps": 6313,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "102955597737399842",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 84.17,
+       "referenceDeviationPct": 149.55
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "105673976684950097",
+        "priceImpactBps": 9049,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswap-v4",
+         "executable": false,
+         "amountOut": "107614036976775908",
+         "priceImpactBps": 4699,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 96.04,
+       "referenceDeviationPct": 872.48
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "105677940191634626",
+        "priceImpactBps": 9900,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3, pancake-infinity-cl, uniswap-v4, metric-propamm/tempest-prop",
+         "executable": false,
+         "amountOut": "839089071104350990",
+         "priceImpactBps": 5867,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.6,
+       "referenceDeviationPct": 9624.45
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf042cfa86cf1d598a75bdb55c3507a1f39f9493b",
+     "symbol": "COINon",
+     "name": "Coinbase (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:05:01.611Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_SELL_ROUTE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → COINon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "17127881796329700",
+        "priceImpactBps": 8650,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "ekubo-v3, ringswap",
+         "executable": false,
+         "amountOut": "256452413043070251",
+         "priceImpactBps": 28,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": 1399.98
+      },
+      {
+       "usd": 100,
+       "status": "NO_SELL_ROUTE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → COINon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "17127881796329700",
+        "priceImpactBps": 9661,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "ekubo-v3, ringswap",
+         "executable": false,
+         "amountOut": "1024635796661028111",
+         "priceImpactBps": 65,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": 5899.92
+      },
+      {
+       "usd": 1000,
+       "status": "NO_SELL_ROUTE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → COINon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "17127881796329700",
+        "priceImpactBps": 9965,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap",
+         "executable": false,
+         "amountOut": "10230592843865744995",
+         "priceImpactBps": 80,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": 59899.21
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x585bde7c54abb5ccd7791f923d6c2187635f3952",
+     "symbol": "COINB",
+     "name": "Coinbase",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1,
+     "poolsUsd": 6516.94,
+     "checkedAt": "2026-12-21T21:05:02.517Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "184124197893331490",
+        "priceImpactBps": 56,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, sheepdex-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "254242094101386802",
+         "priceImpactBps": 125,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.98,
+       "referenceDeviationPct": 39.53
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "724527680931915693",
+        "priceImpactBps": 217,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, sheepdex-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "1009647861952064183",
+         "priceImpactBps": 181,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 41.84
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → COINB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "6213576808926922875",
+        "priceImpactBps": 668,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-13/uniswapv3, pmm-19/lista-v3, pancake-infinity-cl, sheepdex-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "9530499833655758559",
+         "priceImpactBps": 744,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 65.39
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xbbcb0356bb9e6b3faa5cbf9e5f36185d53403ac9",
+     "symbol": "bCOIN",
+     "name": "Backed Coinbase Global",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:05:03.613Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xf8589b526fdd65f7f301c605a6e04f0f1b4b3620",
+     "symbol": "COINon",
+     "name": "Coinbase (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:05:04.786Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pancake-infinity-cl, uniswapv3",
+         "executable": false,
+         "amountOut": "254539979160299427",
+         "priceImpactBps": 326,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, sheepdex-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "1010844477932158768",
+         "priceImpactBps": 381,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-1/pancake, pmm-13/uniswapv3, pancake, sheepdex-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "9386194459679558749",
+         "priceImpactBps": 1079,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+     "symbol": "COINx",
+     "name": "Coinbase xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1,
+     "poolsUsd": 1070977.15,
+     "checkedAt": "2026-12-21T21:05:19.770Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs7Z…PxNu via BisonFi, Whirlpool",
+        "executable": true,
+        "amountOut": "25663621",
+        "priceImpactBps": 14,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "25646593",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.34,
+       "referenceDeviationPct": 0.11
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs7Z…PxNu via BisonFi, Whirlpool",
+        "executable": true,
+        "amountOut": "102643022",
+        "priceImpactBps": 15,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "102608958",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.39,
+       "referenceDeviationPct": 0.12
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs7Z…PxNu via Scorch, Whirlpool",
+        "executable": true,
+        "amountOut": "1025075310",
+        "priceImpactBps": 28,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1026271653",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.69,
+       "referenceDeviationPct": 0.25
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "5u6KDiNJXxX4rGMfYT4BApZQC5CuDNrG6MHkwp1ondo",
+     "symbol": "COINon",
+     "name": "Coinbase (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:05:45.076Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5u6K…ondo via Manifest",
+        "executable": true,
+        "amountOut": "154149977",
+        "priceImpactBps": 4005,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "256615849",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.92,
+       "referenceDeviationPct": 66.67
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5u6K…ondo via Manifest",
+        "executable": true,
+        "amountOut": "161803038",
+        "priceImpactBps": 8427,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1026463395",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.98,
+       "referenceDeviationPct": 535.13
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 5u6K…ondo via Manifest",
+        "executable": true,
+        "amountOut": "218039439",
+        "priceImpactBps": 9788,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "10264633942",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 100,
+       "referenceDeviationPct": 4613.18
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "QQQ",
+   "kind": "etf",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0xa753a7395cae905cd615da0b82a53e0560f250af",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:05:52.681Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "3761564897315753",
+         "priceImpactBps": 8980,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "14398828032676350",
+         "priceImpactBps": 9024,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "109993204880617682",
+         "priceImpactBps": 9253,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xa753a7395cae905cd615da0b82a53e0560f250af",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:05:53.776Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, kyberswap-limit-order-v2/pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "7127780718537585",
+         "priceImpactBps": 4255,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, kyberswap-limit-order-v2/pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "28511045550405643",
+         "priceImpactBps": 4241,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19, kyberswap-limit-order-v2, pancake-infinity-cl, uniswap-v4",
+         "executable": false,
+         "amountOut": "265897782345919409",
+         "priceImpactBps": 4649,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0e397938c1aa0680954093495b70a9f5e2249aba",
+     "symbol": "QQQon",
+     "name": "Invesco QQQ (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 33036.4,
+     "checkedAt": "2026-12-21T21:05:55.879Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → QQQon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "1548924465812787",
+        "priceImpactBps": 9578,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, uniswapv3",
+         "executable": false,
+         "amountOut": "36582100596923363",
+         "priceImpactBps": 24,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 96.05,
+       "referenceDeviationPct": 2280.91
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → QQQon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "1548924465812787",
+        "priceImpactBps": 9895,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "145678592697951732",
+         "priceImpactBps": 92,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.01,
+       "referenceDeviationPct": 9423.64
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → QQQon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "1548924465812787",
+        "priceImpactBps": 9989,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "1451256620066212580",
+         "priceImpactBps": 106,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.9,
+       "referenceDeviationPct": 95136.37
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x0cde6936d305d5b34667fc46425e852efd73559a",
+     "symbol": "QQQon",
+     "name": "Invesco QQQ (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 1958.9,
+     "checkedAt": "2026-12-21T21:05:56.624Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → QQQon (pancake-v3 1%)",
+        "executable": true,
+        "amountOut": "36478677288175465",
+        "priceImpactBps": 12,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3",
+         "executable": false,
+         "amountOut": "36478677288175465",
+         "priceImpactBps": 76,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.22,
+       "referenceDeviationPct": 1.1
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → QQQon (pancake-v3 1%)",
+        "executable": true,
+        "amountOut": "145400099230895645",
+        "priceImpactBps": 47,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3",
+         "executable": false,
+         "amountOut": "145400099230895645",
+         "priceImpactBps": 106,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.9,
+       "referenceDeviationPct": 1.45
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → QQQon (pancake-v3 1%)",
+        "executable": true,
+        "amountOut": "985319715056119954",
+        "priceImpactBps": 3255,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pmm-19/uniswap-v4, uniswap-v4, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "1236116679083850301",
+         "priceImpactBps": 1589,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 35.97,
+       "referenceDeviationPct": 49.71
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x205812cdbed920aff76c6580abd681a46d11efc7",
+     "symbol": "QQQB",
+     "name": "Invesqo QQQ",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1.00194967530773,
+     "poolsUsd": 2303786.92,
+     "checkedAt": "2026-12-21T21:05:59.883Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → QQQB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "36806801822591089",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-1/pancake-v3, pancake-infinity-cl-fairflow, pancake-v3",
+         "executable": false,
+         "amountOut": "36814797142361945",
+         "priceImpactBps": 1,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.04,
+       "referenceDeviationPct": 0.19
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → QQQB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "147222349596497608",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, metric-propamm/pancake-v3",
+         "executable": false,
+         "amountOut": "147254989005771264",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.05,
+       "referenceDeviationPct": 0.2
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → QQQB (pancake-v3 0.01%/0.01%)",
+        "executable": true,
+        "amountOut": "1471639332231354207",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, metric-propamm/pancake-v3",
+         "executable": false,
+         "amountOut": "1472324669805996295",
+         "priceImpactBps": 4,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": 0.24
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1.004680009583203,
+     "poolsUsd": 2569207.8,
+     "checkedAt": "2026-12-21T21:06:14.609Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs8S…mWHZ via Whirlpool",
+        "executable": true,
+        "amountOut": "3667162",
+        "priceImpactBps": 35,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "3666442",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": 0.1
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs8S…mWHZ via Raydium CLMM",
+        "executable": true,
+        "amountOut": "14667295",
+        "priceImpactBps": 36,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "14665769",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.15,
+       "referenceDeviationPct": 0.1
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xs8S…mWHZ via Raydium CLMM",
+        "executable": true,
+        "amountOut": "146659610",
+        "priceImpactBps": 37,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "146649078",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.22,
+       "referenceDeviationPct": 0.11
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "HrYNm6jTQ71LoFphjVKBTdAE4uja7WsmLG8VxB8ondo",
+     "symbol": "QQQon",
+     "name": "Invesco QQQ (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:06:39.947Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → HrYN…ondo via Manifest",
+        "executable": true,
+        "amountOut": "21746380",
+        "priceImpactBps": 4083,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "36638393",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 43.58,
+       "referenceDeviationPct": 69.61
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → HrYN…ondo via Manifest",
+        "executable": true,
+        "amountOut": "57992444",
+        "priceImpactBps": 6055,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "146562458",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 63.25,
+       "referenceDeviationPct": 154.4
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → HrYN…ondo via Manifest",
+        "executable": true,
+        "amountOut": "81534612",
+        "priceImpactBps": 9445,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1465907712",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 94.87,
+       "referenceDeviationPct": 1709.45
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "MSTR",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
+     "symbol": "MSTRx",
+     "name": "MicroStrategy xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:06:48.843Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "127583278843208033",
+        "priceImpactBps": 6693,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "127563978738391598",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 91.27,
+       "referenceDeviationPct": 235.61
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "133959818656048869",
+        "priceImpactBps": 9127,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "133959815727388537",
+         "priceImpactBps": 4688,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 97.82,
+       "referenceDeviationPct": 1178.56
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRx (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "133964061446982385",
+        "priceImpactBps": 9907,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "1081340561313488257",
+         "priceImpactBps": 5712,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.78,
+       "referenceDeviationPct": 12685.18
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
+     "symbol": "MSTRx",
+     "name": "MicroStrategy xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 67.37,
+     "checkedAt": "2026-12-21T21:06:49.099Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → MSTRx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "204104542163133765",
+        "priceImpactBps": 4440,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, dodo-dpp",
+         "executable": false,
+         "amountOut": "364286322812090365",
+         "priceImpactBps": 1485,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 61.73,
+       "referenceDeviationPct": 109.79
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → MSTRx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "349920600563578499",
+        "priceImpactBps": 7611,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, dodo-dpp",
+         "executable": false,
+         "amountOut": "1341967944470469041",
+         "priceImpactBps": 2163,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 86.55,
+       "referenceDeviationPct": 389.47
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → MSTRx (uniswap-v3 0.3%)",
+        "executable": true,
+        "amountOut": "445376062729062224",
+        "priceImpactBps": 9688,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, dodo-dpp, uniswap-v4",
+         "executable": false,
+         "amountOut": "4346984079946125123",
+         "priceImpactBps": 7460,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 98.47,
+       "referenceDeviationPct": 3745.64
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xcabd955322dfbf94c084929ac5e9eca3feb5556f",
+     "symbol": "MSTRon",
+     "name": "MicroStrategy (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 1533.67,
+     "checkedAt": "2026-12-21T21:06:50.214Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap",
+         "executable": false,
+         "amountOut": "427901468274733220",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3, ringswap",
+         "executable": false,
+         "amountOut": "1710982372542478747",
+         "priceImpactBps": 3,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "goliath-prop, ringswap",
+         "executable": false,
+         "amountOut": "17046512916143147618",
+         "priceImpactBps": 43,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xac28c9178acc8ba4a11a29e013a3a2627086e422",
+     "symbol": "bMSTR",
+     "name": "Backed MicroStrategy Inc",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:06:51.946Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xe87afb3076aeb0f9b14e368de8145ae6a2826a14",
+     "symbol": "MSTRB",
+     "name": "Strategy Inc.",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1,
+     "poolsUsd": 200750.89,
+     "checkedAt": "2026-12-21T21:06:52.151Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "426777803012146823",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19",
+         "executable": false,
+         "amountOut": "427409281596237376",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.54,
+       "referenceDeviationPct": 0.33
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "1706499461693622638",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19",
+         "executable": false,
+         "amountOut": "1709866177898915700",
+         "priceImpactBps": 11,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.61,
+       "referenceDeviationPct": 0.37
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → MSTRB (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "16991929151853634029",
+        "priceImpactBps": 48,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, pmm-19/pancake-v3",
+         "executable": false,
+         "amountOut": "17095740209847667773",
+         "priceImpactBps": 3,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.46,
+       "referenceDeviationPct": 0.8
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x7313ea16493b2f55054df0131a3a14b043ec8992",
+     "symbol": "MSTRon",
+     "name": "MicroStrategy (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 0,
+     "checkedAt": "2026-12-21T21:06:53.285Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, uniswapv3, pmm-1",
+         "executable": false,
+         "amountOut": "427560205918994559",
+         "priceImpactBps": 23,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-infinity-cl, uniswapv3, pmm-1",
+         "executable": false,
+         "amountOut": "1710135283134502464",
+         "priceImpactBps": 16,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, metric-propamm/tempest-prop, pmm-1",
+         "executable": false,
+         "amountOut": "17099626152143369728",
+         "priceImpactBps": 21,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+     "symbol": "MSTRx",
+     "name": "MicroStrategy xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1,
+     "poolsUsd": 1078278.71,
+     "checkedAt": "2026-12-21T21:07:09.488Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsP7…xxyZ via Raydium CLMM",
+        "executable": true,
+        "amountOut": "42761399",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "42718638",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.18,
+       "referenceDeviationPct": 0.13
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsP7…xxyZ via Raydium CLMM",
+        "executable": true,
+        "amountOut": "170952148",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "170798836",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.17,
+       "referenceDeviationPct": 0.19
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsP7…xxyZ via BisonFi, Meteora DLMM",
+        "executable": true,
+        "amountOut": "1704287132",
+        "priceImpactBps": 65,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1706374886",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.46,
+       "referenceDeviationPct": 0.5
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "FSz4ouiqXpHuGPcpacZfTzbMjScoj5FfzHkiyu2ondo",
+     "symbol": "MSTRon",
+     "name": "MicroStrategy (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:07:34.776Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → FSz4…ondo via Manifest",
+        "executable": true,
+        "amountOut": "59536850",
+        "priceImpactBps": 8565,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "426777730",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 88.22,
+       "referenceDeviationPct": 619.2
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → FSz4…ondo via Manifest",
+        "executable": true,
+        "amountOut": "60040843",
+        "priceImpactBps": 9638,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "1707110920",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 97.05,
+       "referenceDeviationPct": 2752.65
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → FSz4…ondo via Manifest",
+        "executable": true,
+        "amountOut": "66088755",
+        "priceImpactBps": 9960,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "17071109199",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 99.7,
+       "referenceDeviationPct": 25815.97
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "GOOGL",
+   "kind": "stock",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0xebee37aaf2905b7bda7e3b928043862e982e8f32",
+     "symbol": "bGOOGL",
+     "name": "Backed Alphabet Inc",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:07:41.256Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+     "symbol": "GOOGLx",
+     "name": "Alphabet xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:07:42.691Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "12632631014979490",
+         "priceImpactBps": 8534,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "35370127803226930",
+         "priceImpactBps": 8974,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, ekubo-v3",
+         "executable": false,
+         "amountOut": "133194309063927655",
+         "priceImpactBps": 9614,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x3f53de71c126bdabae20f9cd64848d317f6c3238",
+     "symbol": "GOOGLB",
+     "name": "Alphabet",
+     "issuer": "bstocks",
+     "decimals": 18,
+     "multiplier": 1.0010209157926633,
+     "poolsUsd": 986465.13,
+     "checkedAt": "2026-12-21T21:07:45.567Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "85998098164954601",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "85958682103758586",
+         "priceImpactBps": 19,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.12,
+       "referenceDeviationPct": 0.14
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "343981964286793914",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/liquidfi-prop, pancake-v3",
+         "executable": false,
+         "amountOut": "344030648611475837",
+         "priceImpactBps": 13,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": 0.14
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLB (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "3438569098992383866",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, metric-propamm/pancake-v3",
+         "executable": false,
+         "amountOut": "3439501753730214535",
+         "priceImpactBps": 9,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.2,
+       "referenceDeviationPct": 0.18
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xba47214edd2bb43099611b208f75e4b42fdcfedc",
+     "symbol": "GOOGLon",
+     "name": "Alphabet Class A (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 237728.31,
+     "checkedAt": "2026-12-21T21:07:45.642Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → GOOGLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "84834708578009335",
+        "priceImpactBps": 3,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "85820968987299428",
+         "priceImpactBps": 14,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.04,
+       "referenceDeviationPct": 1.51
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → GOOGLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "339057064694309276",
+        "priceImpactBps": 12,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "341413087937520683",
+         "priceImpactBps": 73,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.21,
+       "referenceDeviationPct": 1.6
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → GOOGLon (uniswap-v3 1%)",
+        "executable": true,
+        "amountOut": "3357921514355537489",
+        "priceImpactBps": 108,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, uniswapv3, community-v3",
+         "executable": false,
+         "amountOut": "3376835422898606292",
+         "priceImpactBps": 182,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 4.08,
+       "referenceDeviationPct": 2.58
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+     "symbol": "GOOGLx",
+     "name": "Alphabet xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 404.21,
+     "checkedAt": "2026-12-21T21:07:46.702Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "83440411405284977",
+         "priceImpactBps": 447,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/liquidfi-prop, pancake-v3, uniswap-v4",
+         "executable": false,
+         "amountOut": "302227709869896133",
+         "priceImpactBps": 1345,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, lunarbase, uniswap-v4, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "833923540187751471",
+         "priceImpactBps": 7609,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x091fc7778e6932d4009b087b191d1ee3bac5729a",
+     "symbol": "GOOGLon",
+     "name": "Alphabet Class A (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 1163.1,
+     "checkedAt": "2026-12-21T21:07:49.571Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "84371022087294839",
+        "priceImpactBps": 26,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-v3",
+         "executable": false,
+         "amountOut": "84382613065946132",
+         "priceImpactBps": 213,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.51,
+       "referenceDeviationPct": 2.05
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "334895401273589445",
+        "priceImpactBps": 103,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/liquidfi-prop, pancake-v3",
+         "executable": false,
+         "amountOut": "334942595921996083",
+         "priceImpactBps": 288,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 3.98,
+       "referenceDeviationPct": 2.84
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → GOOGLon (pancake-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "2225799644072106663",
+        "priceImpactBps": 3422,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, pancake-v3, tempest-prop, uniswap-v4, uniswapv3",
+         "executable": false,
+         "amountOut": "3034708133622002943",
+         "priceImpactBps": 1217,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 58.45,
+       "referenceDeviationPct": 54.73
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+     "symbol": "GOOGLx",
+     "name": "Alphabet xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1.0029181453141018,
+     "poolsUsd": 2076007.09,
+     "checkedAt": "2026-12-21T21:08:04.284Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsCP…q6aN via Whirlpool",
+        "executable": true,
+        "amountOut": "8577186",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "8568860",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.07,
+       "referenceDeviationPct": 0.09
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsCP…q6aN via Whirlpool",
+        "executable": true,
+        "amountOut": "34307560",
+        "priceImpactBps": 9,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "34275490",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.08,
+       "referenceDeviationPct": 0.09
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → XsCP…q6aN via Whirlpool",
+        "executable": true,
+        "amountOut": "342918185",
+        "priceImpactBps": 14,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "342782495",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.2,
+       "referenceDeviationPct": 0.14
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "bbahNA5vT9WJeYft8tALrH1LXWffjwqVoUbqYa1ondo",
+     "symbol": "GOOGLon",
+     "name": "Alphabet Class A (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:08:29.580Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → bbah…ondo via Whirlpool, Meteora DLMM",
+        "executable": true,
+        "amountOut": "85634247",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "85712745",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.23,
+       "referenceDeviationPct": 0.54
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → bbah…ondo via Whirlpool, Meteora DLMM",
+        "executable": true,
+        "amountOut": "342480344",
+        "priceImpactBps": 6,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "342870398",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.27,
+       "referenceDeviationPct": 0.56
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → bbah…ondo via Whirlpool, Meteora DLMM",
+        "executable": true,
+        "amountOut": "3383597157",
+        "priceImpactBps": 126,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "3428663398",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.95,
+       "referenceDeviationPct": 1.79
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "GLD",
+   "kind": "etf",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0x423d42e505e64f99b6e277eb7ed324cc5606f139",
+     "symbol": "GLDon",
+     "name": "SPDR Gold Shares (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:08:35.744Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "65807169068855043",
+         "priceImpactBps": 1283,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "220760400274652568",
+         "priceImpactBps": 2683,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "811855296218247509",
+         "priceImpactBps": 7310,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0xfa9a1e901085e269f6d428f79cd5252d8b919344",
+     "symbol": "GLDon",
+     "name": "SPDR Gold Shares (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 3984.07,
+     "checkedAt": "2026-12-21T21:08:36.929Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswapv3",
+         "executable": false,
+         "amountOut": "73958395457794767",
+         "priceImpactBps": 142,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswapv3",
+         "executable": false,
+         "amountOut": "294842481507851385",
+         "priceImpactBps": 175,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, uniswapv3",
+         "executable": false,
+         "amountOut": "2834374434797264125",
+         "priceImpactBps": 559,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x2380f2673c640fb67e2d6b55b44c62f0e0e69da9",
+     "symbol": "GLDx",
+     "name": "Gold xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:08:37.968Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "13388374977221221",
+         "priceImpactBps": 8225,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "51790505505092675",
+         "priceImpactBps": 8284,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4",
+         "executable": false,
+         "amountOut": "375590441899395977",
+         "priceImpactBps": 8755,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "bsc",
+     "address": "0x2380f2673c640fb67e2d6b55b44c62f0e0e69da9",
+     "symbol": "GLDx",
+     "name": "Gold xStock",
+     "issuer": "xstocks",
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:08:38.768Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, uniswap-v4",
+         "executable": false,
+         "amountOut": "11665919516098814",
+         "priceImpactBps": 4013,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "42102480912985917",
+         "priceImpactBps": 4598,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, uniswap-v4",
+         "executable": false,
+         "amountOut": "285984954072613655",
+         "priceImpactBps": 6330,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "hWfiw4mcxT8rnNFkk6fsCQSxoxgZ9yVhB6tyeVcondo",
+     "symbol": "GLDon",
+     "name": "SPDR Gold Shares (Ondo Tokenized)",
+     "issuer": "ondo",
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:08:59.071Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → hWfi…ondo via Manifest",
+        "executable": true,
+        "amountOut": "53310235",
+        "priceImpactBps": 2924,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "75300213",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 32.44,
+       "referenceDeviationPct": 41.5
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → hWfi…ondo via Manifest",
+        "executable": true,
+        "amountOut": "213240940",
+        "priceImpactBps": 2924,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "301309317",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 33.8,
+       "referenceDeviationPct": 41.5
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → hWfi…ondo via Manifest",
+        "executable": true,
+        "amountOut": "447151824",
+        "priceImpactBps": 8516,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "jupiterz",
+         "executable": false,
+         "amountOut": "3014009824",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 86.18,
+       "referenceDeviationPct": 574.82
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+     "symbol": "GLDx",
+     "name": "Gold xStock",
+     "issuer": "xstocks",
+     "decimals": 8,
+     "multiplier": 1,
+     "poolsUsd": 913729.47,
+     "checkedAt": "2026-12-21T21:09:24.411Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsv9…D3re via Whirlpool",
+        "executable": true,
+        "amountOut": "7541435",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "7535208",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.06,
+       "referenceDeviationPct": 0.03
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsv9…D3re via Whirlpool",
+        "executable": true,
+        "amountOut": "30163785",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "30135164",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.04,
+       "referenceDeviationPct": 0.04
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Xsv9…D3re via Raydium CLMM",
+        "executable": true,
+        "amountOut": "301555548",
+        "priceImpactBps": 3,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "301369520",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.14,
+       "referenceDeviationPct": 0.06
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "LINK",
+   "kind": "crypto",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd",
+     "symbol": "LINK",
+     "name": "ChainLink Token",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 978424.34,
+     "checkedAt": "2026-12-21T21:09:32.208Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → LINK (pancake-v3 0.05%/0.25%)",
+        "executable": true,
+        "amountOut": "3269559132086963674",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pancake",
+         "executable": false,
+         "amountOut": "3272107027959305943",
+         "priceImpactBps": 16,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.51,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → LINK (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "13074720639571687299",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, metric-propamm/pancake-v3, pancake-v3",
+         "executable": false,
+         "amountOut": "13076498380420265791",
+         "priceImpactBps": 25,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.55,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → LINK (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "130567553109488554972",
+        "priceImpactBps": 16,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, metric-propamm/pancake-v3, pancake-v3, pancake, pancake-infinity-cl",
+         "executable": false,
+         "amountOut": "130705881070973253467",
+         "priceImpactBps": 38,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.82,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x514910771af9ca656af840dff83e8264ecf986ca",
+     "symbol": "LINK",
+     "name": "ChainLink Token",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 18964536.21,
+     "checkedAt": "2026-12-21T21:09:32.466Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → LINK (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "3273082967144349752",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "3272557356964536895",
+         "priceImpactBps": 6,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → LINK (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "13091334160188313326",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "13087389932429611118",
+         "priceImpactBps": 11,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.14,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → LINK (uniswap-v3 0.05%/0.05%)",
+        "executable": true,
+        "amountOut": "130856785941104547733",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "metric-propamm/jolt-prop",
+         "executable": false,
+         "amountOut": "131001072452909773365",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.27,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "LinkhB3afbBKb2EQQu7s7umdZceV3wcvAUJhQAfQ23L",
+     "symbol": "LINK",
+     "name": "Chainlink Token",
+     "issuer": null,
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": 70198.76,
+     "checkedAt": "2026-12-21T21:09:47.631Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Link…Q23L via Raydium CLMM",
+        "executable": true,
+        "amountOut": "3263430109",
+        "priceImpactBps": 43,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "3260166679",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.4,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Link…Q23L via BisonFi, Whirlpool",
+        "executable": true,
+        "amountOut": "13018778683",
+        "priceImpactBps": 69,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "13018120933",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.73,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → Link…Q23L via BisonFi, Whirlpool",
+        "executable": true,
+        "amountOut": "129235974578",
+        "priceImpactBps": 142,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "129269767880",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 1.86,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "AAVE",
+   "kind": "crypto",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0xfb6115445bff7b52feb98650c87f44907e58f802",
+     "symbol": "AAVE",
+     "name": "Aave Token",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 191297.28,
+     "checkedAt": "2026-12-21T21:09:51.656Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → AAVE (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "274455961715722136",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3",
+         "executable": false,
+         "amountOut": "274455961715722136",
+         "priceImpactBps": 10,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.14,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → AAVE (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "1097469392903576110",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/pancake-infinity-cl, lunarbase, pancake-v3",
+         "executable": false,
+         "amountOut": "1097520502405106984",
+         "priceImpactBps": 5,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.21,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → AAVE (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "10932337295047438782",
+        "priceImpactBps": 43,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-19/uniswap-v4, pancake-infinity-cl, lunarbase, pancake-v3, uniswapv3",
+         "executable": false,
+         "amountOut": "10945434218760968193",
+         "priceImpactBps": 32,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.97,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9",
+     "symbol": "AAVE",
+     "name": "Aave",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 8084346.55,
+     "checkedAt": "2026-12-21T21:09:51.930Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → AAVE (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "274606839071005453",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "274491160205308791",
+         "priceImpactBps": 10,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → AAVE (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "1098320550237314392",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswap-v4, uniswapv3",
+         "executable": false,
+         "amountOut": "1098405640710141753",
+         "priceImpactBps": 6,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.15,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → AAVE (uniswap-v3 0.05%/0.05%)",
+        "executable": true,
+        "amountOut": "10973559068041816057",
+        "priceImpactBps": 8,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "jolt-prop",
+         "executable": false,
+         "amountOut": "10981004475146838016",
+         "priceImpactBps": 12,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.3,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "AavE1kKKnesPw4MuRJmJ9jZs9QzEE8CPxQ3ViczUDfc1",
+     "symbol": "AAVE",
+     "name": "Aave",
+     "issuer": null,
+     "decimals": 8,
+     "multiplier": null,
+     "poolsUsd": 73818.27,
+     "checkedAt": "2026-12-21T21:10:06.731Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AavE…Dfc1 via Denali",
+        "executable": true,
+        "amountOut": "27431697",
+        "priceImpactBps": 10,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "27404522",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.11,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AavE…Dfc1 via Denali",
+        "executable": true,
+        "amountOut": "109743055",
+        "priceImpactBps": 8,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "109615900",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.12,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → AavE…Dfc1 via Denali",
+        "executable": true,
+        "amountOut": "1096280058",
+        "priceImpactBps": 19,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "1096422480",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.64,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "WETH",
+   "kind": "crypto",
+   "tokens": [
+    {
+     "chain": "ethereum",
+     "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+     "symbol": "WETH",
+     "name": "Wrapped Ether",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 242735515.3,
+     "checkedAt": "2026-12-21T21:10:26.366Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH (uniswap-v3 0.01%)",
+        "executable": true,
+        "amountOut": "16952518616691366",
+        "priceImpactBps": 0,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "uniswapv3",
+         "executable": false,
+         "amountOut": "16952518616691366",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.01,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH (uniswap-v3 0.01%)",
+        "executable": true,
+        "amountOut": "67806816634225636",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "kipseli-prop",
+         "executable": false,
+         "amountOut": "67768568314230587",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.02,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH (uniswap-v3 0.01%)",
+        "executable": true,
+        "amountOut": "677636472109554513",
+        "priceImpactBps": 7,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "kipseli-prop",
+         "executable": false,
+         "amountOut": "678092326938588544",
+         "priceImpactBps": 1,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.09,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "CAKE",
+   "kind": "crypto",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+     "symbol": "CAKE",
+     "name": "PancakeSwap Token",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 12909282.37,
+     "checkedAt": "2026-12-21T21:10:30.816Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → Cake (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "17847678597427831597",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pancake",
+         "executable": false,
+         "amountOut": "17848347665178077460",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.13,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → WBNB → Cake (pancake-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "71383934873471243802",
+        "priceImpactBps": 2,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pancake",
+         "executable": false,
+         "amountOut": "71378249131567242203",
+         "priceImpactBps": 2,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.15,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "pancake-v3",
+        "router": "USDC → USDT → Cake (pancake-v3 0.01%/0.25%)",
+        "executable": true,
+        "amountOut": "713107174637882491185",
+        "priceImpactBps": 5,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, pancake, pmm-19/uniswapv3",
+         "executable": false,
+         "amountOut": "713258348383894156990",
+         "priceImpactBps": 9,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.36,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x152649ea73beab28c5b49b26eb48f7ead6d4c898",
+     "symbol": "CAKE",
+     "name": "PancakeSwap",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 161114.59,
+     "checkedAt": "2026-12-21T21:10:30.839Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → Cake (uniswap-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "17015621618911108128",
+        "priceImpactBps": 449,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3",
+         "executable": false,
+         "amountOut": "17868569367626445720",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 10.39,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → Cake (uniswap-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "59981700719407132868",
+        "priceImpactBps": 1582,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3",
+         "executable": false,
+         "amountOut": "71359238877315184796",
+         "priceImpactBps": 3,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 28.7,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "EXCESSIVE_PRICE_IMPACT",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → Cake (uniswap-v3 0.01%/1%)",
+        "executable": true,
+        "amountOut": "247376632950857976226",
+        "priceImpactBps": 6523,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pancake-v3, uniswapv3, metric-propamm/jolt-prop",
+         "executable": false,
+         "amountOut": "710585870640354081417",
+         "priceImpactBps": 45,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 79.34,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "solana",
+     "address": "4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL",
+     "symbol": "Cake",
+     "name": "PancakeSwap Token",
+     "issuer": null,
+     "decimals": 9,
+     "multiplier": null,
+     "poolsUsd": 130295.21,
+     "checkedAt": "2026-12-21T21:10:45.384Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 4qQe…89HL via Deriverse, PancakeSwap",
+        "executable": true,
+        "amountOut": "17882190875",
+        "priceImpactBps": 35,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "17870476129",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.41,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 4qQe…89HL via PancakeSwap",
+        "executable": true,
+        "amountOut": "71349970179",
+        "priceImpactBps": 60,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "71340354901",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.76,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE_WITH_LIMITS",
+       "buy": {
+        "source": "jupiter-metis",
+        "router": "EPjF…Dt1v → 4qQe…89HL via PancakeSwap",
+        "executable": true,
+        "amountOut": "705290965152",
+        "priceImpactBps": 175,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "jupiter-order",
+         "router": "metis",
+         "executable": false,
+         "amountOut": "707834054921",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 2.73,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "UNI",
+   "kind": "crypto",
+   "tokens": [
+    {
+     "chain": "bsc",
+     "address": "0x06e8bde95be4ce5cb1134bd47ad18a79ffb35822",
+     "symbol": "NUNI",
+     "name": "Synthetic Ntt Uniswap",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": null,
+     "checkedAt": "2026-12-21T21:15:25.532Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "NO_BUY_ROUTE",
+       "buy": null,
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": null,
+         "executable": false,
+         "amountOut": null,
+         "priceImpactBps": null,
+         "error": "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found"
+        }
+       ],
+       "roundTripCostPct": null,
+       "referenceDeviationPct": null
+      }
+     ]
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+     "symbol": "UNI",
+     "name": "Uniswap",
+     "issuer": null,
+     "decimals": 18,
+     "multiplier": null,
+     "poolsUsd": 23470056.17,
+     "checkedAt": "2026-12-21T21:15:26.407Z",
+     "sizes": [
+      {
+       "usd": 25,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → UNI (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "5847634541311511711",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "pmm-2/uniswap-v4",
+         "executable": false,
+         "amountOut": "5846688171172534272",
+         "priceImpactBps": 14,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.12,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 100,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → UNI (uniswap-v3 0.01%/0.05%)",
+        "executable": true,
+        "amountOut": "23389083124391725981",
+        "priceImpactBps": 1,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "metric-propamm/jolt-prop",
+         "executable": false,
+         "amountOut": "23409702232681569741",
+         "priceImpactBps": 0,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.14,
+       "referenceDeviationPct": null
+      },
+      {
+       "usd": 1000,
+       "status": "TRADABLE",
+       "buy": {
+        "source": "uniswap-v3",
+        "router": "USDC → WETH → UNI (uniswap-v3 0.05%/0.05%)",
+        "executable": true,
+        "amountOut": "233819825317818597025",
+        "priceImpactBps": 3,
+        "error": null
+       },
+       "alternatives": [
+        {
+         "source": "kyberswap",
+         "router": "metric-propamm/jolt-prop",
+         "executable": false,
+         "amountOut": "233990279547737173201",
+         "priceImpactBps": 8,
+         "error": null
+        }
+       ],
+       "roundTripCostPct": 0.24,
+       "referenceDeviationPct": null
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

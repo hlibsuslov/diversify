@@ -28,15 +28,31 @@ import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 
 const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
 
+/** What the panel's chain comparison shows beside the cost: why an option loses, how far a good one goes, and a stock's context. */
+function comparisonText(o: PlacementT["options"][number]): string[] {
+  const parts: string[] = [];
+  if (o.why) parts.push(`why not: ${untrusted(o.why.text, 160)}`);
+  if (o.comfortableUsd !== null) parts.push(`comfortable up to ${o.comfortableAtMax ? "at least " : ""}${compactUsd(o.comfortableUsd)}`);
+  if (o.premiumPct !== null) parts.push(`${Math.abs(o.premiumPct).toFixed(2)}% ${o.premiumPct < 0 ? "below" : "above"} the share price`);
+  if (o.session === "closed") parts.push("measured with the US market closed");
+  if (o.betterVenue)
+    parts.push(
+      `${untrusted(o.betterVenue.venue, 40)} ${o.betterVenue.gainPct === null ? "quotes this buy" : `would pay ${o.betterVenue.gainPct.toFixed(2)}% more`}, but is turned off here`,
+    );
+  if (o.queued) parts.push(`waiting for a measurement${o.position === null ? "" : ` (${o.position} in the queue)`}`);
+  return parts.length ? [`    ${parts.join("; ")}`] : [];
+}
+
 export function placementText(p: PlacementT): string {
   return [
     `${p.kind.toUpperCase()} ${p.underlying ? untrusted(p.underlying, 16) : ""}${p.name ? ` (${untrusted(p.name, 40)})` : ""}, one buy ${usd(p.buyUsd)}. Read-only.`,
     `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; liquidity proven by an executable quote at the buy size, with pools against stablecoins and majors of at least ${usd(p.rules.minLiquidityUsd)} or a market maker quoting it; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
     `Recommendation: ${untrusted(p.reason, 300)}`,
+    ...(p.session ? [`US stock market now: ${p.session}.`] : []),
     ...p.options.map((o) => {
       const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
       const failed = o.checks.filter((c) => c.ok !== true).map((c) => `    ${c.ok === false ? "fails" : "unknown"} ${c.code}: ${untrusted(c.text, 160)}`);
-      return [head, ...failed].join("\n");
+      return [head, ...comparisonText(o), ...failed].join("\n");
     }),
     ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
   ].join("\n");
@@ -355,7 +371,7 @@ export function withdrawalTools(): Tool[] {
       name: "get_transfer_status",
       title: "State of a withdrawal of several assets",
       description:
-        "Withdrawals sent together from the panel share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
+        "Withdrawals sent together (from the panel, or one send_assets) share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
       inputSchema: { groupId: z.string().min(8).max(100).describe("The group id (Execution.groupId of any of them).") },
       annotations: READ_ONLY,
       async run({ groupId }, { api }) {

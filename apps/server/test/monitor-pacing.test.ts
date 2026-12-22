@@ -448,3 +448,19 @@ describe("coin that arrived without a visible transfer", () => {
     expect(warnings(store)).toHaveLength(2);
   });
 });
+
+describe("blocks nobody could check", () => {
+  it("are told with the wallet and the range, and the position past them is written at once", async () => {
+    const { store, monitor, driver } = harness();
+    await monitor.tick("ethereum"); // the first scan fixes the position
+    const cursor = store.getCursor("w1");
+    driver.safe = 2_000n;
+    driver.scanDeposits = async () => ({ deposits: [], cursor: "2000", unchecked: { from: 1_001n, to: 1_900n } });
+    await monitor.tick("ethereum");
+    expect(store.getCursor("w1")).not.toBe(cursor); // not only in memory: after a restart it would be said again
+    const [event, ...more] = store.listEvents({ type: "monitor.unchecked", limit: 5 });
+    expect(more).toEqual([]);
+    expect(event).toMatchObject({ level: "warn", data: { walletId: "w1", address: WALLET, from: "1001", to: "1900" } });
+    expect(event!.message).toMatch(/ETH .*blocks 1001 to 1900 were not checked/);
+  });
+});

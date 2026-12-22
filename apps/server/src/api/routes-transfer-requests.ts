@@ -5,7 +5,7 @@ import type { App } from "../app.ts";
 import type { WalletRow } from "../db/store.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
-import { walletTurn } from "./funding.ts";
+import { assertSameMode, walletTurn } from "./funding.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 
@@ -85,7 +85,12 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
   }
   // Each transfer's network fee is paid in the chain's coin, out of the free part (ADR 0006): with the coin sent, it has to cover both.
   let coinNeeded = BigInt(assets.find((a) => a.asset === NATIVE)?.amount ?? "0");
-  for (const a of assets) coinNeeded += await transferFeeReserve(app, from, a.asset, to.address);
+  const planned: { asset: string; amount: string; feeReserve: bigint }[] = [];
+  for (const a of assets) {
+    const feeReserve = await transferFeeReserve(app, from, a.asset, to.address);
+    coinNeeded += feeReserve;
+    planned.push({ ...a, feeReserve });
+  }
   const coinFree = BigInt(residuals.assets.find((r) => r.asset === NATIVE)?.free ?? "0");
   if (coinNeeded > (coinFree > 0n ? coinFree : 0n)) {
     throw new HttpError(
@@ -95,7 +100,7 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
       "Top up the source wallet's coin, or move less of it.",
     );
   }
-  return { from, to, assets };
+  return { from, to, assets, planned };
 }
 
 export function registerTransferRequestRoutes(r: ZodApi, app: App): void {
@@ -147,16 +152,17 @@ export function registerTransferRequestRoutes(r: ZodApi, app: App): void {
     const t = requestOr404(app, req.params.id);
     if (t.status !== "pending") throw new HttpError(409, `request_${t.status}`, `This request is ${t.status}`);
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "The emergency stop is on", "Turn it off, then approve.");
+    const mode = app.store.getSettings().tradingMode;
     const groupId = `transfer-${t.id}`;
     // In the source wallet's turn, like a withdrawal: the free balance read here is not also spent by one queued meanwhile.
     const { from, to } = await walletTurn(t.fromWalletId, async () => {
-      const { from, to, assets } = await checkTransfer(app, t);
+      const { from, to, planned } = await checkTransfer(app, t);
       // The destination must still be the wallet the request named, at the same address.
       if (to.address !== t.toAddress) throw new HttpError(409, "destination_changed", "The destination wallet is not the one the request named");
-      const mode = app.store.getSettings().tradingMode;
+      assertSameMode(app, mode);
       // The chain's coin goes last, so the transfers before it can pay their fees.
-      for (const a of [...assets].sort((x, y) => Number(x.asset === NATIVE) - Number(y.asset === NATIVE))) {
-        queueWithdrawal(app.store, app.bus, from, { asset: a.asset, amount: a.amount, to: to.address, mode, groupId, idempotencyKey: `${groupId}:${a.asset}` });
+      for (const a of [...planned].sort((x, y) => Number(x.asset === NATIVE) - Number(y.asset === NATIVE))) {
+        queueWithdrawal(app.store, app.bus, from, { ...a, to: to.address, mode, groupId, idempotencyKey: `${groupId}:${a.asset}` });
       }
       return { from, to };
     });

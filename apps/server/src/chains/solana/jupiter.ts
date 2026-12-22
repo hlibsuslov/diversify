@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { JUPITER_MIN_INTERVAL_MS } from "@diversify/shared";
 import { noteWait } from "../../lib/wait-meter.ts";
+import { currentRpcPriority } from "../../lib/rpc-priority.ts";
 
 /**
  * Jupiter Metis Swap API v1 (GET /quote, POST /swap) and Token API v2 (search).
@@ -16,6 +17,7 @@ export const JUPITER_TOKEN_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** /execute lands the transaction and polls its confirmation before it answers. */
 const EXECUTE_TIMEOUT_MS = 45_000;
+const LABELS_TTL_MS = 24 * 3_600_000;
 const NO_ROUTE_CODES = new Set(["NO_ROUTES_FOUND", "COULD_NOT_FIND_ANY_ROUTE", "TOKEN_NOT_TRADABLE"]);
 
 export class JupiterError extends Error {
@@ -135,6 +137,8 @@ export interface QuoteParams {
   outputMint: string;
   amount: bigint;
   slippageBps: number;
+  /** Venue labels the route must not use (`swapInfo.label`), the documented `excludeDexes`. */
+  excludeDexes?: readonly string[];
 }
 
 /**
@@ -169,8 +173,10 @@ export class JupiterClient {
   private readonly baseUrl: string;
   private readonly apiKey: string | undefined;
   private readonly minIntervalMs: number;
-  /** Requests queue behind this promise so they start at least `minIntervalMs` apart. */
-  private turn: Promise<void> = Promise.resolve();
+  /** Requests waiting for their turn, in the order they came. */
+  private readonly waiters: { background: boolean; go: () => void }[] = [];
+  private pumping = false;
+  private labels: { at: number; byProgram: Record<string, string> } | null = null;
   private lastStart = 0;
 
   constructor(options: JupiterOptions = {}) {
@@ -187,8 +193,23 @@ export class JupiterClient {
       slippageBps: String(params.slippageBps),
       restrictIntermediateTokens: "true",
     });
+    if (params.excludeDexes?.length) query.set("excludeDexes", params.excludeDexes.join(","));
     const raw = await this.request(`${this.baseUrl}/quote?${query}`, { method: "GET" }, "quote");
     return { raw, data: parse(QuoteResponse, raw, "quote response") };
+  }
+
+  /** The label routes carry for a venue's program (GET /program-id-to-label), read once a day; null: not a venue, or not known now. */
+  async venueLabel(programId: string): Promise<string | null> {
+    if (!this.labels || Date.now() - this.labels.at > LABELS_TTL_MS) {
+      try {
+        const raw = await this.request(`${this.baseUrl}/program-id-to-label`, { method: "GET" }, "venue labels");
+        this.labels = { at: Date.now(), byProgram: parse(z.record(z.string(), z.string()), raw, "venue labels") };
+      } catch {
+        // Only narrows what a retry leaves out: without it every venue of the failed route is.
+        return this.labels?.byProgram[programId] ?? null;
+      }
+    }
+    return this.labels.byProgram[programId] ?? null;
   }
 
   async swap(params: SwapParams): Promise<JupiterSwap> {
@@ -296,15 +317,34 @@ export class JupiterClient {
     };
   }
 
+  /**
+   * Requests start at least `minIntervalMs` apart, first come first served, except that background work (catalog, the liquidity
+   * measurer: RPC priority 3) waits for every other request queued meanwhile: a buy never waits behind measuring (ADR 0007).
+   */
   private waitForTurn(): Promise<void> {
     if (this.minIntervalMs <= 0) return Promise.resolve();
-    const mine = this.turn.then(async () => {
-      const wait = this.lastStart + this.minIntervalMs - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      this.lastStart = Date.now();
+    const background = currentRpcPriority() >= 3;
+    return new Promise<void>((go) => {
+      this.waiters.push({ background, go });
+      void this.pump();
     });
-    this.turn = mine;
-    return mine;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.waiters.length > 0) {
+        const wait = this.lastStart + this.minIntervalMs - Date.now();
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        const first = this.waiters.findIndex((w) => !w.background);
+        const [next] = this.waiters.splice(first === -1 ? 0 : first, 1);
+        this.lastStart = Date.now();
+        next?.go();
+      }
+    } finally {
+      this.pumping = false;
+    }
   }
 
   private async request(url: string, init: RequestInit, what: string): Promise<unknown> {

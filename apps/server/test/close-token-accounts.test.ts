@@ -306,9 +306,9 @@ describe("POST /api/wallets/:id/close-token-accounts", () => {
       ["close_accounts", "pending", "paper", w.id, "mock", NATIVE, RENT.toString(), null],
     ]);
     expect(closeExecutions().map((e) => e.params)).toEqual([
-      { accounts: [hex(1), hex(2)], idempotencyKey: "close-all-0001", part: 1, parts: 3 },
-      { accounts: [hex(3), hex(4)], idempotencyKey: "close-all-0001", part: 2, parts: 3 },
-      { accounts: [hex(5)], idempotencyKey: "close-all-0001", part: 3, parts: 3 },
+      { accounts: [hex(1), hex(2)], runMode: "paper", idempotencyKey: "close-all-0001", part: 1, parts: 3 },
+      { accounts: [hex(3), hex(4)], runMode: "paper", idempotencyKey: "close-all-0001", part: 2, parts: 3 },
+      { accounts: [hex(5)], runMode: "paper", idempotencyKey: "close-all-0001", part: 3, parts: 3 },
     ]);
     expect(res.body.summary).toMatchObject({ accounts: 5, transactions: 3, rentLamports: (5n * RENT).toString(), feeLamports: (3n * FEE).toString() });
     expect(app.executor.tick).toHaveBeenCalled();
@@ -355,6 +355,21 @@ describe("POST /api/wallets/:id/close-token-accounts", () => {
     expect(res.status).toBe(200);
     expect(closeExecutions()[0]!.toAddress).toBeNull();
     expect(JSON.stringify(closeExecutions()[0]!.params)).not.toContain(hex(99));
+  });
+
+  it("queues nothing when the trading mode changed while the accounts were read", async () => {
+    const w = await keyedWallet();
+    hold(w.address, account(w.address, 1, mBTC));
+    Object.assign(app.chains.mock, {
+      listTokenAccounts: async (wallet: string) => {
+        app.store.updateSettings({ tradingMode: "live" });
+        return chain.get(wallet) ?? [];
+      },
+    });
+    const res = await close(w.id, {});
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("mode_changed");
+    expect(app.store.listExecutions({ limit: 10, offset: 0 }).total).toBe(0);
   });
 
   it("refuses a watch-only wallet, a paused one, and a malformed request", async () => {

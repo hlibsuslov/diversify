@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -118,6 +118,7 @@ describe("schema v6", () => {
       first.exec("ALTER TABLE executions DROP COLUMN delivery");
       first.exec("DROP INDEX executions_not_before"); // v9: the not_before column and its index
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd"); // v23: market quotes
       first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20: lane transfers (bridge_ops goes with v16 below)
       first.exec(
         "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
@@ -157,6 +158,7 @@ describe("schema v6", () => {
       const first = openDb(path);
       first.exec("DROP INDEX executions_not_before");
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd"); // v23: market quotes
       first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20: lane transfers (bridge_ops goes with v16 below)
       first.exec(
         "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
@@ -189,7 +191,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
@@ -438,6 +440,21 @@ describe("event retention", () => {
     for (let i = 0; i < 20; i++) add("auth.audit", 0);
     store.pruneEvents(9, 30);
     expect(types()).toHaveLength(10);
+  });
+
+  it("the record of what API keys sent has a cap of its own, and no age limit", () => {
+    add("withdraw.apikey", 90);
+    add("fund.apikey", 90);
+    // Funding is not capped: a flood of it can't push out the sends.
+    for (let i = 0; i < 30; i++) add("fund.apikey", 0);
+    for (let i = 0; i < 30; i++) add("deposit", 0);
+    store.pruneEvents(9, 30);
+    expect(types()).toContain("withdraw.apikey");
+    expect(types().filter((t) => t === "fund.apikey")).toHaveLength(10);
+    for (let i = 0; i < 30; i++) add("withdraw.apikey", 0);
+    store.pruneEvents(9, 30);
+    expect(types().filter((t) => t === "withdraw.apikey")).toHaveLength(10);
+    expect(types().filter((t) => t === "deposit")).toHaveLength(10);
   });
 
   it("API-key audit entries have a cap of their own: a flood of them never pushes out another audit entry", () => {

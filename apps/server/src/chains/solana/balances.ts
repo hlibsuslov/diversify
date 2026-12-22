@@ -107,19 +107,26 @@ export function receivedAmount(meta: BalanceMeta, owner: string, asset: string, 
 /**
  * Why a transaction does not spend exactly `amount` of `mint` from `owner` (null when it does): the owner's accounts of that coin
  * go down by the amount, no other token of the owner's goes down, and its SOL (at `ownerIndex`) by no more than `maxLamports`.
+ * `atMost`: spending less is fine too (a swap through an order book leaves what doesn't fill a lot). With native SOL as the coin the
+ * amount is part of the SOL. wSOL counts as SOL: a swap closes the owner's wSOL account, which pays what it held back as SOL.
  */
 export function exactSpendError(
   meta: BalanceMeta,
   owner: string,
   ownerIndex: number,
-  spend: { mint: string; amount: bigint; maxLamports: bigint },
+  spend: { mint: string; amount: bigint; maxLamports: bigint; atMost?: boolean },
 ): string | null {
   const deltas = tokenBalanceDeltas(meta, owner);
   const coin = deltas.filter((d) => d.mint === spend.mint).reduce((sum, d) => sum + d.delta, 0n);
-  if (coin !== -spend.amount) return `it would move ${-coin} of the coin, not exactly the ${spend.amount} being deposited`;
-  if (deltas.some((d) => d.mint !== spend.mint && d.delta < 0n)) return "it would take another token of the wallet's";
+  const native = spend.mint === NATIVE;
+  if (spend.atMost && !native && -coin > spend.amount) return `it would move ${-coin} of the coin, more than the ${spend.amount} being swapped`;
+  if (!spend.atMost && coin !== -spend.amount) return `it would move ${-coin} of the coin, not exactly the ${spend.amount} being deposited`;
+  if (deltas.some((d) => d.mint !== spend.mint && d.mint !== WSOL_MINT && d.delta < 0n)) return "it would take another token of the wallet's";
   const sol = lamportDelta(meta, ownerIndex);
   if (sol === null) return "the simulation shows no SOL balance for the wallet";
-  if (-sol > spend.maxLamports) return `it would take ${-sol} lamports of SOL, more than the fee and rent allowed (${spend.maxLamports})`;
+  const wsol = spend.mint === WSOL_MINT ? 0n : deltas.filter((d) => d.mint === WSOL_MINT && d.delta < 0n).reduce((sum, d) => sum + d.delta, 0n);
+  const taken = -(sol + wsol);
+  const allowed = spend.maxLamports + (native ? spend.amount : 0n);
+  if (taken > allowed) return `it would take ${taken} lamports of SOL, more than the ${native ? "amount, " : ""}fee and rent allowed (${allowed})`;
   return null;
 }

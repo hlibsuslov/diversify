@@ -55,7 +55,7 @@ the MCP server type against them. The panel signs in with a wallet and holds a s
 only an API key and reaches nothing but the HTTP API.
 
 Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
-search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking and token lists), the Telegram
+search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking, token lists and asset prices), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
 and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
@@ -103,6 +103,11 @@ flowchart LR
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
   minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.
+- **Market figures on screen** (`packages/shared/src/market-data.ts`, `market/service.ts`). Price, 24h change, 24h volume and
+  market cap shown in the panel and MCP come from `marketFigures`: the token's DEX pair (`tokens.market`) and a quote from
+  another source (`tokens.quote`: CoinGecko's figures for the asset, written to every token sharing its CoinGecko id, swept
+  every 30 min). Each figure carries its source and time; a stale one shows its age, a missing one says why. Display only:
+  the prices above stay the ones limits and checks use.
 - **Reference share prices** (tokenized stocks, `tokens/reference-prices.ts`). The issuer's API and, with
   `DIVERSIFY_PYTH_API_KEY`, Pyth's `Equity.US.<TICKER>/USD` feeds; never the token's own pool or feed. A quote counts when
   its source set it within five minutes (Pyth), or (the issuer, which gives no time) when it was fetched within five
@@ -124,7 +129,8 @@ Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
 - exclude transfers initiated by the wallet itself (our own swap outputs are not deposits);
 - return the hash from `sign()` before broadcast, accept re-broadcasts, and report `expired` only when a
-  transaction can provably never land (EVM nonce consumed by another tx, Solana blockhash expired).
+  transaction can no longer land (EVM nonce consumed, Solana blockhash over) and the node doesn't show it. That is one node's
+  answer, not the proof that it never landed (`engine/landing.ts`, "Books" below).
 
 The monitor also drops what the engine itself delivered to a watched wallet (a direct buy or a forward), so one
 strategy's delivery never becomes another strategy's deposit.
@@ -138,7 +144,7 @@ strategy's delivery never becomes another strategy's deposit.
 | Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
 | Settle | final status and the unspent rest of the buy's pot share as one credit, one transaction (`engine/settlement.ts`) | planned = spent + returned + unbacked; the money returns once: UNIQUE(source_execution_id); never while a tx may still land; a buy whose money is back never runs, and a retry is refused |
 | Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it |
-| Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; the replacement reuses the nonce, and a tx that turns up after all is tracked again |
+| Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; a swap, forward or withdrawal is replaced only with the proof that it never landed ("Books" below), looked for at growing intervals (15 s to 1 min); without one after 30 minutes it ends `failed`, its money withheld, and goes to the owner. An approval's replacement needs no proof and reuses the nonce |
 | Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
 
 ### Execution states
@@ -191,8 +197,8 @@ stateDiagram-v2
     quoted --> cancelled: cancel, or the token left the basket
     held --> cancelled: cancel, or the token left the basket
     pending --> submitted: an expired tx turned up after all
-    submitted --> pending: expired 3 times, or a preparation tx landed
-    submitted --> failed: reverted, expired at the 5th attempt, or preparation repeats
+    submitted --> pending: proven never landed, or a preparation tx landed
+    submitted --> failed: reverted, expired at the 5th attempt or without a proof, or preparation repeats
     failed --> pending: retry
     skipped --> pending: retry, unless the money went back to the pot
 ```
@@ -205,10 +211,36 @@ route, not tradable, thin pool, price impact, premium, no reference price, halt,
 `asset_status` with a growing, jittered wait (`engine/asset-health.ts`); the scheduler gives it no leg until its next
 check and keeps its weight (it is owed what it missed), and a buy of it already planned goes back without a quote.
 Reasons of the strategy or wallet (fee limit, caps, gas, recipient) pause the strategy instead. Rate limits and outages
-retry with a 30 s jittered backoff; after five attempts the money goes back. 30 buys in an hour with none confirmed pause
+retry with a 30 s jittered backoff; after five attempts the money goes back. A swap the market refuses is tried another way within the strategy's
+`retryMinutes` instead (ADR 0008). 30 buys in an hour with none confirmed pause
 the strategy (retry storm); on a strategy with lanes (`CHAIN_LANES.md`) a pause and a storm belong to the lane they happened on, and only the
 daily cap pauses every lane. Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
 The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pnpm cli reconcile`.
+
+**Books** (`engine/books.ts`, every five minutes, read-only except for the first step):
+
+1. Settles what the chain proves. An operation given up on as expired is asked about again: found on the chain, it goes back to the
+   executor; proven never to have landed (`engine/landing.ts`), its money returns once. The proof on Solana, at
+   finalized commitment: the blockhash is over, and one list of the wallet's transactions goes back to one older than this
+   transaction could be, without it. Every configured endpoint is asked: one complete list is enough, one that fails, limits or
+   pruned that time abstains, and "landed" from any of them wins. A Jupiter order is bounded by the slot stored when it was
+   signed, every other transaction by its last valid block height, read from our own node and never taken from the provider that built it;
+   no step uses the local clock. No complete list, or an order without a stored slot, leaves it unknown. The id that Jupiter's
+   /execute names counts only when the transaction under it carries the wallet's own signature. On EVM the proof is another transaction of ours on the
+   same nonce, read again as mined at confirmation depth. Without a proof nothing moves. Money returned to an archived strategy goes
+   where its pot went at closing.
+2. Checks every strategy's identity, and hourly the wallets' balances (a shortfall counts from the second sighting in a row).
+3. Lists operations older than is normal for their state, with the money they claim and the owner's one action (`engine/stuck.ts`).
+
+The report is stored (`GET /api/diagnostics/books`, the Books window in the panel). A mismatch is told once when it appears and
+once when it clears, and one that comes and goes is not told again for six hours; a repair stays the owner's. A buy that finds less
+on the wallet than its pot claims is made smaller and the rest returns to the pot: only the check in step 2 calls it a shortfall.
+
+When a Solana cursor is older than the history of the nodes, the scan credits what it can read and keeps the cursor. It gives the
+range up only after six looks, ten minutes apart, that every endpoint answered; an endpoint that stays silent is waited for three
+hours, then the looks count without it, as long as another one answers (a list that goes back past the cursor settles it at
+once; what a node says of its first block counts only at the end of those looks), and tells the wallet and the range
+(`monitor.unchecked`).
 
 ### One deposit, from detection to delivery
 

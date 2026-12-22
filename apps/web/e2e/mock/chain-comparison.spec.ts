@@ -1,0 +1,91 @@
+import { expect, test } from "../support/fixtures.ts";
+import { basketRow } from "../support/basket.ts";
+import { t } from "../support/i18n.ts";
+
+// The chain comparison outside the finder: a basket row, the basket's summary line and the token picker (docs/ASSET_PLACEMENT.md).
+
+test("basket: one line says which chains the money goes to and what limits it; a row opens its comparison and can switch", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  const places = dialog.getByTestId("basket-places");
+  await expect(places).toContainText("Ethereum 55%");
+  await expect(places).toContainText("Solana 30%");
+  await expect(places).toContainText("1 token not measured yet");
+
+  await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");
+  const row = basketRow(dialog, 1);
+  await expect(row).toContainText("Cheapest place");
+  await row.getByRole("button", { name: /^Cheapest place/ }).click();
+  const comparison = page.getByTestId("chain-comparison");
+  await expect(comparison.getByRole("listitem").first()).toContainText(t("compare.current"));
+  await comparison.getByRole("button", { name: t("compare.useLabel", { name: "Paxos · Ethereum" }) }).click();
+  await expect(comparison).toBeHidden();
+  await expect(row).toContainText("PAXG");
+});
+
+test("picker: the token searched for says where it is best bought, and its options can be picked from the comparison", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
+  await page
+    .getByRole("dialog", { name: t("baskets.dialog.editTitle") })
+    .getByRole("button", { name: t("baskets.dialog.addToken") })
+    .click();
+  const picker = page.getByRole("dialog", { name: t("pickers.dialog.title") });
+  await expect(picker.getByRole("option").first()).toBeVisible();
+  await expect(picker.getByTestId("picker-places")).toHaveCount(0);
+
+  await picker.getByRole("combobox").fill("XAUt");
+  const places = picker.getByTestId("picker-places");
+  await expect(places).toContainText("best on Ethereum");
+  await places.getByRole("button", { name: t("compare.show") }).click();
+  await places.getByRole("button", { name: t("compare.pickLabel", { name: "Paxos · Ethereum" }) }).click();
+  await expect(picker.getByRole("list", { name: t("pickers.dialog.picked") })).toContainText("PAXG");
+});
+
+test("picker: the comparison line waits with a placeholder, and says so when the chains couldn't be compared", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
+  // The mock answers at once: hold its placement answers back, then refuse them.
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    const answered = new Promise<void>((r) => Object.assign(window, { answerPlacement: r }));
+    window.fetch = async (input, init) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith("/api/assets/placement")) return real(input, init);
+      await answered;
+      return new Response(JSON.stringify({ error: "rate_limited", message: "Too many requests" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+  });
+  await page
+    .getByRole("dialog", { name: t("baskets.dialog.editTitle") })
+    .getByRole("button", { name: t("baskets.dialog.addToken") })
+    .click();
+  const picker = page.getByRole("dialog", { name: t("pickers.dialog.title") });
+  await picker.getByRole("combobox").fill("XAUt");
+  const places = picker.getByTestId("picker-places");
+  await expect(places.locator("[data-slot=skeleton]")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { answerPlacement: () => void }).answerPlacement());
+  await expect(places).toHaveText(t("compare.failed", { name: "XAUt" }));
+});
+
+test("a phone: a basket row's comparison shows each liquidity chip whole, and a cost is named for a screen reader", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/strategies/baskets");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");
+  await basketRow(dialog, 1)
+    .getByRole("button", { name: /^Cheapest place/ })
+    .click();
+  const comparison = page.getByTestId("chain-comparison");
+  await expect(comparison.getByText(/% in total$/).first()).toBeAttached();
+  await expect(comparison.locator("[data-slot=skeleton]")).toHaveCount(0);
+  const cut = await comparison
+    .getByRole("listitem")
+    .locator(".truncate")
+    .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  expect(cut).toEqual([]);
+});

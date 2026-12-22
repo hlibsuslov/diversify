@@ -1,25 +1,31 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LIQUIDITY_LADDER_USD, type ChainKey, type Tradability } from "@diversify/shared";
+import { LIQUIDITY_LADDER_USD, LIQUIDITY_REFRESH_MS, liquidityProfile, type ChainKey, type Tradability } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type App } from "../../src/app.ts";
 import { NoRouteError } from "../../src/chains/evm/errors.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { loadConfig } from "../../src/config.ts";
+import { MeasureBudget } from "../../src/engine/liquidity-budget.ts";
 import {
   BACKOFF_BASE_MS,
   BACKOFF_MAX_MS,
-  FRESH_MS,
+  COOLDOWN_BASE_MS,
+  COOLDOWN_MAX_MS,
   GAP_MS,
   IDLE_MS,
   LiquidityWatch,
   MAX_ATTEMPTS,
+  MAX_LOOKED,
   MAX_OWN_SIZES,
   MAX_QUEUE,
+  mergeMeasurement,
+  PRIORITY,
   YIELD_MS,
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
+import { previewPlacement, type PlacementDeps } from "../../src/engine/placement.ts";
 import { assessTradability, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 
 // The queue is driven one step at a time with a fake clock and a fake assessment: nothing waits, nothing is quoted.
@@ -112,6 +118,11 @@ function watch(assess: LiquidityWatchDeps["assess"], extra: Partial<LiquidityWat
   });
 }
 
+/** A deep token: $10 to $10k all at 0.05% one way. */
+const deep = (chain: ChainKey, t: string, at: Date) => tradability(chain, t, at, "TRADABLE", [...LIQUIDITY_LADDER_USD]);
+/** Hours before the clock. */
+const ago = (h: number) => new Date(clock.getTime() - h * 3_600_000);
+
 describe("enqueue", () => {
   it("deduplicates by chain and token (EVM addresses in any case) and measures once, at the ladder plus the buy's own size", async () => {
     const t = token("ethereum", addr(0xabc));
@@ -126,7 +137,7 @@ describe("enqueue", () => {
 
     expect(await w.step()).toBe(GAP_MS);
     expect(assess).toHaveBeenCalledTimes(1);
-    expect(assess.mock.calls[0]![0]).toEqual({ chain: "ethereum", token: t, sizesUsd: [10, 100, 250, 1_000, 10_000] });
+    expect(assess.mock.calls[0]![0]).toEqual({ chain: "ethereum", token: t, sizesUsd: [10, 100, 250, 1_000, 10_000], stopAfterNoFill: true });
     expect(w.pending()).toBe(0);
     expect(w.isQueued("ethereum", t)).toBe(false);
   });
@@ -140,24 +151,13 @@ describe("enqueue", () => {
     expect(assess.mock.calls[0]![0].sizesUsd).toEqual([...LIQUIDITY_LADDER_USD]);
   });
 
-  it("skips a token measured less than 6 h ago, and queues one measured longer ago", () => {
-    const young = token("ethereum", addr(1));
-    const old = token("ethereum", addr(2));
-    app.store.setKv(`tradability:ethereum:${young}`, tradability("ethereum", young, new Date(clock.getTime() - FRESH_MS + 60_000)));
-    app.store.setKv(`tradability:ethereum:${old}`, tradability("ethereum", old, new Date(clock.getTime() - FRESH_MS - 60_000)));
-    const w = watch(assessing(measure));
-    expect(w.enqueue({ chain: "ethereum", address: young })).toBe("fresh");
-    expect(w.enqueue({ chain: "ethereum", address: old })).toBe("queued");
-    expect(w.pending()).toBe(1);
-  });
-
   it("drops a queued token without a quote when it was measured meanwhile", async () => {
     const t = token("ethereum", addr(3));
     const assess = assessing(measure);
     const w = watch(assess);
     w.enqueue({ chain: "ethereum", address: t });
     app.store.setKv(`tradability:ethereum:${t}`, tradability("ethereum", t, clock)); // someone ran get_tradability
-    expect(await w.step()).toBe(0);
+    expect(await w.step()).toBe(IDLE_MS);
     expect(assess).not.toHaveBeenCalled();
     expect(w.pending()).toBe(0);
   });
@@ -175,19 +175,50 @@ describe("enqueue", () => {
     const t = token("ethereum", addr(0xdef));
     const assess = assessing(measure);
     const w = watch(assess);
-    for (let usd = 1; usd <= 40; usd++) w.enqueue({ chain: "ethereum", address: t, buyUsd: usd * 3 });
+    for (let usd = 1; usd <= 33; usd++) w.enqueue({ chain: "ethereum", address: t, buyUsd: usd * 3 });
     await w.step();
     const asked = assess.mock.calls[0]![0].sizesUsd;
     expect(asked.length).toBe(LIQUIDITY_LADDER_USD.length + MAX_OWN_SIZES);
-    expect(asked).toEqual(expect.arrayContaining([114, 117, 120]));
+    expect(asked).toEqual(expect.arrayContaining([93, 96, 99]));
   });
 
-  it("measures a buy bigger than the last measurement covers, however young it is", () => {
+  it("measures a buy bigger than the last measurement covers, however young it is; not one past a size that didn't fill", () => {
     const t = token("ethereum", addr(0xdee));
     app.store.setKv(`tradability:ethereum:${t}`, tradability("ethereum", t, clock, "TRADABLE", [1, 10, 100]));
     const w = watch(assessing(measure));
     expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 80 })).toBe("fresh");
     expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 1_000 })).toBe("queued");
+
+    const stopped = token("ethereum", addr(0xded));
+    const t2 = tradability("ethereum", stopped, clock, "TRADABLE", [10, 100]);
+    t2.sizes[1]!.status = "INSUFFICIENT_LIQUIDITY";
+    app.store.setKv(`tradability:ethereum:${stopped}`, t2);
+    expect(w.enqueue({ chain: "ethereum", address: stopped, buyUsd: 5_000 })).toBe("fresh");
+  });
+
+  it("checks every own size: one that failed doesn't stand for a smaller one still unmeasured", async () => {
+    const t = token("ethereum", addr(0xdef));
+    const w = watch(assessing(measure));
+    w.enqueue({ chain: "ethereum", address: t, buyUsd: 1_500 });
+    w.enqueue({ chain: "ethereum", address: t, buyUsd: 150 });
+    // Measured by hand meanwhile: $100 fills, $1,000 doesn't. That answers $1,500 and says nothing about $150.
+    const partial = tradability("ethereum", t, clock, "TRADABLE", [10, 100, 1_000]);
+    partial.sizes[2]!.status = "INSUFFICIENT_LIQUIDITY";
+    app.store.setKv(`tradability:ethereum:${t}`, partial);
+    await w.step();
+    expect(lastTradability(app.store, "ethereum", t)?.sizes.map((s) => s.usd)).toContain(150);
+  });
+
+  it("a measurement covers a buy by the caller's own cost limit, until it is measured at its size", async () => {
+    const t = token("ethereum", addr(0xdf0));
+    const before = tradability("ethereum", t, ago(1), "TRADABLE", [10, 100, 1_000]);
+    before.sizes[2]!.roundTripCostPct = 2; // 1% one way: within the default 1.5%, over a limit of 0.5%
+    app.store.setKv(`tradability:ethereum:${t}`, before);
+    const w = watch(assessing(measure));
+    expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 150 })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 150 }, { maxCostPct: 0.5 })).toBe("queued");
+    await w.step();
+    expect(lastTradability(app.store, "ethereum", t)?.sizes.map((s) => s.usd)).toContain(150);
   });
 
   it("stops queueing at MAX_QUEUE so a read key can't grow it without bound", () => {
@@ -198,40 +229,101 @@ describe("enqueue", () => {
   });
 });
 
-describe("tokenized stocks", () => {
-  it("wait in the queue outside the US session, without a quote, and are measured when it opens", async () => {
+describe("re-measuring by class (ADR 0007)", () => {
+  it("keeps a deep token 24 h, an ok one 12 h, a thin one 6 h", () => {
+    expect(LIQUIDITY_REFRESH_MS).toEqual({ deep: 24 * 3_600_000, ok: 12 * 3_600_000, thin: 6 * 3_600_000 });
+    const w = watch(assessing(measure));
+    const cases: [string, (t: string, at: Date) => Tradability, number][] = [
+      ["deep", (t, at) => deep("ethereum", t, at), 24],
+      ["ok", (t, at) => tradability("ethereum", t, at, "TRADABLE", [10, 100]), 12],
+      ["thin", (t, at) => tradability("ethereum", t, at, "EXCESSIVE_PRICE_IMPACT", [10, 100]), 6],
+    ];
+    let n = 0x700;
+    for (const [grade, make, hours] of cases) {
+      const young = token("ethereum", addr(n++));
+      const old = token("ethereum", addr(n++));
+      app.store.setKv(`tradability:ethereum:${young}`, make(young, ago(hours - 0.1)));
+      app.store.setKv(`tradability:ethereum:${old}`, make(old, ago(hours + 0.1)));
+      expect([grade, w.enqueue({ chain: "ethereum", address: young })]).toEqual([grade, "fresh"]);
+      expect([grade, w.enqueue({ chain: "ethereum", address: old })]).toEqual([grade, "queued"]);
+    }
+  });
+
+  it("a token about to be bought is measured again past 20 h, whatever its class, so the slice cap has a measurement", () => {
+    const t = token("ethereum", addr(0x710));
+    app.store.setKv(`tradability:ethereum:${t}`, deep("ethereum", t, ago(21)));
+    const w = watch(assessing(measure));
+    expect(w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.basket })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.buySoon })).toBe("queued");
+  });
+});
+
+describe("tokenized stocks (ADR 0007)", () => {
+  it("are measured at any hour, and the profile says the session was closed", async () => {
     const stock = token("solana", SOL, true);
-    const coin = token("ethereum", addr(10));
     const assess = assessing(measure);
     const w = watch(assess);
     clock = SAT;
-    w.enqueue({ chain: "solana", address: stock });
-    expect(w.isQueued("solana", stock)).toBe(true);
-    expect(await w.step()).toBe(IDLE_MS);
-    expect(assess).not.toHaveBeenCalled();
-    expect(w.pending()).toBe(1);
-
-    // A crypto token behind it is not held up by it.
-    w.enqueue({ chain: "ethereum", address: coin });
+    expect(w.enqueue({ chain: "solana", address: stock })).toBe("queued");
     expect(await w.step()).toBe(GAP_MS);
-    expect(assess.mock.calls.map((c) => c[0].token)).toEqual([coin]);
-
-    clock = new Date("2026-12-21T15:00:00Z"); // Monday, 10:00 in New York
-    expect(await w.step()).toBe(GAP_MS);
-    expect(assess.mock.calls.map((c) => c[0].token)).toEqual([coin, stock]);
-    expect(w.pending()).toBe(0);
+    expect(assess).toHaveBeenCalledTimes(1);
+    const t = lastTradability(app.store, "solana", stock)!;
+    expect(liquidityProfile("solana", stock, t, { now: clock.toISOString(), stock: true }).session).toBe("closed");
+    expect(liquidityProfile("solana", stock, t, { now: clock.toISOString() }).session).toBeNull();
   });
 
-  it("are not measured before the open or after the close on a trading day either", async () => {
-    const stock = token("solana", SOL, true);
+  it("one measured off-session is measured again while the session runs; one measured in it is not", () => {
+    const off = token("solana", SOL, true);
+    const on = token("solana", "So11111111111111111111111111111111111111112", true);
+    const coin = token("ethereum", addr(0x720));
+    app.store.setKv(`tradability:solana:${off}`, deep("solana", off, new Date("2026-12-16T12:00:00Z"))); // 07:00 in New York
+    app.store.setKv(`tradability:solana:${on}`, deep("solana", on, new Date("2026-12-16T14:45:00Z"))); // 09:45
+    app.store.setKv(`tradability:ethereum:${coin}`, deep("ethereum", coin, new Date("2026-12-16T12:00:00Z")));
+    const w = watch(assessing(measure));
+    clock = new Date("2026-12-16T12:30:00Z"); // still before the open
+    expect(w.enqueue({ chain: "solana", address: off })).toBe("fresh");
+    clock = WED_OPEN;
+    expect(w.enqueue({ chain: "solana", address: off })).toBe("queued");
+    expect(w.enqueue({ chain: "solana", address: on })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: coin })).toBe("fresh");
+  });
+});
+
+describe("priorities", () => {
+  it("about to be bought, then the baskets, then what was looked at; in order of arrival within each", async () => {
+    const [a, b, c, d] = [0x730, 0x731, 0x732, 0x733].map((n) => token("ethereum", addr(n)));
     const assess = assessing(measure);
     const w = watch(assess);
-    w.enqueue({ chain: "solana", address: stock });
-    for (const at of ["2026-12-16T13:00:00Z", "2026-12-16T21:30:00Z"]) {
-      clock = new Date(at); // 08:00 and 16:30 in New York
-      expect(await w.step()).toBe(IDLE_MS);
-    }
-    expect(assess).not.toHaveBeenCalled();
+    w.enqueue({ chain: "ethereum", address: a! });
+    w.enqueue({ chain: "ethereum", address: b! }, { priority: PRIORITY.basket });
+    w.enqueue({ chain: "ethereum", address: c! }, { priority: PRIORITY.buySoon });
+    w.enqueue({ chain: "ethereum", address: d! }, { priority: PRIORITY.basket });
+    w.enqueue({ chain: "ethereum", address: a! }, { priority: PRIORITY.buySoon }); // now about to be bought: moves up
+    expect([a, b, c, d].map((t) => w.position("ethereum", t!))).toEqual([1, 3, 2, 4]);
+    for (let n = 0; n < 4; n++) await w.step();
+    expect(assess.mock.calls.map((x) => x[0].token)).toEqual([a, c, b, d]);
+  });
+
+  it("a look queues at most 10 new tokens, and a newer look takes the place of an older one", () => {
+    const w = watch(assessing(measure));
+    const first = Array.from({ length: 12 }, (_, i) => ({ chain: "ethereum" as const, address: token("ethereum", addr(0x800 + i)) }));
+    const r = w.enqueueLook(first);
+    expect(r.filter((x) => x === "queued")).toHaveLength(MAX_LOOKED);
+    expect(r.slice(MAX_LOOKED)).toEqual(["skipped", "skipped"]);
+    expect(w.pending()).toBe(MAX_LOOKED);
+
+    const second = Array.from({ length: 4 }, (_, i) => ({ chain: "ethereum" as const, address: token("ethereum", addr(0x900 + i)) }));
+    expect(w.enqueueLook(second)).toEqual(["queued", "queued", "queued", "queued"]);
+    expect(w.pending()).toBe(MAX_LOOKED);
+    // The oldest of the first look gave way; the newest look is all there.
+    expect(w.isQueued("ethereum", first[0]!.address)).toBe(false);
+    expect(w.isQueued("ethereum", first[6]!.address)).toBe(true);
+    for (const t of second) expect(w.isQueued("ethereum", t.address)).toBe(true);
+    // Tokens of the baskets are not looks: they never give way to one.
+    const basket = token("ethereum", addr(0x950));
+    w.enqueue({ chain: "ethereum", address: basket }, { priority: PRIORITY.basket });
+    w.enqueueLook(Array.from({ length: 10 }, (_, i) => ({ chain: "ethereum" as const, address: token("ethereum", addr(0xa00 + i)) })));
+    expect(w.isQueued("ethereum", basket)).toBe(true);
   });
 });
 
@@ -251,20 +343,104 @@ describe("giving way", () => {
     expect(assess).toHaveBeenCalledTimes(1);
   });
 
-  it("a token somebody looked at goes before the background refresh of the baskets", async () => {
-    const a = token("ethereum", addr(21));
-    const b = token("ethereum", addr(22));
-    const c = token("ethereum", addr(23));
+  it("waits for its share of a provider, and meanwhile measures a token of another one", async () => {
+    const sol = token("solana", SOL);
+    const eth = token("ethereum", addr(0x740));
+    const eth2 = token("ethereum", addr(0x741));
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
     const assess = assessing(measure);
+    const w = watch(assess, { budget });
+    w.enqueue({ chain: "solana", address: sol });
+    w.enqueue({ chain: "ethereum", address: eth });
+    w.enqueue({ chain: "ethereum", address: eth2 });
+    budget.spend("jupiter", 90, clock.getTime()); // ten minutes of Jupiter's share spent (a buy's worth of other measuring)
+    expect(await w.step()).toBe(GAP_MS);
+    expect(assess.mock.calls.map((x) => x[0].token)).toEqual([eth]);
+    // Ethereum's share: 4 sizes × 3 requests at 20 a minute is 36 s; Jupiter's is still spent. It looks again in 5 s.
+    expect(await w.step()).toBe(IDLE_MS);
+    expect(assess).toHaveBeenCalledTimes(1);
+    clock = new Date(clock.getTime() + 36_000);
+    expect(await w.step()).toBe(GAP_MS);
+    expect(assess.mock.calls.map((x) => x[0].token)).toEqual([eth, eth2]);
+    expect(w.isQueued("solana", sol)).toBe(true);
+    clock = new Date(clock.getTime() + 10 * 60_000);
+    expect(await w.step()).toBe(GAP_MS);
+    expect(w.pending()).toBe(0);
+  });
+});
+
+describe("partial profiles (ADR 0007)", () => {
+  it("the ladder stops at the first size that doesn't fill: larger sizes are not quoted", async () => {
+    const [, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+    await app.catalog.ensure("mock", mBTC);
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    const quote = vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      // Any buy over $500 finds no route.
+      if (req.assetOut === mBTC && req.amountIn > 500n * 10n ** 6n) throw new NoRouteError("no route for this amount");
+      return real(req);
+    });
+    const w = watch((i) => assessTradability(app, i), { simulator: true });
+    w.enqueue({ chain: "mock", address: mBTC });
+    await w.step();
+    const t = lastTradability(app.store, "mock", mBTC)!;
+    expect(t.sizes.map((s) => [s.usd, s.status])).toEqual([
+      [10, "TRADABLE"],
+      [100, "TRADABLE"],
+      [1_000, "NO_BUY_ROUTE"],
+    ]);
+    expect(quote.mock.calls.some((c) => c[0].amountIn >= 10_000n * 10n ** 6n)).toBe(false);
+  });
+
+  it("keeps the answered sizes, retries only the missing ones, and stores the whole once they come", async () => {
+    const t = token("ethereum", addr(36));
+    let down = true;
+    const assess = assessing((i) => {
+      const r = tradability(i.chain, i.token, clock, "TRADABLE", i.sizesUsd);
+      if (down) r.sizes = r.sizes.map((s) => (s.usd >= 1_000 ? { ...s, status: "PROVIDER_UNAVAILABLE" as const } : s));
+      return r;
+    });
     const w = watch(assess);
-    w.enqueue({ chain: "ethereum", address: a }, { background: true });
-    w.enqueue({ chain: "ethereum", address: b }, { background: true });
-    w.enqueue({ chain: "ethereum", address: c });
-    w.enqueue({ chain: "ethereum", address: b }); // looked at: no longer just background
-    await w.step();
-    await w.step();
-    await w.step();
-    expect(assess.mock.calls.map((x) => x[0].token)).toEqual([b, c, a]);
+    w.enqueue({ chain: "ethereum", address: t });
+    expect(await w.step()).toBe(BACKOFF_BASE_MS);
+    // What answered is kept at once; the panel shows it.
+    expect(lastTradability(app.store, "ethereum", t)?.sizes.map((s) => s.status)).toEqual([
+      "TRADABLE",
+      "TRADABLE",
+      "PROVIDER_UNAVAILABLE",
+      "PROVIDER_UNAVAILABLE",
+    ]);
+    expect(w.isQueued("ethereum", t)).toBe(true);
+
+    down = false;
+    clock = new Date(clock.getTime() + BACKOFF_BASE_MS);
+    expect(await w.step()).toBe(GAP_MS);
+    expect(assess.mock.calls[1]![0].sizesUsd).toEqual([1_000, 10_000]);
+    const after = lastTradability(app.store, "ethereum", t)!;
+    expect(after.sizes.map((s) => [s.usd, s.status])).toEqual([
+      [10, "TRADABLE"],
+      [100, "TRADABLE"],
+      [1_000, "TRADABLE"],
+      [10_000, "TRADABLE"],
+    ]);
+    // The measurement is as old as its oldest size.
+    expect(after.checkedAt).toBe(WED_OPEN.toISOString());
+    expect(w.isQueued("ethereum", t)).toBe(false);
+  });
+
+  it("a size the venue didn't answer keeps its last answer when it is less than a day old", () => {
+    const prev = deep("ethereum", addr(1), ago(3));
+    const next = deep("ethereum", addr(1), clock);
+    next.sizes[3]!.status = "PROVIDER_UNAVAILABLE";
+    const merged = mergeMeasurement(prev, next, false, clock.getTime())!;
+    expect(merged.sizes.map((s) => s.status)).toEqual(["TRADABLE", "TRADABLE", "TRADABLE", "TRADABLE"]);
+    expect(merged.checkedAt).toBe(ago(3).toISOString());
+    // A day old: not kept.
+    const older = mergeMeasurement(deep("ethereum", addr(1), ago(25)), next, false, clock.getTime())!;
+    expect(older.sizes[3]!.status).toBe("PROVIDER_UNAVAILABLE");
+    expect(older.checkedAt).toBe(clock.toISOString());
+    // Nothing answered at all: nothing to store.
+    const none = tradability("ethereum", addr(1), clock, "PROVIDER_UNAVAILABLE", [10, 100]);
+    expect(mergeMeasurement(null, none, false, clock.getTime())).toBeNull();
   });
 });
 
@@ -279,41 +455,116 @@ describe("errors", () => {
     w.enqueue({ chain: "ethereum", address: b });
 
     expect(await w.step()).toBe(BACKOFF_BASE_MS); // a fails
-    expect(await w.step()).toBe(BACKOFF_BASE_MS * 2); // b fails: behind a
+    expect(await w.step()).toBe(BACKOFF_BASE_MS * 2); // b fails: a waits out its backoff
     expect(assess.mock.calls.map((c) => c[0].token)).toEqual([a, b]);
     expect(w.pending()).toBe(2);
 
     failing = false;
+    clock = new Date(clock.getTime() + BACKOFF_BASE_MS);
     expect(await w.step()).toBe(GAP_MS); // a is measured: back to normal
     failing = true;
+    clock = new Date(clock.getTime() + BACKOFF_BASE_MS * 2);
     expect(await w.step()).toBe(BACKOFF_BASE_MS); // the count started again
   });
 
-  it("caps the wait, drops a token after MAX_ATTEMPTS failures and says so; the next look queues it again", async () => {
+  it("after MAX_ATTEMPTS failures a token cools down, 1 h doubling to 24 h; a look doesn't bring it back sooner", async () => {
     const t = token("ethereum", addr(32));
     const log = vi.fn();
     const assess = assessing(() => new Error("timed out"));
     const w = watch(assess, { log });
     w.enqueue({ chain: "ethereum", address: t });
-    const waits: number[] = [];
-    for (let n = 0; n < MAX_ATTEMPTS; n++) waits.push(await w.step());
-    expect(waits).toEqual([30_000, 60_000, 120_000]);
-    expect(w.pending()).toBe(0);
+    const tryAll = async () => {
+      for (let n = 0; n < MAX_ATTEMPTS; n++) {
+        await w.step();
+        clock = new Date(clock.getTime() + BACKOFF_MAX_MS);
+      }
+    };
+    await tryAll();
+    expect(assess).toHaveBeenCalledTimes(MAX_ATTEMPTS);
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]![0]).toContain("not measured after 3 tries: timed out");
-    expect(w.enqueue({ chain: "ethereum", address: t })).toBe("queued");
+    expect(w.isQueued("ethereum", t)).toBe(false);
+    expect(w.pending()).toBe(0);
 
-    // Many failures in a row never wait longer than the cap.
-    const many = watch(assessing(() => new Error("down")));
-    for (let n = 0; n < 12; n++) many.enqueue({ chain: "ethereum", address: token("ethereum", addr(100 + n)) });
-    let last = 0;
-    for (let n = 0; n < 12; n++) last = await many.step();
-    expect(last).toBe(BACKOFF_MAX_MS);
+    // The panel looks again and again: nothing is queued, nothing is quoted.
+    for (let n = 0; n < 5; n++) expect(w.enqueueLook([{ chain: "ethereum", address: t }])).toEqual(["waiting"]);
+    expect(await w.step()).toBe(IDLE_MS);
+    expect(assess).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+
+    // An hour after it cooled down, it is tried again; failing again, it cools down for two.
+    clock = new Date(clock.getTime() + COOLDOWN_BASE_MS);
+    await tryAll();
+    expect(assess).toHaveBeenCalledTimes(2 * MAX_ATTEMPTS);
+    clock = new Date(clock.getTime() + COOLDOWN_BASE_MS);
+    expect(await w.step()).toBe(IDLE_MS);
+    clock = new Date(clock.getTime() + COOLDOWN_BASE_MS);
+    await w.step();
+    expect(assess).toHaveBeenCalledTimes(2 * MAX_ATTEMPTS + 1);
+    expect(COOLDOWN_MAX_MS).toBe(24 * 3_600_000);
+  });
+
+  it("tokens cooling down never fill the queue: a token about to be bought is still queued, and they are kept to half of it", async () => {
+    const w = watch(assessing(() => new Error("timed out")));
+    const dead = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xb000 + i)));
+    for (const t of dead) w.enqueue({ chain: "ethereum", address: t });
+    for (let n = 0; n < MAX_QUEUE * MAX_ATTEMPTS; n++) {
+      await w.step();
+      app.store.db.prepare("UPDATE liquidity_due SET not_before = 0").run();
+    }
+    expect(w.pending()).toBe(0);
+    const rows = (app.store.db.prepare("SELECT COUNT(*) n FROM liquidity_due").get() as { n: number }).n;
+    expect(rows).toBeLessThanOrEqual(MAX_QUEUE / 2);
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xc000)) }, { priority: PRIORITY.buySoon })).toBe("queued");
+  });
+
+  it("a full queue of waiting tokens gives a place to one about to be bought, never to a look", () => {
+    const w = watch(assessing(() => new Error("not measured here")));
+    const all = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xd000 + i)));
+    for (const t of all) w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.basket });
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xe000)) })).toBe("skipped");
+    const soon = token("ethereum", addr(0xe001));
+    expect(w.enqueue({ chain: "ethereum", address: soon }, { priority: PRIORITY.buySoon })).toBe("queued");
+    expect(w.position("ethereum", soon)).toBe(1);
+    expect(w.pending()).toBe(MAX_QUEUE);
+    expect(w.isQueued("ethereum", all.at(-1)!)).toBe(false);
+    expect(w.isQueued("ethereum", all[0]!)).toBe(true);
+  });
+
+  it("a full queue drops a look, never a basket's token, for the token of an enabled strategy", () => {
+    const w = watch(assessing(() => new Error("not measured here")));
+    const look = token("ethereum", addr(0xf000));
+    w.enqueue({ chain: "ethereum", address: look });
+    const baskets = Array.from({ length: MAX_QUEUE }, (_, i) => token("ethereum", addr(0xf100 + i)));
+    for (const t of baskets) expect(w.enqueue({ chain: "ethereum", address: t }, { priority: PRIORITY.basket })).toBe("queued");
+    expect(w.isQueued("ethereum", look)).toBe(false);
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0xf999)) }, { priority: PRIORITY.basket })).toBe("skipped");
+    for (const t of baskets) expect(w.isQueued("ethereum", t)).toBe(true);
+  });
+
+  it("placement calls keep to the looks' limit and push nobody out: neither the open basket's rows nor an enabled strategy's token", async () => {
+    const w = watch(assessing(measure));
+    const rows = Array.from({ length: MAX_LOOKED - 1 }, (_, i) => ({ chain: "bsc" as const, address: token("bsc", addr(0x5000 + i)) }));
+    w.enqueueLook(rows);
+    const chains = { enabled: () => true, get: () => ({ estimateSwapFee: async () => 0n }) } as unknown as PlacementDeps["chains"];
+    const place = (address: string) =>
+      previewPlacement(
+        { store: app.store, chains, prices: { valueUsd: async () => 0.01 }, liquidity: w, now: () => clock },
+        { chain: "bsc", token: address, buyUsd: 150 },
+      );
+    for (let i = 0; i < 120; i++) {
+      const address = token("bsc", addr(0x6000 + i));
+      app.store.setTokenRanks([{ chain: "bsc", address, rank: 100 + i, coingeckoId: `coin-${i}` }]);
+      await place(address);
+    }
+    expect(w.pending()).toBe(MAX_LOOKED);
+    for (const r of rows) expect(w.isQueued("bsc", r.address)).toBe(true);
+    expect(w.isQueued("bsc", addr(0x6000))).toBe(true);
+    expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0x7000)) }, { priority: PRIORITY.basket })).toBe("queued");
   });
 
   it("a venue that answered nothing at any size is a failure, and the last good measurement stays", async () => {
     const t = token("ethereum", addr(33));
-    const good = tradability("ethereum", t, new Date(clock.getTime() - FRESH_MS - 1_000), "TRADABLE", [10, 100]);
+    const good = tradability("ethereum", t, ago(13), "TRADABLE", [10, 100]);
     app.store.setKv(`tradability:ethereum:${t}`, good);
     const outage = assessing((i) => tradability(i.chain, i.token, clock, "PROVIDER_UNAVAILABLE", i.sizesUsd));
     const w = watch(outage);
@@ -322,9 +573,10 @@ describe("errors", () => {
     expect(lastTradability(app.store, "ethereum", t)).toEqual(good);
     expect(w.isQueued("ethereum", t)).toBe(true);
 
-    // Never measured before: the outage leaves nothing behind (not a reading of "no liquidity" for 6 h).
+    // Never measured before: the outage leaves nothing behind (not a reading of "no liquidity").
     const fresh = token("ethereum", addr(34));
     w.enqueue({ chain: "ethereum", address: fresh });
+    clock = new Date(clock.getTime() + BACKOFF_MAX_MS);
     await w.step();
     await w.step();
     expect(lastTradability(app.store, "ethereum", fresh)).toBeNull();
@@ -346,38 +598,33 @@ describe("errors", () => {
     expect(w.isQueued("mock", mBTC)).toBe(true);
   });
 
-  it("a half answer is retried with the last good measurement kept, and only the last try keeps it", async () => {
-    const t = token("ethereum", addr(36));
-    const good = tradability("ethereum", t, new Date(clock.getTime() - FRESH_MS - 1_000), "TRADABLE", [10, 100]);
-    app.store.setKv(`tradability:ethereum:${t}`, good);
-    const half = assessing((i) => {
-      const r = tradability(i.chain, i.token, clock, "TRADABLE", i.sizesUsd);
-      r.sizes = r.sizes.map((s) => (s.usd >= 1_000 ? { ...s, status: "PROVIDER_UNAVAILABLE" as const } : s));
-      return r;
-    });
-    const w = watch(half);
-    w.enqueue({ chain: "ethereum", address: t });
-    for (let i = 1; i < MAX_ATTEMPTS; i++) {
-      await w.step();
-      expect(lastTradability(app.store, "ethereum", t)).toEqual(good);
-      expect(w.isQueued("ethereum", t)).toBe(true);
-    }
-    expect(await w.step()).toBe(GAP_MS);
-    expect(lastTradability(app.store, "ethereum", t)?.sizes.map((s) => s.status)).toEqual([
-      "TRADABLE",
-      "TRADABLE",
-      "PROVIDER_UNAVAILABLE",
-      "PROVIDER_UNAVAILABLE",
-    ]);
-    expect(w.isQueued("ethereum", t)).toBe(false);
-  });
-
   it("a token that left the catalog is dropped without a pause", async () => {
     const t = token("ethereum", addr(35));
     const w = watch(assessing(() => new NotInCatalogError(t)));
     w.enqueue({ chain: "ethereum", address: t });
     expect(await w.step()).toBe(0);
     expect(w.pending()).toBe(0);
+  });
+});
+
+describe("a restart", () => {
+  it("keeps the queue, its order, a retry's missing sizes and a cooldown", async () => {
+    const [a, b] = [0x760, 0x761].map((n) => token("ethereum", addr(n)));
+    const first = watch(assessing(measure));
+    first.enqueue({ chain: "ethereum", address: a!, buyUsd: 250 });
+    first.enqueue({ chain: "ethereum", address: b! }, { priority: PRIORITY.buySoon });
+    app.stop();
+    app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+    const assess = assessing(measure);
+    const again = watch(assess);
+    expect(again.pending()).toBe(2);
+    expect(again.position("ethereum", b!)).toBe(1);
+    await again.step();
+    await again.step();
+    expect(assess.mock.calls.map((c) => [c[0].token, c[0].sizesUsd.includes(250)])).toEqual([
+      [b, false],
+      [a, true],
+    ]);
   });
 });
 
@@ -464,7 +711,7 @@ describe("the baskets' refresh", () => {
     } as never);
   }
 
-  it("queues the items of enabled strategies' baskets and their alternatives, in the background, and nothing else", async () => {
+  it("queues the items of enabled strategies' baskets and their alternatives, at the baskets' priority, and nothing else", async () => {
     app.store.insertWallet({ id: "w", chain: "mock", address: "0xabc", label: "w", role: "deposit", secret: null });
     const [a, alt, b, other] = [1, 2, 3, 4].map((n) => token("ethereum", addr(50 + n)));
     const live = app.store.saveBasket(null, {
@@ -484,6 +731,8 @@ describe("the baskets' refresh", () => {
 
     const assess = assessing(measure);
     const w = watch(assess);
+    // No batch is scheduled soon (it buys per deposit): an on-demand run queues none of them.
+    expect(w.queueBaskets({ dueOnly: true })).toBe(0);
     expect(w.queueBaskets()).toBe(3);
     expect(w.isQueued("ethereum", a!) && w.isQueued("ethereum", alt!) && w.isQueued("ethereum", b!)).toBe(true);
     expect(w.isQueued("ethereum", other!)).toBe(false);

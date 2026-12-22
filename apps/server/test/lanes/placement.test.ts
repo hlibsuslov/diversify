@@ -147,7 +147,7 @@ describe("rankPlacements", () => {
       expect(o?.checks.find((c) => c.code === "liquidity")?.ok, status).toBeNull();
     }
     for (const status of ["INSUFFICIENT_LIQUIDITY", "EXCESSIVE_PRICE_IMPACT", "NO_BUY_ROUTE"]) {
-      const [o] = rankPlacements([at(status)], ctx());
+      const [o] = rankPlacements([at(status)], ctx({ buyUsd: 100 }));
       expect(o?.eligible, status).toBe(false);
     }
   });
@@ -156,6 +156,7 @@ describe("rankPlacements", () => {
     expect(bridgedByName("Binance-Peg Ethereum Token")).toBe(true);
     expect(bridgedByName("Uniswap (Wormhole)")).toBe(true);
     expect(bridgedByName("Bridged USDC (Polygon PoS Bridge)")).toBe(true);
+    expect(bridgedByName("Binance Pegged ETH")).toBe(true);
     expect(bridgedByName("Wrapped Ether")).toBe(false);
     expect(bridgedByName("Chainlink")).toBe(false);
   });

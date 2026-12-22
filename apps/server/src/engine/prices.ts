@@ -31,9 +31,12 @@ export const STABLECOINS: Partial<Record<ChainKey, string[]>> = {
 };
 
 const TTL_MS = 5 * 60_000;
+/** The oldest market price a limit may rest on: the ordinary refresh (TTL_MS) and two failed ones. */
+const LIMIT_MAX_AGE_MS = 15 * 60_000;
 
 export class PriceService {
-  private cache = new Map<string, { price: number | null; at: number }>();
+  /** `readAt`: when the market price in the entry was read, kept with it so that no limit takes an old price for a fresh one. */
+  private cache = new Map<string, { price: number | null; readAt: number | null; at: number }>();
   private catalog: TokenCatalog;
 
   constructor(catalog: TokenCatalog) {
@@ -47,9 +50,10 @@ export class PriceService {
     if (!lookup) return null; // testnets: no meaningful USD price
     const k = `${chain}:${lookup}`;
     const hit = this.cache.get(k);
-    if (hit && Date.now() - hit.at < TTL_MS) return hit.price;
+    // A newer price stored since (another refresh) replaces the entry.
+    if (hit && Date.now() - hit.at < TTL_MS && hit.readAt === this.catalog.marketReadAt(chain, lookup)) return hit.price;
     const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
-    this.cache.set(k, { price, at: Date.now() });
+    this.cache.set(k, { price, readAt: this.catalog.marketReadAt(chain, lookup), at: Date.now() });
     return price;
   }
 
@@ -58,6 +62,20 @@ export class PriceService {
     if (price === null) return null;
     const decimals = await this.catalog.decimals(chain, asset);
     return toFloat(amount, decimals) * price;
+  }
+
+  /**
+   * What an amount is worth for a limit that must hold (sends by API keys, ADR 0009): null unless the price is above zero and was read
+   * lately. priceUsd falls back to the last price it ever saw, which is fine to show and not to count.
+   */
+  async limitValueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
+    const price = await this.priceUsd(chain, asset);
+    if (price === null || !(price > 0)) return null;
+    if (chain !== "mock" && !isStable(chain, asset)) {
+      const readAt = this.catalog.marketReadAt(chain, asset === NATIVE ? WRAPPED_NATIVE[chain]! : asset);
+      if (readAt === null || Date.now() - readAt > LIMIT_MAX_AGE_MS) return null;
+    }
+    return toFloat(amount, await this.catalog.decimals(chain, asset)) * price;
   }
 
   /** Base-unit amount of `asset` worth `usd`, or null without a price. */

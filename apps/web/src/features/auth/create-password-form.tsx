@@ -7,6 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Spinner } from "@/components/ui/spinner";
 import { useVaultSetup } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
+import { VaultUsername } from "./auth-layout";
 import { PasswordStrength } from "./password-strength";
 
 const MIN_LENGTH = 12;
@@ -47,6 +48,7 @@ export function CreatePasswordForm() {
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-6" noValidate>
+      <VaultUsername />
       <div className="flex flex-col gap-5">
         <Field data-invalid={tooShort || undefined} className="gap-1.5">
           <FieldLabel htmlFor="vault-password">{t("auth.vault.masterPassword")}</FieldLabel>
@@ -67,7 +69,13 @@ export function CreatePasswordForm() {
               className="h-full px-3.5 text-base"
             />
             <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-sm" aria-label={t("auth.vault.showPassword")} aria-pressed={reveal} onClick={() => setReveal((v) => !v)}>
+              <InputGroupButton
+                size="icon-sm"
+                className="min-h-11 min-w-11"
+                aria-label={t("auth.vault.showPassword")}
+                aria-pressed={reveal}
+                onClick={() => setReveal((v) => !v)}
+              >
                 {reveal ? <EyeOffIcon /> : <EyeIcon />}
               </InputGroupButton>
             </InputGroupAddon>
@@ -107,7 +115,7 @@ export function CreatePasswordForm() {
           )}
         </Field>
 
-        <label htmlFor="vault-understood" className="flex cursor-pointer items-start gap-3 px-1 py-2">
+        <label htmlFor="vault-understood" className="flex cursor-pointer items-start gap-3 px-1 py-3">
           <Checkbox
             id="vault-understood"
             className="mt-0.5"

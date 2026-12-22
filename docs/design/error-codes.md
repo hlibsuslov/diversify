@@ -62,6 +62,29 @@ Public API (kept small for MCP, #68):
 - `redactSecrets(text)`: moved here from `apps/server/src/lib/redact.ts` (which re-exports it) so the classifier and the server
   use one implementation.
 
+### Finding an error, and fixing it
+
+- **Aliases and notes.** An entry may carry `aliases` (what the original text says instead: `6001`, `0x1771`) and `notes` (what else is
+  worth knowing). `searchErrorCodes(query)` finds an entry by code, alias, pasted text (read by the classifier) or words.
+- **Link.** `errorCodePath(code)` (`/help/errors#DVF-…`) is the stable address of an entry.
+- **Report.** `GET /api/errors?days=30&strategyId=` (`ErrorReport`): per code and strategy the count, chains, tokens, last time, whether it
+  cleared since, the facts and one to three fixes. Read from executions, their attempts' events and transfers; an ongoing wait counts once
+  per operation, however long it lasts. `count` has every attempt, `operations` the different buys: advice and the strategy's health go by
+  `operations`. An answer is kept for 10 s.
+- **Money in transit.** `transferErrorCode` reads a transfer's code from its state: `DVF-BRG-005` waits for its owner (never hidden by age
+  or by another transfer's delivery, first in the strategy's health, one fix: open the transfer); a step failing after the money left is
+  `DVF-BRG-010`, not `DVF-BRG-007` ("nothing was sent").
+- **Facts.** `failureFactsOf` (`failure-facts.ts`) is the one place that reads what was measured against which limit: the engine's own
+  numbers (`limitHit`) first, the recorded text for old rows and for what the numbers leave out.
+- **Fixes.** `suggestFixes` (`error-fixes.ts`) is pure: it proposes and never applies. A higher premium limit comes last and states its
+  cost; slippage is never suggested above 3%, impact above 5%, premium or fee above 10%. A setting link
+  (`/strategies?edit=&set=&value=`) fills in the field, unsaved; a value no suggestion may name (`suggestionAllowed`) only opens it. A
+  smaller buy is suggested only above twice the highest network fee the strategy's buys paid, over its fee limit: the cap holds for every token.
+- **A custom code without its program** (6020 on 2026-12-21) is not explained: `DVF-TX-006` says the cause is not known. With the
+  program (`swapFailure`, `executionErrorCode`) it reads as what it was: a venue's failure, slippage or a token account.
+- **Refused swaps** are tried again another way within the strategy's `retryMinutes` (ADR 0008), so for `DVF-BUY-004` and `DVF-BUY-005` trying
+  longer (up to 60 minutes) comes before a looser limit or another token; below 1% slippage a wider protection mode comes first.
+
 ### Classification
 
 Rules are ordered, first match wins: provider- and program-specific texts first (`Jupiter ... 429` is the provider's limit,
@@ -86,10 +109,10 @@ not read it.
 - API: `Execution.dvfCode` and `BridgeOp.dvfCode` (null when there is no error), computed in `publicExecution` and
   `publicBridgeOp`. A transfer waiting in `RECOVERY_REQUIRED` reads `DVF-BRG-005` whatever its last error. A success or a
   cancel has no code. The panel and MCP classify a batch preview leg's error themselves with the same function.
-- Panel: the code is shown as a small monospace chip next to the error text, linking to `/help/errors#<code>`. The help page
+- Panel (superseded by `docs/design/error-display.md`, #96: an icon and a plain title lead, the code is last in the details): the code is shown as a small monospace chip next to the error text, linking to `/help/errors#<code>`. The help page
   lists every code with its title, what it means and what to do (English from the catalog, Ukrainian from
   `apps/web/src/features/help/error-code-text.ts`).
-- Telegram: failure lines read `DVF-BUY-001 · <reason>` (failed buys, failed or stuck transfers, a chain's error in the
+- Telegram: failure lines read `DVF-BUY-001 · <reason>` (since #96: `<plain title> (DVF-BUY-001): <reason>`) (failed buys, failed or stuck transfers, a chain's error in the
   status). `DVF-GEN-000` is left out there: it would only make the line longer. Only the text changes; no flow, button or command.
 - MCP: execution lines and batch preview legs carry the code; a failed tool call's error keeps its HTTP code and adds nothing
   new here.

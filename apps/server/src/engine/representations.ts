@@ -32,7 +32,7 @@ function representationTradability(last: Tradability | null) {
 /** Before an issuer's token is added as a fallback: how it is bought (only what the engine knows for sure). */
 const PROVIDER_NOTES: Record<string, string> = {
   ondo: "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
-  bstocks: "bStocks count min(1, multiplier) shares per token in the premium check",
+  bstocks: "bStocks count their multiplier as shares per token in the premium check",
 };
 
 /**

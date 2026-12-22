@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { CHAINS, ConvertExecuteRequest, ConvertPreview, ConvertRequest, ConvertResult } from "@diversify/shared";
+import { CHAINS, NATIVE, ConvertExecuteRequest, ConvertPreview, ConvertRequest, ConvertResult } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
-import { convertResult, planHashHolds, queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
+import { convertResult, groupExecutions, planHashHolds, queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
 import { asHttp, planConvert } from "./convert-preview.ts";
-import { HttpError, requireOwner, type ZodApi } from "./http.ts";
-import { walletTurn } from "./funding.ts";
+import { assertKeySendLimit, keyOperationId, keySendLimit, keySendOf, KeySendLimitError, limitProblem, requestPrint } from "../engine/key-sends.ts";
+import { assertKeyBuyLimit, buyLimitProblem, fundsStrategy, type KeyBuy, type KeyBuyer, keyBuyLimit, KeyBuyLimitError } from "../engine/key-buys.ts";
+import { HttpError, isOwner, requireSender, type ZodApi } from "./http.ts";
+import { keyBuyUsd, walletTurn } from "./funding.ts";
+import { auditKeySend, keyRecipient, keySource, limitAsHttp } from "./routes-send.ts";
 
 /**
  * Convert and send (packages/shared/src/convert.ts): the owner turns selected free balances of a wallet into ONE asset and has it
@@ -14,27 +17,90 @@ import { walletTurn } from "./funding.ts";
  *
  *   POST /api/convert/preview   per input the quote, impact, fees, reference deviation and the executor's checks; whether the recipient
  *                               can receive; and, when everything passes, the bounds and hash a confirmation covers. Nothing moves;
- *                               an API key may read it (an agent previews, the owner executes).
- *   POST /api/convert/execute   owner only: the previewed plan within its bounds, else 409 plan_changed; one group of buys, one per
+ *                               any API key may read it.
+ *   POST /api/convert/execute   the owner, or a full API key within its bounds (ADR 0009: no new address, the daily cap): the previewed plan within its bounds, else 409 plan_changed; one group of buys, one per
  *                               input, each with an idempotency key; a recipient that is new needs the master password
  *   GET  /api/convert/:groupId  how the operation went, per input
  *
  * Closing a strategy with the pot action convert_send queues the same buys for exactly the pot it released (routes-lifecycle.ts).
  */
+/** What each input of a conversion that leaves the wallet counts toward the keys' cap: its value, its fees, and (once) the account rent. */
+async function countedUsd(app: App, view: ConvertPreview): Promise<Map<string, number> | null> {
+  const out = new Map<string, number>();
+  const value = (asset: string, amount: bigint) => app.prices.limitValueUsd(view.chain, asset, amount).catch(() => null);
+  // The fees and the rent were priced with the coin's price: it must be usable too.
+  if ((await value(NATIVE, 1n)) === null) return null;
+  for (const [i, leg] of view.legs.entries()) {
+    const usd = await value(leg.asset, BigInt(leg.amount));
+    if (usd === null || leg.feeUsd === null || view.totals.rentUsd === null) return null;
+    out.set(leg.asset, usd + leg.feeUsd + (i === 0 ? view.totals.rentUsd : 0));
+  }
+  return out;
+}
+const NO_PRICE = {
+  code: "price_unknown",
+  message: "No current USD price for an input or its network fee: the daily limit can't be checked",
+  nextAction: "Leave that input out, or the owner converts it in the panel.",
+};
+/** What a key's conversion counts toward the limit for buying, by asset: every input that is swapped, or goes as it is into a strategy. */
+async function buysOf(app: App, view: ConvertPreview, to: ResolvedRecipient, key: KeyBuyer): Promise<Map<string, KeyBuy>> {
+  const out = new Map<string, KeyBuy>();
+  for (const leg of view.legs) {
+    const amount = BigInt(leg.amount);
+    const counts = leg.action === "convert" || (leg.action === "send" && !to.same && fundsStrategy(app.store, view.chain, to.address, leg.asset, amount));
+    if (counts && amount > 0n) out.set(leg.asset, { ...key, usd: await keyBuyUsd(app, view.chain, leg.asset, amount) });
+  }
+  return out;
+}
+const boughtUsd = (m: ReadonlyMap<string, KeyBuy>): number => [...m.values()].reduce((a, b) => a + b.usd, 0);
+
+const total = (m: ReadonlyMap<string, number>): number => [...m.values()].reduce((a, v) => a + v, 0);
+
 export function registerConvertRoutes(r: ZodApi, app: App): void {
-  r.post(
-    "/api/convert/preview",
-    { schema: { body: ConvertRequest, response: { 200: ConvertPreview } } },
-    async (req) => (await planConvert(app, req.body)).view,
-  );
+  r.post("/api/convert/preview", { schema: { body: ConvertRequest, response: { 200: ConvertPreview } } }, async (req) => {
+    const plan = await planConvert(app, req.body);
+    const p = req.principal;
+    if (p?.kind !== "apikey" || p.scope !== "full") return plan.view;
+    // What a full key would be refused at execute is said here, so it never holds a confirmation it can't use.
+    const blockers = [...plan.view.blockers];
+    try {
+      if (!plan.recipient.same) keyRecipient(app, keySource(app, req.body.walletId), req.body.to);
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction ?? "" });
+    }
+    const usd = plan.recipient.same ? new Map<string, number>() : await countedUsd(app, plan.view);
+    if (!usd) blockers.push(NO_PRICE);
+    const buys = await buysOf(app, plan.view, plan.recipient, { keyId: p.keyId ?? "unknown", mode: plan.view.mode }).catch((err: unknown) => {
+      if (!(err instanceof KeyBuyLimitError)) throw err;
+      blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction });
+      return null;
+    });
+    const overBuys = buys?.size && buyLimitProblem(keyBuyLimit(app.store, plan.view.mode), boughtUsd(buys));
+    if (overBuys) blockers.push({ code: "buy_limit", message: overBuys, nextAction: new KeyBuyLimitError(overBuys).nextAction });
+    const over = usd && limitProblem(keySendLimit(app.store, plan.view.mode), total(usd));
+    if (over) blockers.push({ code: "send_limit", message: over, nextAction: new KeySendLimitError().nextAction });
+    if (blockers.length === plan.view.blockers.length) return plan.view;
+    return { ...plan.view, ready: false, blockers, confirmation: null };
+  });
 
   r.post("/api/convert/execute", { schema: { body: ConvertExecuteRequest, response: { 200: ConvertResult } } }, async (req) => {
-    requireOwner(req, "converting a wallet's balances and sending the result");
-    const { groupId, confirm: _confirm, acknowledgeLive, confirmNewAddress, ...confirmation } = req.body;
-    const w = app.store.getWallet(confirmation.walletId);
+    const sender = isOwner(req) ? null : requireSender(req);
+    const { groupId: requestedId, confirm: _confirm, acknowledgeLive, confirmNewAddress, ...confirmation } = req.body;
+    const groupId = sender ? keyOperationId(sender.keyId, requestedId) : requestedId;
+    if (sender && confirmNewAddress) throw new HttpError(403, "owner_required", "An API key can't confirm a new address: the owner adds it in the panel");
+    const w = sender ? keySource(app, confirmation.walletId) : app.store.getWallet(confirmation.walletId);
     if (!w) throw new HttpError(404, "not_found", "Wallet not found", "List wallets (list_wallets) for valid ids.");
 
     // The same operation again (a second click, a retried request): what it first created, nothing new.
+    const request = requestPrint([w.id, confirmation.asset, confirmation.to, confirmation.inputs]);
+    const assertSameRequest = (): void => {
+      const [first] = groupExecutions(app.store, groupId);
+      if (sender && first && keySendOf(first)?.request !== request) {
+        throw new HttpError(409, "idempotency_conflict", "That operation id was used for a different conversion", "Use a new id for a new conversion.");
+      }
+    };
+    assertSameRequest();
     const again = convertResult(app.store, groupId, true);
     if (again) {
       if (again.walletId !== w.id) throw new HttpError(409, "group_exists", "That operation id belongs to another wallet", "Use a new operation id.");
@@ -70,6 +136,7 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
     } catch (err) {
       return asHttp(err);
     }
+    if (sender && !recipient.same) keyRecipient(app, w, confirmation.to);
     if (recipient.kind === "new_address") {
       if (!confirmNewAddress) {
         throw new HttpError(
@@ -79,10 +146,14 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
           "Confirm the new address with the master password and a name (confirmNewAddress), or add it to the address book first.",
         );
       }
-      await app.vault.verifyPassword(confirmNewAddress.password).catch((err: unknown) => {
-        app.bus.log("warn", "convert", "Convert and send to a new address refused: wrong master password");
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
+      await app.passwords.check(
+        req,
+        () => app.vault.verifyPassword(confirmNewAddress.password),
+        (err) => {
+          app.bus.log("warn", "convert", "Convert and send to a new address refused: wrong master password");
+          return new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        },
+      );
     }
 
     const queued = await walletTurn(w.id, async () => {
@@ -132,22 +203,46 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
         }
         app.bus.log("warn", "convert", `Convert and send to a new address confirmed by the owner: ${recipient.address}`, { walletId: w.id });
       }
-      return queueConvert(
-        app.store,
-        app.bus,
-        w,
-        {
-          groupId,
-          target: plan.target,
-          to: plan.recipient.same ? null : plan.recipient.address,
-          legs: plan.view.legs.map((l) => ({ asset: l.asset, amount: BigInt(l.amount), action: l.action, minOut: floors.get(l.asset) ?? null })),
-          slippageBps: confirmation.slippageBps,
-          maxImpactBps: confirmation.maxImpactBps,
-          maxFeePct: confirmation.maxFeePct,
-        },
-        // The mode the plan was checked in, inside the wallet's turn (it equals the confirmed one), not the one read before it.
-        plan.view.mode,
-      );
+      const queue = {
+        groupId,
+        target: plan.target,
+        to: plan.recipient.same ? null : plan.recipient.address,
+        legs: plan.view.legs.map((l) => ({
+          asset: l.asset,
+          amount: BigInt(l.amount),
+          action: l.action,
+          minOut: floors.get(l.asset) ?? null,
+          feeReserve: plan.feeReserves.get(l.asset) ?? null,
+        })),
+        slippageBps: confirmation.slippageBps,
+        maxImpactBps: confirmation.maxImpactBps,
+        maxFeePct: confirmation.maxFeePct,
+      };
+      // The mode the plan was checked in, inside the wallet's turn (it equals the confirmed one), not the one read before it.
+      const mode = plan.view.mode;
+      if (!sender) return queueConvert(app.store, app.bus, w, queue, mode);
+
+      const leaves = queue.to !== null;
+      const usd = leaves ? await countedUsd(app, plan.view) : new Map<string, number>();
+      if (!usd) {
+        throw new HttpError(409, NO_PRICE.code, NO_PRICE.message, NO_PRICE.nextAction);
+      }
+      const keyBuys = await buysOf(app, plan.view, plan.recipient, { keyId: sender.keyId, mode });
+      try {
+        // One transaction: the cap is read, the operation queued and the audit row written together, or none of it.
+        return app.store.transaction(() => {
+          assertSameRequest();
+          const existing = groupExecutions(app.store, groupId);
+          if (existing.length) return { executions: existing, repeated: true };
+          if (leaves) assertKeySendLimit(app.store, mode, total(usd));
+          if (keyBuys.size) assertKeyBuyLimit(app.store, mode, boughtUsd(keyBuys));
+          const q = queueConvert(app.store, app.bus, w, { ...queue, keySend: { keyId: sender.keyId, request, usd }, keyBuys }, mode);
+          if (leaves) auditKeySend(app, { ...sender, w, to: plan.recipient, groupId, executionIds: q.executions.map((e) => e.id), usd: total(usd), mode });
+          return q;
+        });
+      } catch (err) {
+        return limitAsHttp(err);
+      }
     });
     void app.executor.tick();
     return convertResult(app.store, groupId, queued.repeated)!;

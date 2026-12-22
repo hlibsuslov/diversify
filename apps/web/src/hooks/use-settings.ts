@@ -1,9 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { defaultSources, type CrossChainSettingsPatch, type RpcTestRequest, type RpcTestResult, type Settings, type SourcesPatch } from "@diversify/shared";
+import {
+  defaultSources,
+  type CrossChainSettingsPatch,
+  type KeySendChange,
+  type RpcTestRequest,
+  type RpcTestResult,
+  type Settings,
+  type SourcesPatch,
+} from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
-export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain">>;
+export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys">>;
 
 export function useSettings() {
   return useQuery({ queryKey: qk.settings, queryFn: () => api.get<Settings>("/settings") });
@@ -16,9 +24,10 @@ export function useSources() {
   return useSettings().data?.sources ?? DEFAULT_SOURCES;
 }
 
-function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>) {
+function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>, opts: { gcTime?: number; meta?: { silent: boolean } } = {}) {
   const qc = useQueryClient();
   return useMutation({
+    ...opts,
     mutationFn: fn,
     // Also after a failure: a timed-out request may still have been applied, so the panel shows what the server now has.
     onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
@@ -43,3 +52,10 @@ export const useTestRpc = () =>
 
 /** Owner-only: whether bridges may run at all, and the bounds a route must stay within. */
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
+
+/** Owner-only: the most API keys may send, or spend on buying, in 24 hours. Raising it carries the master password: not kept, and the dialog shows a refusal. */
+export const useSetKeyLimit = (limit: "key-sends" | "key-buys", { silent = false } = {}) =>
+  useSettingsMutation((v: KeySendChange) => api.patch(limit === "key-sends" ? "/settings/key-sends" : "/settings/key-buys", v), {
+    gcTime: 0,
+    meta: { silent },
+  });

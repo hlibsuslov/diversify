@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Notice } from "@/components/common/notice";
 import { FuelIcon, RepeatIcon } from "lucide-react";
-import type { BatchSummary, Execution, TraceLeg } from "@diversify/shared";
+import { errorCodeOf, type BatchSummary, type Execution, type TraceLeg } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActivityTrace } from "@/hooks/use-activity";
@@ -11,7 +11,9 @@ import { cn } from "@/lib/utils";
 import type { Lookups } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
 import { BatchProgressLine, showsProgress } from "./batch-progress-line";
+import { ErrorGroups, ErrorNotice } from "@/features/help/error-notice";
 import { FeedRow } from "./feed-row";
+import { ended, legOccurrences } from "./trace-panel";
 import { executionLook, FeedLine, GlyphMark, PartyName, SignedAmount, StatusTag, TokenMark, TokenPairMark, healthLook, useSymbol } from "./feed-parts";
 
 interface Props {
@@ -124,11 +126,15 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
   const withActions = legs.some((l) => lineAction(l) !== null);
   if (legs.length === 0) return <p className="text-muted-foreground">{t("activity.trace.noBuys")}</p>;
   return (
-    <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
-      {legs.map((leg) => (
-        <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
-      ))}
-    </ul>
+    <div className="flex flex-col gap-2">
+      {/* The same failure on several assets reads once, with a count. */}
+      <ErrorGroups items={legOccurrences(legs)} />
+      <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
+        {legs.map((leg) => (
+          <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -161,6 +167,18 @@ function AssetLine({ leg, onAction, withActions }: { leg: TraceLeg; onAction: (e
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <span className={cn("text-sm", gas ? "truncate" : "shrink-0")}>{gas ? t("status.kind.gas_topup") : (symbol ?? "—")}</span>
           <StatusTag look={look} compact />
+          {ex.error && ex.status !== "confirmed" && ex.status !== "cancelled" && (
+            <ErrorNotice
+              variant="icon"
+              // A phone keeps the room for the figures: the groups above and the steps below name it.
+              className="max-sm:hidden"
+              code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
+              details={[ex.error]}
+              lastAt={ex.updatedAt}
+              tone={ex.status === "failed" ? "auto" : "muted"}
+              over={ended(ex.status)}
+            />
+          )}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
           <span className="text-sm tabular-nums">

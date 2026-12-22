@@ -18,13 +18,20 @@ import {
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
+  AuthLinkChallengeRequest,
   AuthLinkRequest,
+  AuthSession,
+  AuthPasswordIfNeeded,
   AuthVerifyRequest,
   Balance,
   Basket,
   BasketChange,
   BasketInput,
   BatchPreview,
+  BooksReport,
+  REPAIR_CONFIRMATION,
+  RepairRequest,
+  RepairResult,
   BridgeOp,
   BridgeOpList,
   BridgeOpApprove,
@@ -46,6 +53,7 @@ import {
   Placement,
   PlacementRequest,
   CrossChainSettingsPatch,
+  KeySendChange,
   Deposit,
   EventEntry,
   Execution,
@@ -110,6 +118,7 @@ import {
   Withdraw,
   WithdrawEstimate,
   WithdrawEstimateQuery,
+  ErrorReport,
 } from "@diversify/shared";
 import { z } from "zod";
 import { LANE_STUCK_PAID_TX } from "../src/dev/mock-data.ts";
@@ -191,8 +200,8 @@ export const ROUTES: Record<string, RouteContract> = {
   "POST /auth/link/challenge": {
     declared: "AuthChallenge",
     schema: AuthChallenge,
-    input: AuthChallengeRequest,
-    samples: () => [{ path: "/auth/link/challenge", body: { kind: "evm", address: EVM_ADDRESS } }],
+    input: AuthLinkChallengeRequest,
+    samples: () => [{ path: "/auth/link/challenge", body: { kind: "evm", address: EVM_ADDRESS, password: PASSWORD } }],
   },
   "POST /auth/link/verify": {
     declared: "z.array(AuthAdmin)",
@@ -203,10 +212,24 @@ export const ROUTES: Record<string, RouteContract> = {
   "DELETE /auth/admins/:kind/:address": {
     declared: "z.array(AuthAdmin)",
     schema: z.array(AuthAdmin),
+    input: AuthPasswordIfNeeded,
     samples: async (_s, call) => {
       await call("POST", "/auth/link/verify", { kind: "evm", address: EVM_ADDRESS, message: "Link", signature: SIGNATURE });
-      return [{ path: `/auth/admins/evm/${EVM_ADDRESS}` }];
+      return [{ path: `/auth/admins/evm/${EVM_ADDRESS}`, body: { password: PASSWORD } }];
     },
+  },
+  "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
+  "DELETE /auth/sessions/:id": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthPasswordIfNeeded,
+    samples: () => [{ path: "/auth/sessions/mock-session-1" }],
+  },
+  "DELETE /auth/sessions": {
+    declared: "z.array(AuthSession)",
+    schema: z.array(AuthSession),
+    input: AuthPasswordIfNeeded,
+    samples: () => [{ path: "/auth/sessions", body: { password: PASSWORD } }],
   },
   "POST /auth/challenge": {
     declared: "AuthChallenge",
@@ -287,6 +310,16 @@ export const ROUTES: Record<string, RouteContract> = {
 
   // ---------- overview and settings (routes-admin.ts) ----------
   "GET /overview": { declared: "Overview", schema: Overview, samples: () => [{ path: "/overview" }] },
+  "GET /diagnostics/books": { declared: "BooksReport", schema: BooksReport, flags: ["books"], samples: () => [{ path: "/diagnostics/books" }] },
+  "POST /diagnostics/reconciliation/repair": {
+    declared: "RepairResult",
+    schema: RepairResult,
+    input: RepairRequest,
+    flags: ["books"],
+    samples: () => [
+      { path: "/diagnostics/reconciliation/repair", body: { executionIds: ["ex_unknown"], expiredVerified: ["ex_unknown"], confirm: REPAIR_CONFIRMATION } },
+    ],
+  },
   "GET /settings": { declared: "Settings", schema: Settings, samples: () => [{ path: "/settings" }] },
   "PATCH /settings": {
     declared: "Settings",
@@ -320,6 +353,24 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
       { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "PATCH /settings/key-sends": {
+    declared: "Settings",
+    schema: Settings,
+    input: KeySendChange,
+    samples: () => [
+      { path: "/settings/key-sends", body: { dailyUsd: 100 } },
+      { path: "/settings/key-sends", body: { dailyUsd: 900, password: "contract test password" } },
+    ],
+  },
+  "PATCH /settings/key-buys": {
+    declared: "Settings",
+    schema: Settings,
+    input: KeySendChange,
+    samples: () => [
+      { path: "/settings/key-buys", body: { dailyUsd: 100 } },
+      { path: "/settings/key-buys", body: { dailyUsd: 900, password: "contract test password" } },
     ],
   },
   "POST /crosschain/preview": {
@@ -851,6 +902,11 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: ActivityFeedPage,
     samples: () => [{ path: "/activity/feed" }, { path: "/activity/feed?type=batches&limit=5" }, { path: "/activity/feed?type=deposits&chain=ethereum" }],
   },
+  "GET /errors": {
+    declared: "ErrorReport",
+    schema: ErrorReport,
+    samples: () => [{ path: "/errors" }, { path: "/errors?days=7&strategyId=s_sol" }],
+  },
   "GET /activity/trace/:id": {
     declared: "ActivityTrace",
     schema: ActivityTrace,
@@ -941,7 +997,10 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "ApiKeyCreated",
     schema: ApiKeyCreated,
     input: ApiKeyCreate,
-    samples: () => [{ path: "/api-keys", body: { name: "Agent", scope: "read" } }],
+    samples: () => [
+      { path: "/api-keys", body: { name: "Agent", scope: "read" } },
+      { path: "/api-keys", body: { name: "Sender", scope: "full", password: "contract test password" } },
+    ],
   },
   "DELETE /api-keys/:id": {
     declared: "Ok",

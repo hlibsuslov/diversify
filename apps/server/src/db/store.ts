@@ -5,6 +5,8 @@ import {
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
+  DEFAULT_KEY_BUYS,
+  DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
   eventCategory,
   type EventCategory,
@@ -12,6 +14,8 @@ import {
   diffBasket,
   mergeSources,
   rebalanceOf,
+  marketFigures,
+  MarketQuote,
   readableTokenName,
   stockRulesWithPolicy,
   tradabilitySummary,
@@ -39,7 +43,9 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
-  errorCodeOf,
+  executionErrorCode,
+  LimitHit,
+  SwapFailure,
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -91,6 +97,8 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     defaultPricingPolicy: DEFAULT_PRICING_POLICY,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
+    keySends: { ...DEFAULT_KEY_SENDS },
+    keyBuys: { ...DEFAULT_KEY_BUYS },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -289,15 +297,56 @@ export class Store {
     return rows.map(tokenRow);
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
+    this.transaction(() => {
+      this.db
+        .prepare("UPDATE tokens SET market = ?, liquidity_usd = ?, market_checked_at = ?, updated_at = ? WHERE chain = ? AND address = ?")
+        .run(JSON.stringify(m), m.liquidityUsd, now(), now(), chain, address);
+      this.writeFigureColumns(chain, address);
+    });
+  }
+  /**
+   * Writes each asset's quote to every token that carries its CoinGecko id, on every chain (a bridged copy CoinGecko lists under the
+   * asset included: it is the same asset, and the panel says so). Returns how many tokens got one.
+   */
+  setAssetQuotes(quotes: ReadonlyMap<string, MarketQuote>): number {
+    return this.transaction(() => {
+      // A tokenized stock's figures are its share's, never a coin's (a CoinGecko listing of the token is not the company).
+      const rows = this.db.prepare("SELECT chain, address FROM tokens WHERE coingecko_id = ? AND asset_class != 'stock'");
+      const write = this.db.prepare("UPDATE tokens SET quote = ?, market_checked_at = ? WHERE chain = ? AND address = ?");
+      let written = 0;
+      for (const [id, quote] of quotes) {
+        for (const r of rows.all(id) as Row[]) {
+          write.run(JSON.stringify(quote), now(), String(r.chain), String(r.address));
+          this.writeFigureColumns(r.chain as ChainKey, String(r.address));
+          written++;
+        }
+      }
+      return written;
+    });
+  }
+  /** Records that the market sources were asked for these tokens now, found or not ("no source" vs "not asked yet"). */
+  markMarketChecked(chain: ChainKey, addresses: readonly string[]): void {
+    this.transaction(() => {
+      const mark = this.db.prepare("UPDATE tokens SET market_checked_at = ? WHERE chain = ? AND address = ?");
+      for (const a of addresses) mark.run(now(), chain, a);
+    });
+  }
+  /** The sort columns hold what the panel shows (marketFigures), so a list sorts by the numbers it displays. */
+  private writeFigureColumns(chain: ChainKey, address: string): void {
+    const t = this.getToken(chain, address);
+    if (!t) return;
+    const f = marketFigures(t);
     this.db
-      .prepare(
-        "UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?",
-      )
-      .run(JSON.stringify(m), m.liquidityUsd, m.volume24hUsd, m.marketCapUsd ?? m.fdvUsd, m.priceChange24hPct, now(), chain, address);
+      .prepare("UPDATE tokens SET price_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ? WHERE chain = ? AND address = ?")
+      .run(f.price.value, f.volume.value, f.marketCap.value, f.change.value, chain, address);
   }
   /** Marks a token as a tokenized stock (or updates its stock details: halt flag, multiplier, reference price). */
   setTokenStock(chain: ChainKey, address: string, stock: StockInfo): void {
-    this.db.prepare("UPDATE tokens SET asset_class = 'stock', stock = ? WHERE chain = ? AND address = ?").run(JSON.stringify(stock), chain, address);
+    this.transaction(() => {
+      this.db.prepare("UPDATE tokens SET asset_class = 'stock', stock = ? WHERE chain = ? AND address = ?").run(JSON.stringify(stock), chain, address);
+      // What a stock shows differs (no pool market cap, the share's price first): the sort columns follow.
+      this.writeFigureColumns(chain, address);
+    });
   }
   /**
    * Replaces the market-cap ranking: every old rank is cleared first (a token that dropped out loses
@@ -307,8 +356,13 @@ export class Store {
    */
   setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
     return this.transaction(() => {
+      // Each token's id before, so one that leaves its asset (or moves to another) drops the asset's quote below.
+      const before = new Map<string, string | null>();
       const clear = this.db.prepare("UPDATE tokens SET mcap_rank = NULL, coingecko_id = NULL, tags = ? WHERE chain = ? AND address = ?");
-      for (const r of this.db.prepare("SELECT chain, address, tags FROM tokens WHERE mcap_rank IS NOT NULL").all() as Row[]) {
+      for (const r of this.db
+        .prepare("SELECT chain, address, tags, coingecko_id FROM tokens WHERE mcap_rank IS NOT NULL OR quote IS NOT NULL")
+        .all() as Row[]) {
+        before.set(`${r.chain}:${r.address}`, str(r.coingecko_id));
         clear.run(JSON.stringify(json<string[]>(r.tags, []).filter((tag) => tag !== TOP_TAG)), String(r.chain), String(r.address));
       }
       const find = this.db.prepare("SELECT sources, tags FROM tokens WHERE chain = ? AND address = ?");
@@ -322,6 +376,15 @@ export class Store {
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
         if (r.logoUrl) this.setTokenLogo(r.chain, r.address, "coingecko", r.logoUrl);
         ranked++;
+      }
+      const dropQuote = this.db.prepare("UPDATE tokens SET quote = NULL WHERE chain = ? AND address = ? AND json_extract(quote, '$.source') = 'coingecko'");
+      for (const [key, id] of before) {
+        const i = key.indexOf(":");
+        const [chain, address] = [key.slice(0, i) as ChainKey, key.slice(i + 1)];
+        const now = this.db.prepare("SELECT coingecko_id FROM tokens WHERE chain = ? AND address = ?").get(chain, address) as Row | undefined;
+        if (id === null || str(now?.coingecko_id) !== id) {
+          if (dropQuote.run(chain, address).changes > 0) this.writeFigureColumns(chain, address);
+        }
       }
       return ranked;
     });
@@ -1423,13 +1486,17 @@ export class Store {
           .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
           .run(n).changes,
       );
-    let deleted = cap("type != 'apikey.audit'", keep) + cap("type = 'apikey.audit'", Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
+    let deleted = cap("type NOT IN ('apikey.audit', 'withdraw.apikey', 'fund.apikey')", keep);
+    // What keys sent, and what they put into strategies, apart from their other calls and from each other: no flood pushes another out.
+    for (const type of ["apikey.audit", "withdraw.apikey", "fund.apikey"]) deleted += cap(`type = '${type}'`, Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
       const recent = this.db.prepare("SELECT id FROM events WHERE ts >= ? ORDER BY id LIMIT 1").get(cutoff) as Row | undefined;
       const below = recent ? Number(recent.id) : Number.MAX_SAFE_INTEGER;
-      deleted += Number(this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit'").run(below).changes);
+      deleted += Number(
+        this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit' AND type NOT IN ('withdraw.apikey', 'fund.apikey')").run(below).changes,
+      );
     }
     return deleted;
   }
@@ -1488,6 +1555,12 @@ export function publicWallet(w: WalletRow): Wallet {
   return rest;
 }
 
+/** A stored quote that no longer fits the schema (written by another version) reads as none rather than breaking the list. */
+function quoteOf(raw: unknown): MarketQuote | null {
+  const parsed = MarketQuote.safeParse(json(raw, null));
+  return parsed.success ? parsed.data : null;
+}
+
 function tokenRow(r: Row): Token {
   return {
     chain: r.chain as ChainKey,
@@ -1506,6 +1579,8 @@ function tokenRow(r: Row): Token {
     risk: json(r.risk, null),
     rank: num(r.mcap_rank),
     coingeckoId: str(r.coingecko_id),
+    quote: quoteOf(r.quote),
+    marketCheckedAt: str(r.market_checked_at),
     updatedAt: String(r.updated_at),
   };
 }
@@ -1542,6 +1617,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
+  /** Legs that bought nothing: their share went back to the pot, reserved for its token. */
+  held?: string[];
   /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */
   lane?: ChainKey;
 }
@@ -1609,6 +1686,8 @@ function strategyRow(r: Row): StrategyRow {
     feePolicy: config.feePolicy ?? "individual",
     maxLegFeePct: config.maxLegFeePct ?? null,
     onClose: config.onClose ?? "ask",
+    // Saved before the setting existed. It loosens no limit: only how long a refused swap is tried again within them.
+    retryMinutes: config.retryMinutes ?? 30,
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,
@@ -1662,6 +1741,10 @@ export interface TxRecord {
   lastBroadcastAt?: number;
   /** Unix ms of the first attempt to send it. From then on a node may hold it, even if that call failed (see Executor.tick). */
   sentAt?: number;
+  /** Unix ms of the signature. */
+  signedAt?: number;
+  /** The swap transaction only: what it spends if it lands, whatever a later attempt was planned for. */
+  amountIn?: string;
   /**
    * The swap transaction only: how its output was routed when it was signed, and who it pays. Kept with the transaction, so a
    * tx that lands after it was given up on (or after a restart) is read by what it really was, not by what a later attempt chose.
@@ -1675,6 +1758,8 @@ export interface TxRecord {
   /** Consecutive "expired" answers so far; the tx is only given up on after several, spaced apart (see Executor.track). */
   expiredChecks?: number;
   lastExpiredCheckAt?: number;
+  /** Expired, and the chain proved it never landed and never can (engine/stuck.ts): its money is unspent, not uncertain. */
+  neverLanded?: true;
 }
 
 export interface ExecutionRow extends Execution {
@@ -1724,7 +1809,7 @@ function executionRow(r: Row): ExecutionRow {
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {
-  const { params, quote: _q, txs, nextAttemptAt: _n, notBefore: _b, ...rest } = e;
+  const { params, quote: _q, txs, nextAttemptAt, notBefore: _b, ...rest } = e;
   const sum = (values: (string | undefined)[]): string | null => {
     const known = values.filter((v): v is string => v !== undefined);
     return known.length ? known.reduce((a, v) => a + BigInt(v), 0n).toString() : null;
@@ -1739,6 +1824,31 @@ export function publicExecution(e: ExecutionRow): Execution {
     approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
     note: typeof params.note === "string" ? params.note : null,
     ...lifecycleOf(e.status, params, txs.length, e.error, e.attempts, e.kind),
+    retry: retryStateOf(e.status, params, nextAttemptAt),
+  };
+}
+
+/** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
+export interface MarketRetry {
+  count: number;
+  /** Unix ms: past it the buy gives its money back. Moves on by whatever the buy waited beyond its own pauses. */
+  until: number;
+  /** Unix ms: when the next try was to start, or the last one started: what passes after it is a wait for something else. */
+  due?: number;
+}
+export function marketRetryOf(params: Record<string, unknown>): MarketRetry | null {
+  const r = params.marketRetry as Partial<MarketRetry> | undefined;
+  return typeof r?.count === "number" && typeof r.until === "number"
+    ? { count: r.count, until: r.until, ...(typeof r.due === "number" ? { due: r.due } : {}) }
+    : null;
+}
+function retryStateOf(status: ExecutionStatus, params: Record<string, unknown>, nextAttemptAt: number): Execution["retry"] {
+  const r = marketRetryOf(params);
+  if (!r || status === "confirmed" || status === "cancelled") return null;
+  return {
+    count: r.count,
+    nextAt: status === "pending" ? new Date(nextAttemptAt).toISOString() : null,
+    until: new Date(r.until).toISOString(),
   };
 }
 
@@ -1750,7 +1860,8 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId" | "limitHit" | "swapFailure"> {
+  const swapFailure = SwapFailure.safeParse(params.swapFailure).data ?? null;
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1797,8 +1908,13 @@ function lifecycleOf(
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
     errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
     // A success or a cancel is not a failure, whatever text it kept.
-    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
+    dvfCode:
+      status === "confirmed" || status === "cancelled"
+        ? null
+        : executionErrorCode({ error, errorCode: typeof params.errorCode === "string" ? params.errorCode : null, swapFailure }),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
+    swapFailure,
+    limitHit: status === "confirmed" || status === "cancelled" ? null : (LimitHit.safeParse(params.limitHit).data ?? null),
   };
 }
 
@@ -1874,6 +1990,7 @@ export interface AssetStatusRow {
 export interface AssetHoldDetail {
   premiumPct?: number;
   minUsd?: number;
+  limitHit?: LimitHit;
 }
 function holdDetail(v: unknown): AssetHoldDetail | null {
   if (typeof v !== "string" || v === "") return null;
@@ -1882,6 +1999,8 @@ function holdDetail(v: unknown): AssetHoldDetail | null {
     const out: AssetHoldDetail = {};
     if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
     if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    const hit = LimitHit.safeParse(o.limitHit);
+    if (hit.success) out.limitHit = hit.data;
     return out;
   } catch {
     return null;

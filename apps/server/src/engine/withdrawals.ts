@@ -1,6 +1,8 @@
 import { type Execution, NATIVE } from "@diversify/shared";
 import type { CreditRow, Store, WalletRow } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
+import type { KeyBuy } from "./key-buys.ts";
+import type { KeySend } from "./key-sends.ts";
 
 /**
  * What a withdrawal writes into `credits.batch_id` of the credits it takes (money credited to strategies or owed to lanes that the
@@ -117,6 +119,12 @@ export function queueWithdrawal(
     /** The fee reserve and the part of it strategies' coin pays (with committed or committedFee). */
     feeTake?: { reserve: bigint; short: bigint };
     audit?: Record<string, unknown>;
+    /** The coin its network fee needs: counted as in flight until it ends (api/residuals.ts). */
+    feeReserve?: bigint;
+    /** Asked for by an API key (ADR 0009). */
+    keySend?: KeySend;
+    /** It funds a strategy: what it counts toward the limit for buying by keys too. */
+    keyBuy?: KeyBuy;
   },
 ): { id: string; repeated: boolean; taken: CreditRow[] } {
   const created = store.transaction(() => {
@@ -143,6 +151,11 @@ export function queueWithdrawal(
         ...(t.idempotencyKey ? { idempotencyKey: t.idempotencyKey } : {}),
         ...(t.groupId ? { groupId: t.groupId } : {}),
         ...(t.note ? { note: t.note } : {}),
+        // The mode it was confirmed in: one confirmed on paper never goes out live, whatever the mode is when its turn comes.
+        runMode: t.mode,
+        ...(t.feeReserve ? { feeReserve: t.feeReserve.toString() } : {}),
+        ...(t.keySend ? { apiSend: t.keySend } : {}),
+        ...(t.keyBuy ? { apiBuy: t.keyBuy } : {}),
         ...(main.take ? { committed: main.take } : {}),
         ...(fee.take ? { committedFee: fee.take } : {}),
         ...(t.feeTake && t.feeTake.short > 0n && (main.take || fee.take)

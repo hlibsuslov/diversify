@@ -1,6 +1,18 @@
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { BaseUnits, NATIVE, Token, UNKNOWN_ERROR_CODE, Wallet, errorCodeInfo, errorCodeOf, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
+import {
+  BaseUnits,
+  NATIVE,
+  Token,
+  UNKNOWN_ERROR_CODE,
+  Wallet,
+  errorCodeInfo,
+  errorCodeOf,
+  normalizeAsset,
+  parseUnits,
+  redactSecrets,
+  type ChainKey,
+} from "@diversify/shared";
 import { DiversifyApiError, type DiversifyClient } from "./client.ts";
 import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
 
@@ -16,7 +28,7 @@ export interface ToolOutput {
 }
 
 /** API key scopes, least first: each includes the one before it (apps/server/src/api/http.ts apiKeyAllowed). */
-export const SCOPES = ["read", "control", "admin"] as const;
+export const SCOPES = ["read", "control", "admin", "full"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 export interface ToolContext {
@@ -82,7 +94,7 @@ export function errorCategory(kind: string, status: number | null): string {
 }
 
 export function errorResult(
-  message: string,
+  raw: string,
   error: {
     code: string;
     kind?: string;
@@ -95,12 +107,16 @@ export function errorResult(
     code: "error",
   },
 ): CallToolResult {
+  // The API's text can quote a provider's URL or header with its key: redacted before an agent sees it.
+  const message = redactSecrets(raw);
   const dvf = error.dvfCode ? errorCodeInfo(error.dvfCode) : null;
-  const meaning = dvf ? `\n${dvf.code} (${dvf.title}): ${dvf.action}` : "";
+  // The plain title leads; the code follows it, for the owner to look up.
+  const lead = dvf ? `${dvf.title}: ` : "";
+  const meaning = dvf ? `\nWhat to do: ${dvf.action} (${dvf.code})` : "";
   const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
   return {
     isError: true,
-    content: [{ type: "text", text: withUntrustedNote(`${message}${meaning}${next}`) }],
+    content: [{ type: "text", text: withUntrustedNote(`${lead}${message}${meaning}${next}`) }],
     structuredContent: {
       error: {
         code: error.code,
@@ -211,6 +227,8 @@ export const CHANGES: ToolAnnotations = { readOnlyHint: false, destructiveHint: 
 export const SAFE_WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 /** Signs and sends transactions to a chain (in live mode, real funds): reaches beyond the engine. */
 export const SPENDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+/** Spends, but bound to an idempotency key: the same call again returns what the first one did. */
+export const SENDS: ToolAnnotations = { ...SPENDS, idempotentHint: true };
 
 // ---------- asset lookup (symbols and decimals for readable amounts) ----------
 

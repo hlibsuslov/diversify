@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { BaseUnits } from "./api.ts";
+import { ApiKeyScope, BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { LimitHit } from "./limits.ts";
 import { StockBuyWindow } from "./pricing-policy.ts";
+import { KeySendLimit } from "./send.ts";
 
 /** Whether a token can be bought on its chain right now (the engine's per-token availability). */
 export const AssetStatus = z.object({
@@ -67,6 +69,9 @@ export const AssetLedger = z.object({
   convertedIn: BaseUnits.default("0"),
   /** Sent off the wallet by a withdrawal the owner confirmed with the master password (ADR 0006); absent from older servers. */
   withdrawn: BaseUnits.default("0"),
+  /** Brought from the strategy's other chains by lane transfers (arrivals and refunds; counted with deposited), and taken by them; absent from older servers. */
+  movedIn: BaseUnits.default("0"),
+  movedOut: BaseUnits.default("0"),
   unexplained: SignedUnits,
 });
 
@@ -125,6 +130,7 @@ export const RepairRequest = z.strictObject({
   sentVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
   confirm: z.literal(REPAIR_CONFIRMATION),
 });
+export type RepairRequest = z.infer<typeof RepairRequest>;
 
 /** A source of reference prices and how it is doing. */
 export const ProviderStatus = z.object({
@@ -231,7 +237,15 @@ export const AssetReadiness = z.object({
    */
   route: z.enum(["direct", "via_hub", "alternative"]).optional(),
   /** Why it is set aside, in numbers where there are some: the premium found against the limit, the smallest buy that would pass. */
-  hold: z.object({ code: z.string(), premiumPct: z.number().optional(), limitPct: z.number().nullable().optional(), minUsd: z.number().optional() }).optional(),
+  hold: z
+    .object({
+      code: z.string(),
+      premiumPct: z.number().optional(),
+      limitPct: z.number().nullable().optional(),
+      minUsd: z.number().optional(),
+      limitHit: LimitHit.optional(),
+    })
+    .optional(),
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 
@@ -272,12 +286,12 @@ export const StrategyReadiness = z.object({
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
 
 /**
- * What the caller may do, so an agent can tell before it asks. Moving funds (withdrawals, transfers, convert and send) is the owner's
- * session's alone: an API key of any scope never may, and none is ever granted it by an upgrade.
+ * What the caller may do, so an agent can tell before it asks. `transfer` and `withdraw` (anywhere, any amount) are the owner's
+ * session's alone; `send` is a full key's bounded right (ADR 0009), and no existing key is ever granted it by an upgrade.
  */
 export const Whoami = z.object({
   kind: z.enum(["owner", "apikey"]),
-  scope: z.enum(["read", "control", "admin"]),
+  scope: ApiKeyScope,
   permissions: z.object({
     read: z.boolean(),
     /** Strategies on/off and the emergency stop. */
@@ -288,9 +302,103 @@ export const Whoami = z.object({
     trade: z.boolean(),
     transfer: z.boolean(),
     withdraw: z.boolean(),
+    /** Send free balances to the owner's wallets or the address book, within the daily cap. Absent on a server older than it. */
+    send: z.boolean().default(false),
   }),
+  /** What keys may still send today; null for a caller without that right. */
+  sendLimit: KeySendLimit.nullable().default(null),
+  /** What keys may still spend on buying and funding strategies; null for a caller that can't trade, or has no limit (the owner). */
+  buyLimit: KeySendLimit.nullable().default(null),
   vaultUnlocked: z.boolean(),
   tradingMode: z.enum(["paper", "live"]),
   killSwitch: z.boolean(),
 });
 export type Whoami = z.infer<typeof Whoami>;
+
+// ---------- the books: what doesn't agree, and what is stuck ----------
+
+export const StuckReason = z.enum([
+  /** A swap or transfer given up on as expired, with no proof that it never landed. */
+  "outcome_unknown",
+  /** Sent, and the network has not said what became of it for longer than is normal. */
+  "unconfirmed",
+  /** Signed, and held back by a switch or a locked vault. */
+  "not_sent",
+  "vault_locked",
+  "needs_gas",
+  /** Not started for another reason, for longer than is normal. */
+  "waiting",
+  /** A transfer between chains that waits for the owner, or takes longer than is normal. */
+  "transfer_needs_owner",
+  "transfer_slow",
+  /** The deposit scan of a chain keeps failing. */
+  "scan_failing",
+]);
+export type StuckReason = z.infer<typeof StuckReason>;
+
+/** The one thing the owner can do about it. */
+export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open"]);
+export type StuckAction = z.infer<typeof StuckAction>;
+
+/** An operation beyond the age that is normal for its state, and the money it claims. */
+export const StuckOperation = z.object({
+  /** The execution, the bridge operation, or (scan) the chain. */
+  id: z.string(),
+  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
+  reason: StuckReason,
+  action: StuckAction,
+  strategyId: z.string().nullable(),
+  strategyName: z.string().nullable(),
+  walletId: z.string().nullable(),
+  chain: ChainKey,
+  /** The money it claims; null when it claims none (a scan). */
+  asset: z.string().nullable(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  amount: BaseUnits.nullable(),
+  since: z.string(),
+  txHash: z.string().nullable(),
+  /** What the engine last heard, as it was said. */
+  detail: z.string().nullable(),
+});
+export type StuckOperation = z.infer<typeof StuckOperation>;
+
+/** Books that don't agree: money the ledger can't place, money a settled buy lost, or a wallet that holds less than its pots claim. */
+export const BooksMismatch = z.object({
+  kind: z.enum(["unexplained", "orphaned", "shortfall"]),
+  strategyId: z.string().nullable(),
+  strategyName: z.string().nullable(),
+  walletId: z.string().nullable(),
+  chain: ChainKey,
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  amount: SignedUnits,
+  /** Orphaned: the buys a repair returns to the pot. */
+  executionIds: z.array(z.string()).default([]),
+});
+export type BooksMismatch = z.infer<typeof BooksMismatch>;
+
+/** Money a pot planned to spend that its wallet did not hold: for the chain's coin it paid network fees, or is kept for them. */
+export const UnbackedMoney = z.object({
+  strategyId: z.string(),
+  strategyName: z.string(),
+  chain: ChainKey,
+  asset: z.string(),
+  amount: BaseUnits,
+});
+export type UnbackedMoney = z.infer<typeof UnbackedMoney>;
+
+/** The last scheduled check of every strategy's books (engine/books.ts). */
+export const BooksReport = z.object({
+  /** Null before the first check. */
+  checkedAt: z.string().nullable(),
+  /** When the wallets' balances were last compared with what the pots claim. */
+  walletsCheckedAt: z.string().nullable(),
+  /** No mismatch. Stuck operations don't break the books: their money is accounted for, only not settled. */
+  agree: z.boolean(),
+  mismatches: z.array(BooksMismatch),
+  stuck: z.array(StuckOperation),
+  unbacked: z.array(UnbackedMoney),
+});
+export type BooksReport = z.infer<typeof BooksReport>;

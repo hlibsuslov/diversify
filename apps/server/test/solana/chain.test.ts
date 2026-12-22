@@ -3,7 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
 import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
-import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import {
+  addr,
+  driver,
+  JUP,
+  json,
+  jupiterLikeTx,
+  mockNetwork,
+  parsedTx,
+  RpcError,
+  rpcContext,
+  sig,
+  sigInfo,
+  TOKEN_PROGRAM,
+  twoEndpoints,
+  USDC,
+  WSOL,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -13,6 +29,13 @@ afterEach(() => {
 const OWNER = addr(1);
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const sol = (n: number) => n * 1_000_000_000;
+const status = (confirmationStatus: string | null, err: unknown = null, slot = 500) => ({
+  slot,
+  confirmations: confirmationStatus === "finalized" ? null : 3,
+  err,
+  status: err ? { Err: err } : { Ok: null },
+  confirmationStatus,
+});
 
 describe("heights", () => {
   it("reads the slot at the configured commitment, and the processed slot for the head", async () => {
@@ -27,16 +50,11 @@ describe("heights", () => {
   });
 });
 
+const RAW = await jupiterLikeTx(addr(9));
+
 describe("getTxStatus", () => {
   const hash = sig(77);
-  const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: "AAAA", validity: lastValidHeight ? { lastValidHeight } : {} });
-  const status = (confirmationStatus: string | null, err: unknown = null, slot = 500) => ({
-    slot,
-    confirmations: confirmationStatus === "finalized" ? null : 3,
-    err,
-    status: err ? { Err: err } : { Ok: null },
-    confirmationStatus,
-  });
+  const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: RAW, validity: lastValidHeight ? { lastValidHeight } : {} });
 
   it("is pending while unknown and within the blockhash lifetime", async () => {
     mockNetwork({ rpc: { getBlockHeight: () => 1000, getSignatureStatuses: () => rpcContext([null]) } });
@@ -45,11 +63,15 @@ describe("getTxStatus", () => {
 
   it("is expired only once the block height is past the last valid height by the safety margin", async () => {
     let height = 1005;
-    mockNetwork({ rpc: { getBlockHeight: () => height, getSignatureStatuses: () => rpcContext([null]) } });
+    let alive = false;
+    mockNetwork({ rpc: { getBlockHeight: () => height, getSignatureStatuses: () => rpcContext([null]), isBlockhashValid: () => rpcContext(alive) } });
     const d = driver();
     expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
     height = 1006;
     expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "expired" });
+    // A height that a provider named too low: the node still takes the blockhash, so it can land.
+    alive = true;
+    expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
     // Without a known lifetime a tx can never be declared expired.
     expect(await d.getTxStatus(signed())).toEqual({ state: "pending" });
   });
@@ -209,6 +231,23 @@ describe("simulate", () => {
     });
     const result = await driver().simulate(tx, addr(1));
     expect(result).toMatchObject({ ok: false, error: '{"InstructionError":[1,{"Custom":6001}]}', logs: ["Program log: slippage exceeded"], amountOut: null });
+    // Not a swap: nothing the market did.
+    expect(result.failure).toBeUndefined();
+  });
+
+  it("says when the market refused a swap, and names the venue as Jupiter's routes do", async () => {
+    const JUPITER = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+    const DLMM = "dPro1D5wiqnGMH8vMDG23jh35btTHoWdyqXjqkqxe8n";
+    const tx = { ...(await payload(JUP)), label: "swap" };
+    const failing = (code: number, logs: string[]) =>
+      mockNetwork({
+        rpc: { simulateTransaction: () => simulation({ err: { InstructionError: [3, { Custom: code }] }, logs }), getFeeForMessage: () => rpcContext(5000) },
+        http: (url) => (url.endsWith("/program-id-to-label") ? json({ [DLMM]: "Meteora DLMM Pro" }) : undefined),
+      });
+    failing(6001, [`Program ${JUPITER} failed: custom program error: 0x1771`]);
+    expect((await driver().simulate(tx, addr(1))).failure).toMatchObject({ kind: "slippage", programId: JUPITER, code: 6001 });
+    failing(6020, [`Program ${DLMM} failed: custom program error: 0x1784`, `Program ${JUPITER} failed: custom program error: 0x1784`]);
+    expect((await driver().simulate(tx, addr(1))).failure).toMatchObject({ kind: "route", programId: DLMM, code: 6020, venue: "Meteora DLMM Pro" });
   });
 });
 
@@ -305,6 +344,33 @@ describe("getTokenMeta", () => {
     mockNetwork({ rpc: { getAccountInfo: () => rpcContext(null) } });
     await expect(driver().getTokenMeta(JUP)).rejects.toThrow(/not a token mint/);
     await expect(driver().getTokenMeta("0x1")).rejects.toThrow(/Invalid Solana address/);
+  });
+});
+
+describe("getUiMultiplier", () => {
+  const read = (state: Record<string, unknown>) => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ extensions: [{ extension: "scaledUiAmountConfig", state }] }, TOKEN_2022) } });
+    return driver().getUiMultiplier(JUP);
+  };
+  const soon = Math.floor(Date.now() / 1000) + 3600;
+
+  it("reads the multiplier that applies now, and the one that is set to follow", async () => {
+    // SPYon's mint on 2026-12-22: both figures the same once a change applied.
+    expect(await read({ multiplier: "1.011785", newMultiplier: "1.011785", newMultiplierEffectiveTimestamp: 1_797_000_000 })).toEqual({
+      current: 1.011785,
+      next: 1.011785,
+      at: 1_797_000_000_000,
+    });
+    expect(await read({ multiplier: "1", newMultiplier: "10", newMultiplierEffectiveTimestamp: soon })).toEqual({ current: 1, next: 10, at: soon * 1000 });
+    // The program leaves the old figure in place after the change: the time decides.
+    expect(await read({ multiplier: "1", newMultiplier: "10", newMultiplierEffectiveTimestamp: 1_797_000_000 })).toMatchObject({ current: 10 });
+  });
+
+  it("is null for a mint without one and for figures that are no multiplier", async () => {
+    for (const bad of ["0", "-1", "NaN", "", "Infinity"])
+      expect(await read({ multiplier: bad, newMultiplier: bad, newMultiplierEffectiveTimestamp: 0 }), bad).toBeNull();
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ decimals: 6 }) } });
+    expect(await driver().getUiMultiplier(JUP)).toBeNull();
   });
 });
 
@@ -507,5 +573,174 @@ describe("constructor", () => {
     expect(() => driver({ priorityFeeMaxLamports: -1 })).toThrow(/priorityFeeMaxLamports/);
     const d = driver({ chain: "solana-devnet" });
     expect([d.chain, d.kind]).toEqual(["solana-devnet", "solana"]);
+  });
+});
+
+describe("provesNeverLanded", () => {
+  const ours = sig(77);
+  // Valid up to block 100,000: its blockhash is of block 99,850. Finalized tip: block 200,000 in slot 220,000.
+  const signed: SignedTx = { hash: ours, raw: RAW, validity: { lastValidHeight: "100000" } };
+  const from = { wallet: OWNER };
+  const tip = (blockHeight = 200_000) => ({ absoluteSlot: 220_000, blockHeight, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 });
+  type Entry = ReturnType<typeof sigInfo>;
+  const NEW = sigInfo(sig(3), 150_000);
+  const OLD = sigInfo(sig(2), 50_000);
+  /** One endpoint; `lists` are the histories of the backends that answer it in turn. */
+  const node = (lists: Entry[][], o: { height?: number; oldHeight?: number | null; alive?: boolean; list?: () => RpcError | undefined } = {}) => {
+    let turn = 0;
+    return mockNetwork({
+      rpc: {
+        getEpochInfo: () => tip(o.height),
+        isBlockhashValid: () => rpcContext(o.alive ?? false),
+        getSignatureStatuses: ([hashes]) =>
+          rpcContext(
+            (hashes as string[]).map((h) => (lists.some((l) => l.some((e) => e.signature === h && e.slot > 0)) && !o.list ? status("finalized") : null)),
+          ),
+        getFirstAvailableBlock: () => (turn++ % 2 ? 0 : 140_000),
+        getBlockTime: () => 1_000,
+        getBlock: ([slot]) =>
+          o.oldHeight === null
+            ? new RpcError(-32001, `Block ${String(slot)} cleaned up`)
+            : { blockHeight: o.oldHeight ?? Math.floor((Number(slot) * 10) / 11), blockTime: 1, blockhash: addr(1), previousBlockhash: addr(2), parentSlot: 1 },
+        getSignaturesForAddress: ([, config]) => {
+          const refused = o.list?.();
+          if (refused) return refused;
+          const { before, limit } = config as { before?: string; limit: number };
+          const list = lists[turn++ % lists.length]!;
+          const start = before ? list.findIndex((e) => e.signature === before) + 1 : 0;
+          return list.slice(start, start + limit);
+        },
+      },
+    });
+  };
+
+  it("is true when one list goes from the finalized tip back past the transaction's blockhash, without it", async () => {
+    const net = node([[NEW, OLD]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+    // A node that has not processed the finalized tip refuses instead of answering. ("finalized" is the server's default.)
+    expect(net.calls("getSignaturesForAddress")[0]!.params[1]).toEqual({ limit: 100, minContextSlot: 220_000 });
+  });
+
+  it("is false while a node still takes its blockhash, whatever height it was said to end at", async () => {
+    node([[NEW, OLD]], { alive: true });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when it landed, whether it succeeded or failed", async () => {
+    node([[{ ...sigInfo(ours, 90_000, { InstructionError: [3, { Custom: 6020 }] }) }, OLD]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when the list ends before the send, whatever the node says of its first block", async () => {
+    node([[NEW]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([[]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false behind a URL whose backends differ: the list of the short one is no proof with the first block of the long one", async () => {
+    node([[NEW], [NEW]]);
+    for (let i = 0; i < 4; i++) expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when the older transaction is not proven older: its block came after the blockhash, or is gone", async () => {
+    node([[NEW, OLD]], { oldHeight: 99_900 });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([[NEW, OLD]], { oldHeight: null });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  const silent = () => vi.stubGlobal("fetch", async () => Promise.reject(new Error("connect ECONNREFUSED")));
+
+  it("is true on one endpoint's complete list while another pruned the time or is dead: they abstain, whichever is first", async () => {
+    const complete = () => node([[NEW, OLD]]);
+    for (const abstains of [
+      () => node([[]]),
+      () => node([[NEW]]),
+      silent,
+      () => node([[NEW, OLD]], { list: () => new RpcError(-32601, "Method not found") }),
+    ]) {
+      expect(await twoEndpoints(complete, abstains).provesNeverLanded(signed, from)).toBe(true);
+      expect(await twoEndpoints(abstains, complete).provesNeverLanded(signed, from)).toBe(true);
+    }
+  });
+
+  it("is true although another endpoint accepts requests and never answers them", async () => {
+    // AbortSignal.timeout runs on a real clock. The other endpoint is asked before this one's time is over, not after.
+    let over = false;
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const c = new AbortController();
+      setTimeout(() => {
+        over = true;
+        c.abort(new Error("timeout"));
+      }, 300);
+      return c.signal;
+    });
+    const hangs = () =>
+      vi.stubGlobal(
+        "fetch",
+        (_: string, init: RequestInit) => new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))),
+      );
+    let askedInTime = false;
+    const complete = () =>
+      node([[NEW, OLD]], {
+        list: () => {
+          askedInTime = !over;
+          return undefined;
+        },
+      });
+    const proof = twoEndpoints(hangs, complete).provesNeverLanded(signed, from);
+    expect(await proof).toBe(true);
+    expect(askedInTime).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it("is false when any endpoint says it landed, whatever the others prove", async () => {
+    const complete = () => node([[NEW, OLD]]);
+    const landed = () => node([[NEW, sigInfo(ours, 90_000)]]);
+    expect(await twoEndpoints(complete, landed).provesNeverLanded(signed, from)).toBe(false);
+    expect(await twoEndpoints(landed, complete).provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false when no endpoint has a complete list, or none answers", async () => {
+    expect(await twoEndpoints(() => node([[NEW]]), silent).provesNeverLanded(signed, from)).toBe(false);
+    node([[NEW, OLD]], { list: () => new RpcError(429, "Too many requests") });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    mockNetwork({ rpc: {} });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("is false while the blockhash may still be alive at the finalized tip", async () => {
+    node([[OLD]], { height: 100_005 });
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+  });
+
+  it("does not depend on this machine's clock", async () => {
+    node([[NEW, sigInfo(sig(9), 99_000)]], { oldHeight: 99_900 }); // the wallet's transaction just before, and maybe ours lost behind it
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const skewMs of [-3_600_000, 0, 70_000, 3_600_000]) {
+      vi.setSystemTime(1_800_000_000_000 + skewMs);
+      expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    }
+  });
+
+  it("reads page after page until the send", async () => {
+    const newer = Array.from({ length: 150 }, (_, i) => sigInfo(sig(250 - i), 200_000 - i));
+    node([[...newer, sigInfo(ours, 90_000), OLD]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(false);
+    node([[...newer, OLD]]);
+    expect(await driver().provesNeverLanded(signed, from)).toBe(true);
+  });
+
+  it("asks an endpoint that is rate limiting nothing more until its wait is over", async () => {
+    let asked = 0;
+    vi.stubGlobal("fetch", async () => {
+      asked++;
+      return new Response("slow down", { status: 429, headers: { "retry-after": "60" } });
+    });
+    const d = driver();
+    expect(await d.provesNeverLanded(signed, from)).toBe(false);
+    expect(await d.provesNeverLanded(signed, from)).toBe(false);
+    expect(asked).toBe(1);
   });
 });

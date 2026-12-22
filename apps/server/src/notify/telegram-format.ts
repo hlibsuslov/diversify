@@ -7,6 +7,8 @@
  * carry "PAPER" in the header so they can never be mistaken for real fills.
  */
 
+import { CHAINS, formatUnits, type BooksMismatch, type StuckOperation, type StuckReason } from "@diversify/shared";
+
 export interface InlineButton {
   text: string;
   callback_data: string;
@@ -227,6 +229,75 @@ export function bridgeRecoveryMessage(t: TransferItem, reason: string, now: Date
   };
 }
 
+const STUCK_TEXT: Record<StuckReason, string> = {
+  outcome_unknown: "sent, but nobody can tell whether it landed",
+  unconfirmed: "sent, not confirmed for a long time",
+  not_sent: "signed, not sent",
+  vault_locked: "waits for the vault",
+  needs_gas: "waits for network fees",
+  waiting: "waits longer than usual",
+  transfer_needs_owner: "a transfer waits for you",
+  transfer_slow: "a transfer takes longer than usual",
+  scan_failing: "deposits can't be read",
+};
+const MISMATCH_TEXT: Record<BooksMismatch["kind"], string> = {
+  unexplained: "the books can't place it",
+  orphaned: "left out of the pot",
+  shortfall: "missing on the wallet",
+};
+const coins = (x: { amount: string | null; decimals: number | null; symbol: string | null; asset: string | null }) =>
+  x.amount === null
+    ? ""
+    : `<b>${esc(x.decimals === null ? x.amount : formatUnits(x.amount, x.decimals, 6))} ${esc(x.symbol ?? truncate(x.asset ?? "", 10))}</b> · `;
+
+/** incident, ping: the scheduled check found books that don't agree. Said once, until they agree again. */
+export function booksMismatchMessage(items: BooksMismatch[], now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🚨", "Books don't agree"),
+      capped(items, (m) => `• ${esc(m.strategyName ?? CHAINS[m.chain].name)}: ${coins(m)}${MISMATCH_TEXT[m.kind]}`),
+      footer(`Look at it in the admin panel → Home · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+export function booksAgreeMessage(now: Date): OutMessage {
+  return { silent: true, text: join(header("✅", "Books agree again"), footer(esc(hhmm(now)))) };
+}
+
+/** action-needed: operations past their normal age. One line per reason and strategy, however many wait. */
+export function stuckMessage(items: StuckOperation[], now: Date): OutMessage {
+  const groups = new Map<string, StuckOperation[]>();
+  for (const s of items) {
+    const key = `${s.reason}:${s.strategyId ?? s.chain}`;
+    groups.set(key, [...(groups.get(key) ?? []), s]);
+  }
+  return {
+    silent: false,
+    text: join(
+      header("🟡", items.length === 1 ? "An operation needs you" : `${items.length} operations need you`),
+      capped([...groups.values()], (g) => {
+        const s = g[0]!; // no group is made empty
+        return `• ${esc(s.strategyName ?? CHAINS[s.chain].name)}: ${g.length === 1 ? coins(s) : `${g.length} × `}${STUCK_TEXT[s.reason]}`;
+      }),
+      footer(`Look at it in the admin panel → Home · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+/** action-needed: a stretch of a chain no node keeps any more was never read for deposits. */
+export function uncheckedRangeMessage(r: { wallet: string; address: string; chain: string; from: string; to: string }, now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("⚠️", "Deposits not checked")}\n${esc(r.wallet)} · ${esc(r.chain)}`,
+      `<code>${esc(r.address)}</code>\nBlocks ${esc(r.from)} to ${esc(r.to)} are gone from every node.`,
+      footer(`Sent money there meanwhile? Admin panel → Wallets → Use wallet balance · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
 /** action-needed: a strategy's first lane transfer waits for the owner's approval of its quote (ADR 0005). */
 export function laneProposalMessage(t: TransferItem, now: Date): OutMessage {
   return {
@@ -327,6 +398,45 @@ export function lowGasMessage(g: LowGasInfo, now: Date): OutMessage {
       `${header("⛽", `Low gas on ${esc(g.walletLabel)}`)}\n${esc(g.chainName)} · <code>${esc(shortAddress(g.address))}</code>`,
       `Balance: <b>${esc(g.balance)} ${esc(g.symbol)}</b>\nReserve: ${esc(g.reserve)} ${esc(g.symbol)}\nRunway: ${esc(runway)}`,
       footer(`Top up ${esc(g.symbol)} so buys keep running · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+/** action-needed: an API key moves money out. Always sent, always with sound: the owner can stop it (it waits its turn, or the next one does). */
+export function keySendMessage(
+  s: {
+    key: string;
+    wallet: string;
+    recipient: string;
+    items: { amount: string; symbol: string }[];
+    usd: number;
+    usedUsd: number;
+    dailyUsd: number;
+    paper: boolean;
+  },
+  now: Date,
+): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("📤", "API key sends funds", paper(s.paper))}\n${esc(s.items.map((i) => `${i.amount} ${i.symbol}`).join(", "))} · ${esc(usd(s.usd))}`,
+      `${esc(s.wallet)} → ${esc(s.recipient)}\nKey: ${esc(s.key)}`,
+      footer(`${esc(usd(s.usedUsd))} of ${esc(usd(s.dailyUsd))} in 24 h. Not you? Send /stop · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+/** action-needed: an API key puts free money into a strategy, outside the daily limit for sends. As loud as a send. */
+export function keyFundMessage(
+  f: { key: string; wallet: string; strategy: string; item: { amount: string; symbol: string }; to: string[]; paper: boolean },
+  now: Date,
+): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("📥", "API key funds a strategy", paper(f.paper))}\n${esc(`${f.item.amount} ${f.item.symbol}`)}`,
+      `${esc(f.wallet)} → ${esc(f.strategy)}\n${f.to.length ? `What it buys goes to ${esc(f.to.join(", "))}\n` : ""}Key: ${esc(f.key)}`,
+      footer(`Not in the daily limit. Not you? Send /stop · ${esc(hhmm(now))}`),
     ),
   };
 }
