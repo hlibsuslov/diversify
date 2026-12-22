@@ -20,7 +20,7 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
-import { holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
+import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import type { WaitNote } from "./lane-waits.ts";
@@ -744,11 +744,11 @@ export class BatchScheduler {
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
     const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
     // A token the batch buys anyway takes its kept money along, in the assets the batch spends: no swap is added, the buy is only larger.
-    // Where legs aren't held for their fee, only a token with a venue's minimum has such money to take along.
+    // Where kept money doesn't gather, only a token with a venue's minimum has such money to take along.
     const joins = new Map<string, Set<string>>();
     if (typeof base !== "string")
       for (const { token } of base.legs) {
-        if (!holdsSmallLegs(s) && this.venueNeed(s, token) === null) continue;
+        if (!gathers(s) && this.venueNeed(s, token) === null) continue;
         const assets = [...base.pot.keys()].filter((asset) => !staysKept(base, token, asset));
         if (assets.length) joins.set(token, new Set(assets));
       }
@@ -900,7 +900,7 @@ export class BatchScheduler {
     joins: ReadonlyMap<string, ReadonlySet<string>>,
   ): Promise<Map<string, CreditRow[]>> {
     const out = new Map<string, CreditRow[]>();
-    const hold = holdsSmallLegs(s);
+    const gather = gathers(s);
     const feePct = planFeePct(s);
     for (const [token, list] of this.byToken(credits)) {
       // The token itself, or the alternative bought in its place while it is set aside; none of them available: it waits.
@@ -933,8 +933,8 @@ export class BatchScheduler {
       }
       const fees = await this.assetFees(s, pot.usdByAsset);
       if (typeof fees === "string") continue;
-      // Worth a buy of its own: within the fee limit the mode plans with and, where legs are held, the minimum trade.
-      const worth = (f: AssetFee) => f.usd >= minBuyUsd(f.feeUsd, feePct) && (!hold || s.minTradeUsd === null || f.usd >= s.minTradeUsd);
+      // Worth a buy of its own: within the fee limit the mode plans with and, where kept money gathers, the minimum trade.
+      const worth = (f: AssetFee) => f.usd >= minBuyUsd(f.feeUsd, feePct) && (!gather || s.minTradeUsd === null || f.usd >= s.minTradeUsd);
       const fine = new Set(fees.filter((f) => along?.has(f.asset) || worth(f)).map((f) => f.asset));
       const spend = list.filter((c) => fine.has(c.asset));
       if (spend.length) out.set(token, spend);
@@ -1078,6 +1078,15 @@ export class BatchScheduler {
     const pooledLegFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
     const sharing = pooled && batchUsd !== null && pooledLegFeeUsd > 0;
     if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
+    // "auto": a token whose money could only be kept now (set aside, or a buy its venue or its last price check found too small) takes no
+    // place in the batch while what is due to it is itself below the smallest buy. It is owed it, and the money buys the others (ADR 0016).
+    if (s.maxAssetsPerBuy === "auto" && !group.simulated) {
+      const cantBuy = (token: string, dueUsd: number) =>
+        exclude.has(token) || (this.sizeFloor(s, token) ?? 0) > dueUsd || this.venueNeed(s, substitutes.get(token) ?? token, dueUsd) !== null;
+      const due = splitBatch({ ...input, hold: true, maxLegs: Number.POSITIVE_INFINITY });
+      const later = due.filter((l) => l.small && l.token !== CASH && cantBuy(l.token, (l.shareBps / 10_000) * (batchUsd ?? 0))).map((l) => l.token);
+      if (later.length > 0 && later.length < due.length) input = { ...input, later: new Set(later) };
+    }
     let legs = splitBatch(input);
     // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
     // of what they spend are bought (larger legs have more room, so it is the longest such run from the largest), the rest kept.
@@ -1099,7 +1108,7 @@ export class BatchScheduler {
     }
     // A token whose last buy was too small for the price check (the route's fixed cost) is held, like a leg below the fee floor,
     // until its share reaches the size that check said would pass: asking again sooner only fails again.
-    if (hold && batchUsd !== null) {
+    if (gathers(s) && batchUsd !== null) {
       legs = legs.map((l) => {
         const floorUsd = this.venueNeed(s, l.token) === null ? this.sizeFloor(s, l.token) : null;
         return floorUsd !== null && !l.small && (l.shareBps / 10_000) * batchUsd < floorUsd ? { ...l, small: true as const } : l;

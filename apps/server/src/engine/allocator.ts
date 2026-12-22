@@ -93,8 +93,8 @@ export interface SplitInput {
    */
   hold?: boolean;
   /**
-   * Catch-up off only: USD each token is owed by earlier batches that left it out (see owedAfter). It comes on top of the
-   * token's share of this batch, so the tokens left out go first.
+   * Catch-up off only: USD each token is owed by earlier batches that left it out, below zero for one that got more than its share
+   * (see owedAfter). It comes on top of the token's share of this batch, so the tokens left out go first.
    */
   owedUsd?: Map<string, number> | null;
   /**
@@ -102,6 +102,11 @@ export interface SplitInput {
    * how far they are below target is still worked out, but no leg buys them and their share goes to the others in this batch.
    */
   exclude?: ReadonlySet<string>;
+  /**
+   * Tokens that get no leg in this batch only because what is due to them is too small to be bought or kept now (ADR 0016): the others
+   * get more, and owedAfter writes down both sides.
+   */
+  later?: ReadonlySet<string>;
 }
 
 /** Sum of what counts as held: the basket's tokens in basket order, then anything held outside the basket. */
@@ -116,10 +121,13 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
 const catchUpOf = (input: SplitInput) => Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
 const assetCap = (maxAssets: SplitInput["maxAssets"]) => Math.max(1, typeof maxAssets === "number" ? maxAssets : Number.POSITIVE_INFINITY);
 
-/** Catch-up off: the tokens a batch may buy (the `maxAssets` highest weights) and their shares of `batchUsd` by weight. */
-function weightShares(input: SplitInput, batchUsd: number): Map<string, number> {
+/**
+ * Catch-up off: the tokens a batch may buy (the `maxAssets` highest weights) and their shares of `batchUsd` by weight. `without`: shares
+ * among the tokens left once these are out.
+ */
+function weightShares(input: SplitInput, batchUsd: number, without?: ReadonlySet<string>): Map<string, number> {
   const top = input.items
-    .filter((i) => i.weightBps > 0)
+    .filter((i) => i.weightBps > 0 && !without?.has(i.token))
     .sort((a, b) => b.weightBps - a.weightBps)
     .slice(0, assetCap(input.maxAssets));
   const sum = top.reduce((s, i) => s + i.weightBps, 0);
@@ -159,16 +167,18 @@ export function splitBatch(input: SplitInput): Leg[] {
   }
 
   raw = raw
-    .filter((r) => r.score > 0 && !input.exclude?.has(r.token))
+    .filter((r) => r.score > 0 && !input.exclude?.has(r.token) && !input.later?.has(r.token))
     .sort((a, b) => b.score - a.score)
     .slice(0, assetCap(input.maxAssets));
   if (k === 0 && input.owedUsd?.size && batch !== null && batch > 0) {
     // Owed money is USD, so the shares by weight are too. The sort is stable: equal scores keep the basket's order.
     const fair = weightShares(input, batch);
-    raw = raw
+    const due = raw
       .map((r) => ({ token: r.token, score: (fair.get(r.token) ?? 0) + (input.owedUsd!.get(r.token) ?? 0) }))
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score);
+    // Every token that can be bought is ahead (the ones behind can't be bought now): the split is by weights, the money doesn't wait.
+    if (due.length > 0) raw = due;
   }
   const hold = input.hold === true;
   if (input.maxLegs !== undefined && !hold) raw = raw.slice(0, Math.max(1, input.maxLegs));
@@ -270,18 +280,23 @@ export function batchesToTarget(input: SplitInput, limit = 1_000): number | null
 /**
  * Catch-up off: what each token is owed after a batch of `batchUsd` split into `legs`, starting from `owed`. A token the
  * batch could buy (one of the `maxAssets` highest weights) is owed its share by weight and what it was owed before, less
- * what the batch gives it, never below 0; nothing else is owed anything. A batch that buys every token at its weight
- * leaves nothing owed.
+ * what the batch gives it; nothing else is owed anything. With "auto" it is below 0 for a token that got more because others were too
+ * small to buy: it gets that much less later, so the weights come back (ADR 0016). The money of a token that can't be bought at all (`exclude`) goes to
+ * the others for good, so what they got of it is not held against them. A batch that buys every token at its weight leaves nothing owed.
  */
 export function owedAfter(input: SplitInput, legs: Leg[], owed: Map<string, number>): Map<string, number> {
   const out = new Map<string, number>();
   const batch = input.batchUsd;
   if (catchUpOf(input) > 0 || batch === null || !(batch > 0)) return out;
   const bought = new Map(legs.map((l) => [l.token, (l.shareBps / 10_000) * batch]));
+  const among = input.exclude?.size ? weightShares(input, batch, input.exclude) : null;
   for (const [token, fair] of weightShares(input, batch)) {
-    const left = (owed.get(token) ?? 0) + fair - (bought.get(token) ?? 0);
+    const before = (owed.get(token) ?? 0) - (bought.get(token) ?? 0);
+    let left = before + fair;
+    // A number of tokens the owner set works as it always did: only what a token is behind is remembered.
+    if (left < 0) left = input.maxAssets === "auto" ? Math.min(0, before + (among?.get(token) ?? fair)) : 0;
     // Shares are whole bps: up to 2 bps of the batch (and under a cent) is rounding, not money a token waits for.
-    if (left > Math.max(0.01, batch * 2e-4)) out.set(token, left);
+    if (Math.abs(left) > Math.max(0.01, batch * 2e-4)) out.set(token, left);
   }
   return out;
 }
