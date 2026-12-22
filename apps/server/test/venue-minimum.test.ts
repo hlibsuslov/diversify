@@ -376,8 +376,10 @@ describe("a token whose only venue takes no order under $1", () => {
     const NOON = "2026-12-21T12:00:00Z";
     const day = (n: number) => vi.setSystemTime(Date.parse(NOON) + n * 86_400_000);
     /** Makes what is kept for a token enough for a buy, with the coins to back it. */
-    const fill = (w: Wallet, s: Strategy, token: string, amount: number) => {
+    const fill = async (w: Wallet, s: Strategy, token: string, amount: number) => {
       app.chains.mock.injectDeposit(w.address, mUSD, usd(amount));
+      await app.monitor.tick("mock");
+      app.store.db.prepare("DELETE FROM credits WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for IS NULL").run(s.id);
       const c = app.store.openCredits(s.id).find((x) => x.reservedFor === token)!;
       app.store.db.prepare("UPDATE credits SET amount = ? WHERE id = ?").run(usd(amount).toString(), c.id);
     };
@@ -389,7 +391,7 @@ describe("a token whose only venue takes no order under $1", () => {
       const { w, s } = await setup(rotation([b.id, a.id], "2026-12-21T00:00:00.000Z"));
       await deposit(w, s, 5);
       day(1);
-      fill(w, s, GOLD, 1.2);
+      await fill(w, s, GOLD, 1.2);
       const fee = vi.spyOn(app.chains.mock, "estimateSwapFee");
       let edited = false;
       fee.mockImplementation(async () => {
@@ -404,6 +406,31 @@ describe("a token whose only venue takes no order under $1", () => {
       expect(executions(s).filter((e) => e.assetOut === GOLD)).toEqual([]);
       expect(keptFor(s, GOLD)).toBe(0);
       expect((spentOn(s).get(C) ?? 0) + potOf(s)).toBeGreaterThan(1.2);
+    });
+
+    it("holds the number of tokens in a batch to the limit, kept money included; the rest follows in later batches", async () => {
+      const [a, b] = [
+        await basketOf("A", [{ token: C, weightBps: 10_000 }]),
+        await basketOf("B", [
+          { token: A, weightBps: 6_000 },
+          { token: GOLD, weightBps: 2_000 },
+          { token: OIL, weightBps: 2_000 },
+        ]),
+      ];
+      const { w, s, input } = await setup(rotation([b.id, a.id], "2026-12-21T00:00:00.000Z"));
+      await deposit(w, s, 3);
+      const put = await server.inject({ method: "PUT", url: `/api/strategies/${s.id}`, payload: { ...input, maxAssetsPerBuy: 1 } });
+      expect(put.statusCode, put.body).toBe(200);
+      expect(keptFor(s, GOLD)).toBeCloseTo(0.6, 4);
+      day(1);
+      for (const t of [GOLD, OIL]) measured(t, 0.35, false);
+      await fill(w, s, GOLD, 1.2);
+      await fill(w, s, OIL, 1.2);
+      await deposit(w, s, 3);
+      const perBatch = new Map<string, Set<string>>();
+      for (const e of executions(s)) perBatch.set(e.batchId!, (perBatch.get(e.batchId!) ?? new Set()).add(e.assetOut!));
+      expect([...perBatch.values()].map((t) => t.size).sort()).toEqual([1, 1, 1, 1]);
+      expect(potOf(s)).toBeCloseTo(0, 4);
     });
   });
 

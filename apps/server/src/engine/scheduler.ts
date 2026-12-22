@@ -736,6 +736,7 @@ export class BatchScheduler {
       }
     // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
     const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, items, joins);
+    if (!informational) this.withinAssetLimit(s, typeof base === "string" ? null : base, ready);
     const substitutes = new Map(typeof base === "string" ? [] : (base.substitutes ?? []));
     for (const token of ready.keys()) {
       const item = items.find((i) => i.token === token);
@@ -810,6 +811,21 @@ export class BatchScheduler {
       reserved: ready,
       substitutes,
     };
+  }
+
+  /**
+   * Holds a batch to maxAssetsPerBuy with the kept money it spends counted too: tokens it doesn't buy anyway get the places left, the
+   * rest stay kept. They go in the next tick: a batch of kept money alone doesn't wait for the schedule.
+   */
+  private withinAssetLimit(s: StrategyRow, base: PlanDraft | null, ready: Map<string, CreditRow[]>): void {
+    if (typeof s.maxAssetsPerBuy !== "number") return;
+    const buys = (token: string) => token !== CASH && [...base!.pot.keys()].some((asset) => !staysKept(base!, token, asset));
+    const bought = new Set(base?.legs.map((l) => l.token).filter(buys));
+    for (const token of [...ready.keys()]) {
+      if (bought.has(token)) continue;
+      if (bought.size < s.maxAssetsPerBuy) bought.add(token);
+      else ready.delete(token);
+    }
   }
 
   /** The items of a rotation's other baskets, on this lane's chain, that the active one doesn't list. */
