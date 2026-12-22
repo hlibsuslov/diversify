@@ -53,6 +53,19 @@ const STOCK_SOURCES = ["xstocks", "ondo", "bstocks"] as const satisfies readonly
 type StockSource = (typeof STOCK_SOURCES)[number];
 /** A list with less than this part of the issuer's known tokens is a cut one: what it lacks says nothing. */
 const MIN_LISTED = 0.9;
+/** Unless the issuer retired them: this many reads, each this long after the one before, that lack the same tokens are believed. */
+const SHORT_READS = 3;
+const SHORT_AGAIN_MS = 24 * 3_600_000;
+const SHORT_KEY = "tokens.stocksShort";
+/** Reads of a source's list that were too short: the first and the last one counted, how many, and what every one of them lacked. */
+interface ShortReads {
+  first: string;
+  last: string;
+  reads: number;
+  lacks: string[];
+}
+/** Refused entries of the issuers' lists already told, by source. */
+const REFUSED_KEY = "tokens.stocksRefused";
 /** Tokens one whole read lacked, and since when. Missing again this much later, a token is told to be off the list. */
 const MISSED_KEY = "tokens.stocksMissed";
 const MISSED_AGAIN_MS = 3_600_000;
@@ -145,6 +158,7 @@ export class TokenCatalog {
     const configured = this.store.getSettings().marketData.tokenLists;
     const synced = this.stocksSynced();
     const stocksTried = this.store.getKv<string>(STOCKS_TRIED_KEY);
+    const short = this.shortReads();
     const stocks = STOCK_SOURCES.filter((s) => s !== "bstocks" || (this.chains.enabled("bsc") && BSTOCKS_LIST_URL));
     const list: { id: CatalogSource; good: string | null; ttl: number; retryAt: number | null }[] = [
       { id: "coingecko", good: this.store.getKv<string>(RANKS_SYNCED_KEY), ttl: this.ranksTtlMs, retryAt: this.tries.retryAt("coingecko") },
@@ -152,7 +166,7 @@ export class TokenCatalog {
         id,
         good: synced[id] ?? null,
         ttl: this.ranksTtlMs,
-        retryAt: stocksTried ? Date.parse(stocksTried) + STOCKS_RETRY_MS : null,
+        retryAt: stocksTried ? Math.max(Date.parse(stocksTried) + STOCKS_RETRY_MS, short[id] ? Date.parse(short[id].last) + SHORT_AGAIN_MS : 0) : null,
       })),
       { id: "funds", good: this.funds.readAt(), ttl: FUNDS_TTL_MS, retryAt: Date.parse(this.tries.get("funds").triedAt ?? "") + FUNDS_RETRY_MS },
     ];
@@ -206,7 +220,9 @@ export class TokenCatalog {
     if (!this.store.getSettings().marketData.tokenLists) return;
     const age = (at: string | null | undefined) => (at ? Date.now() - Date.parse(at) : Number.POSITIVE_INFINITY);
     const synced = this.stocksSynced();
-    const due = STOCK_SOURCES.filter((s) => age(synced[s]) >= this.ranksTtlMs);
+    // A list that only lacks too many tokens did answer: asked again at once it would say the same, so it waits its day, at a start too.
+    const short = this.shortReads();
+    const due = STOCK_SOURCES.filter((s) => age(synced[s]) >= this.ranksTtlMs && age(short[s]?.last) >= SHORT_AGAIN_MS);
     if (due.length === 0) return;
     if (!atStart && (age(this.store.getKv<string>(STOCKS_TRIED_KEY)) < STOCKS_RETRY_MS || !RANKED_CHAINS.some((c) => this.chains.enabled(c)))) return;
     this.store.setKv(STOCKS_TRIED_KEY, new Date().toISOString());
@@ -219,6 +235,56 @@ export class TokenCatalog {
   private stocksSynced(): Partial<Record<StockSource, string>> {
     const at = this.store.getKv<string | Partial<Record<StockSource, string>>>(STOCKS_SYNCED_KEY);
     return typeof at === "string" ? Object.fromEntries(STOCK_SOURCES.map((s) => [s, at])) : (at ?? {});
+  }
+
+  private shortReads(): Partial<Record<StockSource, ShortReads>> {
+    return this.store.getKv<Partial<Record<StockSource, ShortReads>>>(SHORT_KEY) ?? {};
+  }
+
+  /**
+   * Whether a list that answered without errors is whole. One that lacks more than a tenth of the issuer's known tokens is not, until
+   * SHORT_READS of them agree: then the tokens all of them lacked are taken for retired, missing since the first of these reads.
+   */
+  private listWhole(source: StockSource, known: readonly Token[], inLists: ReadonlySet<string>, at: string): boolean {
+    const { [source]: before, ...others } = this.shortReads();
+    const keep = (r: ShortReads | null) => this.store.setKv(SHORT_KEY, r ? { ...others, [source]: r } : others);
+    const lacks = known.map((t) => `${t.chain}:${t.address}`).filter((k) => !inLists.has(k));
+    const enough = (retired: number) => known.length - lacks.length >= (known.length - retired) * MIN_LISTED;
+    if (enough(0)) {
+      if (before) keep(null);
+      return true;
+    }
+    if (before && Date.parse(at) - Date.parse(before.last) < SHORT_AGAIN_MS) return false;
+    const had = new Set(before?.lacks);
+    const same = lacks.filter((k) => had.has(k));
+    if (!before || !enough(same.length)) {
+      keep({ first: at, last: at, reads: 1, lacks });
+      return false;
+    }
+    if (before.reads + 1 < SHORT_READS) {
+      keep({ first: before.first, last: at, reads: before.reads + 1, lacks: same });
+      return false;
+    }
+    keep(null);
+    const missed = this.store.getKv<Record<string, string>>(MISSED_KEY) ?? {};
+    this.store.setKv(MISSED_KEY, { ...Object.fromEntries(same.map((k) => [k, before.first])), ...missed });
+    return true;
+  }
+
+  /** Warns of the refused entries not told yet; one a source no longer lists, or that is taken now, is forgotten. */
+  private tellRefused(sources: readonly StockSource[], refused: readonly { seed: StockSeed; text: string }[], failed: ReadonlyMap<StockSource, string>): void {
+    const told = this.store.getKv<Partial<Record<StockSource, string[]>>>(REFUSED_KEY) ?? {};
+    const fresh: string[] = [];
+    for (const source of sources) {
+      const had = new Set(told[source]);
+      const now = refused.filter((r) => r.seed.stock.provider === source).map((r) => ({ key: `${r.seed.chain}:${r.seed.address}`, text: r.text }));
+      fresh.push(...now.filter((r) => !had.has(r.key)).map((r) => r.text));
+      // A list not read whole says nothing about the entries it lacks.
+      told[source] = [...new Set([...(failed.has(source) ? had : []), ...now.map((r) => r.key)])];
+    }
+    this.store.setKv(REFUSED_KEY, told);
+    if (fresh.length > 0)
+      this.bus.log("warn", "tokens.stocks", `${fresh.length} entries of the issuers' lists not taken: ${fresh.slice(0, 10).join("; ")}`, { refused: fresh });
   }
 
   /**
@@ -274,6 +340,7 @@ export class TokenCatalog {
    * is corrected.
    */
   async syncStocks(sources: readonly StockSource[] = STOCK_SOURCES): Promise<number> {
+    const started = new Date().toISOString();
     const failed = new Map<StockSource, string>();
     const fail = (source: StockSource, why: string) => void failed.set(source, failed.get(source) ?? why);
     const read = async (source: StockSource, fetch: (o: { onError: (why: string) => void }) => Promise<StockSeed[]>): Promise<StockSeed[]> => {
@@ -300,18 +367,12 @@ export class TokenCatalog {
       if (share) shares.set(share, t.symbol);
     }
     for (const s of listed) note(symbolKey(s), s.address);
-    const refused: string[] = [];
-    const refusedSeeds: StockSeed[] = [];
+    const refused: { seed: StockSeed; text: string }[] = [];
     const seeds = listed.filter((s) => {
       const why = this.refusal(s, addresses, shares);
-      if (why) {
-        refused.push(`${s.symbol} at ${s.address} on ${CHAINS[s.chain].name} (${why})`);
-        refusedSeeds.push(s);
-      }
+      if (why) refused.push({ seed: s, text: `${s.symbol} at ${s.address} on ${CHAINS[s.chain].name} (${why})` });
       return why === null;
     });
-    if (this.tries.tell(`refused:${sources.join()}`, refused.join(";") || null))
-      this.bus.log("warn", "tokens.stocks", `${refused.length} entries of the issuers' lists not taken: ${refused.slice(0, 10).join("; ")}`, { refused });
     const newlyClosed = new Set(
       seeds.filter((s) => s.stock.haltDoubt === "redeem_only" && !this.store.getToken(s.chain, s.address)?.stock?.halted).map((s) => s.symbol),
     );
@@ -367,19 +428,25 @@ export class TokenCatalog {
     this.funds.classify();
     const stored = this.store.stockTokens().filter((t) => this.chains.enabled(t.chain) && !t.stock!.unlistedSince);
     const inLists = new Set(listed.map((s) => `${s.chain}:${s.address}`));
+    for (const chain of unread) for (const s of sources) fail(s, `decimals on ${CHAINS[chain].name} could not be read`);
     for (const source of sources) {
+      if (failed.has(source)) continue;
       const known = stored.filter((t) => t.stock!.provider === source);
       const still = known.filter((t) => inLists.has(`${t.chain}:${t.address}`)).length;
-      if (still < known.length * MIN_LISTED) fail(source, `the list has only ${still} of ${known.length} known tokens`);
+      if (!this.listWhole(source, known, inLists, started)) fail(source, `the list has only ${still} of ${known.length} known tokens`);
     }
-    for (const chain of unread) for (const s of sources) fail(s, `decimals on ${CHAINS[chain].name} could not be read`);
+    this.tellRefused(sources, refused, failed);
     const whole = sources.filter((s) => !failed.has(s));
     for (const s of sources) {
       const why = failed.get(s);
       if (why === undefined) this.tries.good(s);
       else this.tries.failed(s, why);
     }
-    this.noteUnlisted(whole, inLists, refusedSeeds);
+    this.noteUnlisted(
+      whole,
+      inLists,
+      refused.map((r) => r.seed),
+    );
     const at = new Date().toISOString();
     if (whole.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, { ...this.stocksSynced(), ...Object.fromEntries(whole.map((s) => [s, at])) });
     this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });

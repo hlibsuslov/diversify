@@ -199,6 +199,7 @@ so and suggests the size from which it can.
 ## When a source is down (2026-12-22)
 
 - Each list (CoinGecko, xStocks, Ondo, bStocks, the fund directory) keeps its last whole copy; a short or empty answer is a failed read.
+  An issuer's list that lacks over a tenth of the known tokens is believed after three reads a day apart that lack the same ones.
   `GET /api/diagnostics/providers` (kind `catalog`), the Tokens page and the finder show its age, and one warning is written when it is
   older than twice its interval.
 - A symbol that is a coin and a share answers 409 `ambiguous` with both; `kind` decides.

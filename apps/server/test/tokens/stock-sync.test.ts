@@ -161,6 +161,29 @@ describe("what a list may not change", () => {
     expect(at(500)?.stock).toMatchObject({ provider: "xstocks", ticker: "T0" });
   });
 
+  it("each refused entry is told once, whichever lists were due", async () => {
+    await catalog.syncStocks();
+    const two = (i: number) => ({ deployments: [100 + i, 500 + i].map((n) => ({ address: addr(n), network: "Ethereum" })) });
+    const doubled = (count: number) => many().map((n, i) => (i < count ? { ...n, ...two(i) } : n));
+    const told = () => warnings().filter((w) => /not taken/.test(w));
+    // An hour apart: the event log folds lines that repeat within 15 minutes, which would hide a second warning.
+    const read = async (sources?: ("xstocks" | "ondo")[]) => {
+      vi.setSystemTime(Date.now() + HOUR);
+      await catalog.syncStocks(sources);
+    };
+    lists.v1 = doubled(1);
+    await read();
+    await read(["xstocks"]);
+    await read(["ondo"]);
+    await read(["xstocks", "ondo"]);
+    expect(told()).toHaveLength(1);
+    lists.v1 = doubled(2);
+    await read(["xstocks"]);
+    expect(told()).toHaveLength(2);
+    expect(told()[1]).toMatch(/^1 entries .*T1x/);
+    expect(told()[1]).not.toMatch(/T0x/);
+  });
+
   it("two addresses for one symbol in the very first list: neither is taken on the list's word", async () => {
     lists.v1 = [...many(), share("DUPx", 600), share("DUPx", 601)];
     await catalog.syncStocks();
@@ -303,6 +326,68 @@ describe("each list's health", () => {
     expect(of("xstocks")).toMatchObject({ consecutiveFailures: 1, lastError: expect.stringMatching(/only 50 of 60/) });
     await read(25);
     expect(at(100)?.stock?.unlistedSince).toBeUndefined();
+  });
+});
+
+describe("an issuer that retired more than a tenth of its tokens", () => {
+  const xstocks = () => calls.filter((u) => u.includes("/api/v1/token")).length;
+  const of = (id: string) => catalog.sources().find((s) => s.id === id)!;
+  const gone = () => store.stockTokens().filter((t) => t.stock!.unlistedSince).length;
+  const list = (nodes: Node[]) => {
+    lists.v1 = nodes;
+    lists.v2 = nodes.map((n) => listing(n.symbol));
+  };
+  /** The hourly timer. */
+  const run = async (hours: number) => {
+    for (let i = 0; i < hours; i++) {
+      vi.setSystemTime(Date.now() + HOUR);
+      await catalog.refreshStocks();
+    }
+  };
+
+  it("three lists a day apart that agree are believed; until then it is read once a day, restarts included", async () => {
+    await catalog.refreshStocks(true);
+    list(many().slice(10));
+    await run(25);
+    expect([xstocks(), of("xstocks").consecutiveFailures, gone()]).toEqual([2, 1, 0]);
+    expect(Date.parse(of("xstocks").openUntil!) - Date.now()).toBeGreaterThan(22 * HOUR);
+    await catalog.refreshStocks(true);
+    await run(20);
+    expect(xstocks()).toBe(2);
+    await run(6);
+    expect([xstocks(), gone()]).toEqual([3, 0]);
+    await run(26);
+    expect(xstocks()).toBe(4);
+    expect(of("xstocks")).toMatchObject({ state: "healthy", consecutiveFailures: 0 });
+    expect(gone()).toBe(10);
+    // And it stays believed: one read a day, whole.
+    await run(50);
+    expect(xstocks()).toBe(6);
+    expect(of("xstocks").consecutiveFailures).toBe(0);
+    expect(warnings().filter((w) => /Not on the issuer's list/.test(w))).toHaveLength(1);
+  });
+
+  it("a catalog that already holds that many retired tokens frees itself too", async () => {
+    await catalog.syncStocks();
+    // As a version before kept it: the tokens and the time, nothing about what a list lacked.
+    store.db.prepare("DELETE FROM settings WHERE key LIKE 'tokens.%'").run();
+    list(many().slice(20));
+    await catalog.refreshStocks(true);
+    await run(52);
+    expect(of("xstocks")).toMatchObject({ state: "healthy", consecutiveFailures: 0 });
+    expect(gone()).toBe(20);
+  });
+
+  it("lists that lack different tokens, and lists asked for in a row, are not believed", async () => {
+    await catalog.refreshStocks(true);
+    list(many().slice(10));
+    for (let i = 0; i < 4; i++) await catalog.syncStocks();
+    expect([of("xstocks").lastError, gone()]).toEqual([expect.stringMatching(/only 50 of 60/), 0]);
+    for (const from of [10, 20, 30, 40]) {
+      list(many().filter((_, i) => i < from || i >= from + 10));
+      await run(25);
+      expect([of("xstocks").lastError, gone()]).toEqual([expect.stringMatching(/only 50 of 60/), 0]);
+    }
   });
 });
 
