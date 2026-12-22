@@ -245,7 +245,9 @@ export class Executor {
   private watch(e: ExecutionRow): void {
     try {
       const row = this.store.getExecution(e.id);
-      const everyMs = row?.status === "submitted" ? this.chains.get(row.chain).pollMs : undefined;
+      // A transaction a venue lands (SignedTx.order) keeps the idle tick: until its id is known each look reads the wallet's history.
+      const quick = row?.status === "submitted" && !row.txs.some((t) => t.state === "submitted" && t.signed.order);
+      const everyMs = quick ? this.chains.get(row.chain).pollMs : undefined;
       if (everyMs === undefined) this.watched.delete(e.id);
       else if (!this.watched.has(e.id) && e.status !== "submitted") this.watched.set(e.id, { until: Date.now() + QUICK_LOOK_MS, everyMs });
     } catch {

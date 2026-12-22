@@ -1178,6 +1178,44 @@ describe("executor guards on the simulator chain", () => {
         }
       });
 
+      it("keeps the normal pace for an order a venue lands: without its id a look reads the wallet's history", async () => {
+        const e = queue(await wallet());
+        const loop = quickLoop();
+        const build = app.chains.mock.sign.bind(app.chains.mock);
+        vi.spyOn(app.chains.mock, "sign").mockImplementation(async (...args) => ({
+          ...(await build(...args)),
+          order: { requestId: "r", signedAt: 0, taker: "w", takerSignature: "t" },
+        }));
+        const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+        loop.start(1_500);
+        try {
+          await vi.advanceTimersByTimeAsync(1_510);
+          expect(app.store.getExecution(e.id)!.status).toBe("submitted");
+          status.mockClear();
+          await vi.advanceTimersByTimeAsync(6_000);
+          expect(status.mock.calls.length).toBeLessThanOrEqual(4);
+        } finally {
+          loop.stop();
+        }
+      });
+
+      it("goes back to the normal pace while the chain's node is rate limiting", async () => {
+        queue(await wallet());
+        const loop = quickLoop();
+        const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+        loop.start(1_500);
+        try {
+          await vi.advanceTimersByTimeAsync(1_510);
+          Object.defineProperty(app.chains.mock, "pollMs", { value: undefined, configurable: true });
+          await vi.advanceTimersByTimeAsync(500);
+          status.mockClear();
+          await vi.advanceTimersByTimeAsync(6_000);
+          expect(status.mock.calls.length).toBeLessThanOrEqual(4);
+        } finally {
+          loop.stop();
+        }
+      });
+
       it("shares that pace between wallets, so more of them never ask the chain more often", async () => {
         for (let i = 0; i < 3; i++) queue(await wallet());
         const loop = quickLoop();
