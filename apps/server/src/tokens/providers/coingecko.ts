@@ -43,8 +43,8 @@ const PAGE_SIZE = 250;
 /** A market page is ~0.2 MB; the full coin list with platforms is ~4 MB. */
 const MARKETS_MAX_BYTES = 5_000_000;
 const COIN_LIST_MAX_BYTES = 30_000_000;
-/** Fewer rows than this from /coins/markets means the response is not the real ranking. */
-const MIN_MARKET_ROWS = 100;
+/** A page of /coins/markets with fewer than this share of its rows was cut: four pages of exactly 250 were read on 2026-12-22. */
+const MIN_PAGE_SHARE = 0.9;
 
 const CHAIN_BY_PLATFORM: Record<string, RankedChain> = { ethereum: "ethereum", "binance-smart-chain": "bsc", solana: "solana" };
 /** Coins that are the gas token of one of our chains. They have no contract there: the asset is "native". */
@@ -195,7 +195,12 @@ export async function fetchCoinGeckoTop(opts: CoinGeckoOptions = {}): Promise<Co
     opts.onError?.(list.error);
     return null;
   }
-  return { assets: mapRankedAssets(markets, list.data, top), quotes: coinQuotes(markets, new Date().toISOString()) };
+  const assets = mapRankedAssets(markets, list.data, top);
+  if (!assets.some((a) => a.address !== NATIVE)) {
+    opts.onError?.("coingecko-list: no coin has a contract");
+    return null;
+  }
+  return { assets, quotes: coinQuotes(markets, new Date().toISOString()) };
 }
 
 /** The ranking with the market figures of each coin (`coinQuotes`), by CoinGecko id. */
@@ -222,12 +227,12 @@ async function fetchTopMarkets(top: number, opts: CoinGeckoOptions): Promise<unk
       opts.onError?.(res.error);
       return null;
     }
+    // Not the end of the ranking: CoinGecko lists far more coins than `top`.
+    if (res.data.length < PAGE_SIZE * MIN_PAGE_SHARE) {
+      opts.onError?.(`coingecko-markets: only ${res.data.length} rows on page ${page}`);
+      return null;
+    }
     for (const row of res.data) markets.push(row);
-    if (res.data.length < PAGE_SIZE) break;
-  }
-  if (markets.length < Math.min(top, MIN_MARKET_ROWS)) {
-    opts.onError?.(`coingecko-markets: only ${markets.length} rows returned`);
-    return null;
   }
   return markets;
 }

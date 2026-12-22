@@ -436,6 +436,10 @@ export class Store {
       return ranked;
     });
   }
+  /** How many contracts carry a CoinGecko rank on one chain. */
+  countRanked(chain: ChainKey): number {
+    return Number((this.db.prepare("SELECT COUNT(*) c FROM tokens WHERE chain = ? AND mcap_rank IS NOT NULL").get(chain) as Row).c);
+  }
   /** Addresses of the catalog's tokens on one chain, for telling which ranked tokens still need adding. */
   tokenAddresses(chain: ChainKey): Set<string> {
     return new Set((this.db.prepare("SELECT address FROM tokens WHERE chain = ?").all(chain) as Row[]).map((r) => String(r.address)));

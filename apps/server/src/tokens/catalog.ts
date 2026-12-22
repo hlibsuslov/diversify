@@ -40,6 +40,8 @@ const RANKS_CACHE_KEY = "tokens.ranksTop";
 /** After a failed download CoinGecko is left alone for this long (the coin list alone is ~4 MB). */
 const RANKS_RETRY_MS = 6 * 3_600_000;
 const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
+/** A new ranking with fewer contracts on a chain than this share of the ones ranked now is taken for a cut answer (the count, not which). */
+const MIN_RANKS_KEPT = 0.9;
 /** When CoinGecko's market figures were last written (the rank sync and the market sweep both write them). */
 export const QUOTES_SWEPT_KEY = "market.coingeckoSweptAt";
 /** The issuers' stock lists change slowly and cost ~18 MB: read as often as the ranks, and no sooner than this after a try that failed. */
@@ -354,6 +356,14 @@ export class TokenCatalog {
   private async downloadRanking(errors: string[]): Promise<{ rows: RankedRow[]; quotes: ReadonlyMap<string, MarketQuote> } | null> {
     const top = await fetchCoinGeckoTop({ ...this.coingecko, onError: (m) => errors.push(m) });
     if (!top) return null;
+    // A ranking replaces the last one whole, so one that lost contracts on a chain would take the identity (rank, id) of good coins.
+    for (const chain of RANKED_CHAINS.filter((c) => this.chains.enabled(c))) {
+      const listed = top.assets.filter((a) => a.chain === chain && a.address !== NATIVE).length;
+      const ranked = this.store.countRanked(chain);
+      if (listed >= ranked * MIN_RANKS_KEPT) continue;
+      errors.push(`coingecko-list: only ${listed} contracts on ${CHAINS[chain].name}, ${ranked} are ranked now`);
+      return null;
+    }
     const rows = top.assets.map(({ chain, address, rank, coingeckoId, logoUrl }): RankedRow => ({ chain, address, rank, coingeckoId, logoUrl }));
     this.store.setKv(RANKS_CACHE_KEY, { at: new Date().toISOString(), ranked: rows });
     return { rows, quotes: top.quotes };

@@ -568,6 +568,17 @@ export const EVENTS: ServerTextTable = [
     "Market-cap ranks updated: {n} tokens, {more} added",
   ],
   ["Market data failed for {chain}: {why:say}", "Не вдалося оновити ринкові дані {chain}: {why}", "The market data of {chain} could not be updated: {why}"],
+  [
+    "coingecko-list: only {n:num} contracts on {chain}, {before:num} are ranked now",
+    "список CoinGecko неповний: {n} контрактів у {chain}, а зараз із рейтингом {before}",
+    "CoinGecko's list is cut: {n} contracts on {chain}, {before} are ranked now",
+  ],
+  ["coingecko-list: no coin has a contract", "у списку CoinGecko немає жодного контракту", "CoinGecko's list has no contracts"],
+  [
+    "coingecko-markets: only {n:num} rows on page {page:num}",
+    "CoinGecko дав лише {n} рядків на сторінці {page}",
+    "CoinGecko returned only {n} rows on page {page}",
+  ],
   ["coingecko-markets: only {n:num} rows returned", "CoinGecko дав лише {n} рядків", "CoinGecko returned only {n} rows"],
   ["Icon for {_} {_} not cached: {why:say}", "Не вдалося зберегти значок токена: {why}", "A token's icon could not be saved: {why}"],
   ["Icon cache not written: {why:say}", "Не вдалося зберегти значки токенів: {why}", "The token icons could not be saved: {why}"],

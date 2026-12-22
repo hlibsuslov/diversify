@@ -10,7 +10,7 @@ import { json, mockFetch, requestedUrls } from "./mockFetch.ts";
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const NEW_TOKEN = "0x7777777777777777777777777777777777777777";
 
-const filler = Array.from({ length: 120 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
+const filler = Array.from({ length: 248 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
 const markets = [
   { id: "usd-coin", symbol: "usdc", name: "USDC", market_cap_rank: 4 },
   { id: "newcoin", symbol: "new", name: "New", market_cap_rank: 10 },
