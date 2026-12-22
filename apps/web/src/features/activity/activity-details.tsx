@@ -253,7 +253,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
             ...(d.simulated ? [[t("activity.details.kind"), t("status.test")] as [string, ReactNode]] : []),
           ]}
         />
-        {d.status === "confirmed" && <DepositSplitView depositId={d.id} />}
+        {d.status === "confirmed" && <DepositSplitView depositId={d.id} chain={d.chain} />}
         <Technical txs={tx} />
       </div>
     );
