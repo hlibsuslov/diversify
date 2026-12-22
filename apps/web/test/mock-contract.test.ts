@@ -122,6 +122,7 @@ describe("route map", () => {
     for (const [route, contract] of Object.entries(ROUTES)) {
       const [method, path] = route.split(" ");
       for (const serverRoute of contract.server ?? [`${method} /api${path}`]) {
+        if (contract.unbuilt && !server.has(serverRoute)) continue;
         expect(server.has(serverRoute), `${serverRoute} is not a server route (mock route ${route})`).toBe(true);
         expect(server.get(serverRoute), `200 response schema of ${serverRoute}`).toBe(contract.declared);
       }
@@ -154,7 +155,7 @@ describe.each(FLAGS)("?mock=%s", (flag) => {
   const reads = Object.entries(ROUTES).filter(([route, contract]) => route.startsWith("GET ") && !route.includes(":") && !contract.refuses);
 
   it.each(reads)("%s", async (route, contract) => {
-    const path = route.slice("GET ".length);
+    const path = route.slice("GET ".length) + (contract.read ?? "");
     const call = await loadMock([flag]);
     const res = await call("GET", path);
     if (res.status === 500 && flag === "error") expectEncodes(ErrorBody, res.body, route);

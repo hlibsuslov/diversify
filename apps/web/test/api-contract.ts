@@ -12,6 +12,7 @@ import {
   AddressBookIconUpdate,
   Analytics,
   ApiKey,
+  AssetCatalog,
   AssetRepresentationGroup,
   ApiKeyCreate,
   ApiKeyCreated,
@@ -153,6 +154,10 @@ export interface RouteContract {
   schema: z.ZodType;
   /** The server routes this mock route stands for, when they are not "<method> /api<path>". */
   server?: readonly string[];
+  /** The contract is committed, the server route isn't yet: its declaration is compared as soon as the route exists. */
+  unbuilt?: true;
+  /** The query a GET needs to answer at all. */
+  read?: string;
   /** The schema the server validates the request body with; every sample body must pass it. */
   input?: z.ZodType;
   /** Requests to send to a fresh mock, in order. Several when the response shape depends on the request. */
@@ -612,6 +617,18 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/assets/representations?query=NVIDIA" },
       { path: "/assets/representations?query=TSLA" },
       { path: "/assets/representations?query=zzzz" },
+    ],
+  },
+  "GET /assets/catalog": {
+    declared: "AssetCatalog",
+    schema: AssetCatalog,
+    unbuilt: true,
+    read: "?kind=etf",
+    samples: () => [
+      { path: "/assets/catalog?kind=etf" },
+      { path: "/assets/catalog?kind=etf&theme=leveraged&buyUsd=10" },
+      { path: "/assets/catalog?kind=commodity&buyUsd=0.5&limit=50" },
+      { path: "/assets/catalog?kind=stock" },
     ],
   },
   "POST /tokens/import": {

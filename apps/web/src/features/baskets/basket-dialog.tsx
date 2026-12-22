@@ -45,10 +45,11 @@ import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { addTokens, roomFor } from "./add-tokens";
+import { typicalSliceUsd } from "./asset-catalog-model";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
-import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
+import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBasket } from "./basket-liquidity";
 import { BasketPlaces } from "./basket-places";
 import { useBasketDeposit } from "./use-basket-deposit";
 import {
@@ -176,6 +177,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const byChain = multi && view === "chain";
   const defaultBatch = String(useTypicalBatchUsd(editing?.id));
   const batch = parseBatch(batchText ?? defaultBatch);
+  // $100 is only a stand-in: the finder prices at a slice when a strategy (or the typed batch) says what one is.
+  const batchKnown = batchText !== null || (editing !== null && editing !== undefined && (strategies.data ?? []).some((s) => usesBasket(s, editing.id)));
   // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
   const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
   const liquidity = useLiquidity(looked);
@@ -773,6 +776,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   onAdd: addFound,
                   has: (o) => listedOn(rows, o.chain === chain ? undefined : o.chain).some((token) => token.toLowerCase() === o.address.toLowerCase()),
                   full: roomFor(rows, MAX_ITEMS) < 1,
+                  sliceUsd: typicalSliceUsd(batchKnown, batch ?? DEFAULT_BATCH_USD, rows.length),
                 }}
               />
               <AssetPicker

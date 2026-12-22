@@ -78,6 +78,7 @@ import {
   LiquidityRequest,
   liquidityProfile,
   PlacementRequest,
+  AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
   assetKindOf,
@@ -97,6 +98,7 @@ import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
+import { catalogTokens, mockCatalog } from "./mock-catalog";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { createActivityMock } from "./mock-activity";
@@ -1262,6 +1264,14 @@ route("GET", "/assets/representations", ({ query: q }) => {
   }
   return [...groups.values()];
 });
+route("GET", "/assets/catalog", ({ query: q }) => {
+  if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
+  const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const catalog = mockCatalog(parsed.data);
+  return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
+});
+
 route("POST", "/assets/placement", ({ body }) => {
   const parsed = PlacementRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
@@ -1279,6 +1289,7 @@ route("POST", "/assets/placement", ({ body }) => {
         ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
         : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
+  if (!tokens.length) tokens.push(...(catalogTokens(q) as unknown as Token[]));
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
   const maxFeePct = req.maxFeePct ?? 2;
