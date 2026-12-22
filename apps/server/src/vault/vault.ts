@@ -108,7 +108,13 @@ export class Vault {
   }
 
   async unlock(password: string): Promise<void> {
-    const key = await openKey(password, this.requireHeader());
+    const header = this.requireHeader();
+    const key = await openKey(password, header);
+    // The password was changed while this key was derived: it opens nothing any more, so the password is asked of the new header.
+    if (this.header !== header) {
+      key.fill(0);
+      return this.unlock(password);
+    }
     this.key?.fill(0);
     this.key = key;
   }
