@@ -352,6 +352,11 @@ interface SignatureEntry {
   failed: boolean;
 }
 
+/**
+ * A transaction confirms in about 1 to 4 s. A look is a block height and a signature status, so two looks a second make at most 20
+ * requests of either method in 10 s; a public endpoint allows 40 of one method and 100 in all (solana.com/docs/references/clusters, 2026-12-22).
+ */
+const POLL_MS = 500;
 /** A pinned quote in hand stands for a new one this long: as long as the engine signs on a quote without asking again (FRESH_QUOTE_MS). */
 const PINNED_REUSE_MS = 5_000;
 /** Whether a pinned quote answers this very request, and is still fresh. */
@@ -369,6 +374,7 @@ export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   readonly rebroadcastMs = REBROADCAST_MS;
+  readonly pollMs = POLL_MS;
   private readonly rpc: SolanaRpc;
   /** The RPC endpoints and their health (see RpcPool). */
   readonly rpcPool: RpcPool;

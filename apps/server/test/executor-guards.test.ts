@@ -1106,6 +1106,73 @@ describe("executor guards on the simulator chain", () => {
       }
     });
 
+    describe("on a chain that names its own pace (Solana)", () => {
+      const quickLoop = () => {
+        Object.defineProperty(app.chains.mock, "pollMs", { value: 500, configurable: true });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        const { store, chains, vault, bus, prices, catalog, config } = app;
+        return new Executor({ store, chains, vault, bus, prices, catalog, config });
+      };
+      afterEach(() => {
+        delete (app.chains.mock as { pollMs?: number }).pollMs;
+      });
+
+      it("looks at a transaction in flight sooner, starts nothing in between, and goes back to the normal pace when it takes long", async () => {
+        const w = await wallet();
+        queue(w);
+        const loop = quickLoop();
+        const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+        loop.start(1_500);
+        try {
+          await vi.advanceTimersByTimeAsync(1_510); // sent
+          status.mockClear();
+          const other = queue(await wallet());
+          await vi.advanceTimersByTimeAsync(1_010);
+          expect(status).toHaveBeenCalledTimes(2);
+          expect(app.store.getExecution(other.id)!.status).toBe("pending");
+          await vi.advanceTimersByTimeAsync(500);
+          expect(app.store.getExecution(other.id)!.status).toBe("submitted");
+          await vi.advanceTimersByTimeAsync(15_000);
+          status.mockClear();
+          await vi.advanceTimersByTimeAsync(3_000);
+          expect(status.mock.calls.length).toBeLessThanOrEqual(2 * 2);
+        } finally {
+          loop.stop();
+        }
+      });
+
+      it("shares that pace between wallets, so more of them never ask the chain more often", async () => {
+        for (let i = 0; i < 3; i++) queue(await wallet());
+        const loop = quickLoop();
+        const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+        loop.start(1_500);
+        try {
+          await vi.advanceTimersByTimeAsync(1_510);
+          status.mockClear();
+          await vi.advanceTimersByTimeAsync(6_000);
+          expect(status.mock.calls.length).toBeLessThanOrEqual(12); // one per 500 ms, as for one wallet
+        } finally {
+          loop.stop();
+        }
+      });
+
+      it("waits out the pause after a failed look, as before", async () => {
+        const e = queue(await wallet());
+        const loop = quickLoop();
+        const status = vi.spyOn(app.chains.mock, "getTxStatus").mockRejectedValue(new Error("429 Too Many Requests"));
+        loop.start(1_500);
+        try {
+          await vi.advanceTimersByTimeAsync(2_100);
+          expect(status).toHaveBeenCalledTimes(1);
+          await vi.advanceTimersByTimeAsync(4_800);
+          expect(status).toHaveBeenCalledTimes(1);
+          expect(app.store.getExecution(e.id)!.status).toBe("submitted");
+        } finally {
+          loop.stop();
+        }
+      });
+    });
+
     it("an execution still waiting on the chain keeps the loop at its normal pace", async () => {
       const w = await wallet();
       const e = queue(w);

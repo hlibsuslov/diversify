@@ -160,6 +160,11 @@ export interface ChainDriver {
    */
   readonly rebroadcastMs?: number;
   /**
+   * How soon to look again at a transaction in flight, in ms, on a chain that confirms faster than the engine's idle tick. Shared by all
+   * the chain's transactions in flight together, so it also bounds the requests. Absent: the idle tick.
+   */
+  readonly pollMs?: number;
+  /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
    * `watch.owner` received in this tx (from receipt logs / pre-post token balances; for the native coin

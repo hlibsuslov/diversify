@@ -103,6 +103,8 @@ const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed 
 const REBROADCAST_MS = 15_000;
 /** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
 const HURRY_MS = 50;
+/** How long after it was sent a transaction is looked at at its chain's own pace (ChainDriver.pollMs); past that it is a slow one. */
+const QUICK_LOOK_MS = 15_000;
 /**
  * A quote older than this when the swap is about to be built is asked for again (same request, same checks). The checks between a quote and
  * its swap can wait behind other requests of a rate-limited aggregator (2.1 s apart without a key), up to the driver's 30-second refusal.
@@ -159,6 +161,8 @@ export class Executor {
   private stopped = true;
   /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
   private hurry = false;
+  /** Transactions just sent on a chain with its own pace: looked at between two ticks (execution id → until when, and how often). */
+  private watched = new Map<string, { until: number; everyMs: number }>();
   /** Where each execution's time goes (measurement only, step-timing.ts). */
   private clock = new StepClock();
   private store: Store;
@@ -207,13 +211,42 @@ export class Executor {
   start(intervalMs = 1500): void {
     this.recover();
     this.stopped = false;
+    let nextTick = Date.now() + intervalMs;
     const loop = () => {
       if (this.stopped) return;
-      const wait = this.hurry ? HURRY_MS : intervalMs;
+      const now = Date.now();
+      if (this.hurry) nextTick = now + HURRY_MS;
       this.hurry = false;
-      this.timer = setTimeout(() => void this.tick().finally(loop), wait);
+      const look = now + this.lookEvery(now);
+      const full = look >= nextTick;
+      this.timer = setTimeout(
+        () => {
+          void this.tick(full ? undefined : new Set(this.watched.keys())).finally(() => {
+            if (full) nextTick = Date.now() + intervalMs;
+            loop();
+          });
+        },
+        Math.max(0, Math.min(look, nextTick) - now),
+      );
     };
     loop();
+  }
+
+  /** The wait before the watched transactions are looked at again: their chain's pace, shared between them. */
+  private lookEvery(now: number): number {
+    for (const [id, w] of this.watched) if (w.until <= now) this.watched.delete(id);
+    return this.watched.size === 0 ? Infinity : Math.max(...[...this.watched.values()].map((w) => w.everyMs)) * this.watched.size;
+  }
+
+  private watch(e: ExecutionRow): void {
+    try {
+      const row = this.store.getExecution(e.id);
+      const everyMs = row?.status === "submitted" ? this.chains.get(row.chain).pollMs : undefined;
+      if (everyMs === undefined) this.watched.delete(e.id);
+      else if (!this.watched.has(e.id) && e.status !== "submitted") this.watched.set(e.id, { until: Date.now() + QUICK_LOOK_MS, everyMs });
+    } catch {
+      this.watched.delete(e.id); // the database closed under a running step (shutdown)
+    }
   }
 
   stop(): void {
@@ -247,8 +280,8 @@ export class Executor {
     while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  /** Starts at most one step per idle wallet. Resolves when the started steps finish. */
-  async tick(): Promise<void> {
+  /** Starts at most one step per idle wallet (with `only`, of these executions). Resolves when the started steps finish. */
+  async tick(only?: ReadonlySet<string>): Promise<void> {
     const killSwitch = this.store.getSettings().killSwitch;
     const due = this.store.dueExecutions(ACTIVE, 200);
     // A wallet with a transaction a node may hold belongs to that execution until the transaction settles, due or not: between
@@ -264,6 +297,7 @@ export class Executor {
     const heldByOthers = this.walletsHeldByOthers();
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
+      if (only && !only.has(e.id)) continue;
       if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
       if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
@@ -317,6 +351,7 @@ export class Executor {
     } finally {
       this.reserved.delete(e.id);
       this.clock.stop(e);
+      this.watch(e);
       // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
       // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
       if (this.ended(e.id)) {

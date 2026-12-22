@@ -38,6 +38,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Jupiter's order venue is asked only where it can win**: not when the ordinary route of a coin already pays our own fresh price within
   the venue's margin, and not again for a while after it refused the pair (its smallest order, the asset it takes, no fill twice). Where
   the ordinary route is refused it is still asked.
+- **A Solana transaction in flight is looked at every half second** for its first 15 seconds instead of every 1.5 s, shared between
+  wallets so a public RPC's limits hold: a buy and its forward each end about 2 s sooner.
 
 ### Fixed
 
