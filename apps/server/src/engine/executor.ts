@@ -1,7 +1,7 @@
 import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ChainKey, type ExecutionStatus, type SwapFailure } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { withWaitMeter } from "../lib/wait-meter.ts";
-import { WSOL_MINT } from "../chains/solana/balances.ts";
+import { receivedAsset, WSOL_MINT } from "../chains/solana/balances.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
@@ -2373,7 +2373,7 @@ export class Executor {
       depositId: null,
       strategyId: e.strategyId,
       parentId: e.id,
-      assetIn: e.assetOut!,
+      assetIn: receivedAsset(e.assetOut!),
       assetOut: null,
       amountIn: e.actualOut,
       toAddress: e.toAddress,

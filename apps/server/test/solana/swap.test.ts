@@ -367,12 +367,12 @@ describe("the simulation proves what a swap to the wallet itself takes", () => {
   const LAMPORTS = 1_000_000_000;
   const W = WALLET.address;
   /** Builds the plain swap of `assetIn` for real, then simulates it with the balances given. */
-  async function simulated(assetIn: string, balances: Record<string, unknown>) {
+  async function simulated(assetIn: string, balances: Record<string, unknown>, assetOut = JUP) {
     const mint = assetIn === "native" ? WSOL : assetIn;
-    mockNetwork({ http: () => json({ ...JUPITER_QUOTE, inputMint: mint }) });
-    const q = await driver().quote({ ...REQUEST, assetIn });
+    mockNetwork({ http: () => json({ ...JUPITER_QUOTE, inputMint: mint, outputMint: assetOut }) });
+    const q = await driver().quote({ ...REQUEST, assetIn, assetOut });
     vi.unstubAllGlobals();
-    const swapTransaction = await jupiterLikeTx(W, [], 1_000n, { inputMint: mint, outputMint: JUP, inAmount: 10_000_000n, quotedOut: 3_057_580n });
+    const swapTransaction = await jupiterLikeTx(W, [], 1_000n, { inputMint: mint, outputMint: assetOut, inAmount: 10_000_000n, quotedOut: 3_057_580n });
     mockNetwork({
       http: () => json({ swapTransaction, lastValidBlockHeight: 1 }),
       rpc: {
@@ -425,5 +425,12 @@ describe("the simulation proves what a swap to the wallet itself takes", () => {
     });
     expect(await simulated("native", held(LAMPORTS - 10_000_000 - 5_000 + 70_000_000))).toMatchObject({ ok: true });
     expect(await simulated("native", held(LAMPORTS - 10_000_000 - 5_000))).toMatchObject({ ok: false, error: expect.stringMatching(/lamports of SOL/) });
+  });
+
+  it("measures a buy of wrapped SOL in the SOL it pays, and still shows a short one", async () => {
+    const buy = (lamports: number) =>
+      usdcSwap(10_000_000n, { postBalances: [LAMPORTS - 5_000 + lamports], postTokenBalances: [tokenEntry(1, USDC, W, 40_000_000n)] });
+    expect(await simulated(USDC, buy(3_050_000), WSOL)).toMatchObject({ ok: true, amountOut: 3_050_000n });
+    expect(await simulated(USDC, buy(1_000), WSOL)).toMatchObject({ ok: true, amountOut: 1_000n });
   });
 });

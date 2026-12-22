@@ -48,6 +48,24 @@ describe("baskets", () => {
     expect(textOf(missing)).toContain("No basket with id nope");
   });
 
+  it("a basket across chains is changed item by item, and each item is shown on its chain", async () => {
+    const items = [
+      { token: basketFixture.items[0]!.token, weightBps: 5000 },
+      { token: "0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c", weightBps: 5000, chain: "bsc" as const },
+    ];
+    const { api, calls } = fakeApi({
+      "GET /api/baskets": { body: [basketFixture] },
+      "PUT /api/baskets/b1": { body: { ...basketFixture, items } },
+    });
+    const result = await tool("update_basket").call({ basketId: "b1", items }, createToolContext(api));
+
+    expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({ chain: "ethereum", items });
+    expect(textOf(result)).toMatch(/0x7130\S* on bsc 50%/);
+    // What the agent reads: a basket is not tied to one chain.
+    expect(tool("update_basket").inputSchema.items!.description).toContain("`chain`");
+    expect(tool("update_basket").inputSchema.chain!.description).not.toMatch(/every token must/i);
+  });
+
   it("delete_basket deletes, and surfaces the server's in-use refusal", async () => {
     const used = fakeApi({
       "GET /api/baskets": { body: [basketFixture] },
