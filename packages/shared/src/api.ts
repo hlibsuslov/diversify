@@ -158,6 +158,19 @@ export type ChainStatus = z.infer<typeof ChainStatus>;
 // ---------- Wallets ----------
 
 export const WalletRole = z.enum(["deposit", "vault"]);
+/**
+ * What a deposit wallet is to the strategies (ADR 0014). leased: one has it; shared: several, by the owner's choice; free: the next
+ * strategy may get it; settling: closed strategies left something unfinished on it; outside: never given to a strategy by itself (index
+ * 0, an imported key, a vault, a disabled wallet, a primary wallet, one a strategy sends its purchases to).
+ */
+export const WalletUse = z.object({
+  state: z.enum(["leased", "shared", "free", "settling", "outside"]),
+  strategies: z.array(z.object({ id: Id, name: z.string() })),
+  /** Whose address it was before, the latest first. */
+  before: z.array(z.object({ id: Id, name: z.string(), until: Iso })),
+});
+export type WalletUse = z.infer<typeof WalletUse>;
+
 export const Wallet = z.object({
   id: Id,
   chain: ChainKey,
@@ -173,6 +186,8 @@ export const Wallet = z.object({
   derivationPath: z.string().nullable(),
   enabled: z.boolean(),
   createdAt: Iso,
+  /** In the list of wallets; absent from older servers. */
+  use: WalletUse.optional(),
 });
 export type Wallet = z.infer<typeof Wallet>;
 
@@ -826,7 +841,13 @@ export type StrategyState = z.infer<typeof StrategyState>;
 export const DEFAULT_LANE_TRANSFERS = false;
 
 /** What creating a strategy takes: its settings and the owner's switch "Moves between chains", which an edit never carries. */
-export const StrategyCreate = StrategyInput.extend({ laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS) });
+export const StrategyCreate = StrategyInput.extend({
+  laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS),
+  /** Left out: the engine gives it a free wallet of the pool, or a new one (ADR 0014). Naming one is an explicit choice. */
+  walletId: Id.optional(),
+  /** false: refuse a named wallet that another strategy has. Left out (older clients): such a wallet becomes shared. */
+  shareWallet: z.boolean().optional(),
+});
 export type StrategyCreate = z.infer<typeof StrategyCreate>;
 
 /**

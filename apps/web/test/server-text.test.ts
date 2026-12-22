@@ -43,7 +43,7 @@ const QUIET_WHERE: RegExp[] = [
   /^(?:new RegExp|parseAbi|parseAbiParameters|header|defineChain)#/,
   // The second sentence of a refusal tells an agent which tool to call next; the panel never shows it.
   /^new \w*(?:Error|Refusal)#[3-9]/,
-  /^(?:new (?:Bridge|Convert|Preview|Placement|LaneWallet|Close)Error|block)#2/,
+  /^(?:new (?:Bridge|Convert|Preview|Placement|WalletPool|Close)Error|block)#2/,
   /\.nextAction$/,
   // What the owner did, for the audit of settings that need the owner.
   /^requireOwner(?:For)?#/,

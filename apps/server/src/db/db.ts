@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { syncLeases } from "./lease-store.ts";
 
 export type Db = DatabaseSync;
 
@@ -560,6 +561,35 @@ const MIGRATIONS: string[] = [
     checked_at INTEGER NOT NULL
   );
   `,
+  // v28: free. A migration that lands before this branch takes this place; once this has shipped, the next one is v30.
+  "",
+  // v29 (ADR 0014): the wallet pool. wallet_leases: which strategy has a wallet, from when until when (db/lease-store.ts; filled by
+  // syncLeases right after). One open exclusive lease per wallet. hd_indexes: the accounts of the recovery phrase ever given a wallet on a
+  // chain, kept when a wallet is removed. An account below the highest one that has no wallet now may have had one: it counts as used.
+  `
+  CREATE TABLE IF NOT EXISTS wallet_leases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    shared INTEGER NOT NULL DEFAULT 0,
+    leased_at TEXT NOT NULL,
+    leased_height INTEGER,
+    released_at TEXT
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS wallet_leases_exclusive ON wallet_leases (wallet_id) WHERE released_at IS NULL AND shared = 0;
+  CREATE UNIQUE INDEX IF NOT EXISTS wallet_leases_open ON wallet_leases (strategy_id, wallet_id) WHERE released_at IS NULL;
+  CREATE INDEX IF NOT EXISTS wallet_leases_wallet ON wallet_leases (wallet_id);
+  CREATE TABLE IF NOT EXISTS hd_indexes (
+    chain TEXT NOT NULL,
+    hd_index INTEGER NOT NULL,
+    PRIMARY KEY (chain, hd_index)
+  ) WITHOUT ROWID;
+  WITH RECURSIVE below(chain, n) AS (
+    SELECT chain, MAX(hd_index) FROM wallets WHERE hd_index IS NOT NULL GROUP BY chain
+    UNION ALL SELECT chain, n - 1 FROM below WHERE n > 0
+  )
+  INSERT OR IGNORE INTO hd_indexes (chain, hd_index) SELECT chain, n FROM below;
+  `,
 ];
 
 export function openDb(path: string): Db {
@@ -595,6 +625,7 @@ function migrate(db: Db): void {
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
   }
+  tx(db, () => syncLeases(db));
 }
 
 /** Runs fn in a transaction; nested calls join the outer one. */

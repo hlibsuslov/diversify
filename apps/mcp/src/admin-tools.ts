@@ -44,7 +44,7 @@ import {
 const STRATEGY_DOCS: Record<string, string> = {
   name: "Strategy name, up to 80 characters.",
   walletId:
-    "Deposit wallet the strategy runs on: normally a new one from derive_wallet, since each strategy has an address of its own (list_wallets shows the existing ones). Its chain decides which baskets can be used.",
+    "Deposit wallet the strategy runs on. Leave it out when creating: the engine gives the strategy a free address of its own on the basket's chain, or a new one. Name one only when the human asks for that wallet (list_wallets): if another strategy has it, both share every deposit there. Its chain decides which baskets can be used.",
   triggerAssets:
     'What pays for the buys: token addresses, "*" for any token except the native coin, and "native" for the chain\'s coin (ETH, BNB, SOL). Leave it out and the strategy pays with the wallet chain\'s USDC and USDT (any token on a chain with no listed stablecoin). The native coin on a wallet pays the network fees, so "*" never spends it and "native" should be listed only when the owner asks for it.',
   percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
@@ -84,7 +84,7 @@ function strategyCreateShape(): Shape {
   const shape: Shape = {};
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
     // No schema default for the payment assets: they depend on the wallet's chain, so create_strategy fills them in.
-    const described = key === "triggerAssets" ? (field as z.ZodDefault<z.ZodType>).removeDefault().optional() : field;
+    const described = key === "triggerAssets" ? (field as z.ZodDefault<z.ZodType>).removeDefault().optional() : key === "walletId" ? field.optional() : field;
     shape[key] = described.describe(STRATEGY_DOCS[key] ?? key);
   }
   return shape;
@@ -205,11 +205,16 @@ export function adminTools(): Tool[] {
       inputSchema: strategyCreateShape(),
       annotations: ADDS,
       async run(args, { api }) {
-        const input = StrategyInput.safeParse({ ...args, triggerAssets: args.triggerAssets ?? ["*"], enabled: false });
+        const input = StrategyInput.partial({ walletId: true }).safeParse({ ...args, triggerAssets: args.triggerAssets ?? ["*"], enabled: false });
         if (!input.success) throw new ToolError(`Invalid strategy: ${issuesText(input.error)}`);
-        // Left out, the payment assets are the wallet chain's stablecoins.
-        const triggerAssets =
-          args.triggerAssets === undefined ? defaultTriggerAssets((await findWallet(api, input.data.walletId)).chain) : input.data.triggerAssets;
+        const { walletId, allocation } = input.data;
+        // Without a wallet the strategy runs on its basket's chain, where the server gives it one.
+        const chainOf = async () =>
+          walletId === undefined
+            ? (await currentBasket(api, allocation.mode === "basket" ? allocation.basketId : allocation.basketIds[0]!)).chain
+            : (await findWallet(api, walletId)).chain;
+        // Left out, the payment assets are that chain's stablecoins.
+        const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets(await chainOf()) : input.data.triggerAssets;
         const result = await api.post("/api/strategies", { ...input.data, triggerAssets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
