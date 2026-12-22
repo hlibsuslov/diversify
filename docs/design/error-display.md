@@ -100,7 +100,31 @@ to three distinct original messages. Sorted by count, then the latest. A group o
 - Server: chain status carries `lastErrorCode`; every stored or returned error is already redacted and coded on read
   (`store.ts`, `bridge-store.ts`).
 
+### In the panel's language
+
+The server writes English for every client (API, MCP, the log). The panel words it from a table by the text itself,
+`apps/web/src/lib/i18n/server-text/`, so texts recorded long ago are read the same way and no engine code carries translation keys.
+
+- `ApiError.message` is already worded; `original` keeps the server's words. Any other field of the server that holds a sentence
+  (`error`, `waitingReason`, `note`, an event) goes through `serverText()`.
+- A text the table doesn't hold is named by its DVF code; without one it follows "The server says: …", with secrets removed.
+- `about` in an error body names the strategies a refusal comes from, for a screen that saves something else (a basket), and the
+  chain whose delivery address is missing.
+
+**Adding an error**: write it on the server as usual, then add one line to `refusals.ts`, `engine.ts` or `events.ts`:
+
+```ts
+["{token} has no route on {chain}", "Для {token} немає маршруту в мережі {chain}", "optional plainer English"],
+```
+
+A slot says how its value is shown: `{n:num}`, `{n:usd}` (after a `$`), `{at:time}`, `{id:short}`, `{names:list}`, `{why:say}`
+(another sentence of the server), `{_}` (left out). `test/server-text.test.ts` reads the server's source and fails on a sentence
+without a line; `test/ui-text.test.ts` fails when a component shows a server's sentence raw or writes its own outside the
+dictionaries.
+
 ## Risks
+
+- The table follows the server's wording: rewording a sentence there means editing its line here (the test says which one).
 
 - A hover-only popover hides the cause from touch and keyboard: the trigger is a button: a tap, a click or Enter opens it too.
 - Rows inside a row's own button (the batch progress line) can't hold another button: grouping lives in the opened batch.

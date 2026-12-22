@@ -19,6 +19,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Every error in the panel's language**: refusals, waits, notes, connection tests and the system log read in Ukrainian and plainer
+  English; the API and MCP keep the server's text. A basket refused because of a strategy names it and leads to its missing address,
+  which can now be saved before the basket buys on that network. Error bodies may carry `about`.
 - **Protection modes and retries** (Careful, Balanced, Persistent, Custom): a refused swap is tried again within `retryMinutes` with a
   fresh quote, other venues and then a fixed smaller slice, never with a higher slippage. ADR 0008.
 - **Books check** every five minutes (`GET /api/diagnostics/books`, MCP `get_books_status`): wallet balances against what the strategies
