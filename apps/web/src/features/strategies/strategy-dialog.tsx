@@ -2,7 +2,18 @@ import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import {
+  CASH,
+  CHAINS,
+  DEFAULT_PRICING_POLICY,
+  destinationOn,
+  itemChain,
+  type Basket,
+  type ChainKey,
+  type Strategy,
+  type Wallet,
+  laneShares,
+} from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -32,6 +43,7 @@ import { StrategyPerformance } from "./strategy-performance";
 import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
+import { activeBasketOf } from "./basket-mix";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
 
@@ -474,6 +486,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const laneTokens = tokensPerChain(
     baskets.filter((b) => (savedDraft ? (savedDraft.allocMode === "basket" ? [savedDraft.basketId] : savedDraft.rotationBasketIds) : []).includes(b.id)),
   );
+  const activeBasket = current ? activeBasketOf(current, baskets) : undefined;
   const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
   const settingsProps = {
     draft: form,
@@ -607,6 +620,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                   gasTopUp={gasTopUp}
                   tokens={(on) => laneTokens.get(on) ?? 0}
                   forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"}
+                  shares={activeBasket ? laneShares(activeBasket) : []}
+                  minDepositUsd={current.minDepositUsd}
+                  percentBps={current.percentBps}
+                  moves={current.laneTransfers !== false}
                 />
               ) : depositWallet ? (
                 <DepositAddress

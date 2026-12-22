@@ -1,4 +1,5 @@
 import {
+  type LaneShare,
   addressFamily,
   basketChains,
   CHAINS,
@@ -69,6 +70,20 @@ export function laneRow(
   const waiting = plan.status === "waiting";
   if (plan.legs.length > 0) return { kind: "batch", usd: plan.totalUsd, feeUsd: plan.feeEstimateUsd, waiting };
   return { kind: waiting ? "waiting" : "nothing" };
+}
+
+/**
+ * What to send to each chain's own address when the strategy moves nothing: `usd` over the basket's token weights (the stablecoin
+ * share follows each send), in cents that add up. `tooSmall`: under the minimum deposit, so the strategy would set it aside whole.
+ */
+export function sendPlan(shares: readonly LaneShare[], usd: number, minDepositUsd: number | null): { chain: ChainKey; usd: number; tooSmall: boolean }[] {
+  const total = shares.reduce((sum, s) => sum + s.bps, 0);
+  if (!(usd > 0) || total <= 0) return [];
+  const cents = Math.round(usd * 100);
+  const parts = shares.map((s) => Math.floor((cents * s.bps) / total));
+  const largest = shares.reduce((best, s, i) => (s.bps > shares[best]!.bps ? i : best), 0);
+  parts[largest]! += cents - parts.reduce((sum, p) => sum + p, 0);
+  return shares.map((s, i) => ({ chain: s.chain, usd: parts[i]! / 100, tooSmall: minDepositUsd !== null && parts[i]! < Math.round(minDepositUsd * 100) }));
 }
 
 /** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */

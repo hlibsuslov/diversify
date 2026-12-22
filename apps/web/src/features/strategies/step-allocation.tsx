@@ -12,8 +12,9 @@ import { WeightBar } from "@/features/baskets/weight-bar";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
+import { SendLine } from "./send-amounts";
 import { RotationNote } from "./rotation-timeline";
-import { CATCH_UP_ORDER, catchUpPreset, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { CATCH_UP_ORDER, catchUpPreset, minDepositValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Decision, Reveal } from "./step-section";
 import { sectionId } from "./strategy-form-nav";
 import { IntField } from "./step-fields";
@@ -26,9 +27,11 @@ interface Props {
   /** Baskets on the wallet's chain. */
   baskets: Basket[];
   onChange: (patch: Partial<StrategyDraft>) => void;
+  /** The strategy moves nothing between chains, so the owner sends to each: said under the basket. */
+  sends?: boolean;
 }
 
-export function StepAllocation({ draft, errors, chain, baskets, onChange }: Props) {
+export function StepAllocation({ draft, errors, chain, baskets, onChange, sends = false }: Props) {
   const t = useT();
   const byId = new Map(baskets.map((b) => [b.id, b]));
   const selected = byId.get(draft.basketId);
@@ -103,6 +106,7 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
                 legendLimit={6}
               />
             )}
+            {sends && <SendLine basket={selected} minDepositUsd={minDepositValue(draft)} />}
           </div>
         </SettingRow>
       ) : (

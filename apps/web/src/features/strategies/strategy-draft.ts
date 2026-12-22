@@ -250,6 +250,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
 
 const parseNum = (v: string): number | null => (v.trim() === "" ? null : Number(normalizeDecimal(v)));
 
+/** The typed minimum deposit, null while empty or no number. */
+export const minDepositValue = (draft: StrategyDraft): number | null => (draft.minDepositUsd.trim() === "" ? null : Number(draft.minDepositUsd) || null);
 export const percentValue = (draft: StrategyDraft): number => (draft.percent.trim() === "" ? Number.NaN : Number(draft.percent));
 
 export function triggerAssets(d: StrategyDraft): string[] {

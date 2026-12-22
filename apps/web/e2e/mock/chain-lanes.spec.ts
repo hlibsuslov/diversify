@@ -18,7 +18,7 @@ test("deposit tab: one address for the chains that share it, one for Solana, and
   const dialog = page.getByRole("dialog", { name: LANES });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
 
-  await expect(dialog.getByText(t("strategies.lanes.splitNote"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("strategies.send.one"), { exact: true })).toBeVisible();
 
   const evm = dialog.getByRole("region", { name: "Ethereum · BNB Smart Chain" });
   await expect(evm.getByText(EVM, { exact: true })).toBeVisible();
@@ -42,7 +42,7 @@ test("deposit tab: a strategy on one chain keeps its one address and shows no sp
   const dialog = page.getByRole("dialog", { name });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
   await expect(dialog.getByRole("heading", { name: t("strategies.deposit.title") })).toBeVisible();
-  await expect(dialog.getByText(t("strategies.lanes.splitNote"))).toHaveCount(0);
+  await expect(dialog.getByText(t("strategies.send.one"))).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: t("explorer.copyAddress") })).toHaveCount(1);
 });
 
@@ -273,7 +273,7 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await expect(saved.getByRole("tab", { name: t("strategies.dialog.tabDeposit") })).toHaveAttribute("aria-selected", "true");
   await expect(saved.getByRole("region", { name: "Ethereum · BNB Smart Chain" })).toBeVisible();
   await expect(saved.getByRole("region", { name: "Solana", exact: true })).toBeVisible();
-  await expect(saved.getByText(t("strategies.lanes.splitNote"))).toBeVisible();
+  await expect(saved.getByRole("heading", { name: t("strategies.send.title") })).toBeVisible();
 });
 
 // Delivery per chain family (docs/CHAIN_LANES.md, "Delivery and withdrawals"): each lane sends what it buys on its own chain to an
