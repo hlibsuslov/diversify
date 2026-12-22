@@ -84,14 +84,13 @@ test("warnings about system health: the sentence says what is kept and each row 
   await expectOnlyLevel(page, "warn");
   const health = t("activity.log.category.system");
   await expect(entries(page).filter({ hasNotText: health })).toHaveCount(0);
-  await expect(entries(page).filter({ hasText: "telegram" }).first()).toContainText("Polling failed: fetch failed");
+  await expect(entries(page).filter({ hasText: "telegram" }).first()).toContainText("Telegram is not answering: no connection");
 });
 
 test("details show what the entry carried, without the key in an RPC address or a secret field", async ({ page }) => {
   await page.goto("/activity?log=1");
   const rpc = entries(page).filter({ hasText: "monitor.rpc" }).first();
-  // The message is the engine's own text, as written.
-  await expect(rpc).toContainText("BNB Smart Chain RPC error: The request took too long to respond.");
+  await expect(rpc).toContainText("BNB Smart Chain: the node failed. No answer in time");
   await rpc.getByRole("button", { name: t("activity.log.details") }).click();
   const details = rpc.locator("pre");
   await expect(details).toContainText("bsc-mainnet.rpc-provider.example");

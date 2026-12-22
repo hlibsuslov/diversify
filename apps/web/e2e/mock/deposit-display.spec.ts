@@ -39,7 +39,7 @@ test("a strategy with lanes: the landing lane's share, the cash kept there, each
   await expect(part(split, "Ethereum", t("activity.split.scheduled"))).toContainText("pot $24.60 is under the $25 batch");
   await expect(part(split, "Ethereum", t("activity.split.cash"))).toContainText("$0.50");
   await expect(part(split, "Solana", t("activity.split.held"))).toContainText("$3.00");
-  await expect(part(split, "Solana", t("activity.split.held"))).toContainText("Waits until $50.00");
+  await expect(part(split, "Solana", t("activity.split.held"))).toContainText("Saving up to $50.00");
   await expect(part(split, "BNB Chain", t("activity.split.held"))).toContainText("$1.00");
 });
 
@@ -77,7 +77,7 @@ test("pot by chain: the cash kept on a lane and the money in transit to one are 
   const lane = (chain: string) => lanes.getByRole("listitem").filter({ has: page.getByText(chain, { exact: true }) });
   await expect(lane("Ethereum")).toContainText(t("strategies.lanes.cash", { usd: "$1.20" }));
   await expect(lane("Solana")).toContainText(t("strategies.lanes.inTransit", { usd: "$120.00" }));
-  await expect(lane("BNB Chain")).toContainText("Moves when the lane's pot reaches $25.00");
+  await expect(lane("BNB Chain")).toContainText("Goes when $25.00 is saved up");
 });
 
 test("a test deposit on a lane's wallet that is not the strategy's first names the strategy, which takes it", async ({ page }) => {

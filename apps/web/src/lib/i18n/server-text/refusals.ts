@@ -1136,8 +1136,8 @@ export const REFUSALS: ServerTextTable = [
   ],
   [
     "No deposit held for this transfer has that transaction on that wallet",
-    "На цьому гаманці ще немає депозиту з такою транзакцією. Зачекайте, доки його побачать, і повторіть.",
-    "This wallet has no deposit with that transaction yet. Wait until it is seen, then try again.",
+    "На цьому гаманці ще немає депозиту з такою транзакцією",
+    "This wallet has no deposit with that transaction yet",
   ],
   [
     "The wallet recorded {n} for that transaction, not {given}",

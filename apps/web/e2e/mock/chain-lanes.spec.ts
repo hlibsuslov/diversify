@@ -60,7 +60,7 @@ test("overview: what each lane holds, what is owed to it and what it waits for; 
   // Two owed amounts on one lane say where each comes from; one that never moves says so.
   const bsc = lanes.getByRole("listitem").filter({ has: page.getByText("BNB Chain", { exact: true }) });
   // Within the fee limit is not "ready to move": it moves when the lane needs it, and the line says when (issue #60).
-  await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
+  await expect(bsc).toContainText("Goes when $25.00 is saved up");
   await expect(bsc).not.toContainText(t("strategies.lanes.ready"));
   await expect(bsc).toContainText(t("strategies.lanes.never"));
   await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
@@ -111,7 +111,7 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   await test.step("a lane with nothing to buy shows no size, fee or delivery, only what is owed to it", async () => {
     const bsc = section("BNB Chain");
     await expect(bsc.getByText(t("strategies.preview.nothing"), { exact: true })).toBeVisible();
-    await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
+    await expect(bsc).toContainText("Goes when $25.00 is saved up");
     await expect(bsc).toContainText(t("strategies.lanes.never"));
     await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
     await expect(bsc.getByText(t("strategies.preview.size"), { exact: true })).toHaveCount(0);
