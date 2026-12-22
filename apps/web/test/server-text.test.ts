@@ -79,6 +79,7 @@ const LEFT_OUT = new Set(
     "; {} stock leg{} for the US market to open ({} UTC)",
     "; {} token{} for {} to open {}",
     "; {} set aside",
+    ", and {} more",
     "s wait",
     "s are",
     "their accounts",
@@ -215,6 +216,18 @@ describe("serverText", () => {
   it("words a reason inside a reason", () => {
     expect(uk("Deferred: Price impact 5.2% exceeds the 3% limit; returned to the pot")).toBe(
       "Відкладено: купівля зрушила б ціну на 5,2%, а ліміт 3%. Гроші повернулися до стратегії.",
+    );
+  });
+
+  it("gives a coin amount as the server wrote it, and words one it can't tell", () => {
+    expect(uk("Only 2.5 USDT are free in the pot; 4 USDT was asked")).toBe("Вільно лише 2.5 USDT, а ви вказали 4 USDT");
+    expect(uk("The network fee needs an unknown amount of 0x1111111111111111111111111111111111111111 more than is free")).toMatch(
+      /^На комісію мережі бракує 0x1111.*кількість невідома/,
+    );
+    expect(uk("Bridge planned: 2.5 USDT solana → bsc (fast)")).toBe("Заплановано переказ: 2.5 USDT solana → bsc");
+    expect(uk("Bridge planned: 2500000 USDC base units solana → bsc (fast)")).toBe("Заплановано переказ USDC: solana → bsc");
+    expect(uk("2.5 USDT arrived on My main wallet from your own move between chains; not counted as a deposit")).toBe(
+      "2.5 USDT надійшло на My main wallet з вашого переказу між мережами, це не депозит",
     );
   });
 

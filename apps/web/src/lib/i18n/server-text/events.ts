@@ -33,6 +33,13 @@ export const EVENTS: ServerTextTable = [
   ],
 
   // ---- moves between chains
+  ["Bridge planned: {amount} {from} → {to} ({_})", "Заплановано переказ: {amount} {from} → {to}", "Transfer planned: {amount} {from} → {to}"],
+  [
+    "Bridge planned: an unknown amount of {asset:short} {from} → {to} ({_})",
+    "Заплановано переказ {asset}: {from} → {to}",
+    "Transfer of {asset} planned: {from} → {to}",
+  ],
+  // Records kept from before amounts named their coin.
   ["Bridge planned: {_} USDC base units {from} → {to} ({_})", "Заплановано переказ USDC: {from} → {to}", "USDC transfer planned: {from} → {to}"],
   ["Bridge {id:short} approved by {_}", "Переказ {id} схвалено", "Transfer {id} approved"],
   ["Bridge {id:short} cancelled by {_}", "Переказ {id} скасовано", "Transfer {id} cancelled"],
@@ -234,6 +241,24 @@ export const EVENTS: ServerTextTable = [
     "На гаманець закритої стратегії ({wallet}) надійшли гроші. Їх не інвестовано: виведіть їх або створіть стратегію.",
     "Money arrived on {wallet}, the wallet of a closed strategy. It is not invested: withdraw it or start a strategy there.",
   ],
+  [
+    "{amount:name} arrived on {wallet} from your own move between chains; not counted as a deposit",
+    "{amount} надійшло на {wallet} з вашого переказу між мережами, це не депозит",
+    "{amount} arrived on {wallet} from your own move between chains; it is not a deposit",
+  ],
+  [
+    "{amount:name} arrived on {wallet} while a move between chains is under way; not counted as a deposit",
+    "{amount} надійшло на {wallet} під час переказу між мережами, це не депозит",
+    "{amount} arrived on {wallet} during a move between chains; it is not a deposit",
+  ],
+  [
+    "{amount:name} arrived on {wallet} {how:say}; not counted as a deposit",
+    "{amount} надійшло на {wallet}: {how}. Це не депозит.",
+    "{amount} arrived on {wallet}: {how}. It is not a deposit.",
+  ],
+  ["from your own move between chains", "з вашого переказу між мережами"],
+  ["while a move between chains is under way", "під час переказу між мережами", "during a move between chains"],
+  // Records kept from before amounts named their coin.
   [
     "{wallet}: {_} of {asset:short} arrived from your own {_} {hash:short}; not counted as a deposit",
     "{wallet}: {asset} надійшли з вашої ж операції {hash}, це не депозит",

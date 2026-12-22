@@ -55,6 +55,21 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Accumulating: {have:say} of {need:usd}", "Накопичуємо: {have} із {need}", "Saving up: {have} of {need}"],
   [
+    "Accumulating for the smallest order of their venue: {_}{_}",
+    "Накопичуємо на найменше замовлення на майданчику",
+    "Saving up for the venue's smallest order",
+  ],
+  [
+    "Accumulating: {have:say} in the pot; the largest share, {token}, is {share:money} of the {need:money} its venue's smallest order needs",
+    "Накопичуємо: є {have}. Найбільша частка, {token}, має {share} із {need}, потрібних для найменшого замовлення.",
+    "Saving up: {have} so far. The largest share, {token}, has {share} of the {need} the venue's smallest order needs.",
+  ],
+  [
+    "The daily cap leaves {n:usd} for today, below the {need:usd} the venue's smallest order needs",
+    "Денний ліміт лишає на сьогодні {n}, а найменше замовлення на майданчику {need}",
+    "The daily limit leaves {n} for today, and the venue's smallest order is {need}",
+  ],
+  [
     "Accumulating: {have:money} in the pot, below the {need:money} minimum trade",
     "Накопичуємо: є {have}, а найменша купівля {need}",
     "Saving up: {have} so far, the smallest buy is {need}",
@@ -143,7 +158,6 @@ export const ENGINE: ServerTextTable = [
     "Таку купівлю вже заплановано, другу не створено",
     "This buy is already planned; a second one was not made",
   ],
-  ["Not in the pot: {why:say}", "Не у стратегії: {why}"],
 
   // ---- limits
   [
@@ -243,11 +257,20 @@ export const ENGINE: ServerTextTable = [
     "відкладено {usd}, а для купівлі треба {need}: бракує {more}",
     "{usd} is kept for it; a buy needs {need}, {more} more",
   ],
+  ["a buy of it needs {usd:money} ({why:say})", "для купівлі треба {usd}: {why}", "a buy needs {usd}: {why}"],
+  ["its venue's smallest order", "це найменше замовлення на майданчику", "that is the venue's smallest order"],
+  ["network fee within the strategy's limit", "інакше комісія перевищить ліміт", "below that the fee is over the limit"],
   [
-    "a buy of it needs {usd:money} (network fee within the strategy's limit)",
-    "для купівлі треба {usd}, щоб комісія вклалася в ліміт",
-    "a buy needs {usd} to keep the fee within the limit",
+    "{have:money} of the {need:money} its venue's smallest order needs: kept in the pot for it until then",
+    "є {have} із {need}, потрібних для найменшого замовлення: гроші накопичуються для цього токена",
+    "{have} of the {need} the venue's smallest order needs: the money is saved up for it",
   ],
+  [
+    "its share is below the {need:money} its venue's smallest order needs",
+    "частка менша за найменше замовлення на майданчику, {need}",
+    "its share is below the venue's smallest order, {need}",
+  ],
+  ["an unknown amount of {asset:short}", "{asset} (кількість невідома)"],
   [
     "the wallet needs coin for this token's account rent",
     "на гаманці бракує монети мережі для рахунку цього токена",
@@ -538,6 +561,11 @@ export const ENGINE: ServerTextTable = [
     "Kept for {token}: its share is too small for the network fee",
   ],
   ["Kept for {token}: it can't be bought right now", "Відкладено для {token}: зараз його не купити"],
+  [
+    "Kept for {token}: its share is below the {need:money} its venue's smallest order needs",
+    "Відкладено для {token}: частка менша за найменше замовлення на майданчику, {need}",
+    "Kept for {token}: its share is below the venue's smallest order, {need}",
+  ],
   ["One-time run {_}", "Разовий запуск", "One-time run"],
   ["transferred from strategy '{strategy}'", "передано зі стратегії «{strategy}»"],
   ["closing strategy '{strategy}'", "закриття стратегії «{strategy}»"],
@@ -604,7 +632,6 @@ export const ENGINE: ServerTextTable = [
     "check: you confirmed the swap never went through",
   ],
   ["reconciliation: {_} {_} {_} neither spent nor returned", "звірка: гроші не витрачено й не повернуто", "check: the money was neither spent nor returned"],
-  ["The basket holds no token", "У кошику немає токенів"],
 
   // ---- between chains: a transfer's steps
   ["A transfer is planned; nothing sent yet", "Переказ заплановано, ще нічого не надіслано", "A transfer is planned; nothing is sent yet"],
@@ -620,17 +647,7 @@ export const ENGINE: ServerTextTable = [
   ["No route this engine can run yet", "Маршруту поки немає", "There is no route yet"],
   ["No route this engine can run", "Маршруту немає", "There is no route"],
   ["Moves in the next round of transfers", "Піде з наступними переказами", "Goes with the next transfers"],
-  [
-    "Waits for automatic transfers between chains to be turned on",
-    "Чекає, доки ви ввімкнете автоматичні перекази між мережами",
-    "Waits until you turn on automatic transfers between chains",
-  ],
   ["Moving it costs more than {pct:num}% at any size", "Комісія переказу перевищує {pct}% за будь-якої суми", "Moving it costs more than {pct}% at any amount"],
-  [
-    "Waits until {need:usd}: moving {have:usd} costs {n:num}%, the limit is {pct:num}%",
-    "Накопичуємо до {need}: переказ {have} коштує {n}%, а ліміт {pct}%",
-    "Saving up to {need}: moving {have} costs {n}%, the limit is {pct}%",
-  ],
   ["Moves shortly before the lane's next buy, {at:time} UTC", "Піде незадовго до наступної купівлі, {at}", "Goes shortly before the next buy, {at}"],
   ["Moves when the lane's pot reaches {need:usd}", "Піде, коли накопичиться {need}", "Goes when {need} is saved up"],
   [
@@ -684,7 +701,6 @@ export const ENGINE: ServerTextTable = [
     "A buy just spent some of the money; the transfer is planned again",
   ],
   ["The transfer could not be approved", "Не вдалося схвалити переказ"],
-  ["Waiting before asking again", "Чекаємо перед новою спробою", "Waiting before the next try"],
   ["The strategy has no wallet on one of the two chains", "У стратегії немає гаманця в одній із двох мереж"],
   [
     "A lane wallet is disabled or can't sign",
@@ -745,9 +761,9 @@ export const ENGINE: ServerTextTable = [
     "Waiting: the source wallet's balance could not be read",
   ],
   [
-    "Waiting: only {_} of {_} USDC base units are free on the source wallet",
-    "Чекаємо: на гаманці-відправнику замало вільних USDC",
-    "Waiting: too little USDC is free on the source wallet",
+    "Waiting: only {free:name} of {need:name} are free on the source wallet",
+    "Чекаємо: на гаманці-відправнику вільно лише {free}, а треба {need}",
+    "Waiting: only {free} is free on the source wallet, and {need} is needed",
   ],
   [
     "Waiting: another transaction of the source wallet is in flight",
@@ -850,6 +866,8 @@ export const ENGINE: ServerTextTable = [
     "Купівлі вже немає, USDC на гаманці-отримувачі",
     "The buy is gone; the USDC is on the destination wallet",
   ],
+  ["Bought: {amount:name}", "Куплено: {amount}"],
+  // Records kept from before amounts named their coin.
   ["Bought: {_} base units", "Куплено", "Bought"],
   [
     "The purchase {status:say}: {why:say}. The USDC is on the destination wallet",
@@ -1143,7 +1161,7 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Nothing of {asset:short} is free to convert{_}", "Вільних {asset} для обміну немає", "No free {asset} to convert"],
   ["The wallet holds no free {asset:short}", "Вільних {asset} на гаманці немає", "The wallet has no free {asset}"],
-  ["Only {_} base units of {asset:short} are free{_}; {_} was asked", "Вільних {asset} менше, ніж ви вказали", "Less {asset} is free than you asked for"],
+  ["Only {n:name} are free{_}; {asked:name} was asked", "Вільно лише {n}, а ви вказали {asked}", "Only {n} is free, and you asked for {asked}"],
   [
     "No USD price for {asset:short}: its fees and quote can't be judged. Send it as it is instead (Send), or leave it out",
     "Немає ціни для {asset}, тож обмін не оцінити. Надішліть його як є або приберіть.",
@@ -1182,9 +1200,9 @@ export const ENGINE: ServerTextTable = [
   ],
   ["The wallet's {coin} balance can't be read right now", "Зараз не вдалося прочитати баланс {coin}", "The wallet's {coin} balance could not be read"],
   [
-    "The wallet needs about {_} more base units of {coin} for the network fees{_}",
-    "На гаманці бракує {coin} на комісії. Поповніть його.",
-    "The wallet is short of {coin} for the fees. Top it up.",
+    "The wallet needs about {n:name} more for the network fees{_}",
+    "На комісії бракує близько {n}. Поповніть гаманець.",
+    "The fees are short by about {n}. Top up the wallet.",
   ],
   [
     "A new address: confirm it with the master password; it is saved to the address book under the name you give",

@@ -162,11 +162,11 @@ function MoveDetails({ move, lookups, onResolve }: { move: ActivityMove; lookups
     sourceTx && !reached.has(sourceAt) ? { chain: op.sourceChain, hash: sourceTx, label: t("activity.transfers.txSource", { chain: source }) } : null,
     op.destTxHash && !reached.has(destAt) ? { chain: op.destChain, hash: op.destTxHash, label: t("activity.transfers.txDest", { chain: dest }) } : null,
   ].filter((x) => x !== null);
-  const reason = phase === "needsYou" || phase === "failed" ? (op.error ?? op.note) : null;
+  const original = phase === "needsYou" || phase === "failed" ? (op.error ?? op.note) : null;
 
   return (
     <div className={STACK}>
-      {reason && <ErrorLine text={reason} tone="danger" over={phase === "failed"} code={op.dvfCode !== undefined ? op.dvfCode : transferErrorCode(op)} />}
+      {original && <ErrorLine text={original} tone="danger" over={phase === "failed"} code={op.dvfCode !== undefined ? op.dvfCode : transferErrorCode(op)} />}
       {op.mode === "paper" && <StatusTag look={PAPER_LOOK} />}
       <Facts rows={facts} />
       {(move.steps.length > 0 || loose.length > 0) && (
