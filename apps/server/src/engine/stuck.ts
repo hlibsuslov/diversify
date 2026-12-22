@@ -100,7 +100,9 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
     if (op.mode !== "live") continue;
     const waits = op.state === "RECOVERY_REQUIRED" || op.state === "REQUOTE_REQUIRED";
     const since = Date.parse(op.approvedAt ?? op.createdAt);
-    if (!waits && now - since <= NORMAL_AGE_MS.bridge) continue;
+    // One sent and not mined holds its wallet: told as soon as a buy's would be, with what to do (bridge.ts, waitForTx).
+    const unmined = [...op.sourceTxs, ...op.destTxs].some((t) => t.state === "submitted" && now - (t.sentAt ?? now) > NORMAL_AGE_MS.sent);
+    if (!waits && !unmined && now - since <= NORMAL_AGE_MS.bridge) continue;
     out.push({
       id: op.id,
       kind: "bridge",

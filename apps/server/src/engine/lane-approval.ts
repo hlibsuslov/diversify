@@ -5,7 +5,7 @@ import type { Store } from "../db/store.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { LANE_QUOTE_MAX_AGE_MS, relayMoveOf } from "./bridge-relay.ts";
 import type { EventBus } from "./events.ts";
-import { originGas, type OriginGasDeps } from "./lane-gas.ts";
+import { gasUsdOf, originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { laneCapRefusal } from "./lane-funder.ts";
 
 /** Within this of its order's deadline a quote counts as expired (the stepper's send margin). */
@@ -103,7 +103,7 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
         destAddress: dest.address,
       }),
       maxFeePct: before.cc.maxBridgeFeePct,
-      ownGasUsd: gas.usd,
+      ownGasUsd: gasUsdOf(gas, lane.quote.raw),
       coinUsd: gas.coinUsd,
       now: Math.floor(clock() / 1000),
     });

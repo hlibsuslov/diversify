@@ -114,22 +114,52 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
 
   const lost = (amount: bigint): Share => ({ status: "untraced", amount });
 
+  type StillOpen = "returned" | "scheduled" | "arrived" | "refunded";
   /** What became of a credit that came out of a buy, a batch, a conversion or a transfer: shares of WHOLE. */
   const fates = new Map<string, Share[]>();
-  const fateOf = (c: TrailCredit | undefined, stillOpen: "returned" | "scheduled" | "arrived" | "refunded"): Share[] => {
+  /** Credits whose fate was asked for before it was known. */
+  let missing: [TrailCredit, StillOpen][] = [];
+  const solving = new Set<string>();
+  const fateOf = (c: TrailCredit | undefined, stillOpen: StillOpen): Share[] => {
     if (!c) return [lost(WHOLE)];
     const known = fates.get(c.id);
     if (known) return known;
-    fates.set(c.id, [lost(WHOLE)]); // a loop, which the books don't have, ends here
+    // Asked by what came out of it: a loop, which the books don't have, ends here.
+    if (!solving.has(c.id)) missing.push([c, stillOpen]);
+    return [lost(WHOLE)];
+  };
+  const readFate = (c: TrailCredit, stillOpen: StillOpen): Share[] => {
     const pieces = piecesOf(
       { id: c.id, amount: WHOLE.toString(), reservedForLane: c.reserved_for_lane, batchId: c.batch_id },
       { chain: c.chain, dust: false, transfer: trail.transfer, returned: (b) => trail.batch(b, c.asset), withdrawn: trail.withdrawn },
     );
     const open = c.batch_id === null;
-    const fate = pieces.map((p) => (open && (p.status === "scheduled" || p.status === "held") ? { ...p, status: stillOpen } : p));
-    const out = merged(fate);
-    fates.set(c.id, out);
-    return out;
+    return merged(pieces.map((p) => (open && (p.status === "scheduled" || p.status === "held") ? { ...p, status: stillOpen } : p)));
+  };
+  /**
+   * Reads again until every fate the reading needs is known, each found the same way, on a list instead of the call stack: money can
+   * come back thousands of times in a row.
+   */
+  const settled = <T>(read: () => T): T => {
+    for (;;) {
+      missing = [];
+      const out = read();
+      if (missing.length === 0) return out;
+      const todo = missing;
+      while (todo.length > 0) {
+        const [c, stillOpen] = todo[todo.length - 1]!;
+        missing = [];
+        solving.add(c.id);
+        const fate = fates.get(c.id) ?? readFate(c, stillOpen);
+        if (missing.length > 0) {
+          todo.push(...missing);
+          continue;
+        }
+        fates.set(c.id, fate);
+        solving.delete(c.id);
+        todo.pop();
+      }
+    }
   };
   /** One share per outcome: money that goes round many times would otherwise double its shares each time. */
   const merged = (shares: readonly Share[]): Share[] =>
@@ -145,13 +175,14 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
       const key = `${batchId}:${asset}`;
       const known = uses.get(key);
       if (known) return known;
+      const asked = missing.length;
       const shares: Share[] = [];
       for (const c of keptBack.get(key) ?? []) shares.push(...times(fateOf(c, "returned"), BigInt(c.amount)));
       for (const e of buys.get(key) ?? []) shares.push(...buyShares(e));
       const kept = cash.get(batchId)?.get(asset);
       if (kept) shares.push({ status: "cash", amount: kept * WHOLE });
       const use = { spent: (spent.get(key) ?? 0n) * WHOLE, returned: 0n, shares: merged(shares) };
-      uses.set(key, use);
+      if (missing.length === asked) uses.set(key, use);
       return use;
     },
     transfer(id) {
@@ -198,5 +229,9 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
     // A conversion only changed the coin: bought is what the money it paid out buys.
     return conversionFor(e) ? [...out, ...times(fateOf(byConversion.get(e.id), "scheduled"), held)] : out;
   }
-  return trail;
+  return {
+    batch: (id, asset) => settled(() => trail.batch(id, asset)),
+    transfer: (id) => settled(() => trail.transfer(id)),
+    withdrawn: (id) => settled(() => trail.withdrawn(id)),
+  };
 }

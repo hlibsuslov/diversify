@@ -791,6 +791,7 @@ export const ENGINE: ServerTextTable = [
     "Сховище заблоковане. Розблокуйте його, і переказ продовжиться.",
     "The vault is locked. Unlock it and the transfer goes on.",
   ],
+  ["{_} reverted on chain. Nothing was {_}.", "Транзакцію відхилено в мережі. Гроші на місці.", "The chain rejected the transaction. The money stayed."],
   [
     "{_} reverted on chain: {why:say}. Nothing was {_}.",
     "Транзакцію відхилено в мережі: {why}. Гроші на місці.",
@@ -890,7 +891,7 @@ export const ENGINE: ServerTextTable = [
   ["Refunded: owed to the destination lane again", "Гроші повернулися, переказ буде повторено", "The money came back; it is moved again later"],
   ["{_} signed", "Транзакцію підписано", "The transaction is signed"],
   [
-    "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited.",
+    "The {_} was signed but never sent, and its Relay order has expired. Nothing was deposited.",
     "Переказ підписано, але не надіслано, і замовлення Relay застаріло. Гроші на місці.",
     "The transfer was signed but never sent, and the Relay order expired. The money stayed.",
   ],
@@ -916,6 +917,31 @@ export const ENGINE: ServerTextTable = [
     "The {_} Relay names paid {_}, more than this transfer can pay ({_})",
     "Relay вказав транзакцію з більшою сумою, ніж цей переказ. Її не зараховано.",
     "Relay named a transaction larger than this transfer. It was not counted.",
+  ],
+  [
+    "The refund Relay names paid {_}, far less than the {_} it should give back",
+    "Relay вказав повернення, набагато менше за переказ. Перевірте, що це за гроші.",
+    "Relay named a refund far smaller than the transfer. Check what that money is.",
+  ],
+  [
+    "The {_} Relay names was paid by {_}, not by Relay: it may be your own deposit",
+    "Relay вказав гроші, які надіслав не він. Можливо, це ваш вклад: перевірте його.",
+    "Relay named money it did not send. It may be your own deposit: check it.",
+  ],
+  [
+    "The {_} Relay names was not paid after this transfer's deposit: it may be your own deposit",
+    "Relay вказав гроші, що надійшли не після цього переказу. Можливо, це ваш вклад: перевірте його.",
+    "Relay named money that did not come after this transfer. It may be your own deposit: check it.",
+  ],
+  [
+    "Relay names more than one payment that could be this transfer's",
+    "Relay вказав кілька надходжень, схожих на цей переказ. Виберіть потрібне.",
+    "Relay named several payments that fit this transfer. Pick the right one.",
+  ],
+  [
+    "The {_} is not mined after {n:num} minutes, most likely because network fees rose above what it may pay. It goes through by itself when they fall; until then this wallet sends nothing else. To end it sooner, send 0 {coin} from this wallet to itself with nonce {nonce} and a higher fee",
+    "Транзакція чекає вже понад {n} хв: мабуть, комісія мережі зросла. Коли вона впаде, транзакція пройде сама, а доти гаманець нічого не надсилає. Щоб не чекати, надішліть 0 {coin} з цього гаманця на нього ж із nonce {nonce} і вищою комісією.",
+    "The transaction has waited over {n} minutes, most likely because network fees rose. It goes through by itself when they fall; until then this wallet sends nothing else. To end it sooner, send 0 {coin} from this wallet to itself with nonce {nonce} and a higher fee.",
   ],
   [
     "The confirmed deposit is not the transaction this operation stored",

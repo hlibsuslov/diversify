@@ -278,6 +278,26 @@ describe("a deposit's summary", () => {
     expect(await summary(id)).toEqual({ ...none, takenUsd: 10, boughtUsd: 10 });
   });
 
+  it("money that came back thousands of times in a row is followed to its end", async () => {
+    w = await directWorld({ on: false });
+    const id = put("sol", 10);
+    store().transaction(() => {
+      for (let round = 0; round < 3_000; round++) {
+        const b = batch([10]);
+        b.status(0, "failed");
+        store().addCredit({
+          strategyId: w.strategy.id,
+          walletId: w.sol.id,
+          depositId: null,
+          asset: stable("solana", "USDT"),
+          amount: "10000000",
+          sourceExecutionId: b.ids[0]!,
+        });
+      }
+    });
+    expect(await summary(id)).toEqual({ ...none, takenUsd: 10, waitingUsd: 10 });
+  }, 60_000);
+
   it("what a withdrawal kept for its fee and didn't need is back, not withdrawn, shared by all the coin that paid", async () => {
     w = await directWorld({ on: false });
     const coin = (sol: number) => {

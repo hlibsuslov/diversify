@@ -218,7 +218,8 @@ describe("turning moves between chains off", () => {
     await flip(false);
     expect(releaseHeldDeposits(store())).toBe(0);
     expect(store().hasDepositCredit(held.id, w.strategy.id)).toBe(false);
-    transitionBridgeOp(store(), op, ["SOURCE_SUBMITTED"], { state: "FAILED", error: "The deposit never landed" });
+    const sourceTxs = getBridgeOp(store(), op)!.sourceTxs.map((t) => ({ ...t, state: "expired" as const }));
+    transitionBridgeOp(store(), op, ["SOURCE_SUBMITTED"], { state: "FAILED", sourceTxs, error: "The deposit never landed" });
     expect(releaseHeldDeposits(store())).toBe(1);
     expect(store().depositCredits(held.id)).toEqual([expect.objectContaining({ amount: "5000000", reservedForLane: null })]);
     expect(reservedElsewhere(w)).toEqual([]);
