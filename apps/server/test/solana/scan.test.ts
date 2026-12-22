@@ -470,7 +470,8 @@ describe("getScannedBalance: what of a balance the scan has seen", () => {
   function holding(amount: bigint, slot: number, sigs: ReturnType<typeof sigInfo>[]) {
     return mockNetwork({
       rpc: {
-        getTokenAccountsByOwner: () => ({
+        getTokenAccountsByOwner: ([, , config]) => ({
+          ...(expect((config as { minContextSlot?: number }).minContextSlot).toBe(100), {}), // nor a balance older than the scan
           context: { slot },
           value: [
             {
@@ -520,6 +521,14 @@ describe("getScannedBalance: what of a balance the scan has seen", () => {
     expect(await seen(10n, at({ sigs: {} }))).toBeNull();
     holding(10n, 200, [sigInfo(OLD, 90)]);
     expect(await seen(9n)).toBeNull();
+  });
+
+  it("can't be told when the scan is old and the node's list ends before reaching back to it", async () => {
+    const later = 100 + 1_000_000;
+    holding(10n, later, []);
+    expect(await seen(10n, at({ sigs: {} }))).toBeNull();
+    holding(10n, later, [sigInfo(sig(18), 90)]);
+    expect(await seen(10n, at({ sigs: {} }))).toBe(10n);
   });
 
   it("can't be told while the scan still waits for a transaction, or for older blocks", async () => {

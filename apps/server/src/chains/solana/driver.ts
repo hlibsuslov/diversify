@@ -739,14 +739,16 @@ export class SolanaDriver implements ChainDriver {
   async getScannedBalance(wallet: string, asset: string, at: { cursor: string }, _senders: readonly string[], balance: bigint): Promise<bigint | null> {
     const cursor = decodeCursor(at.cursor);
     if (cursor.gap || Object.keys(cursor.retry ?? {}).length > 0) return null;
-    const now = await this.holding(wallet, asset);
+    const now = await this.holding(wallet, asset, { atHeight: cursor.height });
     if (now.total !== balance) return null;
     const lists = await mapLimit(now.accounts, TX_FETCH_CONCURRENCY, async (addr) => {
       const known = cursor.sigs[addr];
       const since = known ? await this.listSince(addr, known, now.slot) : null;
-      return since ?? (await this.listSignatures(addr, { afterSlot: cursor.height }, { minContextSlot: now.slot })).entries;
+      return since ? { entries: since, covered: true } : this.listSignatures(addr, { afterSlot: cursor.height }, { minContextSlot: now.slot });
     });
-    return lists.some((entries) => entries.some((e) => !e.failed)) ? null : balance;
+    // As in the scan: a list that just ends may be a node without the history since an old cursor.
+    const old = now.slot - cursor.height > HISTORY_CHECK_SLOTS;
+    return lists.some((l) => (old && !l.covered) || l.entries.some((e) => !e.failed)) ? null : balance;
   }
 
   /** What the wallet holds of an asset, on which accounts, and the slot that was read at. */

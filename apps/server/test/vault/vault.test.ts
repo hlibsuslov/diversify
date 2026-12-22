@@ -447,6 +447,18 @@ describe("master password change", () => {
     expect(rig.app.vault.unlocked).toBe(true);
   });
 
+  it("created twice at once: one of them counts, and its password opens it", async () => {
+    const { vault } = (await fresh({ vault: false })).app;
+    const first = vault.init(PASSWORD).then(() => PASSWORD);
+    vault.lock();
+    const second = vault.init(OTHER_PASSWORD).then(() => OTHER_PASSWORD);
+    const done = (await Promise.allSettled([first, second])).flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    expect(done).toHaveLength(1);
+    vault.lock();
+    await vault.unlock(done[0]!);
+    expect(vault.unlocked).toBe(true);
+  });
+
   it("a lock that comes while the vault is created or restored wins too", async () => {
     const [rig, other] = [await fresh({ vault: false }), await fresh({ seed: ABANDON })];
     const creating = rig.app.vault.init(PASSWORD);

@@ -35,7 +35,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A withdrawal or buy made on paper no longer keeps a real missed deposit from being credited.
 - On Solana, 'Use wallet balance' and turning a strategy on use only money whose deposits the scan has read, as on the EVM chains:
   money that arrived a moment ago can't be credited twice. Until it is read they say so.
-- An API key revoked while a signature waits for the node: nothing is signed.
+- An API key revoked while the signature of its send waits for the node: nothing is signed.
 - A wallet that another strategy had before counts deposits only since the new one got it, also when it was never scanned.
 
 ### Added (locked vault, updates)

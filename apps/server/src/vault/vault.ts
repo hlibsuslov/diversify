@@ -107,6 +107,11 @@ export class Vault {
     const salt = randomBytes(16);
     const locks = this.locks;
     const key = await deriveKey(password, salt, KDF);
+    // Another one was created meanwhile: its header must not get this key, nor this header that key.
+    if (this.header) {
+      key.fill(0);
+      throw new Error("Vault is already initialized");
+    }
     this.header = newHeader(key, salt);
     if (this.locks === locks) this.key = key;
     else key.fill(0);
