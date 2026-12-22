@@ -46,6 +46,7 @@ import {
 import { z } from "zod";
 import {
   DirectUnsupportedError,
+  QUOTE_ONLY_WALLET,
   type BroadcastResult,
   type ChainDriver,
   type DetectedDeposit,
@@ -134,7 +135,7 @@ const SWAP_PRIORITY_LEVEL: Record<FeeLevel, JupiterPriorityLevel> = { economy: "
 const TYPICAL_SWAP_COMPUTE_UNITS = 100_000n;
 const ESTIMATE_QUOTE_AMOUNT = 100_000_000n; // 0.1 SOL -> USDC, only to read the fee market
 /** Not a real wallet: Jupiter prices priority fees from the route's accounts, so any valid key works and none of ours is sent. */
-const ESTIMATE_WALLET = "11111111111111111111111111111111";
+const ESTIMATE_WALLET = QUOTE_ONLY_WALLET.solana;
 /**
  * Transfers: economy adds no priority fee. The others set an explicit compute-unit limit (so the fee is
  * price x a small, known limit) and a price in micro-lamports per CU. A plain transfer touches accounts
@@ -728,7 +729,9 @@ export class SolanaDriver implements ChainDriver {
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const venue = this.orderVenue.settings();
-    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true || req.excludeVenues?.includes(ORDER_VENUE)) return this.pinnedQuote(req);
+    // Jupiter refuses an order for a wallet nobody holds ("Winning quote has no transaction", every token tried 2026-12-22): not asked.
+    const cantOrder = req.directDelivery === true || req.wallet === QUOTE_ONLY_WALLET.solana || req.excludeVenues?.includes(ORDER_VENUE) === true;
+    if (!venue.enabled || this.chain !== "solana" || cantOrder) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
     const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
     return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);

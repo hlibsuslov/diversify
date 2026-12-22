@@ -31,6 +31,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   limit; raising it needs the master password. Existing keys fall under it too.
 - **Sign-in**: a shorter first run, the list of sessions and their revocation.
 
+### Changed
+
+- **Measuring liquidity on Solana takes half the Jupiter requests.** The order venue was asked for an order in nobody's name and always
+  refused ("Winning quote has no transaction"); it is no longer asked.
+
 ### Fixed
 
 - A stock token counts as the shares its issuer says (Ondo on Solana, bStocks), so its premium is no longer overstated. ADR 0010.

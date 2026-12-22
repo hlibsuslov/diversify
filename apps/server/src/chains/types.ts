@@ -362,6 +362,12 @@ export interface BroadcastOptions {
   resend?: boolean;
 }
 
+/**
+ * The takers of a quote that only measures (engine/tradability.ts): nobody's wallets, so none of ours is sent. A venue that builds its
+ * transaction for the taker (Jupiter's /order) can never answer them.
+ */
+export const QUOTE_ONLY_WALLET = { solana: "11111111111111111111111111111111", evm: "0x0000000000000000000000000000000000000001" } as const;
+
 export interface SwapQuoteRequest {
   assetIn: string;
   assetOut: string;

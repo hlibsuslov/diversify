@@ -2,7 +2,7 @@ import { getAddressEncoder, getBase64EncodedWireTransaction } from "@solana/kit"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORDER_PROGRAMS } from "../../src/chains/solana/order-guard.ts";
 import { JupiterError } from "../../src/chains/solana/jupiter.ts";
-import { DirectUnsupportedError, type SwapQuoteRequest } from "../../src/chains/types.ts";
+import { DirectUnsupportedError, QUOTE_ONLY_WALLET, type SwapQuoteRequest } from "../../src/chains/types.ts";
 import { addr, driver, json, mockNetwork, parsedMint, rpcContext, TOKEN_2022, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 import { decodeTx, recorded, reencode, type RecordedOrder } from "./order-helpers.ts";
 
@@ -199,6 +199,15 @@ describe("choosing the order venue", () => {
     expect(q.venue).toBeUndefined();
     expect(net.httpCalls.some((c) => c.url.includes("/swap/v2/order"))).toBe(false);
     await expect(venueDriver({ chain: "solana-devnet" }).quote(requestFor(USDC_SOL))).rejects.toThrow(/mainnet only/);
+  });
+
+  it("is not asked for a wallet nobody holds: a quote that only measures can never be an order", async () => {
+    at(USDC_SOL);
+    const net = network({ c: USDC_SOL, order: json({ error: "Winning quote has no transaction" }, 400) });
+    const q = await venueDriver().quote(requestFor(USDC_SOL, { wallet: QUOTE_ONLY_WALLET.solana }));
+    expect(q.venue).toBeUndefined();
+    expect(net.httpCalls.map((c) => new URL(c.url).pathname)).toEqual(["/swap/v1/quote"]);
+    expect(logs).toEqual([]);
   });
 
   it("validates the request before asking either route", async () => {
