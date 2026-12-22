@@ -320,6 +320,7 @@ export const uk: typeof en = {
       vault_locked: "Чекає на сховище",
       needs_gas: "Чекає на кошти для комісії",
       waiting: "Чекає довше, ніж зазвичай",
+      not_delivered: "Куплено, але не надіслано на адресу",
       transfer_needs_owner: "Переказ чекає на вас",
       transfer_slow: "Переказ триває довше, ніж зазвичай",
       scan_failing: "Не вдається прочитати надходження",

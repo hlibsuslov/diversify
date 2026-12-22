@@ -253,6 +253,7 @@ const STUCK_TEXT: Record<StuckReason, string> = {
   vault_locked: "waits for the vault",
   needs_gas: "waits for network fees",
   waiting: "waits longer than usual",
+  not_delivered: "bought, but not sent to its address",
   transfer_needs_owner: "a transfer waits for you",
   transfer_slow: "a transfer takes longer than usual",
   scan_failing: "deposits can't be read",

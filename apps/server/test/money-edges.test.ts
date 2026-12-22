@@ -10,6 +10,8 @@ import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { walletTurn } from "../src/lib/wallet-turn.ts";
 import { Executor } from "../src/engine/executor.ts";
+import { stuckOperations } from "../src/engine/stuck.ts";
+import type { ExecutionRow } from "../src/db/store.ts";
 
 // Regression tests for the faults at the edges of the money engine (review of 2026-12-22): each one fails before its fix.
 
@@ -115,6 +117,71 @@ describe("a confirmed buy keeps its forward", () => {
     restarted().recover();
     expect(forwardsOf(id)).toHaveLength(1);
     expect(await app.executor.drive(forwardsOf(id)[0]!.id)).toMatchObject({ status: "confirmed", toAddress: dest });
+  });
+
+  describe("an older version lost it, and the bought tokens may have gone", () => {
+    /** The buy as an older version left it: confirmed, with no forward. */
+    async function lost() {
+      const { id, dest } = await forwarding();
+      await app.executor.drive(id);
+      app.store.db.prepare("DELETE FROM executions WHERE parent_id = ?").run(id);
+      app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.simulated') WHERE id = ?").run(id); // real money
+      return { buy: app.store.getExecution(id)!, dest };
+    }
+    const stuck = () => stuckOperations(app.store, Date.now(), { vaultUnlocked: true });
+    const expectLeftToTheOwner = (buy: ExecutionRow) => {
+      restarted().recover();
+      expect(forwardsOf(buy.id)).toEqual([]);
+      expect(stuck()).toMatchObject([{ id: buy.id, kind: "transfer", reason: "not_delivered", action: "open", asset: mBTC, amount: buy.actualOut }]);
+    };
+    const moved = (buy: ExecutionRow, kind: "withdraw" | "manual_buy", assetIn: string) =>
+      app.store.insertExecution({
+        kind,
+        mode: "live",
+        status: "confirmed",
+        chain: "mock",
+        walletId: buy.walletId,
+        depositId: null,
+        strategyId: null,
+        parentId: null,
+        assetIn,
+        assetOut: null,
+        amountIn: "1",
+        toAddress: null,
+      });
+
+    it.each(["withdraw", "manual_buy"] as const)("a %s of that token since: listed for the owner, not sent", async (kind) => {
+      const { buy } = await lost();
+      moved(buy, kind, mBTC);
+      expectLeftToTheOwner(buy);
+    });
+
+    it("a pot that claims the token since: listed, not sent", async () => {
+      const { buy } = await lost();
+      app.store.addCredit({ strategyId: buy.strategyId!, walletId: buy.walletId, depositId: null, asset: mBTC, amount: "1" });
+      expectLeftToTheOwner(buy);
+    });
+
+    it("the strategy sends elsewhere now, or is closed: listed, not sent", async () => {
+      const { buy, dest } = await lost();
+      const set = (destination: unknown) =>
+        app.store.db
+          .prepare("UPDATE strategies SET config = json_set(config, '$.destination', json(?)) WHERE id = ?")
+          .run(JSON.stringify(destination), buy.strategyId!);
+      set({ mode: "forward", address: `0x${"d1".repeat(20)}` });
+      expectLeftToTheOwner(buy);
+      set({ mode: "forward", address: dest });
+      app.store.setStrategyLifecycle(buy.strategyId!, "archived");
+      expectLeftToTheOwner(buy);
+    });
+
+    it("another token moved: still created, and nothing is listed", async () => {
+      const { buy } = await lost();
+      moved(buy, "withdraw", mUSD);
+      restarted().recover();
+      expect(forwardsOf(buy.id)).toHaveLength(1);
+      expect(stuck()).toEqual([]);
+    });
   });
 
   it.each(["direct", "none"])("but never gets one when it was delivered as %s", async (delivery) => {

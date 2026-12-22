@@ -37,6 +37,7 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
+import { undeliveredBuys } from "./undelivered.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
@@ -210,15 +211,9 @@ export class Executor {
       this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
     }
     // Versions before the forward was written with its buy's confirmation could stop between the two.
-    const unsent = this.store.db
-      .prepare(
-        `SELECT e.id FROM executions e WHERE e.status = 'confirmed' AND e.kind IN ('auto_buy', 'manual_buy') AND e.to_address IS NOT NULL
-           AND COALESCE(e.delivery, 'forward') NOT IN ('direct', 'none')
-           AND NOT EXISTS (SELECT 1 FROM executions f WHERE f.parent_id = e.id AND f.kind = 'forward')`,
-      )
-      .all() as { id: string }[];
-    for (const { id } of unsent) {
-      const child = this.createForward(this.store.getExecution(id)!);
+    // One whose tokens may have been moved since is listed for the owner instead (stuck.ts).
+    for (const { buy, certain } of undeliveredBuys(this.store)) {
+      const child = certain ? this.createForward(buy) : null;
       if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
     }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;

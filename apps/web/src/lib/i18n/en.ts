@@ -321,6 +321,7 @@ export const en = {
       vault_locked: "Waits for the vault",
       needs_gas: "Waits for network fees",
       waiting: "Waits longer than usual",
+      not_delivered: "Bought, but not sent to its address",
       transfer_needs_owner: "A transfer waits for you",
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",

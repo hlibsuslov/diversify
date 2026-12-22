@@ -2,6 +2,7 @@ import { CASH, CHAINS, NATIVE, type ChainKey, type StuckOperation } from "@diver
 import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
+import { undeliveredBuys } from "./undelivered.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
 /**
@@ -135,6 +136,27 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
     const e = store.getExecution(id)!; // read in the same synchronous call
     const since = lastSentAt(e);
     if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "settle_withdrawal", since);
+  }
+
+  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts; the others were sent at the start).
+  for (const { buy, certain } of undeliveredBuys(store)) {
+    if (certain || buy.params.simulated === true) continue;
+    out.push({
+      id: buy.id,
+      kind: "transfer",
+      reason: "not_delivered",
+      action: "open",
+      strategyId: buy.strategyId,
+      strategyName: buy.strategyId ? (names.get(buy.strategyId) ?? null) : null,
+      walletId: buy.walletId,
+      chain: buy.chain,
+      asset: buy.assetOut,
+      ...coin(buy.chain, buy.assetOut!),
+      amount: buy.actualOut,
+      since: buy.updatedAt,
+      txHash: buy.txHash,
+      detail: null,
+    });
   }
 
   const open = ["APPROVED", "SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "DESTINATION_EXECUTION"] as const;

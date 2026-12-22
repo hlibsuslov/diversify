@@ -328,6 +328,8 @@ export const StuckReason = z.enum([
   "needs_gas",
   /** Not started for another reason, for longer than is normal. */
   "waiting",
+  /** Bought for another address and not sent there; the tokens may have been moved by hand since, so the engine sends nothing by itself. */
+  "not_delivered",
   /** A transfer between chains that waits for the owner, or takes longer than is normal. */
   "transfer_needs_owner",
   "transfer_slow",
