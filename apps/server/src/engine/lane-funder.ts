@@ -13,6 +13,7 @@ import { relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
+import { netOppositeDebts } from "./lane-netting.ts";
 import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
@@ -383,20 +384,14 @@ export class LaneFunder {
       );
     }
     const s = this.store.getSettings();
+    // Books only: nothing moves on a chain, so the switches for moves don't matter. The emergency stop does: freed money is spent.
+    const failed = s.killSwitch ? new Set<string>() : await this.netDebts();
     if (!s.crossChain.enabled || !s.crossChain.autoLanes || s.killSwitch) return out;
     for (const strategy of this.store.listStrategies()) {
       if (strategy.lifecycle !== "active") continue;
       const lanes = this.store.lanesOf(strategy);
       if (lanes.length < 2) continue;
-      try {
-        await this.setAsideDust(strategy);
-      } catch (err) {
-        // Nothing of this strategy moves until the check can be made: a part of a dust deposit must never be bridged.
-        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Setting aside dust deposits failed: ${errorMessage(err)}`, {
-          strategyId: strategy.id,
-        });
-        continue;
-      }
+      if (failed.has(strategy.id)) continue;
       const chains = strategyChains(this.store, strategy);
       const groups = owedGroups(this.store, strategy);
       let short: Map<string, PotNeed>;
@@ -424,6 +419,33 @@ export class LaneFunder {
       pruneOutcomes(this.store, strategy.id);
     }
     return out;
+  }
+
+  /**
+   * Before anything is quoted: deposits too small to count are set aside, and what two lanes owe each other is settled in the books.
+   * Returns the strategies it failed for: nothing of theirs moves this round (a part of a dust deposit must never be bridged).
+   */
+  private async netDebts(): Promise<Set<string>> {
+    const failed = new Set<string>();
+    for (const strategy of this.store.listStrategies()) {
+      if (strategy.lifecycle !== "active" || this.store.lanesOf(strategy).length < 2) continue;
+      try {
+        await this.setAsideDust(strategy);
+        for (const n of netOppositeDebts(this.store, strategy)) {
+          const [a, b] = n.between.map((c) => CHAINS[c].name);
+          this.deps.bus.log("info", "lanes.netted", `${strategy.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
+            strategyId: strategy.id,
+            ...n,
+          });
+        }
+      } catch (err) {
+        failed.add(strategy.id);
+        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
+          strategyId: strategy.id,
+        });
+      }
+    }
+    return failed;
   }
 
   /**

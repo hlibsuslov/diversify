@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-22
-- Scope: `packages/shared/src/api.ts` (`DEFAULT_LANE_TRANSFERS`), `apps/server/src/engine/{planner,lanes,lane-funder,bridge}.ts`
+- Scope: `packages/shared/src/api.ts` (`DEFAULT_LANE_TRANSFERS`), `apps/server/src/engine/{planner,lanes,lane-funder,lane-waits,lane-gas,lane-netting}.ts`
 - Amends ADR 0005: only where a new strategy's own switch starts. The global switches and its other defaults stay
 - Decided by the owner
 
@@ -27,6 +27,8 @@ share was still set aside for the other chain, and nothing could ever carry it t
 6. **The bridge fee limit covers the full cost of a lane transfer**, the origin network fee included. The owner's approval of a proposal
    and every signature are held to the same rule. A CCTP transfer the owner plans by hand is not: its limit stays on the protocol fee,
    because the owner names the amount and approves that exact plan.
+7. **Opposite debts of two lanes are netted in the books before anything is quoted**, the same coin only: USDT against USDC would move
+   value between lanes at a rate nobody quoted.
 
 ## Consequences
 

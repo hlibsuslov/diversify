@@ -416,6 +416,12 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
   `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
   4... minutes, up to 30.
+- **Opposite debts are netted first** (`engine/lane-netting.ts`), before any quote and in one transaction: what two lanes owe each other
+  is given back to the lane it sits on, and only the difference stays owed. Nothing moves on a chain, so it runs with the switches
+  for moves off too (the strategy's own must be on, the emergency stop off). Only the same coin (USDT and USDC are not worth exactly the
+  same), real and test money apart, rounded down to the coarser of the two decimals with the rest still owed. A credit is split in two
+  where the sums meet; one the books find by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is taken
+  whole or not at all. Pairs only, no circles over three chains.
 - **Why it waits** is told in one place (`engine/lane-waits.ts`): `gateOf` reads what can be read again (switches, the strategy's state,
   an open proposal, the schedule, the sum, the caps) and nothing of it is stored; what an attempt found out (a quote over the limit, no
   answer) is kept per group under `lane-waits:<strategy>`, with the sum and the policy it was found under, and stops counting when either

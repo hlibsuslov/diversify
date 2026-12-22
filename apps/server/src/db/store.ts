@@ -65,7 +65,7 @@ const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
  * sits, but the column is not set back to NULL, because the guard against crediting a part of a deposit twice is unique on (deposit,
  * strategy, lane) and the deposit's own part already holds the NULL slot. A reader that looks for a chain never matches it.
  */
-const RELEASED_LANE = "released:";
+export const RELEASED_LANE = "released:";
 /**
  * What `reserved_for_lane` holds besides a chain: `cash`, the part of a deposit that stays on the wallet it landed on as the
  * strategy's stablecoin share. No lane spends it and none is owed it: the scheduler of that wallet's lane books it as cash kept.
