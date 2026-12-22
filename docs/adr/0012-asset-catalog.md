@@ -1,0 +1,51 @@
+# ADR 0012: The asset catalog: what a token follows, and what is not offered
+
+- Status: accepted
+- Date: 2026-12-22
+- Scope: `packages/shared/src` (`asset-catalog.ts`, `asset-rows.ts`, `funds.ts`, `share-identity.ts`, `placement.ts`),
+  `apps/server/src/tokens` (`funds.ts`, `providers/xstocks.ts`), `apps/server/src/engine/asset-catalog.ts`
+
+## Context
+
+The owner asked for a section of asset types (crypto, stocks, ETFs, metals and more) with current contracts on Ethereum, BNB Chain and
+Solana. The catalog could not carry it: shares were matched by ticker alone, funds came from a hand-written list, nothing said what a
+fund holds, and Ondo tokens on Solana could not be proven liquid.
+
+## Evidence (read 2026-12-22)
+
+- xStocks' API glues an exchange letter to foreign tickers: Air Liquide in Paris (AI.FRx) carries `AIP`, the US ticker of Arteris. Of
+  1,554 assets 323 are listed outside the US. 10 tokens allow no issuance any more. The old bTSLA has 9 decimals on Solana, not 8.
+- [Nasdaq Trader's directory](https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt): 13,308 US securities, 5,886 marked as ETFs.
+- [Paxos](https://www.paxos.com/blog/bringing-paxg-to-solana) issues PAXG on Solana itself.
+- [Matrixdock](https://www.matrixdock.com/xaum) lists XAUm on the three chains; CoinGecko (`matrixdock-gold`) has the same addresses.
+- Jupiter's `/swap/v2/order` with a wallet answers "Ondo swaps have a minimum size of $1 USD" below $1; without one it still shows a price.
+  From $1 up the price is the same with and without a wallet. Ordinary pool routes have no minimum (USOon at $0.35).
+
+## Decision
+
+1. **The kinds stay four**: crypto, stock, etf, commodity. Bonds are a theme of ETFs, since every bond token offered is a fund share. A
+   commodity's fund is listed under both ETFs and its metal; the order kind, asset, optional issuer doesn't change. A kind decides how
+   an asset is grouped and shown, never whether or how much is bought.
+2. **One share is told by its ISIN** where both tokens have one, else by ticker, and a share listed outside the US keeps its own name
+   with its country (`AI.FR`). Never by a glued ticker.
+3. **A share listed outside the US is held back** (check `listing`, reason `foreign_listing`): the engine knows US hours only. It can't
+   be added to a basket; one already in a basket is bought as before.
+4. **Funds come from the directory**, read once a day. A file that is cut, 10% smaller, or turns more than 5 known tickers around is
+   refused and the last good one stays; a snapshot in the code serves a start without the network. A missing ticker keeps its class.
+5. **Every row says what it holds**: the metal, futures (which drift from the spot price when rolled), or miners. Leveraged and inverse
+   funds are listed only under their own theme.
+6. **Metal tokens are pinned by address**, each confirmed at its issuer and at a second source, with a market at $1 to $10. Known
+   look-alikes are refused by address, whatever a list says about them.
+7. **A venue's smallest order is data** (`minBuyOf`: value, venue, source, date). A buy under it fails (`below_minimum`) only when that
+   venue is on and the only one that fills the size: a pool route has no minimum. Until something is measured the option is unknown.
+8. **Ondo on Solana is measured by the order venue's price without a wallet**, from $1 up, only while the owner has that venue on, and only
+   where the pool route has none or is over the measurement's own limits. xStocks are not: their quotes without a wallet are refused with one.
+9. **`GET /api/assets/catalog`** reads stored measurements and ranks with `rankPlacements`. A page queues at most 5 measurements (ADR 0007's
+   budget and places); what isn't measured says so.
+
+## Consequences
+
+- Gold on Solana and BNB Chain has native options now (PAXG, XAUm), so a gold placement can recommend them without allowing bridged tokens.
+- Tokens that can only be redeemed read as halted: a strategy that holds one stops buying it, with the issuer's halt as the reason.
+- Ondo tokens on Solana get measured depth, so ADR 0004 can cut a buy larger than it. Before, there was nothing to cut by.
+- Not offered, left to the owner: WTIC, STT, USDM1, closed or permissioned funds, and tokens whose address no issuer page confirms.
