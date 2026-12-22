@@ -84,11 +84,13 @@ function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositR
   return amount > 0n ? amount : null;
 }
 
-function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
+/** `atMost`: credits no more than this of the strategy's share. */
+function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow, atMost?: bigint): boolean {
   const lanes = store.lanesOf(s);
-  if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit);
-  const amount = singleChainShareOf(store, s, deposit);
-  if (amount === null) return false;
+  if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit, atMost);
+  const share = singleChainShareOf(store, s, deposit);
+  if (share === null) return false;
+  const amount = atMost !== undefined && atMost < share ? atMost : share;
   return store.addCredit({
     strategyId: s.id,
     walletId: wallet.id,
@@ -119,8 +121,16 @@ function laneCoinsOf(s: StrategyRow): Set<StableCoin> {
  * moves between chains only as those (AGENTS.md, Money rule 3), so any other asset on a lane wallet is recorded as a deposit and
  * left alone. A deposit already credited, on whatever shares, is never split again.
  */
-function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): boolean {
-  const amount = laneShareOf(store, s, lanes, wallet, deposit);
+function creditLanes(
+  store: Store,
+  s: StrategyRow,
+  lanes: { chain: ChainKey; walletId: string }[],
+  wallet: WalletRow,
+  deposit: DepositRow,
+  atMost?: bigint,
+): boolean {
+  const share = laneShareOf(store, s, lanes, wallet, deposit);
+  const amount = share !== null && atMost !== undefined && atMost < share ? atMost : share;
   if (amount === null || store.hasDepositCredit(deposit.id, s.id)) return false;
   const { shares, cash } = depositShares(store, s, lanes, wallet.chain);
   const tokensHere = (shares.find((x) => x.chain === wallet.chain)?.bps ?? 0) > cash;
@@ -195,26 +205,53 @@ function safeActiveBasket(store: Store, s: StrategyRow) {
 }
 
 /**
- * Deposits that arrived while a strategy was still switched off: when it is turned on, it picks up real deposits to
- * its wallet made since the strategy was created (and no older than maxAgeSec). The unique (deposit, strategy) credit
- * makes this safe to repeat.
+ * Deposits that arrived while a strategy was still switched off and that it takes a share of: real ones on its wallets made since the
+ * strategy was created (and no older than maxAgeSec), not credited to it yet, oldest first.
  */
-export function creditMissedDeposits(store: Store, s: StrategyRow, createdAt: string, maxAgeSec: number): number {
+export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, maxAgeSec: number): { wallet: WalletRow; deposit: DepositRow }[] {
   const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
-  let credited = 0;
+  const out: { wallet: WalletRow; deposit: DepositRow }[] = [];
   // A strategy with lanes takes deposits on the wallet of every lane.
   for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
     const wallet = store.getWallet(walletId);
     if (!wallet || wallet.role !== "deposit") continue;
     const ids = store.db
-      .prepare("SELECT id FROM deposits WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ? ORDER BY detected_at")
+      .prepare("SELECT id FROM deposits WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ? ORDER BY detected_at, rowid")
       .all(wallet.id, since) as { id: string }[];
     for (const { id } of ids) {
       const deposit = store.getDeposit(id);
-      if (deposit && creditStrategy(store, s, wallet, deposit)) credited++;
+      if (deposit && takesDeposit(store, s, wallet, deposit) && !store.hasDepositCredit(id, s.id)) out.push({ wallet, deposit });
     }
   }
-  return credited;
+  return out;
+}
+
+/**
+ * Credits missed deposits when their strategy is turned on, oldest first and only up to what is still free (`free`, base units per
+ * wallet and asset, read in the wallet's turn): their money may have been withdrawn, bridged or spent meanwhile, and a credit without
+ * money behind it spends the next deposit. `short`: how many got less than their share. The unique (deposit, strategy) credit makes
+ * this safe to repeat.
+ */
+export function creditMissedDeposits(
+  store: Store,
+  s: StrategyRow,
+  createdAt: string,
+  maxAgeSec: number,
+  free: (walletId: string, asset: string) => bigint,
+): { credited: number; short: number } {
+  const left = new Map<string, bigint>();
+  let credited = 0;
+  let short = 0;
+  for (const { wallet, deposit } of missedDeposits(store, s, createdAt, maxAgeSec)) {
+    const key = `${wallet.id}:${deposit.asset}`;
+    const available = left.get(key) ?? free(wallet.id, deposit.asset);
+    const share = applyBps(BigInt(deposit.amount), s.percentBps);
+    const amount = share < available ? share : available;
+    if (amount < share) short++;
+    if (amount > 0n && creditStrategy(store, s, wallet, deposit, amount)) credited++;
+    left.set(key, amount > 0n ? available - amount : available);
+  }
+  return { credited, short };
 }
 
 /**

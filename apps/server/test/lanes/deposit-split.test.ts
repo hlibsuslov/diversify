@@ -121,7 +121,7 @@ describe("a deposit on the wallet of a strategy with lanes", () => {
 
     expect(planDeposit(rig.app.store, wallet(ethWalletId), d)).toBe(0);
     const created = rig.app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(strategy.id) as { created_at: string };
-    expect(creditMissedDeposits(rig.app.store, rig.app.store.getStrategy(strategy.id)!, created.created_at, 3_600)).toBe(0);
+    expect(creditMissedDeposits(rig.app.store, rig.app.store.getStrategy(strategy.id)!, created.created_at, 3_600, () => usd(1_000)).credited).toBe(0);
 
     const edit = {
       name: basket.name,
@@ -133,7 +133,7 @@ describe("a deposit on the wallet of a strategy with lanes", () => {
     };
     expect((await rig.call("PUT", `/api/baskets/${basket.id}`, edit)).status).toBe(200);
     expect(planDeposit(rig.app.store, wallet(ethWalletId), d)).toBe(0);
-    expect(creditMissedDeposits(rig.app.store, rig.app.store.getStrategy(strategy.id)!, created.created_at, 3_600)).toBe(0);
+    expect(creditMissedDeposits(rig.app.store, rig.app.store.getStrategy(strategy.id)!, created.created_at, 3_600, () => usd(1_000)).credited).toBe(0);
     expect(credits()).toEqual(first);
   });
 
@@ -145,9 +145,9 @@ describe("a deposit on the wallet of a strategy with lanes", () => {
     expect(rig.app.store.openCredits(strategy.id)).toEqual([]);
     const row = rig.app.store.getStrategy(strategy.id)!;
     const since = new Date(Date.now() - 60_000).toISOString();
-    expect(creditMissedDeposits(rig.app.store, row, since, 3_600)).toBe(2);
+    expect(creditMissedDeposits(rig.app.store, row, since, 3_600, () => 10n ** 30n).credited).toBe(2);
     expect(rig.app.store.openCredits(strategy.id)).toHaveLength(4);
-    expect(creditMissedDeposits(rig.app.store, row, since, 3_600)).toBe(0);
+    expect(creditMissedDeposits(rig.app.store, row, since, 3_600, () => 10n ** 30n).credited).toBe(0);
   });
 
   it("marks the credits of a simulated deposit as test money, every part of it", async () => {

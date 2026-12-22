@@ -10,6 +10,7 @@ import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
+import { walletTurn } from "../src/lib/wallet-turn.ts";
 import { Executor } from "../src/engine/executor.ts";
 
 // Regression tests for the faults at the edges of the money engine (review of 2026-12-22): each one fails before its fix.
@@ -17,6 +18,7 @@ import { Executor } from "../src/engine/executor.ts";
 const E18 = 10n ** 18n;
 const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
 const PASSWORD = "correct horse battery staple";
+const weekly = { mode: "interval", every: "week", atUtc: "00:00", weekday: (new Date().getUTCDay() + 3) % 7 };
 const usd = (n: number) => BigInt(n) * 10n ** 6n;
 
 let dir: string;
@@ -195,5 +197,61 @@ describe("a deposit first seen after the age limit", () => {
     // What it says to do works: the money is free on the wallet.
     const funding = (await call<{ asset: string; available: string }[]>("GET", `/api/strategies/${s.id}/funding`)).body;
     expect(funding.find((f) => f.asset === mUSD)?.available).toBe(usd(10).toString());
+  });
+});
+
+describe("turning a strategy on", () => {
+  const pot = (id: string) => app.store.openCredits(id).reduce((n, c) => n + BigInt(c.amount), 0n);
+  const drain = (address: string, amount: bigint) => {
+    const mock = app.chains.mock as unknown as { credit(to: string, asset: string, amount: bigint): void };
+    mock.credit(address, mUSD, -amount);
+  };
+  async function offWith(...amounts: number[]) {
+    const w = await setupWallet();
+    const s = await strategy(w.id, { enabled: false, percentBps: 10_000, triggerAssets: [mUSD], schedule: weekly });
+    for (const n of amounts) {
+      app.chains.mock.injectDeposit(w.address, mUSD, usd(n));
+      await app.monitor.tick("mock");
+    }
+    return { w, s };
+  }
+  const turnOn = async (id: string) => expect((await call("PATCH", `/api/strategies/${id}`, { enabled: true })).status).toBe(200);
+
+  it("credits missed deposits while their money is there", async () => {
+    const { s } = await offWith(10, 5);
+    await turnOn(s.id);
+    expect(pot(s.id)).toBe(usd(15));
+  });
+
+  it("credits nothing for money that has left, and says so", async () => {
+    const { w, s } = await offWith(10);
+    drain(w.address, usd(10));
+    await turnOn(s.id);
+    expect(pot(s.id)).toBe(0n);
+    expect(app.store.listEvents({ limit: 50 }).some((e) => e.level === "warn" && e.message.includes("could not pick up 1 earlier deposit in full"))).toBe(true);
+  });
+
+  it("credits up to what is free, oldest first, and not what another pot claims", async () => {
+    const { w, s } = await offWith(10, 5);
+    drain(w.address, usd(2));
+    const other = await strategy(w.id, { name: "Other", enabled: false, schedule: weekly });
+    app.store.addCredit({ strategyId: other.id, walletId: w.id, depositId: null, asset: mUSD, amount: usd(1).toString() });
+    await turnOn(s.id);
+    expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([usd(10).toString(), usd(2).toString()]);
+  });
+
+  it("waits for the wallet's turn: a claim made in it counts", async () => {
+    const { w, s } = await offWith(10);
+    const other = await strategy(w.id, { name: "Other", enabled: false, schedule: weekly });
+    let finish = () => {};
+    const turn = walletTurn(w.id, async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      app.store.addCredit({ strategyId: other.id, walletId: w.id, depositId: null, asset: mUSD, amount: usd(4).toString() });
+    });
+    const on = turnOn(s.id);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish();
+    await Promise.all([turn, on]);
+    expect(pot(s.id)).toBe(usd(6));
   });
 });

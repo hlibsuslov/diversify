@@ -323,6 +323,12 @@ export const EVENTS: ServerTextTable = [
     "Strategy '{strategy}' picked up {n:num} deposit{_} that arrived while it was off",
     "Стратегія «{strategy}» врахувала депозити, що надійшли, поки вона була вимкнена: {n}",
   ],
+  ["Strategy '{strategy}' enabled", "Стратегію «{strategy}» увімкнено", "Strategy '{strategy}' is on"],
+  [
+    "Strategy '{strategy}' could not pick up {n:num} earlier deposit{_} in full: that money is no longer free on the wallet",
+    "Стратегія «{strategy}» не врахувала повністю депозити ({n}): цих грошей уже немає вільними на гаманці",
+    "Strategy '{strategy}' did not take {n} earlier {n|deposit|deposits} in full: that money is no longer free on the wallet",
+  ],
   [
     "Moves between chains of '{strategy}' turned {how:say}",
     "Перекази між мережами для «{strategy}» {how}",
