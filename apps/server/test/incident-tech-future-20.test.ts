@@ -1057,6 +1057,30 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect(rec.wallets.find((x) => x.walletId === w.id && x.asset === mUSD)).toMatchObject({ claimed: "950000", balance: "950000", shortfall: "0" });
   });
 
+  it("turned on after a run took its deposit from the balance, it doesn't credit that deposit again; a later one it does", async () => {
+    const { w, s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect((await call("POST", `/api/runs/${run.id}/execute`)).status).toBe(200);
+    const credited = () =>
+      (
+        app.store.db.prepare("SELECT amount FROM credits WHERE strategy_id = ? AND (deposit_id IS NOT NULL OR id LIKE 'run-%')").all(s.id) as {
+          amount: string;
+        }[]
+      )
+        .map((c) => BigInt(c.amount))
+        .reduce((a, b) => a + b, 0n);
+    expect(credited()).toBe(DEPOSIT);
+    await new Promise((r) => setTimeout(r, 5));
+    app.chains.mock.injectDeposit(w.address, mUSD, 2_000_000n);
+    await app.monitor.tick("mock");
+    expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);
+    expect(credited()).toBe(DEPOSIT + 2_000_000n);
+    expect(app.store.listEvents({ type: "strategies", limit: 20 }).map((e) => e.message)).toContainEqual(
+      expect.stringMatching(/did not pick up 1 earlier deposit: the wallet's balance was used by hand since\. Use 'Use wallet balance'/),
+    );
+  });
+
   it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {
     const { s } = await offStrategyWithBalance();
     const run = (await prepare(s.id)).body;

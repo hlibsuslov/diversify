@@ -1,4 +1,4 @@
-import { LimitExceededRpcError, createPublicClient, http, type Address, type Log } from "viem";
+import { BaseError, HttpRequestError, LimitExceededRpcError, createPublicClient, http, type Address, type Log } from "viem";
 import { transferEvent } from "./abis.ts";
 import { VIEM_CHAINS } from "./client.ts";
 import type { EvmChainKey } from "./dexes.ts";
@@ -12,19 +12,38 @@ export class LogsGoneError extends Error {
   }
 }
 
+/** The nodes that can answer take shorter ranges only: at most `span` blocks at a time, from now on. */
+export class LogRangeError extends Error {
+  readonly span: bigint;
+  constructor(span: bigint) {
+    super(`Transfer logs are served ${span} blocks at a time`);
+    this.name = "LogRangeError";
+    this.span = span;
+  }
+}
+
 /**
  * How public nodes refuse eth_getLogs, measured 2026-12-22 with a dummy address: publicnode keeps about 10,000 blocks and answers 403
- * "Archive requests require a personal token" before them, drpc "ranges over 100 blocks are not supported", 1rpc "limited to 0 - 50
+ * "Archive requests require a personal token" before them, answers for every token only in a single block and otherwise wants the tokens
+ * named ("Please specify an address in your request"), drpc "ranges over 100 blocks are not supported", 1rpc "limited to 0 - 50
  * blocks range", bsc-dataseed -32005 "limit exceeded" to every query, meowrpc "The method eth_getLogs is not supported".
+ *
+ * GONE lets the scan leave blocks out for good, so it takes only words that say the node doesn't keep them: an archive in trouble
+ * ("archive backend unavailable") is an outage, and asked again.
  */
-const BUSY = /rate limit|too many requests|per second|daily|quota|capacity|compute units/;
-const GONE = /archive|prun|histor|missing trie node|older than|too old/;
+const BUSY = /rate limit|too many requests|per second|daily|quota|capacity|compute units|temporar|try again|time(d )?.?out|overload|maintenance/;
+const GONE =
+  /archive requests? requires?|requires? (an? )?archive|archive \w+ (is |are )?(required|not (enabled|supported|included))|prun|missing trie node|histor\w* .*(not available|expired)|older than|too old/;
 const TOO_WIDE = /range|limit exceeded|exceeds? .*limit|limited to|too many (results|logs)|returned more than|response size|more than \d+/;
+const NEEDS_TOKENS = /specify an address|address filter/;
 const UNSUPPORTED = /method .*(not (supported|found|available|exist)|does not exist|disabled)/;
 
 type Refusal = "gone" | "too_wide" | "unsupported" | "outage";
 function refusalOf(err: unknown): Refusal {
   const said = errorText(err);
+  // A failing server's page proves nothing, whatever it says; no status at all is a connection that broke.
+  const http = err instanceof BaseError ? err.walk((e) => e instanceof HttpRequestError) : null;
+  if (http instanceof HttpRequestError && (http.status === undefined || http.status >= 500 || http.status === 408 || http.status === 429)) return "outage";
   if (BUSY.test(said)) return "outage";
   if (UNSUPPORTED.test(said)) return "unsupported";
   if (GONE.test(said)) return "gone";
@@ -40,6 +59,8 @@ interface LogNode {
   getLogs(address: Address[] | undefined, wallet: Address, fromBlock: bigint, toBlock: bigint): Promise<TransferLog[]>;
   /** Only answers queries that name the token contracts (many public nodes). */
   filtered: boolean;
+  /** It answered a range for every token (one block proves nothing: publicnode's nodes do that and refuse two): what a filtered answer leaves out can be had from it. */
+  full: boolean;
   /** Widest range it is known to accept; null until it refused one. */
   span: bigint | null;
   refusedAt: number | null;
@@ -62,6 +83,7 @@ export class TransferLogs {
       return {
         getLogs: (address, wallet, fromBlock, toBlock) => client.getLogs({ address, event: transferEvent, args: { to: wallet }, fromBlock, toBlock }),
         filtered: false,
+        full: false,
         span: null,
         refusedAt: null,
         serves: false,
@@ -75,20 +97,37 @@ export class TransferLogs {
     return spans.length === 0 || spans.includes(null) ? null : spans.reduce((a, b) => (b! > a! ? b : a), 0n);
   }
 
+  /**
+   * The logs of one range. A node that answers for every token comes before one that answers only for the watched ones, whose answer
+   * counts when no node is known to have the rest. Throws LogRangeError when the range must be asked in shorter pieces.
+   */
   async read(wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
     let gone: unknown;
     let outage: unknown;
-    for (const node of this.nodes) {
+    let shorter: LogRangeError | undefined;
+    let watchedOnly: TransferLog[] | undefined;
+    for (const node of [...this.nodes.filter((n) => !n.filtered), ...this.nodes.filter((n) => n.filtered)]) {
       if (node.refusedAt !== null && Date.now() - node.refusedAt < REFUSED_FOR_MS) continue;
+      if (node.filtered && watchedOnly) continue;
       try {
-        return await this.readFrom(node, wallet, from, to);
+        const logs = await this.readFrom(node, wallet, from, to);
+        if (!node.filtered) return logs;
+        watchedOnly ??= logs;
       } catch (err) {
         const refusal = refusalOf(err);
-        if (refusal === "gone") gone ??= err;
+        if (err instanceof LogRangeError) shorter = !shorter || err.span > shorter.span ? err : shorter;
+        else if (refusal === "gone") gone ??= err;
         else if (refusal === "outage" || node.serves) outage ??= err;
         else node.refusedAt = Date.now(); // it refused one block, or the method itself
+        // It has the other tokens too: they are read from it later, never left out.
+        if (node.full && refusal !== "gone") {
+          if (err instanceof LogRangeError) throw err;
+          throw new Error(rpcReason(err), { cause: err });
+        }
       }
     }
+    if (watchedOnly) return watchedOnly;
+    if (shorter) throw shorter;
     // While a node that may keep them is down, nobody can say the logs are gone.
     if (outage) throw new Error(rpcReason(outage), { cause: outage });
     if (gone) throw new LogsGoneError(gone);
@@ -98,27 +137,20 @@ export class TransferLogs {
 
   private async readFrom(node: LogNode, wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
     const blocks = to - from + 1n;
-    if (node.span === null || blocks <= node.span) {
-      try {
-        const logs = await this.ask(node, wallet, from, to);
-        node.refusedAt = null;
-        node.serves = true;
-        return logs;
-      } catch (err) {
-        if (blocks === 1n || refusalOf(err) !== "too_wide") throw err;
-        // A node that serves no logs says the same of one block: that shows here, before the range is cut down to nothing.
-        await this.ask(node, wallet, to, to);
-        const half = blocks / 2n;
-        node.span = node.span === null || half < node.span ? half : node.span;
-      }
+    if (node.span !== null && blocks > node.span) throw new LogRangeError(node.span);
+    try {
+      const logs = await this.ask(node, wallet, from, to);
+      node.refusedAt = null;
+      node.serves = true;
+      return logs;
+    } catch (err) {
+      if (blocks === 1n || refusalOf(err) !== "too_wide") throw err;
+      // A node that serves no logs says the same of one block: that shows here, before the range is cut down to nothing.
+      await this.ask(node, wallet, to, to);
+      const half = blocks / 2n;
+      node.span = node.span === null || half < node.span ? half : node.span;
+      throw new LogRangeError(node.span);
     }
-    const out: TransferLog[] = [];
-    for (let at = from; at <= to; ) {
-      const end = at + node.span - 1n < to ? at + node.span - 1n : to;
-      out.push(...(await this.readFrom(node, wallet, at, end)));
-      at = end + 1n;
-    }
-    return out;
   }
 
   /**
@@ -128,10 +160,14 @@ export class TransferLogs {
   private async ask(node: LogNode, wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
     if (!node.filtered) {
       try {
-        return await node.getLogs(undefined, wallet, from, to);
+        const logs = await node.getLogs(undefined, wallet, from, to);
+        node.full ||= to > from;
+        return logs;
       } catch (err) {
         const refusal = refusalOf(err);
         if (refusal === "gone" || refusal === "unsupported") throw err;
+        if (NEEDS_TOKENS.test(errorText(err))) node.full = false;
+        else if (node.full) throw err;
         // Which of the two is wrong, the missing filter or the range, shows when the filtered query answers or not.
       }
     }

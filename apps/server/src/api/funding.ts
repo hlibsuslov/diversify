@@ -92,9 +92,12 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     let available = balance > reserved ? balance - reserved : 0n;
     if (available > 0n && scanned) {
       // What arrived after the scan's position is a deposit it will credit by itself: offered here too, it would be credited twice.
-      const seen = await scanned(row.asset).catch(() => {
+      const seen = await scanned(row.asset).catch(() => null);
+      if (seen === null) {
+        // Read now, so that the next try finds it done: an idle wallet's turn may be minutes away.
+        void app.monitor.tick(w.chain).catch(() => undefined);
         throw new HttpError(409, "deposits_unread", "This wallet's latest deposits are still being read. Try again in a few minutes.");
-      });
+      }
       const fresh = balance > seen ? balance - seen : 0n;
       available = available > fresh ? available - fresh : 0n;
     }

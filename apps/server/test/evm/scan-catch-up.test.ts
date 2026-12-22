@@ -35,9 +35,12 @@ interface Transfer {
   block: bigint;
   to: string;
   amount: bigint;
+  token?: string;
 }
 interface World {
   head: bigint;
+  /** What the wallets sent out by themselves: each is one transaction, so it moves the nonce. */
+  spent: { block: bigint; from: string; amount: bigint }[];
   transfers: Transfer[];
   coin: Map<bigint, bigint>;
 }
@@ -55,22 +58,25 @@ let app: App;
 let server: FastifyInstance;
 
 const hash = (t: Transfer) => pad(toHex(t.block * 1000n + BigInt(world.transfers.indexOf(t))), { size: 32 });
-const held = (address: string, at: bigint) => world.transfers.filter((t) => t.to === address && t.block <= at).reduce((a, t) => a + t.amount, 0n);
+const sentBy = (address: string, at: bigint) => world.spent.filter((t) => t.from === address && t.block <= at);
+const held = (address: string, at: bigint) =>
+  world.transfers.filter((t) => !t.token && t.to === address && t.block <= at).reduce((a, t) => a + t.amount, 0n) -
+  sentBy(address, at).reduce((a, t) => a + t.amount, 0n);
 const asked = (rpc: FakeRpc) => rpc.calls.filter((c) => c.method === "eth_getLogs").length;
 
-/** The logs a node has; `keeps` is how many blocks back, `widest` the longest range it answers. */
-function logsOf(keeps: bigint, widest = 5_000n): RpcHandler {
+/** The logs a node has (one that needs named tokens still answers for a single block without them, as publicnode does); `keeps` is how many blocks back, `widest` the longest range it answers. */
+function logsOf(keeps: bigint, widest = 5_000n, full = false): RpcHandler {
   return ([filter]) => {
     const f = filter as { fromBlock: Hex; toBlock: Hex; address?: string[]; topics: (Hex | null)[] };
     const [from, to] = [BigInt(f.fromBlock), BigInt(f.toBlock)];
     if (from < world.head - keeps) throw archive();
     if (to - from + 1n > widest) throw new RpcError(`ranges over ${widest} blocks are not supported`, -32602);
-    if (!f.address) throw new RpcError("Please specify an address in your request", -32701);
+    if (!f.address && !full && to > from) throw new RpcError("Please specify an address in your request", -32701);
     const wallet = `0x${f.topics[2]!.slice(-40)}`;
     return world.transfers
-      .filter((t) => t.to === wallet && t.block >= from && t.block <= to)
+      .filter((t) => t.to === wallet && t.block >= from && t.block <= to && (!f.address || f.address.includes(t.token ?? USDT)))
       .map((t) => ({
-        address: USDT,
+        address: t.token ?? USDT,
         topics: [TRANSFER, pad(SENDER), pad(wallet as Hex)],
         data: pad(toHex(t.amount)),
         blockNumber: toHex(t.block),
@@ -108,7 +114,7 @@ async function node(getLogs: RpcHandler): Promise<FakeRpc> {
     },
     eth_blockNumber: () => toHex(world.head),
     eth_getBalance: ([, tag]) => toHex([...world.coin].filter(([b]) => b <= recent(tag)).reduce((a, [, v]) => a + v, 0n)),
-    eth_getTransactionCount: ([, tag]) => (recent(tag), "0x0"),
+    eth_getTransactionCount: ([address, tag]) => toHex(sentBy(String(address).toLowerCase(), recent(tag)).length),
     eth_getTransactionByHash: ([h]) => ({ hash: h, from: SENDER, to: USDT, value: "0x0", input: "0x", nonce: "0x0", gas: "0x1", type: "0x0", gasPrice: "0x1" }),
     eth_getBlockByNumber: ([n]) => ({ number: n, hash: pad("0xcc"), timestamp: toHex(Math.floor(Date.now() / 1000)), transactions: [] }),
     eth_getLogs: getLogs,
@@ -173,7 +179,7 @@ async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
 }
 
 beforeEach(() => {
-  world = { head: 101_000_000n, transfers: [], coin: new Map([[1n, E18]]) };
+  world = { head: 101_000_000n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -226,6 +232,148 @@ describe("nodes that serve no logs", () => {
     for (let i = 0; i < 3; i++) await tick();
     expect(credited()).toBe(7n * E18);
     expect(position()).toBe(world.head - 15n);
+  });
+});
+
+describe("nodes that serve logs in different ways", () => {
+  const OTHER = "0x4444444444444444444444444444444444444444";
+
+  it("a node that answers only for named tokens doesn't hide what another one can answer in full", async () => {
+    const [named, full] = await start(logsOf(KEPT), logsOf(KEPT, 5_000n, true));
+    wallet();
+    const seen = () => app.store.listDeposits({ walletId: "w1", limit: 10, offset: 0 }).items.map((d) => d.asset);
+    await outage(100n, () => world.transfers.push({ block: 101_000_010n, to: WALLET, amount: 5n, token: OTHER }));
+    await tick();
+    expect(seen()).toEqual([OTHER]);
+    // Known now: the one that answers in full is asked alone.
+    const before = asked(named!);
+    world.head += 100n;
+    await tick();
+    expect(asked(named!)).toBe(before);
+    expect(asked(full!)).toBeGreaterThan(1);
+  });
+
+  it("a node that answered for every token in one block is still asked for named tokens in a range", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    strategy();
+    await outage(1n);
+    await tick();
+    arrive(world.head + 5n, 3n);
+    world.head += 100n;
+    await tick();
+    expect(credited()).toBe(3n * E18);
+    expect(events("monitor.scan")).toEqual([]);
+  });
+
+  it("while the node that answers in full is down, the tokens the other leaves out are not taken for read", async () => {
+    let down = false;
+    await start(logsOf(KEPT), (p) => {
+      if (down) throw new HttpFailure({ status: 503, body: "down" });
+      return logsOf(KEPT, 5_000n, true)(p);
+    });
+    wallet();
+    await outage(100n);
+    await tick();
+    const before = position();
+    down = true;
+    world.transfers.push({ block: world.head + 10n, to: WALLET, amount: 5n, token: OTHER });
+    world.head += 100n;
+    await tick();
+    expect(position()).toBe(before);
+    down = false;
+    await tick();
+    expect(app.store.listDeposits({ walletId: "w1", limit: 10, offset: 0 }).items.map((d) => d.asset)).toEqual([OTHER]);
+  });
+
+  it.each([
+    ["HTTP 503", () => new HttpFailure({ status: 503, body: "Archive backend unavailable, blocks were pruned" })],
+    ["a JSON-RPC error", () => new RpcError("Archive backend unavailable", -32000)],
+  ])("an archive node in trouble (%s) is asked again, its blocks are not called gone", async (_, trouble) => {
+    let down = true;
+    await start(logsOf(KEPT), (p) => {
+      if (down) throw trouble();
+      return logsOf(10_000_000n)(p);
+    });
+    wallet();
+    strategy();
+    await outage(397_000n, () => arrive(101_100_000n, 6n));
+    const before = position();
+    await tick();
+    expect(position()).toBe(before);
+    expect(scanGaps(app.store)).toEqual([]);
+    down = false;
+    for (let i = 0; i < 6; i++) await tick();
+    expect(credited()).toBe(6n * E18);
+  });
+
+  it("a narrow node past its history is read in bounded steps, and every block it has is read", async () => {
+    const [rpc] = await start(logsOf(20_000n, 50n));
+    wallet();
+    strategy();
+    await outage(397_000n, () => {
+      arrive(101_378_000n, 3n);
+      arrive(101_396_000n, 4n);
+    });
+    let most = 0;
+    for (let i = 0; i < 20 && position() < world.head - 15n; i++) {
+      const before = asked(rpc!);
+      await tick();
+      most = Math.max(most, asked(rpc!) - before);
+    }
+    expect(position()).toBe(world.head - 15n);
+    expect(credited()).toBe(7n * E18);
+    expect(scanGaps(app.store)).toMatchObject([{ from: "100999986", to: "101376999" }]);
+    expect(most).toBeLessThanOrEqual(120); // 50 pages, plus finding the node's range limit and its oldest block once
+  });
+});
+
+describe("the wallet's balance, while deposits are unread", () => {
+  it("is refused when money also left since the scan: equal amounts out and in look like nothing happened", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    await tick();
+    arrive(world.head + 1n, 25n);
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(25n * E18);
+    app.store.db.prepare("DELETE FROM credits").run(); // its buy is done: the pot claims nothing any more
+    world.spent.push({ block: world.head + 5n, from: WALLET, amount: 25n * E18 });
+    arrive(world.head + 6n, 25n);
+    world.head += 10n;
+    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+    const preflight = await server.inject({ method: "GET", url: `/api/strategies/${s.id}/preflight` });
+    expect(preflight.json<{ blockers: { code: string }[] }>().blockers.map((b) => b.code)).toContain("deposits_unread");
+    world.head += 20n;
+    await tick();
+    expect(credited()).toBe(25n * E18);
+    expect(await fund(s.id, "max")).toMatchObject({ status: 400 }); // all of it is in the pot
+    expect(credited()).toBe(held(WALLET, world.head));
+  });
+
+  it("is refused before the wallet's first scan, which counts deposits from its own height on", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    arrive(world.head - 3n, 7n);
+    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+    await vi.waitFor(() => expect(position()).toBe(world.head - 15n)); // the refusal had it scanned
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(7n * E18);
+  });
+
+  it("a refusal has the wallet read at once, so an idle wallet's next try goes through", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    arrive(world.head - 100n, 7n);
+    await tick();
+    world.head += 1_000n; // the state at the scan's position is pruned by now
+    expect((await fund(s.id, "max")).status).toBe(409);
+    await vi.waitFor(() => expect(position()).toBe(world.head - 15n));
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (7n * E18).toString() } });
   });
 });
 
@@ -372,7 +520,12 @@ describe("one wallet that can't be read", () => {
       vi.setSystemTime(Date.now() + 30 * 60_000);
     }
     expect(position("w2")).toBe(world.head - 15n);
-    expect(app.monitor.syncStatus().find((c) => c.chain === "bsc")).toMatchObject({ error: null });
+    expect(app.monitor.syncStatus().find((c) => c.chain === "bsc")).toMatchObject({ state: "error", error: null });
+    // An on-demand engine stops when idle: never with a wallet's deposits unread.
+    app.readiness.markStarted();
+    app.readiness.report();
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(app.readiness.report()).toMatchObject({ ready: false, idle: false });
     const told = events("monitor.scan");
     expect(told).toHaveLength(1);
     expect(told[0]?.message).toMatch(/^BNB w1: deposits can't be read, the other BNB Smart Chain wallets are fine: /);

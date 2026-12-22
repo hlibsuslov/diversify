@@ -318,8 +318,17 @@ export class EvmDriver implements ChainDriver {
     return this.balanceAt(wallet, asset);
   }
 
-  getScannedBalance(wallet: string, asset: string, at: { cursor: string; probe: string | null }): Promise<bigint> {
-    return this.balanceAt(wallet, asset, asset === NATIVE ? BigInt(at.cursor) : tokensReadTo(at));
+  async getScannedBalance(wallet: string, asset: string, at: { cursor: string; probe: string | null }, senders: readonly string[]): Promise<bigint | null> {
+    const scanned = asset === NATIVE ? BigInt(at.cursor) : tokensReadTo(at);
+    const head = await this.getHead();
+    const nonces = (blockNumber: bigint) => Promise.all(senders.map((s) => this.client.getTransactionCount({ address: toAddress(s), blockNumber })));
+    const [then, now, sentThen, sentNow] = await Promise.all([
+      this.balanceAt(wallet, asset, scanned),
+      this.balanceAt(wallet, asset, head),
+      nonces(scanned),
+      nonces(head),
+    ]);
+    return now < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
   }
 
   private async balanceAt(wallet: string, asset: string, atHeight?: bigint): Promise<bigint> {

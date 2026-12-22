@@ -66,7 +66,7 @@ import { takeFromScanGap } from "../engine/scan-gaps.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, creditMissedDeposits, lastFromBalance, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
 import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
@@ -606,7 +606,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A strategy made after the deposit came was never that deposit's.
         if (s.enabled || isClosed(s) || Date.parse(s.createdAt) > Date.parse(d.detectedAt) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
         const since = Math.max(Date.parse(s.createdAt), Date.now() - app.store.getSettings().maxDepositAgeSec * 1000);
-        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since;
+        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since && d.detectedAt > (lastFromBalance(app.store, wallet.id, d.asset) ?? "");
         out.push({ strategyId: s.id, name: s.name, state: "paused", usd: share, parts: [], pickup, minDepositUsd: s.minDepositUsd });
         continue;
       }
@@ -785,7 +785,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
     if (req.body.enabled && !s.enabled) {
       const created = (app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string }).created_at;
-      const caught = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
+      const { credited: caught, left } = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
+      if (left)
+        app.bus.log(
+          "info",
+          "strategies",
+          `Strategy '${s.name}' did not pick up ${left} earlier deposit${left > 1 ? "s" : ""}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.`,
+        );
       if (caught) {
         app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${caught} deposit${caught > 1 ? "s" : ""} that arrived while it was off`);
         void app.scheduler.tick();

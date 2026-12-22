@@ -329,6 +329,10 @@ export const EVENTS: ServerTextTable = [
     "Стратегія «{strategy}» врахувала депозити, що надійшли, поки вона була вимкнена: {n}",
   ],
   [
+    "Strategy '{strategy}' did not pick up {n:num} earlier deposit{_}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.",
+    "Стратегія «{strategy}» не врахувала попередні депозити ({n}): відтоді баланс гаманця використали вручну. Решту можна додати через «Використати баланс гаманця».",
+  ],
+  [
     "Moves between chains of '{strategy}' turned {how:say}",
     "Перекази між мережами для «{strategy}» {how}",
     "Moves between the chains of '{strategy}' turned {how}",

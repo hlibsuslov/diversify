@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { LogsGoneError } from "../../src/chains/evm/logs.ts";
-import { scanDeposits } from "../../src/chains/evm/scan.ts";
+import { scanDeposits, tokensReadTo } from "../../src/chains/evm/scan.ts";
 import type { ScanLog, ScanOptions, ScanSource, ScanTx } from "../../src/chains/evm/scan.ts";
+import { mapLimit } from "../../src/chains/evm/util.ts";
 
 const WALLET = "0xAaaAaAAaaaAAaAaAaaAaAaAAaaAAaaaaAAAAaaaa";
 const w = WALLET.toLowerCase();
@@ -336,5 +337,57 @@ describe("scanDeposits: logs no node keeps", () => {
     const result = await scanDeposits(source, options({ scanNative: false }), WALLET, "0", 1_000_000n);
     expect(result).toMatchObject({ cursor: "1000000", unchecked: { from: 1n, to: 989_999n } });
     expect(result.deposits.map((d) => d.amount)).toEqual([5n]);
+  });
+
+  it("the coin's blocks never pass the token logs, however short the nodes' ranges are", async () => {
+    const chain = emptyChain();
+    chain.logs.push({ token: TOKEN_A, txHash: hash(1), logIndex: 0, blockNumber: 1_200n, from: OTHER, amount: 5n });
+    chain.senders.set(hash(1), OTHER);
+    const { source } = fakeSource(chain);
+    source.logSpan = () => 1n;
+    const deposits = [];
+    let at: { cursor: string; probe?: string | null } = { cursor: "1000", probe: "contract|tokens:1100" };
+    for (let i = 0; i < 20 && at.cursor !== "1400"; i++) {
+      const result = await scanDeposits(source, options(), WALLET, at.cursor, 1_400n, { probe: at.probe });
+      expect(tokensReadTo(result)).toBeLessThanOrEqual(tokensReadTo(at) + 50n);
+      deposits.push(...result.deposits);
+      at = result;
+    }
+    expect(at.cursor).toBe("1400");
+    expect(deposits.map((d) => d.amount)).toEqual([5n]);
+  });
+
+  it("leaves out only blocks that are gone when the nodes' oldest block moves on meanwhile", async () => {
+    const chain = emptyChain();
+    chain.logs.push({ token: TOKEN_A, txHash: hash(1), logIndex: 0, blockNumber: 10_005n, from: OTHER, amount: 5n });
+    chain.senders.set(hash(1), OTHER);
+    const { source } = fakeSource(chain);
+    const read = source.getTransferLogs.bind(source);
+    let oldest = 10_000n;
+    source.getTransferLogs = async (wallet, from, to) => {
+      if (from === oldest && to > from) oldest += 1n; // dropped just before the wide read
+      if (from < oldest) throw new LogsGoneError(new Error("pruned"));
+      return read(wallet, from, to);
+    };
+    const result = await scanDeposits(source, options({ scanNative: false }), WALLET, "0", 11_000n);
+    expect(result).toMatchObject({ cursor: "11000", unchecked: { from: 1n, to: 10_000n } });
+    expect(result.deposits.map((d) => d.amount)).toEqual([5n]);
+  });
+});
+
+describe("mapLimit", () => {
+  it("starts nothing after a failure, and fails only once what was running has ended", async () => {
+    const started: number[] = [];
+    let running = 0;
+    const work = mapLimit([0, 1, 2, 3, 4, 5, 6, 7], 3, async (i) => {
+      started.push(i);
+      running++;
+      await new Promise((r) => setTimeout(r, i === 0 ? 1 : 15));
+      running--;
+      if (i === 0) throw new Error("first");
+    });
+    await expect(work).rejects.toThrow("first");
+    expect(running).toBe(0);
+    expect(started).toEqual([0, 1, 2]);
   });
 });

@@ -18,7 +18,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A node that serves no logs is no longer asked for them, and its refusal no longer hides the error of the node that does. Nodes with a
   short range limit are asked in smaller pieces.
 - One wallet that can't be read no longer makes its whole chain look broken, and a failing scan is reported once, not every minute.
-- "Use wallet balance" leaves out money that has just arrived and is about to be credited as a deposit, so it can't be credited twice.
+- "Use wallet balance" and one-time runs leave out money that has just arrived and is about to be credited as a deposit, so it can't be
+  credited twice. If money also left the wallet since the last scan, they ask you to try again in a moment.
+- A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
 
 ### Fixed (moves between chains, after the last review)
 

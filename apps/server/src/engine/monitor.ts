@@ -66,11 +66,12 @@ export interface TickResult {
 export interface ChainSync {
   chain: ChainKey;
   wallets: number;
-  /** starting: not scanned yet · caught_up: scanned to the safe height · catching_up: blocks left · error: last tick failed. */
+  /** starting: not scanned yet · caught_up: scanned to the safe height · catching_up: blocks left · error: last tick failed, or a wallet's scan did. */
   state: "no_wallets" | "starting" | "catching_up" | "caught_up" | "error";
   /** Blocks left to scan, summed over wallets (EVM/mock only). */
   lag: string;
   lastTickAt: string | null;
+  /** Why the chain can't be read; null while only some of its wallets can't (scanHealth names them). */
   error: string | null;
 }
 
@@ -187,12 +188,13 @@ export class DepositMonitor {
     const out: ChainSync[] = [];
     for (const chain of Object.keys(CHAINS) as ChainKey[]) {
       if (!this.chains.enabled(chain)) continue;
-      const wallets = this.depositWallets(chain).length;
+      const deposit = this.depositWallets(chain);
+      const wallets = deposit.length;
       const s = this.state(chain);
       const state: ChainSync["state"] =
         wallets === 0
           ? "no_wallets"
-          : s.error
+          : s.error || deposit.some((w) => this.failing.has(w.id)) // an on-demand engine must not stop with one of them unread
             ? "error"
             : s.lastTickAt === null
               ? "starting"
@@ -539,15 +541,21 @@ export class DepositMonitor {
 
   /**
    * What a wallet held of an asset where its scan stands, for a funding: money that arrived after it is a deposit the scan will credit,
-   * and must not be credited from the balance as well. Fixed at the call, before the balance is read. Null: the driver can't say.
+   * and must not be credited from the balance as well. Fixed at the call, before the balance is read. The answer is null while that can't
+   * be told: before the first scan, or when money may have left since, which would hide as much that arrived. No answer at all (null
+   * instead of a function): the driver keeps no such positions.
    */
-  scannedBalance(wallet: WalletRow): ((asset: string) => Promise<bigint>) | null {
+  scannedBalance(wallet: WalletRow): ((asset: string) => Promise<bigint | null>) | null {
     const driver = this.chains.get(wallet.chain);
     const stored = this.store.getCursor(wallet.id);
     const held = this.pending.get(wallet.id);
     const { cursor, probe } = held?.base === stored ? held : { cursor: stored, probe: this.store.getKv<string>(probeKey(wallet.id)) };
     const read = driver.getScannedBalance?.bind(driver);
-    return read && cursor !== null ? (asset) => read(wallet.address, asset, { cursor, probe }) : null;
+    if (!read) return null;
+    if (cursor === null) return async () => null;
+    // A vault's money is moved by its operator (the buys) and its owner (withdrawals).
+    const senders = wallet.vault ? [wallet.vault.operator, wallet.vault.owner] : [wallet.address];
+    return (asset) => read(wallet.address, asset, { cursor, probe }, senders);
   }
 
   private async warnUnchecked(wallet: WalletRow, range: ScanGap): Promise<void> {

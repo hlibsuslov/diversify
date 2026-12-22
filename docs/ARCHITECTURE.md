@@ -245,13 +245,18 @@ once; what a node says of its first block counts only at the end of those looks)
 (`monitor.unchecked`).
 
 EVM nodes differ in the logs they serve, so token logs are asked of each node by itself (`chains/evm/logs.ts`): one that serves none is
-left out, one with a range limit is asked in smaller pieces, and a node that is down is never taken for one that lost the blocks. When
+left out, one with a range limit is asked in smaller pieces, and a node that is down is never taken for one that lost the blocks (only
+words that say so count, never a 5xx or 429). A node that answers for every token comes before one that answers only for named tokens,
+and while it is down the scan waits for it. One scan reads at most 50 ranges, and the cursor never passes a block whose token logs were
+not read. When
 no configured node keeps the logs of a range any more, the scan finds the oldest block they still answer for, reads from there to the
 safe height, and compares what the wallet held at that height with the books. If they explain every watched token exactly, nothing
 arrived in the range and the scan moves on. Otherwise the range is recorded with the amounts beyond the books, in the transaction that
 moves the cursor (`engine/scan-gaps.ts`), told once (`monitor.unchecked`), and listed with what is stuck until the money is taken with
-"Use wallet balance" or the owner dismisses it. A funding never takes money that landed after the scan's position, because the scan will
-credit it. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
+"Use wallet balance" or the owner dismisses it. Nodes with short ranges take several scans to reach the tip: the range is then recorded
+without amounts. A funding never takes money that landed after the scan's position, because the scan will credit it: it takes no more
+than the wallet held there, and is refused (`deposits_unread`) before the first scan, or when the wallet (a vault: its operator or owner)
+sent a transaction since, because equal amounts out and in leave no trace in a balance. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
 trigger tokens); a token nobody watches is not noticed there. The coin is not affected: its blocks stay readable.
 
 Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 blocks of logs (75 minutes) and
@@ -259,7 +264,7 @@ Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 bl
 all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Data sources) avoids it.
 
 One wallet that can't be read does not make its chain fail: the other wallets are scanned at the normal pace, and the warning and the
-stuck list name that wallet.
+stuck list name that wallet. `/api/ready` still says no, and an on-demand engine doesn't stop, until every wallet is read.
 
 ### One deposit, from detection to delivery
 
