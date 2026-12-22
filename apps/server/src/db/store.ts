@@ -291,6 +291,10 @@ export class Store {
     }
     return [...found.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, t]) => t);
   }
+  /** Every tokenized-stock token of the catalog. */
+  stockTokens(): Token[] {
+    return (this.db.prepare("SELECT * FROM tokens WHERE asset_class = 'stock' ORDER BY chain, address").all() as Row[]).map(tokenRow);
+  }
   /** Every issuer's token of the share this token stands for, itself included, deepest pool first (shared sameShare: never by ticker alone). */
   sameShare(token: Pick<Token, "symbol" | "stock">, chain: ChainKey | null = null): Token[] {
     if (!token.stock) return [];

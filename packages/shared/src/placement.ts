@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
+import { FUND_TICKERS, type FundInfo, fundOf } from "./funds.ts";
 import { NO_FILL_STATUSES, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
@@ -14,91 +15,8 @@ import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransfer
 export const AssetKind = z.enum(["crypto", "stock", "etf", "commodity"]);
 export type AssetKind = z.infer<typeof AssetKind>;
 
-/**
- * US-listed ETFs that issuers tokenize. Issuers don't mark them (xStocks' `underlying.type` is null for every asset, read
- * 2026-12-17), so the list is kept here; a ticker not in it reads as a stock, which only changes how it is grouped.
- */
-export const ETF_TICKERS: ReadonlySet<string> = new Set([
-  "SPY",
-  "IVV",
-  "VOO",
-  "VTI",
-  "QQQ",
-  "QQQM",
-  "DIA",
-  "IWM",
-  "RSP",
-  "SPLG",
-  "SCHD",
-  "VYM",
-  "VIG",
-  "VGT",
-  "VUG",
-  "VTV",
-  "XLK",
-  "XLF",
-  "XLE",
-  "XLV",
-  "XLY",
-  "XLP",
-  "XLI",
-  "XLU",
-  "XLB",
-  "XLRE",
-  "XLC",
-  "SMH",
-  "SOXX",
-  "ARKK",
-  "ARKF",
-  "ARKG",
-  "ARKW",
-  "TQQQ",
-  "SQQQ",
-  "SPXL",
-  "SOXL",
-  "UVXY",
-  "QYLD",
-  "JEPI",
-  "JEPQ",
-  "EEM",
-  "EFA",
-  "VEA",
-  "VWO",
-  "EWZ",
-  "EWJ",
-  "FXI",
-  "MCHI",
-  "INDA",
-  "KWEB",
-  "GLD",
-  "IAU",
-  "SLV",
-  "GDX",
-  "GDXJ",
-  "USO",
-  "UNG",
-  "DBC",
-  "COPX",
-  "URA",
-  "TLT",
-  "IEF",
-  "SHY",
-  "BIL",
-  "SGOV",
-  "AGG",
-  "BND",
-  "LQD",
-  "HYG",
-  "TIP",
-  "VNQ",
-  "IBIT",
-  "FBTC",
-  "GBTC",
-  "ETHA",
-  "FETH",
-  "BITO",
-  "MSTY",
-]);
+/** Tickers of the funds issuers tokenize (funds.ts); a token carries its own answer, fundOf. */
+export const ETF_TICKERS: ReadonlySet<string> = FUND_TICKERS;
 
 /**
  * Gold and other commodities as tokens, by the address their issuer publishes: never found by symbol (look-alikes abound).
@@ -172,10 +90,18 @@ export function commodityToken(chain: ChainKey, address: string) {
   return COMMODITY_TOKENS.find((c) => c.chain === chain && c.address === a) ?? null;
 }
 
-/** What kind of asset a catalog token is: a pinned commodity, an ETF by its ticker, a stock, or crypto. */
-export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "crypto" | "stock"; stock: { ticker: string } | null }): AssetKind {
+/**
+ * What kind of asset a catalog token is: a pinned commodity, a fund (kind "etf": ETFs, trusts, notes, closed-end funds), a stock, or
+ * crypto. It decides how an asset is grouped and shown; what may be bought and within which limits never depends on it.
+ */
+export function assetKindOf(t: {
+  chain: ChainKey;
+  address: string;
+  assetClass: "crypto" | "stock";
+  stock: { provider?: string; ticker: string; fund?: FundInfo | null; listing?: { country: string | null } | null } | null;
+}): AssetKind {
   if (commodityToken(t.chain, t.address)) return "commodity";
-  if (t.assetClass === "stock" && t.stock) return ETF_TICKERS.has(t.stock.ticker.toUpperCase()) ? "etf" : "stock";
+  if (t.assetClass === "stock" && t.stock) return fundOf(t) ? "etf" : "stock";
   return "crypto";
 }
 

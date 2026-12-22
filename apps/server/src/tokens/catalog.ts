@@ -17,6 +17,7 @@ import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
+import { FundDirectory } from "./funds.ts";
 import { fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
@@ -62,6 +63,7 @@ export class TokenCatalog {
   private ranksSync: Promise<number> | null = null;
   /** Reference share prices of tokenized stocks: the issuer API, and Pyth with an API key (see reference-prices.ts). */
   readonly references: ReferencePriceService;
+  readonly funds: FundDirectory;
   private referenceFailures = new Map<string, ReferenceFailure>();
 
   constructor(
@@ -74,6 +76,7 @@ export class TokenCatalog {
     this.store = store;
     this.chains = chains;
     this.bus = bus;
+    this.funds = new FundDirectory(store, bus);
     this.coingecko = opts.coingecko ?? {};
     this.ranksTtlMs = opts.ranksTtlMs ?? RANKS_TTL_MS;
   }
@@ -109,6 +112,7 @@ export class TokenCatalog {
       if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
     }
     await this.refreshStocks(true);
+    await this.refreshFunds();
     await this.syncRanks();
   }
 
@@ -139,6 +143,11 @@ export class TokenCatalog {
     await this.syncStocks().catch((err) => {
       this.bus.log("warn", "tokens.stocks", `Tokenized stocks not updated, keeping the previous ones: ${errorMessage(err)}`);
     });
+  }
+
+  /** The fund directory, once a day (tokens/funds.ts). Never throws. */
+  async refreshFunds(): Promise<void> {
+    if (RANKED_CHAINS.some((c) => this.chains.enabled(c)) && this.store.getSettings().marketData.tokenLists) await this.funds.refresh();
   }
 
   /** Decimals as the chain says, by `chain:address`. A chain that doesn't answer adds none and is named in `unread`. */
@@ -192,6 +201,7 @@ export class TokenCatalog {
           provider: s.stock.provider,
           ticker: s.stock.listing || !prev?.listing ? s.stock.ticker : prev.ticker,
           isin: s.stock.isin,
+          ...(prev?.fund !== undefined ? { fund: prev.fund } : {}),
           underlyingIsin: s.stock.underlyingIsin ?? null,
           // A listing not read this time keeps the one known: a failed page must not make a foreign share look like an unread one.
           ...((s.stock.listing ?? prev?.listing) ? { listing: s.stock.listing ?? prev?.listing } : {}),
@@ -202,6 +212,7 @@ export class TokenCatalog {
         });
       }
     });
+    this.funds.classify();
     if (x.length + ondo.length + b.length > 0 && unread.length === 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
     this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });
     return added;

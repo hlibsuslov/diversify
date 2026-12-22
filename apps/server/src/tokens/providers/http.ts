@@ -34,8 +34,8 @@ export interface GetJsonExtra {
   maxBytes?: number;
 }
 
-/** Reads and parses a JSON body, stopping the download as soon as it exceeds `maxBytes`. */
-async function readJsonCapped(res: Response, maxBytes: number): Promise<unknown> {
+/** Reads a body, stopping the download as soon as it exceeds `maxBytes`. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
   const tooLarge = () => new Error(`response larger than ${maxBytes} bytes`);
   if (Number(res.headers.get("content-length")) > maxBytes) {
     void res.body?.cancel().catch(() => undefined);
@@ -55,7 +55,7 @@ async function readJsonCapped(res: Response, maxBytes: number): Promise<unknown>
     }
     chunks.push(value);
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** GET a public JSON document and validate it. Only public data is ever requested; credentials are limited to the optional API-key header a caller passes. */
@@ -78,7 +78,7 @@ export async function getJson<S extends z.ZodType>(
       void res.body?.cancel().catch(() => undefined);
       return { ok: false, status, error: `${label}: HTTP ${status}` };
     }
-    json = await readJsonCapped(res, extra.maxBytes ?? DEFAULT_MAX_BYTES);
+    json = JSON.parse(await readCapped(res, extra.maxBytes ?? DEFAULT_MAX_BYTES));
   } catch (error) {
     return { ok: false, status: null, error: `${label}: ${describeFetchError(error, timeoutMs)}` };
   }
@@ -89,6 +89,20 @@ export async function getJson<S extends z.ZodType>(
     return { ok: false, status, error: `${label}: unexpected response (${where}${issue?.message ?? "invalid"})` };
   }
   return { ok: true, data: parsed.data };
+}
+
+/** GET a public text file; its reader validates it. */
+export async function getText(url: string, label: string, timeoutMs: number, maxBytes = DEFAULT_MAX_BYTES): Promise<JsonResult<string>> {
+  try {
+    const res = await fetch(url, { headers: { accept: "text/plain", "user-agent": USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined);
+      return { ok: false, status: res.status, error: `${label}: HTTP ${res.status}` };
+    }
+    return { ok: true, data: await readCapped(res, maxBytes) };
+  } catch (error) {
+    return { ok: false, status: null, error: `${label}: ${describeFetchError(error, timeoutMs)}` };
+  }
 }
 
 /**

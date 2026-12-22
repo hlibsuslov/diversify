@@ -2,6 +2,8 @@ export * from "./chains.ts";
 export * from "./amount.ts";
 export * from "./asset-catalog.ts";
 export * from "./share-identity.ts";
+export * from "./funds.ts";
+export { FUNDS_AS_OF } from "./funds-snapshot.ts";
 export * from "./api.ts";
 export * from "./destination-icon.ts";
 export * from "./sources.ts";

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
+import { FundType } from "./funds.ts";
 import { AssetKind, MinBuy, PlacementState, PlacementWhy } from "./placement.ts";
 
 /**
@@ -40,9 +41,6 @@ export const THEMES_OF_KIND: Readonly<Record<AssetKind, readonly AssetTheme[]>> 
   etf: ["broad", "tech", "sectors", "dividends", "bonds", "regions", "commodities", "crypto", "leveraged", "other"],
   commodity: ["gold", "silver", "platinum", "palladium", "copper", "oil_gas", "uranium", "commodity_basket"],
 };
-
-export const FundType = z.enum(["etf", "trust", "etn", "closed_end", "portfolio"]);
-export type FundType = z.infer<typeof FundType>;
 
 /**
  * What stands behind a token or fund. `physical`: the metal or coin itself, stored; `futures`: contracts, which drift from the spot

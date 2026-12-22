@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
+import { FundInfo } from "./funds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
@@ -282,6 +283,8 @@ export const StockInfo = z.object({
    * a null country: the issuer doesn't say. Only US hours are known to the engine (listingHold).
    */
   listing: z.object({ country: z.string().nullable(), mic: z.string().nullable() }).nullable().optional(),
+  /** The fund it is, null for a company's share, from the fund directory (funds.ts). Missing: not classified yet, see fundOf. */
+  fund: FundInfo.nullable().optional(),
   /** Issuer halted trading/minting: never buy while true. */
   halted: z.boolean(),
   /**
