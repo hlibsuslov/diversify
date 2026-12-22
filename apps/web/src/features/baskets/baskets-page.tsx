@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PlusIcon, ShoppingBasketIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +20,16 @@ import { copyName } from "@/lib/copy-name";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketCard } from "./basket-card";
 import { BasketDialog, type BasketTarget } from "./basket-dialog";
+
+// Dev only, while the owner picks a direction: ?design=a|b|c shows a prototype instead of the grid.
+const DESIGNS = import.meta.env.DEV
+  ? {
+      a: lazy(() => import("./design/ledger").then((m) => ({ default: m.Ledger }))),
+      b: lazy(() => import("./design/columns").then((m) => ({ default: m.Columns }))),
+      c: lazy(() => import("./design/split").then((m) => ({ default: m.Split }))),
+    }
+  : null;
+const DESIGN = DESIGNS?.[new URLSearchParams(window.location.search).get("design") as "a" | "b" | "c"];
 
 const ANY = "any";
 /** Group key for baskets without a sector; shown as a translated heading. */
@@ -81,6 +91,10 @@ export default function BasketsPage() {
   );
 
   const total = baskets.data?.length ?? 0;
+  const duplicate = (of: Basket) => {
+    const taken = (baskets.data ?? []).map((x) => x.name);
+    setTarget({ copy: { of, name: copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60) } });
+  };
 
   return (
     <div className={PAGE.wide}>
@@ -153,6 +167,10 @@ export default function BasketsPage() {
             </Button>
           }
         />
+      ) : DESIGN ? (
+        <Suspense fallback={null}>
+          <DESIGN baskets={shown.map((x) => x.basket)} onEdit={(basket) => setTarget({ basket })} onDelete={setDeleting} onDuplicate={duplicate} />
+        </Suspense>
       ) : (
         <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
           {shown.map(({ basket: b, sector }) => (
@@ -164,11 +182,7 @@ export default function BasketsPage() {
               draft={drafts.has(b.id)}
               onEdit={(basket) => setTarget({ basket })}
               onDelete={setDeleting}
-              onDuplicate={(of) => {
-                const taken = (baskets.data ?? []).map((x) => x.name);
-                const name = copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60);
-                setTarget({ copy: { of, name } });
-              }}
+              onDuplicate={duplicate}
             />
           ))}
         </div>

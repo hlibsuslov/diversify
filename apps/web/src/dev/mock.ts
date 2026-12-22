@@ -100,6 +100,7 @@ import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { createActivityMock } from "./mock-activity";
+import { applyBasketScenario } from "./mock-baskets";
 
 type Json = Record<string, any>;
 
@@ -165,6 +166,7 @@ function syncRpcHosts() {
     c.rpcHost = first ? new URL(first).host : (DEFAULT_RPC_HOST[c.key] ?? null);
   }
 }
+applyBasketScenario(flags, db);
 if (flags.has("live")) db.settings.tradingMode = "live";
 if (flags.has("small")) {
   seed.applySmallLanes(db.strategies, db.baskets);
