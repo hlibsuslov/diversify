@@ -314,6 +314,7 @@ export const en = {
       orphaned: "Left out of the pot after a failed buy",
       shortfall: "Missing on the wallet",
     },
+    blocks: "blocks {range}",
     reason: {
       outcome_unknown: "Sent, but nobody can tell whether it landed",
       unconfirmed: "Sent, still not confirmed",

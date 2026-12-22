@@ -9,6 +9,7 @@ import { BRIDGE_STATES, type FundingSource, type StrategyFundResult } from "@div
 import { buildServer } from "../../src/api/http.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { erc20Abi } from "../../src/chains/evm/abis.ts";
+import type { EvmDriver } from "../../src/chains/evm/index.ts";
 import { loadConfig } from "../../src/config.ts";
 import { insertBridgeOp } from "../../src/db/bridge-store.ts";
 import { addScanGap, openMoveOn, scanGaps, takeFromScanGap } from "../../src/engine/scan-gaps.ts";
@@ -42,9 +43,11 @@ interface World {
   head: bigint;
   /** Tokens whose balance can't be read. */
   mute: Set<string>;
-  /** Tokens whose balance can only be read at the head. */
+  /** Tokens whose balance can only be read without naming a block. */
   forgetful: Set<string>;
   usdc: bigint;
+  /** How many blocks back the nodes keep the state. */
+  keepsState: bigint;
   /** What the wallets sent out by themselves: each is one transaction, so it moves the nonce. */
   spent: { block: bigint; from: string; amount: bigint }[];
   transfers: Transfer[];
@@ -98,15 +101,17 @@ function logsOf(keeps: bigint, widest = 5_000n, full = false): RpcHandler {
 async function node(getLogs: RpcHandler): Promise<FakeRpc> {
   const heightOf = (tag: unknown) => (typeof tag === "string" && tag.startsWith("0x") ? BigInt(tag) : world.head);
   const recent = (tag: unknown) => {
-    if (heightOf(tag) < world.head - 128n) throw archive();
+    if (heightOf(tag) < world.head - world.keepsState) throw archive();
     return heightOf(tag);
   };
   let at = 0n;
+  let pinned = false;
   const token = (symbol: string) => ({
     abi: erc20Abi,
     fns: {
       balanceOf: ([a]: readonly unknown[]) => {
-        if (world.mute.has(symbol) || (at < world.head && world.forgetful.has(symbol))) throw new RpcError("execution reverted", 3);
+        if (world.mute.has(symbol) || (pinned && world.forgetful.has(symbol))) throw new RpcError("execution reverted", 3);
+        if (symbol === "CAKE") return world.transfers.filter((t) => t.token === CAKE && t.block <= at).reduce((sum, t) => sum + t.amount, 0n);
         return symbol === "USDT" ? held(String(a).toLowerCase(), at) : symbol === "USDC" ? world.usdc : 0n;
       },
       decimals: () => 18,
@@ -119,6 +124,7 @@ async function node(getLogs: RpcHandler): Promise<FakeRpc> {
     ...handlers,
     eth_call: (params) => {
       at = recent(params[1]);
+      pinned = String(params[1]).startsWith("0x");
       return handlers.eth_call!(params);
     },
     eth_blockNumber: () => toHex(world.head),
@@ -188,7 +194,7 @@ async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
 }
 
 beforeEach(() => {
-  world = { head: 101_000_000n, mute: new Set(), forgetful: new Set(), usdc: 0n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
+  world = { head: 101_000_000n, mute: new Set(), forgetful: new Set(), usdc: 0n, keepsState: 128n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -199,6 +205,42 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
   for (const n of nodes) await n.close();
   nodes = [];
+});
+
+describe("a healthy wallet near the tip", () => {
+  const counts = (rpc: FakeRpc) =>
+    Object.fromEntries([...new Set(rpc.calls.map((c) => c.method))].map((m) => [m, rpc.calls.filter((c) => c.method === m).length]));
+  const QUIET = { eth_blockNumber: 1, eth_getBalance: 1, eth_getTransactionCount: 1, eth_getLogs: 1 };
+
+  // Checked against the version before the nodes were asked one by one (c5db9853): the same numbers.
+  it.each([
+    ["every token", true],
+    ["named tokens only", false],
+  ])("costs one request of each kind a scan, from a node that answers for %s", async (_, full) => {
+    const [first, second] = await start(logsOf(KEPT, 5_000n, full), refusesLogs);
+    wallet();
+    await outage(20n);
+    for (let i = 0; i < 2; i++) {
+      await tick();
+      world.head += 20n;
+    }
+    for (const n of [first!, second!]) n.calls.length = 0;
+    await tick();
+    expect(counts(first!)).toEqual(QUIET);
+    expect(counts(second!)).toEqual({});
+  });
+
+  it("asks the node that serves the logs for its head too, when that is not the one the head came from", async () => {
+    const [first, second] = await start(refusesLogs, logsOf(KEPT));
+    wallet();
+    await outage(20n);
+    await tick();
+    world.head += 20n;
+    for (const n of [first!, second!]) n.calls.length = 0;
+    await tick();
+    expect(counts(first!)).toEqual({ eth_blockNumber: 1, eth_getBalance: 1, eth_getTransactionCount: 1 });
+    expect(counts(second!)).toEqual({ eth_blockNumber: 1, eth_getLogs: 1 });
+  });
 });
 
 describe("nodes that serve no logs", () => {
@@ -296,6 +338,44 @@ describe("nodes that serve logs in different ways", () => {
   });
 
   it.each([
+    ["is down", () => undefined, true],
+    ["has fallen behind", (first: FakeRpc) => Object.assign(first.handlers, { eth_blockNumber: () => toHex(world.head - 100n) }), false],
+  ])("when one node that answers in full %s, another that does is asked", async (_, trouble, refuses) => {
+    let down = false;
+    const [first] = await start(
+      (p) => {
+        if (down && refuses) throw new HttpFailure({ status: 503, body: "down" });
+        return logsOf(KEPT, 5_000n, true)(p);
+      },
+      logsOf(KEPT, 5_000n, true),
+    );
+    wallet();
+    strategy();
+    await outage(50n);
+    await tick();
+    const seenHead = world.head;
+    down = true;
+    arrive(world.head + 10n, 3n);
+    world.head += 100n;
+    trouble(first!);
+    // The height comes from the first node: the second is asked up to the one known before too.
+    vi.spyOn(app.chains.get("bsc"), "getSafeHeight").mockResolvedValue(seenHead + 85n);
+    await tick();
+    expect(credited()).toBe(3n * E18);
+    expect(events("monitor.scan")).toEqual([]);
+  });
+
+  it("a node that answers in full, in shorter ranges, comes before one that answers only for named tokens", async () => {
+    await start(logsOf(KEPT), logsOf(KEPT, 50n, true));
+    wallet();
+    strategy("w1", ["*"]);
+    await outage(1_000n, () => world.transfers.push({ block: 101_000_110n, to: WALLET, amount: 5n, token: OTHER }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(app.store.listDeposits({ walletId: "w1", limit: 10, offset: 0 }).items.map((d) => d.asset)).toEqual([OTHER]);
+    expect(position()).toBe(world.head - 15n);
+  });
+
+  it.each([
     ["HTTP 503", () => new HttpFailure({ status: 503, body: "Archive backend unavailable, blocks were pruned" })],
     ["a JSON-RPC error", () => new RpcError("Archive backend unavailable", -32000)],
     ...[503, 429].map((status): [string, () => HttpFailure] => [
@@ -330,20 +410,34 @@ describe("nodes that serve logs in different ways", () => {
       arrive(101_396_000n, 4n);
     });
     let most = 0;
+    let recorded: ReturnType<typeof scanGaps> = [];
     for (let i = 0; i < 20 && position() < world.head - 15n; i++) {
       const before = asked(rpc!);
       await tick();
       most = Math.max(most, asked(rpc!) - before);
+      if (i === 0) recorded = scanGaps(app.store);
     }
     expect(position()).toBe(world.head - 15n);
     expect(credited()).toBe(7n * E18);
-    expect(scanGaps(app.store)).toMatchObject([{ from: "100999986", to: "101376999" }]);
+    expect(recorded).toMatchObject([{ from: "100999986", to: "101376999" }]);
+    expect(scanGaps(app.store)).toEqual([]); // compared at the tip: nothing was lost
     expect(most).toBeLessThanOrEqual(120); // 50 pages, plus finding the node's range limit and its oldest block once
   });
 });
 
 describe("the wallet's balance, while deposits are unread", () => {
-  it("is refused when money also left since the scan: equal amounts out and in look like nothing happened", async () => {
+  it("leaves out what just arrived of a token nobody watches, though the node answers only for named ones", async () => {
+    await start(logsOf(KEPT));
+    const w = wallet();
+    const driver = app.chains.get("bsc") as EvmDriver;
+    driver.setWatchedTokens([]);
+    await tick();
+    world.transfers.push({ block: world.head + 1n, to: WALLET, amount: 5n, token: CAKE });
+    world.head += 5n;
+    expect(await app.monitor.scannedBalance(w)!(CAKE, 5n)).toBe(0n);
+  });
+
+  it("leaves out what arrived when as much also left since the scan: that looks like nothing happened", async () => {
     await start(logsOf(KEPT));
     wallet();
     const s = strategy();
@@ -356,9 +450,9 @@ describe("the wallet's balance, while deposits are unread", () => {
     world.spent.push({ block: world.head + 5n, from: WALLET, amount: 25n * E18 });
     arrive(world.head + 6n, 25n);
     world.head += 10n;
-    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+    expect(await fund(s.id, "max")).toMatchObject({ status: 400, body: { message: "Nothing available to add" } });
     const preflight = await server.inject({ method: "GET", url: `/api/strategies/${s.id}/preflight` });
-    expect(preflight.json<{ funding: FundingSource[] }>().funding.find((f) => f.asset === USDT)).toMatchObject({ available: "0", unread: true });
+    expect(preflight.json<{ funding: FundingSource[] }>().funding.find((f) => f.asset === USDT)).toMatchObject({ available: "0" });
     world.head += 20n;
     await tick();
     expect(credited()).toBe(25n * E18);
@@ -408,10 +502,10 @@ describe("the wallet's balance, while deposits are unread", () => {
     world.spent.push({ block: seen + 5n, from: WALLET, amount: 25n * E18 });
     arrive(seen + 6n, 25n);
     world.head += 10n;
-    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+    expect(await fund(s.id, "max")).toMatchObject({ status: 400, body: { message: "Nothing available to add" } });
   });
 
-  it("a token whose earlier balance can't be read is refused alone: the others can be listed, planned with and used", async () => {
+  it("a token whose balance can't be checked is refused alone: the others can be listed, planned with and used", async () => {
     await start(logsOf(KEPT));
     wallet();
     const s = strategy("w1", [USDT, USDC]);
@@ -438,13 +532,47 @@ describe("the wallet's balance, while deposits are unread", () => {
     expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (7n * E18).toString() } });
   });
 
+  it("needs no old state from the nodes: what the scan has read can be used, and what came since is credited once", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    world.keepsState = 10n; // less than the scan stays behind the head
+    arrive(world.head - 100n, 7n);
+    await tick();
+    arrive(world.head + 1n, 3n);
+    world.head += 5n;
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (7n * E18).toString() } });
+    world.head += 40n;
+    await tick();
+    expect(credited()).toBe(10n * E18);
+    expect(credited()).toBe(held(WALLET, world.head));
+  });
+
+  it("an RPC failure is not asked again by every look while the wallet's scan is failing", async () => {
+    let down = false;
+    await start((p) => {
+      if (down) throw new RpcError("upstream is overloaded", -32000);
+      return logsOf(KEPT)(p);
+    });
+    wallet();
+    const s = strategy();
+    arrive(world.head - 100n, 7n);
+    await tick();
+    down = true;
+    world.head += 100n;
+    await tick();
+    const scans = vi.spyOn(app.chains.get("bsc"), "scanDeposits");
+    for (let i = 0; i < 3; i++) expect((await fund(s.id, "max")).status).toBe(409);
+    expect(scans).not.toHaveBeenCalled();
+  });
+
   it("a refusal has the wallet read at once, so an idle wallet's next try goes through", async () => {
     await start(logsOf(KEPT));
     wallet();
     const s = strategy();
     arrive(world.head - 100n, 7n);
     await tick();
-    world.head += 1_000n; // the state at the scan's position is pruned by now
+    world.head += 3_000n; // too far for the logs since the scan's position to be read for a request
     expect((await fund(s.id, "max")).status).toBe(409);
     await vi.waitFor(() => expect(position()).toBe(world.head - 15n));
     expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (7n * E18).toString() } });
@@ -587,6 +715,49 @@ describe("a wallet further behind than the nodes keep logs", () => {
     await outage(397_000n, () => arrive(101_100_000n, 25n));
     await tick();
     expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (25n * E18).toString() } });
+    expect(scanGaps(app.store)).toEqual([]);
+  });
+
+  it("moves on when the nodes keep no state to compare with, and compares once they do", async () => {
+    await start(logsOf(KEPT), refusesLogs);
+    wallet();
+    const s = strategy("w1", ["*"]);
+    await outage(20_000n, () => arrive(101_005_000n, 25n));
+    world.keepsState = 10n;
+    // Without state the coin's blocks are read one by one, as ever; the tokens are at the tip.
+    let before = position();
+    await tick();
+    expect(position()).toBe(before + 300n);
+    expect(scanGaps(app.store)).toMatchObject([{ above: [], unclear: [null] }]);
+    world.head += 20n;
+    before = position();
+    await tick(); // still none: the scan goes on, the gap stays
+    expect(position()).toBe(before + 300n);
+    expect(events("monitor.scan")).toEqual([]);
+    expect(scanGaps(app.store)).toMatchObject([{ above: [], unclear: [null] }]);
+    world.keepsState = 128n;
+    world.head += 20n;
+    await tick();
+    expect(scanGaps(app.store)).toMatchObject([{ from: "100999986", above: [{ asset: USDT, amount: (25n * E18).toString() }], unclear: [] }]);
+    expect(events("monitor.unchecked")).toHaveLength(1);
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (25n * E18).toString() } });
+  });
+
+  it.each([25n, 0n])("a gap read in short ranges is compared with the balances once the scan has caught up (%s USDT lost in it)", async (lost) => {
+    await start(logsOf(KEPT, 50n));
+    wallet();
+    const s = strategy("w1", ["*"]);
+    await outage(20_000n, () => (lost ? arrive(101_005_000n, lost) : undefined));
+    await tick();
+    expect(scanGaps(app.store)).toMatchObject([{ above: [], unclear: [null] }]);
+    for (let i = 0; i < 12 && position() < world.head - 15n; i++) await tick();
+    expect(position()).toBe(world.head - 15n);
+    world.head += 20n;
+    await tick();
+    if (lost) {
+      expect(scanGaps(app.store)).toMatchObject([{ above: [{ asset: USDT, amount: (lost * E18).toString() }], unclear: [] }]);
+      expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (lost * E18).toString() } });
+    }
     expect(scanGaps(app.store)).toEqual([]);
   });
 

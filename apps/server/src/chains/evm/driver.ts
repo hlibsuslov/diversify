@@ -58,7 +58,7 @@ import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
 import type { RouteQuote } from "./quote.ts";
-import { scanDeposits, tokensReadTo } from "./scan.ts";
+import { baselineOf, readLogs, scanDeposits, tokensReadTo } from "./scan.ts";
 import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
@@ -167,12 +167,12 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
         blockNumber,
         contracts: tokens.map((address) => ({ address, abi: erc20Abi, functionName: "balanceOf" as const, args: [wallet as Address] as const })),
       });
-      // multicall reports a node that doesn't answer as a failure of every call: that is an outage, asked again.
+      // multicall reports a node that doesn't answer as a failure of every call: nothing was read then.
       if (read.every((r) => r.status === "failure")) throw read[0]?.error ?? new Error("No token balance could be read");
       return new Map(tokens.map((t, i) => [t.toLowerCase(), read[i]?.status === "success" ? (read[i].result as bigint) : null]));
     },
-    async getTransferLogs(wallet, fromBlock, toBlock): Promise<ScanLog[]> {
-      const logs = await transfers.read(wallet as Address, fromBlock, toBlock);
+    async getTransferLogs(wallet, fromBlock, toBlock, token): Promise<ScanLog[]> {
+      const logs = await transfers.read(wallet as Address, fromBlock, toBlock, token as Address | undefined);
       const out: ScanLog[] = [];
       for (const log of logs) {
         const fromTopic = log.topics[1];
@@ -301,7 +301,7 @@ export class EvmDriver implements ChainDriver {
   // --- heights and deposits -------------------------------------------------------------------
 
   getHead(): Promise<bigint> {
-    return this.client.getBlockNumber({ cacheTime: 0 });
+    return this.transferLogs.getHead();
   }
 
   async getSafeHeight(): Promise<bigint> {
@@ -311,7 +311,7 @@ export class EvmDriver implements ChainDriver {
 
   scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint, opts?: ScanDepositsOptions): Promise<ScanResult> {
     const ignoreSenders = opts?.ignoreSenders?.map(toAddress);
-    return scanDeposits(this.scanSource, this.scanOptions, toAddress(wallet), fromCursor, toHeight, { ignoreSenders, probe: opts?.probe });
+    return scanDeposits(this.scanSource, this.scanOptions, toAddress(wallet), fromCursor, toHeight, { ...opts, ignoreSenders });
   }
 
   // --- balances and token info ----------------------------------------------------------------
@@ -331,14 +331,26 @@ export class EvmDriver implements ChainDriver {
     const head = await this.transferLogs.highest();
     // The scan stood this far below the head already: a lower one is of nodes that are behind, and hides what happened since.
     if (head < scanned + this.confirmations) return null;
+    if ((await this.balanceAt(wallet, asset, head)) !== balance) return null;
+    if (asset !== NATIVE) {
+      const { maxLogBlocks } = this.scanOptions;
+      if (head - scanned > BigInt(maxLogBlocks)) return null;
+      // Named, or a node that answers only for the watched tokens would leave its transfers out.
+      const source: ScanSource = { ...this.scanSource, getTransferLogs: (w, from, to) => this.scanSource.getTransferLogs(w, from, to, asset) };
+      const { to, logs } = await readLogs(source, wallet.toLowerCase(), scanned + 1n, head, BigInt(maxLogBlocks));
+      if (to < head) return null;
+      const arrived = logs.reduce((sum, l) => (l.token.toLowerCase() === asset.toLowerCase() ? sum + l.amount : sum), 0n);
+      return balance > arrived ? balance - arrived : 0n;
+    }
+    // Coin leaves no logs: what the wallet held at the scan's position, if nothing was sent since. A plain account's is in the probe.
     const nonces = (blockNumber: bigint) => Promise.all(senders.map((s) => this.client.getTransactionCount({ address: toAddress(s), blockNumber })));
-    const [then, now, sentThen, sentNow] = await Promise.all([
-      this.balanceAt(wallet, asset, scanned),
-      this.balanceAt(wallet, asset, head),
-      nonces(scanned),
+    const known = baselineOf(at);
+    const [then, sentThen, sentNow] = await Promise.all([
+      known?.balance ?? this.balanceAt(wallet, asset, scanned),
+      known ? [known.nonce] : nonces(scanned),
       nonces(head),
     ]);
-    return now !== balance || now < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
+    return balance < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
   }
 
   private async balanceAt(wallet: string, asset: string, atHeight?: bigint): Promise<bigint> {

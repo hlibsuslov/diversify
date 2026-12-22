@@ -52,9 +52,9 @@ export interface ChainDriver {
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
   /**
-   * What the wallet held where a scan stands (its cursor and probe), if nothing can have left it since: null when one of `senders`, the
-   * accounts that can move its money, sent a transaction after it, or when `balance`, just read, is not what the wallet holds at the
-   * head (a node behind the others answered). Rejects when the node no longer keeps that state.
+   * How much of `balance`, just read, the scan at `at` (its cursor and probe) has seen: the rest arrived after it. Null when that can't be
+   * told: the wallet doesn't hold `balance` at the head (a node behind the others answered), the scan is far behind, or, for the coin,
+   * one of `senders`, the accounts that can move it, sent a transaction since. Rejects when the nodes don't answer.
    */
   getScannedBalance?(
     wallet: string,
@@ -355,6 +355,8 @@ export interface ScanDepositsOptions {
   ignoreSenders?: string[];
   /** The `probe` of the previous result for this wallet (opaque; only meaningful together with the cursor it was returned with). */
   probe?: string | null;
+  /** Wants `balances` in the result. */
+  compare?: boolean;
 }
 
 export interface ScanResult {
@@ -375,12 +377,12 @@ export interface ScanResult {
    * Blocks no node had any more when the scan came to them (the cursor was older than the history the nodes keep): a deposit in
    * there was not seen. Reported once: the cursor returned with it is past them.
    */
-  unchecked?: {
-    from: bigint;
-    to: bigint;
-    /** What the wallet held, per token whose deposits count, at the height the scan read up to (null: not readable). Absent: not compared. */
-    balances?: ReadonlyMap<string, bigint | null>;
-  };
+  unchecked?: { from: bigint; to: bigint };
+  /**
+   * With `unchecked` or when asked for (`compare`): what the wallet held, per token whose deposits count, at the height the scan was to
+   * reach (null: that token could not be read). Absent when it didn't reach it, or the nodes keep no state of it.
+   */
+  balances?: ReadonlyMap<string, bigint | null>;
   /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
   behind?: string;
 }

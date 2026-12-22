@@ -6,7 +6,7 @@ import type { ScanResult } from "../chains/types.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
-import { addScanGap, openMoveOn, type ScanGap } from "./scan-gaps.ts";
+import { addScanGap, openMoveOn, scanGaps, type ScanGap } from "./scan-gaps.ts";
 import { flyingOn, walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
@@ -101,24 +101,28 @@ interface ChainState {
  */
 
 /**
- * The gap to record for blocks nobody could read, or null when the balances prove that none of the tokens whose deposits count arrived
- * there: each is exactly what the pots, and the deposits just read after those blocks, account for. Money in motion (`moving`) proves
- * nothing: a trade may have left already or not, and that can hide a deposit as large.
+ * What to record for blocks nobody could read. Nothing (an empty gap) when the balances prove that none of the tokens whose deposits
+ * count arrived there: each is exactly what the pots, and the deposits just read after those blocks, account for. Money in motion
+ * (`flying`) proves nothing: a trade may have left already or not, and that can hide a deposit as large.
  */
 function gapOf(
   walletId: string,
-  range: NonNullable<ScanResult["unchecked"]>,
+  range: Pick<ScanGap, "from" | "to">,
+  balances: ScanResult["balances"],
   claimed: ReadonlyMap<string, bigint>,
-  moving: (asset: string) => boolean,
-): ScanGap | null {
-  const gap: ScanGap = { walletId, from: range.from.toString(), to: range.to.toString(), at: Date.now(), above: [], unclear: range.balances ? [] : [null] };
-  for (const [asset, held] of range.balances ?? []) {
-    const over = held === null || moving(asset) ? null : held - (claimed.get(asset) ?? 0n);
+  flying: ReadonlyMap<string, bigint>,
+): ScanGap {
+  const gap: ScanGap = { walletId, from: range.from, to: range.to, at: Date.now(), above: [], unclear: balances ? [] : [null] };
+  for (const [asset, held] of balances ?? []) {
+    const over = held === null || (flying.get(asset) ?? 0n) > 0n ? null : held - (claimed.get(asset) ?? 0n);
     if (over === null || over < 0n) gap.unclear.push(asset);
     else if (over > 0n) gap.above.push({ asset, amount: over.toString() });
   }
-  return gap.above.length > 0 || gap.unclear.length > 0 ? gap : null;
+  return gap;
 }
+
+/** After a trade the balance at the safe height may still be of before it: nothing is compared for this long. */
+const SETTLED_FOR_MS = 10 * 60_000;
 
 /** Blocks nobody can read are not left out while a transfer between chains may have been paid in them (openMoveOn). */
 class WaitsForMove extends Error {}
@@ -442,7 +446,8 @@ export class DepositMonitor {
     const probe = useHeld ? held.probe : this.store.getKv<string>(probeKey(wallet.id));
     // Vault wallets: our operator sends the swaps whose output lands in the vault — never count those as deposits.
     const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
-    const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe });
+    const compare = this.uncomparedGap(wallet.id) !== undefined;
+    const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe, ...(compare ? { compare } : {}) });
     const move = result.unchecked && openMoveOn(this.store, wallet.id);
     if (move)
       throw new WaitsForMove(
@@ -464,6 +469,7 @@ export class DepositMonitor {
     // Moving past a range nobody can read any more is written at once, with the event that says so: never only in memory.
     const writeDue =
       result.unchecked !== undefined ||
+      result.balances !== undefined ||
       result.deposits.length > 0 ||
       stored === null ||
       Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
@@ -476,8 +482,10 @@ export class DepositMonitor {
     const own = new Map<string, ExecutionRow>();
     let gap: ScanGap | null = null;
     const rows = this.store.transaction(() => {
-      const claimed = result.unchecked ? walletClaims(this.store, wallet.id) : new Map<string, bigint>();
-      const flying = result.unchecked ? flyingOn(this.store, wallet.id) : new Map<string, bigint>();
+      const lost = result.unchecked
+        ? { from: result.unchecked.from.toString(), to: result.unchecked.to.toString() }
+        : result.balances && this.uncomparedGap(wallet.id);
+      const claimed = lost ? walletClaims(this.store, wallet.id) : new Map<string, bigint>();
       const out: DepositRow[] = [];
       // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
       const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
@@ -536,8 +544,11 @@ export class DepositMonitor {
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);
-      gap = result.unchecked ? gapOf(wallet.id, result.unchecked, claimed, (a) => (flying.get(a) ?? 0n) > 0n) : null;
-      if (gap) addScanGap(this.store, gap);
+      if (lost) {
+        const found = gapOf(wallet.id, lost, result.balances, claimed, flyingOn(this.store, wallet.id));
+        addScanGap(this.store, found);
+        if (result.unchecked && found.above.length + found.unclear.length > 0) gap = found; // one compared later was told already
+      }
       return out;
     });
     if (gap) await this.warnUnchecked(wallet, gap);
@@ -566,11 +577,19 @@ export class DepositMonitor {
     return e && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "forward") ? e : null;
   }
 
+  /** The wallet's lost blocks whose balances were never compared, once nothing of it is or just was in motion. */
+  private uncomparedGap(walletId: string): ScanGap | undefined {
+    const gap = scanGaps(this.store).find((g) => g.walletId === walletId && g.kind === undefined && g.unclear.includes(null));
+    if (!gap || flyingOn(this.store, walletId).size > 0) return undefined;
+    const since = new Date(Date.now() - SETTLED_FOR_MS).toISOString();
+    return this.store.db.prepare("SELECT 1 FROM executions WHERE wallet_id = ? AND updated_at > ? LIMIT 1").get(walletId, since) ? undefined : gap;
+  }
+
   /**
-   * What a wallet held of an asset where its scan stands, for a funding: money that arrived after it is a deposit the scan will credit,
-   * and must not be credited from the balance as well. Fixed at the call, before the balance is read. The answer is null while that can't
-   * be told: before the first scan, or when money may have left since, which would hide as much that arrived. No answer at all (null
-   * instead of a function): the driver keeps no such positions.
+   * What of a balance the wallet's scan has seen, for a funding: money that arrived after it is a deposit the scan will credit, and must
+   * not be credited from the balance as well. Fixed at the call, before the balance is read. The answer is null while that can't be told
+   * (ChainDriver.getScannedBalance), and before the first scan. No answer at all (null instead of a function): the driver keeps no such
+   * positions.
    */
   scannedBalance(wallet: WalletRow): ((asset: string, balance: bigint) => Promise<bigint | null>) | null {
     const driver = this.chains.get(wallet.chain);

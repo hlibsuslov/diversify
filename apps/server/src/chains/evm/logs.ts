@@ -100,6 +100,19 @@ export class TransferLogs {
     });
   }
 
+  /** The head, of the first node that has one; remembered, so that reading logs up to it asks that node for nothing more. */
+  async getHead(): Promise<bigint> {
+    let failure: unknown;
+    for (const node of this.nodes)
+      try {
+        node.head = await node.getHead();
+        return node.head;
+      } catch (err) {
+        failure ??= err;
+      }
+    throw failure;
+  }
+
   /** The highest block any node has: one that lags must not decide what "now" is. */
   async highest(): Promise<bigint> {
     const heads = await Promise.allSettled(this.nodes.map((n) => n.getHead()));
@@ -113,19 +126,21 @@ export class TransferLogs {
   }
 
   /**
-   * The logs of one range. A node that answers for every token comes before one that answers only for the watched ones, whose answer
-   * counts when no node is known to have the rest. Throws LogRangeError when the range must be asked in shorter pieces.
+   * The logs of one range. The nodes that answer for every token come before those that answer only for the watched ones, whose answer
+   * counts when none is known to have the rest: while all that are fail, the range is read later. Throws LogRangeError when the range
+   * must be asked in shorter pieces. `token` is named besides the watched ones.
    */
-  async read(wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
+  async read(wallet: Address, from: bigint, to: bigint, token?: Address): Promise<TransferLog[]> {
     let gone: unknown;
     let outage: unknown;
     let shorter: LogRangeError | undefined;
     let watchedOnly: TransferLog[] | undefined;
+    let full: unknown; // why a node that has every token didn't answer: a range that is too long, before anything else
     for (const node of [...this.nodes.filter((n) => !n.filtered), ...this.nodes.filter((n) => n.filtered)]) {
       if (node.refusedAt !== null && Date.now() - node.refusedAt < REFUSED_FOR_MS) continue;
-      if (node.filtered && watchedOnly) continue;
+      if (node.filtered && (watchedOnly || full)) continue;
       try {
-        const logs = await this.readFrom(node, wallet, from, to);
+        const logs = await this.readFrom(node, wallet, from, to, token);
         if (!node.filtered) return logs;
         watchedOnly ??= logs;
       } catch (err) {
@@ -134,13 +149,14 @@ export class TransferLogs {
         else if (refusal === "gone") gone ??= err;
         else if (refusal === "outage" || node.serves) outage ??= err;
         else node.refusedAt = Date.now(); // it refused one block, or the method itself
-        // It has the other tokens too: they are read from it later, never left out.
-        if (node.full && refusal !== "gone") {
-          if (err instanceof LogRangeError) throw err;
-          throw new Error(rpcReason(err), { cause: err });
-        }
+        // One block proves nothing of an unknown node (see `full`), so it is not worth cutting the range down to that.
+        if (err instanceof LogRangeError) {
+          if ((node.full || (!node.filtered && err.span > 1n)) && !(full instanceof LogRangeError && full.span >= err.span)) full = err;
+        } else if (node.full && refusal !== "gone") full ??= err;
       }
     }
+    if (full instanceof LogRangeError) throw full;
+    if (full) throw new Error(rpcReason(full), { cause: full });
     if (watchedOnly) return watchedOnly;
     if (shorter) throw shorter;
     // While a node that may keep them is down, nobody can say the logs are gone.
@@ -150,13 +166,13 @@ export class TransferLogs {
     throw new Error("No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources");
   }
 
-  private async readFrom(node: LogNode, wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
+  private async readFrom(node: LogNode, wallet: Address, from: bigint, to: bigint, token?: Address): Promise<TransferLog[]> {
     const blocks = to - from + 1n;
     if (node.span !== null && blocks > node.span) throw new LogRangeError(node.span);
     try {
       if (node.head < to) node.head = await node.getHead();
       if (node.head < to) throw new Error(`The node is at block ${node.head}, behind ${to}`);
-      const logs = await this.ask(node, wallet, from, to);
+      const logs = await this.ask(node, wallet, from, to, token);
       // Of a block being replaced, or not of what was asked: nothing in such an answer is believed.
       if (logs.some((l) => l.removed || l.blockNumber < from || l.blockNumber > to)) throw new Error("The node's logs are not of the blocks asked for");
       node.refusedAt = null;
@@ -176,7 +192,7 @@ export class TransferLogs {
    * Many public nodes reject a query without a contract filter. A node that does is asked for the watched tokens only (stablecoins,
    * wrapped native, the strategies' trigger tokens), so their deposits are still seen; the others keep the catch-all query.
    */
-  private async ask(node: LogNode, wallet: Address, from: bigint, to: bigint): Promise<TransferLog[]> {
+  private async ask(node: LogNode, wallet: Address, from: bigint, to: bigint, token?: Address): Promise<TransferLog[]> {
     if (!node.filtered) {
       try {
         const logs = await node.getLogs(undefined, wallet, from, to);
@@ -190,7 +206,7 @@ export class TransferLogs {
         // Which of the two is wrong, the missing filter or the range, shows when the filtered query answers or not.
       }
     }
-    const logs = await node.getLogs(this.watched(), wallet, from, to);
+    const logs = await node.getLogs(token ? [...this.watched(), token] : this.watched(), wallet, from, to);
     node.filtered = true;
     return logs;
   }

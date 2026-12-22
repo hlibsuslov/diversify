@@ -19,7 +19,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   short range limit are asked in smaller pieces.
 - One wallet that can't be read no longer makes its whole chain look broken, and a failing scan is reported once, not every minute.
 - "Use wallet balance" and one-time runs leave out money that has just arrived and is about to be credited as a deposit, so it can't be
-  credited twice. If money also left the wallet since the last scan, they ask you to try again in a moment.
+  credited twice. When that can't be told yet, they ask you to try again in a few minutes.
 - A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
   What is left of them is shown in the Books window until you use or dismiss it.
 - While a move between chains is unfinished, the scan of its wallets does not skip blocks nobody can read: the Books window names the

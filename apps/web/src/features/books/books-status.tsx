@@ -221,6 +221,7 @@ function StuckRow({ group, onSettle, onLeave }: { group: StuckOperation[]; onSet
     >
       {amount === null && s.symbol ? `${s.symbol}: ` : null}
       {t(`books.reason.${s.reason}`)}
+      {s.reason === "deposits_unchecked" && s.detail ? ` · ${t("books.blocks", { range: s.detail.replace("-", "–") })}` : null}
       <span className="inline-flex items-center gap-1 whitespace-nowrap">
         &nbsp;·
         <ClockIcon className="size-3" aria-hidden="true" />

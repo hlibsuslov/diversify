@@ -119,7 +119,9 @@ export async function fundingSources(app: App, s: StrategyRow, spending: string 
     });
   }
   // Read now, so that the next try finds it done: an idle wallet's turn may be minutes away.
-  if (behind) void app.monitor.tick(w.chain).catch(() => undefined);
+  // Not one whose scan is failing: it is asked again at its own, growing pace.
+  if (behind && !app.monitor.scanHealth().some((h) => h.chain === w.chain && h.error && (h.walletId ?? w.id) === w.id))
+    void app.monitor.tick(w.chain).catch(() => undefined);
   if (spending !== null) assertRead(out[0]);
   return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
 }

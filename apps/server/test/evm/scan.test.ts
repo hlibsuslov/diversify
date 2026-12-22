@@ -357,6 +357,25 @@ describe("scanDeposits: logs no node keeps", () => {
     expect(deposits.map((d) => d.amount)).toEqual([5n]);
   });
 
+  it("gets past an oldest block that moves on with every read, in ranges of one block", async () => {
+    const chain = emptyChain();
+    chain.logs.push({ token: TOKEN_A, txHash: hash(1), logIndex: 0, blockNumber: 10_040n, from: OTHER, amount: 5n });
+    chain.senders.set(hash(1), OTHER);
+    const { source } = fakeSource(chain);
+    const read = source.getTransferLogs.bind(source);
+    source.logSpan = () => 1n;
+    let oldest = 10_000n;
+    source.getTransferLogs = async (wallet, from, to) => {
+      if (from < oldest) throw new LogsGoneError(new Error("pruned"));
+      if (from === oldest) oldest += 1n;
+      return read(wallet, from, to);
+    };
+    const result = await scanDeposits(source, options({ scanNative: false }), WALLET, "0", 11_000n);
+    expect(Number(result.cursor)).toBeGreaterThan(10_040);
+    expect(result.unchecked!.to).toBeLessThan(10_010n);
+    expect(result.deposits.map((d) => d.amount)).toEqual([5n]);
+  });
+
   it("leaves out only blocks that are gone when the nodes' oldest block moves on meanwhile", async () => {
     const chain = emptyChain();
     chain.logs.push({ token: TOKEN_A, txHash: hash(1), logIndex: 0, blockNumber: 10_005n, from: OTHER, amount: 5n });

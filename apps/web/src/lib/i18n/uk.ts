@@ -313,6 +313,7 @@ export const uk: typeof en = {
       orphaned: "Не повернулося до стратегії після невдалої купівлі",
       shortfall: "Бракує на гаманці",
     },
+    blocks: "блоки {range}",
     reason: {
       outcome_unknown: "Надіслано, але невідомо, чи виконано",
       unconfirmed: "Надіслано, досі не підтверджено",

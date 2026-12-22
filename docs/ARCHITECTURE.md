@@ -246,8 +246,8 @@ once; what a node says of its first block counts only at the end of those looks)
 
 EVM nodes differ in the logs they serve, so token logs are asked of each node by itself (`chains/evm/logs.ts`): one that serves none is
 left out, one with a range limit is asked in smaller pieces, and a node that is down is never taken for one that lost the blocks (only
-words that say so count, never a 5xx or 429). A node that answers for every token comes before one that answers only for named tokens,
-and while it is down the scan waits for it. One scan reads at most 50 ranges, and the cursor never passes a block whose token logs were
+words that say so count, never a 5xx or 429). The nodes that answer for every token come before those that answer only for named tokens,
+in shorter ranges if they want them, and while all of them are down the scan waits. One scan reads at most 50 ranges, and the cursor never passes a block whose token logs were
 not read. An answer counts only from a node that has the end of the range, and only if every log is of a block in it. When
 no configured node keeps the logs of a range any more, the scan finds the oldest block they still answer for, reads from there to the
 safe height, and compares what the wallet held at that height with the books. If they explain every watched token exactly, nothing
@@ -257,11 +257,15 @@ taken with "Use wallet balance" or the owner dismisses that coin. A coin is list
 an open trade has a claim on it, because that can hide a deposit. While the wallet is a side of a live transfer between chains that is not
 delivered or failed (`openMoveOn`), the scan leaves no block out: the payout or refund may be in them, and no balance tells it from a
 deposit. The scan stays where it is, the wallet's money can't be funded from its balance, and the stuck list names the wallet, the transfer
-and what to do (`scan_waits_transfer`); once the transfer is over the rule above applies. Nodes with short ranges take several scans to reach the tip: the range is then recorded
-without amounts. A funding never takes money that landed after the scan's position, because the scan will credit it: it takes no more
-than the wallet held there, and that asset alone is refused (`deposits_unread`) before the first scan, when the nodes are behind the
-scan's height or don't agree on the balance at the head, or when the wallet (a vault: its operator or owner)
-sent a transaction since, because equal amounts out and in leave no trace in a balance. What the books claim is compared again in the transaction that credits the money. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
+and what to do (`scan_waits_transfer`); once the transfer is over the rule above applies. When the scan needs several steps to
+reach the tip (short ranges), or no node keeps the state at the safe height, it goes on: the range is recorded without amounts and
+compared by a later scan at the tip, once no trade of the wallet is open or ended in the last ten minutes.
+
+A funding never takes money that landed after the scan's position, because the scan will credit it: what the token logs show since
+then is left out. For the coin, which has no logs, it takes no more than the wallet held there, and nothing when the wallet (a vault:
+its operator or owner) sent a transaction since, because equal amounts out and in leave no trace in a balance. An asset is refused
+alone (`deposits_unread`) before the first scan, when the scan is far behind, or when the nodes are behind it or don't agree on the
+balance at the head. What the books claim is compared again in the transaction that credits the money. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
 trigger tokens); a token nobody watches is not noticed there. The coin is not affected: its blocks stay readable.
 
 Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 blocks of logs (75 minutes) and

@@ -57,6 +57,8 @@ for (const width of [1280, 360]) {
 
     const gap = items.filter({ hasText: t("books.reason.deposits_unchecked") });
     await expect(gap).toContainText("25 USDC");
+    await expect(gap).toContainText(t("books.blocks", { range: "140452394–140850000" }));
+    await page.screenshot({ path: info.outputPath("blocks.png") });
     await gap.getByRole("button", { name: t("books.action.dismiss") }).click();
     await expect(gap).toHaveCount(0);
     await expect(dialog).toContainText(tPlural("books.stuck", 4));
