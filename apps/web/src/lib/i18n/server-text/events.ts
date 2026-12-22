@@ -275,11 +275,21 @@ export const EVENTS: ServerTextTable = [
     "На {wallet} надійшло {n} {coin} без видимого переказу. Їх не інвестовано: додайте їх до стратегії вручну.",
     "{n} {coin} arrived on {wallet} without a visible transfer. It is not invested: add it to the strategy by hand.",
   ],
+  [
+    "{amount:name} on {wallet} was first seen more than {n:num} h after it arrived, so it is not invested by itself: use 'Use wallet balance' to invest it",
+    "{amount} на {wallet}: депозит помічено пізніше ніж за {n} год. Його не інвестовано: натисніть «Використати баланс гаманця» у стратегії.",
+    "{amount} on {wallet} was seen more than {n} h late. It is not invested: press Use wallet balance in the strategy.",
+  ],
   ["{kind:say} on {wallet}: {n:num} {token} (~{usd:usd})", "{kind} на {wallet}: {n} {token} (~{usd})"],
   ["{kind:say} on {wallet}: {n:num} {token}", "{kind} на {wallet}: {n} {token}"],
   ["Deposit", "Депозит"],
 
   // ---- strategies, baskets, runs
+  [
+    "A confirmed buy had no transfer to its recipient; created it now",
+    "Куплене не було надіслано отримувачу після перезапуску: переказ створено",
+    "A bought token was not sent to its recipient after a restart: the transfer is created now",
+  ],
   ["Strategy '{strategy}' archived: its last buys settled", "Стратегію «{strategy}» перенесено до архіву: останні купівлі завершено"],
   ["Strategy '{strategy}' archived", "Стратегію «{strategy}» перенесено до архіву"],
   [

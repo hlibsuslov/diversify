@@ -1108,6 +1108,8 @@ export const Deposit = z.object({
    * `moveId` is the transfer it belongs to; null while a transfer is under way and this can't be told apart from a deposit yet.
    */
   lane: z.object({ moveId: z.string().nullable() }).optional(),
+  /** First seen later than the owner's limit (maxDepositAgeSec): on the wallet, free, and not invested by itself. */
+  tooOld: z.boolean().optional(),
   /** In lists (the deposits page, the activity feed); left out when no strategy took from it or it has no price. */
   summary: DepositSummary.optional(),
 });

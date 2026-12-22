@@ -185,7 +185,7 @@ export const uk: typeof en = {
       skipped: "Пропущено",
       cancelled: "Скасовано",
     },
-    deposit: { pending: "Очікує", confirmed: "Підтверджено", ignored: "Проігноровано" },
+    deposit: { pending: "Очікує", confirmed: "Підтверджено", ignored: "Проігноровано", tooOld: "Не інвестовано" },
     risk: { unchecked: "Не перевірено", none: "Позначок немає", flags: "{count} позначка | {count} позначки | {count} позначок" },
     note: {
       freezeAuthority: "Емітент може заморозити",
@@ -3910,6 +3910,7 @@ export const uk: typeof en = {
       },
     },
     details: {
+      tooOld: "Депозит помічено запізно, тож його не інвестовано. Натисніть «Використати баланс гаманця» у стратегії.",
       from: "Звідки",
       to: "Куди",
       steps: "Кроки",

@@ -115,7 +115,8 @@ const EXECUTION_LOOK: Partial<Record<ExecutionStatus, StatusLook>> = {
   skipped: { tone: "neutral", icon: BanIcon, label: "status.execution.skipped" },
   cancelled: { tone: "neutral", icon: BanIcon, label: "status.execution.cancelled" },
 };
-const DEPOSIT_LOOK: Partial<Record<DepositStatus, StatusLook>> = {
+const DEPOSIT_LOOK: Partial<Record<DepositStatus | "too_old", StatusLook>> = {
+  too_old: { tone: "warning", icon: TriangleAlertIcon, label: "status.deposit.tooOld" },
   pending: { tone: "info", icon: ClockIcon, label: "status.deposit.pending" },
   ignored: { tone: "neutral", icon: BanIcon, label: "status.deposit.ignored" },
 };
@@ -135,7 +136,7 @@ const DONE: Record<"execution" | "deposit" | "batch", StatusLook> = {
 
 /** Done needs no word in a row: only what is not finished, or did not work, gets a tag. With `done`, a finished one gets one too. */
 export const executionLook = (status: ExecutionStatus, done = false) => EXECUTION_LOOK[status] ?? (done && status === "confirmed" ? DONE.execution : null);
-export const depositLook = (status: DepositStatus, done = false) => DEPOSIT_LOOK[status] ?? (done && status === "confirmed" ? DONE.deposit : null);
+export const depositLook = (status: DepositStatus | "too_old", done = false) => DEPOSIT_LOOK[status] ?? (done && status === "confirmed" ? DONE.deposit : null);
 export const healthLook = (health: BatchHealth, done = false) => HEALTH_LOOK[health] ?? (done && health === "completed" ? DONE.batch : null);
 
 /**

@@ -170,3 +170,30 @@ describe("strategies on one wallet never promise more than a deposit", () => {
     expect((await call("PUT", `/api/strategies/${b.id}`, { ...input, enabled: true, percentBps: 9500 })).status).toBe(409);
   });
 });
+
+describe("a deposit first seen after the age limit", () => {
+  it("is not invested by itself, and the owner is told so instead of 'Deposit'", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, { triggerAssets: [mUSD] });
+    const at = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(at - 25 * 3_600_000);
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(10));
+    vi.mocked(Date.now).mockRestore();
+    await app.monitor.tick("mock");
+
+    expect(app.store.openCredits(s.id)).toEqual([]);
+    const { items } = (await call<{ items: { tooOld?: boolean; status: string; amount: string }[] }>("GET", "/api/deposits")).body;
+    expect(items[0]).toMatchObject({ status: "ignored", tooOld: true, amount: usd(10).toString() });
+    const told = app.store.listEvents({ limit: 100 }).filter((e) => e.type.startsWith("deposit") && (e.data as { depositId?: string }).depositId);
+    expect(told.filter((e) => e.message.includes("mUSD"))).toMatchObject([
+      {
+        type: "deposit.too_old",
+        level: "warn",
+        message: "10 mUSD on Deposits was first seen more than 24 h after it arrived, so it is not invested by itself: use 'Use wallet balance' to invest it",
+      },
+    ]);
+    // What it says to do works: the money is free on the wallet.
+    const funding = (await call<{ asset: string; available: string }[]>("GET", `/api/strategies/${s.id}/funding`)).body;
+    expect(funding.find((f) => f.asset === mUSD)?.available).toBe(usd(10).toString());
+  });
+});

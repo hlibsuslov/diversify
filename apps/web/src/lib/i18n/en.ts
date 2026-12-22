@@ -186,7 +186,7 @@ export const en = {
       skipped: "Skipped",
       cancelled: "Cancelled",
     },
-    deposit: { pending: "Pending", confirmed: "Confirmed", ignored: "Ignored" },
+    deposit: { pending: "Pending", confirmed: "Confirmed", ignored: "Ignored", tooOld: "Not invested" },
     risk: { unchecked: "Not checked", none: "No flags", flags: "{count} flag | {count} flags" },
     note: {
       freezeAuthority: "Issuer can freeze",
@@ -3898,6 +3898,7 @@ export const en = {
       },
     },
     details: {
+      tooOld: "It was seen too late to be invested by itself. Press Use wallet balance in the strategy.",
       from: "From",
       to: "To",
       steps: "Steps",

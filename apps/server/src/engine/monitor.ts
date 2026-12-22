@@ -6,7 +6,7 @@ import type { ScanResult } from "../chains/types.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
-import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
+import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy, TOO_OLD_NOTE } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
 import { toDepositView } from "./trace.ts";
@@ -398,16 +398,17 @@ export class DepositMonitor {
       // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
       const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
       for (const d of result.deposits) {
-        const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
         // The output of one of our own buys or forwards (a direct delivery to this wallet, or a forward from another of ours) is
         // not money that arrived: planning it would buy with what a buy just delivered, and again with that, in a chain.
         const ours = this.ownDelivery(wallet.chain, d.txHash);
         // The fill or the refund of a lane transfer whose transaction the engine already knows: not money that arrived either.
         const laneOp = ours ? null : laneOpPaidBy(this.store, d.txHash);
-        const ignored = stale || ours !== null || laneOp !== null;
         const asset = normalizeAsset(wallet.chain, d.asset);
         // Otherwise it waits (status pending, noted) until the transfer learns which transaction paid it, then is released or ignored.
-        const held = !ignored && holds.has(holdKey(wallet.id, asset));
+        // Whatever its age: an old one marked ignored here could never be settled as the transfer's money.
+        const held = ours === null && laneOp === null && holds.has(holdKey(wallet.id, asset));
+        const stale = !held && d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
+        const ignored = stale || ours !== null || laneOp !== null;
         const row = this.store.insertDeposit({
           chain: wallet.chain,
           walletId: wallet.id,
@@ -424,7 +425,7 @@ export class DepositMonitor {
             : laneOp
               ? `lane:${laneOp}`
               : stale
-                ? "Older than the max deposit age when first seen"
+                ? TOO_OLD_NOTE
                 : held
                   ? HELD_NOTE
                   : null,
@@ -553,7 +554,7 @@ export class DepositMonitor {
       if (d?.status === "pending") continue;
       this.held!.delete(id);
       const wallet = d && this.store.getWallet(d.walletId);
-      if (d && wallet && d.status === "confirmed") await this.announce(wallet, d);
+      if (d && wallet && (d.status === "confirmed" || d.note === TOO_OLD_NOTE)) await this.announce(wallet, d);
     }
   }
 
@@ -574,6 +575,16 @@ export class DepositMonitor {
         "info",
         "monitor.lane_arrival",
         `${amount} arrived on ${wallet.label} ${view.lane.moveId ? "from your own move between chains" : "while a move between chains is under way"}; not counted as a deposit`,
+        { depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash },
+      );
+      return;
+    }
+    if (view.tooOld) {
+      const hours = Math.round(this.store.getSettings().maxDepositAgeSec / 360) / 10;
+      this.bus.log(
+        "warn",
+        "deposit.too_old",
+        `${amount} on ${wallet.label} was first seen more than ${hours} h after it arrived, so it is not invested by itself: use 'Use wallet balance' to invest it`,
         { depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash },
       );
       return;

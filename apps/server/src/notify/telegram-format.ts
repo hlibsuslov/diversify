@@ -104,6 +104,23 @@ export function depositMessage(items: DepositItem[], now: Date): OutMessage {
   };
 }
 
+/** Deposits first seen too late to be invested by themselves: the owner has to act, so it is not silent. */
+export function lateDepositMessage(items: DepositItem[], now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("⚠️", items.length === 1 ? "Late deposit: not invested" : `${items.length} late deposits: not invested`),
+      capped(
+        items,
+        (d) =>
+          `• <b>${esc(d.amount)} ${esc(d.symbol)}</b> (${esc(usd(d.usdValue))}) → ${esc(d.walletLabel)} · ${esc(d.chainName)}${d.txUrl ? ` · ${link(d.txUrl, "tx")}` : ""}`,
+      ),
+      "Seen too long after arriving, so nothing is bought with it by itself. To invest it: panel → Strategies → Use wallet balance.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
 export interface BatchLeg {
   symbol: string;
   weightPct: number | null;

@@ -45,6 +45,7 @@ import {
   gasNeed,
   dailySummaryMessage,
   depositMessage,
+  lateDepositMessage,
   failuresMessage,
   helpMessage,
   hhmm,
@@ -843,6 +844,12 @@ export class TelegramBot {
         if (on.deposits && depositId) this.burst("deposits", depositId, (ids) => this.renderDeposits(ids));
         return;
       }
+      case "deposit.too_old": {
+        // Told whatever the settings for deposits: nothing happens to this money until the owner acts.
+        const depositId = id("depositId");
+        if (depositId) this.burst("deposits.too_old", depositId, (ids) => this.renderDeposits(ids, lateDepositMessage));
+        return;
+      }
       case "scheduler.batch": {
         const batchId = id("batchId");
         if (on.batches && batchId) await this.notify(await this.renderBatch(batchId));
@@ -1013,7 +1020,7 @@ export class TelegramBot {
     for (const key of [...this.bursts.keys()]) await this.flushBurst(key);
   }
 
-  private async renderDeposits(ids: string[]): Promise<OutMessage | null> {
+  private async renderDeposits(ids: string[], message = depositMessage): Promise<OutMessage | null> {
     const items: DepositItem[] = [];
     for (const id of ids) {
       const d = this.deps.store.getDeposit(id);
@@ -1030,7 +1037,7 @@ export class TelegramBot {
         simulated: d.simulated,
       });
     }
-    return items.length ? depositMessage(items, this.now()) : null;
+    return items.length ? message(items, this.now()) : null;
   }
 
   private async renderBatch(batchId: string): Promise<OutMessage | null> {
