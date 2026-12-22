@@ -365,6 +365,48 @@ describe("a token whose only venue takes no order under $1", () => {
     expect(keptFor(s, OIL)).toBeLessThan(0.25);
   });
 
+  describe("a rotation, its limits and edits of its baskets", () => {
+    const basketOf = (name: string, items: { token: string; weightBps: number; chain?: string }[]) =>
+      api<{ id: string }>("POST", "/api/baskets", { name: `${name}${++seq}`, chain: "mock", items });
+    const put = async (id: string, items: { token: string; weightBps: number }[]) => {
+      const res = await server.inject({ method: "PUT", url: `/api/baskets/${id}`, payload: { name: "Edited", chain: "mock", items } });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    const rotation = (ids: string[], anchor: string) => ({ allocation: { mode: "rotation", period: "day", basketIds: ids, anchor } });
+    const NOON = "2026-12-21T12:00:00Z";
+    const day = (n: number) => vi.setSystemTime(Date.parse(NOON) + n * 86_400_000);
+    /** Makes what is kept for a token enough for a buy, with the coins to back it. */
+    const fill = (w: Wallet, s: Strategy, token: string, amount: number) => {
+      app.chains.mock.injectDeposit(w.address, mUSD, usd(amount));
+      const c = app.store.openCredits(s.id).find((x) => x.reservedFor === token)!;
+      app.store.db.prepare("UPDATE credits SET amount = ? WHERE id = ?").run(usd(amount).toString(), c.id);
+    };
+    beforeEach(() => void vi.useFakeTimers({ now: Date.parse(NOON), toFake: ["Date"] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("never buys a token taken out of another basket while the plan was being made; its money is free at once", async () => {
+      const [a, b] = [await basketOf("A", [{ token: C, weightBps: 10_000 }]), await basketOf("B", WEIGHTS)];
+      const { w, s } = await setup(rotation([b.id, a.id], "2026-12-21T00:00:00.000Z"));
+      await deposit(w, s, 5);
+      day(1);
+      fill(w, s, GOLD, 1.2);
+      const fee = vi.spyOn(app.chains.mock, "estimateSwapFee");
+      let edited = false;
+      fee.mockImplementation(async () => {
+        if (!edited) {
+          edited = true;
+          await put(b.id, [{ token: A, weightBps: 10_000 }]);
+        }
+        return coin(0.0008);
+      });
+      await settle(s);
+      expect(edited).toBe(true);
+      expect(executions(s).filter((e) => e.assetOut === GOLD)).toEqual([]);
+      expect(keptFor(s, GOLD)).toBe(0);
+      expect((spentOn(s).get(C) ?? 0) + potOf(s)).toBeGreaterThan(1.2);
+    });
+  });
+
   it("a refusal counts for the size and the limit it was judged by, and a premium says nothing about the route", async () => {
     const { s } = await setup();
     const row = app.store.getStrategy(s.id)!;

@@ -57,6 +57,8 @@ export interface BatchPlan {
   basketId: string;
   /** The basket's items as this plan read them: if the basket is edited while the plan waits on prices and fees, the plan is dropped. */
   basketItems: string;
+  /** configFingerprint when planning began, every basket of a rotation included: money kept for a token follows them all. */
+  configuration: string;
   totalUsd: number | null;
   feeEstimateUsd: number | null;
   /** The smallest leg the fee limit and the minimum trade allow, USD; null when it can't be told (no prices) or there is none. */
@@ -114,6 +116,8 @@ export interface BatchPlan {
    */
   feeBudgetUsd?: number;
 }
+
+type PlanDraft = Omit<BatchPlan, "configuration">;
 
 /** What a buy of one token has to be worth right now, from the network fee (see AssetMinimum in @diversify/shared). */
 export interface TokenMinimums {
@@ -694,6 +698,13 @@ export class BatchScheduler {
    * reserved for a token no longer in the basket is free again.
    */
   private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational = false): Promise<BatchPlan | string> {
+    // Read before anything is waited for: commitBatch compares it with what holds by then.
+    const configuration = configFingerprint(this.store, s);
+    const plan = await this.planPot(s, group, force, ownerForced, informational);
+    return typeof plan === "string" ? plan : { ...plan, configuration };
+  }
+
+  private async planPot(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational: boolean): Promise<PlanDraft | string> {
     const keep = s.unavailableFunds !== "redistribute";
     // Money an earlier plan kept for a token is that token's only while the plan's configuration holds (replan.ts): after a change
     // of basket, weights or rules it is free money again, split by the current configuration.
@@ -920,7 +931,7 @@ export class BatchScheduler {
     ownerForced: boolean,
     keep: boolean,
     reserved: CreditRow[] = [],
-  ): Promise<BatchPlan | string> {
+  ): Promise<PlanDraft | string> {
     const usd = group.usd;
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
@@ -1479,7 +1490,8 @@ export class BatchScheduler {
     this.store.transaction(() => {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
-      if (JSON.stringify(laneBasket(this.store, s, plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      // Any basket of a rotation counts: money kept for a token of another one than today's is spent too.
+      if (configFingerprint(this.store, s) !== plan.configuration) throw new Error("Basket changed while planning; will retry");
       // The same for the strategy's own configuration: a batch is never written down for settings that no longer hold. A lane is
       // compared as the lane it is: the strategy's stored row is not what the lane's plan was made on.
       const current = refreshLane(this.store, s);
@@ -1491,6 +1503,8 @@ export class BatchScheduler {
       const open = new Map(this.potCredits(s).map((c) => [c.id, c]));
       for (const c of spent) {
         const whole = open.get(c.id);
+        // Kept for another token, or let go, since the plan was made.
+        if (whole && whole.reservedFor !== c.reservedFor) throw new Error("Pot changed while planning; will retry");
         const rest = whole ? BigInt(whole.amount) - BigInt(c.amount) : 0n;
         if (rest <= 0n) continue;
         this.store.addCredit({

@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (money kept for a token)
+
+- A token taken out of a basket that a rotation doesn't use today can no longer be bought from money kept for it when the edit lands
+  while the batch is being planned; that money is free again at once.
+
 ### Changed (notifications)
 
 - **One pop-up per operation.** A deposit (several at once share one), a finished batch (what was bought, not each buy), money that
