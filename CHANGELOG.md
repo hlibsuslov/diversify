@@ -125,6 +125,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - **A deposit buys on the chain it lands on while "Moves between chains" is off**, and a new strategy starts with it off. Money set aside
   for another chain by a strategy that is off is freed. Existing strategies keep their settings. ADR 0011.
+- **A second chain starts with moves off.** An edit of a basket or strategy that takes a strategy from one chain to several turns its
+  "Moves between chains" off; the answer names it in `movesTurnedOff`, and the owner turns it on afterwards. ADR 0011.
+- **Moves between chains, review fixes.** The switch is checked again right before the key signs, and a signed transaction never sent is
+  dropped when it goes off. A move's cost uses a price at most 15 minutes old and the fee that will be signed (`costUsd`, `costPct` in
+  the quote). A cancelled withdrawal no longer brings back a settled debt.
 - **Why money for another chain waits is the engine's own last answer** (a quote over the limit, no answer from the provider, a cap, the
   vault), with a code, figures and a time, in the panel's data, the API and MCP; it survives a restart.
 - **The bridge fee limit covers the network fee too**: a transfer between a strategy's chains moves only when everything it costs fits.

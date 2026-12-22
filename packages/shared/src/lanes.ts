@@ -277,14 +277,17 @@ export function planOwed(
         usd,
         minTransferUsd: min,
         reason:
-          min === null
-            ? `Moving it costs more than ${maxFeePct}% at any size`
-            : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the limit is ${maxFeePct}%`,
+          // Less than the smallest sum shown (a remainder of netting): its share of the cost says nothing.
+          usd === 0
+            ? "Too little to move"
+            : min === null
+              ? `Moving it costs more than ${maxFeePct}% at any size`
+              : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the bridge fee limit (Settings › Cross-chain) is ${maxFeePct}%`,
         wait: waitRecord(min === null ? "noRoute" : "size", {
           haveUsd: usd,
           needUsd: min,
           costUsd: round(cost),
-          costPct: round(pct, 3),
+          costPct: usd === 0 ? null : round(pct, 3),
           limitPct: maxFeePct,
         }),
       });

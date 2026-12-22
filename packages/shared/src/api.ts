@@ -507,7 +507,13 @@ export const BasketInput = z.object({
     }, "A token can be listed once, as an item or as one alternative"),
 });
 export type BasketInput = z.infer<typeof BasketInput>;
-export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
+/**
+ * In the answer to an edit only: the strategies it took from one chain to several, whose "Moves between chains" it turned off (ADR 0011).
+ * Left out when there are none.
+ */
+export const MovesTurnedOff = z.array(z.object({ strategyId: Id, name: z.string() }));
+
+export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso, movesTurnedOff: MovesTurnedOff.optional() });
 export type Basket = z.infer<typeof Basket>;
 
 /** One saved edit of a basket's tokens or weights: what it held before and what it holds now. Tokens are addresses; names come from the catalog. */
@@ -824,6 +830,7 @@ export const Strategy = StrategyInput.extend({
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
+  movesTurnedOff: MovesTurnedOff.optional(),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,

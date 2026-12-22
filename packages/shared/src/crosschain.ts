@@ -178,6 +178,9 @@ export const BridgeLanePlan = z.object({
     quotedAt: z.number().int(),
     /** The origin network fee counted against the owner's limit, USD (ADR 0011); absent from transfers made before it was counted. */
     networkFeeUsd: z.number().optional(),
+    /** What the move costs in all, that fee included, USD and % of the amount: the figure held against the owner's limit. Absent like it. */
+    costUsd: z.number().optional(),
+    costPct: z.number().optional(),
     raw: z.unknown(),
   }),
 });

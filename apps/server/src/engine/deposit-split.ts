@@ -6,7 +6,7 @@ export interface SplitCredit {
   amount: string;
   /** null: the lane it landed on; `cash`; another lane's chain; `released:<x>`: a reservation given back to the lane it landed on. */
   reservedForLane: string | null;
-  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy); `withdraw:<execution>`; `withdraw-fee:<execution>` (coin a reverted withdrawal paid its fee with); `withdraw-sent:<execution>` (found sent by the owner). */
+  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy); `released:<strategy>` (freed when it closed); `withdraw:<execution>`; `withdraw-fee:<execution>` (coin a reverted withdrawal paid its fee with); `withdraw-sent:<execution>` (found sent by the owner). */
   batchId: string | null;
 }
 
@@ -118,7 +118,7 @@ export function piecesOf(c: SplitCredit, ctx: Pick<SplitContext, "chain" | "dust
   if (lane === CASH) return one(ctx.chain, "cash");
   const chain = lane === null ? ctx.chain : (lane as ChainKey);
   if (batch === null) return one(chain, lane === null ? "scheduled" : "held");
-  if (batch.startsWith("transfer:")) return one(chain, "closed");
+  if (batch.startsWith("transfer:") || batch.startsWith(RELEASED)) return one(chain, "closed");
   if (batch.startsWith(LANE_BATCH)) {
     const t = ctx.transfer(batch.slice(LANE_BATCH.length));
     if (t?.shares) return cut(amount, t.shares, sumOf(t.shares), chain, "untraced");
@@ -127,6 +127,7 @@ export function piecesOf(c: SplitCredit, ctx: Pick<SplitContext, "chain" | "dust
     if (t && UNSENT.includes(t.state)) return [{ chain, status: "held", amount, reason: NOT_SENT, ...(t.state === "PLANNED" ? { asks: true } : {}) }];
     return one(chain, t && STOPPED.includes(t.state) ? "stopped" : "in_transit");
   }
+  if (batch.includes(":")) return one(chain, "untraced");
   // Taken by a batch: this credit's share of what the batch did.
   const { spent, returned, shares = [] } = ctx.returned(batch);
   return cut(amount, [{ status: "returned", amount: returned }, ...shares], spent, chain, "bought");

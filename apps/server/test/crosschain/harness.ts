@@ -1,7 +1,7 @@
 import { DEFAULT_CROSS_CHAIN, type ChainKey } from "@diversify/shared";
 import { vi } from "vitest";
 import { IrisClient, type FetchLike } from "../../src/chains/cctp/iris.ts";
-import type { BurnReceipt, ChainDriver, PreparedTx, SignedTx, TxStatus } from "../../src/chains/types.ts";
+import type { BurnReceipt, ChainDriver, PreparedTx, SecretKey, SignOptions, SignedTx, TxStatus } from "../../src/chains/types.ts";
 import { openDb } from "../../src/db/db.ts";
 import { Store, type WalletRow } from "../../src/db/store.ts";
 import { BridgeEngine } from "../../src/engine/bridge.ts";
@@ -27,6 +27,8 @@ export class FakeChain {
   simulateError: Error | null = null;
   /** Runs right after a transaction is signed, before the engine stores it (a switch flipped while the key was in use). */
   afterSign: (() => void) | null = null;
+  /** Runs while sign() reads the nonce and the gas, before the key signs. */
+  whileReading: (() => void) | null = null;
   simulation: { ok: boolean; error: string | null } = { ok: true, error: null };
   private n = 0;
 
@@ -40,7 +42,9 @@ export class FakeChain {
         if (this.simulateError) throw this.simulateError;
         return { ...this.simulation, fee: 1n, amountOut: null };
       },
-      sign: async (tx: PreparedTx) => {
+      sign: async (tx: PreparedTx, _key: SecretKey, opts?: SignOptions) => {
+        this.whileReading?.();
+        opts?.beforeSign?.();
         const nonce = this.n++;
         const signed: SignedTx = {
           hash: `0x${(nonce + 1).toString(16).padStart(2, "0")}${"ee".repeat(31)}`,

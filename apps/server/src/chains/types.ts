@@ -119,9 +119,10 @@ export interface ChainDriver {
   /**
    * Network fee (native base units) of one send of `asset` (null: some token, the costlier case) from a wallet to a recipient, at
    * `level`, without building it: what delivering a bought token costs. A token account the recipient lacks is rent, not a fee, and is
-   * not part of it. Absent: the engine counts such a send as costly as a swap.
+   * not part of it. Absent: the engine counts such a send as costly as a swap. `fresh`: read the fee market now instead of taking a
+   * recent reading.
    */
-  estimateDeliveryFee?(asset: string | null, level: FeeLevel): Promise<bigint>;
+  estimateDeliveryFee?(asset: string | null, level: FeeLevel, opts?: { fresh?: boolean }): Promise<bigint>;
   /**
    * Native base units the wallet has to lock before it can receive `asset`: the rent of its token account on Solana, 0 once the
    * account exists. A refundable deposit (it comes back when the account is closed), not a fee: it is planned against the wallet's
@@ -216,6 +217,13 @@ export interface SignOptions extends FeeOptions, ReadOptions {
    * still counts that nonce as free (the transaction would be refused: "nonce too low"). Ignored when `nonce` is given.
    */
   minNonce?: number;
+  /**
+   * EVM only (a Solana transaction carries its own fee): the most this transaction may ever pay, native base units. The fee market is read
+   * again to sign, so it may have moved since the cost was checked: over this nothing is signed.
+   */
+  maxFee?: bigint;
+  /** Called once everything is read, right before the key signs; throws to refuse. For a switch turned off while the chain answered. */
+  beforeSign?: () => void;
 }
 
 export interface SwapBuildOptions extends FeeOptions {
@@ -451,6 +459,8 @@ export interface PreparedTx {
    * should, since an aggregator's answer is untrusted input.
    */
   recipient?: string;
+  /** The most its network fee may be, native base units: passed to sign() (SignOptions.maxFee). Bridge transactions only. */
+  maxFee?: bigint;
   /** Costs besides the network fee that this tx causes, in native base units. */
   costs?: {
     /** Rent deposit locked in a new account owned by the recipient (not a fee: it stays on that account). */
