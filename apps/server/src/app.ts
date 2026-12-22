@@ -106,13 +106,22 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
     sweepCatalog: config.mode === "always",
   });
-  const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
+  const monitor = new DepositMonitor({
+    store,
+    chains,
+    bus,
+    prices,
+    catalog,
+    pollMs: config.pollMs,
+    pollIdleMs: config.pollIdleMs,
+    onCredited: () => scheduler.wake(),
+  });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
   const executor = new Executor({ store, chains, vault, bus, prices, catalog, config, health });
   // A buy is signed on the simulator always, on a real chain only in live mode: then a locked vault means it can't be.
   const cantSign = (chain: string) => !vault.unlocked && (chain === "mock" || (config.allowLive && store.getSettings().tradingMode === "live"));
-  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign });
+  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign, onPlanned: () => executor.wake() });
   const auth = new Auth(store, config);
   const bridgeAdapter = new CctpAdapter({ chains });
   // The key is optional and only ever sent as Relay's header: it is not logged or stored anywhere.

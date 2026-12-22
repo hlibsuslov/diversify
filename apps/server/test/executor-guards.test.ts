@@ -1091,6 +1091,7 @@ describe("executor guards on the simulator chain", () => {
         catalog: app.catalog,
         config: app.config,
       });
+      Object.defineProperty(app.chains.mock, "pollMs", { value: undefined, configurable: true }); // only the hand-off is quick here
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       loop.start(1_500);
       try {

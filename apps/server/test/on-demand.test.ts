@@ -194,15 +194,15 @@ describe("shutdown", () => {
       vi.fn(async () => new Response("{}", { status: 500 })),
     );
     const { app } = await boot({ DIVERSIFY_AUTH: "none" });
-    const executorTick = vi.spyOn(app.executor, "tick");
+    const executorLook = vi.spyOn(app.store, "dueExecutions");
     const schedulerTick = vi.spyOn(app.scheduler, "tick");
     await app.start();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(executorTick).toHaveBeenCalled();
+    expect(executorLook).toHaveBeenCalled();
     await app.drain(50);
-    const before = [executorTick.mock.calls.length, schedulerTick.mock.calls.length];
+    const before = [executorLook.mock.calls.length, schedulerTick.mock.calls.length];
     await vi.advanceTimersByTimeAsync(120_000);
-    expect([executorTick.mock.calls.length, schedulerTick.mock.calls.length]).toEqual(before);
+    expect([executorLook.mock.calls.length, schedulerTick.mock.calls.length]).toEqual(before);
   });
 
   it("the executor waits for a step in progress and gives up at the timeout", async () => {

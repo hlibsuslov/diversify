@@ -62,6 +62,8 @@ interface MockTx {
 export class MockDriver implements ChainDriver {
   readonly chain: ChainKey = "mock";
   readonly kind = "mock" as const;
+  /** Its transactions are confirmed as soon as they are sent. */
+  readonly pollMs = 50;
   private balances = new Map<string, bigint>();
   private deposits: (DetectedDeposit & { to: string })[] = [];
   private txs = new Map<string, MockTx>();

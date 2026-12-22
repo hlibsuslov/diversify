@@ -119,8 +119,20 @@ export class DepositMonitor {
   private catalog: TokenCatalog;
   private pollMs: number;
   private pollIdleMs: number;
+  private onCredited: () => void;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; pollMs: number; pollIdleMs?: number }) {
+  constructor(deps: {
+    store: Store;
+    chains: ChainRegistry;
+    bus: EventBus;
+    prices: PriceService;
+    catalog: TokenCatalog;
+    pollMs: number;
+    pollIdleMs?: number;
+    /** A deposit that counts was stored, with its credits: what spends them can start now. */
+    onCredited?: () => void;
+  }) {
+    this.onCredited = deps.onCredited ?? (() => undefined);
     this.catalog = deps.catalog;
     this.store = deps.store;
     this.chains = deps.chains;
@@ -457,6 +469,7 @@ export class DepositMonitor {
     this.pending.delete(wallet.id);
     this.persistedAt.set(wallet.id, Date.now());
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
+    if (rows.some((d) => d.status === "confirmed")) this.onCredited();
 
     this.warnUnexplained(wallet, result);
     for (const d of rows) {
@@ -542,6 +555,7 @@ export class DepositMonitor {
       planDeposit(this.store, wallet, d); // pots fed by simulated deposits are always spent as paper trades
       return d;
     });
+    this.onCredited();
     void this.announce(wallet, row);
     return row;
   }
