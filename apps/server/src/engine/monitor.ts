@@ -170,11 +170,11 @@ export class DepositMonitor {
     if (this.inflight.size === 0) this.flushCursors();
   }
 
-  /** Scans a chain soon and keeps it at the fast rate for a while (a wallet was added, the owner is looking). */
-  boost(chain: ChainKey): void {
+  /** Scans a chain soon and keeps it at the fast rate for a while (a wallet was added, the owner is looking). False: a scan is already running. */
+  boost(chain: ChainKey): boolean {
     const state = this.state(chain);
     state.lastActiveAt = Date.now();
-    this.kick(chain);
+    return this.kick(chain);
   }
 
   /** Per-chain progress for readiness checks and the status endpoint. */
@@ -251,12 +251,13 @@ export class DepositMonitor {
     return nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: result.behind, active, errorStreak: s.errorStreak });
   }
 
-  /** Brings a chain's next scan forward to now. */
-  private kick(chain: ChainKey): void {
-    if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return;
+  /** Brings a chain's next scan forward to now; false when it can't (one is running). */
+  private kick(chain: ChainKey): boolean {
+    if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return false;
     const timer = this.timers.get(chain);
     if (timer) clearTimeout(timer);
     this.schedule(chain, 0);
+    return true;
   }
 
   /**

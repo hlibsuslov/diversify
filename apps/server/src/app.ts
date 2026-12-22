@@ -23,6 +23,7 @@ import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
 import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
+import { DepositWatch } from "./engine/deposit-watch.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
@@ -119,6 +120,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       laneFunder.wake();
     },
   });
+  const depositWatch = new DepositWatch({ store, chains, monitor });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
   const executor = new Executor({ store, chains, vault, bus, prices, catalog, config, health });
@@ -210,6 +212,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       // catches up with the chains (the work it was started for) and only then spends bandwidth on token lists.
       if (config.mode === "always") syncTokens();
       monitor.start();
+      depositWatch.start();
       executor.start();
       scheduler.start();
       bridge.start();
@@ -260,6 +263,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       liquidity.stop();
       market.stop();
       monitor.stop();
+      depositWatch.stop();
       executor.stop();
       scheduler.stop();
       bridge.stop();
@@ -280,6 +284,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       liquidity.stop();
       market.stop();
       monitor.stop();
+      depositWatch.stop();
       executor.stop();
       scheduler.stop();
       bridge.stop();

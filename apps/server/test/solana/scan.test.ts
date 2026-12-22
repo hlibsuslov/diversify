@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeCursor, encodeCursor } from "../../src/chains/solana/cursor.ts";
-import { addr, driver, JUP, mockNetwork, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
+import { addr, driver, JUP, mockNetwork, twoEndpoints, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -22,15 +22,25 @@ interface Ledger {
   pruned?: string[];
   /** The first block the node still has (default: all of them). */
   firstAvailable?: number;
+  /** The last block this node has seen; asked for something newer it refuses, as nodes do. Default: it is never behind. */
+  at?: number;
   /** The node fails to say which block that is. */
   firstError?: boolean;
 }
 
 /** A fake RPC node that applies before/until/limit the way getSignaturesForAddress does. */
 function fakeNode(ledger: Ledger) {
+  const behind = (config: unknown) => {
+    const asked = (config as { minContextSlot?: number } | undefined)?.minContextSlot;
+    return asked !== undefined && ledger.at !== undefined && asked > ledger.at
+      ? new RpcError(-32016, "Minimum context slot has not been reached", { contextSlot: ledger.at })
+      : null;
+  };
   return mockNetwork({
     rpc: {
-      getTokenAccountsByOwner: ([owner, filter]) => {
+      getTokenAccountsByOwner: ([owner, filter, config]) => {
+        const refused = behind(config);
+        if (refused) return refused;
         const programId = (filter as { programId: string }).programId;
         const accounts = programId === TOKEN_PROGRAM ? (ledger.tokenAccounts[owner as string] ?? []) : [];
         return rpcContext(
@@ -41,6 +51,8 @@ function fakeNode(ledger: Ledger) {
         );
       },
       getSignaturesForAddress: ([address, config]) => {
+        const refused = behind(config);
+        if (refused) return refused;
         const { before, until, limit } = config as { before?: string; until?: string; limit?: number };
         let list = ledger.sigs[address as string] ?? [];
         if (before) list = list.slice(list.findIndex((s) => s.signature === before) + 1);
@@ -103,6 +115,35 @@ describe("scanDeposits", () => {
     await driver().scanDeposits(WALLET, encodeCursor({ height: 10n, sigs: {} }), 100n);
     expect(at.length).toBeGreaterThanOrEqual(14);
     expect(Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + 1_000).length))).toBeLessThanOrEqual(10);
+  });
+
+  describe("a node behind the one that gave the safe height", () => {
+    const cursor = encodeCursor({ height: 130n, sigs: {} });
+    const old: Ledger = { at: 137, sigs: {}, txs: {}, tokenAccounts: {} };
+    const current: Ledger = {
+      at: 150,
+      sigs: { [WALLET_ATA]: [sigInfo(sig(33), 138)] },
+      txs: { [sig(33)]: tokenDeposit(138) },
+      tokenAccounts: { [WALLET]: [WALLET_ATA] },
+    };
+
+    it("never moves the cursor past a deposit it does not know of: the scan fails, and the next one finds the deposit", async () => {
+      fakeNode(old);
+      await expect(driver().scanDeposits(WALLET, cursor, 140n)).rejects.toThrow();
+      fakeNode(current);
+      expect((await driver().scanDeposits(WALLET, cursor, 145n)).deposits.map((d) => d.txHash)).toEqual([sig(33)]);
+    });
+
+    it("is passed over for one that has the blocks, and is not marked as failing", async () => {
+      const d = twoEndpoints(
+        () => fakeNode(old),
+        () => fakeNode(current),
+      );
+      const r = await d.scanDeposits(WALLET, cursor, 140n);
+      expect(r.deposits.map((x) => x.txHash)).toEqual([sig(33)]);
+      expect(decodeCursor(r.cursor).height).toBe(140n);
+      expect(d.rpcPool.endpoints.map((e) => e.breaker.failures)).toEqual([0, 0]);
+    });
   });
 
   // Production (NODE_ENV=production, as in the Docker image) gets SolanaError messages without the server's text: "Solana error #-32020".
