@@ -30,7 +30,10 @@ import { AssetPicker } from "@/components/common/asset-picker";
 import type { PickerTokenRef } from "@/components/common/token-picker-model";
 import { BasketChainField } from "./basket-chain-field";
 import { StockBadges } from "@/components/common/stock-badges";
-import { useSaveBasket } from "@/hooks/use-baskets";
+import { useBaskets, useSaveBasket } from "@/hooks/use-baskets";
+import { useStrategies } from "@/hooks/use-strategies";
+import { gainsChain } from "@/features/strategies/lane-model";
+import { useSecondChain } from "@/features/strategies/second-chain";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { useLiquidity } from "@/hooks/use-liquidity";
 import { useTokensOnChains } from "@/hooks/use-tokens";
@@ -142,6 +145,9 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [view, setView] = useState<"list" | "chain">("list");
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveBasket();
+  const baskets = useBaskets();
+  const strategies = useStrategies();
+  const secondChain = useSecondChain();
 
   const dirty = stableJson(form) !== stableJson(initial);
   const autosave = useDraftAutosave({
@@ -260,6 +266,13 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
     submitting.current = true;
     try {
+      if (editing) {
+        const changed = { ...editing, ...parsed.data } as Basket;
+        const all = baskets.data ?? [];
+        const after = all.map((b) => (b.id === editing.id ? changed : b));
+        const gaining = (strategies.data ?? []).filter((s) => gainsChain(s, all, { strategy: s, baskets: after }));
+        if (!(await secondChain.confirm(gaining.map((strategy) => ({ strategy, basket: changed }))))) return;
+      }
       await save.mutateAsync({ id: editing?.id, input: parsed.data });
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
@@ -788,6 +801,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           </FieldGroup>
         </div>
       </Modal>
+      {secondChain.dialog}
       <ConfirmDialog
         open={askSplit}
         onOpenChange={setAskSplit}

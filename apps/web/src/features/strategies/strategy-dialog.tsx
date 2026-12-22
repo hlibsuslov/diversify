@@ -35,7 +35,7 @@ import { localValue } from "@/features/help/error-code-text";
 import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
 import { LaneDeposits } from "./lane-deposits";
-import { deliveryFamilies, tokensPerChain } from "./lane-model";
+import { deliveryFamilies, gainsChain, tokensPerChain } from "./lane-model";
 import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
@@ -44,6 +44,7 @@ import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
 import { activeBasketOf } from "./basket-mix";
+import { useSecondChain } from "./second-chain";
 import { spansChains } from "./send-amounts";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
@@ -336,6 +337,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   /** A second press while a save is on its way sends nothing (the button only disables on the next render). */
   const submitting = useRef(false);
+  const secondChain = useSecondChain();
   async function submit() {
     if (submitting.current) return;
     setFormError(null);
@@ -350,6 +352,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     }
     submitting.current = true;
     try {
+      // A second chain reaching a one-chain strategy: who carries money there is stored before the change is.
+      const next = saved && { chain: saved.chain, allocation: input.allocation };
+      if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
+        const ids = next.allocation.mode === "basket" ? [next.allocation.basketId] : next.allocation.basketIds;
+        const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
+        if (basket && !(await secondChain.confirm([{ strategy: saved, basket }]))) return;
+      }
       let walletId = input.walletId;
       if (ownAddress) {
         // First the strategy's own deposit address, derived from the recovery phrase and named after the strategy.
@@ -650,6 +659,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
           <StrategySettingsPanels {...settingsProps} section={settingsSection} onSectionChange={openSection} />
         </TabsContent>
       </StrategyShell>
+      {secondChain.dialog}
       <ConfirmDialog
         open={discarding}
         onOpenChange={setDiscarding}

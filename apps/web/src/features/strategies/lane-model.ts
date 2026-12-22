@@ -10,6 +10,7 @@ import {
   type LaneWait,
   type Strategy,
   type StrategyLane,
+  laneShares,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 
@@ -84,6 +85,26 @@ export function sendPlan(shares: readonly LaneShare[], usd: number, minDepositUs
   const largest = shares.reduce((best, s, i) => (s.bps > shares[best]!.bps ? i : best), 0);
   parts[largest]! += cents - parts.reduce((sum, p) => sum + p, 0);
   return shares.map((s, i) => ({ chain: s.chain, usd: parts[i]! / 100, tooSmall: minDepositUsd !== null && parts[i]! < Math.round(minDepositUsd * 100) }));
+}
+
+/** The chains the strategy would buy on besides its own, over every basket it may buy. */
+const otherChains = (s: Pick<Strategy, "chain" | "allocation">, baskets: readonly Basket[]): ChainKey[] => {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  return [...new Set(baskets.filter((b) => ids.includes(b.id)).flatMap((b) => laneShares(b).map((x) => x.chain)))].filter((c) => c !== s.chain);
+};
+
+/**
+ * The chain a save would add to a strategy that has one: its stored switch for moves may be one the owner never saw, so the save
+ * asks first. Null for a strategy already on several chains, a closed one, or a change that adds none.
+ */
+export function gainsChain(
+  strategy: Pick<Strategy, "lanes" | "lifecycle" | "chain" | "allocation">,
+  baskets: readonly Basket[],
+  after: { strategy: Pick<Strategy, "chain" | "allocation">; baskets: readonly Basket[] },
+): ChainKey | null {
+  if (strategy.lanes.length > 0 || strategy.lifecycle === "closing" || strategy.lifecycle === "archived") return null;
+  if (otherChains(strategy, baskets).length > 0) return null;
+  return otherChains(after.strategy, after.baskets)[0] ?? null;
 }
 
 /** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */

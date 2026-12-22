@@ -1150,6 +1150,9 @@ export const en = {
       moveAtOnce: "Send {usd} once. {share} for {chain} moves for about {fee}.",
       moveNever: "Send {usd} once. The {chain} share can't move within the fee limit.",
       moveUnknown: "Send {usd} once. The other share waits until it is worth moving.",
+      own: "I'll send to each chain",
+      newChain: '{chain} is new for "{name}"',
+      newChainMany: "{chain} is new for {names}",
     },
     lanes: {
       depositTitle: "Deposit addresses",

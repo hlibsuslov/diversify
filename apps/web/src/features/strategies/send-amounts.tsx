@@ -105,6 +105,10 @@ function useMoveText(basket: Basket): string {
   return move.deposits > 1 ? t.plural("strategies.send.moveWaits", move.deposits, vars) : t("strategies.send.moveAtOnce", vars);
 }
 
+export function MoveText({ basket }: { basket: Basket }) {
+  return useMoveText(basket);
+}
+
 /** The whole choice of who carries money between chains, for a strategy being created. */
 export function MoveForMe({ basket, checked, onChange }: { basket: Basket; checked: boolean; onChange: (checked: boolean) => void }) {
   const t = useT();
