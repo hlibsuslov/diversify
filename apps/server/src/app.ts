@@ -115,7 +115,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bus,
     config,
     adapter: bridgeAdapter,
-    adapters: [new RelayBridgeAdapter({ store, chains, client: relay })],
+    adapters: [new RelayBridgeAdapter({ store, chains, client: relay, prices })],
     // `app` is assigned below; the callback only runs once a bridge is planned.
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
@@ -150,7 +150,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...opts.liquidity,
   });
 
-  const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+  const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
   const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
 

@@ -413,4 +413,9 @@ describe("planOwed", () => {
     expect(r.transfers).toEqual([]);
     expect(r.waits[0]).toMatchObject({ toChain: "ethereum", usd: 3, minTransferUsd: 10 });
   });
+  it("a remainder smaller than any sum shown waits with no share of a cost, never an infinite one", () => {
+    const r = planOwed([{ from: A("solana", "USDT"), toChain: "ethereum", usd: 0.000001 }], input().routes, 0.5, undefined, true);
+    expect(r.transfers).toEqual([]);
+    expect(r.waits).toMatchObject([{ usd: 0, reason: "Too little to move", wait: { costPct: null } }]);
+  });
 });

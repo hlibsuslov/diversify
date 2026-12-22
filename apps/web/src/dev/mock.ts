@@ -57,6 +57,7 @@ import {
   type DepositSplit,
   cashBps,
   laneShares,
+  DEFAULT_LANE_TRANSFERS,
   splitDeposit,
   type Execution,
   type PricingPolicy,
@@ -2011,7 +2012,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
   );
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [] }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [], laneTransfers: DEFAULT_LANE_TRANSFERS }),
     ...body,
     // The guard against the last close belongs to ANY_TIME_DEX only.
     stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
@@ -2034,9 +2035,17 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
 route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
-route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) =>
-  withState(Object.assign(find(db.strategies, params.id, "Strategy"), { laneTransfers: Boolean(body.on) })),
-);
+route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  s.laneTransfers = Boolean(body.on);
+  // As the server does: off, what was owed to other lanes is the money of the lane it sits on.
+  if (!body.on)
+    for (const { from, usd } of s.state.lanes.flatMap((l) => l.owed.splice(0))) {
+      const lane = s.state.lanes.find((l) => l.chain === from.chain);
+      if (lane) lane.potUsd = cents((lane.potUsd ?? 0) + usd);
+    }
+  return withState(s);
+});
 route("GET", "/strategies/:id/close-preview", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   return {
@@ -2252,7 +2261,9 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
   const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
   if (!basket) return [];
   const cash = cashBps(basket);
-  const shares = laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
+  // Moves between chains off: the whole deposit belongs to the lane it lands on (ADR 0011).
+  const shares =
+    s.laneTransfers === false ? [{ chain: landed, bps: 10_000 }] : laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
   if (cash > 0 && !shares.some((x) => x.chain === landed)) shares.push({ chain: landed, bps: cash });
   const scaled = (amount * BigInt(s.percentBps)) / 10_000n;
   const priced = (part: bigint) => (scaled === 0n ? 0 : cents((usd * Number((part * 1_000_000n) / scaled)) / 1e6));

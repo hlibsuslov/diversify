@@ -45,6 +45,7 @@ import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { settleUnspent } from "../engine/settlement.ts";
+import { depositSummaries } from "../engine/deposit-summary.ts";
 import { toDepositView } from "../engine/trace.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
@@ -159,7 +160,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/deposits", { schema: { querystring: DepositQuery, response: { 200: Page(Deposit) } } }, async (req) => {
     const page = app.store.listDeposits(req.query);
-    return { items: page.items.map(depositView), total: page.total };
+    const summaries = depositSummaries(app.store, page.items);
+    return { items: page.items.map((d) => ({ ...depositView(d), summary: summaries.get(d.id) })), total: page.total };
   });
 
   r.post("/api/deposits/simulate", { schema: { body: SimulateDeposit, response: { 200: Deposit } } }, async (req) => {

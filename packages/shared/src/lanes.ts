@@ -62,6 +62,65 @@ export const LaneTransfer = z.object({
 });
 export type LaneTransfer = z.infer<typeof LaneTransfer>;
 
+/**
+ * Why money waits, for a screen to word. Owed to another lane: `size` (too small to move within the fee limit yet), `fee` (a fresh quote
+ * was over the limit), `noRoute`, `nextBuy` and `pot` (the lane doesn't need it yet), `off` (moves between chains, the strategy's or all),
+ * `stopped` (emergency stop), `paused` (the strategy isn't active), `cap` and `inTransitCap` (the owner's transfer limits), `approval`,
+ * `declined` ("Not now"), `locked` (the vault), `provider` (no quote, or one that wasn't safe to use), `paper` (real money while live
+ * trading is off), `wallet` (a lane wallet is off or can't sign), `ready` (moves in the next round). A lane's pot uses `size` (below its
+ * smallest buy or minimum batch), `nextBuy`, `paused`, `locked`, `wallet`, `market` (the session is closed) and `cooldown`.
+ * `other`: only `reason` says it.
+ */
+export const WaitCode = z.enum([
+  "size",
+  "fee",
+  "noRoute",
+  "nextBuy",
+  "pot",
+  "off",
+  "stopped",
+  "paused",
+  "cap",
+  "inTransitCap",
+  "approval",
+  "declined",
+  "locked",
+  "provider",
+  "paper",
+  "wallet",
+  "ready",
+  "market",
+  "cooldown",
+  "other",
+]);
+export type WaitCode = z.infer<typeof WaitCode>;
+
+/** One wait in numbers; null where a figure doesn't apply or isn't known. */
+export const WaitRecord = z.object({
+  code: WaitCode,
+  /** What is there, and what it takes: owed money and the smallest transfer, or a pot and what it buys from. */
+  haveUsd: z.number().nullable(),
+  needUsd: z.number().nullable(),
+  /** What moving (or buying with) it would cost now, against the owner's limit. */
+  costUsd: z.number().nullable(),
+  costPct: z.number().nullable(),
+  limitPct: z.number().nullable(),
+  /** When it ends or is looked at again: the next buy, the limit's reset, the next quote. Null: no time is known. */
+  at: z.string().nullable(),
+});
+export type WaitRecord = z.infer<typeof WaitRecord>;
+
+export const waitRecord = (code: WaitCode, over: Partial<Omit<WaitRecord, "code">> = {}): WaitRecord => ({
+  code,
+  haveUsd: null,
+  needUsd: null,
+  costUsd: null,
+  costPct: null,
+  limitPct: null,
+  at: null,
+  ...over,
+});
+
 export const LaneWait = z.object({
   from: LaneAsset,
   toChain: ChainKey,
@@ -69,6 +128,8 @@ export const LaneWait = z.object({
   /** The smallest amount that moves within the limit on the cheapest route; null when no route ever does. */
   minTransferUsd: z.number().nullable(),
   reason: z.string(),
+  /** The same reason as a code and figures. Absent from older servers. */
+  wait: WaitRecord.optional(),
 });
 export type LaneWait = z.infer<typeof LaneWait>;
 
@@ -197,7 +258,13 @@ export function planOwed(
     const paths = lanePaths(routes, o.from, o.toChain, preferredCoin?.[o.toChain]).filter((p) => !executableOnly || p.executable);
     const best = cheapestPath(paths, usd);
     if (!best) {
-      waits.push({ ...o, usd, minTransferUsd: null, reason: executableOnly ? "No route this engine can run yet" : "No route between these chains" });
+      waits.push({
+        ...o,
+        usd,
+        minTransferUsd: null,
+        reason: executableOnly ? "No route this engine can run yet" : "No route between these chains",
+        wait: waitRecord("noRoute", { haveUsd: usd, limitPct: maxFeePct }),
+      });
       continue;
     }
     const cost = routeCostUsd(best, usd);
@@ -210,9 +277,19 @@ export function planOwed(
         usd,
         minTransferUsd: min,
         reason:
-          min === null
-            ? `Moving it costs more than ${maxFeePct}% at any size`
-            : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the limit is ${maxFeePct}%`,
+          // Less than the smallest sum shown (a remainder of netting): its share of the cost says nothing.
+          usd === 0
+            ? "Too little to move"
+            : min === null
+              ? `Moving it costs more than ${maxFeePct}% at any size`
+              : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the bridge fee limit (Settings › Cross-chain) is ${maxFeePct}%`,
+        wait: waitRecord(min === null ? "noRoute" : "size", {
+          haveUsd: usd,
+          needUsd: min,
+          costUsd: round(cost),
+          costPct: usd === 0 ? null : round(pct, 3),
+          limitPct: maxFeePct,
+        }),
       });
       continue;
     }

@@ -166,6 +166,48 @@ describe("a swap that would pay less than its floor is never signed", () => {
   });
 });
 
+describe("a fee ceiling (bridge transactions)", () => {
+  const market: Record<string, RpcHandler> = { ...gasHandlers, eth_getTransactionCount: () => "0x0" };
+
+  it("caps what the transaction can ever pay, and signs nothing when the market is too close to it", async () => {
+    const { driver } = await driverWith(market);
+    const key = driver.parseSecret(KEY_HEX);
+    const free = await driver.sign(transfer(OTHER, 1n), key);
+    const plain = parseTransaction(free.raw as Hex);
+    const gas = plain.gas!;
+    const effective = GWEI + plain.maxPriorityFeePerGas!;
+    const roomy = await driver.sign(transfer(OTHER, 1n), key, { maxFee: gas * plain.maxFeePerGas! * 2n });
+    expect(roomy.raw).toBe(free.raw);
+    const maxFee = (gas * effective * 3n) / 2n;
+    const capped = parseTransaction((await driver.sign(transfer(OTHER, 1n), key, { maxFee })).raw as Hex);
+    expect(capped.maxFeePerGas! * capped.gas!).toBeLessThanOrEqual(maxFee);
+    expect(capped.maxFeePerGas!).toBeLessThan(plain.maxFeePerGas!);
+    expect(capped.maxPriorityFeePerGas).toBe(plain.maxPriorityFeePerGas);
+    await expect(driver.sign(transfer(OTHER, 1n), key, { maxFee: gas * effective })).rejects.toThrow(/fee rose/);
+    await expect(driver.sign(transfer(OTHER, 1n), key, { maxFee: 0n })).rejects.toThrow(/fee rose/);
+  });
+
+  it("a last check runs after every read and stops the key; a fresh estimate reads the market again", async () => {
+    const { driver, rpc } = await driverWith(market);
+    let reads = 0;
+    const refuse = () => {
+      reads = rpc.calls.length;
+      throw new Error("switched off");
+    };
+    await expect(driver.sign(transfer(OTHER, 1n), driver.parseSecret(KEY_HEX), { beforeSign: refuse })).rejects.toThrow("switched off");
+    expect(rpc.calls.map((c) => c.method)).toEqual(expect.arrayContaining(["eth_getTransactionCount", "eth_estimateGas", "eth_feeHistory"]));
+    expect(rpc.calls).toHaveLength(reads);
+    const markets = () => rpc.calls.filter((c) => c.method === "eth_feeHistory").length;
+    const before = markets();
+    await driver.estimateDeliveryFee(USDC, "standard");
+    expect(markets()).toBe(before);
+    await driver.estimateDeliveryFee(USDC, "standard", { fresh: true });
+    expect(markets()).toBe(before + 1);
+    await driver.estimateApprovalFee("standard");
+    expect(markets()).toBe(before + 1);
+  });
+});
+
 describe("nonces", () => {
   it("sign takes the node's pending count, so it never reuses the nonce of a tx already waiting in the mempool", async () => {
     // One tx of ours is pending: the latest block says 5, the pending view 6.

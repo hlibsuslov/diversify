@@ -52,6 +52,7 @@ beforeEach(async () => {
   relay.now = () => clock.now;
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault: { unlocked: true },

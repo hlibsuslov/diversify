@@ -1,30 +1,38 @@
 import { randomUUID } from "node:crypto";
-import {
-  CASH,
-  LANE_RUNNABLE,
-  laneCoinAddress,
-  laneRoutes,
-  planOwed,
-  StableCoin,
-  type BridgePlan,
-  type ChainKey,
-  type CrossChainSettings,
-} from "@diversify/shared";
+import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { hasLaneApproval, insertBridgeOp, laneBatchId, lanesHashOf, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
-import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
+import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Config } from "../config.ts";
 import type { Vault } from "../vault/vault.ts";
-import { isRelayChain, relayMoveOf } from "./bridge-relay.ts";
+import { relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
+import { netOppositeDebts } from "./lane-netting.ts";
+import { originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
-import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason, releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import {
+  attemptsOf,
+  gateOf,
+  laneCapWait,
+  lastOutcome,
+  owedGroups,
+  potShortfalls,
+  proposalHold,
+  pruneOutcomes,
+  saveOutcome,
+  shortfallOf,
+  startBlock,
+  type Group,
+  type PotNeed,
+  type WaitNote,
+} from "./lane-waits.ts";
 import type { BatchScheduler } from "./scheduler.ts";
 
 /**
@@ -54,17 +62,14 @@ const RETRY_CAP_MS = 30 * 60_000;
 /** A quote over the owner's limit is read again after this long: prices and fees move, nothing is raised. */
 const OVER_LIMIT_WAIT_MS = 10 * 60_000;
 const SLIPPAGE_BPS_MAX_WAIT_SEC = 3_600;
-/** After the owner's "Not now" a strategy's next proposal waits this long. */
-export const NOT_NOW_WAIT_MS = 6 * 3_600_000;
-const CANCELLED_BY_OWNER = "Cancelled by the owner";
-
 export interface LaneQuoter {
   quote(move: RelayMove): Promise<RelayQuoteResult>;
 }
 
 export interface LaneFunderDeps {
   store: Store;
-  chains: { enabled(chain: ChainKey): boolean };
+  chains: { enabled(chain: ChainKey): boolean } & OriginGasDeps["chains"];
+  prices: OriginGasDeps["prices"];
   vault: Pick<Vault, "unlocked">;
   bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
@@ -76,63 +81,17 @@ export interface LaneFunderDeps {
   now?: () => number;
 }
 
-/** One lane's money of one kind: a destination lane, real or test. */
-const laneKeyOf = (g: Pick<Group, "toChain" | "simulated">): string => `${g.toChain}|${g.simulated ? "paper" : "live"}`;
-
 export type FunderOutcome =
   | { group: string; outcome: "started"; opId: string; paper: boolean }
   | { group: string; outcome: "proposed"; opId: string }
   | { group: string; outcome: "waiting" | "blocked"; reason: string };
 
-interface Group {
-  key: string;
-  walletId: string;
-  asset: string;
-  toChain: ChainKey;
-  simulated: boolean;
-  credits: CreditRow[];
-  amount: bigint;
-}
-
-/** What the owner's switches say right now, or why nothing may start. */
-export function startBlocker(store: Store, config: Pick<Config, "allowLive">, vault: Pick<Vault, "unlocked">, paper: boolean): string | null {
-  const s = store.getSettings();
-  if (!s.crossChain.enabled) return "cross-chain execution is off";
-  if (!s.crossChain.autoLanes) return "automatic lane transfers are off";
-  if (s.killSwitch) return "the emergency stop is on";
-  if (paper) return null;
-  if (!(config.allowLive && s.tradingMode === "live")) return "live trading is off";
-  if (!vault.unlocked) return "the vault is locked";
-  return null;
-}
-
 export { policyHashOf };
 
 class Refused extends Error {}
 
-/**
- * Why `usd` more would break a cap over every live lane transfer of every strategy, or null. Paper ones count against nothing, and
- * neither does an open proposal (PLANNED, ADR 0005): it has moved nothing, and its approval checks the caps again
- * (lane-approval.ts), so one strategy's unanswered proposal never holds another's transfers.
- */
-export function laneCapRefusal(store: Pick<Store, "db">, cc: CrossChainSettings, usd: number, nowMs: number): string | null {
-  const sum = (sql: string, ...args: string[]) => Number((store.db.prepare(sql).get(...args) as { v: number }).v);
-  const inTransit = sum(
-    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('PLANNED', 'DELIVERED', 'FAILED', 'SETTLED')",
-  );
-  if (inTransit + usd > cc.maxInTransitUsd + 1e-9)
-    return `$${usd.toFixed(2)} on top of $${inTransit.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`;
-  // A transfer counts on the day it was approved (by policy or by the owner), not the day it was proposed. One that never signed its
-  // money transaction moved nothing and does not count against the day.
-  const dayStart = `${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
-  const today = sum(
-    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND COALESCE(approved_at, created_at) >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
-    dayStart,
-  );
-  if (today + usd > cc.dailyTransferUsd + 1e-9)
-    return `$${usd.toFixed(2)} on top of $${today.toFixed(2)} moved today is over the $${cc.dailyTransferUsd} daily limit`;
-  return null;
-}
+/** Why `usd` more would break one of the owner's transfer limits, in words, or null (laneCapWait has the figures). */
+export const laneCapRefusal = (...args: Parameters<typeof laneCapWait>): string | null => laneCapWait(...args)?.reason ?? null;
 
 /** An open proposal the owner hasn't answered in this long ends: its quote is long stale, and its money is owed again. */
 export const PROPOSAL_MAX_AGE_MS = 24 * 3_600_000;
@@ -161,30 +120,6 @@ export function expireProposals(store: Store, bus: Pick<EventBus, "log">, nowMs:
   return ended;
 }
 
-/**
- * Why a strategy's live transfers wait for the owner, or null: a proposal of it is open, or the owner said "Not now" to the last one
- * less than 6 hours ago (the cancel of a proposal: a policy transfer never approved, cancelled by the owner).
- */
-export function proposalHold(store: Store, strategyId: string, nowMs: number): string | null {
-  const open = store.db
-    .prepare("SELECT 1 FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND strategy_id = ? AND state = 'PLANNED' LIMIT 1")
-    .get(strategyId);
-  if (open) return "Waits for the owner's approval of its first transfer";
-  const last = store.db
-    .prepare(
-      "SELECT updated_at FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND strategy_id = ? AND state = 'FAILED' AND approved_by IS NULL AND error LIKE ? ORDER BY updated_at DESC LIMIT 1",
-    )
-    .get(strategyId, `${CANCELLED_BY_OWNER}%`) as { updated_at: string } | undefined;
-  const again = last ? Date.parse(last.updated_at) + NOT_NOW_WAIT_MS : 0;
-  return again > nowMs ? `The owner said not now: proposed again after ${new Date(again).toISOString().slice(11, 16)} UTC` : null;
-}
-
-/** A stablecoin amount in USD at face value, as every sum of the funder is read (the quote and its checks decide what moving it costs). */
-function stableUsd(chain: ChainKey, asset: string, amount: bigint | string): number | null {
-  const stable = isRelayChain(chain) ? relayStable(chain, asset) : null;
-  return stable ? Number(amount) / 10 ** stable.decimals : null;
-}
-
 export interface StartLaneTransfer {
   strategyId: string;
   source: WalletRow;
@@ -200,7 +135,17 @@ export interface StartLaneTransfer {
   /** Made on paper: simulated deposit money, or paper trading. */
   paper: boolean;
   /** What Relay quoted (live and paper), or null on paper when only the route model was available. */
-  quoted: { requestId: string; quotedOut: bigint; minimumOut: bigint; orderDeadline: number; receivedAtMs: number; raw: unknown } | null;
+  quoted: {
+    requestId: string;
+    quotedOut: bigint;
+    minimumOut: bigint;
+    orderDeadline: number;
+    networkFeeUsd: number;
+    costUsd: number;
+    costPct: number;
+    receivedAtMs: number;
+    raw: unknown;
+  } | null;
   /** The simulated output, destination base units (paper). */
   paperOut: bigint;
   config: Pick<Config, "allowLive">;
@@ -217,8 +162,8 @@ export type StartResult = { ok: true; op: BridgeOpRow; proposal: boolean } | { o
 export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResult {
   try {
     return store.transaction(() => {
-      const blocked = startBlocker(store, i.config, i.vault, i.paper);
-      if (blocked) throw new Refused(blocked);
+      const blocked = startBlock(store, i.config, i.vault, i.paper);
+      if (blocked) throw new Refused(blocked.reason);
       const cc = store.getSettings().crossChain;
       // A strategy closed or paused while the quote was read is not funded: what it owes its lanes goes with its pot.
       const strategy = store.getStrategy(i.strategyId);
@@ -294,6 +239,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
             expiresAt: i.quoted?.orderDeadline ?? Math.floor(i.nowMs / 1000),
             quotedAt: i.quoted?.receivedAtMs ?? i.nowMs,
             raw: i.quoted?.raw ?? null,
+            ...(i.quoted ? { networkFeeUsd: i.quoted.networkFeeUsd, costUsd: i.quoted.costUsd, costPct: i.quoted.costPct } : {}),
           },
         },
       };
@@ -368,8 +314,6 @@ export class LaneFunder {
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running: Promise<unknown> | null = null;
-  /** When a group may be tried again, and how many times in a row it didn't start. */
-  private retry = new Map<string, { at: number; attempts: number; amount: bigint }>();
 
   constructor(deps: LaneFunderDeps) {
     this.deps = deps;
@@ -429,8 +373,17 @@ export class LaneFunder {
     }
     try {
       // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
-      // the lane it sits on spends it. Like held deposits, whatever the switches say.
-      for (const strategy of this.store.listStrategies()) if (strategy.lifecycle === "active") releaseStrandedReservations(this.store, strategy);
+      // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
+      // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011).
+      for (const strategy of this.store.listStrategies()) {
+        if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+        const freed = strategy.laneTransfers ? releaseStrandedReservations(this.store, strategy) : endMoves(this.store, strategy.id);
+        if (freed > 0)
+          this.deps.bus.log("info", "lanes.freed", `${strategy.name}: money set aside for another chain is spent where it is`, {
+            strategyId: strategy.id,
+            credits: freed,
+          });
+      }
     } catch (err) {
       this.deps.bus.logThrottled(
         "lanes.stranded",
@@ -440,26 +393,25 @@ export class LaneFunder {
         `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
       );
     }
-    const s = this.store.getSettings();
-    if (!s.crossChain.enabled || !s.crossChain.autoLanes || s.killSwitch) return out;
-    for (const strategy of this.store.listStrategies()) {
-      if (strategy.lifecycle !== "active") continue;
-      const lanes = this.store.lanesOf(strategy);
-      if (lanes.length < 2) continue;
+    for (const { id } of this.store.listStrategies()) {
+      let settled: { strategy: StrategyRow; groups: Group[] } | null;
       try {
-        await this.setAsideDust(strategy);
+        settled = await this.settleBooks(id);
       } catch (err) {
-        // Nothing of this strategy moves until the check can be made: a part of a dust deposit must never be bridged.
-        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Setting aside dust deposits failed: ${errorMessage(err)}`, {
-          strategyId: strategy.id,
+        // Nothing of this strategy moves this round: a part of a dust deposit must never be bridged.
+        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
+          strategyId: id,
         });
         continue;
       }
+      const cc = this.store.getSettings().crossChain;
+      if (!settled || !cc.enabled || !cc.autoLanes) continue;
+      const { strategy, groups } = settled;
+      const lanes = this.store.lanesOf(strategy);
       const chains = strategyChains(this.store, strategy);
-      const groups = this.groupsOf(strategy);
-      let short: Map<string, number>;
+      let short: Map<string, PotNeed>;
       try {
-        short = await this.potShortfalls(strategy, lanes, groups);
+        short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
       } catch (err) {
         // A threshold lane's need can't be told: nothing of this strategy moves before it can.
         this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {
@@ -471,138 +423,81 @@ export class LaneFunder {
         // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
         if (!chains.includes(group.toChain)) continue;
         try {
-          out.push(await this.fund(strategy, lanes, group, short.get(laneKeyOf(group)) ?? null));
+          out.push(await this.fund(strategy, lanes, group, shortfallOf(short, group)));
         } catch (err) {
           this.deps.bus.logThrottled(`lanes.fund:${group.key}`, 60_000, "warn", "lanes.funder", `Lane transfer failed to start: ${errorMessage(err)}`, {
             strategyId: strategy.id,
           });
-          out.push(this.later(group, `An error: ${errorMessage(err)}`, "blocked"));
+          out.push(this.later(strategy, group, { reason: `An error: ${errorMessage(err)}`, wait: waitRecord("other") }, "blocked"));
         }
       }
+      pruneOutcomes(this.store, strategy.id);
     }
     return out;
   }
 
   /**
-   * A part owed to another lane of a deposit below the strategy's minDepositUsd is not moved: the whole deposit is set aside first
-   * (engine/dust.ts), whether or not its own lane has seen it yet. It is valued as the lane values it (scheduler.depositUsd).
+   * Before anything is quoted, and in the books only, so the switches for moves don't matter (the emergency stop does: freed money is
+   * spent): deposits too small to count are set aside, and what two lanes owe each other is given back to each. Returns the strategy
+   * and what it still owes, read in the same instant; null when there is nothing to do for it.
+   *
+   * Valuing deposits waits for prices, and a deposit or an edit may come in meanwhile. So values are read first, and the books are only
+   * touched once every deposit owed to a lane has one: a part of a dust deposit must be neither netted nor bridged. A deposit is valued
+   * as its own lane values it (scheduler.depositUsd).
    */
-  private async setAsideDust(s: StrategyRow): Promise<void> {
-    if (s.minDepositUsd === null) return;
-    const seen = new Set<string>();
-    for (const c of this.store.openCredits(s.id)) {
-      if (!c.reservedForLane || c.reservedForLane === CASH || !c.depositId || seen.has(c.depositId)) continue;
-      seen.add(c.depositId);
-      const d = this.store.getDeposit(c.depositId);
-      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, await this.deps.scheduler.depositUsd(d));
+  private async settleBooks(id: string): Promise<{ strategy: StrategyRow; groups: Group[] } | null> {
+    const values = new Map<string, number | null>();
+    for (;;) {
+      const s = this.store.getStrategy(id);
+      if (!s || s.lifecycle !== "active" || this.store.lanesOf(s).length < 2 || this.store.getSettings().killSwitch) return null;
+      const owed =
+        s.minDepositUsd === null
+          ? []
+          : [...new Set(this.store.openCredits(s.id).flatMap((c) => (c.reservedForLane && c.reservedForLane !== CASH && c.depositId ? [c.depositId] : [])))];
+      const unread = owed.filter((d) => !values.has(d));
+      if (unread.length > 0) {
+        for (const d of unread) {
+          const deposit = this.store.getDeposit(d);
+          values.set(d, deposit ? await this.deps.scheduler.depositUsd(deposit) : null);
+        }
+        continue;
+      }
+      for (const d of owed) setAsideDust(this.store, this.deps.bus, s, d, values.get(d) ?? null);
+      for (const n of netOppositeDebts(this.store, s)) {
+        const [a, b] = n.between.map((c) => CHAINS[c].name);
+        this.deps.bus.log("info", "lanes.netted", `${s.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
+          strategyId: s.id,
+          ...n,
+        });
+      }
+      return { strategy: s, groups: owedGroups(this.store, s) };
     }
   }
 
-  /**
-   * For each destination lane on a threshold schedule (real money and test money apart): the minimum batch its pot plus everything
-   * owed to it, from every wallet and coin of the strategy, still falls short of. Read once before any transfer starts, so the groups
-   * of one lane are judged on the same sum and move together.
-   */
-  private async potShortfalls(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], groups: Group[]): Promise<Map<string, number>> {
-    const owed = new Map<string, { toChain: ChainKey; simulated: boolean; usd: number }>();
-    for (const g of groups) {
-      const chain = this.store.getWallet(g.walletId)?.chain;
-      const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, usd: 0 };
-      row.usd += (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
-      owed.set(laneKeyOf(g), row);
-    }
-    const out = new Map<string, number>();
-    for (const [key, o] of owed) {
-      const lane = lanes.find((l) => l.chain === o.toChain);
-      const view = lane ? laneView(s, lane) : null;
-      if (view?.schedule.mode !== "threshold") continue;
-      // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
-      const min = fundingWaitsForPot(view, (await this.deps.scheduler.potUsd(view, o.simulated)) ?? 0, o.usd);
-      if (min !== null) out.set(key, min);
-    }
-    return out;
+  /** A group whose attempt came to nothing: why is stored, and it is not asked again before `waitMs` (or a growing pause) has passed. */
+  private later(s: StrategyRow, g: Group, note: WaitNote, outcome: "waiting" | "blocked", waitMs?: number): FunderOutcome {
+    const attempts = attemptsOf(this.store, s.id, g) + 1;
+    const retryAt = this.now() + (waitMs ?? backoffMs(RETRY_BASE_MS, attempts, RETRY_CAP_MS));
+    const wait = { ...note.wait, at: new Date(retryAt).toISOString() };
+    saveOutcome(this.store, s.id, g, { reason: note.reason, wait }, attempts, retryAt);
+    return { group: g.key, outcome, reason: note.reason };
   }
 
-  /** The credits owed to other lanes, per (source wallet, coin, destination lane, real or simulated): the money one transfer moves. */
-  private groupsOf(s: StrategyRow): Group[] {
-    const groups = new Map<string, Group>();
-    for (const c of this.store.openCredits(s.id)) {
-      // The stablecoin share stays on the wallet it landed on: it is nobody's debt.
-      if (!c.reservedForLane || c.reservedForLane === CASH || c.reservedFor !== null) continue;
-      const key = `${s.id}|${c.walletId}|${c.asset}|${c.reservedForLane}|${c.simulated ? "paper" : "live"}`;
-      const g: Group = groups.get(key) ?? {
-        key,
-        walletId: c.walletId,
-        asset: c.asset,
-        toChain: c.reservedForLane,
-        simulated: c.simulated,
-        credits: [],
-        amount: 0n,
-      };
-      g.credits.push(c);
-      g.amount += BigInt(c.amount);
-      groups.set(key, g);
-    }
-    return [...groups.values()];
-  }
+  private async fund(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], g: Group, short: PotNeed | null): Promise<FunderOutcome> {
+    const gate = gateOf(this.deps, s, lanes, g, short, this.now());
+    if (!gate.open) return { group: g.key, outcome: gate.blocked ? "blocked" : "waiting", reason: gate.note.reason };
+    // A group that was refused is asked again later, or at once when more money joined it (a bigger sum costs a smaller share) or the
+    // owner changed a limit.
+    const last = lastOutcome(this.store, s.id, g);
+    if (last && last.retryAt > this.now()) return { group: g.key, outcome: "waiting", reason: last.reason };
 
-  /** A group that did not start: it is not asked again before `retry` says, and the first time it says why. */
-  private later(g: Group, reason: string, outcome: "waiting" | "blocked", waitMs?: number): FunderOutcome {
-    const attempts = (this.retry.get(g.key)?.attempts ?? 0) + 1;
-    this.retry.set(g.key, { at: this.now() + (waitMs ?? backoffMs(RETRY_BASE_MS, attempts, RETRY_CAP_MS)), attempts, amount: g.amount });
-    return { group: g.key, outcome, reason };
-  }
-
-  private async fund(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], g: Group, potShortfall: number | null): Promise<FunderOutcome> {
-    // A group that was refused is asked again later, or at once when more money joined it (a bigger sum costs a smaller share).
-    const waiting = this.retry.get(g.key);
-    if (waiting && waiting.at > this.now() && waiting.amount === g.amount) return { group: g.key, outcome: "waiting", reason: "Waiting before asking again" };
-
-    const source = this.store.getWallet(g.walletId);
-    const destLane = lanes.find((l) => l.chain === g.toChain);
-    const dest = destLane ? this.store.getWallet(destLane.walletId) : null;
-    if (!source || !dest || !lanes.some((l) => l.walletId === source.id))
-      return this.later(g, "The strategy has no wallet on one of the two chains", "blocked");
-    if (!source.enabled || !dest.enabled || !source.secret || source.keySource === "contract" || !dest.secret || dest.keySource === "contract")
-      return this.later(g, "A lane wallet is disabled or can't sign", "blocked");
-    if (!isRelayChain(source.chain) || !isRelayChain(dest.chain) || !this.deps.chains.enabled(source.chain) || !this.deps.chains.enabled(dest.chain))
-      return this.later(g, "Relay doesn't move money between these chains here", "blocked");
-    const stable = relayStable(source.chain, g.asset);
-    const coin = StableCoin.options.find((c) => laneCoinAddress(source.chain, c) === g.asset);
-    if (!stable || !coin) return this.later(g, "Only USDT and USDC move between chains", "blocked");
-
-    const settings = this.store.getSettings();
-    const cc = settings.crossChain;
-    if (!s.laneTransfers) return { group: g.key, outcome: "blocked", reason: "Moves between chains are off for this strategy" };
-    const paperMode = settings.tradingMode === "paper" || !this.deps.config.allowLive;
-    // Paper moves only test money: what a real deposit owes a lane stays owed until live trading (ADR 0005).
-    if (!g.simulated && paperMode) return { group: g.key, outcome: "blocked", reason: "live trading is off: real money owed to a lane moves only live" };
-    const paper = g.simulated || paperMode;
-    const blocked = startBlocker(this.store, this.deps.config, this.deps.vault, paper);
-    if (blocked) return { group: g.key, outcome: "blocked", reason: blocked };
-    // One proposal at a time per strategy, and none for 6 hours after the owner's "Not now"; nobody is asked for a quote meanwhile.
-    const hold = paper ? null : proposalHold(this.store, s.id, this.now());
-    if (hold) return { group: g.key, outcome: "waiting", reason: hold };
-
-    // Money moves only when it is needed: a lane on a schedule can't spend it before its next buy, a threshold lane not before its pot
-    // reaches the minimum batch, so it waits where it landed, grows with the next deposits, and travels in one transfer when it is
-    // needed. A strategy that spends deposits as they come needs it now. Paper does the same: it rehearses what would happen. Nobody
-    // is asked for a quote while it waits.
-    const nextBuy = destLane ? fundingWaitsFor(this.store, laneView(s, destLane), this.now()) : null;
-    if (nextBuy) return { group: g.key, outcome: "waiting", reason: nextBuyReason(nextBuy) };
-    if (potShortfall !== null) return { group: g.key, outcome: "waiting", reason: potReason(potShortfall) };
-
-    // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
-    const usd = Number(g.amount) / 10 ** stable.decimals;
-    const routes = laneRoutes((chain) => this.deps.chains.enabled(chain), LANE_RUNNABLE);
-    const plan = planOwed([{ from: { chain: source.chain, coin }, toChain: g.toChain, usd }], routes, cc.maxBridgeFeePct, undefined, true);
-    const transfer = plan.transfers[0];
-    // Below the smallest amount the limit allows nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
-    if (!transfer) return { group: g.key, outcome: "waiting", reason: plan.waits[0]?.reason ?? "No route this engine can run" };
+    const { source, dest, coin, usd, paper, transfer } = gate;
+    const cc = this.store.getSettings().crossChain;
     const destCoin = transfer.to.coin;
     const destAsset = laneCoinAddress(g.toChain, destCoin);
     const dst = destAsset ? relayStable(dest.chain as RelayChain, destAsset) : null;
-    if (!destAsset || !dst) return this.later(g, "The destination coin is not one that moves", "blocked");
+    if (!destAsset || !dst)
+      return this.later(s, g, { reason: "The destination coin is not one that moves", wait: waitRecord("noRoute", { haveUsd: usd }) }, "blocked");
 
     const move = relayMoveOf({
       sourceChain: source.chain,
@@ -614,17 +509,30 @@ export class LaneFunder {
       destAddress: dest.address,
     });
 
+    // What the owner's limit counts beside the quote. Not known: nobody is asked, the money waits and it is read again.
+    const gas = await originGas(this.deps, source.chain, g.asset);
+    if (gas === null) {
+      const reason = `The network fee on ${CHAINS[source.chain].name} can't be read, so what moving it costs is unknown`;
+      return this.later(s, g, { reason, wait: waitRecord("provider", { haveUsd: usd }) }, "waiting");
+    }
+
     // Read right now, for exactly this sum. Deposits that land while it is read are other credits: they stay where they are.
     let quoted: StartLaneTransfer["quoted"] = null;
     let received: RelayQuoteResult | null = null;
     try {
       received = await this.deps.relay.quote(move);
     } catch (err) {
-      if (!paper) return this.later(g, `Relay's quote failed: ${errorMessage(err)}`, "waiting");
+      if (!paper) return this.later(s, g, { reason: `Relay's quote failed: ${errorMessage(err)}`, wait: waitRecord("provider", { haveUsd: usd }) }, "waiting");
       // On paper the route model stands in for a quote that couldn't be read.
     }
     if (received) {
-      const verdict = await verifyRelayQuote(received.quote, { ...move, maxFeePct: cc.maxBridgeFeePct, now: Math.floor(this.now() / 1000) });
+      const verdict = await verifyRelayQuote(received.quote, {
+        ...move,
+        maxFeePct: cc.maxBridgeFeePct,
+        ownGasUsd: gas.usd,
+        coinUsd: gas.coinUsd,
+        now: Math.floor(this.now() / 1000),
+      });
       if (!verdict.ok) {
         const over = verdict.code === "fee_over_limit" || verdict.code === "slippage_over_limit";
         this.deps.bus.logThrottled(
@@ -638,13 +546,18 @@ export class LaneFunder {
             code: verdict.code,
           },
         );
-        return this.later(g, verdict.reason, "waiting", over ? OVER_LIMIT_WAIT_MS : undefined);
+        const figures = { haveUsd: usd, costUsd: verdict.costUsd ?? null, costPct: verdict.costPct ?? null, limitPct: cc.maxBridgeFeePct };
+        const wait = over ? waitRecord("fee", figures) : waitRecord("provider", { haveUsd: usd });
+        return this.later(s, g, { reason: verdict.reason, wait }, "waiting", over ? OVER_LIMIT_WAIT_MS : undefined);
       }
       quoted = {
         requestId: verdict.requestId,
         quotedOut: verdict.quotedOut,
         minimumOut: verdict.minimumOut,
         orderDeadline: verdict.orderDeadline,
+        networkFeeUsd: verdict.networkFeeUsd,
+        costUsd: verdict.costUsd,
+        costPct: verdict.costPct,
         receivedAtMs: received.receivedAtMs,
         raw: received.quote,
       };
@@ -668,9 +581,9 @@ export class LaneFunder {
       vault: this.deps.vault,
       nowMs: this.now(),
     });
-    if (!result.ok) return this.later(g, result.reason, "waiting");
+    // What refused it inside the transaction is read again by the gate on the next round, with its own code.
+    if (!result.ok) return this.later(s, g, { reason: result.reason, wait: waitRecord("other", { haveUsd: usd }) }, "waiting");
 
-    this.retry.delete(g.key);
     if (result.proposal) {
       this.deps.bus.log(
         "warn",

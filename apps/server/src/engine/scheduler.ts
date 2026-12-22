@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type BasketItem, type ChainKey, type StrategyState } from "@diversify/shared";
+import {
+  CASH,
+  CHAINS,
+  formatUnits,
+  NATIVE,
+  normalizeAsset,
+  type BasketItem,
+  type ChainKey,
+  type StrategyState,
+  waitRecord,
+  type WaitCode,
+  type WaitRecord,
+} from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, DepositRow, Store, StrategyRow } from "../db/store.ts";
@@ -10,6 +22,7 @@ import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount
 import { setAsideDust } from "./dust.ts";
 import { holdsSmallLegs, legFeePct, planFeePct, pooledFees, representations } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
+import type { WaitNote } from "./lane-waits.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers } from "./delivery.ts";
@@ -138,6 +151,8 @@ interface GasRefill {
  * and the buy executions created — a credit can only ever be consumed once.
  */
 
+const potWaitKey = (lane: string): string => `pot-wait:${lane}`;
+
 export class BatchScheduler {
   private store: Store;
   private chains: ChainRegistry;
@@ -147,6 +162,8 @@ export class BatchScheduler {
   private health: AssetHealth | null;
   private cantSign: (chain: ChainKey) => boolean;
   private waiting = new Map<string, string | null>();
+  /** The code and figures of the last reason named per lane (because); used only while the lane waits for exactly that reason. */
+  private coded = new Map<string, WaitNote>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running = false;
@@ -304,7 +321,7 @@ export class BatchScheduler {
       if (paused) return this.wait(s, paused);
     }
     const wallet = this.store.getWallet(s.walletId);
-    if (!wallet?.enabled) return this.wait(s, "Wallet is disabled");
+    if (!wallet?.enabled) return this.wait(s, this.because(s, "Wallet is disabled", "wallet"));
     const credits = await this.filterDust(s, this.potCredits(s));
     if (credits.length === 0) return this.wait(s, null);
 
@@ -312,7 +329,7 @@ export class BatchScheduler {
     for (const group of await this.groups(s, credits)) {
       // Buys that would wait unsigned behind a locked vault are not planned: the money stays in the pot, nothing queues up.
       if (!group.simulated && this.cantSign(s.chain)) {
-        this.wait(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot");
+        this.wait(s, this.because(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot", "locked"));
         continue;
       }
       const plan = await this.planSpendable(s, group, force !== false, force === "owner");
@@ -326,7 +343,8 @@ export class BatchScheduler {
       if (noGas) {
         const until = Date.now() + NO_GAS_PAUSE_MS;
         this.store.setKv(cooldownKey(s.id, s.lane), { until, reason: noGas });
-        this.wait(s, `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${noGas}`);
+        const reason = `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${noGas}`;
+        this.wait(s, this.because(s, reason, "cooldown", { at: new Date(until).toISOString() }));
         continue;
       }
       if (planned) {
@@ -483,7 +501,10 @@ export class BatchScheduler {
   private pausedReason(s: StrategyRow): string | null {
     for (const key of cooldownKeysOf(s)) {
       const cooldown = this.store.getKv<{ until: number; reason: string }>(key);
-      if (cooldown && cooldown.until > Date.now()) return `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`;
+      if (cooldown && cooldown.until > Date.now()) {
+        const reason = `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`;
+        return this.because(s, reason, "cooldown", { at: new Date(cooldown.until).toISOString() });
+      }
     }
     return this.retryStorm(s);
   }
@@ -501,8 +522,29 @@ export class BatchScheduler {
   }
 
   private wait(s: StrategyRow, reason: string | null): string[] {
-    this.waiting.set(laneKey(s), reason);
+    const key = laneKey(s);
+    const known = this.waiting.get(key);
+    this.waiting.set(key, reason);
+    // A lane's wait is kept with its code and figures, so the panel says the same after a restart as before it.
+    if (s.lane && known !== reason) {
+      const coded = this.coded.get(key);
+      const wait = reason === null ? null : coded?.reason === reason ? coded.wait : waitRecord("other");
+      const stored = this.store.getKv<WaitNote>(potWaitKey(key));
+      if (stored?.reason !== reason || JSON.stringify(stored?.wait) !== JSON.stringify(wait))
+        if (stored || wait) this.store.setKv(potWaitKey(key), wait && { reason, wait });
+    }
     return [];
+  }
+
+  /** Names a reason's code and figures, for the lane's wait record; the text is what the plan answers with. */
+  private because(s: StrategyRow, reason: string, code: WaitCode, figures: Partial<Omit<WaitRecord, "code">> = {}): string {
+    this.coded.set(laneKey(s), { reason, wait: waitRecord(code, figures) });
+    return reason;
+  }
+
+  /** Why a lane's pot waits, as last found, before or after a restart; null when nothing holds it. */
+  potWait(lane: StrategyRow): WaitNote | null {
+    return this.store.getKv<WaitNote>(potWaitKey(laneKey(lane)));
   }
 
   /** Why a strategy waits: its own lane's reason first, else the first other lane that waits, with the chain named. */
@@ -665,7 +707,8 @@ export class BatchScheduler {
       const sessionWait = !gate.open && stocks.length === waiting.length;
       const who = waiting.length > 3 ? `${waiting.length} tokens (${names.slice(0, 3).join(", ")}, ...)` : names.join(", ");
       if (sessionWait) {
-        return `Waiting for the US market session: the pot's money is kept for ${who}; next check ${utcMinute(gate.nextCheckAt!)} UTC`;
+        const reason = `Waiting for the US market session: the pot's money is kept for ${who}; next check ${utcMinute(gate.nextCheckAt!)} UTC`;
+        return this.because(s, reason, "market", { haveUsd: group.usd, at: gate.nextCheckAt!.toISOString() });
       }
       return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
     }
@@ -783,11 +826,14 @@ export class BatchScheduler {
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
       const next = nextRunOf(this.store, s);
-      if (next && next > new Date()) return `Next run ${next.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      if (next && next > new Date()) {
+        const reason = `Next run ${next.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+        return this.because(s, reason, "nextBuy", { haveUsd: usd, at: next.toISOString() });
+      }
       const min = minBatchOf(s);
       if (min !== null && min > 0) {
         if (usd === null) return "Waiting for a USD price to check the minimum batch";
-        if (usd < min) return `Accumulating: ${potLabel} of $${min.toFixed(2)}`;
+        if (usd < min) return this.because(s, `Accumulating: ${potLabel} of $${min.toFixed(2)}`, "size", { haveUsd: usd, needUsd: min });
       }
     }
 
@@ -899,7 +945,8 @@ export class BatchScheduler {
     }
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
-      return `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
+      const reason = `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
+      return this.because(s, reason, "size", { haveUsd: batchUsd, needUsd: s.minTradeUsd });
     }
 
     // A gas refill comes out of the batch first, and its own swap counts against the batch's fee limit. The legs are planned
@@ -960,7 +1007,11 @@ export class BatchScheduler {
     if (buying.length === 0) {
       const onlySmall = small.length > 0 && setAside.length === 0 && rentWaits.length === 0;
       if (onlySmall) {
-        return `Accumulating: ${potLabel} in the pot, the share of each token is below the smallest buy (${usdText(input.minLegUsd ?? 0)}, network fee within ${feePct}%); it stays in the pot until the shares are worth a buy`;
+        const reason = `Accumulating: ${potLabel} in the pot, the share of each token is below the smallest buy (${usdText(input.minLegUsd ?? 0)}, network fee within ${feePct}%); it stays in the pot until the shares are worth a buy`;
+        // The pot at which its largest share is worth a buy.
+        const topBps = Math.max(...legs.map((l) => l.shareBps));
+        const needUsd = input.minLegUsd === null || topBps <= 0 ? null : (input.minLegUsd * 10_000) / topBps;
+        return this.because(s, reason, "size", { haveUsd: usd, needUsd, limitPct: feePct });
       }
       const why = [
         ...setAside.map((a) => a.text),
@@ -976,7 +1027,8 @@ export class BatchScheduler {
       const stocks = buying.filter((l) => this.store.getToken(s.chain, substitutes.get(l.token) ?? l.token)?.assetClass === "stock").map((l) => l.token);
       const opens = gate.nextCheckAt!;
       if (stocks.length === buying.length) {
-        return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC${gate.note ? ` (${gate.note})` : ""}`;
+        const reason = `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC${gate.note ? ` (${gate.note})` : ""}`;
+        return this.because(s, reason, "market", { haveUsd: usd, at: opens.toISOString() });
       }
       if (stocks.length > 0) waitForOpen = { at: opens, tokens: new Set(stocks) };
     }
@@ -1149,7 +1201,9 @@ export class BatchScheduler {
     const feePct = planFeePct(s);
     const best = [...fees].sort((a, b) => b.usd / minBuyUsd(b.feeUsd, feePct) - a.usd / minBuyUsd(a.feeUsd, feePct))[0]!;
     const held = fees.length > 1 ? `the pot holds at most ${usdText(best.usd)} of one coin` : `${usdText(best.usd)} in the pot`;
-    return `Accumulating: ${held}, the smallest buy within the ${feePct}% fee limit is ${usdText(minBuyUsd(best.feeUsd, feePct))} (network fee ~${usdText(best.feeUsd)} a buy)`;
+    const needUsd = minBuyUsd(best.feeUsd, feePct);
+    const reason = `Accumulating: ${held}, the smallest buy within the ${feePct}% fee limit is ${usdText(needUsd)} (network fee ~${usdText(best.feeUsd)} a buy)`;
+    return this.because(s, reason, "size", { haveUsd: best.usd, needUsd, costUsd: best.feeUsd, costPct: (100 * best.feeUsd) / best.usd, limitPct: feePct });
   }
 
   /**
