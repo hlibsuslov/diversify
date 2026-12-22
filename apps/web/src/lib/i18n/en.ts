@@ -3798,6 +3798,8 @@ export const en = {
       scheduled: "Waits for the scheduled buy",
       nextAt: "next buy {at}",
       buying: "Buying",
+      unsettled: "Check the buy: its swap can't be confirmed",
+      untraced: "Can't be followed further",
       bought: "Bought",
       returned: "Back in the pot: a buy didn't go through",
       held: "Waiting for {chain}",
