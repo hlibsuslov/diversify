@@ -102,6 +102,8 @@ describe("delivery in the agent's view", () => {
     const unproven = executionsText([{ ...base, delivery: "direct", outMeasured: false } as never], 1, lookup);
     expect(unproven).toContain("(guaranteed minimum, not measured)");
     expect(executionsText([{ ...base, delivery: "forward" } as never], 1, lookup)).not.toContain("paid straight");
+    const kept = "Kept 0.0013 SOL on the wallet as the reserve for network fees";
+    expect(executionsText([{ ...base, kind: "forward", assetOut: null, note: kept } as never], 1, lookup)).toContain(`| note: «${kept}»`);
   });
 
   it("a batch preview names the recipient, the plan and the cost of a forward", () => {

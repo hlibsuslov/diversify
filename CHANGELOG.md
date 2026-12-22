@@ -18,6 +18,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - A basket's SOL is bought and sent on as SOL. Every such buy was refused before signing ("Simulation returned 0 below the minimum"):
   the swap pays plain SOL, and the check looked for wrapped SOL.
+- When the fee reserve keeps a part of a bought coin, the transfer says how much stayed on the wallet and why (panel, API, MCP).
 
 ### Fixed (money at the edges)
 

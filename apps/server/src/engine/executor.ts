@@ -1556,7 +1556,18 @@ export class Executor {
         const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
         const available = balance - reserve;
         if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol}); not forwarding it`);
-        if (amount > available) amount = available;
+        if (amount > available) {
+          // A retry starts from the reduced amount: what is kept counts from the first one.
+          const asked = typeof e.params.forwardAsked === "string" ? BigInt(e.params.forwardAsked) : amount;
+          amount = available;
+          const units = formatUnits(asked - amount, CHAINS[e.chain].nativeDecimals);
+          const kept = `${units} ${CHAINS[e.chain].nativeSymbol}`;
+          if (units !== "0")
+            this.setParams(e, {
+              forwardAsked: asked.toString(),
+              note: `Kept ${kept} on the wallet as the reserve for network fees`,
+            });
+        }
       }
       // Asked for (nearly) all of it, such a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself.
       if (paysOwnFee) {

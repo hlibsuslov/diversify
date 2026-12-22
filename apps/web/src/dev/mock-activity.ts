@@ -88,6 +88,8 @@ interface LegSpec {
   /** Status of the transfer after a confirmed buy (default confirmed). */
   forward?: Execution["status"];
   forwardError?: string;
+  /** The coin's fee reserve kept this much of the bought amount: the transfer sent the rest. */
+  forwardKept?: number;
   /** A buy the engine tries again in this many minutes (a retry, a rate limit), or that waits for the market until then. */
   retryInMin?: number;
   notBeforeInMin?: number;
@@ -275,6 +277,8 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
           });
         if (done && forwardTo && !leg.direct) {
           const fwdStatus = leg.forward ?? "confirmed";
+          const kept = leg.forwardKept ?? 0;
+          const sent = (BigInt(received) - BigInt(units(kept, out.decimals))).toString();
           db.executions.unshift(
             execution({
               ...common,
@@ -284,14 +288,15 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
               status: fwdStatus,
               parentId: buy.id,
               assetIn: leg.out,
-              amountIn: received,
+              amountIn: sent,
               toAddress: forwardTo,
               usdValue: usd,
               route: `→ ${forwardTo}`,
-              actualOut: fwdStatus === "confirmed" ? received : null,
+              actualOut: fwdStatus === "confirmed" ? sent : null,
               txHash: fwdStatus === "confirmed" || fwdStatus === "submitted" ? txHash(chain) : null,
               feeUsd: fwdStatus === "confirmed" ? 0.12 : null,
               error: leg.forwardError ?? null,
+              ...(kept ? { note: `Kept ${kept} ${out.symbol} on the wallet as the reserve for network fees` } : {}),
               attempts: fwdStatus === "failed" ? 3 : 1,
             }),
           );
@@ -392,6 +397,7 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
       { out: T.link, usd: 13.7 },
       { out: T.uni, usd: 10.3, forward: "failed", forwardError: "On-chain failure (transfer): execution reverted" },
       { out: T.aave, usd: 10.2 },
+      { out: NATIVE, usd: 6, forwardKept: 0.0005 },
     ],
   });
   addBatch({

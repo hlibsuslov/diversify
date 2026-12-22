@@ -456,6 +456,11 @@ export const ENGINE: ServerTextTable = [
     "The wallet can't pay the full amount and the network fee. Nothing was sent.",
   ],
   ["Sent balance minus the network fee", "Надіслано залишок мінус комісія мережі"],
+  [
+    "Kept {amount:name} on the wallet as the reserve for network fees",
+    "{amount} лишилося на гаманці як запас на комісії",
+    "{amount} kept on the wallet for network fees",
+  ],
   ["This network has no token accounts to close", "У цій мережі немає токен-рахунків, які можна закрити"],
   ["No token accounts to close", "Немає токен-рахунків, які можна закрити"],
   ["Nothing left to close: {why:say}", "Закривати вже нічого: {why}"],

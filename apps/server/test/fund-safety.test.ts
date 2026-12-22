@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CASH, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, CHAINS, formatUnits, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
-import { Store } from "../src/db/store.ts";
+import { publicExecution, Store } from "../src/db/store.ts";
 import { Executor } from "../src/engine/executor.ts";
 
 // Regression tests for the fund-safety audit: each one fails against the engine before its fix.
@@ -609,11 +609,52 @@ describe("forwarding the native coin that was bought", () => {
     expect(done.status, done.error ?? "").toBe("confirmed");
     expect(done.amountIn).toBe(((6n * E18) / 10n).toString());
     expect(await app.chains.mock.getBalance(dest, NATIVE)).toBe((6n * E18) / 10n);
+    expect(publicExecution(done).note).toBe(`Kept 0.3 ${CHAINS.mock.nativeSymbol} on the wallet as the reserve for network fees`);
 
     reserve(5n * E18); // nothing is free at all
     const stuck = await app.executor.drive(forward((1n * E18) / 10n).id);
     expect(stuck.status).toBe("skipped");
     expect(stuck.error).toMatch(/gas reserve/);
+  });
+
+  it("says what the reserve kept of the bought amount, also when a retry has to keep more", async () => {
+    const { w, s } = await withForwardingStrategy();
+    const reserve = (n: bigint) => app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: n.toString() } });
+    const forward = (amount: bigint) =>
+      app.store.insertExecution({
+        kind: "forward",
+        mode: "paper",
+        status: "pending",
+        chain: "mock",
+        walletId: w.id,
+        depositId: null,
+        strategyId: s.id,
+        parentId: null,
+        assetIn: NATIVE,
+        assetOut: null,
+        amountIn: amount.toString(),
+        toAddress: dest,
+      })!;
+
+    reserve((8n * E18) / 10n);
+    const whole = await app.executor.drive(forward(E18 / 10n).id);
+    expect(whole.status, whole.error ?? "").toBe("confirmed");
+    expect(publicExecution(whole).note ?? null).toBeNull();
+
+    const send = vi.spyOn(app.chains.mock, "simulate").mockResolvedValue({ ok: false, error: "execution reverted" } as never);
+    const row = forward((5n * E18) / 10n); // 0.9 is left, 0.8 of it reserved
+    const failed = await app.executor.drive(row.id);
+    expect(failed.status).toBe("failed");
+    expect(publicExecution(failed).note).toMatch(/^Kept 0\.4\d* /);
+    send.mockRestore();
+
+    reserve((85n * E18) / 100n);
+    expect((await call("POST", `/api/executions/${row.id}/retry`)).status).toBe(200);
+    const done = await app.executor.drive(row.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(BigInt(done.amountIn)).toBeLessThan(BigInt(failed.amountIn));
+    const kept = formatUnits((5n * E18) / 10n - BigInt(done.amountIn), CHAINS.mock.nativeDecimals);
+    expect(publicExecution(done).note).toBe(`Kept ${kept} ${CHAINS.mock.nativeSymbol} on the wallet as the reserve for network fees`);
   });
 });
 
