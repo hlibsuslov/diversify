@@ -244,7 +244,10 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
 
     const status = app.store.getAssetStatus("mock", INTU)!;
     expect(status).toMatchObject({ state: "unavailable", reasonCode: "not_tradable", errorClass: "asset", failures: 1 });
-    expect(status.nextCheckAt - Date.now()).toBeGreaterThanOrEqual(54 * 60_000); // an hour, ±10%
+    // An hour, ±10%, from the failure itself: the clock has run on since.
+    const wait = status.nextCheckAt - Date.parse(status.lastFailureAt!);
+    expect(wait).toBeGreaterThanOrEqual(54 * 60_000);
+    expect(wait).toBeLessThanOrEqual(66 * 60_000);
     const keptForIntu = () =>
       app.store
         .openCredits(s.id)
