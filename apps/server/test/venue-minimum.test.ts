@@ -453,6 +453,109 @@ describe("a token whose only venue takes no order under $1", () => {
       expect([...perBatch.values()].map((t) => t.size).sort()).toEqual([1, 1, 1, 1]);
       expect(potOf(s)).toBeCloseTo(0, 4);
     });
+
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8])
+      it(`loses, freezes and overspends nothing through random edits, days and limits (${seed})`, async () => {
+        let x = seed * 104_729;
+        const random = () => {
+          x = (x * 48_271) % 2_147_483_647;
+          return x / 2_147_483_647;
+        };
+        const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)]!;
+        const mix = () => {
+          const tokens = [GOLD, OIL, A, B, C].filter(() => random() < 0.6);
+          if (tokens.length === 0) tokens.push(GOLD);
+          const share = Math.floor(10_000 / tokens.length / 2);
+          return tokens.map((token, n) => ({ token, weightBps: n ? share : 10_000 - share * (tokens.length - 1) }));
+        };
+        const now = new Map<string, string[]>();
+        const ids: string[] = [];
+        for (const name of ["X", "Y", "Z"]) {
+          const items = mix();
+          const { id } = await basketOf(name, items);
+          ids.push(id);
+          now.set(
+            id,
+            items.map((i) => i.token),
+          );
+        }
+        const edit = async () => {
+          const [id, items] = [pick(ids), mix()];
+          await put(id, items);
+          now.set(
+            id,
+            items.map((i) => i.token),
+          );
+        };
+        const limits = { maxAssetsPerBuy: pick([1, 1, 2, "auto", "all"] as const), maxTradeUsd: pick([null, 3, 6]), dailyCapUsd: pick([null, 5, 9]) };
+        const { w, s } = await setup({
+          ...rotation(ids, "2026-12-21T00:00:00.000Z"),
+          ...limits,
+          triggerAssets: [mUSD, EUR],
+          executionMode: pick(["instant", "adaptive"]),
+          catchUpBps: pick([0, 5_000]),
+        });
+        // An edit that lands in the middle of planning: the fee is asked for after the pot was read.
+        let landsMidPlan = false;
+        vi.spyOn(app.chains.mock, "estimateSwapFee").mockImplementation(async () => {
+          if (landsMidPlan) {
+            landsMidPlan = false;
+            await edit();
+          }
+          return coin(0.0008);
+        });
+        let total = 0;
+        const seen = new Set<string>();
+        const check = (at: string) => {
+          const listed = new Set([...now.values()].flat());
+          const all = executions(s);
+          for (const e of all)
+            if (e.status === "confirmed" && !seen.has(e.id)) {
+              seen.add(e.id);
+              expect(listed.has(e.assetOut!), `${at}: bought ${e.assetOut}, in no basket`).toBe(true);
+            }
+          const active = all.filter((e) => !["confirmed", "failed", "skipped", "cancelled"].includes(e.status)).reduce((n, e) => n + inUsd(e), 0);
+          expect([...spentOn(s).values()].reduce((a, b) => a + b, 0) + active + potOf(s), `${at}: all the money`).toBeCloseTo(total, 3);
+          const tokens = new Map<string, Set<string>>();
+          for (const e of all) tokens.set(e.batchId!, (tokens.get(e.batchId!) ?? new Set()).add(e.assetOut!));
+          if (typeof limits.maxAssetsPerBuy === "number")
+            for (const t of tokens.values()) expect(t.size, `${at}: tokens in a batch`).toBeLessThanOrEqual(limits.maxAssetsPerBuy);
+          if (limits.maxTradeUsd !== null) for (const e of all) expect(e.usdValue ?? 0, `${at}: a trade`).toBeLessThanOrEqual(limits.maxTradeUsd + 1e-6);
+          if (limits.dailyCapUsd !== null) expect(app.store.spentTodayUsd(s.id), `${at}: the day`).toBeLessThanOrEqual(limits.dailyCapUsd + 1e-6);
+        };
+        const work = async (at: string) => {
+          for (const t of [GOLD, OIL]) measured(t, 0.35, false);
+          await app.monitor.tick("mock");
+          for (let round = 0; round < 4; round++) {
+            await app.scheduler.tick();
+            for (const e of executions(s)) if (["pending", "quoted", "simulated", "signed", "submitted"].includes(e.status)) await app.executor.drive(e.id);
+            check(`${at}, round ${round}`);
+          }
+        };
+        for (let n = 0; n < 16; n++) {
+          day(n);
+          if (random() < 0.3) await edit();
+          landsMidPlan = random() < 0.4;
+          for (const asset of [mUSD, EUR]) {
+            if (random() < 0.4) continue;
+            const amount = Math.round((0.5 + random() ** 2 * 9) * 100) / 100;
+            app.chains.mock.injectDeposit(w.address, asset, usd(amount));
+            total += amount;
+          }
+          await work(`day ${n}`);
+        }
+        // Without deposits every limit lets the rest through in time: only what is under a smallest order stays.
+        landsMidPlan = false;
+        for (let n = 16; n < 60; n++) {
+          day(n);
+          await work(`day ${n}`);
+        }
+        const listed = new Set([...now.values()].flat());
+        const open = app.store.openCredits(s.id);
+        expect(open.filter((c) => c.reservedFor !== null && !listed.has(c.reservedFor))).toEqual([]);
+        for (const asset of [mUSD, EUR]) for (const token of [GOLD, OIL]) expect(idle(s, asset, token), `${asset} kept for ${token}`).toBeLessThan(1.06);
+        expect(potOf(s)).toBeLessThan(4 * 1.05 + 0.3);
+      });
   });
 
   it("a refusal counts for the size and the limit it was judged by, and a premium says nothing about the route", async () => {
