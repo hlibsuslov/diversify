@@ -639,11 +639,11 @@ export const ENGINE: ServerTextTable = [
     "Some routes can only be previewed for now, not run.",
   ],
   ["cross-chain execution is off", "перекази між мережами вимкнено", "moves between chains are off"],
-  ["cross-chain execution is off (Settings)", "перекази між мережами вимкнено в Налаштуваннях", "moves between chains are off in Settings"],
+  ["cross-chain execution is off (Settings)", "перекази між мережами вимкнено в Параметрах", "moves between chains are off in Settings"],
   ["automatic lane transfers are off", "автоматичні перекази між мережами вимкнено", "automatic transfers between chains are off"],
   [
     "automatic lane transfers are off (Settings)",
-    "автоматичні перекази між мережами вимкнено в Налаштуваннях",
+    "автоматичні перекази між мережами вимкнено в Параметрах",
     "automatic transfers between chains are off in Settings",
   ],
   ["moves between chains are off for this strategy", "перекази між мережами вимкнено для цієї стратегії"],
@@ -1245,7 +1245,7 @@ export const ENGINE: ServerTextTable = [
   ],
   [
     "The RPC provider refused the request (access denied). Check the connection settings or its API key.",
-    "Вузол мережі відмовив у доступі. Перевірте його ключ у «Налаштування › Підключення».",
+    "Вузол мережі відмовив у доступі. Перевірте його ключ у «Параметри › Підключення».",
     "The node refused access. Check its key in Settings › Connections.",
   ],
   [
@@ -1335,6 +1335,10 @@ export const ENGINE: ServerTextTable = [
   ["{name}: unexpected response ({_})", "{name} відповів незрозуміло", "{name} gave an unexpected answer"],
   ["timed out after {n:num} ms", "немає вчасної відповіді", "no answer in time"],
   ["request failed", "запит не вдався", "the request failed"],
+  // The words of the libraries that call a node or Telegram.
+  ["The request took too long to respond.", "немає вчасної відповіді", "no answer in time"],
+  ["HTTP request failed.", "запит не вдався", "the request failed"],
+  ["Telegram API {n:num}: {what}", "Telegram відповів помилкою {n}", "Telegram answered with error {n}: {what}"],
   ["fetch failed", "немає зв’язку", "no connection"],
   ["empty response", "порожня відповідь", "an empty answer"],
   ["response larger than {_} bytes", "завелика відповідь", "the answer is too large"],

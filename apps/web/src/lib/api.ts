@@ -24,10 +24,10 @@ export class ApiError extends Error {
 /** The server's refusal in the panel's language; one that comes from an object on another screen names it. */
 function refusal(original: string, about: ErrorAbout | null): string {
   const strategies = about?.strategies ?? [];
-  if (strategies.length === 0) return serverText(original);
-  const names = strategies.map((s) => `«${s.name}»`).join(", ");
+  if (strategies.length === 0) return serverText(original, "api.serverSaid");
+  const names = strategies.map((s) => tNow("common.quoted", { text: s.name })).join(", ");
   if (about?.missingAddressOn) return tNow("api.strategyLacksAddress", { name: names, chain: CHAINS[about.missingAddressOn].name });
-  return `${tNow.plural("api.usedByStrategies", strategies.length, { names })} ${serverText(original)}`;
+  return `${tNow.plural("api.usedByStrategies", strategies.length, { names })} ${serverText(original, "api.serverSaid")}`;
 }
 
 // A list goes as one comma-separated value (TokenQuery.held).

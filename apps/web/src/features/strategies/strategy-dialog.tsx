@@ -2,7 +2,18 @@ import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import {
+  addressFamily,
+  CASH,
+  CHAINS,
+  DEFAULT_PRICING_POLICY,
+  destinationOn,
+  itemChain,
+  type Basket,
+  type ChainKey,
+  type Strategy,
+  type Wallet,
+} from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -244,9 +255,17 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
   // The chain families the picked baskets buy on. A forwarding strategy sends to an address of each, saved for every chain of it.
   const pickedIds = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
+  // It keeps the addresses saved for a family it doesn't buy on yet, and takes one a basket's refused save asked for.
+  const savedFamilies = saved?.destination.mode === "forward" ? saved.destination.family : undefined;
   const families = deliveryFamilies(
     chain,
     baskets.filter((b) => pickedIds.includes(b.id)),
+    target.suggested?.deliverOn
+      ? [target.suggested.deliverOn]
+      : newAddressChains.filter((c) => {
+          const family = addressFamily(c);
+          return family !== null && savedFamilies?.[family] !== undefined;
+        }),
   );
   const savedOn = (c: ChainKey): SavedForward | undefined => {
     const address = saved ? destinationOn(saved.destination, saved.chain, c) : null;
@@ -259,12 +278,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         ? families.map((f) => ({
             field: familyField(f),
             chains: f.chains as (ChainKey | undefined)[],
+            later: f.later,
             saved: (c: ChainKey | undefined) => (c ? savedOn(c) : undefined),
           }))
-        : [{ field: "forwardTo" as const, chains: [chain], saved: () => savedForward }];
-    for (const { field, chains, saved: savedAt } of checks) {
+        : [{ field: "forwardTo" as const, chains: [chain], later: undefined, saved: () => savedForward }];
+    for (const { field, chains, later, saved: savedAt } of checks) {
       const address = form[field].trim();
-      const at = address === "" ? -1 : chains.findIndex((c) => !forwardAllowed(address, c, book.data ?? [], savedAt(c)));
+      const refused = (c: ChainKey | undefined) => !forwardAllowed(address, c, book.data ?? [], savedAt(c));
+      // Which chain of a family it will buy on isn't known yet, so an address given in advance is saved for any of them.
+      const at = address === "" || (later && !chains.every(refused)) ? -1 : chains.findIndex(refused);
       // The first chain keeps its wording; another chain of the same family says where the address still has to be saved.
       if (at >= 0)
         forwardErrors[field] = at === 0 ? t("strategies.errors.forwardChain") : t("strategies.errors.forwardAlso", { chain: CHAINS[chains[at]!].name });

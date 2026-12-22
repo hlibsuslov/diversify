@@ -917,7 +917,7 @@ export const REFUSALS: ServerTextTable = [
   ["The {chain} RPC is failing: {why:say}", "Вузол мережі {chain} не відповідає як слід: {why}", "The {chain} node is failing: {why}"],
   [
     "The {chain} RPC is failing",
-    "Вузол мережі {chain} не відповідає. Перевірте його в «Налаштування › Підключення».",
+    "Вузол мережі {chain} не відповідає. Перевірте його в «Параметри › Підключення».",
     "The {chain} node is not answering. Check it in Settings › Connections.",
   ],
   [
@@ -1005,13 +1005,13 @@ export const REFUSALS: ServerTextTable = [
   ],
   [
     "Cross-chain execution is off",
-    "Перекази між мережами вимкнено. Увімкніть їх у «Налаштування › Мережі».",
-    "Moves between chains are off. Turn them on in Settings › Cross-chain.",
+    "Перекази між мережами вимкнено. Увімкніть їх у «Параметри › Торгівля».",
+    "Moves between chains are off. Turn them on in Settings › Trading.",
   ],
   [
     "Moves between chains are off in Settings › Cross-chain",
-    "Перекази між мережами вимкнено. Увімкніть їх у «Налаштування › Мережі».",
-    "Moves between chains are off. Turn them on in Settings › Cross-chain.",
+    "Перекази між мережами вимкнено. Увімкніть їх у «Параметри › Торгівля».",
+    "Moves between chains are off. Turn them on in Settings › Trading.",
   ],
   [
     "Moves between chains are off for this strategy",
@@ -1047,8 +1047,8 @@ export const REFUSALS: ServerTextTable = [
   ["The amount must be above zero", "Сума має бути більшою за нуль"],
   [
     "The bridge fee ceiling is {n:num}% of the amount, above your limit of {max:num}%",
-    "Комісія переказу може сягнути {n}% суми, а ваш ліміт {max}%. Збільште суму або ліміт у «Налаштування › Мережі».",
-    "The transfer fee can reach {n}% of the amount, above your limit of {max}%. Move more, or raise the limit in Settings › Cross-chain.",
+    "Комісія переказу може сягнути {n}% суми, а ваш ліміт {max}%. Збільште суму або ліміт у «Параметри › Торгівля».",
+    "The transfer fee can reach {n}% of the amount, above your limit of {max}%. Move more, or raise the limit in Settings › Trading.",
   ],
   [
     "The wanted token is the bridged USDC itself: bridge only",

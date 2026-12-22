@@ -90,6 +90,7 @@ import {
   isUsMarketOpen,
   type PlacementContext,
   previewLanes,
+  type ErrorAbout,
   subBasket,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
@@ -107,6 +108,7 @@ class MockHttpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly about?: ErrorAbout,
   ) {
     super(message);
   }
@@ -1716,16 +1718,27 @@ route("POST", "/baskets", ({ body }) => {
 });
 route("PUT", "/baskets/:id", ({ params, body }) => {
   const basket = find(db.baskets, params.id, "Basket");
-  const before = basket.items;
+  const before = structuredClone(basket);
   Object.assign(basket, body, { updatedAt: new Date().toISOString() });
-  const diff = diffBasket(basket.chain, before, basket.items);
+  try {
+    for (const s of db.strategies)
+      if (
+        !["closing", "settlement_pending", "archived"].includes(s.lifecycle) &&
+        (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id)
+      )
+        assertDeliveryFamilies(s.chain, s.allocation, s.destination, { strategies: [{ id: s.id, name: s.name }] });
+  } catch (err) {
+    Object.assign(basket, before);
+    throw err;
+  }
+  const diff = diffBasket(basket.chain, before.items, basket.items);
   if (!basketDiffIsEmpty(diff))
     db.basketChanges.unshift({
       id: Math.max(0, ...db.basketChanges.map((c) => c.id)) + 1,
       basketId: basket.id,
       basketName: basket.name,
       at: basket.updatedAt,
-      before,
+      before: before.items,
       after: basket.items,
     });
   return basket;
@@ -1980,6 +1993,20 @@ function lanesOf(s: Strategy, primary: Wallet): StrategyLane[] {
   });
 }
 
+/** Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on. */
+function assertDeliveryFamilies(home: ChainKey, allocation: Strategy["allocation"], destination: Strategy["destination"], about: ErrorAbout = {}): void {
+  const basketIds = allocation.mode === "rotation" ? allocation.basketIds : [allocation.basketId];
+  const chains = [...new Set([home, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
+  for (const chain of destination.mode === "forward" ? chains : [])
+    if (!destinationOn(destination, home, chain))
+      throw new MockHttpError(
+        400,
+        "bad_destination",
+        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
+        { ...about, missingAddressOn: chain },
+      );
+}
+
 const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
@@ -1989,16 +2016,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
       "wallet_locked",
       "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
     );
-  // Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on.
-  const basketIds: string[] = body.allocation?.mode === "rotation" ? body.allocation.basketIds : [body.allocation?.basketId];
-  const chains = [...new Set([w.chain, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
-  for (const chain of body.destination?.mode === "forward" ? chains : [])
-    if (!destinationOn(body.destination, w.chain, chain))
-      throw new MockHttpError(
-        400,
-        "bad_destination",
-        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
-      );
+  assertDeliveryFamilies(w.chain, body.allocation, body.destination);
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
@@ -2806,7 +2824,7 @@ export function installMock() {
       }
       throw new MockHttpError(404, "not_found", `No mock for ${method} ${path}`);
     } catch (err) {
-      if (err instanceof MockHttpError) return json({ error: err.code, message: err.message }, err.status);
+      if (err instanceof MockHttpError) return json({ error: err.code, message: err.message, ...(err.about && { about: err.about }) }, err.status);
       return json({ error: "mock_error", message: err instanceof Error ? err.message : "Mock failure" }, 500);
     }
   };

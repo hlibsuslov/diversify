@@ -63,6 +63,12 @@ describe("a refused request", () => {
     expect((await failure()).message).toMatch(/^Тут працюють стратегії: «A», «B»\. /);
   });
 
+  it("introduces words it doesn't know as the server's", async () => {
+    setLocale("uk");
+    answer(500, { error: "internal", message: "Flux capacitor offline" });
+    expect((await failure()).message).toBe("Сервер не виконав запит. Його повідомлення: Flux capacitor offline");
+  });
+
   it("says that the server can't be reached when the answer is not its own", async () => {
     setLocale("uk");
     answer(502, "<html>Bad gateway</html>");

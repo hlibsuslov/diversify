@@ -1,4 +1,4 @@
-import { FIX_SETTINGS, FixSetting, fixSettingsOf, fixValueText, suggestionAllowed } from "@diversify/shared";
+import { addressFamily, ChainKey, FIX_SETTINGS, FixSetting, fixSettingsOf, fixValueText, suggestionAllowed } from "@diversify/shared";
 import { bpsToPct } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
@@ -31,6 +31,8 @@ export interface SuggestedSetting {
   text: string | null;
   /** The limit as it is saved now; null when there is none. */
   from: string | null;
+  /** The chain the strategy needs a delivery address on, before any of its baskets buys there. */
+  deliverOn?: ChainKey;
 }
 
 /**
@@ -53,5 +55,25 @@ export function suggestedSetting(params: URLSearchParams, strategy: Parameters<t
     value: value === null ? null : String(unit === "bps" ? bpsToPct(value) : value),
     text: value === null ? null : fixValueText(value, unit),
     from: current === null ? null : fixValueText(current, unit),
+  };
+}
+
+/** Opens a strategy's settings on the address it sends to on a chain. */
+export const deliveryLink = (strategyId: string, chain: ChainKey): string => `/strategies?${new URLSearchParams({ edit: strategyId, deliver: chain })}`;
+
+/** ?deliver=<chain>: which address is asked for, never which one it should be. */
+export function deliverySetting(params: URLSearchParams): SuggestedSetting | null {
+  const chain = ChainKey.safeParse(params.get("deliver")).data;
+  const family = chain && addressFamily(chain);
+  if (!chain || !family) return null;
+  return {
+    section: "destination",
+    fieldId: `s-forward-${family}`,
+    label: "strategies.destination.title",
+    draftField: family === "evm" ? "forwardEvm" : "forwardSolana",
+    value: null,
+    text: null,
+    from: null,
+    deliverOn: chain,
   };
 }

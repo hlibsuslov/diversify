@@ -338,7 +338,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   }
   if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
   if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
-  const others = families.filter((f) => !f.own);
+  // An address given in advance is sent once there is one; the others are needed.
+  const others = families.filter((f) => !f.own && !(f.later && !d[familyField(f)].trim()));
   if (d.destMode === "forward") {
     if (!d.forwardTo.trim()) errors.forwardTo = tNow("strategies.errors.forward");
     for (const f of others) if (!d[familyField(f)].trim()) errors[familyField(f)] = tNow("strategies.errors.forwardFamily", { chains: familyLabel(f) });

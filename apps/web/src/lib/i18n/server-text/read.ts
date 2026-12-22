@@ -1,7 +1,7 @@
 import { errorCodeOf, redactSecrets, UNKNOWN_ERROR_CODE } from "@diversify/shared";
 import { errorCodeText } from "@/features/help/error-code-text";
 import { formatDateTime, shortMiddle, withDollar } from "@/lib/format";
-import { getLocale, INTL_TAG, pluralForm, tNow, type Locale } from "../core";
+import { getLocale, INTL_TAG, pluralForm, tNow, type Locale, type MessageKey } from "../core";
 import { ENGINE } from "./engine";
 import { EVENTS } from "./events";
 import { FORMS } from "./forms";
@@ -243,21 +243,20 @@ const memo = new Map<string, string>();
 
 /**
  * What the server said (a refusal, a wait, an event, a note of a preview), in the panel's language. Texts recorded long ago read
- * the same way. A text the table doesn't know is named by its error code, else a general sentence introduces it.
+ * the same way. A text the table doesn't know is named by its error code, else `unknown` introduces it: a general sentence with
+ * the text in it.
  */
-export function serverText(text: string): string;
-export function serverText(text: string | null | undefined): string | null;
-export function serverText(text: string | null | undefined): string | null {
+export function serverText(text: string, unknown?: MessageKey): string;
+export function serverText(text: string | null | undefined, unknown?: MessageKey): string | null;
+export function serverText(text: string | null | undefined, unknown: MessageKey = "api.serverNote"): string | null {
   if (!text) return text ?? null;
   const locale = getLocale();
-  const key = `${locale}\n${text}`;
+  const key = `${locale}\n${unknown}\n${text}`;
   const cached = memo.get(key);
   if (cached !== undefined) return cached;
   const trimmed = firstFault(text.trim());
   const said = match(trimmed) ?? joined(trimmed);
-  const result = said
-    ? said.text
-    : (codeTitle(trimmed) ?? (locale === "en" ? redactSecrets(trimmed) : tNow("api.serverSaid", { text: redactSecrets(trimmed) })));
+  const result = said ? said.text : (codeTitle(trimmed) ?? (locale === "en" ? redactSecrets(trimmed) : tNow(unknown, { text: redactSecrets(trimmed) })));
   if (memo.size > 2000) memo.clear();
   memo.set(key, result);
   return result;

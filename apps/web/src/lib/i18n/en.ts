@@ -4,6 +4,7 @@
  */
 export const en = {
   common: {
+    quoted: "“{text}”",
     cancel: "Cancel",
     close: "Close",
     back: "Back",
@@ -519,6 +520,7 @@ export const en = {
     usedByStrategies: "The strategy {names} uses it. | These strategies use it: {names}.",
     strategyLacksAddress:
       "The strategy {name} uses this basket and sends on what it buys, but it has no {chain} address. Add the address in the strategy, or make a separate basket for {chain}.",
+    serverNote: "The server says: {text}",
     serverSaid: "The server refused. Its message: {text}",
     somethingWrong: "Something went wrong",
   },
@@ -1095,6 +1097,8 @@ export const en = {
       noneOnChain: "No saved addresses on {chain}",
       addNew: "Add new address",
       addFor: "Add for {chain}",
+      later: "For when the basket buys here too",
+      clear: "Remove",
       sendTo: "Send to",
       delivery: {
         title: "How they get there",
@@ -1161,7 +1165,7 @@ export const en = {
     },
     laneSwitch: {
       label: "Moves between chains",
-      help: "Only USDT/USDC, only to this strategy's own wallets. Limits: Settings › Cross-chain.",
+      help: "Only USDT/USDC, only to this strategy's own wallets. Limits: Settings › Trading.",
       on: "Moves between chains on",
       off: "Moves between chains off",
     },
@@ -1905,6 +1909,8 @@ export const en = {
       more: "+{count} more",
     },
     dialog: {
+      addStrategyAddress: "Add the address in the strategy",
+      openStrategy: "Open the strategy",
       nameNeeded: "Give the basket a name.",
       chainFixed: "Fixed once the basket exists",
       baseNetwork: "Base network",

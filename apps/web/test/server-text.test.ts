@@ -31,6 +31,8 @@ const SILENT: Record<string, string> = {
   "apps/server/src/tokens/search.ts": "SQL",
   "apps/server/src/engine/key-providers.ts": "worded by id in features/settings/connections-text.ts",
 };
+/** What even a silent file shows in the panel: its events, the last error of a connection, its refusals. */
+const SHOWN_WHERE = /(?:\.log|logThrottled|\.warn|HttpError)#\d|\.lastError$/;
 /** Places whose words are for the code, an agent or the log, not for the panel. */
 const QUIET_WHERE: RegExp[] = [
   /(?:^|\.)(?:prepare|exec|run|all|get)#\d/,
@@ -121,7 +123,8 @@ const read = (): Sentence[] =>
     .flatMap((dir) => sourceFiles(path.join(ROOT, dir)))
     .flatMap((file) => {
       const name = path.relative(ROOT, file).replaceAll("\\", "/");
-      return Object.keys(SILENT).some((s) => name.startsWith(s)) ? [] : sentencesOf(file, name);
+      const silent = Object.keys(SILENT).some((s) => name.startsWith(s));
+      return sentencesOf(file, name).filter((s) => !silent || SHOWN_WHERE.test(s.where));
     })
     .filter((s) => !QUIET_WHERE.some((re) => re.test(s.where)) && !LEFT_OUT.has(sameShape(s.shape)) && !s.shape.startsWith("<svg "));
 
@@ -214,7 +217,7 @@ describe("serverText", () => {
 
   it("introduces an unknown text instead of showing it bare, without its secrets", () => {
     const said = uk("Flux capacitor offline at https://rpc.example.com/v2/abcdef0123456789");
-    expect(said).toBe("Сервер не виконав запит. Його повідомлення: Flux capacitor offline at rpc.example.com");
+    expect(said).toBe("Повідомлення сервера: Flux capacitor offline at rpc.example.com");
   });
 
   it("tells one fault of a refused request", () => {

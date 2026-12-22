@@ -79,6 +79,10 @@ export function walk(root: Node, src: string, visit: (node: Node, where: string)
       go(x.value, `${at.split(" .")[0]} .${src.slice(x.key.start, x.key.end).replace(/"/g, "")}`);
       return;
     }
+    if (x.type === "AssignmentExpression" && isNode(x.left)) {
+      go(x.right, src.slice(x.left.start, x.left.end));
+      return;
+    }
     for (const [key, value] of Object.entries(x)) if (key !== "type" && typeof value === "object") go(value, at);
   };
   go(root, where);
