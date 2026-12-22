@@ -183,6 +183,11 @@ if (flags.has("nofee"))
   for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
     w.wait = { code: "fee", haveUsd: w.usd, needUsd: null, costUsd: null, costPct: null, limitPct: 0.5, at: null };
 for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
+// ?mock=same: Tesla trades well on Ethereum and on Solana, so a basket offers its own chain's token before taking a second one.
+if (flags.has("same")) {
+  const good = db.assessments[Object.keys(db.assessments).find((k) => k.startsWith("bsc:") && db.assessments[k]) as string]!;
+  for (const t of db.tokens) if (t.symbol === "TSLAx") db.assessments[`${t.chain}:${t.address}`] = good;
+}
 if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });

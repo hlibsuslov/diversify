@@ -3,6 +3,7 @@ import type { ChainKey, WaitRecord } from "@diversify/shared";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatDateTime, formatFeeUsd, formatPct, formatUsd } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
+import { feeBlock } from "./fee-block";
 
 export function waitText(
   t: Translate,
@@ -10,6 +11,17 @@ export function waitText(
   { of, chain }: { of: "owed" | "pot"; chain: ChainKey },
 ): { text: string; saysAmount: boolean } | null {
   if (!record) return null;
+  const block = of === "owed" ? feeBlock(record) : null;
+  if (block)
+    return {
+      text: t("strategies.wait.feeWhy", {
+        usd: formatUsd(block.usd),
+        cost: formatFeeUsd(block.costUsd),
+        costPct: formatPct(block.costPct),
+        pct: formatPct(block.limitPct, { digits: 1 }),
+      }),
+      saysAmount: true,
+    };
   const { code, haveUsd, needUsd, costUsd, limitPct, at } = record;
   const have = haveUsd === null ? null : formatUsd(haveUsd);
   const need = needUsd === null ? null : formatUsd(needUsd);

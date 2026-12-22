@@ -3,6 +3,8 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { feeBlock } from "@/features/strategies/fee-block";
+import { FeeChoices } from "@/features/strategies/fee-choices";
 import { owedKind } from "@/features/strategies/lane-model";
 import { useMovesOn } from "@/features/strategies/lane-state";
 import { waitText } from "@/features/strategies/wait-text";
@@ -26,6 +28,14 @@ function WaitingProgress({ strategy, from, line }: { strategy: Strategy; from: C
   const have = formatUsd(wait.usd);
   // Everything owed waits together, so its record speaks over the part's own.
   const said = waitText(t, wait.wait, { of: "owed", chain });
+  if (feeBlock(wait.wait) && movesOn)
+    return (
+      <>
+        <p>{said?.text}</p>
+        {moreDeposits !== null && <p>{t.plural("activity.split.moreDeposits", moreDeposits)}</p>}
+        <FeeChoices strategy={strategy} chain={chain} wait={wait} />
+      </>
+    );
   if (said && !(wait.wait?.code === "size" && kind === "below"))
     return <p>{said.saysAmount ? said.text : `${t("strategies.lanes.waiting", { have })} · ${said.text}`}</p>;
   if (kind === "off") return <p>{t("strategies.lanes.waitingOff", { have })}</p>;

@@ -1133,6 +1133,7 @@ export const en = {
       nativeSpent: "{symbol} sent here is spent on buys too.",
     },
     wait: {
+      feeWhy: "Moving {usd} costs about {cost}, {costPct} of it; your limit is {pct}",
       sizeUnknown: "Too small to move yet",
       potSize: "{have} of at least {need} to buy with",
       feeUnknown: "Moving costs more than your limit now",
@@ -1225,6 +1226,7 @@ export const en = {
       on: "Moves between chains on",
       off: "Moves between chains off",
     },
+    feeWait: { raise: "Raise limit to {pct}", send: "Copy {chain} address", spend: "Buy on {chain}, moves off" },
     laneProposal: {
       takes: "Arrives in",
       about: "about {min} min",
@@ -1883,6 +1885,7 @@ export const en = {
     },
   },
   baskets: {
+    sameCompany: { text: "{symbol} on {chain} is the same company ({who}), about {cost} a buy: no second chain needed.", use: "Use {symbol}" },
     finder: {
       trigger: "Find an asset",
       title: "Find an asset",
@@ -3316,6 +3319,7 @@ export const en = {
       enable: "Allow bridging USDC",
       enableHelp: "Every bridge still needs your approval.",
       maxFee: "Bridge fee limit",
+      maxFeeFor: "{pct} lets the waiting {usd} move. Save to apply.",
       maxFeeHelp: "Highest bridge fee as a share of the amount, 0–5%.",
       minGain: "Minimum gain",
       minGainHelp: "Least saving for a cross-chain route over a local buy, 0–50%.",
