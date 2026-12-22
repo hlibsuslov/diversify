@@ -481,6 +481,10 @@ route("GET", "/overview", () => {
 // ?mock=books: a mismatch and operations that need the owner.
 const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
 route("GET", "/diagnostics/books", () => books);
+route("POST", "/diagnostics/scan-gaps/:id/dismiss", ({ params }) => {
+  books.stuck = books.stuck.filter((s) => s.id !== params.id);
+  return { ok: true };
+});
 // ?mock=old-sources: xStocks' list stopped answering three days ago, and a token of Ondo's left its list.
 /** ?mock=budget: today's quotes for measuring are used up. */
 const mockWait: MeasureWait | null = flags.has("budget")

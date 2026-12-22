@@ -239,6 +239,9 @@ const STUCK_TEXT: Record<StuckReason, string> = {
   transfer_needs_owner: "a transfer waits for you",
   transfer_slow: "a transfer takes longer than usual",
   scan_failing: "deposits can't be read",
+  scan_waits_transfer: "deposits wait until a transfer is over; if it has stopped, mark it as lost",
+  deposits_unchecked: "some blocks weren't checked for deposits",
+  deposits_left: "deposits not added to a strategy",
 };
 const MISMATCH_TEXT: Record<BooksMismatch["kind"], string> = {
   unexplained: "the books can't place it",
@@ -287,12 +290,15 @@ export function stuckMessage(items: StuckOperation[], now: Date): OutMessage {
 }
 
 /** action-needed: a stretch of a chain no node keeps any more was never read for deposits. */
-export function uncheckedRangeMessage(r: { wallet: string; address: string; chain: string; from: string; to: string }, now: Date): OutMessage {
+export function uncheckedRangeMessage(
+  r: { wallet: string; address: string; chain: string; from: string; to: string; above?: string[] },
+  now: Date,
+): OutMessage {
   return {
     silent: false,
     text: join(
       `${header("⚠️", "Deposits not checked")}\n${esc(r.wallet)} · ${esc(r.chain)}`,
-      `<code>${esc(r.address)}</code>\nBlocks ${esc(r.from)} to ${esc(r.to)} are gone from every node.`,
+      `<code>${esc(r.address)}</code>\nBlocks ${esc(r.from)} to ${esc(r.to)} are gone from every node.${r.above?.length ? `\nMore than the books know: <b>${esc(r.above.join(", "))}</b>` : ""}`,
       footer(`Sent money there meanwhile? Admin panel → Wallets → Use wallet balance · ${esc(hhmm(now))}`),
     ),
   };

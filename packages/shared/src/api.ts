@@ -942,6 +942,8 @@ export const FundingSource = z.object({
   /** What can be added to this strategy now. */
   available: z.string(),
   availableUsd: z.number().nullable(),
+  /** The latest deposits of it are still being read, so nothing of it can be used yet. */
+  unread: z.boolean().optional(),
 });
 export type FundingSource = z.infer<typeof FundingSource>;
 export const StrategyFund = z.object({

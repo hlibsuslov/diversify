@@ -8,7 +8,7 @@ import { type App, createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { DepositWatch } from "../../src/engine/deposit-watch.ts";
 import { pda } from "./direct-world.ts";
-import { addr, mockNetwork, parsedTx, RPC_URL, RpcError, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
+import { addr, driver, mockNetwork, parsedTx, RPC_URL, RpcError, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 
 /** An idle wallet on a fake node that makes a block every 400 ms, scanned by the real driver and monitor on a simulated clock. */
 
@@ -134,6 +134,79 @@ afterEach(async () => {
   world = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("nodes that have not reached the block a scan asks for", () => {
+  it("are the trouble of the one wallet they can't answer for, not of the chain", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "diversify-behind-"));
+    const app = await createApp(
+      loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "solana", DIVERSIFY_AUTH: "none", DIVERSIFY_RPC_SOLANA: RPC_URL, DIVERSIFY_LOG_LEVEL: "error" }),
+    );
+    try {
+      const [late, fine] = [addr(40), addr(41)];
+      for (const [id, address] of [
+        ["late", late],
+        ["fine", fine],
+      ] as const)
+        app.store.insertWallet({ id, chain: "solana", address, label: id, role: "deposit", secret: new Uint8Array(1) });
+      let slot = 1_000;
+      let behind = false;
+      mockNetwork({
+        rpc: {
+          getSlot: () => slot,
+          getTokenAccountsByOwner: ([owner]) =>
+            behind && owner === late
+              ? new RpcError(-32016, "Minimum context slot has not been reached", { contextSlot: slot - 1 })
+              : { context: { slot }, value: [] },
+          getSignaturesForAddress: () => [],
+        },
+      });
+      await app.monitor.tick("solana");
+      behind = true;
+      slot += 100;
+      await app.monitor.tick("solana");
+      expect(app.monitor.scanHealth()).toMatchObject([{ walletId: "late", error: expect.any(String) }]);
+      expect(app.monitor.syncStatus().find((c) => c.chain === "solana")!.error).toBeNull();
+      expect(app.store.listEvents({ type: "monitor.rpc", limit: 10 })).toEqual([]);
+      behind = false;
+      await app.monitor.tick("solana");
+      expect(app.monitor.scanHealth()).toMatchObject([{ error: null }]);
+    } finally {
+      app.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("don't break the chain when no node has the block a look saw: the height is taken without it", async () => {
+    let slot = 1_000;
+    let amount = 1;
+    mockNetwork({
+      rpc: {
+        getMultipleAccounts: ([list]) => ({
+          context: { slot: 1_010 },
+          value: (list as string[]).map(() => ({
+            data: ["AAAAAAAAAAA=", "base64"],
+            executable: false,
+            lamports: amount,
+            owner: TOKEN_PROGRAM,
+            rentEpoch: 0,
+            space: 165,
+          })),
+        }),
+        getSlot: ([c]) =>
+          Number((c as { minContextSlot?: number }).minContextSlot ?? 0) > slot
+            ? new RpcError(-32016, "Minimum context slot has not been reached", { contextSlot: slot })
+            : slot,
+      },
+    });
+    const d = driver();
+    expect(await d.depositsTouched([addr(40)])).toBe(false);
+    amount = 2;
+    expect(await d.depositsTouched([addr(40)])).toBe(true);
+    expect(await d.getSafeHeight()).toBe(1_000n);
+    slot = 1_020;
+    expect(await d.getSafeHeight()).toBe(1_020n);
+  });
 });
 
 describe("the look that starts a deposit scan sooner", () => {

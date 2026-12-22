@@ -161,14 +161,30 @@ function safeActiveBasket(store: Store, s: StrategyRow) {
   }
 }
 
+interface LeftDeposits {
+  walletId: string;
+  asset: string;
+  amount: bigint;
+  count: number;
+}
+
 /**
  * Deposits that arrived while a strategy was still switched off: when it is turned on, it picks up real deposits to
  * its wallet made since the strategy was created (and no older than maxAgeSec). The unique (deposit, strategy) credit
  * makes this safe to repeat.
+ *
+ * Deposits the engine had seen when the wallet's balance was last used by hand (a one-time run, "Use wallet balance") are left alone:
+ * that money may be the deposit's, and no record says which part. What is left of them is free on the wallet, for the owner to use.
  */
-export function creditMissedDeposits(store: Store, s: StrategyRow, createdAt: string, maxAgeSec: number): number {
+export function creditMissedDeposits(
+  store: Store,
+  s: StrategyRow,
+  createdAt: string,
+  maxAgeSec: number,
+): { credited: number; left: Map<string, LeftDeposits> } {
   const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
   let credited = 0;
+  const left = new Map<string, LeftDeposits>();
   // A strategy with lanes takes deposits on the wallet of every lane.
   for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
     const wallet = store.getWallet(walletId);
@@ -178,10 +194,27 @@ export function creditMissedDeposits(store: Store, s: StrategyRow, createdAt: st
       .all(wallet.id, since) as { id: string }[];
     for (const { id } of ids) {
       const deposit = store.getDeposit(id);
-      if (deposit && creditStrategy(store, s, wallet, deposit)) credited++;
+      if (!deposit) continue;
+      if (deposit.detectedAt <= (lastFromBalance(store, wallet.id, deposit.asset) ?? "")) {
+        if (!takesDeposit(store, s, wallet, deposit) || store.depositCredits(id).some((c) => c.strategyId === s.id)) continue;
+        const key = `${wallet.id}:${deposit.asset}`;
+        const before = left.get(key) ?? { walletId: wallet.id, asset: deposit.asset, amount: 0n, count: 0 };
+        left.set(key, { ...before, amount: before.amount + BigInt(deposit.amount), count: before.count + 1 });
+      } else if (creditStrategy(store, s, wallet, deposit)) credited++;
     }
   }
-  return credited;
+  return { credited, left };
+}
+
+/** When money of this asset was last put into a pot from the wallet's balance, for no deposit (routes-runs.ts, routes-strategies.ts /fund). */
+export function lastFromBalance(store: Store, walletId: string, asset: string): string | null {
+  const row = store.db
+    .prepare(
+      `SELECT MAX(created_at) AS at FROM credits WHERE wallet_id = ? AND asset = ? AND deposit_id IS NULL AND simulated = 0
+        AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`,
+    )
+    .get(walletId, asset) as { at: string | null };
+  return row.at;
 }
 
 /**

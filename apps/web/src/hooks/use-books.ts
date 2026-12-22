@@ -24,3 +24,12 @@ export function useRepair() {
       ]),
   });
 }
+
+/** Owner only: takes blocks that could not be read for deposits off the list, once the owner looked at the wallet. */
+export function useDismissGap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post<void>(`/diagnostics/scan-gaps/${encodeURIComponent(id)}/dismiss`, {}),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.books }),
+  });
+}

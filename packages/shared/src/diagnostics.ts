@@ -336,16 +336,22 @@ export const StuckReason = z.enum([
   "transfer_slow",
   /** The deposit scan of a chain keeps failing. */
   "scan_failing",
+  /** Blocks no node keeps may hold what an unfinished transfer paid: the wallet's scan goes on once it is over. */
+  "scan_waits_transfer",
+  /** Blocks no node keeps any more were not read for deposits; `amount` is what the wallet holds beyond the books. */
+  "deposits_unchecked",
+  /** Deposits a strategy did not pick up when turned on, because the balance was used by hand since; `amount` is what is free of them. */
+  "deposits_left",
 ]);
 export type StuckReason = z.infer<typeof StuckReason>;
 
 /** The one thing the owner can do about it. */
-export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open"]);
+export const StuckAction = z.enum(["return_to_pot", "settle_withdrawal", "open_transfer", "unlock_vault", "add_gas", "check_rpc", "open", "dismiss"]);
 export type StuckAction = z.infer<typeof StuckAction>;
 
 /** An operation beyond the age that is normal for its state, and the money it claims. */
 export const StuckOperation = z.object({
-  /** The execution, the bridge operation, or (scan) the chain. */
+  /** The execution, the bridge operation, or (scan) the chain, the wallet or the recorded gap. */
   id: z.string(),
   kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
   reason: StuckReason,

@@ -57,16 +57,18 @@ import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
-import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { placementToken } from "../engine/placement.ts";
 import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
+import { freeOf } from "./residuals.ts";
+import { addScanGap, takeFromScanGap } from "../engine/scan-gaps.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, creditMissedDeposits, lastFromBalance, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
 import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
@@ -629,7 +631,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A strategy made after the deposit came was never that deposit's.
         if (s.enabled || isClosed(s) || Date.parse(s.createdAt) > Date.parse(d.detectedAt) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
         const since = Math.max(Date.parse(s.createdAt), Date.now() - app.store.getSettings().maxDepositAgeSec * 1000);
-        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since;
+        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since && d.detectedAt > (lastFromBalance(app.store, wallet.id, d.asset) ?? "");
         out.push({ strategyId: s.id, name: s.name, state: "paused", usd: share, parts: [], pickup, minDepositUsd: s.minDepositUsd });
         continue;
       }
@@ -806,13 +808,35 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
     app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
-    if (req.body.enabled && !s.enabled) {
+    // The deposits it missed are free money until they are credited: in the wallets' turns, or a one-time run or funding under way would
+    // take the same money. The switch itself doesn't wait, and one turned off again meanwhile credits nothing.
+    const pickUp = async () => {
+      if (!app.store.getStrategy(s.id)?.enabled) return;
       const created = (app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string }).created_at;
-      const caught = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
+      const { credited: caught, left } = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
+      for (const { walletId, asset, amount } of left.values()) {
+        // Listed in the books window until the owner uses it: what is free of it now, or no amount when that can't be read.
+        const free = await freeOf(app, app.store.getWallet(walletId)!, asset).catch(() => null);
+        if (free === 0n) continue;
+        const above = free === null ? [] : [{ asset, amount: (free < amount ? free : amount).toString() }];
+        addScanGap(app.store, { walletId, kind: "left", from: "", to: "", at: Date.now(), above, unclear: free === null ? [asset] : [] });
+      }
+      const count = [...left.values()].reduce((n, l) => n + l.count, 0);
+      if (count)
+        app.bus.log(
+          "info",
+          "strategies",
+          `Strategy '${s.name}' did not pick up ${count} earlier deposit${count > 1 ? "s" : ""}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.`,
+        );
       if (caught) {
         app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${caught} deposit${caught > 1 ? "s" : ""} that arrived while it was off`);
         void app.scheduler.tick();
       }
+    };
+    if (req.body.enabled && !s.enabled) {
+      // In one order for everybody, so that two of these can't wait for each other.
+      const wallets = [...new Set([s.walletId, ...app.store.lanesOf(s).map((l) => l.walletId)])].sort();
+      await wallets.reduceRight((next, id) => () => walletTurn(id, next), pickUp)();
     }
     return view(app.store.getStrategy(s.id)!);
   });
@@ -888,7 +912,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const key = keyBuyer(app, req);
     const amount = await walletTurn(w.id, async () => {
       // Availability is read inside the turn: the request ahead of this one has already credited what it took.
-      const source = (await fundingSources(app, s)).find((f) => f.asset === asset);
+      const source = (await fundingSources(app, s, asset)).find((f) => f.asset === asset);
       if (!source) throw new HttpError(400, "bad_asset", "Nothing of this asset can be spent by this strategy");
       const available = BigInt(source.available);
       const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);
@@ -896,8 +920,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
       app.store.transaction(() => {
+        assertStillFree(app, w, source);
         const id = randomUUID();
         app.store.addCredit({ id, strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+        takeFromScanGap(app.store, w.id, asset, wanted);
         if (key) countKeyFunding(app.store, id, { ...key, usd });
         auditKeyFunding(app, req, s, { walletId: w.id, asset, amount: wanted });
       });
