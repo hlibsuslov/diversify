@@ -3963,6 +3963,7 @@ export const en = {
   live: {
     simulatedDeposit: "Simulated deposit",
     depositDetected: "Deposit detected",
+    depositUnknown: "A deposit of an unknown token on {chain}",
     depositLine: "{amount} {symbol} on {chain}",
     view: "View",
     executionFailed: "Execution failed",
