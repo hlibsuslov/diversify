@@ -80,6 +80,10 @@ import {
   LiquidityRequest,
   liquidityProfile,
   PlacementRequest,
+  CATALOG_SOURCE_NAME,
+  CatalogSource,
+  type ProviderStatus,
+  type MeasureWait,
   AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
@@ -481,6 +485,32 @@ route("POST", "/diagnostics/scan-gaps/:id/dismiss", ({ params }) => {
   books.stuck = books.stuck.filter((s) => s.id !== params.id);
   return { ok: true };
 });
+// ?mock=old-sources: xStocks' list stopped answering three days ago, and a token of Ondo's left its list.
+/** ?mock=budget: today's quotes for measuring are used up. */
+const mockWait: MeasureWait | null = flags.has("budget")
+  ? { why: "budget", until: `${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z` }
+  : null;
+const oldSources = flags.has("old-sources");
+if (oldSources) {
+  const gone = db.tokens.find((x) => x.stock?.provider === "ondo");
+  if (gone?.stock) Object.assign(gone.stock, { unlistedSince: new Date(Date.now() - 2 * 86_400_000).toISOString(), movedTo: `0x${"7a".repeat(20)}` });
+}
+route("GET", "/diagnostics/providers", (): ProviderStatus[] =>
+  CatalogSource.options.map((id) => {
+    const old = oldSources && id === "xstocks";
+    return {
+      id,
+      kind: "catalog",
+      label: CATALOG_SOURCE_NAME[id],
+      configured: true,
+      state: old ? "degraded" : "healthy",
+      consecutiveFailures: old ? 9 : 0,
+      lastError: old ? "the list has only 512 of 4694 known tokens" : null,
+      lastSuccessAt: new Date(Date.now() - (old ? 76 : 5) * 3_600_000).toISOString(),
+      openUntil: old ? new Date(Date.now() + 2 * 3_600_000).toISOString() : null,
+    };
+  }),
+);
 route("POST", "/diagnostics/reconciliation/repair", ({ body }) => {
   const ids = new Set(body.executionIds as string[]);
   books.stuck = books.stuck.filter((s) => !ids.has(s.id));
@@ -1219,6 +1249,7 @@ const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === 
 const MAINNET_CHAINS: ReadonlySet<string> = new Set(Object.values(CHAINS).flatMap((c) => (c.testnet ? [] : [c.key])));
 const TokenSortKey = TokenQuery.shape.sort.unwrap();
 route("GET", "/tokens", ({ query: q }) => {
+  listsFail();
   const text = q.get("q")?.trim() ?? "";
   const chain = q.get("chain");
   // The server's search and order (packages/shared/src/token-rank.ts): what matches, unverified tokens only by their address.
@@ -1270,6 +1301,7 @@ route("GET", "/tokens", ({ query: q }) => {
 });
 // Every token of one underlying share, by issuer and chain, each with its last assessment (as the server groups them).
 route("GET", "/assets/representations", ({ query: q }) => {
+  listsFail();
   const text = (q.get("query") ?? "").trim();
   const groups = new Map<string, AssetRepresentationGroup>();
   // The server's rule and order (representationsOf): shares the search names by more than a substring, ranked as a search.
@@ -1328,7 +1360,7 @@ function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit
   const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
     const t = tokens.find((x) => x.chain === chain && x.address === address);
     const last = db.assessments[`${chain}:${address}`] ?? null;
-    const queued = flags.has("measuring") && last === null;
+    const queued = (flags.has("measuring") || mockWait !== null) && last === null;
     return {
       tradability: last,
       native: t ? nativeOf(t) : null,
@@ -1336,6 +1368,7 @@ function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit
       poolsUsd: t?.market?.poolsUsd ?? null,
       queued,
       position: queued ? ++waiting : null,
+      wait: queued ? mockWait : null,
     };
   });
   return { rules, options };
@@ -1373,16 +1406,22 @@ route("POST", "/assets/placement", ({ body }) => {
     session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
 });
+/** ?mock=lists-error: the searches and the liquidity don't answer. */
+const listsFail = () => {
+  if (flags.has("lists-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the list");
+};
 route("GET", "/assets/catalog", ({ query: q }) => {
   if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
   const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const catalog = mockCatalog(parsed.data);
+  if (mockWait) for (const r of catalog.rows) if (r.queued) r.wait = mockWait;
   return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
 // Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.
 route("POST", "/liquidity", ({ body }) => {
+  listsFail();
   const parsed = LiquidityRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const now = new Date().toISOString();
@@ -1395,7 +1434,8 @@ route("POST", "/liquidity", ({ body }) => {
       stock: Boolean(t?.stock),
       ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
     });
-    return { ...profile, queued: flags.has("measuring"), position: flags.has("measuring") ? i + 1 : null };
+    const queued = flags.has("measuring") || mockWait !== null;
+    return { ...profile, queued, position: queued ? i + 1 : null, wait: mockWait };
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });

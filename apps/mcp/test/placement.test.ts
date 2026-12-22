@@ -125,6 +125,7 @@ describe("recommend_asset_placement", () => {
   });
 
   it("is read-only", () => {
+    expect(Object.keys(tool("recommend_asset_placement").inputSchema)).toContain("kind");
     expect(tool("recommend_asset_placement").annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 });

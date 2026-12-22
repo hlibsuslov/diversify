@@ -377,6 +377,11 @@ export const REFUSALS: ServerTextTable = [
     "This token is not in the catalog of {chain}. Import it first.",
   ],
   ["No {commodity} token is in the catalog", "У каталозі немає токена для {commodity}"],
+  [
+    "{symbol} is the symbol of several assets: {names}",
+    "{symbol} — це кілька різних активів: {names}. Виберіть вид активу.",
+    "{symbol} stands for several assets: {names}. Choose the kind of asset.",
+  ],
   ["Nothing in the catalog matches {query}", "У каталозі нічого не знайдено за запитом «{query}»", 'Nothing in the catalog matches "{query}"'],
   ["No tokenized share matches {query}", "Токенізованої акції «{query}» не знайдено", 'No tokenized share matches "{query}"'],
   ["Invalid address for this network", "Адреса не підходить для цієї мережі. Перевірте адресу й мережу.", "The address does not fit this network. Check both."],

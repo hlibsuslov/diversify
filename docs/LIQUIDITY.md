@@ -73,11 +73,14 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 - A measured token always shows its last profile. While it is measured again the dot pulses; once the profile is older than 6 h
   the chip says its age ("Deep · up to $10K · 8h"). Older than 24 h it reads "Outdated · 2d" and is not graded.
 - "Measuring…" only for a token with no measurement at all, with its place in the queue ("#3 in queue").
+- A wait that is more than a turn in the queue is named, with the time of the next try: the daily limit, a venue that didn't answer,
+  buys that go first, a full queue. A buy nobody has started for ten minutes (the emergency stop, a stuck transaction) holds nothing.
 - A stock measured outside the US session says so in the chip's table.
 - No measurement: the pools' size is shown as context, "Not measured · pools $1.2M, not a quote"; never a grade (rule 4).
 - The basket editor's advice keeps reading the last profile while a new one is measured.
 - The first look at a list asks the server to measure; the panel then only reads, every 30 s while something waits, so an open
-  dialog never queues a token again.
+  dialog never queues a token again, except one that found the queue full. An open catalog list looks again every 30 s while
+  its rows wait, and each look asks for the next five.
 
 ## Statuses in the panel
 
@@ -121,8 +124,8 @@ MCP `get_tradability` and in the liquidity chip's table):
 | EXCESSIVE_PRICE_IMPACT | impact over the limit (default 3%), or selling straight back loses more than twice it | thin |
 | NO_BUY_ROUTE | the buy quote failed for a reason of the token (failure class "asset", `engine/failure.ts`): no route (Jupiter `NO_ROUTES_FOUND`, `COULD_NOT_FIND_ANY_ROUTE`, EVM no route), a token Jupiter calls `TOKEN_NOT_TRADABLE`, any other 4xx refusal of the request (`quote_rejected`, e.g. an amount below the venue's minimum) or a token account it can't open. So it does not always mean "no market" | no_buy_quote (softer than no_market) |
 | NO_SELL_ROUTE | the buy quotes, and the sale back failed for any reason other than a venue outage or a closed market | no_sell |
-| MARKET_CLOSED | the venue or the reference says the market is closed | market_closed |
-| REFERENCE_PRICE_UNAVAILABLE | quotes exist, but no current share price | no_reference |
+| MARKET_CLOSED | the venue or the reference says the market is closed. Quoted both ways, the size keeps its cost: profile, slice cap and comparison read it, and placement says "measured while the market is closed" | market_closed |
+| REFERENCE_PRICE_UNAVAILABLE | quotes exist, but no current share price; their cost is kept as above | no_reference |
 | PROVIDER_UNAVAILABLE | a venue failed (429, 5xx, timeout) or one that might route couldn't be reached | provider_down |
 | HALTED | the catalog marks the issuer's halt | halted |
 | UNKNOWN | a size below the stablecoin's unit, or an unclassified error | unknown |

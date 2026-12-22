@@ -2,7 +2,7 @@ import { type ChainKey, isLookalike } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ErrorAbout } from "@diversify/shared";
+import type { ErrorAbout, PlacementMatch } from "@diversify/shared";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -56,6 +56,8 @@ export class HttpError extends Error {
   /** What the caller (a person or an agent) can do about it, when there is something to do. */
   nextAction: string | null;
   about: ErrorAbout | null;
+  /** What an ambiguous request may mean (a placement by symbol). */
+  candidates?: PlacementMatch[] | undefined;
   constructor(status: number, code: string, message: string, nextAction: string | null = null, about: ErrorAbout | null = null) {
     super(message);
     this.status = status;
@@ -261,6 +263,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
         message: err.message,
         ...(err.nextAction ? { nextAction: err.nextAction } : {}),
         ...(err.about ? { about: err.about } : {}),
+        ...(err.candidates ? { candidates: err.candidates } : {}),
       });
     if (err instanceof KeyBuyLimitError) return reply.code(409).send({ error: err.code, message: err.message, nextAction: err.nextAction });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });

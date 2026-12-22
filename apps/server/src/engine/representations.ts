@@ -105,6 +105,12 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
   return { basketId: basket.id, items };
 }
 
+/** A ranked coin has exactly this symbol. */
+export const isCoinSymbol = (store: Store, symbol: string): boolean =>
+  store
+    .queryTokens(TokenQuery.parse({ q: symbol, assetClass: "crypto", verified: true, limit: 20 }))
+    .items.some((t) => t.rank !== null && t.symbol.toUpperCase() === symbol.toUpperCase());
+
 /**
  * The shares a search names, in search order, each with every issuer's token. A share is kept when the search reaches it by more than
  * a substring (keepsRepresentation): "apple" is Apple, not Pineapple's look-alike stock.

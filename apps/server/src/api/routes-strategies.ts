@@ -58,6 +58,7 @@ import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts
 import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { placementToken } from "../engine/placement.ts";
 import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
@@ -173,6 +174,29 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     return { ...input, items };
   };
 
+  /** Tokens of a saved basket that no trusted source confirms (placement rule 1): the owner may hold them, and is told. */
+  const unverifiedIn = (b: Basket) =>
+    b.items
+      .flatMap((i) => (i.token === CASH ? [] : [i.token, ...(i.alternatives ?? [])].map((token) => ({ chain: i.chain ?? b.chain, token }))))
+      .flatMap((ref) => {
+        const t = CHAINS[ref.chain].testnet ? null : app.store.getToken(ref.chain, ref.token);
+        return t && !placementToken(t).verified ? [{ ...ref, symbol: t.symbol }] : [];
+      });
+  /** The saved basket as answered, its unverified tokens named; the ones just added are also written down as a warning. */
+  const savedAnswer = (b: Basket, before: Pick<Basket, "chain" | "items"> | null): Basket => {
+    const unverified = unverifiedIn(b);
+    const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
+    const added = unverified.filter((u) => !had.has(`${u.chain}:${u.token}`));
+    if (added.length > 0)
+      app.bus.log(
+        "warn",
+        "baskets",
+        `Basket '${b.name}' has tokens whose address is not verified: ${added.map((u) => `${u.symbol} on ${CHAINS[u.chain].name}`).join(", ")}`,
+        { basketId: b.id, tokens: added },
+      );
+    return { ...b, ...(unverified.length ? { unverified } : {}) };
+  };
+
   /**
    * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
    * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
@@ -260,7 +284,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const b = app.store.saveBasket(null, await validateBasket(req.body));
     app.bus.log("info", "baskets", `Basket '${b.name}' created (${b.items.length} tokens)`);
-    return b;
+    return savedAnswer(b, null);
   });
 
   r.put("/api/baskets/:id", { schema: { params: IdParam, body: BasketInput, response: { 200: Basket } } }, async (req) => {
@@ -322,7 +346,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
       if (returned) void app.scheduler.tick();
     }
-    return { ...saved, ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
+    return { ...savedAnswer(saved, existing), ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
   });
 
   /** The alternatives of every item, as one comparable string. */

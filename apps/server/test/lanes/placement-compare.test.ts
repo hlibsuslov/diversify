@@ -6,6 +6,7 @@ import {
   measurementCovers,
   ownSizeUsd,
   placementQuote,
+  placementReason,
   rankPlacements,
   type ChainKey,
   type PlacementCandidate,
@@ -194,6 +195,20 @@ describe("comparePlacements", () => {
     expect(why({ t: measured([size(100, "PROVIDER_UNAVAILABLE")]) }).why?.code).toBe("venue_down");
     expect(why({ t: measured([size(100, 0.1)]), liquidityUsd: null, facts: { poolsUsd: null } }).why?.code).toBe("pools_unknown");
     expect(why({ t: measured([size(100, 0.1)]) }, { networkFeeUsd: { ethereum: null } }).why?.code).toBe("fee_unknown");
+  });
+
+  it("a stock quoted without a share price: not recommended, with the reason and what it would cost", () => {
+    const night = (status: Size["status"], cost = 0.4) => ({ ...size(100, cost), status });
+    for (const [status, code] of [
+      ["MARKET_CLOSED", "market_closed"],
+      ["REFERENCE_PRICE_UNAVAILABLE", "no_share_price"],
+    ] as const) {
+      const o = compare({ ethereum: { t: measured([night(status)]) } }).on("ethereum");
+      expect(o, status).toMatchObject({ state: "unmeasured", eligible: null, recommended: false, why: { code }, costPct: { impact: 0.4, total: 0.45 } });
+      expect(placementReason([o]), status).toMatch(status === "MARKET_CLOSED" ? /while the market is closed/ : /no current share price/);
+    }
+    // Too dear is too dear at any hour.
+    expect(compare({ ethereum: { t: measured([night("MARKET_CLOSED", 4)]) } }).on("ethereum")).toMatchObject({ state: "fails", why: { code: "costly" } });
   });
 
   it("names a venue that is off here and would pay more", () => {

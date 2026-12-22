@@ -3,9 +3,9 @@
  * its own (test/liquidity-chip.test.ts). The grades and their sizes come from the server's profile (packages/shared/src/liquidity.ts);
  * nothing is graded or extrapolated here.
  */
-import { COMFORT_COST_PCT, type LiquidityStep } from "@diversify/shared";
+import { COMFORT_COST_PCT, type LiquidityStep, type MeasureWait } from "@diversify/shared";
 import type { LiquidityView, LookupState } from "@/hooks/use-liquidity";
-import { formatAge, formatCompactUsd, formatUsd, formatUsdWhole } from "@/lib/format";
+import { formatAge, formatClock, formatCompactUsd, formatUsd, formatUsdWhole } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 
 /** A grade, or a state with none: its measurement waits, it is old, or the buy is above the largest size tested. */
@@ -26,6 +26,8 @@ export interface ChipModel {
   age?: string | null;
   /** Measuring: its place in the server's queue (1 is next). */
   position?: number | null;
+  /** Why it isn't measured now ("today's checks used up, next at 02:00"). */
+  wait?: MeasureWait | null;
   /** No quote yet: the pools' size, shown as context and never as a grade (rule 4: only a quote proves liquidity). */
   poolsUsd?: number | null;
 }
@@ -41,14 +43,16 @@ export function sizeText(usd: number): string {
 export function chipModel(profile: LiquidityView | undefined, now = Date.now()): ChipModel {
   if (!profile) return { tone: "unknown", usd: null, muted: true };
   const extra = {
-    refreshing: profile.queued,
+    refreshing: profile.queued && !profile.wait,
     age: profile.checkedAt !== null && now - Date.parse(profile.checkedAt) >= AGE_SHOWN_MS ? formatAge(profile.checkedAt, now) : null,
   };
   // "Measuring" only when nothing was measured yet: an earlier profile is shown, with its age, until the new one comes.
   if (profile.steps.length === 0)
-    return profile.queued
-      ? { tone: "measuring", usd: null, muted: true, position: profile.position ?? null }
-      : { tone: "unknown", usd: null, muted: true, poolsUsd: profile.poolsUsd };
+    return profile.wait
+      ? { tone: "unknown", usd: null, muted: true, wait: profile.wait }
+      : profile.queued
+        ? { tone: "measuring", usd: null, muted: true, position: profile.position ?? null }
+        : { tone: "unknown", usd: null, muted: true, poolsUsd: profile.poolsUsd };
   if (profile.stale) return { tone: "stale", usd: null, muted: true, ...extra };
   return { ...graded(profile), ...extra };
 }
@@ -85,6 +89,9 @@ export function lookupChipModel(profile: LiquidityView | undefined, state: Exclu
   return state === "failed" ? { tone: "failed", usd: null, muted: true } : chipModel(profile);
 }
 
+/** Why a token waits for its measurement, and when it is tried next. */
+export const waitText = (w: MeasureWait, t: Translate): string => t(`liquidity.wait.${w.why}`, { at: formatClock(w.until) });
+
 /** The chip's words: the grade, and what follows it when there is something ("Deep", "up to $10K · 8h"). */
 export function chipText(model: ChipModel, t: Translate): { name: string; detail: string | null } {
   const { name, detail } = words(model, t);
@@ -108,7 +115,7 @@ function words(model: ChipModel, t: Translate): { name: string; detail: string |
     case "unknown":
       return {
         name: t("liquidity.unknown"),
-        detail: model.poolsUsd != null ? t("liquidity.poolsNotQuote", { usd: formatCompactUsd(model.poolsUsd) }) : null,
+        detail: model.wait ? waitText(model.wait, t) : model.poolsUsd != null ? t("liquidity.poolsNotQuote", { usd: formatCompactUsd(model.poolsUsd) }) : null,
       };
     case "measuring":
       return { name: t("liquidity.measuring"), detail: model.position ? t("liquidity.inQueue", { n: model.position }) : null };

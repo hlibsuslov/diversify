@@ -3,6 +3,7 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstac
 import type { ChainKey, LiquidityAnswer } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
+import { useBuySize } from "./buy-context";
 import { useDebounced } from "./use-debounced";
 import { PLACEMENT_KEY } from "./use-tokens";
 
@@ -40,10 +41,14 @@ export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOK
   return out;
 }
 
-/** Look again every 30 s while any profile is queued for a measurement; stop when none is. */
+/** Look again every 30 s while any profile waits for a measurement that can start today; stop when none does. */
 export function liquidityPollMs(answer: LiquidityAnswer | undefined): number | false {
-  return answer?.profiles.some((p) => p.queued) ? POLL_MS : false;
+  return answer?.profiles.some((p) => (p.queued && p.wait?.why !== "budget") || p.wait?.why === "queue_full") ? POLL_MS : false;
 }
+
+/** The first look asks for measurements, and so does one that finds the queue free again after some tokens got no place in it. */
+export const asksToMeasure = (before: LiquidityAnswer | undefined): boolean =>
+  before === undefined || (before.profiles.some((p) => p.wait?.why === "queue_full") && !before.profiles.some((p) => p.queued));
 
 /** Something waited, by the last answer or (before the first one) by the caller's, and nothing does now. */
 export function measurementEnded(before: LiquidityAnswer | undefined, answer: LiquidityAnswer, waiting: readonly string[] = []): boolean {
@@ -60,7 +65,8 @@ export function measurementEnded(before: LiquidityAnswer | undefined, answer: Li
  */
 export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readonly string[]) {
   const qc = useQueryClient();
-  const settled = useDebounced(JSON.stringify(liquidityTokens(tokens)), SETTLE_MS);
+  const wanted = JSON.stringify(liquidityTokens(tokens));
+  const settled = useDebounced(wanted, SETTLE_MS);
   const list = useMemo(() => JSON.parse(settled) as LiquidityToken[], [settled]);
   // A new set of waiting tokens is a new look: a placement measures its options two at a time.
   const key = waiting ? [...qk.liquidity(list), "read", ...waiting] : qk.liquidity(list);
@@ -68,7 +74,7 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
     queryKey: key,
     queryFn: async () => {
       const before = qc.getQueryData<LiquidityAnswer>(key);
-      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && before === undefined });
+      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: !waiting && asksToMeasure(before) });
       // A measurement just ended. Placement reads the same quotes, so it looks again.
       if (measurementEnded(before, answer, waiting)) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
       return answer;
@@ -83,14 +89,17 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
   return {
     profileOf: (chain: ChainKey, address: string): LiquidityView | undefined => byToken.get(liquidityKey(chain, address)),
     /** The first answer is still on its way. */
-    loading: query.isFetching,
+    loading: query.isFetching || wanted !== settled,
+    /** The last request failed: what is shown is older. */
+    failed: query.isError,
+    retry: () => void query.refetch(),
   };
 }
 
-/** A long list's tokens, each once and without a buy size, 40 to a request (the request's own limit). */
-export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[]): LiquidityToken[][] {
+/** A long list's tokens, each once and at one buy size, 40 to a request (the request's own limit). */
+export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[], buyUsd?: number): LiquidityToken[][] {
   const unique = liquidityTokens(
-    tokens.map(({ chain, address }) => ({ chain, address })),
+    tokens.map(({ chain, address }) => ({ chain, address, buyUsd })),
     Number.POSITIVE_INFINITY,
   );
   const chunks: LiquidityToken[][] = [];
@@ -119,10 +128,10 @@ export function lookupState(
 
 /**
  * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
- * is not a request to measure every row, so a token never measured reads "Not measured". At the server's default buy size.
+ * is not a request to measure every row, so a token never measured reads "Not measured". Graded at the buy of the place it is opened from.
  */
 export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {
-  const chunks = lookupChunks(tokens);
+  const chunks = lookupChunks(tokens, useBuySize().buyUsd);
   const answers = useQueries({
     queries: chunks.map((list) => ({
       queryKey: [...qk.liquidity(list), "lookup"] as const,

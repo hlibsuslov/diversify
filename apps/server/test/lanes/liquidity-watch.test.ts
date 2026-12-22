@@ -26,7 +26,7 @@ import {
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
 import { previewPlacement, type PlacementDeps } from "../../src/engine/placement.ts";
-import { assessTradability, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
+import { assessTradability, buysDue, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 
 // The queue is driven one step at a time with a fake clock and a fake assessment: nothing waits, nothing is quoted.
 
@@ -286,6 +286,37 @@ describe("tokenized stocks (ADR 0007)", () => {
     expect(w.enqueue({ chain: "solana", address: off })).toBe("queued");
     expect(w.enqueue({ chain: "solana", address: on })).toBe("fresh");
     expect(w.enqueue({ chain: "ethereum", address: coin })).toBe("fresh");
+  });
+});
+
+describe("a stock's night", () => {
+  const EVENING = new Date("2026-12-16T22:00:00Z"); // 17:00 in New York
+  it("doesn't spend the budget on a stock measured in the last session, whatever its class; after a day it does", () => {
+    const thin = token("solana", SOL, true);
+    const coin = token("ethereum", addr(0x730));
+    for (const [chain, t] of [
+      ["solana", thin],
+      ["ethereum", coin],
+    ] as const)
+      app.store.setKv(`tradability:${chain}:${t}`, tradability(chain, t, WED_OPEN, "EXCESSIVE_PRICE_IMPACT"));
+    const w = watch(assessing(measure));
+    clock = EVENING;
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: coin })).toBe("queued");
+    clock = new Date("2026-12-17T14:00:00Z"); // 09:00, 23 h later
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("fresh");
+    clock = new Date("2026-12-19T15:00:00Z"); // Saturday
+    expect(w.enqueue({ chain: "solana", address: thin })).toBe("queued");
+  });
+
+  it("a venue that is shut doesn't erase what it quoted less than a day ago", () => {
+    const prev = deep("solana", SOL, WED_OPEN);
+    const shut = tradability("solana", SOL, EVENING, "MARKET_CLOSED", [...LIQUIDITY_LADDER_USD]);
+    for (const s of shut.sizes) s.roundTripCostPct = null;
+    const merged = mergeMeasurement(prev, shut, false, EVENING.getTime())!;
+    expect(merged.sizes.map((s) => s.status)).toEqual(prev.sizes.map((s) => s.status));
+    expect(merged.checkedAt).toBe(WED_OPEN.toISOString());
+    expect(mergeMeasurement(prev, shut, false, SAT.getTime())!.status).toBe("MARKET_CLOSED");
   });
 });
 
@@ -783,5 +814,72 @@ describe("running", () => {
     w.enqueue({ chain: "ethereum", address: token("ethereum", addr(62)) });
     await vi.advanceTimersByTimeAsync(GAP_MS * 3);
     expect(assess).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("why a token isn't measured yet", () => {
+  it("names the day's budget with when it opens again, and nothing for an ordinary place in the queue", () => {
+    const t = token("ethereum", addr(0x71));
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const w = watch(assessing(measure), { budget });
+    w.enqueueLook([{ chain: "ethereum", address: t }]);
+    expect(w.waitOf("ethereum", t)).toBeNull();
+    budget.spend("evm", MEASURE_BUDGET.evm.perDay * LOOKED_SHARE, clock.getTime());
+    const midnight = `${new Date(clock.getTime() + 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z`;
+    expect(w.waitOf("ethereum", t)).toEqual({ why: "budget", until: midnight });
+  });
+
+  it("names a try that failed, then the cool-down, each with the next try", async () => {
+    const t = token("ethereum", addr(0x72));
+    const w = watch(assessing(() => new Error("down")));
+    w.enqueueLook([{ chain: "ethereum", address: t }]);
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const pause = await w.step();
+      const until = new Date(clock.getTime() + (i < MAX_ATTEMPTS - 1 ? pause : COOLDOWN_BASE_MS)).toISOString();
+      expect(w.waitOf("ethereum", t)).toEqual({ why: i < MAX_ATTEMPTS - 1 ? "retry" : "cooldown", until });
+      clock = new Date(clock.getTime() + pause);
+    }
+  });
+
+  it("names the buys it gives way to, and a queue with no room", () => {
+    const tokens = Array.from({ length: MAX_LOOKED + 1 }, (_, i) => token("ethereum", addr(0x7300 + i)));
+    const w = watch(assessing(measure));
+    w.enqueueLook(tokens.map((address) => ({ chain: "ethereum" as const, address })));
+    expect(w.waitOf("ethereum", tokens.at(-1)!)).toEqual({ why: "queue_full", until: null });
+    buys = true;
+    expect(w.waitOf("ethereum", tokens[0]!)).toEqual({ why: "buys", until: null });
+  });
+
+  it("a buy nobody has started for ten minutes (the emergency stop, a held wallet) doesn't hold the measuring", () => {
+    const { store } = app;
+    store.insertWallet({ id: "w", chain: "mock", address: "0xabc", label: "w", role: "deposit", secret: null });
+    // As the planner stores a fresh buy: no time of a next try yet.
+    const row = store.insertExecution({
+      kind: "auto_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: "w",
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: "0x01",
+      assetOut: "0x02",
+      amountIn: "1",
+      toAddress: null,
+      params: {},
+    })!;
+    const minutesAgo = (m: number) => Date.now() - m * 60_000;
+    const touched = (m: number) => store.db.prepare("UPDATE executions SET updated_at = ? WHERE id = ?").run(new Date(minutesAgo(m)).toISOString(), row.id);
+    expect(row.nextAttemptAt).toBe(0);
+    expect(buysDue(store)).toBe(true);
+    touched(11);
+    expect(buysDue(store)).toBe(false);
+    // A retry that has just come due was last written when it was put off.
+    store.updateExecution(row.id, { nextAttemptAt: minutesAgo(1) });
+    touched(30);
+    expect(buysDue(store)).toBe(true);
+    store.updateExecution(row.id, { nextAttemptAt: Date.now() + 60_000 });
+    expect(buysDue(store)).toBe(false);
   });
 });

@@ -287,9 +287,10 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       try {
         return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity }, req.body);
       } catch (err) {
-        if (err instanceof PlacementError)
-          throw new HttpError(err.code === "not_found" || err.code === "not_in_catalog" ? 404 : 400, err.code, err.message, err.nextAction);
-        throw err;
+        if (!(err instanceof PlacementError)) throw err;
+        const answer = new HttpError(err.code === "ambiguous" ? 409 : 404, err.code, err.message, err.nextAction);
+        answer.candidates = err.candidates;
+        throw answer;
       }
     },
   );
@@ -308,12 +309,14 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     "/api/liquidity",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: LiquidityRequest, response: { 200: LiquidityAnswer } } },
     async (req) => {
-      const rows = req.body.tokens.map((t) => {
+      const asked = req.body.tokens.map((t) => {
         const address = normalizeAsset(t.chain, t.address);
         return { chain: t.chain, address, buyUsd: t.buyUsd, token: app.store.getToken(t.chain, address) };
       });
-      const unknown = rows.filter((r) => !r.token);
-      if (unknown.length) {
+      const unknown = asked.filter((r) => !r.token);
+      const rows = asked.filter((r) => r.token);
+      // One the catalog doesn't know is named; it doesn't cost the others their answer.
+      if (rows.length === 0) {
         throw new HttpError(
           404,
           "not_in_catalog",
@@ -339,9 +342,10 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
             stock: r.token?.assetClass === "stock",
           });
           const position = app.liquidity.position(r.chain, r.address);
-          return { ...profile, queued: position !== null, position };
+          return { ...profile, queued: position !== null, position, wait: app.liquidity.waitOf(r.chain, r.address) };
         }),
         pending: app.liquidity.pending(),
+        unknown: unknown.map((r) => ({ chain: r.chain, address: r.address })),
       };
     },
   );

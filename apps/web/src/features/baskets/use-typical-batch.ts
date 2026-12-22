@@ -7,7 +7,7 @@ import { typicalBatchUsd, usesBasket } from "./basket-liquidity";
 
 /**
  * A typical batch of the strategies that buy this basket, to look at each token's liquidity at its share of it: the largest batch their
- * next buys are worked out for (the pot, or the average of the latest batches), else their smallest batch, else $100. The same
+ * next buys are worked out for (the pot, or the average of the latest batches), else their smallest batch, else $5. The same
  * answers the basket's "what changes" note reads, so they come from the cache.
  */
 export function useTypicalBatchUsd(basketId: string | undefined): number {
