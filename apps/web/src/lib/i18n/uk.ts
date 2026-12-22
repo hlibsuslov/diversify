@@ -3962,6 +3962,7 @@ export const uk: typeof en = {
   live: {
     simulatedDeposit: "Тестовий депозит",
     depositDetected: "Виявлено депозит",
+    depositUnknown: "Депозит невідомого токена в мережі {chain}",
     depositLine: "{amount} {symbol} у мережі {chain}",
     view: "Переглянути",
     executionFailed: "Операцію не виконано",

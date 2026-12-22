@@ -458,7 +458,7 @@ export class DepositMonitor {
         this.bus.log(
           "info",
           "monitor.own_delivery",
-          `${wallet.label}: ${d.amount} of ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`,
+          `${wallet.label}: ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`,
           { walletId: wallet.id, depositId: d.id, executionId: ours.id, chain: wallet.chain, txHash: d.txHash },
         );
       else await this.announce(wallet, d);
@@ -543,14 +543,15 @@ export class DepositMonitor {
     const usd = await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null);
     if (usd !== null) this.store.setDepositUsd(d.id, usd);
     const deposit = this.store.getDeposit(d.id)!;
-    this.bus.publish({ type: "deposit", deposit: { ...deposit, symbol: null, decimals: null } });
+    // Read before publishing: without the decimals an amount is base units, which nobody may be shown.
     const decimals = await this.catalog.decimals(d.chain, d.asset).catch(() => null);
-    const amount = decimals === null ? d.amount : formatUnits(d.amount, decimals);
     const symbol = await this.catalog.symbol(d.chain, d.asset);
+    this.bus.publish({ type: "deposit", deposit: { ...deposit, symbol: decimals === null ? null : symbol, decimals } });
+    const amount = decimals === null ? `an unknown token (${symbol})` : `${formatUnits(d.amount, decimals)} ${symbol}`;
     this.bus.log(
       "info",
       "deposit",
-      `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount} ${symbol}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`,
+      `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`,
       {
         depositId: d.id,
         walletId: wallet.id,

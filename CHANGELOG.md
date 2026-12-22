@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (notifications)
+
+- **A deposit is never announced in raw base units** ("5000000000000000000"): the pop-up gets the coin and its decimals, and a token
+  that cannot be read is "a deposit of an unknown token", in the panel, the log and Telegram.
+
 ### Security
 
 - **A swap's facts come from our own node, not from Jupiter.** Expiry is judged by our node's block height and blockhash; an order id
