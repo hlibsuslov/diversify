@@ -43,6 +43,7 @@ import {
   type StrategyPlanState,
   type BatchLanePreview,
   type StrategyState,
+  waitRecord,
 } from "@diversify/shared";
 import { isAddress } from "viem";
 import { isValidSolanaAddress } from "../chains/solana/keys.ts";
@@ -67,19 +68,8 @@ import { getBridgeOp } from "../db/bridge-store.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import {
-  fundingWaitsFor,
-  fundingWaitsForPot,
-  isRemoteLane,
-  laneView,
-  laneViews,
-  nextBuyReason,
-  nextRunOf,
-  potReason,
-  releaseStrandedReservations,
-  switchLaneTransfers,
-  strategyChains,
-} from "../engine/lanes.ts";
+import { isRemoteLane, laneView, laneViews, nextRunOf, releaseStrandedReservations, switchLaneTransfers, strategyChains } from "../engine/lanes.ts";
+import { groupWaits, type WaitNote } from "../engine/lane-waits.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -450,6 +440,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const moving = app.store.inTransitCredits(s.id);
     // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
     const proposed = app.store.inTransitCredits(s.id, ["PLANNED"]);
+    const waits = await groupWaits(app, s, Date.now());
     const out: StrategyState["lanes"] = [];
     // A sum of credits priced each on its own chain: null when any of them has no price.
     const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
@@ -478,18 +469,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       }
       const maxFeePct = settings.crossChain.maxBridgeFeePct;
       const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
-      // A lane is funded when it needs the money (lane-funder.ts), not as soon as the limit allows: shortly before its next buy on a
-      // schedule, once its pot and what is owed to it reach the minimum batch on a threshold.
       const view = lane ? laneView(s, lane) : null;
-      const nextBuy = view ? fundingWaitsFor(app.store, view, Date.now()) : null;
-      const owedUsd = [...owed.values()].reduce((sum, o) => sum + o.usd, 0);
-      const potShortfall = view ? fundingWaitsForPot(view, usd ?? 0, owedUsd) : null;
+      // Why each row waits is the funder's own answer (engine/lane-waits.ts); real money's where test money is owed the same way.
+      const noteOf = (from: LaneOwed["from"]): WaitNote | null => {
+        const asset = laneCoinAddress(from.chain, from.coin);
+        const of = waits.filter((x) => x.group.toChain === chain && x.group.asset === asset && chainOf(x.group.walletId, s) === from.chain);
+        return (of.find((x) => !x.group.simulated) ?? of[0])?.note ?? null;
+      };
+      const potEmpty = !credits.some((c) => c.walletId === lane?.walletId && c.reservedForLane === null);
       const waiting = await sum(proposed.filter((c) => c.toChain === chain));
       out.push({
         chain,
         potUsd: usd,
         cashUsd,
         inTransitUsd,
+        potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (app.scheduler.potWait(view)?.wait ?? null),
         owed: [
           ...(waiting
             ? (() => {
@@ -497,29 +491,25 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
                 const from = first ? chainOf(first.walletId, s) : chain;
                 const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
                 return [
-                  { from: { chain: from, coin }, toChain: chain, usd: waiting, minTransferUsd: waiting, reason: "Waits for your approval of its first move" },
+                  {
+                    from: { chain: from, coin },
+                    toChain: chain,
+                    usd: waiting,
+                    minTransferUsd: waiting,
+                    reason: "Waits for your approval of its first move",
+                    wait: waitRecord("approval", { haveUsd: waiting }),
+                  },
                 ];
               })()
             : []),
-          ...plan.waits,
-          // Within the limit already: the lane funder moves it on its next round when the owner has allowed it.
+          ...plan.waits.map((w) => ({ ...w, ...noteOf(w.from) })),
           ...plan.transfers.map((t) => ({
             from: t.from,
             toChain: chain,
             usd: t.usd,
             // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
             minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
-            reason: !t.executable
-              ? "No route this engine can run yet; it stays here"
-              : !s.laneTransfers
-                ? "Moves between chains are off for this strategy"
-                : settings.crossChain.enabled && settings.crossChain.autoLanes
-                  ? nextBuy
-                    ? nextBuyReason(nextBuy)
-                    : potShortfall !== null
-                      ? potReason(potShortfall)
-                      : "Moves in the next round of transfers"
-                  : "Waits for automatic transfers between chains to be turned on",
+            ...(noteOf(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
           })),
         ],
       });
@@ -566,6 +556,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           )
         : [];
       const amount = own.reduce((n, c) => n + BigInt(c.amount), 0n);
+      const owedTo = (chain: ChainKey) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin);
       const parts = depositParts(own, {
         chain: d.chain,
         amount,
@@ -581,10 +572,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           };
         },
         returned: (batchId) => app.store.batchReturned(batchId, d.asset),
-        heldReason: (chain) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin)?.reason ?? null,
+        heldReason: (chain) => owedTo(chain)?.reason ?? null,
+        heldWait: (chain) => owedTo(chain)?.wait ?? null,
         // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).
         scheduled: {
-          reason: app.scheduler.state(here).waitingReason,
+          reason: app.scheduler.state(here).waitingReason ?? (lane ? (app.scheduler.potWait(here)?.reason ?? null) : null),
+          wait: states.find((l) => l.chain === lane?.chain)?.potWait ?? null,
           nextAt: s.enabled ? (nextRunOf(app.store, here)?.toISOString() ?? null) : null,
         },
       });
@@ -899,6 +892,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const head = {
         chain: v.chain,
         walletId: v.walletId,
+        wait: waits.find((l) => l.chain === v.chain)?.potWait ?? null,
         blockingReasons: lane?.blockingReasons ?? [],
         nextCheckAt: lane?.nextCheckAt ?? null,
         owed: waits.find((l) => l.chain === v.chain)?.owed ?? [],

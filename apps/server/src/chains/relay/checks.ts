@@ -112,17 +112,19 @@ export type RelayVerdict =
       /** Relay's estimate of the origin network fee, USD, approval included; null when not given. */
       originGasUsd: number | null;
     }
-  | { ok: false; code: RelayRefusal; reason: string };
+  | { ok: false; code: RelayRefusal; reason: string /** What the quote costs, when that is what refused it. */; costUsd?: number; costPct?: number };
 
 class Refuse extends Error {
   readonly code: RelayRefusal;
-  constructor(code: RelayRefusal, reason: string) {
+  readonly cost: { costUsd: number; costPct: number } | undefined;
+  constructor(code: RelayRefusal, reason: string, cost?: { costUsd: number; costPct: number }) {
     super(reason);
     this.code = code;
+    this.cost = cost;
   }
 }
-const refuse = (code: RelayRefusal, reason: string): never => {
-  throw new Refuse(code, reason);
+const refuse = (code: RelayRefusal, reason: string, cost?: { costUsd: number; costPct: number }): never => {
+  throw new Refuse(code, reason, cost);
 };
 
 const ERC20_APPROVE = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
@@ -148,7 +150,7 @@ export async function verifyRelayQuote(quote: unknown, expected: ExpectedRelayMo
   try {
     return await verify(quote, expected);
   } catch (err) {
-    if (err instanceof Refuse) return { ok: false, code: err.code, reason: err.message };
+    if (err instanceof Refuse) return { ok: false, code: err.code, reason: err.message, ...err.cost };
     if (err instanceof RelayOrderError) return { ok: false, code: "order_mismatch", reason: err.message };
     throw err;
   }
@@ -349,7 +351,10 @@ function checkOrder(quote: RelayQuote, m: Move): CheckedOrder {
   const outScaled = expectedOut * 10n ** BigInt(scale - m.destCoin.decimals);
   if (outScaled * PPM < inScaled * (PPM - m.maxFeePpm)) {
     const costPct = Number(((inScaled - outScaled) * PPM) / inScaled) / 10_000;
-    return refuse("fee_over_limit", `The quote costs ${costPct.toFixed(3)}% of the amount, over the ${Number(m.maxFeePpm) / 10_000}% limit`);
+    return refuse("fee_over_limit", `The quote costs ${costPct.toFixed(3)}% of the amount, over the ${Number(m.maxFeePpm) / 10_000}% limit`, {
+      costUsd: Number(inScaled - outScaled) / 10 ** scale,
+      costPct,
+    });
   }
   // The order only guarantees its floor, so the floor is bounded too: the quoted output alone proves nothing.
   if (minimumOut * PPM < expectedOut * (PPM - m.maxSlippagePpm)) {

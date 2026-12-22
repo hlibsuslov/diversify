@@ -414,6 +414,11 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
   `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
   4... minutes, up to 30.
+- **Why it waits** is told in one place (`engine/lane-waits.ts`): `gateOf` reads what can be read again (switches, the strategy's state,
+  an open proposal, the schedule, the sum, the caps) and nothing of it is stored; what an attempt found out (a quote over the limit, no
+  answer) is kept per group under `lane-waits:<strategy>`, with the sum and the policy it was found under, and stops counting when either
+  changes or the money is gone. The funder decides by it and the strategy, preview, deposit split and MCP show it, as `reason` and as
+  `wait` (`WaitRecord`: a code, figures, a time). A lane's pot has the same record from its scheduler (`potWait`).
 - **Start, in one database transaction:** the gates are read again (`crossChain.enabled`, `autoLanes`, live trading, the emergency
   stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
   settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the

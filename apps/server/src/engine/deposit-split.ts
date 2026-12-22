@@ -1,4 +1,4 @@
-import { CASH, type BridgeState, type ChainKey, type DepositPart, type DepositPartStatus } from "@diversify/shared";
+import { CASH, type BridgeState, type ChainKey, type DepositPart, type DepositPartStatus, type WaitRecord } from "@diversify/shared";
 
 /** One credit a deposit made in a strategy's books, as stored: its lane reservation and what took it, both raw. */
 export interface SplitCredit {
@@ -25,8 +25,10 @@ export interface SplitContext {
   returned(batchId: string): { returned: bigint; spent: bigint };
   /** Why money owed to `chain` waits where it landed (the lane state's own words). */
   heldReason(chain: ChainKey): string | null;
+  /** The same wait as a code and figures. */
+  heldWait?(chain: ChainKey): WaitRecord | null;
   /** What the lane the deposit landed on waits for before it buys, and when it buys next on an interval (null while paused). */
-  scheduled: { reason: string | null; nextAt: string | null };
+  scheduled: { reason: string | null; wait?: WaitRecord | null; nextAt: string | null };
 }
 
 const LANE_BATCH = "lane:";
@@ -94,6 +96,7 @@ export function depositParts(credits: readonly SplitCredit[], ctx: SplitContext)
     for (const { chain, status, amount, reason } of piecesOf(c, ctx)) {
       const key = `${status}:${chain}`;
       const raw = (parts.get(key)?.raw ?? 0n) + amount;
+      const wait = status === "scheduled" ? ctx.scheduled.wait : status === "held" && !reason ? ctx.heldWait?.(chain) : null;
       parts.set(key, {
         chain,
         status,
@@ -101,6 +104,7 @@ export function depositParts(credits: readonly SplitCredit[], ctx: SplitContext)
         amount: raw.toString(),
         usd: null,
         reason: reason ?? (status === "held" ? ctx.heldReason(chain) : status === "scheduled" ? ctx.scheduled.reason : null),
+        ...(wait ? { wait } : {}),
         nextAt: status === "scheduled" ? ctx.scheduled.nextAt : null,
       });
     }

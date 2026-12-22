@@ -27,7 +27,7 @@ export interface LaneRig {
 
 export async function bootLanes(chains = "mock,ethereum,bsc,solana", reuseDir?: string): Promise<LaneRig> {
   const dir = reuseDir ?? mkdtempSync(join(tmpdir(), "diversify-lanes-"));
-  const app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: chains, DIVERSIFY_AUTH: "none" }));
+  const app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: chains, DIVERSIFY_AUTH: "none", DIVERSIFY_ALLOW_LIVE: "true" }));
   const server = await buildServer(app);
   return {
     app,

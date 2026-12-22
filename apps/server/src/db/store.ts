@@ -642,6 +642,8 @@ export class Store {
   }
   deleteStrategy(id: string): void {
     this.db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
+    // Why its money waited is kept beside the settings, not in a table that cascades.
+    this.db.prepare("DELETE FROM settings WHERE key IN (?, ?) OR key LIKE ?").run(`lane-waits:${id}`, `pot-wait:${id}`, `pot-wait:${id}:%`);
   }
   /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
   strategyHasHistory(id: string): boolean {
