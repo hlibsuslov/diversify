@@ -91,6 +91,12 @@ import {
   type PlacementContext,
   previewLanes,
   subBasket,
+  AssetCatalogQuery,
+  catalogAssets,
+  catalogRow,
+  FUNDS_AS_OF,
+  inTheme,
+  THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -1255,24 +1261,8 @@ route("GET", "/assets/representations", ({ query: q }) => {
   }
   return [...groups.values()];
 });
-route("POST", "/assets/placement", ({ body }) => {
-  const parsed = PlacementRequest.safeParse(body);
-  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
-  const req = parsed.data;
-  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
-  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
-  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
-  const oneGold = one ? commodityToken(one.chain, one.address) : null;
-  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
-  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
-  const tokens = db.tokens.filter((t) =>
-    commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity
-      : t.stock
-        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
-        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
-  );
-  if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
+/** One asset's tokens ranked and explained as the server does it, from the last assessments the mock keeps. */
+function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit" | "maxFeePct" | "rules">) {
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
   const maxFeePct = req.maxFeePct ?? 2;
   const fee: Partial<Record<ChainKey, number>> = { ethereum: 0.18, bsc: 0.01, solana: 0.001, mock: 0.001 };
@@ -1314,6 +1304,27 @@ route("POST", "/assets/placement", ({ body }) => {
       position: queued ? ++waiting : null,
     };
   });
+  return { rules, options };
+}
+route("POST", "/assets/placement", ({ body }) => {
+  const parsed = PlacementRequest.safeParse(body);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const req = parsed.data;
+  // One token, as a basket row asks: its asset over every issuer, as the server resolves it.
+  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
+  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
+  const oneGold = one ? commodityToken(one.chain, one.address) : null;
+  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
+  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
+  const tokens = db.tokens.filter((t) =>
+    commodity
+      ? commodityToken(t.chain, t.address)?.underlying === commodity
+      : t.stock
+        ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
+        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
+  );
+  if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
+  const { rules, options } = placed(tokens, req);
   const first = tokens[0];
   return {
     kind: first ? assetKindOf(first) : "crypto",
@@ -1325,6 +1336,24 @@ route("POST", "/assets/placement", ({ body }) => {
     reason: placementReason(options),
     notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
     session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
+  };
+});
+// As the server groups and ranks it; the kind may be left out here (stocks). Nothing is queued.
+route("GET", "/assets/catalog", ({ query }) => {
+  const parsed = AssetCatalogQuery.safeParse({ kind: "stock", ...Object.fromEntries(query) });
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const { kind, theme, buyUsd, limit, offset } = parsed.data;
+  const all = catalogAssets(kind, db.tokens);
+  const shown = all.filter((a) => inTheme(a, theme));
+  return {
+    kind,
+    theme: theme ?? null,
+    buyUsd,
+    themes: THEMES_OF_KIND[kind].map((x) => ({ theme: x, count: all.filter((a) => a.theme === x).length })).filter((x) => x.count > 0),
+    rows: shown.slice(offset, offset + limit).map((a) => catalogRow(a, placed(a.tokens, { buyUsd }).options, buyUsd)),
+    total: shown.length,
+    session: kind === "crypto" ? null : isUsMarketOpen(new Date()) ? "open" : "closed",
+    fundsAsOf: kind === "crypto" ? null : FUNDS_AS_OF,
   };
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.

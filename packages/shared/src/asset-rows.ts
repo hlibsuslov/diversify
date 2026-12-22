@@ -1,9 +1,9 @@
 import type { Token } from "./api.ts";
-import { type AssetCatalogRow, type AssetTheme, THEMES_OF_KIND } from "./asset-catalog.ts";
-import { CHAIN_STABLES, type ChainKey } from "./chains.ts";
+import { type AssetCatalogOption, type AssetCatalogRow, type AssetTheme, THEMES_OF_KIND } from "./asset-catalog.ts";
+import { CHAIN_STABLES, type ChainKey, normalizeAsset } from "./chains.ts";
 import { fundOf, type Underlying, underlyingOf } from "./funds.ts";
 import { isLookalike } from "./lookalikes.ts";
-import { type AssetKind, assetKindOf, COMMODITY_TOKENS, commodityToken } from "./placement.ts";
+import { type AssetKind, assetKindOf, COMMODITY_TOKENS, commodityToken, type PlacementOption } from "./placement.ts";
 import { listingHold, sameShare, shareTicker } from "./share-identity.ts";
 import { STOCK_MARKET_CAP_RANK } from "./token-rank.ts";
 import { stockCompany } from "./token-search.ts";
@@ -180,4 +180,39 @@ export function unitsPerToken(t: { chain: ChainKey; stock: { provider: string; m
   if (!t.stock) return 1;
   if (t.chain !== "solana" && t.stock.provider === "xstocks") return 1;
   return t.chain !== "solana" && t.stock.provider === "ondo" ? null : t.stock.multiplier;
+}
+
+function optionOf(o: PlacementOption, buyUsd: number): AssetCatalogOption {
+  const { total } = o.costPct;
+  return {
+    issuer: o.issuer,
+    chain: o.chain,
+    address: o.address,
+    symbol: o.symbol,
+    state: o.state,
+    costUsd: total === null ? null : Math.round(total * buyUsd * 100) / 10_000,
+    costPct: total,
+    minBuy: o.minBuy,
+  };
+}
+
+/** An asset with its options in rank order (comparePlacements), as a row of the catalog. */
+export function catalogRow(asset: CatalogAsset, options: PlacementOption[], buyUsd: number): AssetCatalogRow {
+  const { tokens, unitOf, ...described } = asset;
+  const first = options[0];
+  const candidate = first ? optionOf(first, buyUsd) : null;
+  const token = tokens.find((t) => first && t.chain === first.chain && normalizeAsset(t.chain, t.address) === first.address);
+  return {
+    ...described,
+    unit: { of: unitOf, perToken: token ? unitsPerToken(token) : null },
+    best: first?.recommended ? candidate : null,
+    candidate,
+    why: first?.why ?? null,
+    options: options.length,
+    checkedAt: first?.checkedAt ?? null,
+    session: first?.session ?? null,
+    queued: first?.queued ?? false,
+    position: first?.position ?? null,
+    premiumPct: first?.premiumPct ?? null,
+  };
 }

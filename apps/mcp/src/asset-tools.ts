@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  AssetCatalog,
+  type AssetCatalog as AssetCatalogT,
+  type AssetCatalogRow as AssetCatalogRowT,
+  AssetKind,
+  AssetTheme,
   AssetRepresentationGroup,
   BasketAlternatives,
   CLOSE_CONFIRMATION,
@@ -57,6 +62,45 @@ export function placementText(p: PlacementT): string {
     ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
   ].join("\n");
 }
+
+const HOLDS_WORDS: Record<NonNullable<AssetCatalogRowT["holds"]>, string> = {
+  physical: "holds it physically",
+  futures: "holds futures: drifts from the spot price",
+  miners: "shares of miners, not the metal",
+  shares: "holds shares",
+  bonds: "holds bonds",
+  derivatives: "holds derivatives",
+};
+
+/** One line per asset: what it is, then the option the rules rank first and its cost, or why there is none. */
+export function catalogText(c: AssetCatalogT, offset: number): string {
+  const lines = c.rows.map((r) => {
+    const o = r.candidate;
+    const about = [
+      `follows ${untrusted(r.underlyingName, 60)}`,
+      ...(r.holds ? [HOLDS_WORDS[r.holds]] : []),
+      ...(r.leverage === 1 ? [] : [`${r.leverage}x daily: decays over time`]),
+      `1 token = ${r.unit.perToken ?? "an unknown number of"} ${r.unit.of.replace("_", " ")}`,
+    ];
+    const where = o ? `${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}` : "no token here";
+    const verdict = r.best
+      ? `best ${where}, cost per buy ${pctText(r.best.costPct)}`
+      : `no option passes yet, first ${where}: ${r.why ? `${r.why.code}, ${untrusted(r.why.text, 160)}` : "unknown"}`;
+    const extra = [
+      ...(o?.minBuy ? [`orders from ${usd(o.minBuy.usd)}`] : []),
+      ...(r.queued ? ["being measured"] : []),
+      `${r.options} option${r.options === 1 ? "" : "s"}`,
+    ];
+    return `- ${untrusted(r.ticker, 24)} (${untrusted(r.name, 60)}): ${about.join("; ")}. ${verdict}; ${extra.join("; ")}`;
+  });
+  return [
+    `${c.kind.toUpperCase()}${c.theme ? `, ${c.theme}` : ""}: ${c.rows.length ? `${offset + 1} to ${offset + c.rows.length} of ${c.total}` : `nothing here (${c.total} in all)`}, for a buy of ${usd(c.buyUsd)}. Read-only.`,
+    ...(c.themes.length ? [`Themes: ${c.themes.map((t) => `${t.theme} ${t.count}`).join(", ")}.`] : []),
+    ...(c.session ? [`US stock market now: ${c.session}.`] : []),
+    ...lines,
+  ].join("\n");
+}
+
 const compactUsd = (n: number | null) =>
   n === null ? "n/a" : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${Math.round(n / 1_000)}k` : `$${n % 1 === 0 ? n : n.toFixed(2)}`;
 
@@ -339,6 +383,25 @@ export function assetReadTools(): Tool[] {
         };
         const placement = await api.post("/api/assets/placement", body, Placement, { timeoutMs: 30_000 });
         return { text: placementText(placement), data: { placement } };
+      },
+    }),
+    defineTool({
+      name: "browse_assets",
+      title: "Browse assets by kind and theme",
+      description:
+        "What can be bought here, by kind (crypto, stock, etf, commodity) and theme (funds: bonds, broad, tech, regions, ...; commodities: gold, silver, copper, oil_gas, uranium, ...). Each asset says what it follows, what stands behind it (the metal itself, futures that drift from the spot price, or shares of miners, which are not the metal), its unit, and the issuer and chain the placement rules rank first for one buy of buyUsd, or why none passes. Leveraged and inverse funds are listed only with theme leveraged. An asset not measured yet says so and a few per page are queued: ask again in a minute or two. Read-only; recommend_asset_placement compares one asset's options.",
+      inputSchema: {
+        kind: AssetKind.describe("crypto, stock, etf or commodity. Bonds are the bonds theme of etf."),
+        theme: AssetTheme.optional().describe("Left out: every theme but leveraged. The answer lists the kind's themes."),
+        buyUsd: z.number().positive().max(1_000_000).optional().describe("One buy, USD. Default 5."),
+        limit: z.number().int().min(1).max(50).optional().describe("Assets per page. Default 20."),
+        offset: z.number().int().min(0).max(10_000).optional(),
+      },
+      annotations: READ_ONLY,
+      async run(input, { api }) {
+        const query = new URLSearchParams(Object.entries(input).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])));
+        const catalog = await api.get(`/api/assets/catalog?${query}`, AssetCatalog);
+        return { text: catalogText(catalog, input.offset ?? 0), data: { catalog } };
       },
     }),
     defineTool({

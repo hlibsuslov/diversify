@@ -28,7 +28,9 @@ import {
   type Placement,
   type PlacementCandidate,
   type PlacementContext,
+  type PlacementOption,
   type PlacementRequest,
+  type RankedPlacement,
   type Token,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
@@ -64,27 +66,35 @@ export interface PlacementDeps {
   now?: () => Date;
 }
 
+/** A token of an asset, with what is known about its address and who issued it. */
+export interface PlacementToken {
+  token: Token;
+  native: boolean | null;
+  verified: boolean;
+  issuer: string | null;
+}
+
 interface Resolved {
   kind: AssetKind;
   underlying: string | null;
   name: string | null;
-  tokens: { token: Token; native: boolean | null; verified: boolean; issuer: string | null }[];
+  tokens: PlacementToken[];
 }
 
 function stockIssuerVerified(t: Token): boolean {
   return t.stock !== null && (TRUSTED_STOCK_PROVIDERS as readonly string[]).includes(t.stock.provider);
 }
 
-function resolve(store: Store, req: PlacementRequest): Resolved {
-  const fromToken = (t: Token) => {
-    const pinned = commodityToken(t.chain, t.address);
-    if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
-    if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
-    // Crypto: issuance is not known from any verified source yet; a known bridge copy (by name or address) still reads as one.
-    // Verified means the address is vouched for (rule 1: issuer list, pinned, CoinGecko-matched); a curated list alone is not enough.
-    return { token: t, native: isBridgedCopy(t) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
-  };
+export function placementToken(t: Token): PlacementToken {
+  const pinned = commodityToken(t.chain, t.address);
+  if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
+  if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
+  // Crypto: issuance is not known from any verified source yet; a known bridge copy (by name or address) still reads as one.
+  // Verified means the address is vouched for (rule 1: issuer list, pinned, CoinGecko-matched); a curated list alone is not enough.
+  return { token: t, native: isBridgedCopy(t) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
+}
 
+function resolve(store: Store, req: PlacementRequest): Resolved {
   // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
   const commodity = req.query
     ? COMMODITY_ALIASES[req.query.trim().toUpperCase()]
@@ -105,7 +115,7 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
       return t ? [{ c, t }] : [];
     });
     // Pinned first: an address the issuer published keeps its pinned values over what a catalog match says about it.
-    for (const { t } of held) add(fromToken(t));
+    for (const { t } of held) add(placementToken(t));
     for (const { c, t } of held) {
       for (const other of store.sameAssetElsewhere(t)) {
         const o = store.getToken(other.chain, other.address);
@@ -128,10 +138,10 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
       throw new PlacementError("not_in_catalog", `That token is not in the catalog of ${CHAINS[req.chain].name}`, "Find it with search_tokens, or import it.");
     if (t.stock) {
       const ticker = shareTicker(t);
-      return { kind: assetKindOf(t), underlying: ticker, name: stockCompany(ticker), tokens: store.sameShare(t).map(fromToken) };
+      return { kind: assetKindOf(t), underlying: ticker, name: stockCompany(ticker), tokens: store.sameShare(t).map(placementToken) };
     }
     const others = store.sameAssetElsewhere(t).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
-    return { kind: "crypto", underlying: t.symbol, name: t.name, tokens: [t, ...others].map(fromToken) };
+    return { kind: "crypto", underlying: t.symbol, name: t.name, tokens: [t, ...others].map(placementToken) };
   }
 
   const q = (req.query ?? "").trim();
@@ -149,7 +159,7 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
   // doesn't: "Apple" is the company, whatever coin took its name.
   const group = ticker ?? (known ? undefined : groups[0]);
   if (group) {
-    const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(fromToken);
+    const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(placementToken);
     const first = tokens[0]?.token;
     return { kind: first ? assetKindOf(first) : "stock", underlying: group.underlying, name: group.name, tokens };
   }
@@ -157,18 +167,13 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
   if (!hit)
     throw new PlacementError("not_found", `Nothing in the catalog matches ${q}`, "Search the catalog (search_tokens), or name the token by chain and address.");
   const others = store.sameAssetElsewhere(hit).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
-  return { kind: "crypto", underlying: hit.symbol, name: hit.name, tokens: [hit, ...others].map(fromToken) };
+  return { kind: "crypto", underlying: hit.symbol, name: hit.name, tokens: [hit, ...others].map(placementToken) };
 }
 
-export async function previewPlacement(deps: PlacementDeps, req: PlacementRequest): Promise<Placement> {
-  const now = (deps.now?.() ?? new Date()).toISOString();
-  const settings = deps.store.getSettings();
-  const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
-  const maxFeePct = req.maxFeePct ?? 2;
-  const resolved = resolve(deps.store, req);
-  const notes: string[] = [];
+type Reads = Pick<PlacementDeps, "store" | "chains" | "liquidity">;
 
-  const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
+/** What one buy costs in network fees (the swap and its approval) on each chain that is on, USD; null: not readable now. */
+export async function networkFees(deps: Pick<PlacementDeps, "chains" | "prices">, chains: readonly ChainKey[]): Promise<PlacementContext["networkFeeUsd"]> {
   const networkFeeUsd: Partial<Record<ChainKey, number | null>> = {};
   for (const chain of chains) {
     if (!deps.chains.enabled(chain)) continue;
@@ -181,18 +186,12 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     }
     networkFeeUsd[chain] = await deps.prices.valueUsd(chain, NATIVE, swap + approval).catch(() => null);
   }
+  return networkFeeUsd;
+}
 
-  const routes = laneRoutes((c) => deps.chains.enabled(c));
-  const fundingPct: Partial<Record<ChainKey, number | null>> = {};
-  for (const chain of chains) {
-    if (!req.deposit) fundingPct[chain] = 0;
-    else fundingPct[chain] = fundingPctOf(routes, req.deposit, chain, req.buyUsd, settings.crossChain.maxBridgeFeePct);
-  }
-  if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
-  else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))
-    notes.push("Moving money between chains is priced, not run by this engine yet: buying on another chain needs a deposit there.");
-
-  const candidates: PlacementCandidate[] = resolved.tokens.map(({ token: t, native, verified, issuer }) => ({
+/** One asset's tokens as the placement rules rank them, by what is stored about each. Reads only. */
+export function rankTokens(deps: Reads, tokens: readonly PlacementToken[], ctx: PlacementContext): RankedPlacement[] {
+  const candidates: PlacementCandidate[] = tokens.map(({ token: t, native, verified, issuer }) => ({
     chain: t.chain,
     address: normalizeAsset(t.chain, t.address),
     symbol: t.symbol,
@@ -206,21 +205,15 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     liquidityUsd: t.market?.liquidityUsd ?? null,
     poolsUsd: t.market?.poolsUsd ?? null,
     minBuy: orderMinimum(deps.store, t),
-    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd, rules.maxOneWayCostPct),
+    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), ctx.buyUsd, ctx.rules.maxOneWayCostPct),
   }));
-  const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct };
-  const ranked = rankPlacements(candidates, ctx);
-  // Check on view: the best options that break no rule and are due by their class, two at a time (ADR 0007). One measured lately
-  // gives its turn to the next, and so does one cooling down, so an option is never left unmeasured behind two that are known.
-  let measuring = 0;
-  if (deps.liquidity)
-    for (const o of ranked.filter((x) => x.eligible !== false)) {
-      if (measuring >= MEASURED_PER_PLACEMENT) break;
-      deps.liquidity.enqueueSpare({ chain: o.chain, address: o.address, buyUsd: req.buyUsd }, { maxCostPct: rules.maxOneWayCostPct });
-      if (deps.liquidity.position(o.chain, o.address) !== null) measuring++;
-    }
-  const byKey = new Map(resolved.tokens.map((r) => [`${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`, r]));
-  const options = comparePlacements(ranked, ctx, ({ chain, address }) => {
+  return rankPlacements(candidates, ctx);
+}
+
+/** The ranking with each option's state, reason and place in the measuring queue. */
+export function explainRanked(deps: Reads, tokens: readonly PlacementToken[], ranked: RankedPlacement[], ctx: PlacementContext): PlacementOption[] {
+  const byKey = new Map(tokens.map((r) => [`${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`, r]));
+  return comparePlacements(ranked, ctx, ({ chain, address }) => {
     const r = byKey.get(`${chain}:${address}`);
     const position = deps.liquidity?.position(chain, address) ?? null;
     return {
@@ -233,6 +226,41 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
       position,
     };
   });
+}
+
+export async function previewPlacement(deps: PlacementDeps, req: PlacementRequest): Promise<Placement> {
+  const now = (deps.now?.() ?? new Date()).toISOString();
+  const settings = deps.store.getSettings();
+  const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
+  const maxFeePct = req.maxFeePct ?? 2;
+  const resolved = resolve(deps.store, req);
+  const notes: string[] = [];
+
+  const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
+  const networkFeeUsd = await networkFees(deps, chains);
+
+  const routes = laneRoutes((c) => deps.chains.enabled(c));
+  const fundingPct: Partial<Record<ChainKey, number | null>> = {};
+  for (const chain of chains) {
+    if (!req.deposit) fundingPct[chain] = 0;
+    else fundingPct[chain] = fundingPctOf(routes, req.deposit, chain, req.buyUsd, settings.crossChain.maxBridgeFeePct);
+  }
+  if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
+  else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))
+    notes.push("Moving money between chains is priced, not run by this engine yet: buying on another chain needs a deposit there.");
+
+  const ctx: PlacementContext = { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct };
+  const ranked = rankTokens(deps, resolved.tokens, ctx);
+  // Check on view: the best options that break no rule and are due by their class, two at a time (ADR 0007). One measured lately
+  // gives its turn to the next, and so does one cooling down, so an option is never left unmeasured behind two that are known.
+  let measuring = 0;
+  if (deps.liquidity)
+    for (const o of ranked.filter((x) => x.eligible !== false)) {
+      if (measuring >= MEASURED_PER_PLACEMENT) break;
+      deps.liquidity.enqueueSpare({ chain: o.chain, address: o.address, buyUsd: req.buyUsd }, { maxCostPct: rules.maxOneWayCostPct });
+      if (deps.liquidity.position(o.chain, o.address) !== null) measuring++;
+    }
+  const options = explainRanked(deps, resolved.tokens, ranked, ctx);
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
     notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
   if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);

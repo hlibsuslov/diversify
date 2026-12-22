@@ -59,6 +59,7 @@ const READ_TOOLS = [
   "preview_cross_chain_route",
   "preview_chain_lanes",
   "recommend_asset_placement",
+  "browse_assets",
   "get_liquidity",
   "list_strategy_lanes",
   "list_lane_transfers",

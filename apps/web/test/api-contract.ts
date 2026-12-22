@@ -12,6 +12,7 @@ import {
   AddressBookIconUpdate,
   Analytics,
   ApiKey,
+  AssetCatalog,
   AssetRepresentationGroup,
   ApiKeyCreate,
   ApiKeyCreated,
@@ -602,6 +603,16 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/tokens?availableToBuy=true&availableToSell=true" },
       { path: "/tokens?availableForUsd=50&tradingStatus=available_now" },
       { path: "/tokens?tradingStatus=not_checked&assetClass=stock&limit=5" },
+    ],
+  },
+  "GET /assets/catalog": {
+    declared: "AssetCatalog",
+    schema: AssetCatalog,
+    samples: () => [
+      { path: "/assets/catalog?kind=stock" },
+      { path: "/assets/catalog?kind=commodity&theme=gold&buyUsd=10" },
+      { path: "/assets/catalog?kind=etf&theme=leveraged" },
+      { path: "/assets/catalog?kind=crypto&limit=5&offset=5" },
     ],
   },
   "GET /assets/representations": {

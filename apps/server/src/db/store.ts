@@ -295,6 +295,11 @@ export class Store {
   stockTokens(): Token[] {
     return (this.db.prepare("SELECT * FROM tokens WHERE asset_class = 'stock' ORDER BY chain, address").all() as Row[]).map(tokenRow);
   }
+  /** The coins CoinGecko ranks and matched to this very contract, by rank. */
+  rankedCoins(): Token[] {
+    const rows = this.db.prepare("SELECT * FROM tokens WHERE asset_class = 'crypto' AND mcap_rank IS NOT NULL ORDER BY mcap_rank, chain, address").all();
+    return (rows as Row[]).map(tokenRow);
+  }
   /** Every issuer's token of the share this token stands for, itself included, deepest pool first (shared sameShare: never by ticker alone). */
   sameShare(token: Pick<Token, "symbol" | "stock">, chain: ChainKey | null = null): Token[] {
     if (!token.stock) return [];
