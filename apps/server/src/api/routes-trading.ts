@@ -46,7 +46,7 @@ import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { settleUnspent } from "../engine/settlement.ts";
 import { toDepositView } from "../engine/trace.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { registerErrorRoutes } from "./routes-errors.ts";
@@ -338,6 +338,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     }
     const assetIn = asset(w.chain, req.body.assetIn);
     const assetOut = asset(w.chain, req.body.assetOut);
+    assertNotLookalike(w.chain, assetOut);
     const e = await walletTurn(w.id, async () => {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);

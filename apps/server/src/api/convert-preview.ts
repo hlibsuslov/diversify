@@ -23,7 +23,7 @@ import {
 } from "../engine/convert.ts";
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { isClosed } from "../engine/lifecycle.ts";
-import { HttpError } from "./http.ts";
+import { assertNotLookalike, HttpError } from "./http.ts";
 import { feeReserveOf, signedFreeOf, walletResiduals } from "./residuals.ts";
 import { quoteWithView } from "./routes-trading.ts";
 
@@ -87,6 +87,7 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
   if (target !== NATIVE && !targetToken) {
     throw new HttpError(422, "unknown_token", "That asset couldn't be read on this network", "Check the address, or import the token first (import_token).");
   }
+  assertNotLookalike(chain, target);
   const nativeMeta = { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals };
   const targetMeta = target === NATIVE ? nativeMeta : { symbol: targetToken!.symbol, decimals: targetToken!.decimals };
 

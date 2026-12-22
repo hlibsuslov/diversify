@@ -118,8 +118,7 @@ const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address.toLo
 function coins(tokens: readonly Token[]): CatalogAsset[] {
   const byId = new Map<string, Token[]>();
   for (const t of tokens) {
-    if (isLookalike(t.chain, t.address) || t.assetClass !== "crypto" || !t.coingeckoId || t.rank === null || isStable(t) || assetKindOf(t) !== "crypto")
-      continue;
+    if (t.assetClass !== "crypto" || !t.coingeckoId || t.rank === null || isStable(t) || assetKindOf(t) !== "crypto") continue;
     byId.set(t.coingeckoId, [...(byId.get(t.coingeckoId) ?? []), t]);
   }
   return [...byId.entries()]
@@ -147,10 +146,16 @@ function coins(tokens: readonly Token[]): CatalogAsset[] {
 const HOLDS_ORDER = ["physical", "futures", "miners"];
 
 /** Every asset of a kind, in the order a client lists them. */
-export function catalogAssets(kind: AssetKind, tokens: readonly Token[]): CatalogAsset[] {
+export function catalogAssets(kind: AssetKind, all: readonly Token[]): CatalogAsset[] {
+  const tokens = all.filter((t) => !isLookalike(t.chain, t.address));
   if (kind === "crypto") return coins(tokens);
   const funds = shares(tokens).map(shareAsset);
-  const bySize = (a: CatalogAsset, b: CatalogAsset) => Number(idle(a)) - Number(idle(b)) || depth(b) - depth(a) || (a.id < b.id ? -1 : 1);
+  // Once per asset, not per comparison: a sort of 2,000 assets asks 20,000 times.
+  const size = new Map(funds.map(({ asset }) => [asset.ticker, { idle: Number(idle(asset)), depth: depth(asset) }]));
+  const bySize = (a: CatalogAsset, b: CatalogAsset) => {
+    const [x, y] = [size.get(a.ticker), size.get(b.ticker)];
+    return (x?.idle ?? 0) - (y?.idle ?? 0) || (y?.depth ?? depth(b)) - (x?.depth ?? depth(a)) || (a.id < b.id ? -1 : 1);
+  };
   if (kind === "commodity") {
     const themeAt = (a: CatalogAsset) => THEMES_OF_KIND.commodity.indexOf(a.theme as AssetTheme);
     const held = (a: CatalogAsset) => HOLDS_ORDER.indexOf(a.holds ?? "");
@@ -166,7 +171,7 @@ export function catalogAssets(kind: AssetKind, tokens: readonly Token[]): Catalo
   const own = funds.map(({ asset }) => asset).filter((a) => a.kind === kind);
   if (kind === "etf") return own.sort(bySize);
   const rank = (a: CatalogAsset) => STOCK_MARKET_CAP_RANK[a.ticker] ?? Number.POSITIVE_INFINITY;
-  return own.sort((a, b) => Number(idle(a)) - Number(idle(b)) || (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) || bySize(a, b));
+  return own.sort((a, b) => size.get(a.ticker)!.idle - size.get(b.ticker)!.idle || (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) || bySize(a, b));
 }
 
 /** Without a theme everything but leveraged and inverse funds: they are found only by asking for them. */

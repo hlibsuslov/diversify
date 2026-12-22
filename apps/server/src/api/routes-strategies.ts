@@ -17,7 +17,8 @@ import {
   DepositSplit,
   destinationOn,
   diffBasket,
-  listingHold,
+  basketHold,
+  sameShare,
   FundingSource,
   GasStatus,
   itemChain,
@@ -52,7 +53,7 @@ import type { App } from "../app.ts";
 import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
-import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
@@ -115,6 +116,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   const validateBasket = async (input: BasketInput, before: Pick<Basket, "chain" | "items"> | null = null): Promise<BasketInput> => {
     if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
     const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
+    const paired = new Set((before?.items ?? []).flatMap((i) => (i.alternatives ?? []).map((a) => `${i.chain ?? before!.chain}:${i.token}>${a}`)));
     const items = [];
     const listed = new Set<string>();
     for (const item of input.items) {
@@ -145,9 +147,22 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       for (const t of [token, ...alternatives]) {
         if (listed.has(`${chain}:${t}`)) throw new HttpError(400, "bad_token", `A token can be listed once, as an item or as one alternative: ${t}`);
         listed.add(`${chain}:${t}`);
-        const row = had.has(`${chain}:${t}`) ? null : app.store.getToken(chain, t);
-        const hold = row && listingHold(row);
-        if (hold) throw new HttpError(400, "foreign_listing", `${row.symbol} can't be added: ${hold}`);
+        const row = app.store.getToken(chain, t)!;
+        const saved = had.has(`${chain}:${t}`);
+        const hold = basketHold(row);
+        if (hold && (!saved || hold.code === "lookalike"))
+          throw new HttpError(
+            400,
+            hold.code,
+            `${row.symbol} (${t}) can't be ${saved ? "kept in" : "added to"} a basket: ${hold.reason}`,
+            saved ? "Remove it from the basket, then save." : undefined,
+          );
+      }
+      const own = app.store.getToken(chain, token)!;
+      for (const a of alternatives) {
+        const alt = app.store.getToken(chain, a)!;
+        if ((own.stock || alt.stock) && !sameShare(own, alt) && !paired.has(`${chain}:${token}>${a}`))
+          throw new HttpError(400, "other_share", `${alt.symbol} can't be an alternative of ${own.symbol}: it is not a token of the same share`);
       }
       items.push({ token, weightBps: item.weightBps, ...(chain !== input.chain ? { chain } : {}), ...(alternatives.length ? { alternatives } : {}) });
     }
@@ -337,6 +352,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
       if (b.chain !== w.chain)
         throw new HttpError(400, "bad_basket", `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the wallet on ${CHAINS[w.chain].name}`);
+      // A strategy that already buys the basket can still be edited, paused above all.
+      if (!existing || !basketIdsOf(existing.allocation).includes(id))
+        for (const i of b.items) for (const t of [i.token, ...(i.alternatives ?? [])]) assertNotLookalike(itemChain(i, b), t);
     }
     for (const t of input.triggerAssets)
       if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);

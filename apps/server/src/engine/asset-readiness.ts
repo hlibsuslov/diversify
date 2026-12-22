@@ -11,6 +11,7 @@ import type { Store, StrategyRow } from "../db/store.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { laneBasket, laneKey } from "./lanes.ts";
 import { readOwed } from "./owed.ts";
+import { buyableAs } from "./representations.ts";
 import { potAmount } from "./settlement.ts";
 import type { BatchPlan, TokenMinimums } from "./scheduler.ts";
 import { activeBasket } from "./allocator.ts";
@@ -130,7 +131,11 @@ export function strategyReadiness(
     };
     // Logical baskets: an item whose own token is set aside is bought as the first alternative that isn't.
     const blocked = token === CASH ? null : health.blockedFor(s.chain, token, s, now);
-    const alternative = blocked ? (item.alternatives ?? []).find((a) => !health.blockedFor(s.chain, a, s, now)) : undefined;
+    const alternative = blocked
+      ? buyableAs(store, s.chain, item)
+          .slice(1)
+          .find((a) => !health.blockedFor(s.chain, a, s, now))
+      : undefined;
     const hold = alternative ? null : blocked;
     if (alternative) base.boughtAs = alternative;
     if (hold) {

@@ -215,6 +215,25 @@ describe("a basket item and its alternatives", () => {
     expect(app.store.listExecutions({ limit: 100, offset: 0 }).items.some((e) => e.assetOut === STRANGER)).toBe(false);
   });
 
+  it("never buys a saved alternative that is another company's share, and warns the owner", async () => {
+    const w = await setupWallet();
+    const b = await basketOf(withAlternatives());
+    const s = await strategyOf(w.id, b.id);
+    const stock = { provider: "xstocks" as const, isin: null, halted: false, multiplier: 1, referencePriceUsd: null, referenceAt: null };
+    app.store.setTokenStock("mock", PRIMARY, { ...stock, ticker: "ASML", underlyingIsin: "USN070592100" });
+    app.store.setTokenStock("mock", ALT1, { ...stock, ticker: "SAP", underlyingIsin: "DE0007164600" });
+    app.store.setTokenStock("mock", ALT2, { ...stock, ticker: "ASML" });
+    setAside(PRIMARY);
+    const legs = await depositUsdt(w, 10_000_000n);
+    expect(legs.map((e) => e.assetOut)).toContain(ALT2);
+    expect(legs.map((e) => e.assetOut)).not.toContain(ALT1);
+    const readiness = (await call<StrategyReadiness>("GET", `/api/strategies/${s.id}/readiness`)).body;
+    expect(readiness.assets.find((a) => a.token === PRIMARY)).toMatchObject({ boughtAs: ALT2 });
+    const warned = app.store.db.prepare("SELECT message FROM events WHERE type = 'baskets.wrong_token'").all() as { message: string }[];
+    expect(warned.map((e) => e.message)).toEqual([expect.stringMatching(/ASMLon.*not the share of ASMLx.*Remove it/)]);
+    expect(app.store.getBasket(b.id)?.items[0]?.alternatives).toEqual([ALT1, ALT2]);
+  });
+
   it("goes down the list in the owner's order, and keeps the item's share for it when every representation is set aside", async () => {
     const w = await setupWallet();
     const b = await basketOf(withAlternatives());

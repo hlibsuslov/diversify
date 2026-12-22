@@ -1,4 +1,7 @@
 import type { StockInfo } from "./api.ts";
+import type { ChainKey } from "./chains.ts";
+import { isLookalike } from "./lookalikes.ts";
+import { stockCompany } from "./token-search.ts";
 
 /**
  * Which share a stock token stands for, and whether the engine knows the hours it trades in. Issuers write foreign tickers with their
@@ -34,6 +37,23 @@ export function sameShare(a: ShareToken, b: ShareToken): boolean {
   return x !== null && y !== null ? x === y : shareTicker(a) === shareTicker(b);
 }
 
+/**
+ * Two stock tokens known to be of different shares: other ISINs, or, where one has none, another ticker that isn't another class of the
+ * same company. Weaker than !sameShare on purpose: it stops a buy of what an owner saved, so what can't be told is left alone.
+ */
+export function otherShare(a: ShareToken, b: ShareToken): boolean {
+  if (!a.stock || !b.stock) return false;
+  const [x, y] = [a.stock.underlyingIsin ?? null, b.stock.underlyingIsin ?? null];
+  if (x !== null && y !== null) return x !== y;
+  const [s, t] = [shareTicker(a), shareTicker(b)];
+  // "BRK.B", "BRK-B" and "BRKB" are one ticker, written by different issuers.
+  const plain = (ticker: string) => ticker.replace(/[^A-Z0-9]/g, "");
+  if (!plain(s) || !plain(t) || plain(s) === plain(t)) return false;
+  // "Alphabet (class C)" is Alphabet.
+  const company = (ticker: string) => stockCompany(ticker)?.replace(/ \(class \w\)$/, "") ?? null;
+  return company(s) === null || company(s) !== company(t);
+}
+
 const COUNTRY = new Intl.DisplayNames(["en"], { type: "region" });
 
 /**
@@ -47,4 +67,14 @@ export function listingHold(t: ShareToken): string | null {
   if (t.stock?.listing === undefined || t.stock.listing === null || country === "US") return null;
   if (!country) return "Where its share is listed isn't known, so its trading hours aren't either";
   return `Its share is listed in ${/^[A-Z]{2}$/.test(country) ? (COUNTRY.of(country) ?? country) : "another country"}: that exchange's hours are not supported yet`;
+}
+
+/**
+ * Why a token may not be put in a basket or suggested for one, whoever asks (panel, API, MCP); null when it may. A known look-alike is
+ * refused even where it was saved before: `listingHold` is about what is added only.
+ */
+export function basketHold(t: ShareToken & { chain: ChainKey; address: string }): { code: "lookalike" | "foreign_listing"; reason: string } | null {
+  if (isLookalike(t.chain, t.address)) return { code: "lookalike", reason: "it is a known copy with the name of a real token, not the issuer's own" };
+  const listing = listingHold(t);
+  return listing ? { code: "foreign_listing", reason: listing } : null;
 }

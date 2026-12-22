@@ -88,7 +88,8 @@ function stockIssuerVerified(t: Token): boolean {
 export function placementToken(t: Token): PlacementToken {
   const pinned = commodityToken(t.chain, t.address);
   if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
-  if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
+  if (t.stock)
+    return { token: t, native: true, verified: (stockIssuerVerified(t) || t.verified) && !isLookalike(t.chain, t.address), issuer: t.stock.provider };
   // Crypto: issuance is not known from any verified source yet; a known bridge copy (by name or address) still reads as one.
   // Verified means the address is vouched for (rule 1: issuer list, pinned, CoinGecko-matched); a curated list alone is not enough.
   return { token: t, native: isBridgedCopy(t) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
