@@ -24,10 +24,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
-import { optionWho } from "@/components/common/chain-comparison-model";
+import { costWithPct, optionWho } from "@/components/common/chain-comparison-model";
 import { usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
-import { formatPct, normalizeDecimal } from "@/lib/format";
+import { normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { issuerName } from "@/lib/stocks";
 
@@ -291,7 +291,7 @@ function PlacementResult({ placement, moving, add }: { placement: Placement; mov
         {recommended
           ? t("baskets.finder.why", {
               what: `${optionWho(recommended)} · ${chainName(recommended.chain)}`,
-              pct: formatPct(recommended.costPct.total ?? 0),
+              cost: costWithPct(recommended.costPct.total ?? 0, placement.buyUsd),
             })
           : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
       </p>

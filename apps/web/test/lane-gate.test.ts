@@ -30,10 +30,10 @@ describe("laneMoveGate", () => {
     expect(laneMoveGate({ ...on, liveAllowedByEnv: false }, true)).toBe("paper");
   });
 
-  it("the strategy's own switch holds its moves after the global switches and the stop (ADR 0005)", () => {
+  it("the strategy's own switch is read first: off, nothing is owed, whatever else holds moves (ADR 0011)", () => {
     expect(laneMoveGate(on, true, false)).toBe("strategyOff");
-    expect(laneMoveGate({ ...on, killSwitch: true }, true, false)).toBe("stopped");
-    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, autoLanes: false } }, true, false)).toBe("lanesOff");
+    expect(laneMoveGate({ ...on, killSwitch: true }, true, false)).toBe("strategyOff");
+    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, enabled: false } }, true, false)).toBe("strategyOff");
     expect(laneMoveGate(on, false, false)).toBe("strategyOff");
   });
 

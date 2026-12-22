@@ -73,6 +73,9 @@ describe("the strategy as the API shows it", () => {
     await setup();
     deposit(ethWalletId, "ethereum", "USDC", 40); // $16 owed to BNB Smart Chain: past the minimum
     deposit(ethWalletId, "ethereum", "USDC", 2); // and $0.80 more, which only grows it
+    // With live trading off it says that instead: real money never moves on paper (ADR 0005).
+    expect((await view()).state.lanes[1]?.owed[0]?.wait?.code).toBe("paper");
+    rig.app.store.updateSettings({ tradingMode: "live" });
     const ready = (await view()).state.lanes[1]?.owed[0];
     expect(ready?.usd).toBeCloseTo(16.8);
     expect(ready?.minTransferUsd).not.toBeNull();

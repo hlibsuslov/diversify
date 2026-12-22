@@ -21,20 +21,20 @@ export interface LaneRig {
   app: App;
   server: FastifyInstance;
   dir: string;
-  call<T = unknown>(method: Method, url: string, body?: unknown): Promise<{ status: number; body: T }>;
+  call<T = unknown>(method: Method, url: string, body?: unknown, key?: string): Promise<{ status: number; body: T }>;
   close(): Promise<void>;
 }
 
 export async function bootLanes(chains = "mock,ethereum,bsc,solana", reuseDir?: string): Promise<LaneRig> {
   const dir = reuseDir ?? mkdtempSync(join(tmpdir(), "diversify-lanes-"));
-  const app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: chains, DIVERSIFY_AUTH: "none" }));
+  const app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: chains, DIVERSIFY_AUTH: "none", DIVERSIFY_ALLOW_LIVE: "true" }));
   const server = await buildServer(app);
   return {
     app,
     server,
     dir,
-    async call(method, url, body) {
-      const res = await server.inject({ method, url, payload: body as object });
+    async call(method, url, body, key) {
+      const res = await server.inject({ method, url, payload: body as object, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
       return { status: res.statusCode, body: res.json() as never };
     },
     async close() {
@@ -85,6 +85,8 @@ export function strategyBody(walletId: string, basketId: string, over: Record<st
     percentBps: 10_000,
     triggerAssets: ["*"],
     allocation: { mode: "basket", basketId },
+    // A new strategy starts with it off (ADR 0011); these tests are about lanes money moves between.
+    laneTransfers: true,
     ...over,
   };
 }
@@ -141,6 +143,7 @@ export function stubLaneChains(app: App): void {
       addressFromSecret: (k: Uint8Array) => real(chain).addressFromSecret(k),
     }) as unknown as ChainDriver;
   vi.spyOn(app.chains, "get").mockImplementation((chain) => (chain === "ethereum" || chain === "bsc" ? fake(chain) : real(chain)));
+  vi.spyOn(app.prices, "limitValueUsd").mockImplementation((chain, asset, amount) => app.prices.valueUsd(chain, asset, amount));
   vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, asset, amount) => {
     if (asset === "native") return (Number(amount) / 1e18) * 2_000;
     const stable = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;

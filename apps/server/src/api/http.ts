@@ -27,6 +27,7 @@ import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
 import { registerReadyRoute } from "./routes-ready.ts";
 import { registerBookRoutes } from "./routes-book.ts";
+import { registerWatchlistRoutes } from "./routes-watchlist.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
 import { registerTokenAccountRoutes } from "./routes-token-accounts.ts";
@@ -98,6 +99,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   // Reading the token accounts is open to every key; closing them is not.
   [/.*/, /^\/api\/wallets\/[^/]+\/close-token-accounts$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
+  // The owner's watchlist: every key may read it.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/watchlist(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
@@ -288,6 +291,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerBookRoutes(api, app);
   registerIconRoutes(api, app);
   registerVaultRoutes(api, app);
+  registerWatchlistRoutes(api, app);
 
   const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");
   if (existsSync(join(webDir, "index.html"))) {

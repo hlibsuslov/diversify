@@ -8,7 +8,7 @@ import { draftFromStrategy, emptyDraft, type StrategyDraft } from "./strategy-dr
  * only has as today's default, so a draft does not turn stale at midnight.
  */
 export function strategyBase(s: Strategy): string {
-  const { forwardEvm, forwardSolana, ...d } = draftFromStrategy(s);
+  const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...d } = draftFromStrategy(s);
   // The other families' addresses are in it only when there are some, so a strategy saved before them keeps its fingerprint (and its drafts).
   const others = forwardEvm || forwardSolana ? { forwardEvm, forwardSolana } : {};
   return fingerprint({ ...d, ...others, enabled: null, rotationAnchor: s.allocation.mode === "rotation" ? d.rotationAnchor : "" });

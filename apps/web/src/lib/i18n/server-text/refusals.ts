@@ -69,6 +69,12 @@ export const REFUSALS: ServerTextTable = [
     "Something failed on the server. Try again; the details are in the server's log.",
   ],
   ["Request body is too large", "Запит завеликий. Зменште обсяг даних і спробуйте ще раз.", "The request is too large. Send less and try again."],
+  ["The watchlist holds at most {n:num} tokens", "У списку спостереження може бути щонайбільше {n} {n|токен|токени|токенів}"],
+  [
+    "The network fee can't be read right now: try again in a minute",
+    "Зараз не вдалося дізнатися комісію мережі. Спробуйте за хвилину.",
+    "The network fee can't be read right now. Try again in a minute.",
+  ],
   ["Rate limit exceeded, retry in {wait}", "Забагато запитів. Зачекайте хвилину і спробуйте ще раз.", "Too many requests. Wait a minute and try again."],
   [
     "Body is not valid JSON but content-type is set to 'application/json'",

@@ -6,11 +6,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ChainComparison } from "@/components/common/chain-comparison";
-import { compareRequest, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
+import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { formatPct } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -24,16 +23,17 @@ export function placementLine(placement: Placement | undefined, chain: ChainKey,
   if (!placement) return null;
   const mine = placement.options.find((o) => o.chain === chain && o.address.toLowerCase() === token.toLowerCase());
   if (!mine) return null;
-  if (mine.recommended && mine.costPct.total !== null) return { tone: "muted", text: t("baskets.lanes.best", { pct: formatPct(mine.costPct.total) }) };
+  if (mine.recommended && mine.costPct.total !== null)
+    return { tone: "muted", text: t("baskets.lanes.best", { cost: costWithPct(mine.costPct.total, placement.buyUsd) }) };
   const best = placement.options.find((o) => o.recommended);
   if (mine.state === "fails") {
-    const failed = stateText(mine, best, t);
+    const failed = stateText(mine, best, t, placement.buyUsd);
     return failed ? { tone: "warning", text: failed } : null;
   }
   // Cheaper only when both costs are known and differ in the two digits shown.
   if (mine.eligible !== true || !best || mine.costPct.total === null || best.costPct.total === null) return null;
   if (mine.costPct.total - best.costPct.total < 0.005) return null;
-  const where = { chain: chainShortName(best.chain), pct: formatPct(best.costPct.total) };
+  const where = { chain: chainShortName(best.chain), cost: costWithPct(best.costPct.total, placement.buyUsd) };
   // Another issuer's token is another instrument: named, and no fault of this chain.
   return best.issuer === mine.issuer
     ? { tone: "warning", text: t("baskets.lanes.cheaper", where) }

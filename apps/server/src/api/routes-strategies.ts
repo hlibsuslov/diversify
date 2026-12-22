@@ -34,6 +34,7 @@ import {
   Strategy,
   StrategyFund,
   StrategyFundResult,
+  StrategyCreate,
   StrategyInput,
   toFloat,
   type BasketDiff,
@@ -42,6 +43,7 @@ import {
   type StrategyPlanState,
   type BatchLanePreview,
   type StrategyState,
+  waitRecord,
 } from "@diversify/shared";
 import { isAddress } from "viem";
 import { isValidSolanaAddress } from "../chains/solana/keys.ts";
@@ -62,22 +64,21 @@ import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
-import { getBridgeOp } from "../db/bridge-store.ts";
+import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
 import {
-  fundingWaitsFor,
-  fundingWaitsForPot,
   isRemoteLane,
   laneView,
   laneViews,
-  nextBuyReason,
   nextRunOf,
-  potReason,
   releaseStrandedReservations,
+  movesOffOnNewChain,
+  switchLaneTransfers,
   strategyChains,
 } from "../engine/lanes.ts";
+import { groupWaits, type WaitNote } from "../engine/lane-waits.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -165,6 +166,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
 
+  const logMovesOff = (req: FastifyRequest, s: StrategyRow): void =>
+    app.bus.log(
+      "warn",
+      "strategy.lane_transfers",
+      `'${s.name}' now buys on several chains: its moves between chains were turned off; the owner can turn them on`,
+      {
+        by: req.principal?.address ?? "local",
+        ip: req.ip,
+        strategyId: s.id,
+        before: true,
+        after: false,
+        reason: "second_chain",
+      },
+    );
+
   /**
    * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
    * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
@@ -233,7 +249,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
     const checked = await validateBasket(req.body);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
-    const saved = app.store.transaction(() => {
+    const { saved, movesOff } = app.store.transaction(() => {
+      const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
+      const movesOff: StrategyRow[] = [];
       const b = app.store.saveBasket(req.params.id, checked);
       for (const s of usedBy(b.id)) {
         // A closed strategy buys nothing more: no wallet is made for it (a locked vault would refuse the edit for a strategy that is gone),
@@ -248,11 +266,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           if (err instanceof HttpError) err.about = { ...err.about, strategies: namesOf([s]) };
           throw err;
         }
+        if (movesOffOnNewChain(app.store, s.id, chainsBefore.get(s.id) ?? [])) movesOff.push(s);
         // A chain the basket no longer touches no longer waits for the money owed to it.
-        releaseStrandedReservations(app.store, s);
+        else releaseStrandedReservations(app.store, s);
       }
-      return b;
+      return { saved: b, movesOff };
     });
+    for (const s of movesOff) logMovesOff(req, s);
     const diff = diffBasket(saved.chain, existing.items, saved.items);
     // A change of an item's alternatives changes what plans are made of, though no token or weight of the basket moved.
     const alternativesChanged = alternativesOf(existing.items) !== alternativesOf(saved.items);
@@ -278,7 +298,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
       if (returned) void app.scheduler.tick();
     }
-    return saved;
+    return { ...saved, ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
   });
 
   /** The alternatives of every item, as one comparable string. */
@@ -457,6 +477,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const moving = app.store.inTransitCredits(s.id);
     // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
     const proposed = app.store.inTransitCredits(s.id, ["PLANNED"]);
+    const waits = await groupWaits(app, s, Date.now());
     const out: StrategyState["lanes"] = [];
     // A sum of credits priced each on its own chain: null when any of them has no price.
     const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
@@ -485,18 +506,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       }
       const maxFeePct = settings.crossChain.maxBridgeFeePct;
       const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
-      // A lane is funded when it needs the money (lane-funder.ts), not as soon as the limit allows: shortly before its next buy on a
-      // schedule, once its pot and what is owed to it reach the minimum batch on a threshold.
       const view = lane ? laneView(s, lane) : null;
-      const nextBuy = view ? fundingWaitsFor(app.store, view, Date.now()) : null;
-      const owedUsd = [...owed.values()].reduce((sum, o) => sum + o.usd, 0);
-      const potShortfall = view ? fundingWaitsForPot(view, usd ?? 0, owedUsd) : null;
+      // Why each row waits is the funder's own answer (engine/lane-waits.ts); real money's where test money is owed the same way.
+      const noteOf = (from: LaneOwed["from"]): WaitNote | null => {
+        const asset = laneCoinAddress(from.chain, from.coin);
+        const of = waits.filter((x) => x.group.toChain === chain && x.group.asset === asset && chainOf(x.group.walletId, s) === from.chain);
+        return (of.find((x) => !x.group.simulated) ?? of[0])?.note ?? null;
+      };
+      const potEmpty = !credits.some((c) => c.walletId === lane?.walletId && c.reservedForLane === null);
       const waiting = await sum(proposed.filter((c) => c.toChain === chain));
       out.push({
         chain,
         potUsd: usd,
         cashUsd,
         inTransitUsd,
+        potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (app.scheduler.potWait(view)?.wait ?? null),
         owed: [
           ...(waiting
             ? (() => {
@@ -504,29 +528,25 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
                 const from = first ? chainOf(first.walletId, s) : chain;
                 const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
                 return [
-                  { from: { chain: from, coin }, toChain: chain, usd: waiting, minTransferUsd: waiting, reason: "Waits for your approval of its first move" },
+                  {
+                    from: { chain: from, coin },
+                    toChain: chain,
+                    usd: waiting,
+                    minTransferUsd: waiting,
+                    reason: "Waits for your approval of its first move",
+                    wait: waitRecord("approval", { haveUsd: waiting }),
+                  },
                 ];
               })()
             : []),
-          ...plan.waits,
-          // Within the limit already: the lane funder moves it on its next round when the owner has allowed it.
+          ...plan.waits.map((w) => ({ ...w, ...noteOf(w.from) })),
           ...plan.transfers.map((t) => ({
             from: t.from,
             toChain: chain,
             usd: t.usd,
             // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
             minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
-            reason: !t.executable
-              ? "No route this engine can run yet; it stays here"
-              : !s.laneTransfers
-                ? "Moves between chains are off for this strategy"
-                : settings.crossChain.enabled && settings.crossChain.autoLanes
-                  ? nextBuy
-                    ? nextBuyReason(nextBuy)
-                    : potShortfall !== null
-                      ? potReason(potShortfall)
-                      : "Moves in the next round of transfers"
-                  : "Waits for automatic transfers between chains to be turned on",
+            ...(noteOf(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
           })),
         ],
       });
@@ -548,6 +568,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!d) throw new HttpError(404, "not_found", "Deposit not found");
     const wallet = app.store.getWallet(d.walletId);
     const credits = app.store.depositCredits(d.id);
+    const trail = moneyTrail(app.store, [d.id]);
     const usd = await app.scheduler.depositUsd(d);
     const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(d.chain, k) === d.asset);
     const out: DepositSplit["strategies"] = [];
@@ -573,25 +594,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           )
         : [];
       const amount = own.reduce((n, c) => n + BigInt(c.amount), 0n);
+      const owedTo = (chain: ChainKey) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin);
       const parts = depositParts(own, {
         chain: d.chain,
         amount,
         usd: share,
         dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
-        transfer: (id) => {
-          const op = getBridgeOp(app.store, id);
-          if (!op) return null;
-          const landed = app.store.transferLandedOn(id);
-          return {
-            state: op.state,
-            landed: landed.includes(op.destWalletId) ? "dest" : landed.includes(op.sourceWalletId) ? "source" : null,
-          };
-        },
-        returned: (batchId) => app.store.batchReturned(batchId, d.asset),
-        heldReason: (chain) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin)?.reason ?? null,
+        transfer: trail.transfer,
+        returned: (batchId) => trail.batch(batchId, d.asset),
+        withdrawn: trail.withdrawn,
+        heldReason: (chain) => owedTo(chain)?.reason ?? null,
+        heldWait: (chain) => owedTo(chain)?.wait ?? null,
         // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).
         scheduled: {
-          reason: app.scheduler.state(here).waitingReason,
+          reason: app.scheduler.state(here).waitingReason ?? (lane ? (app.scheduler.potWait(here)?.reason ?? null) : null),
+          wait: states.find((l) => l.chain === lane?.chain)?.potWait ?? null,
           nextAt: s.enabled ? (nextRunOf(app.store, here)?.toISOString() ?? null) : null,
         },
       });
@@ -606,7 +623,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.post(
     "/api/strategies",
     {
-      schema: { body: StrategyInput, response: { 200: Strategy } },
+      schema: { body: StrategyCreate, response: { 200: Strategy } },
       preValidation: async (req) => {
         const raw = req.body as { pricingPolicy?: unknown; stockRules?: { tradingHours?: unknown } } | null;
         if (raw && (raw.pricingPolicy !== undefined || raw.stockRules?.tradingHours !== undefined)) namesPolicy.add(req);
@@ -617,15 +634,26 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
       // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
       // default that needs a premium limit is refused without one like a named policy is.
-      const body: StrategyInput = namesPolicy.has(req) ? req.body : { ...req.body, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
+      const { laneTransfers, ...given } = req.body;
+      if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
+      const body: StrategyInput = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
       const chain = validateStrategy(body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
       const s = app.store.transaction(() => {
-        const saved = app.store.saveStrategy(null, chain, normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }));
+        const saved = app.store.saveStrategy(
+          null,
+          chain,
+          normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }),
+          laneTransfers,
+        );
         ensureLanes(saved);
         return saved;
       });
-      app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
+      app.bus.log(
+        "info",
+        "strategies",
+        `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"}${laneTransfers ? ", moves between chains on" : ""})`,
+      );
       return view(s);
     },
   );
@@ -667,12 +695,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "This strategy has a wallet on each chain of its basket, so it can't move to another address",
         "Create a new strategy for that address.",
       );
+    let movesOff = false;
     const s = app.store.transaction(() => {
+      const chainsBefore = strategyChains(app.store, existing);
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
       ensureLanes(saved);
-      releaseStrandedReservations(app.store, saved);
-      return saved;
+      movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);
+      if (!movesOff) releaseStrandedReservations(app.store, saved);
+      return app.store.getStrategy(saved.id)!;
     });
+    if (movesOff) logMovesOff(req, s);
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
@@ -700,7 +732,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
     // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
     releaseStaleHolds(app, existing, s);
-    return view(app.store.getStrategy(s.id)!);
+    return { ...(await view(app.store.getStrategy(s.id)!)), ...(movesOff ? { movesTurnedOff: [{ strategyId: s.id, name: s.name }] } : {}) };
   });
 
   /** Edits of the baskets a strategy buys, newest first: the story behind holdings that differ from today's targets. */
@@ -744,13 +776,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       requireOwner(req, "switching a strategy's moves between chains");
       const s = strategyOr404(req.params.id);
       if (s.laneTransfers !== req.body.on) {
-        app.store.setLaneTransfers(s.id, req.body.on);
+        const { freed } = switchLaneTransfers(app.store, s.id, req.body.on);
         app.bus.log("warn", "strategy.lane_transfers", `Moves between chains of '${s.name}' turned ${req.body.on ? "ON" : "off"}`, {
           by: req.principal?.address ?? "local",
           ip: req.ip,
           strategyId: s.id,
           before: s.laneTransfers,
           after: req.body.on,
+          freed,
         });
       }
       return view(app.store.getStrategy(s.id)!);
@@ -894,6 +927,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const head = {
         chain: v.chain,
         walletId: v.walletId,
+        wait: waits.find((l) => l.chain === v.chain)?.potWait ?? null,
         blockingReasons: lane?.blockingReasons ?? [],
         nextCheckAt: lane?.nextCheckAt ?? null,
         owed: waits.find((l) => l.chain === v.chain)?.owed ?? [],

@@ -1339,6 +1339,33 @@ export const ENGINE: ServerTextTable = [
   ["The request took too long to respond.", "немає вчасної відповіді", "no answer in time"],
   ["HTTP request failed.", "запит не вдався", "the request failed"],
   ["Telegram API {n:num}: {what}", "Telegram відповів помилкою {n}", "Telegram answered with error {n}: {what}"],
+  [
+    "The network fee on {chain} can't be read, so the transfer's cost is unknown",
+    "Комісію мережі {chain} не вдалося дізнатися, тож вартість переказу невідома",
+  ],
+  [
+    "The network fee on {chain} can't be read, so what moving it costs is unknown",
+    "Комісію мережі {chain} не вдалося дізнатися, тож вартість переказу невідома",
+    "The network fee on {chain} can't be read, so the cost of moving it is unknown",
+  ],
+  ["Refunded: it stays on the lane it came from", "Гроші повернулися й лишаються в тій самій мережі", "Refunded: the money stays on the chain it came from"],
+  [
+    "Moves between chains were turned off before the {step} was sent. Nothing was deposited.",
+    "Перекази між мережами вимкнули раніше, ніж гроші було надіслано. Нічого не переказано.",
+    "Moves between chains were turned off before anything was sent. No money moved.",
+  ],
+  [
+    "Moves between chains were turned off for this strategy; nothing was sent",
+    "Перекази між мережами для цієї стратегії вимкнено. Нічого не надіслано.",
+    "Moves between chains were turned off for this strategy. Nothing was sent.",
+  ],
+  ["A credit changed while debts were netted", "суми змінилися під час зведення", "the amounts changed meanwhile"],
+  ["Too little to move", "Замало, щоб переказувати"],
+  [
+    "Waits until {need:usd}: moving {have:usd} costs {n:num}%, the bridge fee limit (Settings › Cross-chain) is {pct:num}%",
+    "Збираємо до {need}: переказ {have} коштує {n}%, а ліміт {pct}%",
+    "Saving up to {need}: moving {have} costs {n}%, the limit is {pct}%",
+  ],
   ["fetch failed", "немає зв’язку", "no connection"],
   ["empty response", "порожня відповідь", "an empty answer"],
   ["response larger than {_} bytes", "завелика відповідь", "the answer is too large"],

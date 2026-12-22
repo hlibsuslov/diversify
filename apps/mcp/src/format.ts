@@ -445,7 +445,16 @@ function stockTag(t: Token): string {
 
 /** A figure with where it came from and when; a missing one says why (never a bare n/a). */
 function figureText(f: MarketFigure, format: (v: number) => string): string {
-  if (f.value === null) return { pending: "not fetched yet", none: "no source", etf: "n/a (ETF)", testnet: "test network", value: "n/a" }[f.state];
+  if (f.value === null)
+    return {
+      pending: "not fetched yet",
+      none: "no source",
+      etf: "n/a (ETF)",
+      cap_off: "off (the server has no contact set for SEC EDGAR)",
+      cap_unreported: "SEC EDGAR has no share count",
+      testnet: "test network",
+      value: "n/a",
+    }[f.state];
   const from = `${f.source}${f.scope === "asset" ? ", same asset on all chains" : ""}${f.venue === "dex" ? ", DEX on this chain" : f.venue === "all" ? ", all venues" : ""}`;
   return `${format(f.value)} (${from}, ${f.asOf})`;
 }

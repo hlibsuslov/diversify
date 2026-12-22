@@ -14,6 +14,11 @@ export type DiscoveredToken = Omit<TokenSeed, "decimals"> & {
 export interface DexScreenerOptions extends ProviderOptions {
   /** Minimum gap between request starts, shared by all callers in the process. Default 250 ms (~240/min; the limit is 300/min). */
   minIntervalMs?: number;
+  /**
+   * The caller keeps to a budget of its own (the background refresh, market/service.ts) and doesn't take a slot of the shared pace: a
+   * buy's price never waits behind it. The two together stay under the 300/min limit.
+   */
+  ownPace?: boolean;
 }
 
 export interface MarketDataOptions extends DexScreenerOptions {
@@ -41,7 +46,7 @@ const BASE_URL = "https://api.dexscreener.com";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MIN_INTERVAL_MS = 250;
 /** DexScreener accepts up to 30 comma-separated addresses per request. */
-const BATCH_SIZE = 30;
+export const BATCH_SIZE = 30;
 
 const DEXSCREENER_CHAIN: Partial<Record<ChainKey, string>> = { ethereum: "ethereum", bsc: "bsc", solana: "solana" };
 const CHAIN_BY_DEXSCREENER_ID: Record<string, ChainKey> = { ethereum: "ethereum", bsc: "bsc", solana: "solana" };
@@ -233,7 +238,7 @@ export async function fetchMarketData(chain: ChainKey, addresses: readonly strin
   let limited = false;
 
   for (const batch of chunk(wanted, BATCH_SIZE)) {
-    await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
+    if (!opts.ownPace) await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
     const res = await getJson(`${BASE_URL}/tokens/v1/${dexChain}/${batch.join(",")}`, PairArray, "dexscreener", timeoutMs);
     if (!res.ok) {
       opts.onError?.(res.error);

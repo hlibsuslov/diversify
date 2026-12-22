@@ -2,7 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
-import { CHAINS, formatUnits, NATIVE, type Deposit, type Settings, type StreamEvent } from "@diversify/shared";
+import type { Settings, StreamEvent } from "@diversify/shared";
+import { depositLine } from "@/features/live/toast-model";
 import { tNow } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { qk } from "@/lib/query-keys";
@@ -25,12 +26,6 @@ export function useStreamStatus(): StreamStatus {
     },
     () => status,
   );
-}
-
-function describeDeposit(d: Deposit): string {
-  const decimals = d.asset === NATIVE ? CHAINS[d.chain].nativeDecimals : (d.decimals ?? 0);
-  const symbol = d.asset === NATIVE ? CHAINS[d.chain].nativeSymbol : (d.symbol ?? tNow("home.recent.token"));
-  return tNow("live.depositLine", { amount: formatUnits(d.amount, decimals), symbol, chain: CHAINS[d.chain].name });
 }
 
 function refreshAfterExecution(qc: QueryClient) {
@@ -70,7 +65,7 @@ export function useLiveStream() {
           void qc.invalidateQueries({ queryKey: qk.wallets });
           if (event.deposit.status !== "ignored") {
             toast.info(event.deposit.simulated ? tNow("live.simulatedDeposit") : tNow("live.depositDetected"), {
-              description: describeDeposit(event.deposit),
+              description: depositLine(event.deposit, tNow),
               action: { label: tNow("live.view"), onClick: () => void navigate("/activity") },
             });
           }

@@ -114,6 +114,22 @@ describe("notifications from engine events", () => {
     return res.body;
   }
 
+  it("never writes raw base units of a token it cannot read", async () => {
+    const w = await wallet();
+    h.app.chains.mock.injectDeposit(w.address, "0x00000000000000000000000000000000000000ab", 5n * E18);
+    await h.app.monitor.tick("mock");
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(h.tg.sent().some((s) => s.text.includes("unknown amount"))).toBe(true);
+    });
+    expect(
+      h.tg
+        .sent()
+        .map((s) => s.text)
+        .join("\n"),
+    ).not.toContain("5000000000000000000");
+  });
+
   it("reports deposit, batch and merged buys, marked PAPER, and honours toggles", async () => {
     const w = await wallet();
     await strategy(w.id);

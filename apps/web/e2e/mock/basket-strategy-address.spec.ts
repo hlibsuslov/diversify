@@ -28,6 +28,10 @@ test("a Solana token in a basket whose strategy has no Solana address: the refus
   await pickerOption(picker, "JUP").click();
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 1) }).click();
   await basket.getByRole("button", { name: t("baskets.dialog.save") }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: t("strategies.send.own") })
+    .click();
 
   await test.step("the refusal names the strategy and the network", async () => {
     await expect(basket.getByRole("alert")).toContainText(t("api.strategyLacksAddress", { name: t("common.quoted", { text: STRATEGY }), chain: "Solana" }));
@@ -60,6 +64,10 @@ test("a Solana token in a basket whose strategy has no Solana address: the refus
     await page.getByRole("button", { name: /^Edit Blue/i }).click();
     await expect(basket.getByText("JUP").first()).toBeVisible();
     await basket.getByRole("button", { name: t("baskets.dialog.save") }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t("strategies.send.own") })
+      .click();
     await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
     await expect(basket).toBeHidden();
   });

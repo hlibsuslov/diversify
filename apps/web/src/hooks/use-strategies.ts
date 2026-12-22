@@ -52,7 +52,7 @@ export function useSaveStrategy() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: ({ id, input }: { id?: string | undefined; input: StrategyInput }) =>
+    mutationFn: ({ id, input }: { id?: string | undefined; input: StrategyInput & { laneTransfers?: boolean } }) =>
       id ? api.put<Strategy>(`/strategies/${id}`, input) : api.post<Strategy>("/strategies", input),
     // Switching the basket of a running strategy can cancel unsigned buys and change what its results are compared with.
     onSuccess: () =>

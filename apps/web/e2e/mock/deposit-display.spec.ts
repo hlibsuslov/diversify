@@ -17,8 +17,9 @@ async function openDeposit(page: Page, id: string): Promise<Locator> {
   return split;
 }
 
-/** One part of a deposit: its chain and amount on one line, its status under it. */
+/** One line of a deposit: what happened and its amount, with the chain under it. */
 const part = (split: Locator, chain: string, status: string) => split.getByRole("listitem").filter({ hasText: chain }).filter({ hasText: status }).last();
+const held = (chain: string) => t("activity.split.held", { chain });
 
 test("a plain strategy: its share waits for the scheduled buy, with when; a paused strategy on the wallet takes it when turned on", async ({ page }) => {
   const split = await openDeposit(page, "d_new_plain");
@@ -38,17 +39,18 @@ test("a strategy with lanes: the landing lane's share, the cash kept there, each
   await expect(part(split, "Ethereum", t("activity.split.scheduled"))).toContainText("$5.50");
   await expect(part(split, "Ethereum", t("activity.split.scheduled"))).toContainText("pot $24.60 is under the $25 batch");
   await expect(part(split, "Ethereum", t("activity.split.cash"))).toContainText("$0.50");
-  await expect(part(split, "Solana", t("activity.split.held"))).toContainText("$3.00");
-  await expect(part(split, "Solana", t("activity.split.held"))).toContainText("Saving up to $50.00");
-  await expect(part(split, "BNB Chain", t("activity.split.held"))).toContainText("$1.00");
+  await expect(part(split, "Solana", held("Solana"))).toContainText("$3.00");
+  await expect(part(split, "Solana", held("Solana"))).toContainText(t("strategies.lanes.waitingBelow", { have: "$40.00", need: "$50.00" }));
+  await expect(part(split, "Solana", held("Solana")).getByRole("progressbar")).toBeVisible();
+  await expect(part(split, "BNB Chain", held("BNB Chain"))).toContainText("$1.00");
 });
 
 test("a deposit on another lane's chain: that lane buys its share there, the strategy's own chain's share is held for it", async ({ page }) => {
   const split = await openDeposit(page, "d_new_lane_sol");
   await expect(part(split, "Solana", t("activity.split.scheduled"))).toContainText("$1.50");
   await expect(part(split, "Solana", t("activity.split.cash"))).toContainText("$0.25");
-  await expect(part(split, "Ethereum", t("activity.split.held"))).toContainText("$2.75");
-  await expect(part(split, "BNB Chain", t("activity.split.held"))).toContainText("$0.50");
+  await expect(part(split, "Ethereum", held("Ethereum"))).toContainText("$2.75");
+  await expect(part(split, "BNB Chain", held("BNB Chain"))).toContainText("$0.50");
 });
 
 test("a deposit below the strategy's minimum is set aside whole, said once", async ({ page }) => {
@@ -56,7 +58,7 @@ test("a deposit below the strategy's minimum is set aside whole, said once", asy
   const line = split.getByText(t("activity.split.ignored", { min: "$5.00" }), { exact: true });
   await expect(line).toHaveCount(1);
   await expect(split).toContainText("$0.30");
-  await expect(split.getByText(t("activity.split.held"))).toHaveCount(0);
+  await expect(split.getByText(held("Solana"))).toHaveCount(0);
 });
 
 test("a share being moved is in transit; one that got there has arrived; the bought share says so, and what a failed buy gave back", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { CheckIcon, PlusIcon, XIcon } from "lucide-react";
-import { marketFigures, type ChainKey, type Token } from "@diversify/shared";
+import { marketFigures, MAX_WATCHED, type ChainKey, type Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -9,11 +9,11 @@ import { MarketValue } from "@/components/common/market-value";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useInfiniteTokens } from "@/hooks/use-tokens";
+import { useEditWatchlist, watchTokenKey } from "@/hooks/use-watchlist";
 import { MAINNET_KEYS } from "@/lib/chains";
 import { formatPriceUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { PROVIDER_NAME } from "@/lib/stocks";
-import { MAX_WATCHED, unwatchToken, watchToken, watchTokenKey } from "./layout";
 import type { TokenLookup } from "./use-token-lookups";
 
 const PAGE_SIZE = 24;
@@ -33,6 +33,7 @@ function listingDetail(token: Token, alternatives: readonly Token[]): string {
 
 export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open: boolean) => void; lookups: TokenLookup[] }) {
   const t = useT();
+  const edit = useEditWatchlist();
   const input = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -99,7 +100,7 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
                         className="max-w-full gap-1.5 bg-muted/60 px-2"
                         aria-label={t("home.watch.remove", { symbol: label })}
                         onClick={(event) => {
-                          unwatchToken(ref);
+                          edit(ref, false);
                           setAnnouncement(t("home.watch.removed", { symbol: label }));
                           if (event.detail === 0) input.current?.focus({ preventScroll: true });
                         }}
@@ -147,7 +148,7 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
                       disabled={followed || full}
                       className="min-h-12 cursor-pointer gap-2.5 py-2"
                       onSelect={() => {
-                        watchToken({ chain: token.chain, address: token.address });
+                        edit({ chain: token.chain, address: token.address }, true);
                         setAnnouncement(t("home.watch.added", { symbol: detail ? `${ticker} · ${detail}` : ticker }));
                       }}
                     >

@@ -30,7 +30,11 @@ import { AssetPicker } from "@/components/common/asset-picker";
 import type { PickerTokenRef } from "@/components/common/token-picker-model";
 import { BasketChainField } from "./basket-chain-field";
 import { StockBadges } from "@/components/common/stock-badges";
-import { useSaveBasket } from "@/hooks/use-baskets";
+import { useBaskets, useSaveBasket } from "@/hooks/use-baskets";
+import { useStrategies } from "@/hooks/use-strategies";
+import { gainsChain } from "@/features/strategies/lane-model";
+import { type AfterSave, useSecondChain } from "@/features/strategies/second-chain";
+import { SEND_SIZE } from "@/features/strategies/send-amounts";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { useLiquidity } from "@/hooks/use-liquidity";
 import { useTokensOnChains } from "@/hooks/use-tokens";
@@ -47,9 +51,11 @@ import { addTokens, roomFor } from "./add-tokens";
 import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
-import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
+import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBasket } from "./basket-liquidity";
+import { copyBasketForm } from "./duplicate";
 import { BasketPlaces } from "./basket-places";
 import { SaveProblem } from "./save-problem";
+import { SameCompany } from "./same-company";
 import { useBasketDeposit } from "./use-basket-deposit";
 import {
   basketBase,
@@ -96,6 +102,8 @@ import {
 export interface BasketTarget {
   basket?: Basket;
   seed?: BasketSeed;
+  /** Duplicate: a new basket filled with `of`'s contents. */
+  copy?: { of: Basket; name: string };
 }
 
 const MAX_ITEMS = 20;
@@ -105,19 +113,25 @@ const LABEL = "text-sm font-normal text-muted-foreground";
 const weightInputId = (i: number) => `b-w-${i}`;
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
-  return target ? <Editor key={target.basket?.id ?? "new"} target={target} sectors={sectors} onClose={onClose} /> : null;
+  return target ? (
+    <Editor key={target.basket?.id ?? (target.copy ? `copy-${target.copy.of.id}` : "new")} target={target} sectors={sectors} onClose={onClose} />
+  ) : null;
 }
 
 function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: string[]; onClose: () => void }) {
   const t = useT();
   const editing = target.basket;
-  const initial = useMemo(() => initialForm(editing, target.seed), [editing, target.seed]);
+  const copy = target.copy;
+  // A duplicate keeps its own draft, so it never takes the place of an unfinished new basket, or of another duplicate.
+  const newId = copy ? `copy-${copy.of.id}` : "new";
+  const newBase = copy ? `copy:${basketBase(copy.of)}` : NEW_BASE;
+  const initial = useMemo(() => (copy ? copyBasketForm(copy.of, copy.name) : initialForm(editing, target.seed)), [editing, copy, target.seed]);
 
   // An unsaved draft of this basket (or of a new one) left in this browser. It refills the form on its own only when it was made
   // from the version saved now and the editor did not open with a token of its own; otherwise the person is asked first.
   const scope = useDraftScope();
-  const [stored] = useState(() => loadDraft(scope, "basket", editing?.id ?? "new", sanitizeBasketDraft));
-  const autoRestore = stored !== null && stored.base === (editing ? basketBase(editing) : NEW_BASE) && !(target.seed && !editing);
+  const [stored] = useState(() => loadDraft(scope, "basket", editing?.id ?? newId, sanitizeBasketDraft));
+  const autoRestore = stored !== null && stored.base === (editing ? basketBase(editing) : newBase) && !(target.seed && !editing);
   const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing ? "stale" : "found") : null);
   const [restored, setRestored] = useState(autoRestore);
   /** A saved basket's chain never changes, whatever a draft says. */
@@ -147,13 +161,16 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [view, setView] = useState<"list" | "chain">("list");
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveBasket();
+  const baskets = useBaskets();
+  const strategies = useStrategies();
+  const secondChain = useSecondChain();
 
   const dirty = stableJson(form) !== stableJson(initial);
   const autosave = useDraftAutosave({
     scope,
     kind: "basket",
-    id: editing?.id ?? "new",
-    base: editing ? basketBase(editing) : NEW_BASE,
+    id: editing?.id ?? newId,
+    base: editing ? basketBase(editing) : newBase,
     values: form,
     dirty,
     paused: offer !== null,
@@ -175,6 +192,9 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const byChain = multi && view === "chain";
   const defaultBatch = String(useTypicalBatchUsd(editing?.id));
   const batch = parseBatch(batchText ?? defaultBatch);
+  // $100 only stands in for the liquidity chips: the second-chain advice speaks of a strategy's own batch, else one $5 send.
+  const batchKnown = batchText !== null || (strategies.data ?? []).some((s) => editing && usesBasket(s, editing.id));
+  const ownBatch = batchKnown && batch !== null ? batch : SEND_SIZE;
   // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
   const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
   const liquidity = useLiquidity(looked);
@@ -266,7 +286,19 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     if (!parsed.success) return fail(serverText(parsed.error.issues[0]?.message) ?? t("strategies.errors.checkForm"));
     submitting.current = true;
     try {
-      await save.mutateAsync({ id: editing?.id, input: parsed.data });
+      let after: AfterSave | null = null;
+      if (editing) {
+        const changed = { ...editing, ...parsed.data } as Basket;
+        // Read afresh: without both lists a second chain would go unnoticed and nobody would be asked.
+        const [{ data: all }, { data: list }] = await Promise.all([baskets.refetch({ throwOnError: true }), strategies.refetch({ throwOnError: true })]);
+        if (!all || !list) return fail(t("baskets.dialog.saveFailed"));
+        const changedAll = all.map((b) => (b.id === editing.id ? changed : b));
+        const gaining = list.filter((s) => gainsChain(s, all, { strategy: s, baskets: changedAll }));
+        after = await secondChain.ask(gaining.map((strategy) => ({ strategy, basket: changed })));
+        if (!after) return;
+      }
+      const result = await save.mutateAsync({ id: editing?.id, input: parsed.data });
+      await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       toast.success(editing ? t("baskets.dialog.updated") : t("baskets.dialog.created"), { description: parsed.data.name });
@@ -596,6 +628,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
                         />
                       )}
+                      {rowChain !== chain && row.token.length >= 20 && (
+                        <SameCompany
+                          token={{ chain: rowChain, address: row.token }}
+                          home={chain}
+                          buyUsd={ownBatch * (row.bps / 10_000)}
+                          onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
+                        />
+                      )}
                       {lookedAt && <LiquidityChip profile={liquidity.profileOf(rowChain, row.token)} loading={liquidity.loading} />}
                       {flags}
                       {tip && (
@@ -795,6 +835,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           </FieldGroup>
         </div>
       </Modal>
+      {secondChain.dialog}
       <ConfirmDialog
         open={askSplit}
         onOpenChange={setAskSplit}

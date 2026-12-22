@@ -57,6 +57,7 @@ import {
   type DepositSplit,
   cashBps,
   laneShares,
+  DEFAULT_LANE_TRANSFERS,
   splitDeposit,
   type Execution,
   type PricingPolicy,
@@ -66,6 +67,8 @@ import {
   type StreamEvent,
   type Strategy,
   type Token,
+  type Watchlist,
+  type WatchToken,
   VAULT_BACKUP_FORMAT,
   type VaultBackup,
   type Wallet,
@@ -167,6 +170,30 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+if (flags.has("small")) {
+  seed.applySmallLanes(db.strategies, db.baskets);
+  // The two-chain strategy never had an Ethereum wallet.
+  db.wallets = db.wallets.filter((w) => w.id !== "w_lane_eth");
+}
+for (const how of ["transit", "refunded", "stuck"] as const) {
+  if (!flags.has(how) || !flags.has("small")) continue;
+  // The scenario's own move, in place of the seeded ones between chains it no longer has.
+  db.bridges = [seed.smallTransfer(db.bridges.find((b) => b.id === "br_flight")!, how), ...db.bridges.filter((b) => b.kind !== "lane")];
+  const bsc = db.strategies.find((s) => s.id === "s_lanes")?.state.lanes.find((l) => l.chain === "bsc");
+  if (bsc && how === "transit") Object.assign(bsc, { inTransitUsd: 5.8, owed: [] });
+}
+// ?mock=small,nofee: the move waits on a fee that couldn't be read.
+if (flags.has("nofee"))
+  for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
+    w.wait = { code: "fee", haveUsd: w.usd, needUsd: null, costUsd: null, costPct: null, limitPct: 0.5, at: null };
+for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
+// ?mock=same: Tesla trades well on Ethereum and on Solana, so a basket offers its own chain's token before taking a second one.
+if (flags.has("same")) {
+  const nvda = db.tokens.find((t) => t.chain === "bsc" && t.symbol === "NVDAx")!;
+  const good = db.assessments[`bsc:${nvda.address}`]!;
+  for (const t of db.tokens) if (t.symbol === "TSLAx") db.assessments[`${t.chain}:${t.address}`] = good;
+}
+if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
@@ -1348,6 +1375,20 @@ route("POST", "/liquidity", ({ body }) => {
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });
+/** The server's watchlist: kept in the browser, so it outlives a reload like the server's does. */
+const WATCHLIST_KEY = "mock-server-watchlist";
+const watched = (): WatchToken[] => JSON.parse(globalThis.localStorage?.getItem(WATCHLIST_KEY) ?? "[]") as WatchToken[];
+const saveWatched = (tokens: WatchToken[]) => {
+  const byKey = new Map(tokens.map((t) => [`${t.chain}:${t.address.toLowerCase()}`, t]));
+  globalThis.localStorage?.setItem(WATCHLIST_KEY, JSON.stringify([...byKey.values()]));
+  return { tokens: [...byKey.values()] };
+};
+route("GET", "/watchlist", () => ({ tokens: watched() }));
+route("POST", "/watchlist", ({ body }) => saveWatched([...watched(), ...(body as Watchlist).tokens]));
+route("DELETE", "/watchlist/:chain/:address", ({ params }) =>
+  saveWatched(watched().filter((t) => t.chain !== params.chain || t.address.toLowerCase() !== params.address?.toLowerCase())),
+);
+
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
   if (existing) return existing;
@@ -1741,7 +1782,13 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
       before: before.items,
       after: basket.items,
     });
-  return basket;
+  const gaining = db.strategies.filter(
+    (s) =>
+      (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id) &&
+      s.lanes.length === 0 &&
+      basketChains(basket).length > 1,
+  );
+  return gaining.length > 0 ? movesOff(basket, ...gaining) : basket;
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
@@ -2029,7 +2076,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
   );
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [] }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [], laneTransfers: DEFAULT_LANE_TRANSFERS }),
     ...body,
     // The guard against the last close belongs to ANY_TIME_DEX only.
     stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
@@ -2050,11 +2097,29 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   return withState(next);
 };
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
-route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
+route("PUT", "/strategies/:id", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const one = s.lanes.length === 0;
+  const saved = saveStrategy(s, body);
+  return one && saved.lanes.length > 0 ? movesOff(saved, saved) : saved;
+});
+/** As the server: an edit that takes a strategy from one chain to several turns its moves off, and says so in the answer. */
+function movesOff<T extends object>(answer: T, ...strategies: Strategy[]) {
+  for (const s of strategies) db.strategies.find((x) => x.id === s.id)!.laneTransfers = false;
+  return { ...answer, laneTransfers: false, movesTurnedOff: strategies.map((s) => ({ strategyId: s.id, name: s.name })) };
+}
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
-route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) =>
-  withState(Object.assign(find(db.strategies, params.id, "Strategy"), { laneTransfers: Boolean(body.on) })),
-);
+route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  s.laneTransfers = Boolean(body.on);
+  // As the server does: off, what was owed to other lanes is the money of the lane it sits on.
+  if (!body.on)
+    for (const { from, usd } of s.state.lanes.flatMap((l) => l.owed.splice(0))) {
+      const lane = s.state.lanes.find((l) => l.chain === from.chain);
+      if (lane) lane.potUsd = cents((lane.potUsd ?? 0) + usd);
+    }
+  return withState(s);
+});
 route("GET", "/strategies/:id/close-preview", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   return {
@@ -2252,6 +2317,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
     });
   }
   db.splits[dep.id] = { depositId: dep.id, strategies: allocations };
+  dep.summary = seed.depositSummaryOf(db.splits[dep.id]);
   return dep;
 });
 route("GET", "/deposits/:id/split", ({ params }) => {
@@ -2270,7 +2336,9 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
   const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
   if (!basket) return [];
   const cash = cashBps(basket);
-  const shares = laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
+  // Moves between chains off: the whole deposit belongs to the lane it lands on (ADR 0011).
+  const shares =
+    s.laneTransfers === false ? [{ chain: landed, bps: 10_000 }] : laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
   if (cash > 0 && !shares.some((x) => x.chain === landed)) shares.push({ chain: landed, bps: cash });
   const scaled = (amount * BigInt(s.percentBps)) / 10_000n;
   const priced = (part: bigint) => (scaled === 0n ? 0 : cents((usd * Number((part * 1_000_000n) / scaled)) / 1e6));
@@ -2600,6 +2668,8 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   const gas = seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
+  // ?mock=small: the BNB Chain lane has no BNB at all.
+  if (flags.has("small") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
   return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.

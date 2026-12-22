@@ -31,8 +31,8 @@ function Metric({ label, value, hint }: { label: string; value: React.ReactNode;
   return (
     <div className="flex min-w-0 flex-col gap-1 bg-card p-3.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="truncate text-lg leading-tight font-semibold tabular-nums">{value}</dd>
-      {hint && <p className="truncate text-xs text-muted-foreground">{hint}</p>}
+      <dd className="text-lg break-words leading-tight font-semibold tabular-nums">{value}</dd>
+      {hint && <p className="text-xs text-pretty break-words text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -173,11 +173,12 @@ function Body({ token }: { token: Token }) {
             label={t("tokens.table.price")}
             value={<MarketValue figure={f.price} chain={token.chain} format={formatPriceUsd} />}
             hint={
-              change !== null ? (
-                <span className={cn("font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
-              ) : (
-                note(f.price, token.chain)
-              )
+              <>
+                {change !== null && (
+                  <span className={cn("block font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
+                )}
+                {note(f.price, token.chain)}
+              </>
             }
           />
           <Metric label={t("tokens.dialog.liquidity")} value={formatCompactUsd(m?.liquidityUsd)} />

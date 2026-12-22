@@ -39,6 +39,8 @@ export interface StrategyDraft {
   triggerNative: boolean;
   triggerTokens: string[];
   percent: string;
+  /** "Move it for me" of a new strategy on several chains; a saved one has its own switch, saved apart from the form. */
+  laneTransfers: boolean;
   allocMode: "basket" | "rotation";
   basketId: string;
   rotationPeriod: "day" | "week" | "month";
@@ -97,6 +99,8 @@ export interface StrategyDraft {
   delivery: DeliveryPolicy;
   /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
   legacyForward: boolean;
+  /** What the close dialog proposes for the pot. The form has no control for it: a duplicate carries the original's. */
+  onClose: StrategyInput["onClose"];
 }
 
 export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
@@ -134,6 +138,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   walletId,
   ...defaultTriggers(START_CHAIN),
   percent: "25",
+  laneTransfers: false,
   allocMode: "basket",
   basketId: "",
   rotationPeriod: "week",
@@ -177,6 +182,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
   delivery: "direct_or_forward",
   legacyForward: false,
+  onClose: "ask",
   // The default speed decides schedule, fee level, minimum batch, fee cap and slippage.
   ...timingPatch(DEFAULT_TIMING),
   ...feePatch(DEFAULT_FEE),
@@ -251,6 +257,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
 
 const parseNum = (v: string): number | null => (v.trim() === "" ? null : Number(normalizeDecimal(v)));
 
+/** The typed minimum deposit, null while empty or no number. */
+export const minDepositValue = (draft: StrategyDraft): number | null => (draft.minDepositUsd.trim() === "" ? null : Number(draft.minDepositUsd) || null);
 export const percentValue = (draft: StrategyDraft): number => (draft.percent.trim() === "" ? Number.NaN : Number(draft.percent));
 
 export function triggerAssets(d: StrategyDraft): string[] {
@@ -380,6 +388,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     retryMinutes,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
+    onClose: d.onClose,
     destination:
       d.destMode === "hold"
         ? { mode: "hold" }

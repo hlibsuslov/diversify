@@ -1,6 +1,6 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import { CHAINS, type LaneWait, type Strategy } from "@diversify/shared";
+import { CHAINS, type LaneWait, type Strategy, type WaitRecord } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,13 +14,15 @@ import { WeightCompare } from "@/components/common/weight-compare";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useStrategyPreview } from "@/hooks/use-strategies";
 import { dexName } from "@/lib/chains";
-import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
+import { formatDateTime, formatPct, formatFeeUsd, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import type { BatchPreview } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { previewSections, type PlanData } from "./lane-model";
-import { OwedLine } from "./lane-state";
+import { laneRow, previewSections, type PlanData } from "./lane-model";
+import { OwedLine, useMovesOn } from "./lane-state";
+import { laneTarget } from "./strategy-state";
+import { waitText } from "./wait-text";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
@@ -259,18 +261,84 @@ function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strate
   );
 }
 
-/** A lane of a strategy with a basket on several chains: its chain, what is owed to it from other chains, then its own plan. */
-function LaneSection({ chain, owed, children }: { chain: Strategy["chain"]; owed: LaneWait[]; children: ReactNode }) {
+/** The closed row's words: what this chain's next buy is, or why there is none yet. */
+function LaneGist({
+  strategy,
+  chain,
+  plan,
+  wait: preview,
+}: {
+  strategy: Strategy;
+  chain: Strategy["chain"];
+  plan: PlanData;
+  wait: WaitRecord | null | undefined;
+}) {
+  const t = useT();
+  const potUsd = strategy.state.lanes.find((l) => l.chain === chain)?.potUsd ?? 0;
+  const row = laneRow(plan, potUsd, laneTarget(strategy));
+  if (row.kind === "short") return t("strategies.preview.rowShort", { usd: formatFeeUsd(row.usd) });
+  const said = waitText(t, preview, { of: "pot", chain });
+  if (row.kind === "waiting") return said?.text ?? t("financialStatus.waiting");
+  if (row.kind === "nothing") return t("strategies.preview.nothing");
+  const pct = row.feeUsd !== null && row.usd ? formatPct((row.feeUsd / row.usd) * 100, { digits: 1 }) : null;
+  const fee = formatFeeUsd(row.feeUsd);
+  return [
+    formatUsd(row.usd),
+    pct ? t("strategies.preview.rowFeePct", { fee, pct }) : t("strategies.preview.rowFee", { fee }),
+    row.waiting ? t("financialStatus.waiting") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * A lane of a strategy with a basket on several chains, as one row that opens to what is owed to it from other chains and its own
+ * plan: three whole plans in a row are screens of scrolling on a phone.
+ */
+function LaneSection({
+  strategy,
+  chain,
+  owed,
+  plan,
+  wait,
+  movesOn,
+  defaultOpen,
+}: {
+  strategy: Strategy;
+  chain: Strategy["chain"];
+  owed: LaneWait[];
+  plan: PlanData;
+  /** The lane's own wait, from the preview or else the strategy's state. */
+  wait: WaitRecord | null | undefined;
+  movesOn: boolean;
+  defaultOpen: boolean;
+}) {
   const t = useT();
   return (
-    <section aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })} className="flex min-w-0 flex-col gap-4 py-5 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-col items-start gap-1.5">
-        <ChainBadge chain={chain} />
-        {owed.map((wait) => (
-          <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} />
-        ))}
-      </div>
-      {children}
+    <section aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })} className="min-w-0 py-1 first:pt-0 last:pb-0">
+      <ExpandableDetails
+        defaultOpen={defaultOpen}
+        summaryClassName="min-h-11 gap-3"
+        summary={
+          <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <ChainBadge chain={chain} />
+            <span className="text-foreground tabular-nums">
+              <LaneGist strategy={strategy} chain={chain} plan={plan} wait={wait} />
+            </span>
+          </span>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-4 pt-2 pb-4">
+          {owed.length > 0 && (
+            <div className="flex flex-col gap-1">
+              {owed.map((wait) => (
+                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} movesOn={movesOn} />
+              ))}
+            </div>
+          )}
+          <PlanView strategy={strategy} chain={chain} plan={plan} compact />
+        </div>
+      </ExpandableDetails>
     </section>
   );
 }
@@ -284,6 +352,8 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
 
   const data = preview.data;
   const sections = data ? previewSections(strategy, data) : [];
+  const movesOn = useMovesOn(strategy);
+  const [wide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -312,9 +382,16 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
         sections.length ? (
           <div className="flex min-w-0 flex-col divide-y divide-border/70">
             {sections.map((section) => (
-              <LaneSection key={section.chain} chain={section.chain} owed={section.owed}>
-                <PlanView strategy={strategy} chain={section.chain} plan={section.plan} compact />
-              </LaneSection>
+              <LaneSection
+                key={section.chain}
+                strategy={strategy}
+                chain={section.chain}
+                owed={section.owed}
+                plan={section.plan}
+                wait={data.lanes?.find((l) => l.chain === section.chain)?.wait ?? strategy.state.lanes.find((l) => l.chain === section.chain)?.potWait}
+                movesOn={movesOn}
+                defaultOpen={wide && section.chain === strategy.chain}
+              />
             ))}
           </div>
         ) : (

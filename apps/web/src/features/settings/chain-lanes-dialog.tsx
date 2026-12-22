@@ -16,6 +16,8 @@ import { formatFeeUsd, formatPct, formatUsd, formatUsdWhole, normalizeDecimal } 
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+/** The deposit sizes compared: what this installation's deposits are, so the table fits a phone. */
+const OWNER_SIZES = [3, 5, 10, 100] as const;
 const DEFAULT_WEIGHTS: Partial<Record<ChainKey, string>> = { solana: "60", ethereum: "20", bsc: "20" };
 
 /**
@@ -28,7 +30,7 @@ export function ChainLanesDialog() {
   const [weights, setWeights] = useState<Partial<Record<ChainKey, string>>>(DEFAULT_WEIGHTS);
   const [chain, setChain] = useState<ChainKey>("solana");
   const [coin, setCoin] = useState<StableCoin>("USDT");
-  const [amount, setAmount] = useState("100");
+  const [amount, setAmount] = useState("5");
   const [formError, setFormError] = useState<string | null>(null);
   const preview = useLanePreview();
 
@@ -41,7 +43,7 @@ export function ChainLanesDialog() {
     if (shares.reduce((s, x) => s + x.bps, 0) !== 10_000) return setFormError(t("settings.crossChain.lanes.weightsError"));
     if (!Number.isFinite(usd) || usd <= 0) return setFormError(t("settings.crossChain.lanes.amountError"));
     setFormError(null);
-    preview.mutate({ shares, deposit: { chain, coin, usd } });
+    preview.mutate({ shares, deposit: { chain, coin, usd }, sizesUsd: [...OWNER_SIZES] });
   }
 
   return (

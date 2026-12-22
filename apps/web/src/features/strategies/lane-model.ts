@@ -1,4 +1,5 @@
 import {
+  type LaneShare,
   addressFamily,
   basketChains,
   CHAINS,
@@ -9,6 +10,7 @@ import {
   type LaneWait,
   type Strategy,
   type StrategyLane,
+  laneShares,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 
@@ -50,6 +52,69 @@ export function tokensPerChain(baskets: readonly Basket[]): Map<ChainKey, number
 export function owedStatus(wait: Pick<LaneWait, "usd" | "minTransferUsd">): "never" | "ready" | "waits" {
   if (wait.minTransferUsd === null) return "never";
   return wait.usd >= wait.minTransferUsd ? "ready" : "waits";
+}
+
+/** How a waiting sum is told: `off` while nothing may move it, `below` the smallest transfer, else waiting for what the reason names. */
+export function owedKind(wait: Pick<LaneWait, "usd" | "minTransferUsd">, movesOn: boolean): "never" | "off" | "below" | "waiting" {
+  if (!movesOn) return "off";
+  const status = owedStatus(wait);
+  return status === "never" ? "never" : status === "waits" ? "below" : "waiting";
+}
+
+/** What a chain's closed preview row says: how much is missing before it buys, else its batch, else whether it waits at all. */
+export function laneRow(
+  plan: Pick<BatchPreview, "legs" | "totalUsd" | "feeEstimateUsd" | "status">,
+  potUsd: number,
+  targetUsd: number | null,
+): { kind: "short"; usd: number } | { kind: "batch"; usd: number | null; feeUsd: number | null; waiting: boolean } | { kind: "waiting" } | { kind: "nothing" } {
+  if (targetUsd !== null && potUsd < targetUsd) return { kind: "short", usd: Math.round((targetUsd - potUsd) * 100) / 100 };
+  const waiting = plan.status === "waiting";
+  if (plan.legs.length > 0) return { kind: "batch", usd: plan.totalUsd, feeUsd: plan.feeEstimateUsd, waiting };
+  return { kind: waiting ? "waiting" : "nothing" };
+}
+
+/** A stablecoin trades a little under $1 at times, and the engine values each send at its price: this much over the minimum. */
+const UNDER_PAR = 1.005;
+
+/**
+ * What to send to each chain's own address when the strategy moves nothing: `usd` over the basket's token weights (the stablecoin
+ * share follows each send), in cents that add up. A send under the minimum deposit is set aside for good (engine/dust.ts), so such
+ * a part is never proposed: it is saved up and sent once in `every` deposits, `usd` then being that send.
+ */
+export function sendPlan(shares: readonly LaneShare[], usd: number, minDepositUsd: number | null): { chain: ChainKey; usd: number; every: number }[] {
+  const total = shares.reduce((sum, s) => sum + s.bps, 0);
+  if (!(usd > 0) || total <= 0) return [];
+  const cents = Math.round(usd * 100);
+  const parts = shares.map((s) => Math.floor((cents * s.bps) / total));
+  const largest = shares.reduce((best, s, i) => (s.bps > shares[best]!.bps ? i : best), 0);
+  parts[largest]! += cents - parts.reduce((sum, p) => sum + p, 0);
+  const floor = minDepositUsd === null ? 0 : Math.ceil(minDepositUsd * UNDER_PAR * 100 - 1e-9);
+  return shares.flatMap((s, i) => {
+    const part = parts[i]!;
+    if (part <= 0) return [];
+    const every = Math.max(1, Math.ceil(floor / part));
+    return [{ chain: s.chain, usd: (part * every) / 100, every }];
+  });
+}
+
+/** The chains the strategy would buy on besides its own, over every basket it may buy. */
+const otherChains = (s: Pick<Strategy, "chain" | "allocation">, baskets: readonly Basket[]): ChainKey[] => {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  return [...new Set(baskets.filter((b) => ids.includes(b.id)).flatMap((b) => laneShares(b).map((x) => x.chain)))].filter((c) => c !== s.chain);
+};
+
+/**
+ * The chain a save would add to a strategy that has one: its stored switch for moves may be one the owner never saw, so the save
+ * asks first. Null for a strategy already on several chains, a closed one, or a change that adds none.
+ */
+export function gainsChain(
+  strategy: Pick<Strategy, "lanes" | "lifecycle" | "chain" | "allocation">,
+  baskets: readonly Basket[],
+  after: { strategy: Pick<Strategy, "chain" | "allocation">; baskets: readonly Basket[] },
+): ChainKey | null {
+  if (strategy.lanes.length > 0 || strategy.lifecycle === "closing" || strategy.lifecycle === "archived") return null;
+  if (otherChains(strategy, baskets).length > 0) return null;
+  return otherChains(after.strategy, after.baskets)[0] ?? null;
 }
 
 /** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */
