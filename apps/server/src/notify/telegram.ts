@@ -956,9 +956,12 @@ export class TelegramBot {
         return;
       }
       case "monitor.unchecked": {
+        const above = z.array(z.string()).catch([]).parse(data.above);
         const [wallet, from, to] = [this.deps.store.getWallet(id("walletId") ?? ""), id("from"), id("to")];
         if (wallet && from && to)
-          await this.notify(uncheckedRangeMessage({ wallet: wallet.label, address: wallet.address, chain: CHAINS[wallet.chain].name, from, to }, this.now()));
+          await this.notify(
+            uncheckedRangeMessage({ wallet: wallet.label, address: wallet.address, chain: CHAINS[wallet.chain].name, from, to, above }, this.now()),
+          );
         return;
       }
       case "monitor.unexplained":

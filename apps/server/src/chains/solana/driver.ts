@@ -34,6 +34,8 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   signTransaction,
   isSignature,
+  isSolanaError,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
   signature,
   type Address,
   type Base64EncodedWireTransaction,
@@ -439,7 +441,13 @@ export class SolanaDriver implements ChainDriver {
   async getSafeHeight(): Promise<bigint> {
     // A scan started by a look has to reach the block the look saw, or it finds nothing.
     const seen = this.depositLook.touchedSlot();
-    return send(this.rpc.getSlot({ commitment: this.commitment, ...(seen === undefined ? {} : { minContextSlot: seen }) }));
+    const at = (min: { minContextSlot?: bigint }) => send(this.rpc.getSlot({ commitment: this.commitment, ...min }));
+    if (seen === undefined) return at({});
+    // With no node that far the chain is still fine: its wallets are read up to what there is, and the block at the next scan.
+    return at({ minContextSlot: seen }).catch((err: unknown) => {
+      if (isSolanaError(err, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED)) return at({});
+      throw err;
+    });
   }
 
   async getHead(): Promise<bigint> {

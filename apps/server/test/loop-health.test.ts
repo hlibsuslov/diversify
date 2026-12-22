@@ -101,6 +101,30 @@ describe("a step that never returns", () => {
     expect((await loopOf("deposits:mock")).oldestStepSec).toBeGreaterThanOrEqual(7 * 60);
   });
 
+  it("in a deposit scan: only that wallet is named, it is not started twice, and what it finds in the end is credited once and wakes the scheduler", async () => {
+    const scan = app.chains.mock.scanDeposits.bind(app.chains.mock);
+    let release = () => {};
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const calls = vi.spyOn(app.chains.mock, "scanDeposits").mockImplementation(async (address, ...rest) => {
+      if (address === wallets[0]!.address) await open;
+      return scan(address, ...rest);
+    });
+    app.monitor.start();
+    app.chains.mock.injectDeposit(wallets[0]!.address, NATIVE, E18);
+    await vi.advanceTimersByTimeAsync(8 * MINUTE);
+    expect(calls.mock.calls.filter(([a]) => a === wallets[0]!.address)).toHaveLength(1);
+    expect(app.monitor.scanHealth()).toMatchObject([{ walletId: wallets[0]!.id, error: "The scan of this wallet does not return" }]);
+    expect(app.monitor.syncStatus()[0]!.error).toBeNull();
+    const wake = vi.spyOn(app.scheduler, "wake");
+    release();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(app.store.openCredits(strategies[0]!.id)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(app.monitor.scanHealth()).toMatchObject([{ error: null }]);
+    expect(app.store.openCredits(strategies[0]!.id)).toHaveLength(1);
+  });
+
   it("in the lane funder: the other strategy goes on", async () => {
     const settle = vi
       .spyOn(app.laneFunder as unknown as { settleBooks(id: string): Promise<null> }, "settleBooks")

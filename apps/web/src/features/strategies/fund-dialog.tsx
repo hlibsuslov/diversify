@@ -30,6 +30,7 @@ export function FundDialog({ strategy, live, onClose }: Props) {
   const funding = useFunding(strategy?.id ?? null);
   const fund = useFundStrategy();
   const sources = (funding.data ?? []).filter((f) => f.available !== "0");
+  const unread = (funding.data ?? []).filter((f) => f.unread);
   const [asset, setAsset] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [max, setMax] = useState(true);
@@ -100,10 +101,12 @@ export function FundDialog({ strategy, live, onClose }: Props) {
           {funding.isPending ? (
             <LoadingRows rows={3} />
           ) : sources.length === 0 ? (
-            <p className="flex items-start gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-              <InboxIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {t("strategies.fund.nothing")}
-            </p>
+            unread.length === 0 && (
+              <p className="flex items-start gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                <InboxIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                {t("strategies.fund.nothing")}
+              </p>
+            )
           ) : (
             <RadioGroupPrimitive.Root value={asset ?? ""} onValueChange={setAsset} aria-label={t("strategies.fund.source")} className="flex flex-col gap-2">
               {sources.map((f) => (
@@ -129,6 +132,9 @@ export function FundDialog({ strategy, live, onClose }: Props) {
                 </RadioGroupPrimitive.Item>
               ))}
             </RadioGroupPrimitive.Root>
+          )}
+          {unread.length > 0 && (
+            <p className="text-sm text-muted-foreground">{t("strategies.fund.unread", { coins: unread.map((f) => f.symbol).join(", ") })}</p>
           )}
         </section>
 
