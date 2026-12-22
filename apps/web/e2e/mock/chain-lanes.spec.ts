@@ -393,19 +393,18 @@ test("overview: each chain's pot is measured against the strategy's amount; the 
 });
 
 test("basket: a token on a second chain is answered with the same company on the basket's own", async ({ page }) => {
-  await page.goto("/strategies/baskets?mock=same");
-  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
+  // A Solana basket and Tesla from Ethereum, where the network fee alone rules out a small buy.
+  await page.goto("/strategies/baskets?mock=small,same");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
   await dialog.getByRole("button", { name: t("baskets.finder.trigger") }).click();
   const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
   await finder.getByLabel(t("baskets.finder.searchLabel")).fill("TSLA");
   await finder.getByRole("button", { name: /^TSLA/ }).first().click();
-  await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Solana" }) }).click();
+  await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
 
-  const added = basketRow(dialog, 4);
-  await expect(added.getByTestId("same-company")).toContainText("TSLAx on Ethereum");
+  const added = basketRow(dialog, 3);
+  await expect(added.getByTestId("same-company")).toContainText("TSLAx on Solana");
   await added.getByRole("button", { name: t("baskets.sameCompany.use", { symbol: "TSLAx" }) }).click();
-  // One chain again: no row names a chain and there is nothing left to suggest.
   await expect(added.getByTestId("same-company")).toHaveCount(0);
-  await expect(basketRow(dialog, 1)).not.toContainText("Ethereum");
 });

@@ -33,7 +33,7 @@ import { StockBadges } from "@/components/common/stock-badges";
 import { useBaskets, useSaveBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
 import { gainsChain } from "@/features/strategies/lane-model";
-import { useSecondChain } from "@/features/strategies/second-chain";
+import { type AfterSave, useSecondChain } from "@/features/strategies/second-chain";
 import { SEND_SIZE } from "@/features/strategies/send-amounts";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { useLiquidity } from "@/hooks/use-liquidity";
@@ -271,16 +271,19 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
     submitting.current = true;
     try {
+      let after: AfterSave | null = null;
       if (editing) {
         const changed = { ...editing, ...parsed.data } as Basket;
-        // Read afresh: without both lists a second chain would go unnoticed and the split could start unasked.
+        // Read afresh: without both lists a second chain would go unnoticed and nobody would be asked.
         const [{ data: all }, { data: list }] = await Promise.all([baskets.refetch({ throwOnError: true }), strategies.refetch({ throwOnError: true })]);
         if (!all || !list) return fail(t("baskets.dialog.saveFailed"));
-        const after = all.map((b) => (b.id === editing.id ? changed : b));
-        const gaining = list.filter((s) => gainsChain(s, all, { strategy: s, baskets: after }));
-        if (!(await secondChain.confirm(gaining.map((strategy) => ({ strategy, basket: changed }))))) return;
+        const changedAll = all.map((b) => (b.id === editing.id ? changed : b));
+        const gaining = list.filter((s) => gainsChain(s, all, { strategy: s, baskets: changedAll }));
+        after = await secondChain.ask(gaining.map((strategy) => ({ strategy, basket: changed })));
+        if (!after) return;
       }
-      await save.mutateAsync({ id: editing?.id, input: parsed.data });
+      const result = await save.mutateAsync({ id: editing?.id, input: parsed.data });
+      await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       toast.success(editing ? t("baskets.dialog.updated") : t("baskets.dialog.created"), { description: parsed.data.name });

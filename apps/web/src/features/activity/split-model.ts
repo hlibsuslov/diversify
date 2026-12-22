@@ -18,6 +18,7 @@ export interface SplitLine {
 /** Needs the owner, then spent, then what still waits or moves, then what stays. */
 const ORDER: DepositPartStatus[] = [
   "stopped",
+  "unsettled",
   "buying",
   "bought",
   "scheduled",
@@ -30,9 +31,10 @@ const ORDER: DepositPartStatus[] = [
   "ignored",
   "closed",
   "withdrawn",
+  "untraced",
 ];
 /** Statuses whose chain says nothing more to act on or wait for: one line over every chain. */
-const MERGED: ReadonlySet<DepositPartStatus> = new Set(["buying", "bought", "returned", "cash", "ignored", "closed", "withdrawn"]);
+const MERGED: ReadonlySet<DepositPartStatus> = new Set(["buying", "bought", "returned", "cash", "ignored", "closed", "withdrawn", "untraced"]);
 
 export function splitLines(parts: readonly DepositPart[]): SplitLine[] {
   const lines = new Map<string, SplitLine>();
@@ -71,10 +73,12 @@ export function waitingFor(strategy: Strategy | undefined, from: ChainKey, chain
   return { wait, moreDeposits: short > 0 && shareUsd !== null && shareUsd > 0 ? Math.ceil(short / shareUsd) : null };
 }
 
-export type GistKind = "needsYou" | "buying" | "bought" | "waiting" | "kept";
+export type GistKind = "needsYou" | "buying" | "bought" | "waiting" | "kept" | "untraced";
 
 const GIST: Partial<Record<DepositPartStatus, GistKind>> = {
   stopped: "needsYou",
+  unsettled: "needsYou",
+  untraced: "untraced",
   buying: "buying",
   bought: "bought",
   scheduled: "waiting",
@@ -85,7 +89,7 @@ const GIST: Partial<Record<DepositPartStatus, GistKind>> = {
   returned: "waiting",
   cash: "kept",
 };
-const GIST_ORDER: GistKind[] = ["needsYou", "buying", "bought", "waiting", "kept"];
+const GIST_ORDER: GistKind[] = ["needsYou", "buying", "bought", "waiting", "kept", "untraced"];
 /** More than this is a list, not a summary. */
 const GIST_SHOWN = 3;
 
@@ -114,6 +118,7 @@ export function summaryItems(s: DepositSummary, usdValue: number | null): { kind
     ["bought", s.boughtUsd],
     ["waiting", s.waitingUsd],
     ["kept", s.keptUsd],
+    ["untraced", s.untracedUsd],
   ];
   const items = all.flatMap(([kind, usd]) => (usd > 0 ? [{ kind: kind as SummaryKind, usd }] : []));
   if (items.length === 0) return null;

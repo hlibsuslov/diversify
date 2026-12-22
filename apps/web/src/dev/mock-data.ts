@@ -2575,7 +2575,8 @@ export function depositSummaryOf(split: DepositSplit | undefined): Deposit["summ
     buyingUsd: sum("buying"),
     waitingUsd: sum("scheduled", "returned", "held", "in_transit", "arrived", "refunded"),
     keptUsd: sum("cash"),
-    needsYouUsd: sum("stopped"),
+    needsYouUsd: sum("stopped", "unsettled"),
+    untracedUsd: sum("untraced"),
   };
 }
 
