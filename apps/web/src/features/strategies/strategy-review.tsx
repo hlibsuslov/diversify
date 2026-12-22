@@ -1,13 +1,15 @@
 import { CircleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { CHAINS } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { draftBasket, SendRows, spansChains } from "./send-amounts";
 import { scheduleSummary } from "./advanced-summary";
 import { customizedKeys } from "./details-model";
-import { familyField, percentValue, triggerAssets } from "./strategy-draft";
+import { familyField, minDepositValue, percentValue, triggerAssets } from "./strategy-draft";
 import type { StrategyFieldsProps } from "./strategy-fields";
 import { sectionFields, sectionLabel, type StrategySettingsSection } from "./strategy-settings-panels";
 import { autoStrategyName } from "./strategy-summary";
@@ -21,7 +23,7 @@ interface Row {
   covers: readonly StrategySettingsSection[];
   title: string;
   value: string;
-  detail?: string;
+  detail?: ReactNode;
 }
 
 /**
@@ -59,6 +61,7 @@ export function StrategyReview({
     .map(named);
   const changed = customizedKeys(draft).filter((k): k is (typeof OPTIONAL_GROUPS)[number] => (OPTIONAL_GROUPS as readonly string[]).includes(k));
 
+  const sendBasket = draftBasket(baskets, draft);
   const rows: Row[] = [
     { target: "general", covers: ["general"], title: title("general"), value: draft.name.trim() || autoStrategyName(draft, baskets) },
     {
@@ -68,7 +71,15 @@ export function StrategyReview({
       value: chain && Number.isFinite(pct) ? depositWords(chain, pct, triggerAssets(draft)) : "",
       detail: address,
     },
-    { target: "allocation", covers: ["allocation"], title: title("allocation"), value: buys },
+    {
+      target: "allocation",
+      covers: ["allocation"],
+      title: title("allocation"),
+      value: buys,
+      ...(spansChains(baskets, draft) && {
+        detail: draft.laneTransfers ? t("strategies.send.moved") : <SendRows basket={sendBasket} minDepositUsd={minDepositValue(draft)} />,
+      }),
+    },
     {
       target: "timing",
       covers: ["timing"],

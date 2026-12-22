@@ -29,7 +29,7 @@ export interface CardActions {
 export function nextBuyText(s: Strategy, t: Translate): string | null {
   if (s.state.nextRunAt) return t("strategies.card.next", { when: timeUntil(s.state.nextRunAt) });
   if (s.schedule.mode === "per_deposit") return t("strategies.card.onDeposit");
-  if (s.schedule.mode === "threshold") return t("strategies.card.whenFull");
+  if (s.schedule.mode === "threshold") return t(s.lanes.length > 0 ? "strategies.card.whenChainFull" : "strategies.card.whenFull");
   return null;
 }
 

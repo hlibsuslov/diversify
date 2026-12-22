@@ -74,7 +74,10 @@ test.describe("the chart on a touch screen", () => {
   test("a tap keeps the point visible until the user taps away", async ({ page }) => {
     await page.goto("/");
     const chart = block(page).getByRole("img", { name: chartName });
-    await chart.scrollIntoViewIfNeeded();
+    // The stopped transfer above the block arrives after it and moves it down: measure once it is there.
+    await expect(page.getByTestId("lane-stuck-notice")).toBeVisible();
+    // Centred: at the bottom edge a tap would land on the tab bar over it.
+    await chart.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await page.locator("#boot").waitFor({ state: "detached" });
     const plot = (await chart.boundingBox())!;
     const tip = chart.locator("[data-slot=trend-tooltip]");

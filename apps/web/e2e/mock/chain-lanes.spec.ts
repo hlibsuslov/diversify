@@ -18,7 +18,7 @@ test("deposit tab: one address for the chains that share it, one for Solana, and
   const dialog = page.getByRole("dialog", { name: LANES });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
 
-  await expect(dialog.getByText(t("strategies.lanes.splitNote"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("strategies.send.one"), { exact: true })).toBeVisible();
 
   const evm = dialog.getByRole("region", { name: "Ethereum · BNB Smart Chain" });
   await expect(evm.getByText(EVM, { exact: true })).toBeVisible();
@@ -42,7 +42,7 @@ test("deposit tab: a strategy on one chain keeps its one address and shows no sp
   const dialog = page.getByRole("dialog", { name });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
   await expect(dialog.getByRole("heading", { name: t("strategies.deposit.title") })).toBeVisible();
-  await expect(dialog.getByText(t("strategies.lanes.splitNote"))).toHaveCount(0);
+  await expect(dialog.getByText(t("strategies.send.one"))).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: t("explorer.copyAddress") })).toHaveCount(1);
 });
 
@@ -54,15 +54,13 @@ test("overview: what each lane holds, what is owed to it and what it waits for; 
 
   const solana = lanes.getByRole("listitem").filter({ has: page.getByText("Solana", { exact: true }) });
   await expect(solana).toContainText("$6.20");
-  await expect(solana.getByText(t("strategies.lanes.owed", { chain: "Solana", usd: "$40.00" }), { exact: true })).toBeVisible();
-  await expect(solana).toContainText(t("strategies.lanes.waits", { min: "$50.00" }));
+  await expect(solana).toContainText(t("strategies.lanes.waitingBelow", { have: "$40.00", need: "$50.00" }));
 
   // Two owed amounts on one lane say where each comes from; one that never moves says so.
   const bsc = lanes.getByRole("listitem").filter({ has: page.getByText("BNB Chain", { exact: true }) });
   // Within the fee limit is not "ready to move": it moves when the lane needs it, and the line says when (issue #60).
   await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
-  await expect(bsc).not.toContainText(t("strategies.lanes.ready"));
-  await expect(bsc).toContainText(t("strategies.lanes.never"));
+  await expect(bsc).toContainText(t("strategies.lanes.never", { have: "$4.10" }));
   await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
 
   const pot = dialog.getByRole("list", { name: t("strategies.status.pot") });
@@ -82,6 +80,13 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   await dialog.getByRole("button", { name: t("strategies.overview.previewNext") }).click();
   const preview = dialog.getByRole("region", { name: t("strategies.overview.previewTitle") });
   const section = (chain: string) => preview.getByRole("region", { name: t("strategies.preview.lane", { chain }), exact: true });
+  // The strategy's own chain may start open (a wide window); the others are closed.
+  const openRows = async () => {
+    for (const chain of ["Ethereum", "Solana", "BNB Chain"]) {
+      const details = section(chain).locator("details").first();
+      if ((await details.getAttribute("open")) === null) await details.locator("> summary").click();
+    }
+  };
 
   await test.step("one section per chain of the basket, the strategy's own chain on top", async () => {
     const sections = preview.getByRole("region", { name: LANE_REGION });
@@ -91,11 +96,12 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   });
 
   await test.step("a lane with money shows its size, fee, buys and where they go, on its own chain", async () => {
+    await openRows();
     const ethereum = section("Ethereum");
     await expect(ethereum.getByText(t("strategies.preview.feeShare", { pct: "3.4%" }), { exact: true })).toBeVisible();
     await expect(ethereum.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "XAUt", exact: true })).toBeVisible();
     await expect(ethereum.getByRole("region", { name: t("strategies.preview.delivery.title") }).getByText("Ethereum", { exact: true })).toBeVisible();
-    await expect(ethereum).not.toContainText(t("strategies.lanes.owed", { chain: "Ethereum", usd: "" }).trim());
+    await expect(ethereum).not.toContainText("waiting to move");
 
     const solana = section("Solana");
     await expect(solana.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "Vx", exact: true })).toBeVisible();
@@ -104,15 +110,14 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   });
 
   await test.step("what is owed to a lane is told on it, with what it waits for", async () => {
-    await expect(section("Solana").getByText(t("strategies.lanes.owed", { chain: "Solana", usd: "$40.00" }), { exact: true })).toBeVisible();
-    await expect(section("Solana")).toContainText(t("strategies.lanes.waits", { min: "$50.00" }));
+    await expect(section("Solana")).toContainText(t("strategies.lanes.waitingBelow", { have: "$40.00", need: "$50.00" }));
   });
 
   await test.step("a lane with nothing to buy shows no size, fee or delivery, only what is owed to it", async () => {
     const bsc = section("BNB Chain");
     await expect(bsc.getByText(t("strategies.preview.nothing"), { exact: true })).toBeVisible();
     await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
-    await expect(bsc).toContainText(t("strategies.lanes.never"));
+    await expect(bsc).toContainText(t("strategies.lanes.never", { have: "$4.10" }));
     await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
     await expect(bsc.getByText(t("strategies.preview.size"), { exact: true })).toHaveCount(0);
     await expect(bsc.getByRole("region", { name: t("strategies.preview.delivery.title") })).toHaveCount(0);
@@ -189,7 +194,15 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     ).toBeDisabled();
     await page.keyboard.press("Escape");
 
+    // NVDA's only token on this basket's chain is halted: nothing is suggested in its place.
+    await expect(added.getByTestId("same-company")).toHaveCount(0);
+
     await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();
+    // The strategies on this basket had one chain: the save asks who carries money to the new one.
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t("strategies.send.own") })
+      .click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
     await expect(page.getByText(tPlural("baskets.card.chains", 2), { exact: true })).toBeVisible();
@@ -268,7 +281,7 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await expect(saved.getByRole("tab", { name: t("strategies.dialog.tabDeposit") })).toHaveAttribute("aria-selected", "true");
   await expect(saved.getByRole("region", { name: "Ethereum · BNB Smart Chain" })).toBeVisible();
   await expect(saved.getByRole("region", { name: "Solana", exact: true })).toBeVisible();
-  await expect(saved.getByText(t("strategies.lanes.splitNote"))).toBeVisible();
+  await expect(saved.getByRole("heading", { name: t("strategies.send.title") })).toBeVisible();
 });
 
 // Delivery per chain family (docs/CHAIN_LANES.md, "Delivery and withdrawals"): each lane sends what it buys on its own chain to an
@@ -361,4 +374,37 @@ test("destination: a basket across chain families takes one address per family, 
     await expect(page.getByText(t("strategies.dialog.updated"))).toBeVisible();
     await expect(card.getByRole("list", { name: t("strategies.cards.rules") })).toContainText(t("strategies.destination.hold"));
   });
+});
+
+test("overview: each chain's pot is measured against the strategy's amount; the sum is measured against nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: LANES });
+  const summary = dialog.getByRole("region", { name: t("strategies.overview.summary") });
+  const lanes = dialog.getByRole("region", { name: t("strategies.lanes.title") });
+  const target = t("strategies.status.ofTarget", { target: "$25.00" });
+  await expect(lanes.getByText(target)).toHaveCount(3);
+  await expect(lanes.getByRole("progressbar")).toHaveCount(3);
+  await expect(summary.getByText(target)).toHaveCount(3);
+  await expect(summary.getByText(t("strategies.lanes.acrossChains"), { exact: true })).toBeVisible();
+  await expect(summary.getByText(t("strategies.schedule.thresholdPerChain", { amount: "$25.00" }), { exact: true }).first()).toBeVisible();
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test("basket: a token on a second chain is answered with the same company on the basket's own", async ({ page }) => {
+  // A Solana basket and Tesla from Ethereum, where the network fee alone rules out a small buy.
+  await page.goto("/strategies/baskets?mock=small,same");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await dialog.getByRole("button", { name: t("baskets.finder.trigger") }).click();
+  const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
+  await finder.getByLabel(t("baskets.finder.searchLabel")).fill("TSLA");
+  await finder.getByRole("button", { name: /^TSLA/ }).first().click();
+  await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
+
+  const added = basketRow(dialog, 3);
+  await expect(added.getByTestId("same-company")).toContainText("TSLAx on Solana");
+  await added.getByRole("button", { name: t("baskets.sameCompany.use", { symbol: "TSLAx" }) }).click();
+  await expect(added.getByTestId("same-company")).toHaveCount(0);
 });

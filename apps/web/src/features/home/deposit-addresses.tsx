@@ -1,38 +1,25 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
-import { ArrowRightIcon, CircleDashedIcon, PauseCircleIcon, MapPinIcon, PlusIcon } from "lucide-react";
-import { CHAINS, type Strategy, type Wallet } from "@diversify/shared";
+import { ArrowRightIcon, CircleDashedIcon, PauseCircleIcon, MapPinIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { CHAINS, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { ExpandableDetails } from "@/components/common/expandable-details";
 import { SectionHead, Surface } from "@/components/common/section";
+import { addressRows, type AddressRowData } from "./address-rows";
 import { WidgetEmpty } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { GasStatus, WalletAddress } from "@/features/strategies/address-bits";
+import { depositGroups, groupLabel } from "@/features/strategies/lane-model";
 import { PayHint } from "@/features/strategies/pay-hint";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { usesWallet } from "@/features/wallets/wallet-groups";
 import { useStrategies } from "@/hooks/use-strategies";
-import { useWallets } from "@/hooks/use-wallets";
-import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
+import { useWalletGas, useWallets } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-interface Row {
-  wallet: Wallet;
-  strategies: Strategy[];
-}
-
-/** Every address that takes deposits, with the strategies it feeds. Addresses that feed nothing go last. */
-function addressRows(wallets: Wallet[], strategies: Strategy[]): Row[] {
-  const order = (w: Wallet) => ORDERED_CHAIN_KEYS.indexOf(w.chain);
-  return wallets
-    .filter((w) => w.role === "deposit" && w.enabled && CHAINS[w.chain].kind !== "mock")
-    .map((wallet) => ({ wallet, strategies: strategies.filter((s) => usesWallet(s, wallet.id)) }))
-    .sort((a, b) => Number(a.strategies.length === 0) - Number(b.strategies.length === 0) || order(a.wallet) - order(b.wallet));
-}
-
-function AddressRow({ row }: { row: Row }) {
+function AddressRow({ row }: { row: Extract<AddressRowData, { kind: "wallet" }> }) {
   const t = useT();
   const { wallet, strategies } = row;
   const running = strategies.some((s) => s.enabled);
@@ -105,6 +92,72 @@ function AddressRow({ row }: { row: Row }) {
   );
 }
 
+/** The chain without its fee coin, said on the closed entry: buys there wait for it. */
+function LaneLowGas({ wallet }: { wallet: Wallet }) {
+  const t = useT();
+  const gas = useWalletGas(wallet.id, wallet.hasKey);
+  if (!gas.data || (!gas.data.low && BigInt(gas.data.native) !== 0n)) return null;
+  return (
+    <p className="flex items-start gap-1.5 text-sm">
+      <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+      {t("home.addresses.lowGasOn", { chain: chainShortName(wallet.chain), symbol: CHAINS[wallet.chain].nativeSymbol })}
+    </p>
+  );
+}
+
+/** A strategy on several chains: one entry that opens to an address per chain, so no name is listed three times. */
+function LaneRow({ row }: { row: Extract<AddressRowData, { kind: "lanes" }> }) {
+  const t = useT();
+  const { strategy, wallets } = row;
+  const groups = depositGroups(strategy.lanes);
+  return (
+    <li className={cn("flex min-w-0 flex-col gap-2 px-5 py-4 sm:px-6", !strategy.enabled && "bg-muted/30")}>
+      <ExpandableDetails
+        summaryClassName="min-h-11 gap-3"
+        summary={
+          <span className="flex min-w-0 items-center gap-3.5">
+            <span className="flex w-8 shrink-0 flex-col items-center -space-y-1.5" aria-hidden="true">
+              {wallets.map((w) => (
+                <ChainIcon key={w.id} chain={w.chain} size={20} className="rounded-full ring-2 ring-card" />
+              ))}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="text-base font-semibold wrap-anywhere text-foreground">{strategy.name}</span>
+              <span>
+                {wallets.map((w) => chainShortName(w.chain)).join(" · ")}
+                {!strategy.enabled && <> · {t("home.addresses.paused")}</>}
+              </span>
+            </span>
+          </span>
+        }
+      >
+        <ul className="flex flex-col divide-y divide-border/70 pt-2 ps-[2.875rem]">
+          {groups.map((group) => {
+            const mine = group.lanes.flatMap((l) => wallets.find((w) => w.id === l.walletId) ?? []);
+            const first = mine[0];
+            return first ? (
+              <li key={group.address} className="flex min-w-0 flex-col items-start gap-1 py-2.5">
+                <p className="text-sm font-medium">{groupLabel(group)}</p>
+                <WalletAddress wallet={first} name={`${strategy.name} · ${groupLabel(group)}`} className="-ml-1.5" />
+                {mine.map((w) => (
+                  <GasStatus key={w.id} wallet={w} compact />
+                ))}
+              </li>
+            ) : null;
+          })}
+        </ul>
+      </ExpandableDetails>
+      {strategy.enabled && (
+        <div className="flex flex-col gap-1 ps-[2.875rem] empty:hidden">
+          {wallets.map((w) => (
+            <LaneLowGas key={w.id} wallet={w} />
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Where to send money: each strategy's own address and its gas, and a quiet note on addresses that invest nothing. */
 export function DepositAddresses() {
   const t = useT();
@@ -158,9 +211,7 @@ export function DepositAddresses() {
       ) : (
         <Surface className="overflow-hidden">
           <ul className="divide-y divide-border/70">
-            {rows.map((row) => (
-              <AddressRow key={row.wallet.id} row={row} />
-            ))}
+            {rows.map((row) => (row.kind === "lanes" ? <LaneRow key={row.strategy.id} row={row} /> : <AddressRow key={row.wallet.id} row={row} />))}
           </ul>
         </Surface>
       )}

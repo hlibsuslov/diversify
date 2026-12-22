@@ -166,6 +166,30 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+if (flags.has("small")) {
+  seed.applySmallLanes(db.strategies, db.baskets);
+  // The two-chain strategy never had an Ethereum wallet.
+  db.wallets = db.wallets.filter((w) => w.id !== "w_lane_eth");
+}
+for (const how of ["transit", "refunded", "stuck"] as const) {
+  if (!flags.has(how) || !flags.has("small")) continue;
+  // The scenario's own move, in place of the seeded ones between chains it no longer has.
+  db.bridges = [seed.smallTransfer(db.bridges.find((b) => b.id === "br_flight")!, how), ...db.bridges.filter((b) => b.kind !== "lane")];
+  const bsc = db.strategies.find((s) => s.id === "s_lanes")?.state.lanes.find((l) => l.chain === "bsc");
+  if (bsc && how === "transit") Object.assign(bsc, { inTransitUsd: 5.8, owed: [] });
+}
+// ?mock=small,nofee: the move waits on a fee that couldn't be read.
+if (flags.has("nofee"))
+  for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
+    w.wait = { code: "fee", haveUsd: w.usd, needUsd: null, costUsd: null, costPct: null, limitPct: 0.5, at: null };
+for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
+// ?mock=same: Tesla trades well on Ethereum and on Solana, so a basket offers its own chain's token before taking a second one.
+if (flags.has("same")) {
+  const nvda = db.tokens.find((t) => t.chain === "bsc" && t.symbol === "NVDAx")!;
+  const good = db.assessments[`bsc:${nvda.address}`]!;
+  for (const t of db.tokens) if (t.symbol === "TSLAx") db.assessments[`${t.chain}:${t.address}`] = good;
+}
+if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
@@ -1729,7 +1753,13 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
       before,
       after: basket.items,
     });
-  return basket;
+  const gaining = db.strategies.filter(
+    (s) =>
+      (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id) &&
+      s.lanes.length === 0 &&
+      basketChains(basket).length > 1,
+  );
+  return gaining.length > 0 ? movesOff(basket, ...gaining) : basket;
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
@@ -2033,7 +2063,17 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   return withState(next);
 };
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
-route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
+route("PUT", "/strategies/:id", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const one = s.lanes.length === 0;
+  const saved = saveStrategy(s, body);
+  return one && saved.lanes.length > 0 ? movesOff(saved, saved) : saved;
+});
+/** As the server: an edit that takes a strategy from one chain to several turns its moves off, and says so in the answer. */
+function movesOff<T extends object>(answer: T, ...strategies: Strategy[]) {
+  for (const s of strategies) db.strategies.find((x) => x.id === s.id)!.laneTransfers = false;
+  return { ...answer, laneTransfers: false, movesTurnedOff: strategies.map((s) => ({ strategyId: s.id, name: s.name })) };
+}
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
 route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");
@@ -2243,6 +2283,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
     });
   }
   db.splits[dep.id] = { depositId: dep.id, strategies: allocations };
+  dep.summary = seed.depositSummaryOf(db.splits[dep.id]);
   return dep;
 });
 route("GET", "/deposits/:id/split", ({ params }) => {
@@ -2593,6 +2634,8 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   const gas = seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
+  // ?mock=small: the BNB Chain lane has no BNB at all.
+  if (flags.has("small") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
   return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.

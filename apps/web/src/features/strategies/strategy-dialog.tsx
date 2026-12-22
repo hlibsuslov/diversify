@@ -2,7 +2,18 @@ import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import {
+  CASH,
+  CHAINS,
+  DEFAULT_PRICING_POLICY,
+  destinationOn,
+  itemChain,
+  type Basket,
+  type ChainKey,
+  type Strategy,
+  type Wallet,
+  laneShares,
+} from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -24,7 +35,7 @@ import { localValue } from "@/features/help/error-code-text";
 import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
 import { LaneDeposits } from "./lane-deposits";
-import { deliveryFamilies, tokensPerChain } from "./lane-model";
+import { deliveryFamilies, gainsChain, tokensPerChain } from "./lane-model";
 import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
@@ -32,6 +43,9 @@ import { StrategyPerformance } from "./strategy-performance";
 import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
+import { activeBasketOf } from "./basket-mix";
+import { type AfterSave, useSecondChain } from "./second-chain";
+import { spansChains } from "./send-amounts";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
 
@@ -323,6 +337,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   /** A second press while a save is on its way sends nothing (the button only disables on the next render). */
   const submitting = useRef(false);
+  const secondChain = useSecondChain();
   async function submit() {
     if (submitting.current) return;
     setFormError(null);
@@ -337,6 +352,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     }
     submitting.current = true;
     try {
+      // A second chain reaching a one-chain strategy: who carries money there is stored before the change is.
+      const next = saved && { chain: saved.chain, allocation: input.allocation };
+      let after: AfterSave | null = null;
+      if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
+        const ids = next.allocation.mode === "basket" ? [next.allocation.basketId] : next.allocation.basketIds;
+        const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
+        after = basket ? await secondChain.ask([{ strategy: saved, basket }]) : null;
+        if (basket && !after) return;
+      }
       let walletId = input.walletId;
       if (ownAddress) {
         // First the strategy's own deposit address, derived from the recovery phrase and named after the strategy.
@@ -345,7 +369,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         setCreated(fresh);
         walletId = fresh.id;
       }
-      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
+      // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
+      const moves = !saved && form.laneTransfers && spansChains(baskets, form);
+      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId, ...(moves && { laneTransfers: true }) } });
+      await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       setProposal(null);
@@ -474,6 +501,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const laneTokens = tokensPerChain(
     baskets.filter((b) => (savedDraft ? (savedDraft.allocMode === "basket" ? [savedDraft.basketId] : savedDraft.rotationBasketIds) : []).includes(b.id)),
   );
+  const activeBasket = current ? activeBasketOf(current, baskets) : undefined;
   const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
   const settingsProps = {
     draft: form,
@@ -581,8 +609,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                 </Button>
               )}
               {step?.next ? (
-                <Button onClick={single(() => step.next && walk(step.next))}>
-                  {t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                <Button
+                  aria-label={t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                  onClick={single(() => step.next && walk(step.next))}
+                >
+                  {/* A phone has no room for the step's name beside Back; the accessible name keeps it. */}
+                  <span className="sm:hidden">{t("strategies.form.nextShort")}</span>
+                  <span className="max-sm:hidden">{t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}</span>
                   <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               ) : (
@@ -607,6 +640,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                   gasTopUp={gasTopUp}
                   tokens={(on) => laneTokens.get(on) ?? 0}
                   forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"}
+                  shares={activeBasket ? laneShares(activeBasket) : []}
+                  minDepositUsd={current.minDepositUsd}
+                  percentBps={current.percentBps}
+                  moves={current.laneTransfers !== false}
                 />
               ) : depositWallet ? (
                 <DepositAddress
@@ -630,6 +667,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
           <StrategySettingsPanels {...settingsProps} section={settingsSection} onSectionChange={openSection} />
         </TabsContent>
       </StrategyShell>
+      {secondChain.dialog}
       <ConfirmDialog
         open={discarding}
         onOpenChange={setDiscarding}

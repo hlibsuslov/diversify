@@ -81,7 +81,7 @@ test("a phone: a basket row's comparison shows each liquidity chip whole, and a 
     .getByRole("button", { name: /^Cheapest place/ })
     .click();
   const comparison = page.getByTestId("chain-comparison");
-  await expect(comparison.getByText(/% in total$/).first()).toBeAttached();
+  await expect(comparison.getByText(/\(.*%\) in total$/).first()).toBeAttached();
   await expect(comparison.locator("[data-slot=skeleton]")).toHaveCount(0);
   const cut = await comparison
     .getByRole("listitem")

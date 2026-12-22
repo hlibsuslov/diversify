@@ -3,7 +3,7 @@
  * come from the server (packages/shared/src/placement-compare.ts); nothing is judged here.
  */
 import { type ChainKey, ownSizeUsd, type Placement, type PlacementOption, type PlacementRequest } from "@diversify/shared";
-import { formatPct } from "@/lib/format";
+import { formatFeeUsd, formatPct } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { issuerName } from "@/lib/stocks";
 import { sizeText } from "./liquidity-chip-model";
@@ -32,15 +32,21 @@ export const optionWho = (o: PlacementOption): string => issuerName(o.issuer) ??
 
 export const costText = (pct: number | null): string => (pct === null ? "—" : formatPct(pct));
 
+/** What a buy costs in money: a percent of the buy, so small buys read in cents and nothing that costs reads as zero. */
+export const costUsdText = (pct: number | null, buyUsd: number): string => (pct === null ? "—" : formatFeeUsd((pct * buyUsd) / 100));
+
+/** "$0.19 (1.86%)". */
+export const costWithPct = (pct: number, buyUsd: number): string => `${costUsdText(pct, buyUsd)} (${formatPct(pct)})`;
+
 /**
  * The state in one phrase: the winner, how much more a fitting one costs, or the one reason an option can't be picked. Null for one
  * not measured, or whose market is closed: its liquidity chip says so.
  */
-export function stateText(o: PlacementOption, best: PlacementOption | undefined, t: Translate): string | null {
+export function stateText(o: PlacementOption, best: PlacementOption | undefined, t: Translate, buyUsd: number): string | null {
   if (o.state === "best") return t("compare.best");
   if (o.state === "fine") {
     const more = best?.costPct.total != null && o.costPct.total !== null ? o.costPct.total - best.costPct.total : 0;
-    return more >= 0.005 ? t("compare.more", { pct: formatPct(more) }) : t("compare.fine");
+    return more >= 0.005 ? t("compare.more", { cost: costUsdText(more, buyUsd) }) : t("compare.fine");
   }
   if (!o.why || o.why.code === "not_measured" || o.why.code === "outdated" || o.why.code === "market_closed") return null;
   const { code, usd, pct } = o.why;

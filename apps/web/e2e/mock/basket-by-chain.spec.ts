@@ -20,7 +20,7 @@ test("basket editor: By chain groups the assets by the engine's chain, read-only
   await expect(chains.nth(2)).toContainText(/BNB Chain\s*10%/);
   await expect(chains.nth(3)).toContainText(t("baskets.byChain.cash"));
   // Each other chain's share is priced on the routes the lane funder runs (Relay), never as a move that happens now.
-  await expect(chains.nth(1)).toContainText(/~[\d.]+% to move/);
+  await expect(chains.nth(1)).toContainText(/~(< )?\$[\d.]+ \([\d.]+%\) to move/);
   await expect(chains.nth(1)).not.toContainText(t("baskets.byChain.planOnly"));
   const deposit = dialog.getByTestId("by-chain-deposit");
   await expect(deposit).toContainText("batch arriving on Ethereum");
