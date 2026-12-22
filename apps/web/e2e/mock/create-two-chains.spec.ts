@@ -52,3 +52,21 @@ test("one chain: no choice and no amounts", async ({ page }) => {
   await expect(move(dialog)).toHaveCount(0);
   await expect(dialog.getByText(t("strategies.send.off", { usd: "$5", list: "" }).split(",")[0]!)).toHaveCount(0);
 });
+
+test("two chains: the moves are told in the engine's figures", async ({ page }) => {
+  await page.goto("/strategies?mock=small");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("Small buys");
+  await dialog.getByRole("button", { name: next(t("strategies.source.title")) }).click();
+  await dialog.getByRole("combobox", { name: t("strategies.source.network") }).click();
+  await page.getByRole("option", { name: "Solana", exact: true }).click();
+  await dialog.getByRole("button", { name: next(t("strategies.allocation.title")) }).click();
+  await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
+  await page.getByRole("option", { name: /^Gold and Visa/ }).click();
+  await expect(dialog.getByText(t("strategies.send.off", { usd: "$5", list: "$3.50 to Solana and $1.50 to BNB Chain" }))).toBeVisible();
+  await expect(move(dialog)).toHaveAccessibleDescription(/^Send \$5 once\. \$1\.50 for BNB Chain waits for about \d+ deposits, then moves for about (\$|< \$)/);
+});

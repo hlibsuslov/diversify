@@ -63,12 +63,9 @@ function Line({ line, from, strategy, min }: { line: SplitLine; from: ChainKey; 
         <p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
           {chain && <ChainIcon chain={chain} size={12} />}
           <span>{line.chains.map(chainShortName).join(", ")}</span>
-          {line.nextAt ? (
-            <span>· {t("activity.split.nextAt", { at: formatDateTime(line.nextAt) })}</span>
-          ) : (
-            !waits && line.reason && <span>· {waitText(t, line.wait, { of: "pot", chain: line.chains[0]! })?.text ?? line.reason}</span>
-          )}
+          {line.nextAt && <span>· {t("activity.split.nextAt", { at: formatDateTime(line.nextAt) })}</span>}
         </p>
+        {!waits && !line.nextAt && line.reason && <p>{waitText(t, line.wait, { of: "pot", chain: line.chains[0]! })?.text ?? line.reason}</p>}
         {waits && (strategy ? <WaitingProgress strategy={strategy} from={from} line={line} /> : line.reason && <p>{line.reason}</p>)}
       </div>
     </li>

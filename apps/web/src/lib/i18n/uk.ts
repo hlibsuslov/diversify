@@ -1185,8 +1185,8 @@ export const uk: typeof en = {
       moveNever: "Надішліть {usd} одним переказом. Частка {chain} не переїде в межах ліміту комісії.",
       moveUnknown: "Надішліть {usd} одним переказом. Друга частка чекає, доки її буде вигідно переміщати.",
       own: "Надсилатиму в кожну мережу",
-      newChain: "{chain}: нова мережа для «{name}»",
-      newChainMany: "{chain}: нова мережа для {names}",
+      newChain: "Нове для «{name}»: {chain}",
+      newChainMany: "Нове для {names}: {chain}",
     },
     lanes: {
       depositTitle: "Адреси депозиту",
