@@ -3,6 +3,10 @@
 Status: design, nothing built. Base: `main` at `cbd740b`. Seen on the mock panel at 360, 768 and 1280 px, light and dark, English
 and Ukrainian. Binding rules: `AGENTS.md` ("Money", "Asset placement"), `docs/CHAIN_LANES.md`, `docs/design/cross-chain-ux.md`.
 
+**Owner's decisions.** Existing strategies stay exactly as they are. New strategies and baskets nearly always cover one or two
+chains. A new strategy starts with "Moves between chains" off and it can be turned on while creating it. So: one chain, then
+two, are designed; three only have to work.
+
 Design size: deposits of $3, $5 and $10, buys on Solana and BNB Chain, parts of cents to a few dollars. Waiting is the normal
 state and reads as one: how much there is, how much is needed, what it costs.
 
@@ -18,7 +22,7 @@ P0 misleads about money or strands it; P1 the owner can't decide or act; P2 slow
 | 2 | P0 | With "Moves between chains" off, other chains' shares are still set aside and then never move or buy. The panel says they "wait" | `engine/planner.ts` never reads the switch; `lane-funder.ts` refuses the move **[E]** |
 | 3 | P1 | Why money waits is often untrue or unreadable: the strategy view recomputes the reason, deposit details show engine English inside the Ukrainian panel, the preview says only "Not buying yet" | `routes-strategies.ts` (lane waits); UK deposit split: "Waits until $50.00: moving $40.00 costs 0.62%" **[E][A]** |
 | 4 | P1 | Waiting has no "how far": a $3.00 part explains itself with a $40 sum and a $50 minimum; no progress, no date | activity split, `lane-state.tsx` |
-| 5 | P1 | Nothing says how much to send to which chain. Home lists one strategy three times under one name, two with the same address | Deposit tab, Home "Deposit addresses" |
+| 5 | P1 | Creating a strategy never mentions chains or moves; nothing says how much to send to which chain. Home lists one strategy three times under one name, two with the same address | Deposit tab, Home "Deposit addresses" |
 | 6 | P1 | A deposit row says nothing about what became of it; its dollar value is hidden on phones | `activity-row.tsx` `metaLine` (`max-sm:hidden`) |
 | 7 | P1 | A chain without its gas coin is visible only on the Deposit tab, and not as a consequence; the lane rows say nothing | overview with `?mock=lowgas`; `lane-state.tsx` has no gas |
 | 8 | P1 | A stopped transfer says money "stopped and waits for you", not where to look or that new deposits of that coin on that wallet are held meanwhile | transfer details; `engine/lane-holds.ts` **[A]** |
@@ -33,6 +37,57 @@ What works and stays: the chain comparison with "Engine's choice", "By chain" in
 dialog, one QR per address, no sideways overflow and no console errors at any width.
 
 ## 2. The journey
+
+### By number of chains
+
+| Chains | What the owner sees |
+|---|---|
+| One | Nothing about lanes, chains to choose from, or moves: no choice, no "By chain", no per-chain block, no transfer line. One address |
+| Two | How much to send to each chain, with its address and coin, and one line that offers moves instead, with cost and wait |
+| Three | The same blocks with a third card or row; nothing designed specially, nothing overflows |
+
+### Creating a strategy (two chains)
+
+The choice appears in the step "What to buy" as soon as the basket spans two chains, and is read back on "Review". Off is
+preselected. Changing the basket back to one chain removes it.
+
+```
+1280, under the chosen basket
+You send to each chain: of $5, $3.50 to Solana and $1.50 to BNB Chain.
+[ ] Move it for me: send $5 once. $1.50 waits for about 4 deposits, then moves for about $0.03.
+
+360
+You send to each chain: of $5,
+$3.50 to Solana, $1.50 to BNB Chain.
+[ ] Move it for me
+    Send $5 once. $1.50 waits for
+    about 4 deposits, then moves for
+    about $0.03.
+
+Review
+Deposits      2 addresses: Solana 70%, BNB Chain 30%      [ Edit ]
+```
+
+A checkbox, one line: it is the whole choice. The saved draft keeps it.
+
+### A second chain reaches an existing one-chain strategy
+
+Its stored switch may be on although the owner never saw it. So the save that would add the chain (the basket editor's, or a
+strategy pointed at another basket) asks once, before saving, naming every strategy it affects. Nothing is preselected for
+the owner beyond the off button being primary; closing the dialog saves nothing.
+
+```
+360 (1280: the same, buttons in one row)
+BNB Chain is new for "Solana weekly"
+Of $5: $3.50 to Solana, $1.50 to BNB Chain.
+[ I'll send to each chain ]
+[ Move it for me ]
+Moving: $1.50 waits for about 4 deposits,
+about $0.03 a move.                  Cancel
+```
+
+The switch is written first (`PATCH /strategies/:id/lane-transfers`, exists today), then the change is saved, so no share is
+ever set aside under a setting the owner didn't choose. A strategy that already has two chains is never asked and never changed.
 
 1. **Choose** an asset by browsing kind and theme; the row already says what one buy of the owner's size costs and where.
 2. **Basket**: "By chain" shows each chain's share, and what one deposit of $5 means on each.
@@ -58,10 +113,10 @@ Keep the idea. Four corrections:
 
 Examples: a basket 70% Solana, 30% BNB Chain, no cash, the strategy takes 100% of a deposit.
 
-### 3.1 Who carries money between chains (Strategy › Settings, and first on Deposit)
+### 3.1 Who carries money between chains, later (Strategy › Settings, and first on Deposit)
 
-Two radio rows (the pattern of the Resolve dialog) over the existing per-strategy boolean, replacing the switch. The default
-stays on until the owner decides. **[E]** "Off" works only once the engine stops setting shares aside when the switch is off;
+Only with two or more chains. Two radio rows (the pattern of the Resolve dialog) over the existing per-strategy boolean,
+replacing the switch. Opening it changes nothing: an existing strategy shows the value it has. **[E]** "Off" works only once the engine stops setting shares aside when the switch is off;
 ship the choice with that change, not before.
 
 ```
@@ -303,6 +358,14 @@ The asset view after a click is today's `PlacementView` with cost as "$0.19 (1.9
 
 | Key | EN | UK |
 |---|---|---|
+| `create.off` | You send to each chain: of {usd}, {list}. | Ви надсилаєте в кожну мережу: з {usd} {list}. |
+| `create.move` | Move it for me | Перемістіть за мене |
+| `create.moveHint` | Send {usd} once. {share} waits for about {count} deposits, then moves for about {fee}. | Надішліть {usd} одним переказом. {share} чекає приблизно {count} депозитів, потім переміститься приблизно за {fee}. |
+| `create.review` | {count} addresses: {list} | Адрес: {count}. {list} |
+| `added.title` | {chain} is new for "{name}" | Для «{name}» додається мережа {chain} |
+| `added.off` | I'll send to each chain | Надсилатиму в кожну мережу |
+| `added.on` | Move it for me | Перемістіть за мене |
+| `added.hint` | Moving: {share} waits for about {count} deposits, about {fee} a move. | З переміщенням: {share} чекає приблизно {count} депозитів, приблизно {fee} за переказ. |
 | `mode.title` | Money for other chains | Гроші для інших мереж |
 | `mode.off` | I send to each chain | Надсилаю в кожну мережу |
 | `mode.offHint` | Nothing waits. {usd} is {count} sends: {list}. | Ніщо не чекає. {usd} це {count} перекази: {list}. |
@@ -400,8 +463,20 @@ The asset view after a click is today's `PlacementView` with cost as "$0.19 (1.9
    queued, position, premiumPct}`. Ranking is `rankPlacements`; the panel computes no placement of its own. Names need
    Ukrainian or stay as issuers write them.
 7. Metal reference price with source and time, if token premiums are to be shown.
+8. `laneTransfers` on strategy create, default off for new ones; a preview of which strategies a basket save gives a new chain
+   can be computed by the panel from the baskets it already has.
 
 ## 8. Steps
+
+Order for implementation: 8a, 8b, 8c first (creation for one and two chains), then 1 to 7, then 9 to 12.
+
+| # | Step | Needs | Tests |
+|---|---|---|---|
+| 8a | Send amounts: a pure `sendPlan(shares, usd, minDeposit, percent)` and the "off" line in the wizard, Review and the Deposit tab | display only; shown when the strategy's switch is off | unit: $3, $5, $10, under minimum, percent; e2e: one chain shows none of it |
+| 8b | New strategy starts off; "Move it for me" checkbox in the wizard | the engine's "off" buys where money lands **[E]**; `laneTransfers` accepted on create, default off **[E]** | unit: draft keeps it; e2e: two chains show it, one chain doesn't, the saved value matches |
+| 8c | The one-time question when a second chain is added | same **[E]** | e2e: asked once, both answers stored before the save, cancel saves nothing, a two-chain strategy not asked |
+
+Until 8b's engine part ships, the panel must not say "nothing waits": off strands the other chain's share today.
 
 Each ships and reverts alone, test first. Mock scenario `?mock=small` (Solana 70 / BNB Chain 30; deposits $3, $5, $10; owed
 $0.90 to $3.00; one stuck $5.80; one lane without gas) arrives with the first step that needs it. Every step ends with 360,
@@ -416,8 +491,8 @@ $0.90 to $3.00; one stuck $5.80; one lane without gas) arrives with the first st
 | 5 | Gas line on chain rows; preview as closed rows | none | e2e `lowgas`, `small` |
 | 6 | Wait lines from codes | 7.1 **[E]** | one unit case per code, unknown falls back |
 | 7 | Deposit row summary, dollars on phones, "Buying" | 7.2, 7.3 | e2e at 360 |
-| 8 | Send amounts on Deposit; one Home entry per strategy | the engine's "off" behaviour **[E]** | unit: split, minimum deposit, strategy percent |
-| 9 | The two-way choice; the deposit-count line | same **[E]**, 7.4 | unit: count and cost; e2e: switching says what happens to waiting money |
+| 8 | One Home entry per strategy with several chains | none | e2e at 360 |
+| 9 | The two radio rows in Settings; the deposit-count line | the engine's "off" **[E]**, 7.4 | unit: count and cost; e2e: switching says what happens to waiting money |
 | 10 | Stuck and delayed lines | 7.5 | e2e `small` |
 | 11 | Finder: kinds, theme chips, filled rows | 7.6, contract research | unit: mark priority; e2e: browse without typing, keyboard through chips and rows |
 | 12 | Metals: tokens beside funds | 11, 7.7 optional | e2e: the two groups, no premium without a source |
