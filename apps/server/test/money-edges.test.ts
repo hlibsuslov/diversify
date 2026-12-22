@@ -359,6 +359,8 @@ describe("turning a strategy on", () => {
       await resumePickUps(next);
       expect(credited()).toBe(usd(10));
     } finally {
+      // The pick-up started a round of buys: as at a shutdown, it ends before the database closes.
+      await next.scheduler.drain(2_000);
       next.stop();
     }
   });
