@@ -334,7 +334,14 @@ export function transitionBridgeOp(store: Store, id: string, from: readonly Brid
       .prepare(`UPDATE bridge_ops SET ${sets.join(", ")} WHERE id = ? AND state IN (${from.map(() => "?").join(",")})`)
       .run(...args, id, ...from);
     if (res.changes === 0) return null;
-    if (patch.state === "FAILED") store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ?").run(laneBatchId(id));
+    if (patch.state === "FAILED") {
+      store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ?").run(laneBatchId(id));
+      // Owed to another lane again only while the strategy moves money between chains (ADR 0011).
+      const off = store.db
+        .prepare("SELECT s.id FROM bridge_ops b JOIN strategies s ON s.id = b.strategy_id WHERE b.id = ? AND b.kind = 'lane' AND s.lane_transfers = 0")
+        .get(id) as { id: string } | undefined;
+      if (off) store.releaseLaneReservations(off.id, []);
+    }
     return getBridgeOp(store, id);
   });
 }

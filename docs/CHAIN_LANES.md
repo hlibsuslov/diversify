@@ -45,7 +45,7 @@ These hold in every phase. A change that breaks one is a bug.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
    re-sent, never re-signed; money in transit is counted in the strategy's books until it is credited on arrival or refunded.
 7. **Switches.** Automatic lane transfers need: `crossChain.enabled` and the owner-only `crossChain.autoLanes` (both on by
-   default, ADR 0005), the strategy's own switch "Moves between chains" (on by default), live trading, the kill switch off and an
+   default, ADR 0005), the strategy's own switch "Moves between chains" (off for a new strategy, ADR 0011), live trading, the kill switch off and an
    unlocked vault. A strategy's first live transfer, and the first after a policy change or a new lane, waits for one owner approval
    of its exact quote. Finishing a transfer already started needs the last three only, so turning the feature off never strands
    money in transit. Caps: `maxInTransitUsd` (all lanes, all strategies) and `dailyTransferUsd`.
@@ -53,6 +53,12 @@ These hold in every phase. A change that breaks one is a bug.
    signing (below, "Checks before signing"), like the Jupiter and Uniswap guards do today.
 
 ## How a deposit flows
+
+This is a strategy with "Moves between chains" on. With it off (where a new strategy starts, ADR 0011) nothing is split: a deposit,
+less the basket's stablecoin share, belongs to the lane it lands on and nothing is owed to another. Turning it off frees what was owed
+in the same transaction (`switchLaneTransfers`) and ends a waiting proposal; a transfer already started finishes, and what it gives
+back is free too. The funder's tick frees what an older version left owed by a strategy that is off, paused ones included. A deposit
+held for an open transfer is planned by the switch as it is when the transfer ends. Turning it on changes only later deposits.
 
 ```mermaid
 flowchart LR

@@ -123,6 +123,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **A deposit buys on the chain it lands on while "Moves between chains" is off**, and a new strategy starts with it off. Money set aside
+  for another chain by a strategy that is off is freed. Existing strategies keep their settings. ADR 0011.
 - **New strategies use the sectioned settings** of a saved strategy: one group at a time with the same list on the left (a
   menu on a phone), opening on the name; "Next" walks name, deposits, what to buy, when and where purchases go; Save opens the
   first group with a problem. The single long form with its summary rail and details list is gone.

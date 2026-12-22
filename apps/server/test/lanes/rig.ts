@@ -21,7 +21,7 @@ export interface LaneRig {
   app: App;
   server: FastifyInstance;
   dir: string;
-  call<T = unknown>(method: Method, url: string, body?: unknown): Promise<{ status: number; body: T }>;
+  call<T = unknown>(method: Method, url: string, body?: unknown, key?: string): Promise<{ status: number; body: T }>;
   close(): Promise<void>;
 }
 
@@ -33,8 +33,8 @@ export async function bootLanes(chains = "mock,ethereum,bsc,solana", reuseDir?: 
     app,
     server,
     dir,
-    async call(method, url, body) {
-      const res = await server.inject({ method, url, payload: body as object });
+    async call(method, url, body, key) {
+      const res = await server.inject({ method, url, payload: body as object, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
       return { status: res.statusCode, body: res.json() as never };
     },
     async close() {
@@ -85,6 +85,8 @@ export function strategyBody(walletId: string, basketId: string, over: Record<st
     percentBps: 10_000,
     triggerAssets: ["*"],
     allocation: { mode: "basket", basketId },
+    // A new strategy starts with it off (ADR 0011); these tests are about lanes money moves between.
+    laneTransfers: true,
     ...over,
   };
 }

@@ -34,6 +34,7 @@ import {
   Strategy,
   StrategyFund,
   StrategyFundResult,
+  StrategyCreate,
   StrategyInput,
   toFloat,
   type BasketDiff,
@@ -76,6 +77,7 @@ import {
   nextRunOf,
   potReason,
   releaseStrandedReservations,
+  switchLaneTransfers,
   strategyChains,
 } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
@@ -597,7 +599,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.post(
     "/api/strategies",
     {
-      schema: { body: StrategyInput, response: { 200: Strategy } },
+      schema: { body: StrategyCreate, response: { 200: Strategy } },
       preValidation: async (req) => {
         const raw = req.body as { pricingPolicy?: unknown; stockRules?: { tradingHours?: unknown } } | null;
         if (raw && (raw.pricingPolicy !== undefined || raw.stockRules?.tradingHours !== undefined)) namesPolicy.add(req);
@@ -608,15 +610,26 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
       // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
       // default that needs a premium limit is refused without one like a named policy is.
-      const body: StrategyInput = namesPolicy.has(req) ? req.body : { ...req.body, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
+      const { laneTransfers, ...given } = req.body;
+      if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
+      const body: StrategyInput = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
       const chain = validateStrategy(body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
       const s = app.store.transaction(() => {
-        const saved = app.store.saveStrategy(null, chain, normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }));
+        const saved = app.store.saveStrategy(
+          null,
+          chain,
+          normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }),
+          laneTransfers,
+        );
         ensureLanes(saved);
         return saved;
       });
-      app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
+      app.bus.log(
+        "info",
+        "strategies",
+        `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"}${laneTransfers ? ", moves between chains on" : ""})`,
+      );
       return view(s);
     },
   );
@@ -735,13 +748,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       requireOwner(req, "switching a strategy's moves between chains");
       const s = strategyOr404(req.params.id);
       if (s.laneTransfers !== req.body.on) {
-        app.store.setLaneTransfers(s.id, req.body.on);
+        const { freed } = switchLaneTransfers(app.store, s.id, req.body.on);
         app.bus.log("warn", "strategy.lane_transfers", `Moves between chains of '${s.name}' turned ${req.body.on ? "ON" : "off"}`, {
           by: req.principal?.address ?? "local",
           ip: req.ip,
           strategyId: s.id,
           before: s.laneTransfers,
           after: req.body.on,
+          freed,
         });
       }
       return view(app.store.getStrategy(s.id)!);

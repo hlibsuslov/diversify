@@ -429,8 +429,17 @@ export class LaneFunder {
     }
     try {
       // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
-      // the lane it sits on spends it. Like held deposits, whatever the switches say.
-      for (const strategy of this.store.listStrategies()) if (strategy.lifecycle === "active") releaseStrandedReservations(this.store, strategy);
+      // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
+      // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011).
+      for (const strategy of this.store.listStrategies()) {
+        if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+        const freed = releaseStrandedReservations(this.store, strategy);
+        if (freed > 0)
+          this.deps.bus.log("info", "lanes.freed", `${strategy.name}: money set aside for another chain is spent where it is`, {
+            strategyId: strategy.id,
+            credits: freed,
+          });
+      }
     } catch (err) {
       this.deps.bus.logThrottled(
         "lanes.stranded",

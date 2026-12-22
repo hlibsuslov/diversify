@@ -784,6 +784,17 @@ export const StrategyState = z.object({
 export type StrategyState = z.infer<typeof StrategyState>;
 
 /**
+ * Where "Moves between chains" starts for a new strategy (ADR 0011): off, so a deposit of a few dollars buys where it lands instead of
+ * waiting for a transfer that costs more than it is worth. One default for the panel, the API and agent tools; strategies made before
+ * keep what they have stored.
+ */
+export const DEFAULT_LANE_TRANSFERS = false;
+
+/** What creating a strategy takes: its settings and the owner's switch "Moves between chains", which an edit never carries. */
+export const StrategyCreate = StrategyInput.extend({ laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS) });
+export type StrategyCreate = z.infer<typeof StrategyCreate>;
+
+/**
  * Where a strategy is in its life. draft: never ran and nothing moved; active: on; paused: off, its pot and history kept;
  * closing: closed by the owner, its unsigned buys cancelled, its pot being moved as the owner chose; settlement_pending: closed,
  * waiting for buys already sent to settle; archived: closed for good, read-only, its history kept.
@@ -809,7 +820,7 @@ export const Strategy = StrategyInput.extend({
   retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
-  /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
+  /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
   createdAt: Iso,
   updatedAt: Iso,

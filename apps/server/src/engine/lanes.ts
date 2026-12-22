@@ -1,4 +1,5 @@
 import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, utcMinute, type Basket, type ChainKey } from "@diversify/shared";
+import { laneBatchId, listBridgeOps, transitionBridgeOp } from "../db/bridge-store.ts";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { nextIntervalRun } from "./allocator.ts";
 
@@ -27,12 +28,36 @@ export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "all
 }
 
 /**
- * Frees what is owed to a lane on a chain the strategy's baskets no longer touch: no lane there would ever spend it, and the lane
- * funder would pay to bridge it to a wallet that waits for tokens that are gone. The lane the money sits on spends it instead.
- * Credits already in a transfer are not touched (a refund comes back through here on the funder's next pass).
+ * Frees what is owed to a lane that will never get it: on a chain the strategy's baskets no longer touch (no lane there would spend
+ * it, and the lane funder would pay to bridge it to a wallet that waits for tokens that are gone), or on any chain while the strategy's
+ * moves between chains are off (ADR 0011). The lane the money sits on spends it instead. Credits already in a transfer are not
+ * touched (a refund comes back through here on the funder's next pass).
  */
 export function releaseStrandedReservations(store: Store, s: StrategyRow): number {
-  return store.releaseLaneReservations(s.id, strategyChains(store, s));
+  return store.releaseLaneReservations(s.id, s.laneTransfers ? strategyChains(store, s) : []);
+}
+
+/**
+ * The owner's switch "Moves between chains" of one strategy (ADR 0005, 0011), in one transaction. Off: a proposal that waits for the
+ * owner ends (it sent nothing), and what is owed to other lanes belongs to the lane it sits on. A transfer that was approved keeps its
+ * credits: the bridge's own machine finishes it, or ends it unsent and frees them. On: only deposits planned from now on are split.
+ */
+export function switchLaneTransfers(store: Store, strategyId: string, on: boolean): { freed: number } {
+  return store.transaction(() => {
+    store.setLaneTransfers(strategyId, on);
+    if (on) return { freed: 0 };
+    let freed = store.releaseLaneReservations(strategyId, []);
+    for (const p of listBridgeOps(store, { strategyId, states: ["PLANNED"] })) {
+      if (p.kind !== "lane") continue;
+      freed += (store.db.prepare("SELECT COUNT(*) n FROM credits WHERE batch_id = ?").get(laneBatchId(p.id)) as { n: number }).n;
+      transitionBridgeOp(store, p.id, ["PLANNED"], {
+        state: "FAILED",
+        error: "Moves between chains were turned off for this strategy; nothing was sent",
+        note: null,
+      });
+    }
+    return { freed };
+  });
 }
 
 /**

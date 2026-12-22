@@ -1,4 +1,14 @@
-import { AssetStatus, BooksReport, laneShares, ProviderStatus, ReconciliationReport, RepairRequest, RepairResult, StrategyReadiness } from "@diversify/shared";
+import {
+  AssetStatus,
+  BooksReport,
+  cashBps,
+  laneShares,
+  ProviderStatus,
+  ReconciliationReport,
+  RepairRequest,
+  RepairResult,
+  StrategyReadiness,
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -43,7 +53,8 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
   // A lane's batch is its share of a deposit: the deposit that makes every lane buy is the largest of them.
   const activeId = app.scheduler.state(s).activeBasketId;
   const active = activeId ? app.store.getBasket(activeId) : null;
-  const shares = active ? laneShares(active) : [];
+  // With moves between chains off a lane's deposits are its own, less the stablecoin share (ADR 0011).
+  const shares = !active ? [] : s.laneTransfers ? laneShares(active) : views.map((v) => ({ chain: v.chain, bps: 10_000 - cashBps(active) }));
   const minimums = parts.flatMap((p, i) => {
     const m = p.basketMinimum;
     const share = shares.find((x) => x.chain === views[i]?.chain)?.bps ?? 10_000;
