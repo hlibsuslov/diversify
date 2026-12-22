@@ -135,7 +135,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   spent by buys, gas top-ups or forwards; the owner's withdrawal of the whole native balance sends it too, keeping only
   that transfer's fee (sweeping a wallet is the point of it).
 - The daily caps count buys and gas top-ups on the UTC day they are sized, whatever day they were planned for; the
-  per-trade caps leave gas top-ups alone (they are at most 15% of a batch).
+  per-trade caps leave gas top-ups alone (they are at most 15% of a batch). Rent of token accounts opened earlier that day is a
+  deposit, not a buy, and is not in the day's total ([DIRECT_DELIVERY.md](DIRECT_DELIVERY.md)).
 - A run forced from the owner's session may buy stock legs outside the US session; one an API key forces keeps them
   waiting for the open, like a scheduled run.
 - When a USD limit is set and no price is available, the trade waits instead of running unchecked.
