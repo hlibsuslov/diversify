@@ -18,6 +18,7 @@ function xNode(overrides: Record<string, unknown> = {}) {
     id: "1",
     name: "Tesla xStock",
     symbol: "TSLAx",
+    allowedOperations: ["Issuance", "Redemption", "Bridge"],
     isin: "CH1412858490",
     underlyingSymbol: "TSLA",
     underlyingIsin: "US88160R1014",

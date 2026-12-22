@@ -1,0 +1,190 @@
+import type { ChainKey, StockInfo } from "@diversify/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChainRegistry } from "../../src/chains/registry.ts";
+import { openDb } from "../../src/db/db.ts";
+import { Store } from "../../src/db/store.ts";
+import { EventBus } from "../../src/engine/events.ts";
+import { TokenCatalog } from "../../src/tokens/catalog.ts";
+import { json, mockFetch } from "./mockFetch.ts";
+
+// What one odd, cut, hostile or missing answer of an issuer's list may change in the catalog: nothing it already knows (ADR 0012).
+
+const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
+const HOUR = 3_600_000;
+const OPEN = ["Issuance", "Redemption", "Bridge"];
+type Node = ReturnType<typeof share>;
+const share = (symbol: string, n: number, over: Record<string, unknown> = {}) => ({
+  symbol,
+  name: `${symbol} xStock`,
+  isin: "CH1412858490",
+  underlyingSymbol: symbol.replace(/x$/, ""),
+  underlyingIsin: `US${String(n).padStart(10, "0")}`,
+  allowedOperations: OPEN as unknown,
+  isTradingHalted: false,
+  deployments: [{ address: addr(n), network: "Ethereum" }],
+  ...over,
+});
+const listing = (symbol: string, country = "US") => ({
+  symbol,
+  underlying: { exchange: { mic: "XNAS", country } },
+  trading: { tradingHoursMode: "TwentyFourFive" },
+});
+const many = () => Array.from({ length: 60 }, (_, i) => share(`T${i}x`, 100 + i));
+
+let store: Store;
+let catalog: TokenCatalog;
+let lists: { v1: Node[] | null; v2: unknown[]; ondo: unknown[] | null };
+let calls: string[];
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  store = new Store(openDb(":memory:"));
+  const chains = {
+    enabled: (c: ChainKey) => c === "ethereum",
+    get: () => ({ getDecimals: async (a: readonly string[]) => new Map(a.map((x) => [x, 18])) }),
+  } as unknown as ChainRegistry;
+  catalog = new TokenCatalog(store, chains, new EventBus(store));
+  const v1 = many();
+  lists = { v1, v2: v1.map((n) => listing(n.symbol)), ondo: [{ chainId: 1, address: addr(900), symbol: "NVDAon", name: "NVIDIA", decimals: 18 }] };
+  calls = [];
+  const page = (nodes: unknown[] | null) => (nodes ? json({ nodes, page: { currentPage: 0, hasNextPage: false } }) : json({}, 503));
+  mockFetch((url) => {
+    calls.push(url);
+    if (url.includes("/api/v1/token")) return page(lists.v1);
+    if (url.includes("/api/v2/public/assets?")) return page(lists.v2);
+    if (url.includes("ondo-global")) return lists.ondo ? json({ name: "o", tokens: lists.ondo }) : json({}, 503);
+    return json([]);
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const at = (n: number) => store.getToken("ethereum", addr(n));
+const halted = () => store.stockTokens().filter((t) => t.stock!.halted).length;
+const warnings = () =>
+  (store.db.prepare("SELECT message FROM events WHERE level = 'warn' AND type = 'tokens.stocks'").all() as { message: string }[]).map((r) => r.message);
+const coin = (n: number, symbol: string, source = "test", verified = true) =>
+  store.upsertTokenSeed({ chain: "ethereum", address: addr(n), symbol, name: symbol, decimals: 18, logoUrl: null, source, verified, tags: [] });
+
+describe("what the issuer still does with a token", () => {
+  it.each([["issuance", "redemption"], [" ISSUANCE "], ["Mint", "Burn"], [], "Issuance", null].map((v) => [v]))("%j halts nothing", async (ops) => {
+    lists.v1 = many().map((n) => ({ ...n, allowedOperations: ops }));
+    await catalog.syncStocks();
+    expect([store.stockTokens().length, halted()]).toEqual([61, 0]);
+  });
+
+  it("a few tokens only taken back are halted, and stay so while the answer can't be read", async () => {
+    lists.v1 = many().map((n, i) => (i < 6 ? { ...n, allowedOperations: ["redemption"] } : n));
+    await catalog.syncStocks();
+    expect(halted()).toBe(6);
+    lists.v1 = many().map((n) => ({ ...n, allowedOperations: ["Mint"] }));
+    await catalog.syncStocks();
+    expect(halted()).toBe(6);
+    lists.v1 = many();
+    await catalog.syncStocks();
+    expect(halted()).toBe(0);
+  });
+
+  it("a list that takes back everything at once is not believed, and says so; the issuer's own halt always is", async () => {
+    await catalog.syncStocks();
+    lists.v1 = many().map((n, i) => ({ ...n, allowedOperations: ["Redemption"], isTradingHalted: i === 0 }));
+    await catalog.syncStocks();
+    expect([halted(), at(100)?.stock?.halted]).toEqual([1, true]);
+    expect(warnings().join()).toMatch(/59 tokens.*only taken back/);
+  });
+});
+
+describe("what a list may not change", () => {
+  it("another token's class or issuer", async () => {
+    coin(1, "CAKE");
+    await catalog.syncStocks();
+    const cake = at(1);
+    lists.v1 = [...many(), share("ZZx", 1, { isTradingHalted: true }), share("NVDAx", 900)];
+    await catalog.syncStocks();
+    expect(at(1)).toEqual(cake);
+    expect(at(900)).toMatchObject({ symbol: "NVDAon", sources: ["ondo"], stock: { provider: "ondo" } });
+    expect(warnings().join()).toMatch(/ZZx.*CAKE/);
+  });
+
+  it("a token another list already carried under the same name becomes the stock it is; a ranked coin never does", async () => {
+    coin(100, "T0x", "jupiter");
+    coin(101, "T1x");
+    store.setTokenRanks([{ chain: "ethereum", address: addr(101), rank: 5, coingeckoId: "t-one" }]);
+    await catalog.syncStocks();
+    expect([at(100)?.assetClass, at(101)?.assetClass]).toEqual(["stock", "crypto"]);
+  });
+
+  it("a second address for a symbol on a chain waits for a second source, and is logged", async () => {
+    await catalog.syncStocks();
+    const two = { deployments: [100, 500].map((n) => ({ address: addr(n), network: "Ethereum" })) };
+    lists.v1 = many().map((n, i) => (i === 0 ? { ...n, ...two } : n));
+    await catalog.syncStocks();
+    expect([at(100)?.assetClass, at(500)]).toEqual(["stock", null]);
+    expect(warnings().join()).toMatch(new RegExp(`T0x.*${addr(500)}`));
+    // Read from the chain by someone's import proves nothing; a curated list does.
+    coin(500, "T0x", "onchain", false);
+    await catalog.syncStocks();
+    expect(at(500)).toMatchObject({ assetClass: "crypto", verified: false });
+    coin(500, "T0x", "uniswap");
+    await catalog.syncStocks();
+    expect(at(500)?.stock).toMatchObject({ provider: "xstocks", ticker: "T0" });
+  });
+
+  it("two addresses for one symbol in the very first list: neither is taken on the list's word", async () => {
+    lists.v1 = [...many(), share("DUPx", 600), share("DUPx", 601)];
+    await catalog.syncStocks();
+    expect([at(600), at(601), at(100)?.assetClass]).toEqual([null, null, "stock"]);
+  });
+
+  it("a known look-alike is never taken in", async () => {
+    const fake = "0x0998a022abbd69f026ee0af5361f0888c21e5709";
+    lists.v1 = [...many(), share("PAXGx", 1, { deployments: [{ address: fake, network: "Ethereum" }] })];
+    await catalog.syncStocks();
+    expect(store.getToken("ethereum", fake)).toBeNull();
+  });
+});
+
+describe("a list that is missing or cut", () => {
+  it("only the source that failed is read again after 6 hours, and the others a day after their own answer", async () => {
+    const xstocks = () => calls.filter((u) => u.includes("/api/v1/token")).length;
+    const ondo = () => calls.filter((u) => u.includes("ondo-global")).length;
+    const good = lists.v1;
+    lists.v1 = null;
+    await catalog.refreshStocks(true);
+    expect([xstocks(), ondo()]).toEqual([1, 1]);
+    vi.setSystemTime(Date.now() + 5 * HOUR);
+    await catalog.refreshStocks();
+    expect(xstocks()).toBe(1);
+    lists.v1 = good;
+    vi.setSystemTime(Date.now() + 1.1 * HOUR);
+    await catalog.refreshStocks();
+    expect([xstocks(), ondo(), at(100)?.assetClass]).toEqual([2, 1, "stock"]);
+    vi.setSystemTime(Date.now() + 18 * HOUR);
+    await catalog.refreshStocks();
+    expect([xstocks(), ondo()]).toEqual([2, 2]);
+  });
+
+  it("a cut list of exchanges renames and holds back nothing, on a new catalog too, and is read again", async () => {
+    const irish = (n: Node, i: number) => (i < 40 ? { ...n, underlyingIsin: `IE${String(i).padStart(10, "0")}` } : n);
+    lists.v1 = many().map(irish);
+    const whole = lists.v2;
+    const stocks = () => store.stockTokens().map((t): Pick<StockInfo, "ticker" | "listing"> => ({ ticker: t.stock!.ticker, listing: t.stock!.listing }));
+    lists.v2 = whole.slice(50);
+    await catalog.refreshStocks(true);
+    expect(stocks().filter((s) => s.ticker.includes(".") || s.listing?.country === null)).toEqual([]);
+    lists.v2 = whole;
+    vi.setSystemTime(Date.now() + 6.1 * HOUR);
+    await catalog.refreshStocks();
+    const before = stocks();
+    expect(before.filter((s) => s.listing?.country === "US").length).toBe(60);
+    lists.v2 = whole.slice(50);
+    await catalog.syncStocks();
+    expect(stocks()).toEqual(before);
+  });
+});

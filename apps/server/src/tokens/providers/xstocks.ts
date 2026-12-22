@@ -20,6 +20,10 @@ const MAX_PAGES = 20;
 /** v2 (exchange and country of the share) serves at most 100 a page, whatever is asked (read 2026-12-22). */
 const LISTING_PAGE_SIZE = 100;
 const MAX_LISTING_PAGES = 60;
+/** xStocks v2 may leave out before it counts as cut. */
+const MAX_UNLISTED = 5;
+/** The old Backed tokens (bNVDA) are not in v2. */
+const isXStock = (symbol: string) => symbol.endsWith("x");
 
 /** The API's network names, and the chain each maps to. */
 const NETWORK_NAME: Record<XStockChain, string> = { ethereum: "Ethereum", bsc: "BinanceSmartChain", solana: "Solana" };
@@ -41,7 +45,7 @@ const XStockNode = z.object({
   underlyingSymbol: z.string().nullish(),
   underlyingIsin: z.string().nullish(),
   /** What the issuer still does with the token. Without "Issuance" it is being wound down: it can only be given back. */
-  allowedOperations: z.array(z.string()).nullish(),
+  allowedOperations: z.unknown().optional(),
   logo: z.string().nullish(),
   isTradingHalted: z.boolean().nullish(),
   deployments: z.array(z.object({ address: z.string(), network: z.string() })),
@@ -76,6 +80,16 @@ function deploymentAddress(chain: XStockChain, raw: string): string | null {
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
 const COUNTRY = /^[A-Z]{2}$/;
 const MIC = /^[A-Z0-9]{4}$/;
+
+/**
+ * True when the token can only be given back, false when it is still issued, null when the list's words aren't the ones known: a new
+ * spelling must not halt every token (6 of 1,572 were only taken back without being halted on 2026-12-22).
+ */
+function redeemOnly(operations: unknown): boolean | null {
+  const words = Array.isArray(operations) ? operations.map((o) => String(o).trim().toLowerCase()) : [];
+  if (words.includes("issuance")) return false;
+  return words.includes("redemption") ? true : null;
+}
 
 type Listing = { country: string | null; mic: string | null };
 
@@ -113,9 +127,11 @@ function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<st
     if (!symbol) continue;
     const underlyingIsin = node.underlyingIsin && ISIN.test(node.underlyingIsin) ? node.underlyingIsin : null;
     const raw2 = listings.nodes.get(node.symbol);
-    // Not in v2's full list: one of the old Backed tokens (bNVDA), told by its ISIN. A page that failed: unknown this time.
-    const listing = raw2 !== undefined || listings.complete ? listingOf(raw2, underlyingIsin) : undefined;
-    const halted = node.isTradingHalted === true || (Array.isArray(node.allowedOperations) && !node.allowedOperations.includes("Issuance"));
+    // Not in v2's full list: one of the old Backed tokens (bNVDA), told by its ISIN. A page that failed, or an xStock the list left
+    // out (1 of 1,554 on 2026-12-22; more means it was cut): unknown this time.
+    const listing = raw2 !== undefined || (listings.complete && !isXStock(symbol)) ? listingOf(raw2, underlyingIsin) : undefined;
+    const closed = redeemOnly(node.allowedOperations);
+    const doubt = node.isTradingHalted === true || closed === false ? undefined : closed ? ("redeem_only" as const) : ("unread" as const);
     for (const deployment of node.deployments) {
       const chain = CHAIN_BY_NETWORK[deployment.network];
       const address = chain ? deploymentAddress(chain, deployment.address) : null;
@@ -136,7 +152,8 @@ function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<st
           isin: node.isin ? cleanText(node.isin, 16) : null,
           underlyingIsin,
           ...(listing ? { listing } : {}),
-          halted,
+          halted: node.isTradingHalted === true || closed === true,
+          ...(doubt ? { haltDoubt: doubt } : {}),
         },
       });
     }
@@ -168,7 +185,12 @@ export async function fetchXStocks(opts: XStocksOptions = {}): Promise<StockSeed
     if (!res.data.page.hasNextPage) break;
   }
   const seeds = new Map<string, StockSeed>();
-  if (nodes.length > 0) toSeeds(nodes, await fetchListings(opts), seeds);
+  if (nodes.length > 0) {
+    const listings = await fetchListings(opts);
+    toSeeds(nodes, listings, seeds);
+    const absent = new Set([...seeds.values()].map((s) => s.symbol).filter((s) => isXStock(s) && !listings.nodes.has(s)));
+    if (listings.complete && absent.size > MAX_UNLISTED) opts.onError?.(`xstocks-listings: ${absent.size} xStocks are missing, the list was cut`);
+  }
   return [...seeds.values()];
 }
 

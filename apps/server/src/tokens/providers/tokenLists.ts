@@ -32,6 +32,11 @@ export type StockSeed = Omit<TokenSeed, "decimals"> & {
     listing?: { country: string | null; mic: string | null };
     /** The issuer halted trading or minting: never buy while true. */
     halted: boolean;
+    /**
+     * Set when `halted` doesn't rest on the issuer's own halt: "redeem_only", true because the token can only be given back; "unread",
+     * false because what may be done with it couldn't be read.
+     */
+    haltDoubt?: "redeem_only" | "unread";
     /** Corporate-action multiplier when the list carries one (bStocks); otherwise it is read later or stays unknown. */
     multiplier?: number | null;
   };
