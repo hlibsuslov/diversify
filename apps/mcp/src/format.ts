@@ -215,8 +215,9 @@ export function tokenAccountsText(view: TokenAccounts): string {
 export function basketLine(b: Basket, lookup: AssetLookup): string {
   const items = b.items
     .map((i) => {
-      const alternatives = i.alternatives?.length ? ` (or ${i.alternatives.map((a) => assetLabel(lookup, b.chain, a)).join(", ")})` : "";
-      return `${assetLabel(lookup, b.chain, i.token)}${alternatives} ${bpsToPct(i.weightBps)}`;
+      const chain = i.chain ?? b.chain;
+      const alternatives = i.alternatives?.length ? ` (or ${i.alternatives.map((a) => assetLabel(lookup, chain, a)).join(", ")})` : "";
+      return `${assetLabel(lookup, chain, i.token)}${chain === b.chain ? "" : ` on ${chain}`}${alternatives} ${bpsToPct(i.weightBps)}`;
     })
     .join(", ");
   return `${untrusted(b.name, 60)} [id ${b.id}] ${b.chain}${b.sector ? ` / ${untrusted(b.sector, 40)}` : ""}: ${items}`;

@@ -49,7 +49,7 @@ const STRATEGY_DOCS: Record<string, string> = {
     'What pays for the buys: token addresses, "*" for any token except the native coin, and "native" for the chain\'s coin (ETH, BNB, SOL). Leave it out and the strategy pays with the wallet chain\'s USDC and USDT (any token on a chain with no listed stablecoin). The native coin on a wallet pays the network fees, so "*" never spends it and "native" should be listed only when the owner asks for it.',
   percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
   allocation:
-    'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. Baskets must be on the wallet\'s chain.',
+    'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. ',
   catchUpBps:
     "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. At 0, the tokens a small batch leaves out to stay within the fee limit are owed their share and go first in the next batches. A token taken out of the basket still counts in what is held. Wins over rebalance.",
   rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
@@ -103,11 +103,11 @@ function strategyUpdateShape(): Shape {
 
 const BASKET_DOCS = {
   name: "Basket name, up to 60 characters.",
-  chain: "Chain the basket buys on. Every token must be on this chain.",
+  chain: "The basket's own chain: where every item without a `chain` of its own is bought.",
   description: "Short description (up to 300 characters).",
   sector: 'Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".',
   items:
-    "1-20 tokens: [{token: address, weightBps, alternatives?: [address]}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens of the same chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
+    "1-20 tokens: [{token: address, weightBps, chain?, alternatives?: [address]}]. A basket can buy on several chains: give `chain` to each item that is not on the basket's own chain (for example \"bsc\" in a Solana basket) and keep it on such items when you resend the list. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens on the item's chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
 };
 
 function definedOnly(values: Record<string, unknown>): Record<string, unknown> {
@@ -139,7 +139,7 @@ export function adminTools(): Tool[] {
       name: "create_basket",
       title: "Create a basket",
       description:
-        "Create a basket: a named set of tokens on one chain with target weights. Needs an API key with the admin scope. Before building one, check each token with search_tokens or get_token (liquidity, risk level, asset class, halted flag).",
+        "Create a basket: a named set of tokens with target weights, on one chain or several (`chain` on an item). Needs an API key with the admin scope. Before building one, check each token with search_tokens or get_token (liquidity, risk level, asset class, halted flag).",
       inputSchema: {
         name: BasketInput.shape.name.describe(BASKET_DOCS.name),
         chain: ChainKey.describe(BASKET_DOCS.chain),
@@ -153,7 +153,7 @@ export function adminTools(): Tool[] {
         if (!input.success) throw new ToolError(`Invalid basket: ${issuesText(input.error)}`);
         const result = await api.post("/api/baskets", input.data, z.unknown(), { timeoutMs: 90_000 });
         const basket = Basket.safeParse(result);
-        const lookup = await resolveAssets(input.data.items.map((i) => ({ chain: input.data.chain, asset: i.token })));
+        const lookup = await resolveAssets(input.data.items.map((i) => ({ chain: i.chain ?? input.data.chain, asset: i.token })));
         return {
           text: basket.success
             ? `Basket created.\n${basketLine(basket.data, lookup)}${unverifiedText(basket.data)}`
@@ -167,7 +167,7 @@ export function adminTools(): Tool[] {
       name: "update_basket",
       title: "Update a basket",
       description:
-        "Change a basket. Pass only the fields to change; the rest keep their value. `items` replaces the whole list (weights must add up to 10000). The chain cannot change while strategies use the basket. Needs the admin scope.",
+        "Change a basket: its tokens, weights, name. Pass only the fields to change; the rest keep their value. `items` replaces the whole list (weights must add up to 10000): start from list_baskets, keep each item's `chain` and `alternatives`. The basket's own chain cannot change while strategies use the basket. Needs the admin scope.",
       inputSchema: {
         basketId: idField("Basket"),
         name: BasketInput.shape.name.optional().describe(BASKET_DOCS.name),
@@ -183,7 +183,7 @@ export function adminTools(): Tool[] {
         if (!merged.success) throw new ToolError(`Invalid basket: ${issuesText(merged.error)}`);
         const result = await api.put(`/api/baskets/${encodeURIComponent(basketId)}`, merged.data, z.unknown(), { timeoutMs: 90_000 });
         const basket = Basket.safeParse(result);
-        const lookup = await resolveAssets(merged.data.items.map((i) => ({ chain: merged.data.chain, asset: i.token })));
+        const lookup = await resolveAssets(merged.data.items.map((i) => ({ chain: i.chain ?? merged.data.chain, asset: i.token })));
         return {
           text: basket.success ? `Basket updated.\n${basketLine(basket.data, lookup)}${unverifiedText(basket.data)}` : "Basket updated.",
           data: { basket: basket.success ? basket.data : result },
