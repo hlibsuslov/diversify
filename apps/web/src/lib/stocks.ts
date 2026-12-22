@@ -12,7 +12,7 @@ export const PROVIDER_URL: Record<StockInfo["provider"], string> = {
   bstocks: "https://www.binance.com/en/support/announcement/detail/2c0c92ed15ac42d1b14bb1eac00d22bb",
 };
 
-const ISSUER_NAME: Record<string, string> = { ...PROVIDER_NAME, tether: "Tether", paxos: "Paxos" };
+const ISSUER_NAME: Record<string, string> = { ...PROVIDER_NAME, tether: "Tether", paxos: "Paxos", matrixdock: "Matrixdock" };
 /** An issuer by the id the catalog and the placement data use: the stock issuers and the metal issuers (COMMODITY_TOKENS). */
 export const issuerName = (id: string | null): string | null => (id ? (ISSUER_NAME[id] ?? id) : null);
 
