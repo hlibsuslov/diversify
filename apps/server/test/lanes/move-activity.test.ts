@@ -109,6 +109,16 @@ describe("money arriving from the strategy's own other chain", () => {
 });
 
 describe("a move in the activity feed", () => {
+  it("leaves a lane's buy under the chain it was bought on, not the strategy's main chain", async () => {
+    store().insertBatch({ id: "b-bsc", strategyId: w.strategy.id, basketId: null, totalUsd: 2.47, plan: { lane: "bsc" } });
+    store().insertBatch({ id: "b-main", strategyId: w.strategy.id, basketId: null, totalUsd: 2.5, plan: {} });
+
+    const ids = async (query: string) => (await feed(query)).items.flatMap((i) => (i.kind === "batch" ? [i.batch.id] : []));
+    expect(await ids("?chain=bsc")).toEqual(["b-bsc"]);
+    expect(await ids("?chain=ethereum")).toEqual(["b-main"]);
+    expect(await ids("?type=buy&chain=bsc")).toEqual(["b-bsc"]);
+  });
+
   it("is one row between the deposit it came from and the buy it paid for, with its steps", async () => {
     const deposit = depositOf(w.rig.app, w.eth, ethUsdc(), usd(40), { usdValue: 40 });
     planDeposit(store(), w.eth, deposit);

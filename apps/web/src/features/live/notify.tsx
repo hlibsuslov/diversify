@@ -53,15 +53,16 @@ async function assetMeta(qc: QueryClient, chain: ChainKey, asset: string): Promi
 const strategiesOf = (qc: QueryClient) => qc.ensureQueryData({ queryKey: qk.strategies, queryFn: () => api.get<Strategy[]>("/strategies") }).catch(() => []);
 const walletsOf = (qc: QueryClient) => qc.ensureQueryData({ queryKey: qk.wallets, queryFn: () => api.get<Wallet[]>("/wallets") }).catch(() => []);
 
+/** Looking is optional, so its button is the quiet one (sonner's cancel slot); a filled one is left for what the owner must do. */
+const viewButton = (href: string, navigate: NavigateFunction) => ({ cancel: { label: tNow("live.view"), onClick: () => void navigate(href) } });
+
 /** The catalog's words for a failure, and the way to where it is fixed, or else to the entry itself. */
 function failure(code: string | null, href: string, navigate: NavigateFunction) {
   const info = errorCodeInfo(code);
   const fix = info.fixIn;
   return {
     title: errorCodeText(info.code, getLocale()).title,
-    action: fix
-      ? { label: tNow(`help.errors.fixIn.${fix}`), onClick: () => void navigate(ERROR_FIX_PATH[fix]) }
-      : { label: tNow("live.view"), onClick: () => void navigate(href) },
+    button: fix ? { action: { label: tNow(`help.errors.fixIn.${fix}`), onClick: () => void navigate(ERROR_FIX_PATH[fix]) } } : viewButton(href, navigate),
   };
 }
 
@@ -69,7 +70,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
   const deposits = new Group<{ d: Deposit; strategy: string | null }>("deposit", GROUP_MS);
   const failures = new Group<Execution>("failure", GROUP_MS);
   const batches = new Map<string, number>();
-  const view = (href: string) => ({ label: tNow("live.view"), onClick: () => void navigate(href) });
+  const view = (href: string) => viewButton(href, navigate);
 
   async function deposit(d: Deposit) {
     // The strategy's own money from its other chain is news of a move, never of a deposit.
@@ -86,7 +87,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
           known ? formatUsd(items.reduce((n, i) => n + (i.d.usdValue ?? 0), 0)) : null,
           [...new Set(items.map((i) => chainShortName(i.d.chain)))].join(", "),
         ]),
-        action: view("/activity?type=deposit"),
+        ...view("/activity?type=deposit"),
       });
       return;
     }
@@ -98,7 +99,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       description: amount
         ? groupLine([`+${amount}`, d.usdValue !== null ? formatUsd(d.usdValue) : null, chainShortName(d.chain), strategy])
         : groupLine([tNow("live.depositUnknown", { chain: chainShortName(d.chain) }), strategy]),
-      action: view(`/activity?type=deposit&open=${d.id}`),
+      ...view(`/activity?type=deposit&open=${d.id}`),
     });
   }
 
@@ -119,7 +120,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
     ]);
     const href = `/activity?open=${b.id}`;
     if (out.kind === "bought") {
-      toast.success(bought, { id: `batch:${b.id}`, duration: INFO_MS, description: facts, action: view(href) });
+      toast.success(bought, { id: `batch:${b.id}`, duration: INFO_MS, description: facts, ...view(href) });
       return;
     }
     const f = failure(out.failed?.code ?? null, href, navigate);
@@ -127,7 +128,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       id: `batch:${b.id}`,
       duration: ERROR_MS,
       description: urgent(groupLine([tNow("activity.progress.bought", { bought: out.assets.length, total: out.total }), b.strategyName])),
-      action: f.action,
+      ...f.button,
     });
   }
 
@@ -139,7 +140,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
         id,
         duration: ERROR_MS,
         description: urgent(tNow("live.seeActivity")),
-        action: view("/activity?type=failed"),
+        ...view("/activity?type=failed"),
       });
       return;
     }
@@ -150,7 +151,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       id,
       duration: ERROR_MS,
       description: urgent(groupLine([tNow(`status.kind.${ex.kind}`), chainShortName(ex.chain), wallet])),
-      action: f.action,
+      ...f.button,
     });
   }
 
@@ -191,8 +192,8 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       (back ? toast.info : toast.success)(title, {
         id,
         duration: INFO_MS,
-        description: groupLine([route, cost ? tNow("activity.move.cost", { cost: formatMoveCost(cost.usd) }) : null, strategy]),
-        action: view(href),
+        description: groupLine([route, cost ? tNow("activity.move.cost", { cost: formatMoveCost(cost.usd) }) : null]),
+        ...view(href),
       });
       return;
     }
@@ -202,7 +203,7 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       id,
       duration: news === "needsYou" ? Infinity : ERROR_MS,
       description: urgent(groupLine([route, strategy])),
-      action: news === "needsYou" ? view(href) : f.action,
+      ...(news === "needsYou" ? view(href) : f.button),
     });
   }
 

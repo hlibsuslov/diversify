@@ -693,7 +693,7 @@ route("POST", "/withdraw", ({ body }) => {
   const free = freeRaw > 0n ? freeRaw : 0n;
   if (BigInt(body.amount) > free) {
     const spend = body.spendCommitted as { password?: string } | undefined;
-    if (!spend) throw new MockHttpError(409, "committed_funds", `Only ${free} (base units) is free on this wallet; the rest is credited to strategies`);
+    if (!spend) throw new MockHttpError(409, "committed_funds", "Less than that is free on this wallet; the rest is credited to strategies");
     if (!spend.password || spend.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
     if (db.settings.tradingMode !== "live") throw new MockHttpError(409, "paper_mode", "A paper withdrawal can't take money credited to strategies");
   }
@@ -824,7 +824,7 @@ function convertPlan(body: Json): ConvertPreview {
       return leg;
     };
     if (!row || amount <= 0n) return refuse("nothing_free", `The wallet holds no free ${info.symbol}`);
-    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Only ${row.free} base units of ${info.symbol} are free; ${amount} was asked`);
+    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Less ${info.symbol} is free than was asked`);
     const feeUsd = MOCK_FEE_USD(chain) * (same ? 1 : 2);
     leg.feeUsd = feeUsd;
     leg.feePct = Math.round((feeUsd / Math.max(usd, 0.01)) * 10_000) / 100;

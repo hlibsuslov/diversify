@@ -5,7 +5,6 @@ import { moveCost } from "@/features/activity/move-model";
 import { LaneProposalDialog } from "@/features/strategies/lane-proposal";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { isLaneProposal, useBridgeOps } from "@/hooks/use-bridges";
-import { useStrategies } from "@/hooks/use-strategies";
 import { useTokensOnChains } from "@/hooks/use-tokens";
 import { formatMoveCost } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -29,7 +28,6 @@ const closed = (): string[] => {
 export function LiveNotifications() {
   const t = useT();
   const ops = useBridgeOps();
-  const strategies = useStrategies();
   const [reviewing, setReviewing] = useState<BridgeOp | null>(null);
   const shown = useRef(new Set<string>());
   const waiting = (ops.data ?? []).filter(isLaneProposal);
@@ -55,7 +53,6 @@ export function LiveNotifications() {
           amount,
           `${chainShortName(op.sourceChain)} → ${chainShortName(op.destChain)}`,
           cost ? t("activity.move.cost", { cost: t("activity.move.about", { value: formatMoveCost(cost.usd) }) }) : null,
-          strategies.data?.find((s) => s.id === op.strategyId)?.name,
         ]),
         action: {
           label: t("strategies.laneProposal.review"),

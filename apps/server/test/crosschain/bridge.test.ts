@@ -214,7 +214,7 @@ describe("creating and approving: the owner's flag and plan", () => {
     await held;
     await stepping;
     expect(w.src.signed).toHaveLength(0);
-    expect(op(w, a.id).note).toMatch(/only 0 of/);
+    expect(op(w, a.id).note).toMatch(/only 0 USDC of/);
   });
 
   it("a balance read that hangs gives the wallet's turn back and signs nothing: the operation waits and checks again", async () => {
@@ -236,10 +236,10 @@ describe("creating and approving: the owner's flag and plan", () => {
     const a = await approved(w);
     w.free.amount = AMOUNT - 1n;
     const waiting = await stepOnce(w, a.id);
-    expect(waiting.note).toMatch(/only \d+ of \d+ USDC base units are free/);
+    expect(waiting.note).toMatch(/only [\d.,]+ \w+ of [\d.,]+ \w+ are free/);
     expect(w.src.signed).toHaveLength(0);
     w.free.amount = 0n;
-    expect((await stepOnce(w, a.id)).note).toMatch(/only 0 of/);
+    expect((await stepOnce(w, a.id)).note).toMatch(/only 0 USDC of/);
     w.free.amount = AMOUNT;
     w.clock.now += 60_000;
     await stepOnce(w, a.id);

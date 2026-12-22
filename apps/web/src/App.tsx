@@ -1,3 +1,4 @@
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { lazy, Suspense } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
@@ -94,9 +95,11 @@ function Gates() {
 
 function AppToaster() {
   const t = useT();
+  // On a wide screen the top right holds page actions (Home's "Release all"), and a pop-up may stay: it goes to the bottom there.
+  const wide = useMediaQuery("(min-width: 48rem)");
   return (
     <Toaster
-      position="top-right"
+      position={wide ? "bottom-right" : "top-right"}
       offset={{ top: 80 }}
       mobileOffset={{ top: 72 }}
       closeButton

@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import {
   CHAINS,
   NATIVE,
@@ -197,7 +198,10 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
       continue;
     }
     if (amount > available) {
-      refuse("exceeds_free", `Only ${available} base units of ${symbol ?? asset} are free${req.strategyId ? " in the pot" : ""}; ${amount} was asked`);
+      refuse(
+        "exceeds_free",
+        `Only ${coinText(app.store, chain, asset, available)} are free${req.strategyId ? " in the pot" : ""}; ${coinText(app.store, chain, asset, amount)} was asked`,
+      );
       continue;
     }
     if (usd === null) {
@@ -331,7 +335,7 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
       const lack = needed - (room > 0n ? room : 0n);
       canReceive = refused(
         "needs_coin",
-        `The wallet needs about ${lack} more base units of ${nativeMeta.symbol} for the network fees${rent > 0n ? " and the recipient's new token account" : ""}`,
+        `The wallet needs about ${coinText(app.store, chain, NATIVE, lack)} more for the network fees${rent > 0n ? " and the recipient's new token account" : ""}`,
       );
     }
   }

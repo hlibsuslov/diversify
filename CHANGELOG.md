@@ -15,7 +15,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   arrived on the other chain or came back, and failures in the error catalog's words with where to fix them. A move waiting for your
   approval keeps its pop-up until handled and opens from it. "View" opens that very item. Nothing is repeated by a reload or a second
   tab, and what you just did on screen is not announced back.
-- Closing a strategy and converting never print raw base units for a coin whose decimals are unknown.
+- Closing a strategy and converting never print raw base units for a coin whose decimals are unknown; the server's refusals and
+  a move's notes give amounts with the coin too.
+- "View" is a quiet button (only "Review" and a fix are filled); on a wide screen pop-ups are wider and sit at the bottom right,
+  clear of page actions.
+- The chain filter of Activity finds a buy under the chain it was bought on.
 
 ### Added (moves in Activity)
 

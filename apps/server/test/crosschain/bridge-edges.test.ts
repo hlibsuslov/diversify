@@ -336,7 +336,7 @@ describe("the purchase at its edges", () => {
     await stepOnce(v, b.id);
     const queued = await stepOnce(v, b.id);
     v.store.updateExecution(queued.buyExecutionId!, { status: "confirmed" });
-    expect((await stepOnce(v, b.id)).note).toMatch(/Bought: \? base units/);
+    expect((await stepOnce(v, b.id)).note).toBe("Bought");
   });
 
   it("reuses a purchase that already exists for the operation instead of queuing a second one", async () => {

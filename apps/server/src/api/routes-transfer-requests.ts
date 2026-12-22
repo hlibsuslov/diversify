@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import { randomUUID } from "node:crypto";
 import { CHAINS, NATIVE, TransferRequest, TransferRequestCreate, TransferRequestStatus, normalizeAsset } from "@diversify/shared";
 import { z } from "zod";
@@ -79,7 +80,7 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
       throw new HttpError(
         409,
         "not_free",
-        `Only ${free > 0n ? free : 0n} of ${a.asset} is free on the source wallet (base units); the rest belongs to pots or open operations`,
+        `Only ${coinText(app.store, from.chain, a.asset, free > 0n ? free : 0n)} is free on the source wallet; the rest belongs to pots or open operations`,
       );
     }
   }
@@ -96,7 +97,7 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
     throw new HttpError(
       409,
       "fee_not_free",
-      `The transfers and their network fees need ${coinNeeded} of the chain's coin (base units); only ${coinFree > 0n ? coinFree : 0n} of it is free on the source wallet`,
+      `The transfers and their network fees need ${coinText(app.store, from.chain, NATIVE, coinNeeded)}; only ${coinText(app.store, from.chain, NATIVE, coinFree > 0n ? coinFree : 0n)} of it is free on the source wallet`,
       "Top up the source wallet's coin, or move less of it.",
     );
   }

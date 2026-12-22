@@ -1392,7 +1392,8 @@ export class Store {
     if (!flat) {
       const where = ["1 = 1"];
       const p: string[] = [];
-      if (q.chain) where.push("s.chain = ?"), p.push(q.chain);
+      // A lane's batch was bought on its own chain (the plan names it); any other on the strategy's.
+      if (q.chain) where.push("COALESCE(json_extract(b.plan, '$.lane'), s.chain) = ?"), p.push(q.chain);
       if (q.strategyId) where.push("b.strategy_id = ?"), p.push(q.strategyId);
       if (q.type === "failed")
         where.push(

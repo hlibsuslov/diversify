@@ -1,3 +1,5 @@
+import type { Store } from "../db/store.ts";
+import { coinText } from "../engine/coin-text.ts";
 import {
   laneCoinAddress,
   StableCoin,
@@ -287,8 +289,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
-      if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
-      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
+      if (BigInt(target.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, target.assetIn);
+      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
       return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     });
   });
@@ -351,7 +353,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const e = await walletTurn(w.id, async () => {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
-      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, assetIn);
       const key = keyBuyer(app, req);
       const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
       assertSameMode(app, mode);
@@ -459,19 +461,19 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           throw new HttpError(
             409,
             "not_available",
-            `Only ${room.free + room.credited} of ${a} (base units) is on the wallet outside open buys and transfers; ${room.free} of it is free`,
+            `Only ${coinText(app.store, w.chain, a, room.free + room.credited)} is on the wallet outside open buys and transfers; ${coinText(app.store, w.chain, a, room.free)} of it is free`,
             "Wait for the open operations to settle, or send less.",
           );
         }
-        if (!spendCommitted) throw committedFunds(room.free, a);
+        if (!spendCommitted) throw committedFunds(app.store, w.chain, room.free, a);
       }
       if (committedFee > 0n) {
-        if (!spendCommitted) throw feeNotFree(room);
+        if (!spendCommitted) throw feeNotFree(app.store, w.chain, room);
         if (committedFee > room.feeCredited) {
           throw new HttpError(
             409,
             "not_available",
-            `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free, and only ${room.feeCredited} is on the wallet outside open operations`,
+            `The network fee needs ${coinText(app.store, w.chain, NATIVE, room.feeShort)} more than is free, and only ${coinText(app.store, w.chain, NATIVE, room.feeCredited)} is on the wallet outside open operations`,
             "Top up the wallet's coin, or wait for the open operations to settle.",
           );
         }
@@ -482,7 +484,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
             409,
             "paper_mode",
             "A paper withdrawal can't take money credited to strategies: it would leave the books without money the wallet still holds",
-            `Send at most the free ${room.free} (base units).`,
+            `Send at most the free ${coinText(app.store, w.chain, a, room.free)}.`,
           );
         }
       }
@@ -608,19 +610,19 @@ export async function roomOf(
   return { free, credited: own.credited, feeShort, feeCredited: coin.credited, feeReserve: reserve };
 }
 
-const feeNotFree = (room: { feeShort: bigint }): HttpError =>
+const feeNotFree = (store: Store, chain: ChainKey, room: { feeShort: bigint }): HttpError =>
   new HttpError(
     409,
     "fee_not_free",
-    `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free on this wallet; the rest of the coin is credited to strategies`,
+    `The network fee needs ${coinText(store, chain, NATIVE, room.feeShort)} more than is free on this wallet; the rest of the coin is credited to strategies`,
     "Top up the wallet's coin, or (owner, live mode) confirm paying the fee from strategies' coin with the master password (spendCommitted).",
   );
 
-const committedFunds = (free: bigint, asset: string): HttpError =>
+const committedFunds = (store: Store, chain: ChainKey, free: bigint, asset: string): HttpError =>
   new HttpError(
     409,
     "committed_funds",
-    `Only ${free} of ${asset} (base units) is free on this wallet; the rest is credited to strategies or owed to their lanes`,
+    `Only ${coinText(store, chain, asset, free)} is free on this wallet; the rest is credited to strategies or owed to their lanes`,
     "Send at most the free amount, or (owner, live mode) confirm taking the rest with the master password (spendCommitted).",
   );
 
