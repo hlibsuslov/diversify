@@ -38,6 +38,7 @@ import { chainShortName } from "@/features/wallets/chain-names";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
@@ -257,7 +258,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     if (rows.every((r) => r.token === CASH)) return fail(t("baskets.dialog.addOne"));
     if (!name.trim()) return fail(t("baskets.dialog.nameNeeded"));
     const parsed = BasketInput.safeParse(basketPayload(form));
-    if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
+    if (!parsed.success) return fail(serverText(parsed.error.issues[0]?.message) ?? t("strategies.errors.checkForm"));
     submitting.current = true;
     try {
       await save.mutateAsync({ id: editing?.id, input: parsed.data });

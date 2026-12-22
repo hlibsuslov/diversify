@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, NATIVE, type Deposit, type Settings, type StreamEvent } from "@diversify/shared";
 import { tNow } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { qk } from "@/lib/query-keys";
 
 export type StreamStatus = "connecting" | "open" | "closed";
@@ -82,7 +83,7 @@ export function useLiveStream() {
           if (ex.status === "failed" && !seenFailures.has(key)) {
             seenFailures.add(key);
             toast.error(tNow("live.executionFailed"), {
-              description: ex.error ?? tNow("live.seeActivity"),
+              description: serverText(ex.error) ?? tNow("live.seeActivity"),
               action: { label: tNow("live.view"), onClick: () => void navigate("/activity?type=failed") },
             });
           }

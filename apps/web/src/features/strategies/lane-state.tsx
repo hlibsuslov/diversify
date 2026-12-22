@@ -3,6 +3,7 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { owedStatus } from "./lane-model";
 import { Heading } from "./strategy-ui";
 
@@ -18,7 +19,7 @@ export function OwedLine({ wait, chain, showSource }: { wait: LaneWait; chain: C
         ? t("strategies.lanes.never")
         : status === "ready"
           ? // Within the fee limit, but it moves when the lane needs it (its next buy, its minimum batch) and transfers are on: the reason says which.
-            wait.reason || t("strategies.lanes.ready")
+            serverText(wait.reason) || t("strategies.lanes.ready")
           : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
       {showSource && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
     </p>

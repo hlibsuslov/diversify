@@ -9,6 +9,7 @@ import { ErrorState } from "@/components/common/states";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDateTime, formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { Widget, WidgetEmpty, WidgetLink, WidgetLoading } from "./widget-parts";
 
@@ -24,7 +25,7 @@ function PotRow({ strategy: s }: { strategy: Strategy }) {
   const t = useT();
   const pot = s.state.potUsd ?? 0;
   const floor = floorOf(s);
-  const reason = s.enabled ? s.state.waitingReason : null;
+  const reason = s.enabled ? serverText(s.state.waitingReason) : null;
   const note = !s.enabled
     ? t("home.pots.paused")
     : (reason ??

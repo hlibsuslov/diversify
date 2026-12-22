@@ -13,6 +13,7 @@ import { useCrossChainPreview } from "@/hooks/use-crosschain";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatPct, formatUsd, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 
 /** Compares ways to put money into a tokenized share across chains. Read-only: nothing is sent, signed or approved. */
@@ -131,12 +132,12 @@ function PreviewResult({ result }: { result: CrossChainPreview }) {
       {result.recommended && (
         <p className="text-sm">
           <span className="font-medium">{t("settings.crossChain.preview.recommended")}: </span>
-          {t(`settings.crossChain.preview.kind.${result.recommended.kind}`)}. {result.recommended.reason}
+          {t(`settings.crossChain.preview.kind.${result.recommended.kind}`)}. {serverText(result.recommended.reason)}
         </p>
       )}
       {result.notes.map((n) => (
         <p key={n} className="text-xs text-muted-foreground">
-          {n}
+          {serverText(n)}
         </p>
       ))}
     </div>
@@ -153,7 +154,7 @@ function RouteCard({ option: o, recommended }: { option: RouteOption; recommende
         <Badge variant={status === "canRun" ? "success" : status === "planOnly" ? "warning" : "neutral"}>{t(`settings.crossChain.preview.${status}`)}</Badge>
         {recommended && <Badge variant="info">{t("settings.crossChain.preview.recommended")}</Badge>}
       </div>
-      <p className="text-sm text-muted-foreground">{o.label}</p>
+      <p className="text-sm text-muted-foreground">{serverText(o.label)}</p>
       <dl className="grid grid-cols-3 gap-2 text-sm">
         <div>
           <dt className="text-xs text-muted-foreground">{t("settings.crossChain.preview.cost")}</dt>
@@ -168,7 +169,11 @@ function RouteCard({ option: o, recommended }: { option: RouteOption; recommende
           <dd className="tabular-nums">{o.operations}</dd>
         </div>
       </dl>
-      {[...o.blockers, ...o.needs.map((n) => `${t("settings.crossChain.preview.needs")}: ${n}`), ...o.risks].map((line) => (
+      {[
+        ...o.blockers.map((b) => serverText(b)),
+        ...o.needs.map((n) => `${t("settings.crossChain.preview.needs")}: ${serverText(n)}`),
+        ...o.risks.map((r) => serverText(r)),
+      ].map((line) => (
         <p key={line} className="text-xs text-muted-foreground">
           {line}
         </p>

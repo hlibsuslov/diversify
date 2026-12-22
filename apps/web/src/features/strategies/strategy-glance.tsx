@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useAddressBook } from "@/hooks/use-address-book";
 import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { deliveryTargets } from "./lane-model";
 import { potProgress } from "./overview-model";
@@ -121,7 +122,7 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
       </div>
       {s.enabled && s.state.waitingReason && (
         <span className="self-start">
-          <WaitingReason reason={s.state.waitingReason} />
+          <WaitingReason reason={serverText(s.state.waitingReason)} />
         </span>
       )}
     </div>

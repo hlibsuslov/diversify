@@ -13,6 +13,7 @@ import { checkAddress } from "@/lib/address-check";
 import { NO_FRESH_ADDRESS, type FreshAddress, type RecipientChoice } from "./convert-model";
 import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 
 /** One recipient: a native radio button (all of them share `name`), its row the label, so the keyboard and screen readers get it for free. */
@@ -204,7 +205,7 @@ function PlanLeg({
         <Notice
           contentRole="alert"
           tone="danger"
-          title={t("convert.refused", { reason: leg.check.reason ?? leg.check.code ?? "" })}
+          title={t("convert.refused", { reason: serverText(leg.check.reason) ?? leg.check.code ?? "" })}
           actions={
             onLeaveOut && (
               <Button type="button" variant="ghost" size="xs" onClick={() => onLeaveOut(leg.asset)}>
@@ -218,7 +219,7 @@ function PlanLeg({
       {leg.warnings.map((w) => (
         <p key={w} className="flex items-start gap-1.5 text-xs text-warning">
           <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          {w}
+          {serverText(w)}
         </p>
       ))}
     </li>
@@ -276,15 +277,17 @@ export function PlanSummary({ plan, onLeaveOut }: { plan: ConvertPreview; onLeav
           })}
         </p>
       )}
-      {!r.canReceive.ok && <Notice role="alert" tone="danger" title={t("convert.cannotReceive", { reason: r.canReceive.reason ?? r.canReceive.code ?? "" })} />}
+      {!r.canReceive.ok && (
+        <Notice role="alert" tone="danger" title={t("convert.cannotReceive", { reason: serverText(r.canReceive.reason) ?? r.canReceive.code ?? "" })} />
+      )}
       {r.warnings.map((w) => (
         <p key={w} className="flex items-start gap-1.5 text-sm text-warning">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          {w}
+          {serverText(w)}
         </p>
       ))}
       {plan.blockers.map((b) => (
-        <Notice key={b.code} role="alert" tone="danger" title={`${b.message}.`} detail={b.nextAction} />
+        <Notice key={b.code} role="alert" tone="danger" title={serverText(b.message)} />
       ))}
       {plan.signs && plan.mode === "live" ? (
         <p className="text-sm text-muted-foreground">{t("convert.live")}</p>

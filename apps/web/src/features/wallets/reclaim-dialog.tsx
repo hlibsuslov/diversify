@@ -24,6 +24,7 @@ import { useSettings } from "@/hooks/use-settings";
 import { useCloseTokenAccounts, useTokenAccounts, useTrackedExecutions } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { closableAccounts, summarizeSelection } from "./reclaim";
 
 interface Props {
@@ -278,7 +279,7 @@ function ReclaimProgress({ wallet, result }: { wallet: Wallet; result: CloseToke
               <ExecutionStatusBadge status={e.status} />
             </div>
             {(e.status === "failed" || e.status === "skipped") && e.error && (
-              <p className="text-sm text-danger [overflow-wrap:anywhere]">{t("wallets.reclaim.failedBecause", { reason: e.error })}</p>
+              <p className="text-sm text-danger [overflow-wrap:anywhere]">{t("wallets.reclaim.failedBecause", { reason: serverText(e.error) })}</p>
             )}
           </li>
         ))}

@@ -16,6 +16,7 @@ import { useStrategyPreview } from "@/hooks/use-strategies";
 import { dexName } from "@/lib/chains";
 import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import type { BatchPreview } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { previewSections, type PlanData } from "./lane-model";
@@ -38,7 +39,7 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
         <span className="font-medium tabular-nums">{formatUsd(leg.usdValue)}</span>
       </div>
       {leg.error ? (
-        <p className="text-sm wrap-anywhere text-danger">{leg.error}</p>
+        <p className="text-sm wrap-anywhere text-danger">{serverText(leg.error)}</p>
       ) : q ? (
         <div className="flex min-w-0 flex-col gap-2">
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
@@ -81,7 +82,9 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
       )}
       {/* The executor's own checks on this quote: a leg it would hold back says so, with the reason. */}
       {leg.check && !leg.check.ok && !leg.error && (
-        <p className="text-xs wrap-anywhere text-warning">{t("strategies.preview.heldBack", { reason: leg.check.reason ?? leg.check.code ?? "" })}</p>
+        <p className="text-xs wrap-anywhere text-warning">
+          {t("strategies.preview.heldBack", { reason: serverText(leg.check.reason) ?? leg.check.code ?? "" })}
+        </p>
       )}
       <ExpandableDetails
         summary={
@@ -186,7 +189,7 @@ function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strate
                 : t("strategies.preview.notYetCalm")}
               {plan.waitingReason && !marketClosed && (
                 <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
-                  <span className="block font-mono text-xs wrap-anywhere text-muted-foreground">{plan.waitingReason}</span>
+                  <span className="block font-mono text-xs wrap-anywhere text-muted-foreground">{serverText(plan.waitingReason)}</span>
                 </ExpandableDetails>
               )}
             </AlertDescription>

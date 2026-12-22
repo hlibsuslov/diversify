@@ -19,6 +19,7 @@ import { Modal } from "@/components/common/modal";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatDateTime } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { errorCodeText } from "./error-code-text";
 import { FAMILY_ICON } from "./error-look";
@@ -75,7 +76,7 @@ export function ErrorNotice({
   const text = errorCodeText(info.code, locale);
   const Icon = FAMILY_ICON[info.family];
   // An error no rule knows says more in its own words than "Unrecognised error".
-  const title = info.code === UNKNOWN_ERROR_CODE && details[0] ? details[0] : text.title;
+  const title = info.code === UNKNOWN_ERROR_CODE && details[0] ? serverText(details[0]) : text.title;
 
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);

@@ -19,6 +19,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
@@ -215,7 +216,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
               className="ms-auto min-w-0 max-w-full open:basis-full"
               summaryClassName="ml-auto w-fit max-w-full"
             >
-              <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{state.waitingReason}</p>
+              <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{serverText(state.waitingReason)}</p>
             </ExpandableDetails>
           )}
         </div>

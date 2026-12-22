@@ -99,7 +99,8 @@ function fromStandard(wallet: StandardWallet): SolanaWallet | null {
         address: account.address,
         async signMessage(message) {
           const [signed] = await signer.signMessage({ account, message });
-          if (!signed) throw new Error("The wallet returned no signature.");
+          // Without a message: the sign-in screen has its own words for a wallet that said nothing.
+          if (!signed) throw new Error();
           return signed.signature;
         },
       };

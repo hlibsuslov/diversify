@@ -20,6 +20,7 @@ import {
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { familyLabel, type DeliveryFamily } from "./lane-model";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
@@ -390,6 +391,6 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   });
   if (parsed.success) return { input: parsed.data, errors };
   // Defensive: surface anything the shared schema rejects that the checks above did not catch.
-  errors.name = errors.name ?? parsed.error.issues[0]?.message ?? tNow("strategies.errors.checkForm");
+  errors.name = errors.name ?? serverText(parsed.error.issues[0]?.message) ?? tNow("strategies.errors.checkForm");
   return { input: null, errors };
 }

@@ -5,6 +5,7 @@ import { useDepositSplit } from "@/hooks/use-activity";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatDateTime, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 
 /** What a part waits for or is: its status, then the engine's reason or the time of the next buy. */
 function PartStatus({ part, min }: { part: DepositPart; min: number | null }) {
@@ -15,7 +16,7 @@ function PartStatus({ part, min }: { part: DepositPart; min: number | null }) {
         ? t("activity.split.ignored", { min: formatUsd(min) })
         : t("activity.split.ignoredNoMin")
       : t(`activity.split.${part.status}`);
-  const detail = part.nextAt ? t("activity.split.nextAt", { at: formatDateTime(part.nextAt) }) : part.reason;
+  const detail = part.nextAt ? t("activity.split.nextAt", { at: formatDateTime(part.nextAt) }) : serverText(part.reason);
   return (
     <p className="text-xs text-muted-foreground">
       {status}

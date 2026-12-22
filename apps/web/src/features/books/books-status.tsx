@@ -15,6 +15,7 @@ import { useBooks, useRepair } from "@/hooks/use-books";
 import { useLookups } from "@/hooks/use-lookups";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { ACTION_ROUTE, claimed, groupStuck, needsAttention } from "./books-model";
 
 /** Whether every strategy's money adds up, in a few words. */
@@ -258,7 +259,7 @@ function SettleDialog({ item, onClose }: { item: Settling; onClose: () => void }
             ...(seen === "absent" ? { expiredVerified: item.ids } : {}),
             ...(seen === "sent" ? { sentVerified: item.ids } : {}),
           });
-          if (done.applied === 0) throw new Error(done.skipped[0]?.reason ?? t("common.unknownError"));
+          if (done.applied === 0) throw new Error(serverText(done.skipped[0]?.reason) ?? t("common.unknownError"));
           toast.success(t("books.settle.done"));
         } catch (err) {
           setFailure(err instanceof Error ? err.message : t("common.unknownError"));
