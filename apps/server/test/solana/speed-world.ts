@@ -22,6 +22,7 @@ import {
   RpcError,
   simulation,
   tokenEntry,
+  TOKEN_PROGRAM,
   USDC,
   WSOL,
 } from "./helpers.ts";
@@ -53,6 +54,8 @@ export interface SpeedOptions {
   jupiterMs?: number;
   /** Money of an earlier batch too small for a buy, kept for a token: the scheduler looks at it every 5 s. */
   kept?: boolean;
+  /** Token accounts of the wallet, with the deposit scan running beside the batch, and what the node takes a second before it answers 429. */
+  scan?: { accounts: number; nodePerSecond: number };
 }
 export interface SpeedResult {
   /** Jupiter requests by kind ("quote", "swap", "order", "search"), of the whole batch. */
@@ -66,6 +69,10 @@ export interface SpeedResult {
   confirmed: number;
   /** Most RPC requests in any 10 seconds, all methods and one method. */
   rpcPeak: { all: number; method: number };
+  /** With `scan`: requests the node refused (429), scans that went through, and the longest time without one, s. */
+  limited: number;
+  scans: number;
+  longestWithoutScan: number;
   sent: string[];
   app: App;
 }
@@ -116,6 +123,8 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const chain = new Map<string, { at: number; tx: unknown }>();
   const rate = o.metisRate ?? 1;
   const jupiter: Record<string, number> = {};
+  let limited = 0;
+  const scannedAt: number[] = [];
   const rpcAt: { at: number; method: string }[] = [];
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -145,7 +154,14 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const rpc = {
     getBalance: () => rpcContext(LAMPORTS),
     getTokenAccountsByOwner: ([, filter]: unknown[]) => {
-      const mint = (filter as { mint?: string }).mint!;
+      const { mint, programId } = filter as { mint?: string; programId?: string };
+      if (programId) {
+        const own = programId === TOKEN_PROGRAM ? Array.from({ length: o.scan?.accounts ?? 0 }, (_, i) => addr(150 + i)) : [];
+        return rpcContext(
+          own.map((pubkey) => ({ pubkey, account: { data: ["", "base64"], executable: false, lamports: 1, owner: programId, rentEpoch: 0, space: 0 } })),
+        );
+      }
+      if (!mint) return rpcContext([]);
       return rpcContext([{ pubkey: addr(30), account: parsedTokenAccount({ mint, owner: wallet, amount: balances.get(mint) ?? 0n }) }]);
     },
     getAccountInfo: ([key]: unknown[]) => rpcContext(key === USDC || key === WSOL || mints.has(key as string) ? parsedMint() : null),
@@ -160,6 +176,8 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
           (chain.get(s)?.at ?? Infinity) <= Date.now() ? { slot: 10, confirmations: 1, err: null, confirmationStatus: "confirmed" } : null,
         ),
       ),
+    getSignaturesForAddress: () => [],
+    getSlot: () => 10 + Math.floor(Date.now() / 400),
     getTransaction: ([s]: unknown[]) => chain.get(s as string)?.tx ?? null,
   };
   const mints = new Set(Array.from({ length: o.buys }, (_, i) => tokenOf(i)));
@@ -179,6 +197,10 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       const body = JSON.parse(String(init.body)) as { id: number; method: string; params: unknown[] };
       rpcAt.push({ at: Date.now(), method: body.method });
       await wait(RPC_MS);
+      if (o.scan && rpcAt.filter((r) => r.at > Date.now() - RPC_MS - 1_000).length > o.scan.nodePerSecond) {
+        limited++;
+        return json({ jsonrpc: "2.0", id: body.id, error: { code: -32005, message: "Too many requests" } }, 429);
+      }
       if (body.method === "simulateTransaction") {
         const m = await moves(String(body.params[0]));
         const held = balances.get(m.spend) ?? 0n;
@@ -317,6 +339,15 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   Object.assign(app.executor, { clock: new StepClock(() => Date.now()) });
   app.executor.start();
   app.scheduler.start();
+  if (o.scan) {
+    const tick = app.monitor.tick.bind(app.monitor);
+    vi.spyOn(app.monitor, "tick").mockImplementation(async (...args) => {
+      const r = await tick(...args);
+      if (r.ok) scannedAt.push(Date.now());
+      return r;
+    });
+    app.monitor.start();
+  }
   const want = o.buys * (o.forward === false ? 1 : 2);
   const rows = () => app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => e.kind !== "gas_topup");
   const done = () => rows().filter((e) => e.status === "confirmed").length;
@@ -327,6 +358,8 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const seconds = (Date.now() - started) / 1000;
   app.executor.stop();
   app.scheduler.stop();
+  app.monitor.stop();
+  const marks = [started, ...scannedAt, started + seconds * 1000];
   vi.useRealTimers();
   const timings = (app.store.db.prepare("SELECT data FROM events WHERE type = 'executor.timing'").all() as { data: string }[]).map(
     (r) => JSON.parse(r.data) as { kind: string; timing: StepTiming },
@@ -344,6 +377,9 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     forwardTimes: timings.filter((t) => t.kind === "forward").map((t) => t.timing),
     confirmed: done(),
     rpcPeak: { all: peak(() => true), method: Math.max(0, ...[...new Set(rpcAt.map((r) => r.method))].map((m) => peak((x) => x === m))) },
+    limited,
+    scans: scannedAt.length,
+    longestWithoutScan: Math.max(...marks.slice(1).map((t, i) => t - marks[i]!)) / 1000,
     sent,
     app,
   };

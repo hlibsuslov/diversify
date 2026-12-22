@@ -164,7 +164,8 @@ export interface ChainDriver {
   readonly rebroadcastMs?: number;
   /**
    * How soon to look again at a transaction in flight, in ms, on a chain that confirms faster than the engine's idle tick. Shared by all
-   * the chain's transactions in flight together, so it also bounds the requests. Absent: the idle tick.
+   * the chain's transactions in flight together, so it also bounds the requests. Absent: the idle tick; the driver may
+   * withdraw it for a while (its node is rate limiting), so it is read at every look.
    */
   readonly pollMs?: number;
   /**

@@ -90,6 +90,21 @@ const ownSwap = (slot: number) =>
   });
 
 describe("scanDeposits", () => {
+  it("asks for a wallet with many token accounts at no more than 10 requests a second, what a free node takes", async () => {
+    const at: number[] = [];
+    const noted =
+      <T>(answer: T) =>
+      () => (at.push(performance.now()), answer);
+    const accounts = Array.from({ length: 11 }, (_, i) => ({
+      pubkey: addr(200 + i),
+      account: { data: ["", "base64"], executable: false, lamports: 1, owner: TOKEN_PROGRAM, rentEpoch: 0, space: 165 },
+    }));
+    mockNetwork({ rpc: { getTokenAccountsByOwner: noted(rpcContext(accounts)), getSignaturesForAddress: noted([]) } });
+    await driver().scanDeposits(WALLET, encodeCursor({ height: 10n, sigs: {} }), 100n);
+    expect(at.length).toBeGreaterThanOrEqual(14);
+    expect(Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + 1_000).length))).toBeLessThanOrEqual(10);
+  });
+
   // Production (NODE_ENV=production, as in the Docker image) gets SolanaError messages without the server's text: "Solana error #-32020".
   it.each(["test", "production"])(
     "a cursor older than the node's history: the scan goes on from the cursor's height instead of failing forever (NODE_ENV=%s)",

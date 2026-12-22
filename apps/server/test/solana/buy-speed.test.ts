@@ -29,6 +29,16 @@ describe("a batch of 16 buys and their forwards", () => {
         expect(r.rpcPeak.method).toBeLessThan(40);
       }, 120_000);
 
+  it("leaves room for the deposit scan on one small endpoint (10 requests a second)", async () => {
+    const r = await runBatch({ keyed: true, buys: 16, scan: { accounts: 22, nodePerSecond: 10 } });
+    const said = `${r.seconds} s, ${r.scans} scans, ${r.longestWithoutScan} s without one, ${r.limited} of ${r.rpcTotal} refused`;
+    if (process.env.SPEED_OUT) appendFileSync(process.env.SPEED_OUT, `scan beside it: ${said}\n`);
+    expect(r.confirmed).toBe(32);
+    expect(r.limited, said).toBeLessThanOrEqual(3);
+    expect(r.longestWithoutScan, said).toBeLessThan(30);
+    expect(r.seconds, said).toBeLessThan(230);
+  }, 120_000);
+
   it("asks for no second quote on a slow Jupiter: the fee is estimated before the quote, not while it ages", async () => {
     const r = await runBatch({ keyed: false, buys: 6, jupiterMs: 3_000 });
     expect(r.confirmed).toBe(12);
