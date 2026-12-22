@@ -1,5 +1,6 @@
 export * from "./chains.ts";
 export * from "./amount.ts";
+export * from "./asset-catalog.ts";
 export * from "./api.ts";
 export * from "./destination-icon.ts";
 export * from "./sources.ts";
