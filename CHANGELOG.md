@@ -35,7 +35,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - **A token only one venue fills waits for that venue's smallest order** (Ondo on Solana: $1 at Jupiter's order venue) and keeps its own share
   in the pot, with how much is there of how much is needed, instead of being refused again and again. The other assets are bought as
-  usual. ADR 0013.
+  usual; a rotation, an edit of other weights or a second deposit coin doesn't disturb the wait. ADR 0013.
+- **A daily cap that leaves less than such an order for today** makes the buy wait for the next UTC day instead of setting the token aside.
+- **Deposit scans no longer trip a small Solana node's rate limit**: background requests start 125 ms apart, and after a 429 the engine asks
+  less often for 5 minutes.
 - **Measuring liquidity on Solana takes about 40% fewer Jupiter requests.** The order venue was asked for an order in nobody's name and always
   refused ("Winning quote has no transaction"); it is no longer asked.
 - **Jupiter's order venue is asked only where it can win**: not when the ordinary route of a coin already pays our own fresh price within

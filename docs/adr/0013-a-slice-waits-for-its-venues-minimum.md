@@ -22,18 +22,23 @@ $1 up. Before, such a slice was refused by the price checks and tried again afte
 
 ## Decision
 
-1. **A slice waits** when its token has a venue with a smallest order (`minBuyOf`), that venue is on, the slice is below it, and the
-   token's other routes are known not to fill it within the strategy's price impact limit. The other assets are bought as usual.
-2. **Known means** a measurement up to 24 h old, or a refusal of the token's last buy up to 24 h old, whichever is newer. With neither, the
-   slice is tried as before, and its refusal is what is then known. After a day it is tried again. Missing data never holds money.
-3. **The share stays the token's** in every execution mode and under either policy for unavailable funds: a credit in the strategy's pot,
-   kept for the token, like a leg held for its fee. It counts as held for catch-up. The wait says how much is there of how much is needed.
-4. **The hold ends** when the money reaches the minimum, another route fills it, the venue is turned off, or the strategy can't use the venue
-   (it forwards only directly, or a cap of the owner's is under the minimum).
-5. **Margin.** A slice is planned from 5% above the minimum ($1.05): the venue values the order by its own price, and money in another
-   stablecoin is converted first. What a conversion gave back is bought from 2% above it ($1.02). Each input asset is a swap of its own and
-   has to reach the minimum by itself. A slice cut for a thin token (ADR 0004, 0008) is not cut below it.
-6. Holding only decides whether to wait. A buy still needs a fresh quote that passes every check.
+**The rule.** When the only venue that fills a token takes no order under $1, the token's share of each deposit is kept for it in the pot
+until it makes up such an order, and the other assets are bought as usual. The money is never held on a guess, never goes to another
+token, and is spent as soon as it is enough or another way to buy the token opens.
+
+How the engine applies it:
+
+- **Per token and coin.** Every coin a deposit came in is a swap of its own, so only the part under the minimum waits; what is already kept
+  counts towards it. Idle money stays under the sum of those minimums (a test with random coins, weights and deposits holds it to that).
+- **Known** means a measurement, or a refused buy of about this size or smaller under at least this strategy's limit, up to 24 h old. With
+  neither, the slice is tried. A refusal for the share-price premium says nothing about the route.
+- **Kept while owed.** Through a rotation, as long as any of its baskets lists the token, and through an edit of the basket, as long as the
+  token's own weight stays. Another wallet or policy for unavailable funds frees it.
+- **It ends** when the money is enough, another route fills it, the venue is turned off, the strategy can't use the venue (it forwards only
+  directly) or a cap of the owner's is under the minimum. When what is left of today's cap is under it, the buy waits for the next UTC day.
+- **Margin.** Planned from $1.05: the venue values the order by its own price, and other stablecoins are converted first. What a conversion
+  gave back is bought from $1.02. A slice cut for a thin token (ADR 0004, 0008) is not cut below it.
+- A buy still needs a fresh quote that passes every check.
 
 ## Consequences
 

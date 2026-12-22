@@ -148,9 +148,21 @@ Measured with a simulated clock, a fake Jupiter (250 ms) and a fake chain that l
 A stock the order venue may fill still costs that request, so a basket of stocks gains less. The requests that are left are the floor: a
 fresh quote, a build and the fee.
 
-A Solana transaction in flight is looked at every 500 ms for its first 15 s, shared by all wallets, then at the normal tick. In the run
-above that is 731 requests instead of 485, at most 70 in 10 s and 32 of one method; a public node allows 100 and 40. The resend interval
-and the expiry checks are unchanged, and a failed look still waits 5 s.
+A Solana transaction in flight is looked at every 500 ms for its first 15 s, shared by all wallets, then at the normal tick. A look is one
+status request for all wallets; the block height is read only when a blockhash could be over. In the run above that is 540 requests
+instead of 485, at most 66 in 10 s and 32 of one method; a public node allows 100 and 40. The resend interval and the expiry checks are
+unchanged, and a failed look still waits 5 s. An order the venue lands keeps the normal tick. For 5 minutes after a node answers 429 the
+quick looks stop and its requests start 110 ms apart.
+
+Deposit scans tripped the limit on an idle engine: a scan is one request per token account, sent 25 a second, and the smallest Helius plan
+takes 10 ([rate limits](https://www.helius.dev/docs/billing/rate-limits), 2026-12-22). They were slowed only for 5 minutes after each
+429, then sped up into the next one. Background requests now always start 125 ms apart. The batch above beside a scan of 22 accounts, on a
+node that takes 10 a second:
+
+| | refused | longest time without a scan | batch |
+|---|---|---|---|
+| before | 121 of 1313 | 66 s | 261 s |
+| now | 1 of 1031 | 10 s | 215 s |
 
 ## Connections hints (built: option 1, without the link from a rate-limited batch)
 
