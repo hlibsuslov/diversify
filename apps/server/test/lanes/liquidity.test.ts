@@ -161,6 +161,27 @@ describe("liquidityCapUsd", () => {
   });
 });
 
+describe("a stock quoted without a current share price", () => {
+  /** Quoted both ways, its status replaced because nothing says what the share costs now. */
+  const night = (usd: number, cost: number, status: Size["status"] = "MARKET_CLOSED"): Size => ({ ...size(usd, cost), status });
+
+  it("keeps its profile: what it costs at each size was quoted", () => {
+    for (const status of ["MARKET_CLOSED", "REFERENCE_PRICE_UNAVAILABLE"] as const) {
+      const t = assessed([night(10, 0.1, status), night(100, 0.2, status)]);
+      const p = liquidityProfile("solana", "T", t, { now: NOW, buyUsd: 10, stock: true });
+      expect(p, status).toMatchObject({ grade: "deep", comfortableUsd: 100, buyCostPct: 0.05, session: "closed" });
+    }
+  });
+
+  it("is still cut to its measured depth (ADR 0004)", () => {
+    expect(liquidityCapUsd(assessed([night(10, 0.4), night(100, 2.4), night(1_000, 15.6)]), 1_000, 5, NOW)).toBe(100);
+  });
+
+  it("a venue that is shut itself quotes nothing: still closed", () => {
+    expect(liquidityProfile("solana", "T", assessed([size(10, null, "MARKET_CLOSED")]), { now: NOW, buyUsd: 10 }).grade).toBe("closed");
+  });
+});
+
 describe("transient statuses are not 'no liquidity'", () => {
   it("grades a size the venue didn't answer as unknown, and a token that can't fill as none", () => {
     expect(liquidityProfile("solana", "T", assessed([size(10, 0.1), size(100, null, "PROVIDER_UNAVAILABLE")]), { now: NOW, buyUsd: 100 }).grade).toBe(

@@ -122,6 +122,13 @@ function StockSection({ token }: { token: Token }) {
           <AlertDescription>{t("tokens.dialog.halted")}</AlertDescription>
         </Alert>
       )}
+      {s.unlistedSince && (
+        <Alert variant="warning" icon={<TriangleAlertIcon />}>
+          <AlertDescription className="break-words">
+            {t("tokens.dialog.unlisted", { date: formatDate(s.unlistedSince) })} {s.movedTo && t("tokens.dialog.movedTo", { address: s.movedTo })}
+          </AlertDescription>
+        </Alert>
+      )}
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border">
         <Metric
           label={t("tokens.dialog.sharePrice")}

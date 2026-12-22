@@ -4,13 +4,14 @@
  * Tested on its own (test/basket-liquidity.test.ts).
  */
 import { basketLiquidityAdvice, CASH, type ChainKey, type LiquidityAdvice, type Strategy } from "@diversify/shared";
+import { DEFAULT_BUY_USD } from "@/hooks/buy-context";
 import type { LiquidityToken, LiquidityView } from "@/hooks/use-liquidity";
 import { sizeText } from "@/components/common/liquidity-chip-model";
 import type { Translate } from "@/lib/i18n";
 import { rowKey, type WeightRow } from "./weight-math";
 
-/** A batch when no strategy says what its batches are. */
-export const DEFAULT_BATCH_USD = 100;
+/** A batch when no strategy says what its batches are: the buy every screen starts from. */
+export const DEFAULT_BATCH_USD = DEFAULT_BUY_USD;
 /** The server takes addresses of at least 20 characters; the native coin ("native") and the stablecoin share are not looked at. */
 const MIN_ADDRESS = 20;
 
@@ -22,7 +23,7 @@ export const usesBasket = (s: Strategy, basketId: string): boolean =>
 
 /**
  * A typical batch of the strategies that buy this basket: the largest of the batches their next buys are worked out for (`batches`,
- * from the engine) and of the smallest batch each waits for (a threshold schedule or a minimum batch). $100 without any, and for a
+ * from the engine) and of the smallest batch each waits for (a threshold schedule or a minimum batch). $5 without any, and for a
  * basket not saved yet.
  */
 export function typicalBatchUsd(strategies: readonly Strategy[], basketId: string | undefined, batches: readonly number[] = []): number {
@@ -33,15 +34,15 @@ export function typicalBatchUsd(strategies: readonly Strategy[], basketId: strin
   return amounts.length > 0 ? Math.max(...amounts) : DEFAULT_BATCH_USD;
 }
 
-/** The batch the person typed: null when it is not a positive number (the advice then waits, the chips look at $100). */
+/** The batch the person typed: null when it is not a positive number (the advice then waits, the chips look at $5). */
 export function parseBatch(text: string): number | null {
   const n = Number(text.trim().replace(",", "."));
   return text.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Each token row at its share of the batch. */
+/** Each token row at its share of the batch; one at 0% at an even share, as a token not weighed yet. */
 export function rowTokens(chain: ChainKey, rows: readonly WeightRow[], batchUsd: number): LiquidityToken[] {
-  return rows.filter(lookedAt).map((r) => ({ chain: r.chain ?? chain, address: r.token, buyUsd: (batchUsd * r.bps) / 10_000 }));
+  return rows.filter(lookedAt).map((r) => ({ chain: r.chain ?? chain, address: r.token, buyUsd: (batchUsd * (r.bps || 10_000 / rows.length)) / 10_000 }));
 }
 
 /**

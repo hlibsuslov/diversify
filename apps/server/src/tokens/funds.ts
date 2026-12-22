@@ -2,6 +2,7 @@ import { classifyListing, FUNDS_AS_OF, fundOf, type FundInfo, listingHold, type 
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import { cleanText, getText } from "./providers/http.ts";
+import { SourceTries } from "./source-health.ts";
 
 /**
  * Which stock tokens are funds, from Nasdaq Trader's directory of every US-listed security (its ETF column; free, about 1 MB, written
@@ -11,8 +12,8 @@ import { cleanText, getText } from "./providers/http.ts";
 export const FUND_DIRECTORY_URL = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt";
 const DIRECTORY_KEY = "funds.directory";
 const TRIED_KEY = "funds.triedAt";
-const TTL_MS = 24 * 3_600_000;
-const RETRY_MS = 6 * 3_600_000;
+export const FUNDS_TTL_MS = 24 * 3_600_000;
+export const FUNDS_RETRY_MS = 6 * 3_600_000;
 const HEADER = "Nasdaq Traded|Symbol|Security Name|Listing Exchange|Market Category|ETF|";
 /** 13,308 securities and 5,886 funds on 2026-12-22: a file far under that is cut or something else. */
 const MIN_LINES = 10_000;
@@ -52,8 +53,10 @@ interface Directory {
 export class FundDirectory {
   private store: Store;
   private bus: EventBus;
+  private readonly tries: SourceTries;
 
   constructor(store: Store, bus: EventBus) {
+    this.tries = new SourceTries(store);
     this.store = store;
     this.bus = bus;
   }
@@ -63,14 +66,21 @@ export class FundDirectory {
     return this.store.getKv<Directory>(DIRECTORY_KEY)?.at ?? FUNDS_AS_OF;
   }
 
+  /** When a good file was last read; null: never, the built-in list is used. */
+  readAt(): string | null {
+    return this.store.getKv<Directory>(DIRECTORY_KEY)?.at ?? null;
+  }
+
   /** Downloads the directory when the last good one is a day old. Never throws. */
   async refresh(): Promise<void> {
     const age = (at: string | null | undefined) => (at ? Date.now() - Date.parse(at) : Number.POSITIVE_INFINITY);
     const last = this.store.getKv<Directory>(DIRECTORY_KEY);
-    if (age(last?.at) < TTL_MS || age(this.store.getKv<string>(TRIED_KEY)) < RETRY_MS) return;
+    if (age(last?.at) < FUNDS_TTL_MS || age(this.store.getKv<string>(TRIED_KEY)) < FUNDS_RETRY_MS) return;
     this.store.setKv(TRIED_KEY, new Date().toISOString());
     const res = await getText(FUND_DIRECTORY_URL, "nasdaqtrader", 60_000);
     const refused = res.ok ? this.accept(res.data, last) : res.error;
+    if (refused) this.tries.failed("funds", refused);
+    else this.tries.good("funds");
     if (refused) this.bus.log("warn", "tokens.funds", `Fund directory not updated, keeping the one of ${this.asOf()}: ${refused}`);
   }
 

@@ -112,6 +112,7 @@ const LEFT_OUT = new Set(
     "Solana RPC HTTP {}{}",
     "SolanaError {}: {}",
     "xStocks (issuer API)",
+    "Nasdaq Trader",
     "Pyth (US equity feeds)",
     "Etherscan Sepolia",
     "BscScan Testnet",

@@ -29,15 +29,16 @@ import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
 import type { PickerTokenRef } from "@/components/common/token-picker-model";
 import { BasketChainField } from "./basket-chain-field";
+import { RetryLine } from "@/components/common/states";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useBaskets, useSaveBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
 import { gainsChain } from "@/features/strategies/lane-model";
 import { type AfterSave, useSecondChain } from "@/features/strategies/second-chain";
-import { SEND_SIZE } from "@/features/strategies/send-amounts";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
+import { BuyContext } from "@/hooks/buy-context";
 import { useLiquidity } from "@/hooks/use-liquidity";
-import { useTokensOnChains } from "@/hooks/use-tokens";
+import { useTokenLookups } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { ApiError } from "@/lib/api";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
@@ -80,7 +81,7 @@ import {
   WeightInput,
   WeightRowLayout,
 } from "./basket-rows";
-import { RowPlacement } from "./row-placement";
+import { notRecommendedText, RowPlacement } from "./row-placement";
 import { useTypicalBatchUsd } from "./use-typical-batch";
 import { StockMixNote } from "./stock-mix-note";
 import { allocationColor, WeightBar } from "./weight-bar";
@@ -182,9 +183,10 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
 
   /** The chain a row's token is on: its own when it names one, else the basket's. */
   const chainOf = (row: Pick<WeightRow, "chain">): ChainKey => row.chain ?? chain;
-  const known = useTokensOnChains(
+  const lookups = useTokenLookups(
     rows.flatMap((r) => (r.token && r.token !== CASH ? [r.token, ...(r.alternatives ?? [])].map((address) => ({ chain: chainOf(r), address })) : [])),
   );
+  const known = lookups.tokens;
   const byAddressOn = (on: ChainKey) => new Map(known.filter((k) => k.chain === on).map((k) => [k.address.toLowerCase(), k]));
   const includedNetworks = [...new Set(rows.filter((row) => row.token !== CASH).map(chainOf))];
   const metaOf = (row: WeightRow): Token | undefined => known.find((k) => k.chain === chainOf(row) && k.address.toLowerCase() === row.token.toLowerCase());
@@ -193,11 +195,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const byChain = multi && view === "chain";
   const defaultBatch = String(useTypicalBatchUsd(editing?.id));
   const batch = parseBatch(batchText ?? defaultBatch);
-  // $100 only stands in for the liquidity chips: the finder and the second-chain advice speak of a strategy's own batch.
-  const batchKnown = batchText !== null || (strategies.data ?? []).some((s) => editing && usesBasket(s, editing.id));
-  const ownBatch = batchKnown && batch !== null ? batch : SEND_SIZE;
+  const batchUsd = batch ?? DEFAULT_BATCH_USD;
+  // One buy size on every screen: a row's share of the batch, and an even share for a token not weighed yet. Fees are counted as the
+  // strategy that buys this basket pays them.
+  const buyer = (strategies.data ?? []).find((s) => editing && usesBasket(s, editing.id))?.id;
+  const buySize = { buyUsd: typicalSliceUsd(batchUsd, rows.length), strategyId: buyer };
+  const rowBuyUsd = (row: WeightRow) => (row.bps > 0 ? (batchUsd * row.bps) / 10_000 : buySize.buyUsd);
   // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
-  const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
+  const looked = rowTokens(chain, rows, batchUsd);
   const liquidity = useLiquidity(looked);
   const advice = rowAdvice(rows, (token, on) => liquidity.profileOf(on ?? chain, token), batch);
   const deposit = useBasketDeposit(editing?.id, chain);
@@ -303,6 +308,11 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       toast.success(editing ? t("baskets.dialog.updated") : t("baskets.dialog.created"), { description: parsed.data.name });
+      if (result.unverified?.length)
+        toast.warning(t("baskets.dialog.unverified", { list: result.unverified.map((u) => `${u.symbol} (${chainShortName(u.chain)})`).join(", ") }), {
+          description: t("baskets.dialog.unverifiedHint"),
+          duration: 20_000,
+        });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("baskets.dialog.saveFailed"));
@@ -359,11 +369,13 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const addFound = (option: PlacementOption) => {
     setFinding(false);
     editRows((r) => addTokens(r, [option.address], option.chain === chain ? undefined : option.chain));
-    toast.success(t("baskets.dialog.foundAdded", { name: option.symbol, chain: chainShortName(option.chain) }));
+    const added = t("baskets.dialog.foundAdded", { name: option.symbol, chain: chainShortName(option.chain) });
+    if (option.recommended) toast.success(added);
+    else toast.warning(added, { description: notRecommendedText(option, t) });
   };
 
   return (
-    <>
+    <BuyContext value={buySize}>
       <Modal
         open
         onOpenChange={(o) => !o && requestClose()}
@@ -574,6 +586,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 )}
               </div>
 
+              {(liquidity.failed || lookups.failed.length > 0) && (
+                <RetryLine
+                  text={t("baskets.table.failed")}
+                  onRetry={() => {
+                    if (liquidity.failed) liquidity.retry();
+                    lookups.retry();
+                  }}
+                />
+              )}
               {looked.length > 0 && batch !== null && (
                 <BasketPlaces
                   chain={chain}
@@ -583,7 +604,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 />
               )}
 
-              {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
+              {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batchUsd} />}
               {!byChain && (
                 <div aria-hidden="true" className={cn("hidden items-center gap-x-2 text-xs text-muted-foreground md:grid", WEIGHT_COLUMNS)}>
                   <span className="pl-5">{t("pickers.dialog.colToken")}</span>
@@ -624,7 +645,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           named={multi}
                           chain={rowChain}
                           token={row.token}
-                          buyUsd={(batch ?? DEFAULT_BATCH_USD) * (row.bps / 10_000)}
+                          buyUsd={rowBuyUsd(row)}
                           deposit={deposit}
                           onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
                         />
@@ -633,7 +654,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                         <SameCompany
                           token={{ chain: rowChain, address: row.token }}
                           home={chain}
-                          buyUsd={ownBatch * (row.bps / 10_000)}
+                          buyUsd={rowBuyUsd(row)}
                           onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
                         />
                       )}
@@ -691,16 +712,18 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                               </span>
                             ) : (
                               <div className="min-w-0 flex-1">
-                                <TokenPicker
-                                  chain={rowChain}
-                                  value={row.token || null}
-                                  onChange={(token) => editRows((r) => replaceToken(r, i, token))}
-                                  onPickRef={(token) => pickRow(i, token)}
-                                  className="h-9 bg-transparent max-sm:px-2 max-sm:text-xs max-sm:[&_[data-slot=token-name]]:hidden"
-                                  invalid={Boolean(error) && !row.token}
-                                  placeholder={t("baskets.dialog.chooseToken")}
-                                  wrappedCoin
-                                />
+                                <BuyContext value={{ ...buySize, buyUsd: rowBuyUsd(row) }}>
+                                  <TokenPicker
+                                    chain={rowChain}
+                                    value={row.token || null}
+                                    onChange={(token) => editRows((r) => replaceToken(r, i, token))}
+                                    onPickRef={(token) => pickRow(i, token)}
+                                    className="h-9 bg-transparent max-sm:px-2 max-sm:text-xs max-sm:[&_[data-slot=token-name]]:hidden"
+                                    invalid={Boolean(error) && !row.token}
+                                    placeholder={t("baskets.dialog.chooseToken")}
+                                    wrappedCoin
+                                  />
+                                </BuyContext>
                               </div>
                             )}
                           </div>
@@ -808,7 +831,6 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   onAdd: addFound,
                   has: (o) => listedOn(rows, o.chain === chain ? undefined : o.chain).some((token) => token.toLowerCase() === o.address.toLowerCase()),
                   full: roomFor(rows, MAX_ITEMS) < 1,
-                  sliceUsd: typicalSliceUsd(batchKnown, batch ?? DEFAULT_BATCH_USD, rows.length),
                 }}
               />
               <AssetPicker
@@ -860,6 +882,6 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           if (closing) onClose();
         }}
       />
-    </>
+    </BuyContext>
   );
 }

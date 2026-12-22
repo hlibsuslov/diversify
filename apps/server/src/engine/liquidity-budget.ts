@@ -80,11 +80,17 @@ export class MeasureBudget {
     return this.ledger(now).used[provider] ?? 0;
   }
 
+  /** When the day's share for a measurement costing `cost` opens again; null while there is some left. */
+  spentUntil(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean } = {}): number | null {
+    const share = this.limits(provider).perDay * (opts.looked ? LOOKED_SHARE : 1);
+    return (this.ledger(now).used[provider] ?? 0) + cost > share ? nextDay(now) : null;
+  }
+
   /** How long before a measurement costing `cost` requests may start on `provider`; 0: now. */
   waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean } = {}): number {
-    const l = this.ledger(now);
-    if ((l.used[provider] ?? 0) + cost > this.limits(provider).perDay * (opts.looked ? LOOKED_SHARE : 1)) return nextDay(now) - now;
-    return Math.max(0, (l.freeAt[provider] ?? 0) - now);
+    const spent = this.spentUntil(provider, cost, now, opts);
+    if (spent !== null) return spent - now;
+    return Math.max(0, (this.ledger(now).freeAt[provider] ?? 0) - now);
   }
 
   /** A measurement on `provider` spent `cost` requests. */

@@ -9,6 +9,7 @@ import { DataPagination } from "@/components/common/data-pagination";
 import { PAGE } from "@/components/layout/frame";
 import { PageHead, PageTitle } from "@/components/layout/sub-nav";
 import { StrategiesNav } from "@/features/strategies/strategies-nav";
+import { SourceAges } from "@/components/common/catalog-sources";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
@@ -107,6 +108,7 @@ export default function TokensPage() {
           ) : undefined
         }
       />
+      <SourceAges />
       <CompanyResults query={filters.q} assetClass={filters.assetClass} onOpen={open} />
 
       {tokens.isPending ? (

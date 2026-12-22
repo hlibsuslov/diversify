@@ -7,7 +7,7 @@ import { formatCompactUsd, formatPct, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { tradabilityStatusKey } from "@diversify/shared";
-import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, lookupChipModel, sizeText } from "./liquidity-chip-model";
+import { type ChipModel, type ChipTone, chipLabel, chipText, ladderRows, lookupChipModel, sizeText } from "./liquidity-chip-model";
 import { type StatusWords, statusWords } from "./liquidity-status-words";
 
 /** The dot says the grade at a glance; the words beside it say the same, so colour is never the only signal. */
@@ -84,7 +84,8 @@ export function LiquidityLabel({ profile, state, className }: { profile: Liquidi
 export function LiquidityChip({ profile, loading = false, className }: { profile: LiquidityView | undefined; loading?: boolean; className?: string }) {
   const t = useT();
   if (!profile && loading) return <Skeleton aria-hidden="true" className={cn("h-6 w-28 rounded-full", className)} />;
-  const model = chipModel(profile);
+  // The server has a profile for every token it knows, measured or not: none at all is a question that got no answer.
+  const model = lookupChipModel(profile, profile ? "ready" : "failed");
   const advice = noFillAdvice(profile, model, t);
   const label = t("liquidity.aria", { label: advice?.label ?? chipLabel(model, t) });
   if (!profile || profile.steps.length === 0) {

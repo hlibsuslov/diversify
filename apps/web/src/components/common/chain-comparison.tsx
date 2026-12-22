@@ -18,6 +18,7 @@ import {
   type TokenRef,
 } from "./chain-comparison-model";
 import { LiquidityChip } from "./liquidity-chip";
+import { RetryLine } from "./states";
 
 /**
  * One asset on every chain and issuer, a line each: what this buy costs in total, its liquidity (comfortable up to), and the
@@ -65,6 +66,7 @@ export function ChainComparison({
           <ul className="mt-1 flex flex-col divide-y divide-border/70">{folded.map(line)}</ul>
         </details>
       )}
+      {liquidity.failed && <RetryLine text={t("liquidity.failedList")} onRetry={liquidity.retry} />}
       <p className="text-xs text-muted-foreground">{legendText(placement, moving, t)}</p>
     </div>
   );

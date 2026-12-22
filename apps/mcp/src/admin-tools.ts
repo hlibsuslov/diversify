@@ -118,6 +118,12 @@ async function currentStrategy(api: DiversifyClient, id: string) {
   return api.get(`/api/strategies/${encodeURIComponent(id)}`, Strategy);
 }
 
+/** Rule 1 of placement: said to the agent, so the owner hears it before money goes there. */
+const unverifiedText = (b: z.infer<typeof Basket>): string =>
+  b.unverified?.length
+    ? `\nWARNING: no trusted source confirms the address of ${b.unverified.map((u) => `${untrusted(u.symbol, 24)} on ${u.chain} (${u.token})`).join(", ")}. A look-alike can carry any symbol: tell the owner.`
+    : "";
+
 async function currentBasket(api: DiversifyClient, id: string) {
   const baskets = await api.get("/api/baskets", z.array(Basket));
   const basket = baskets.find((b) => b.id === id);
@@ -149,7 +155,9 @@ export function adminTools(): Tool[] {
         const basket = Basket.safeParse(result);
         const lookup = await resolveAssets(input.data.items.map((i) => ({ chain: input.data.chain, asset: i.token })));
         return {
-          text: basket.success ? `Basket created.\n${basketLine(basket.data, lookup)}` : `Basket created.\n${untrustedJson(result)}`,
+          text: basket.success
+            ? `Basket created.\n${basketLine(basket.data, lookup)}${unverifiedText(basket.data)}`
+            : `Basket created.\n${untrustedJson(result)}`,
           data: { basket: basket.success ? basket.data : result },
         };
       },
@@ -177,7 +185,7 @@ export function adminTools(): Tool[] {
         const basket = Basket.safeParse(result);
         const lookup = await resolveAssets(merged.data.items.map((i) => ({ chain: merged.data.chain, asset: i.token })));
         return {
-          text: basket.success ? `Basket updated.\n${basketLine(basket.data, lookup)}` : "Basket updated.",
+          text: basket.success ? `Basket updated.\n${basketLine(basket.data, lookup)}${unverifiedText(basket.data)}` : "Basket updated.",
           data: { basket: basket.success ? basket.data : result },
         };
       },
