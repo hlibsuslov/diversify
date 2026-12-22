@@ -57,7 +57,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
-import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { movesOfDeposit } from "../engine/move-view.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
@@ -784,7 +784,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
     app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
-    if (req.body.enabled && !s.enabled) {
+    // The deposits it missed are free money until they are credited: in the wallets' turns, or a one-time run or funding under way would
+    // take the same money. The switch itself doesn't wait, and one turned off again meanwhile credits nothing.
+    const pickUp = async () => {
+      if (!app.store.getStrategy(s.id)?.enabled) return;
       const created = (app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string }).created_at;
       const { credited: caught, left } = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
       for (const { walletId, asset, amount } of left.values()) {
@@ -805,6 +808,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${caught} deposit${caught > 1 ? "s" : ""} that arrived while it was off`);
         void app.scheduler.tick();
       }
+    };
+    if (req.body.enabled && !s.enabled) {
+      // In one order for everybody, so that two of these can't wait for each other.
+      const wallets = [...new Set([s.walletId, ...app.store.lanesOf(s).map((l) => l.walletId)])].sort();
+      await wallets.reduceRight((next, id) => () => walletTurn(id, next), pickUp)();
     }
     return view(app.store.getStrategy(s.id)!);
   });
@@ -888,6 +896,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
       app.store.transaction(() => {
+        assertStillFree(app, w, source);
         const id = randomUUID();
         app.store.addCredit({ id, strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
         takeFromScanGap(app.store, w.id, asset, wanted);

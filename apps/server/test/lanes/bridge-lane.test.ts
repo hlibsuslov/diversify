@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
-import type { ChainDriver, DetectedDeposit } from "../../src/chains/types.ts";
+import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/api/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
@@ -9,7 +9,6 @@ import { BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
-import { addScanGap, dismissScanGap, scanGapId } from "../../src/engine/scan-gaps.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { stuckOperations } from "../../src/engine/stuck.ts";
@@ -32,8 +31,6 @@ let funder: LaneFunder;
 let engine: BridgeEngine;
 let eth: FakeChain;
 let bsc: FakeChain;
-/** Token transfers of single transactions to a wallet on BNB Chain, as its nodes still tell them by hash. */
-let byHash: DetectedDeposit[] = [];
 const vault = { unlocked: true, withSecret: vi.fn(async (_s: Uint8Array, _a: string, fn: (k: Uint8Array) => Promise<unknown>) => fn(new Uint8Array(32))) };
 
 const store = () => w.rig.app.store;
@@ -42,7 +39,7 @@ const config = { allowLive: true };
 function makeEngine(): BridgeEngine {
   const drivers = new Map<ChainKey, ChainDriver>([
     ["ethereum", eth.driver()],
-    ["bsc", Object.assign(bsc.driver(), { getTokenTransfersTo: async (_wallet: string, tx: string) => byHash.filter((d) => d.txHash === tx) })],
+    ["bsc", bsc.driver()],
   ]);
   const chains = { get: (c: ChainKey) => drivers.get(c)!, enabled: () => true };
   return new BridgeEngine({
@@ -96,7 +93,6 @@ const fill = (o: BridgeOpRow, amount = BigInt(o.plan.lane!.quote.outAmount), txH
 beforeEach(async () => {
   w = await laneWorld();
   clock = { now: T0 };
-  byHash = [];
   relay = new FakeRelay();
   relay.now = () => clock.now;
   eth = new FakeChain();
@@ -706,59 +702,6 @@ describe("a wallet's free money", () => {
     store().db.prepare("UPDATE bridge_ops SET state = 'RECOVERY_REQUIRED', resume_state = 'BRIDGE_PENDING' WHERE id = ?").run(id);
     expect((await eth_()).inFlight).toBe(usd(16).toString());
     expect((await bsc_(op(id).destAsset)).inFlight).toBe(op(id).plan.lane!.quote.minOut);
-  });
-});
-
-describe("a payout in blocks no node keeps the logs of", () => {
-  const paidIn = (o: BridgeOpRow): DetectedDeposit => ({
-    txHash: FILL,
-    logIndex: 7,
-    asset: o.destAsset,
-    amount: BigInt(o.plan.lane!.quote.outAmount),
-    from: SOLVER,
-    height: 90n,
-    timestamp: clock.now,
-  });
-  const gap = (walletId: string, asset: string) => ({ walletId, from: "1", to: "95", at: clock.now, above: [], unclear: [asset] });
-
-  it("is found by its transaction, credited once, and never both by the transfer and as a deposit", async () => {
-    const { id } = await started();
-    await toPending(id);
-    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
-    byHash = [paidIn(op(id))];
-    expect((await step(id)).state).toBe("BRIDGE_PENDING"); // the wallet was never scanned: the scan will come to it
-    store().setCursor(w.bsc.id, "100");
-    expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
-    await step(id);
-    expect((await step(id)).state).toBe("DELIVERED");
-    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
-    const { items } = store().listDeposits({ walletId: w.bsc.id, limit: 10, offset: 0 });
-    expect(items).toMatchObject([{ txHash: FILL, status: "ignored", note: `lane:${id}` }]);
-  });
-
-  it("can be named by the owner, when Relay no longer tells", async () => {
-    const { id } = await started();
-    await toPending(id);
-    clock.now += 7 * 3_600_000;
-    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
-    store().setCursor(w.bsc.id, "100");
-    byHash = [paidIn(op(id))];
-    await engine.readPayout(id, { confirm: true, outcome: "arrived", amount: op(id).plan.lane!.quote.outAmount, txHash: FILL });
-    engine.resolveLane(id, { confirm: true, outcome: "arrived", amount: op(id).plan.lane!.quote.outAmount, txHash: FILL }, "owner");
-    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
-  });
-
-  it("is not free money meanwhile, whole, on either wallet it may have been paid to", async () => {
-    const { id } = await started();
-    await toPending(id);
-    const flying = async (wallet: typeof w.eth, asset: string) =>
-      BigInt((await walletResiduals(w.rig.app, wallet)).assets.find((a) => a.asset === asset)!.inFlight);
-    const [toDest, toSource] = [gap(w.bsc.id, op(id).destAsset), gap(w.eth.id, ethUsdc())];
-    addScanGap(store(), toDest);
-    addScanGap(store(), toSource);
-    expect(await flying(w.bsc, op(id).destAsset)).toBeGreaterThanOrEqual(BigInt(op(id).plan.lane!.quote.outAmount));
-    expect(await flying(w.eth, ethUsdc())).toBe(BigInt(op(id).amount));
-    expect(dismissScanGap(store(), scanGapId(toDest, op(id).destAsset))).toBe("transfer_open");
   });
 });
 

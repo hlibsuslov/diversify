@@ -254,12 +254,14 @@ safe height, and compares what the wallet held at that height with the books. If
 arrived in the range and the scan moves on. Otherwise the range is recorded with the amounts beyond the books, in the transaction that
 moves the cursor (`engine/scan-gaps.ts`), told once (`monitor.unchecked`), and listed with what is stuck, coin by coin, until the money is
 taken with "Use wallet balance" or the owner dismisses that coin. A coin is listed without an amount when its balance could not be read or
-an open trade or transfer has a claim on it, because either can hide a deposit. A lane transfer whose payout fell in such blocks is found by
-its transaction's receipt (`getTokenTransfersTo`), stored as a held deposit and credited as usual; until then the most it can pay counts
-as claimed on both of its wallets, and the coin can't be dismissed. Nodes with short ranges take several scans to reach the tip: the range is then recorded
+an open trade has a claim on it, because that can hide a deposit. While the wallet is a side of a live transfer between chains that is not
+delivered or failed (`openMoveOn`), the scan leaves no block out: the payout or refund may be in them, and no balance tells it from a
+deposit. The scan stays where it is, the wallet's money can't be funded from its balance, and the stuck list names the wallet, the transfer
+and what to do (`scan_waits_transfer`); once the transfer is over the rule above applies. Nodes with short ranges take several scans to reach the tip: the range is then recorded
 without amounts. A funding never takes money that landed after the scan's position, because the scan will credit it: it takes no more
-than the wallet held there, and is refused (`deposits_unread`) before the first scan, or when the wallet (a vault: its operator or owner)
-sent a transaction since, because equal amounts out and in leave no trace in a balance. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
+than the wallet held there, and that asset alone is refused (`deposits_unread`) before the first scan, when the nodes are behind the
+scan's height or don't agree on the balance at the head, or when the wallet (a vault: its operator or owner)
+sent a transaction since, because equal amounts out and in leave no trace in a balance. What the books claim is compared again in the transaction that credits the money. What remains: no block is passed in silence unless the balances rule out the watched tokens (stablecoins, the wrapped coin,
 trigger tokens); a token nobody watches is not noticed there. The coin is not affected: its blocks stay readable.
 
 Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 blocks of logs (75 minutes) and

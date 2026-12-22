@@ -162,7 +162,6 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/resolve", { schema: { params: Id, body: BridgeOpResolve, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "settling a lane transfer by hand");
     try {
-      await app.bridge.readPayout(req.params.id, req.body);
       return publicBridgeOp(app.bridge.resolveLane(req.params.id, req.body, who(req)));
     } catch (err) {
       return asHttp(err);

@@ -5,13 +5,13 @@ import type { FastifyInstance } from "fastify";
 import { pad, toHex } from "viem";
 import type { Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StrategyFundResult } from "@diversify/shared";
+import { BRIDGE_STATES, type FundingSource, type StrategyFundResult } from "@diversify/shared";
 import { buildServer } from "../../src/api/http.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { erc20Abi } from "../../src/chains/evm/abis.ts";
 import { loadConfig } from "../../src/config.ts";
 import { insertBridgeOp } from "../../src/db/bridge-store.ts";
-import { scanGaps } from "../../src/engine/scan-gaps.ts";
+import { addScanGap, openMoveOn, scanGaps, takeFromScanGap } from "../../src/engine/scan-gaps.ts";
 import { fakeChain } from "./fake-chain.ts";
 import { HttpFailure, RpcError, startFakeRpc } from "./fake-rpc.ts";
 import type { FakeRpc, RpcHandler } from "./fake-rpc.ts";
@@ -42,6 +42,9 @@ interface World {
   head: bigint;
   /** Tokens whose balance can't be read. */
   mute: Set<string>;
+  /** Tokens whose balance can only be read at the head. */
+  forgetful: Set<string>;
+  usdc: bigint;
   /** What the wallets sent out by themselves: each is one transaction, so it moves the nonce. */
   spent: { block: bigint; from: string; amount: bigint }[];
   transfers: Transfer[];
@@ -103,8 +106,8 @@ async function node(getLogs: RpcHandler): Promise<FakeRpc> {
     abi: erc20Abi,
     fns: {
       balanceOf: ([a]: readonly unknown[]) => {
-        if (world.mute.has(symbol)) throw new RpcError("execution reverted", 3);
-        return symbol === "USDT" ? held(String(a).toLowerCase(), at) : 0n;
+        if (world.mute.has(symbol) || (at < world.head && world.forgetful.has(symbol))) throw new RpcError("execution reverted", 3);
+        return symbol === "USDT" ? held(String(a).toLowerCase(), at) : symbol === "USDC" ? world.usdc : 0n;
       },
       decimals: () => 18,
       symbol: () => symbol,
@@ -185,7 +188,7 @@ async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
 }
 
 beforeEach(() => {
-  world = { head: 101_000_000n, mute: new Set(), transfers: [], spent: [], coin: new Map([[1n, E18]]) };
+  world = { head: 101_000_000n, mute: new Set(), forgetful: new Set(), usdc: 0n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -295,6 +298,11 @@ describe("nodes that serve logs in different ways", () => {
   it.each([
     ["HTTP 503", () => new HttpFailure({ status: 503, body: "Archive backend unavailable, blocks were pruned" })],
     ["a JSON-RPC error", () => new RpcError("Archive backend unavailable", -32000)],
+    ...[503, 429].map((status): [string, () => HttpFailure] => [
+      `HTTP ${status} with a JSON-RPC body`,
+      () =>
+        new HttpFailure({ status, body: { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "historical state not available, blocks were pruned" } } }),
+    ]),
   ])("an archive node in trouble (%s) is asked again, its blocks are not called gone", async (_, trouble) => {
     let down = true;
     await start(logsOf(KEPT), (p) => {
@@ -303,7 +311,7 @@ describe("nodes that serve logs in different ways", () => {
     });
     wallet();
     strategy();
-    await outage(397_000n, () => arrive(101_100_000n, 6n));
+    await outage(20_000n, () => arrive(101_005_000n, 6n));
     const before = position();
     await tick();
     expect(position()).toBe(before);
@@ -350,7 +358,7 @@ describe("the wallet's balance, while deposits are unread", () => {
     world.head += 10n;
     expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
     const preflight = await server.inject({ method: "GET", url: `/api/strategies/${s.id}/preflight` });
-    expect(preflight.json<{ blockers: { code: string }[] }>().blockers.map((b) => b.code)).toContain("deposits_unread");
+    expect(preflight.json<{ funding: FundingSource[] }>().funding.find((f) => f.asset === USDT)).toMatchObject({ available: "0", unread: true });
     world.head += 20n;
     await tick();
     expect(credited()).toBe(25n * E18);
@@ -368,6 +376,66 @@ describe("the wallet's balance, while deposits are unread", () => {
     world.head += 40n;
     await tick();
     expect(credited()).toBe(7n * E18);
+  });
+
+  it.each([
+    // [what the first node says the head is, what left the wallet, what came]: the node is behind the money's moves.
+    ["the scan's own position", -15n, 25n, 25n],
+    ["a block after it, before the money moved", 0n, 25n, 10n],
+  ])("is refused when a node is behind: at %s, both reads agree and the live balance is newer", async (_, at, out, back) => {
+    const [late] = await start(logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    arrive(world.head - 100n, 25n);
+    await tick();
+    const seen = world.head;
+    late!.handlers.eth_blockNumber = () => toHex(seen + at);
+    world.spent.push({ block: seen + 5n, from: WALLET, amount: out * E18 });
+    arrive(seen + 6n, back);
+    world.head += 10n;
+    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+    expect(credited()).toBe(0n);
+  });
+
+  it("one node behind the others does not decide what the head is", async () => {
+    const [late] = await start(logsOf(KEPT), logsOf(KEPT));
+    wallet();
+    const s = strategy();
+    arrive(world.head - 100n, 25n);
+    await tick();
+    const seen = world.head;
+    late!.handlers.eth_blockNumber = () => toHex(seen);
+    world.spent.push({ block: seen + 5n, from: WALLET, amount: 25n * E18 });
+    arrive(seen + 6n, 25n);
+    world.head += 10n;
+    expect(await fund(s.id, "max")).toMatchObject({ status: 409, body: { error: "deposits_unread" } });
+  });
+
+  it("a token whose earlier balance can't be read is refused alone: the others can be listed, planned with and used", async () => {
+    await start(logsOf(KEPT));
+    wallet();
+    const s = strategy("w1", [USDT, USDC]);
+    arrive(world.head - 100n, 7n);
+    world.usdc = 5n * E18;
+    world.forgetful.add("USDC");
+    await tick();
+    world.head += 5n;
+    const listed = [
+      { asset: USDT, available: (7n * E18).toString() },
+      { asset: USDC, available: "0", unread: true },
+    ];
+    const get = async (path: string) => (await server.inject({ method: "GET", url: `/api/strategies/${s.id}/${path}` })).json<unknown>();
+    expect(await get("funding")).toEqual(expect.arrayContaining(listed.map((x) => expect.objectContaining(x))));
+    const pre = (await get("preflight")) as { funding: FundingSource[]; blockers: { code: string }[] };
+    expect(pre.funding).toEqual(expect.arrayContaining(listed.map((x) => expect.objectContaining(x))));
+    expect(pre.blockers.map((b) => b.code)).not.toContain("deposits_unread");
+    const run = async (asset: string) =>
+      (await server.inject({ method: "POST", url: "/api/runs", payload: { strategyId: s.id, asset, amount: "max" } })).json<{ error?: string }>().error;
+    expect(await run(USDC)).toBe("deposits_unread");
+    expect(["deposits_unread", "nothing_free"]).not.toContain(await run(USDT));
+    const usdc = await server.inject({ method: "POST", url: `/api/strategies/${s.id}/fund`, payload: { asset: USDC, amount: "max", runNow: false } });
+    expect([usdc.statusCode, usdc.json<{ error: string }>().error]).toEqual([409, "deposits_unread"]);
+    expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (7n * E18).toString() } });
   });
 
   it("a refusal has the wallet read at once, so an idle wallet's next try goes through", async () => {
@@ -544,38 +612,143 @@ describe("a wallet further behind than the nodes keep logs", () => {
     expect(scanGaps(app.store)).toEqual([]);
   });
 
-  it("a transfer's expected payout never explains the balance away, and its gap can't be dismissed while it is open", async () => {
-    await start(logsOf(KEPT), refusesLogs);
-    wallet();
-    app.store.insertWallet({ id: "e1", chain: "ethereum", address: SECOND, label: "ETH", role: "deposit", secret: new Uint8Array(1) });
-    const amount = (25n * E18).toString();
-    const op = insertBridgeOp(app.store, {
-      adapter: "relay",
-      kind: "lane",
-      sourceChain: "ethereum",
-      destChain: "bsc",
-      sourceWalletId: "e1",
-      destWalletId: "w1",
-      recipient: WALLET,
-      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
-      destAsset: USDT,
-      amount: "25000000",
-      plan: { lane: { quote: { minOut: amount, outAmount: amount } } } as never,
-      createdBy: "test",
+  describe("while the wallet is a side of an unfinished move", () => {
+    /** A live move between an Ethereum wallet and w1, in this state; its money transaction is signed unless `txs` says otherwise. */
+    const move = (state: string, over: Record<string, unknown> = {}, txs: object[] = [{ label: "deposit", state: "confirmed", signed: {} }]) => {
+      const amount = (25n * E18).toString();
+      const op = insertBridgeOp(app.store, {
+        adapter: "relay",
+        kind: "lane",
+        sourceChain: "ethereum",
+        destChain: "bsc",
+        sourceWalletId: "e1",
+        destWalletId: "w1",
+        recipient: WALLET,
+        sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        destAsset: USDT,
+        amount: "25000000",
+        plan: { lane: { quote: { minOut: amount, outAmount: amount } } } as never,
+        createdBy: "test",
+        ...over,
+      });
+      app.store.db.prepare("UPDATE bridge_ops SET state = ?, source_txs = ? WHERE id = ?").run(state, JSON.stringify(txs), op.id);
+      return op.id;
+    };
+    const setState = (id: string, state: string) => app.store.db.prepare("UPDATE bridge_ops SET state = ? WHERE id = ?").run(state, id);
+    const begin = async () => {
+      await start(logsOf(KEPT), refusesLogs);
+      wallet();
+      app.store.insertWallet({ id: "e1", chain: "ethereum", address: SECOND, label: "ETH", role: "deposit", secret: new Uint8Array(1) });
+    };
+    it("every state counts but the two final ones", async () => {
+      await begin();
+      const id = move("PLANNED");
+      const open = BRIDGE_STATES.filter((x) => {
+        setState(id, x);
+        return openMoveOn(app.store, "w1") !== undefined;
+      });
+      expect(open).toEqual(BRIDGE_STATES.filter((x) => x !== "DELIVERED" && x !== "FAILED"));
+      expect(open).toContain("SOURCE_SUBMITTED");
     });
-    app.store.db
-      .prepare("UPDATE bridge_ops SET state = 'BRIDGE_PENDING', source_txs = ? WHERE id = ?")
-      .run(JSON.stringify([{ label: "deposit", state: "confirmed", signed: {} }]), op.id);
-    await outage(397_000n, () => arrive(101_100_000n, 25n)); // the owner's own, or the transfer's: nobody can say
-    await tick();
-    expect(scanGaps(app.store)).toMatchObject([{ above: [], unclear: [USDT] }]);
-    const [row] = (await app.books.tick()).stuck.filter((r) => r.reason === "deposits_unchecked");
-    expect(row).toMatchObject({ asset: USDT, amount: null });
-    const dismiss = () => server.inject({ method: "POST", url: `/api/diagnostics/scan-gaps/${encodeURIComponent(row!.id)}/dismiss`, payload: {} });
-    expect((await dismiss()).statusCode).toBe(409);
-    app.store.db.prepare("UPDATE bridge_ops SET state = 'DELIVERED' WHERE id = ?").run(op.id);
-    expect((await dismiss()).statusCode).toBe(200);
+
+    it.each(["SOURCE_SUBMITTED", "RECOVERY_REQUIRED"])(
+      "%s: the scan stays where it is and none of that money can be used; once the move is over, the gap is recorded",
+      async (state) => {
+        await begin();
+        const s = strategy();
+        const id = move(state);
+        await outage(397_000n, () => arrive(101_100_000n, 25n)); // the owner's own, or the move's: nobody can say
+        const before = position();
+        await tick();
+        expect(position()).toBe(before);
+        expect(scanGaps(app.store)).toEqual([]);
+        expect((await fund(s.id, "max")).status).not.toBe(200);
+        expect(credited()).toBe(0n);
+
+        setState(id, "DELIVERED");
+        const done = async () => {
+          await tick(); // the refusal's own scan may still be running
+          expect(position()).toBe(world.head - 15n);
+        };
+        await vi.waitFor(done, { timeout: 15_000 });
+        expect(scanGaps(app.store)).toMatchObject([{ above: [{ asset: USDT, amount: (25n * E18).toString() }] }]);
+        expect(await fund(s.id, "max")).toMatchObject({ status: 200 });
+        expect(credited()).toBe(25n * E18);
+      },
+    );
+
+    it.each([
+      ["the source of one", { sourceChain: "bsc", destChain: "ethereum", sourceWalletId: "w1", destWalletId: "e1", sourceAsset: USDT }],
+      ["a move the owner made by hand", { kind: "manual" }],
+    ])("%s holds it too", async (_, over) => {
+      await begin();
+      const id = move("RECOVERY_REQUIRED", over);
+      await outage(397_000n, () => arrive(101_100_000n, 25n));
+      const before = position();
+      await tick();
+      expect(position()).toBe(before);
+      setState(id, "FAILED");
+      await tick();
+      expect(position()).toBe(world.head - 15n);
+    });
+
+    it("a test move, or one of other wallets, holds nothing", async () => {
+      await begin();
+      move("SOURCE_SUBMITTED", { mode: "paper" });
+      move("SOURCE_SUBMITTED", { destWalletId: "e1" });
+      await outage(397_000n);
+      await tick();
+      expect(position()).toBe(world.head - 15n);
+    });
+
+    it("blocks that can be read are scanned as ever", async () => {
+      await begin();
+      move("RECOVERY_REQUIRED");
+      await outage(1_000n);
+      await tick();
+      expect(position()).toBe(world.head - 15n);
+    });
+
+    it("is told once and listed with the wallet, the move and what to do, whether the chain's other wallets are read or not", async () => {
+      await begin();
+      const id = move("BRIDGE_PENDING");
+      await outage(397_000n);
+      for (let i = 0; i < 2; i++) await tick();
+      const row = async () => (await app.books.tick()).stuck.filter((r) => r.kind === "scan");
+      const listed = { id: "w1", reason: "scan_waits_transfer", action: "open_transfer", walletId: "w1", chain: "bsc" };
+      expect(await row()).toMatchObject([{ ...listed, detail: expect.stringContaining(id) }]);
+      const [event, ...more] = events("monitor.scan");
+      expect(more).toEqual([]);
+      expect(event?.message).toMatch(new RegExp(`BNB w1 .*transfer ${id} \\(Ethereum to BNB Smart Chain\\).*Finish or settle`));
+      wallet("w2", SECOND);
+      await tick();
+      expect(await row()).toMatchObject([listed]);
+      expect(events("operation.stuck")).toEqual([]);
+    });
   });
+});
+
+it("money taken from the balance is counted off one recorded amount, the oldest first; the rest stays listed", async () => {
+  await start(logsOf(KEPT));
+  wallet();
+  const record = (at: number, amount: string, kind?: "left") =>
+    addScanGap(app.store, { walletId: "w1", ...(kind ? { kind } : {}), from: "", to: "", at, above: [{ asset: USDT, amount }], unclear: [] });
+  const listed = () => scanGaps(app.store).map((g) => [g.at, g.above[0]?.amount]);
+  record(2, "25", "left");
+  record(1, "25");
+  takeFromScanGap(app.store, "w1", USDC, 25n);
+  takeFromScanGap(app.store, "w1", USDT, 10n);
+  expect(listed()).toEqual(
+    expect.arrayContaining([
+      [1, "15"],
+      [2, "25"],
+    ]),
+  );
+  takeFromScanGap(app.store, "w1", USDT, 15n);
+  expect(listed()).toEqual([[2, "25"]]);
+  record(1, "25");
+  takeFromScanGap(app.store, "w1", USDT, 30n); // more than the oldest: the rest of it comes off the next
+  expect(listed()).toEqual([[2, "20"]]);
 });
 
 describe("nodes behind the chain, and blocks that were replaced", () => {

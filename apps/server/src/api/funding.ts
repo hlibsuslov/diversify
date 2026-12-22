@@ -1,11 +1,12 @@
 import { CHAINS, type ChainKey, destinationAddresses, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
-import type { StrategyRow } from "../db/store.ts";
+import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { type KeyBuyer, noBuyPrice } from "../engine/key-buys.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { scanGaps } from "../engine/scan-gaps.ts";
+import { walletClaims } from "../engine/wallet-claims.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { modeOf } from "./convert-preview.ts";
 import { HttpError } from "./http.ts";
@@ -59,8 +60,8 @@ export function auditKeyFunding(
  * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The
  * free amount is the wallet's residual (api/residuals.ts, the same one withdrawals and bridges read), less the gas reserve of the coin.
  *
- * `spending` is the one asset about to be used, null to list them all. The coin's scan can be hours behind the tokens' after an outage
- * (its blocks are read one by one): a list then shows no coin to spend, and only a use of the coin itself is refused.
+ * An asset whose deposits are still being read is `unread`, with nothing available; the others can be used. `spending` is the one
+ * asset about to be used, which is refused then; null lists them all.
  */
 export async function fundingSources(app: App, s: StrategyRow, spending: string | null = null): Promise<FundingSource[]> {
   const w = app.store.getWallet(s.walletId);
@@ -88,27 +89,24 @@ export async function fundingSources(app: App, s: StrategyRow, spending: string 
       `Couldn't read the wallet's balances right now (${redactSecrets(errorText(err)).slice(0, 120)}). Try again in a few seconds.`,
     );
   }
-  const gas = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
   const out: FundingSource[] = [];
+  let behind = false;
   for (const row of rows) {
     if (!assets.has(row.asset) || (spending !== null && row.asset !== spending) || buys.has(row.asset)) continue; // never re-spend what the strategy accumulates
     const balance = BigInt(row.balance);
     if (balance === 0n) continue;
-    const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + (row.asset === NATIVE ? gas : 0n);
+    const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + gasKept(app, w, row.asset);
     let available = balance > reserved ? balance - reserved : 0n;
+    let unread = false;
     if (available > 0n && scanned) {
       // What arrived after the scan's position is a deposit it will credit by itself: offered here too, it would be credited twice.
-      const seen = await scanned(row.asset).catch(() => null);
-      if (seen === null && row.asset === NATIVE && spending === null) available = 0n;
-      else if (seen === null) {
-        // Read now, so that the next try finds it done: an idle wallet's turn may be minutes away.
-        void app.monitor.tick(w.chain).catch(() => undefined);
-        throw new HttpError(409, "deposits_unread", "This wallet's latest deposits are still being read. Try again in a few minutes.");
-      } else {
-        const fresh = balance > seen ? balance - seen : 0n;
-        available = available > fresh ? available - fresh : 0n;
-      }
+      const seen = await scanned(row.asset, balance).catch(() => null);
+      unread = seen === null;
+      const fresh = seen === null ? available : balance > seen ? balance - seen : 0n;
+      available = available > fresh ? available - fresh : 0n;
     }
+    // The coin's scan can be hours behind the tokens' after an outage (its blocks are read one by one): asking again won't help a list.
+    behind ||= unread && (row.asset !== NATIVE || spending !== null);
     out.push({
       asset: row.asset,
       symbol: row.symbol,
@@ -117,10 +115,31 @@ export async function fundingSources(app: App, s: StrategyRow, spending: string 
       reserved: reserved.toString(),
       available: available.toString(),
       availableUsd: available > 0n ? await app.prices.valueUsd(w.chain, row.asset, available).catch(() => null) : 0,
+      ...(unread ? { unread } : {}),
     });
   }
+  // Read now, so that the next try finds it done: an idle wallet's turn may be minutes away.
+  if (behind) void app.monitor.tick(w.chain).catch(() => undefined);
+  if (spending !== null) assertRead(out[0]);
   return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
 }
+
+export function assertRead(source: FundingSource | undefined): void {
+  if (source?.unread) throw new HttpError(409, "deposits_unread", "This wallet's latest deposits are still being read. Try again in a few minutes.");
+}
+
+/**
+ * Call it in the transaction that credits what fundingSources showed as free: what is claimed on the wallet is still what was counted
+ * then. A strategy turned on or a withdrawal queued while prices and quotes were read would otherwise have its money taken again.
+ */
+export function assertStillFree(app: App, w: WalletRow, source: FundingSource): void {
+  const claimed = (walletClaims(app.store, w.id).get(source.asset) ?? 0n) + gasKept(app, w, source.asset);
+  if (claimed !== BigInt(source.reserved))
+    throw new HttpError(409, "balance_changed", "The wallet's free balance changed while this was being prepared; nothing was added. Try again.");
+}
+
+const gasKept = (app: App, w: WalletRow, asset: string): bigint =>
+  asset === NATIVE ? BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve) : 0n;
 
 // Funding reads the free balance and then credits it: it takes the wallet's turn (lib/wallet-turn.ts).
 export { walletTurn } from "../lib/wallet-turn.ts";

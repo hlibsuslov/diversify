@@ -7,7 +7,6 @@ import {
   hexToString,
   isAddress,
   keccak256,
-  pad,
   parseTransaction,
   recoverTransactionAddress,
   toEventSelector,
@@ -18,7 +17,6 @@ import { DirectUnsupportedError } from "../types.ts";
 import type {
   CctpEvmReader,
   ChainDriver,
-  DetectedDeposit,
   FeeLevel,
   PreparedTx,
   ReadOnlyQuote,
@@ -158,28 +156,6 @@ function bytes32ToString(value: Hex): string {
     .trim();
 }
 
-/** A Transfer log of a fungible token, reduced to what the scanner needs; null for anything else. */
-function tokenTransfer(log: {
-  address: string;
-  topics: readonly Hex[];
-  data: Hex;
-  transactionHash: Hex;
-  logIndex: number;
-  blockNumber: bigint;
-}): ScanLog | null {
-  const fromTopic = log.topics[1];
-  // ERC-721 shares the Transfer signature but indexes the token id (4 topics, empty data): not a fungible deposit.
-  if (log.topics.length !== 3 || !fromTopic || log.data.length !== 66) return null;
-  return {
-    token: log.address,
-    txHash: log.transactionHash,
-    logIndex: log.logIndex,
-    blockNumber: log.blockNumber,
-    from: topicAddress(fromTopic),
-    amount: BigInt(log.data),
-  };
-}
-
 /** Adapts a viem client, and the nodes' logs, to the narrow interface the scanner reads. */
 function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () => Address[]): ScanSource {
   return {
@@ -197,7 +173,21 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
     },
     async getTransferLogs(wallet, fromBlock, toBlock): Promise<ScanLog[]> {
       const logs = await transfers.read(wallet as Address, fromBlock, toBlock);
-      return logs.flatMap((log) => tokenTransfer(log) ?? []);
+      const out: ScanLog[] = [];
+      for (const log of logs) {
+        const fromTopic = log.topics[1];
+        // ERC-721 shares the Transfer signature but indexes the token id (4 topics, empty data): not a fungible deposit.
+        if (log.topics.length !== 3 || !fromTopic || log.data.length !== 66) continue;
+        out.push({
+          token: log.address,
+          txHash: log.transactionHash,
+          logIndex: log.logIndex,
+          blockNumber: log.blockNumber,
+          from: topicAddress(fromTopic),
+          amount: BigInt(log.data),
+        });
+      }
+      return out;
     },
     async getBlockWithTxs(blockNumber) {
       const block = await client.getBlock({ blockNumber, includeTransactions: true });
@@ -241,6 +231,7 @@ export class EvmDriver implements ChainDriver {
   private readonly client: EvmClient;
   private readonly confirmations: bigint;
   private readonly scanOptions: ScanOptions;
+  private readonly transferLogs: TransferLogs;
   private readonly scanSource: ScanSource;
   private readonly tokenMetaCache = new Map<string, TokenMeta>();
   private readonly uniswap: UniswapVenue;
@@ -297,7 +288,8 @@ export class EvmDriver implements ChainDriver {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
       return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
     };
-    this.scanSource = viemScanSource(this.client, new TransferLogs(options.chain, options.rpcUrls, watched), watched);
+    this.transferLogs = new TransferLogs(options.chain, options.rpcUrls, watched);
+    this.scanSource = viemScanSource(this.client, this.transferLogs, watched);
   }
 
   private extraWatched: string[] = [];
@@ -328,9 +320,17 @@ export class EvmDriver implements ChainDriver {
     return this.balanceAt(wallet, asset);
   }
 
-  async getScannedBalance(wallet: string, asset: string, at: { cursor: string; probe: string | null }, senders: readonly string[]): Promise<bigint | null> {
+  async getScannedBalance(
+    wallet: string,
+    asset: string,
+    at: { cursor: string; probe: string | null },
+    senders: readonly string[],
+    balance: bigint,
+  ): Promise<bigint | null> {
     const scanned = asset === NATIVE ? BigInt(at.cursor) : tokensReadTo(at);
-    const head = await this.getHead();
+    const head = await this.transferLogs.highest();
+    // The scan stood this far below the head already: a lower one is of nodes that are behind, and hides what happened since.
+    if (head < scanned + this.confirmations) return null;
     const nonces = (blockNumber: bigint) => Promise.all(senders.map((s) => this.client.getTransactionCount({ address: toAddress(s), blockNumber })));
     const [then, now, sentThen, sentNow] = await Promise.all([
       this.balanceAt(wallet, asset, scanned),
@@ -338,31 +338,7 @@ export class EvmDriver implements ChainDriver {
       nonces(scanned),
       nonces(head),
     ]);
-    return now < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
-  }
-
-  async getTokenTransfersTo(wallet: string, txHash: string, at: { cursor: string; probe: string | null }): Promise<DetectedDeposit[]> {
-    const receipt = await this.client.getTransactionReceipt({ hash: txHash as Hex }).catch((err: unknown) => {
-      if (err instanceof TransactionReceiptNotFoundError) return null;
-      throw err;
-    });
-    if (receipt?.status !== "success" || receipt.blockNumber > tokensReadTo(at)) return [];
-    const to = pad(toAddress(wallet)).toLowerCase();
-    const paid = receipt.logs
-      .filter((l) => l.topics[0] === TRANSFER_TOPIC && l.topics[2]?.toLowerCase() === to)
-      .flatMap((l) => tokenTransfer(l) ?? [])
-      .filter((t) => t.amount > 0n);
-    if (paid.length === 0) return [];
-    const timestamp = Number((await this.client.getBlock({ blockNumber: receipt.blockNumber })).timestamp) * 1000;
-    return paid.map((t) => ({
-      txHash: t.txHash.toLowerCase(),
-      logIndex: t.logIndex,
-      asset: t.token.toLowerCase(),
-      amount: t.amount,
-      from: t.from,
-      height: t.blockNumber,
-      timestamp,
-    }));
+    return now !== balance || now < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
   }
 
   private async balanceAt(wallet: string, asset: string, atHeight?: bigint): Promise<bigint> {

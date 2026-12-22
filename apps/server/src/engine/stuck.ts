@@ -36,6 +36,8 @@ export interface ScanHealth {
   /** Unix ms of the last scan without an error, or of the start of this process. */
   lastOkAt: number;
   error: string | null;
+  /** It stands still on purpose, until a transfer between chains is over (monitor.ts). */
+  waits?: boolean;
 }
 
 export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked: boolean; scans?: readonly ScanHealth[] }): StuckOperation[] {
@@ -125,12 +127,13 @@ export function stuckOperations(store: Store, now: number, opts: { vaultUnlocked
   }
 
   for (const s of opts.scans ?? []) {
-    if (!s.error || now - s.lastOkAt <= NORMAL_AGE_MS.scan) continue;
+    // One that waits for a transfer is no passing trouble of a node, and its money can't be used meanwhile: listed at once.
+    if (!s.error || (!s.waits && now - s.lastOkAt <= NORMAL_AGE_MS.scan)) continue;
     out.push({
       id: s.walletId ?? s.chain,
       kind: "scan",
-      reason: "scan_failing",
-      action: "check_rpc",
+      reason: s.waits ? "scan_waits_transfer" : "scan_failing",
+      action: s.waits ? "open_transfer" : "check_rpc",
       strategyId: null,
       strategyName: null,
       walletId: s.walletId ?? null,

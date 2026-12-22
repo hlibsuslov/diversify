@@ -1,4 +1,4 @@
-import { BaseError, HttpRequestError, LimitExceededRpcError, createPublicClient, http, type Address, type Log } from "viem";
+import { BaseError, HttpRequestError, LimitExceededRpcError, RpcRequestError, createPublicClient, http, type Address, type Log } from "viem";
 import { transferEvent } from "./abis.ts";
 import { VIEM_CHAINS } from "./client.ts";
 import type { EvmChainKey } from "./dexes.ts";
@@ -41,9 +41,13 @@ const UNSUPPORTED = /method .*(not (supported|found|available|exist)|does not ex
 type Refusal = "gone" | "too_wide" | "unsupported" | "outage";
 function refusalOf(err: unknown): Refusal {
   const said = errorText(err);
-  // A failing server's page proves nothing, whatever it says; no status at all is a connection that broke.
-  const http = err instanceof BaseError ? err.walk((e) => e instanceof HttpRequestError) : null;
-  if (http instanceof HttpRequestError && (http.status === undefined || http.status >= 500 || http.status === 408 || http.status === 429)) return "outage";
+  // A failing server proves nothing, whatever its body says: viem reports a page as HttpRequestError and a JSON-RPC answer as
+  // RpcRequestError, each with the HTTP status. A page without a status is a connection that broke.
+  const http = err instanceof BaseError ? err.walk((e) => e instanceof HttpRequestError || e instanceof RpcRequestError) : null;
+  if (http instanceof HttpRequestError || http instanceof RpcRequestError) {
+    const status = http.status ?? (http instanceof HttpRequestError ? 500 : 200);
+    if (status >= 500 || status === 408 || status === 429) return "outage";
+  }
   if (BUSY.test(said)) return "outage";
   if (UNSUPPORTED.test(said)) return "unsupported";
   if (GONE.test(said)) return "gone";
@@ -94,6 +98,12 @@ export class TransferLogs {
         getHead: () => client.getBlockNumber({ cacheTime: 0 }),
       };
     });
+  }
+
+  /** The highest block any node has: one that lags must not decide what "now" is. */
+  async highest(): Promise<bigint> {
+    const heads = await Promise.allSettled(this.nodes.map((n) => n.getHead()));
+    return heads.reduce((max, h) => (h.status === "fulfilled" && h.value > max ? h.value : max), 0n);
   }
 
   /** The widest range the nodes that serve logs are known to accept, or null if none refused one. */

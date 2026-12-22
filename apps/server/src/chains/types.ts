@@ -53,14 +53,16 @@ export interface ChainDriver {
   getBalance(wallet: string, asset: string): Promise<bigint>;
   /**
    * What the wallet held where a scan stands (its cursor and probe), if nothing can have left it since: null when one of `senders`, the
-   * accounts that can move its money, sent a transaction after it. Rejects when the node no longer keeps that state.
+   * accounts that can move its money, sent a transaction after it, or when `balance`, just read, is not what the wallet holds at the
+   * head (a node behind the others answered). Rejects when the node no longer keeps that state.
    */
-  getScannedBalance?(wallet: string, asset: string, at: { cursor: string; probe: string | null }, senders: readonly string[]): Promise<bigint | null>;
-  /**
-   * The token transfers to the wallet in one mined transaction, if the scan at `at` has passed its block; none otherwise. A node that
-   * dropped the logs of old blocks still tells a transaction it is asked for by hash.
-   */
-  getTokenTransfersTo?(wallet: string, txHash: string, at: { cursor: string; probe: string | null }): Promise<DetectedDeposit[]>;
+  getScannedBalance?(
+    wallet: string,
+    asset: string,
+    at: { cursor: string; probe: string | null },
+    senders: readonly string[],
+    balance: bigint,
+  ): Promise<bigint | null>;
   /**
    * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
    * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:

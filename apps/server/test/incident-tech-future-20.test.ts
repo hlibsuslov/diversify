@@ -1088,6 +1088,47 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect(await left()).toEqual([]);
   });
 
+  /** A confirmed run whose execution waits in its planning until `go`. */
+  async function runHeldInPlanning() {
+    const { w, s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const real = app.scheduler.planRun.bind(app.scheduler);
+    const planning = vi.spyOn(app.scheduler, "planRun").mockImplementation(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    const executed = call<{ error?: string }>("POST", `/api/runs/${run.id}/execute`);
+    await vi.waitFor(() => expect(planning).toHaveBeenCalled());
+    return { w, s, run, executed, go };
+  }
+  const allCredits = () =>
+    (
+      app.store.db.prepare("SELECT amount FROM credits WHERE simulated = 0 AND (deposit_id IS NOT NULL OR id LIKE 'run-%')").all() as { amount: string }[]
+    ).reduce((a, c) => a + BigInt(c.amount), 0n);
+
+  it("a strategy turned on while its run is being planned doesn't credit the deposit the run is about to take", async () => {
+    const { s, executed, go } = await runHeldInPlanning();
+    const on = server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } }).then((r) => r);
+    await vi.waitFor(() => expect(app.store.getStrategy(s.id)!.enabled).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    go();
+    expect((await executed).status).toBe(200);
+    expect((await on).statusCode).toBe(200);
+    expect(allCredits()).toBe(DEPOSIT);
+  });
+
+  it("money claimed while the run is being planned is not taken again: nothing is credited, and the run can be tried once more", async () => {
+    const { w, s, run, executed, go } = await runHeldInPlanning();
+    app.store.addCredit({ id: "other", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: DEPOSIT.toString(), note: "Someone else's" });
+    go();
+    expect(await executed).toMatchObject({ status: 409, body: { error: "balance_changed" } });
+    expect(allCredits()).toBe(0n);
+    expect((await call<R>("GET", `/api/runs/${run.id}`)).body.status).toBe("confirmed");
+  });
+
   it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {
     const { s } = await offStrategyWithBalance();
     const run = (await prepare(s.id)).body;

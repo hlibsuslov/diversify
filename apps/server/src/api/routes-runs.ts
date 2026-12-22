@@ -10,7 +10,7 @@ import { isRemoteLane, laneBasket, laneOfWallet, laneViews, triggerAssetsOn } fr
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { assertRead, assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
@@ -358,6 +358,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     const unread = check.blockers.find((b) => b.code === "balances_unavailable");
     if (unread) throw new HttpError(503, unread.code, unread.message, unread.nextAction);
     const source = check.funding.find((f) => f.asset === asset);
+    assertRead(source);
     if (!source || BigInt(source.available) === 0n) {
       throw new HttpError(
         409,
@@ -521,6 +522,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
         app.store.transaction(() => {
           // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
           if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
+          assertStillFree(app, w, source!);
           const creditId = `run-${view.id}`;
           app.store.addCredit({
             id: creditId,

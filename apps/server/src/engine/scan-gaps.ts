@@ -1,5 +1,6 @@
+import { BRIDGE_STATES, BRIDGE_TRANSITIONS } from "@diversify/shared";
+import { listBridgeOps, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
-import { holdKey, laneHolds } from "./lane-holds.ts";
 
 /**
  * Money on a wallet that no record explains, listed with what is stuck (engine/stuck.ts) coin by coin until the owner takes it into a
@@ -17,7 +18,7 @@ export interface ScanGap {
   at: number;
   /** What the wallet held beyond the books, per asset, in base units. */
   above: { asset: string; amount: string }[];
-  /** Assets where that can't be told: unreadable, or an open trade or transfer explains part of it. null: no asset could be compared. */
+  /** Assets where that can't be told: unreadable, or an open trade explains part of it. null: no asset could be compared. */
   unclear: (string | null)[];
 }
 
@@ -54,44 +55,42 @@ export function addScanGap(store: Store, gap: ScanGap): void {
   ]);
 }
 
-/** Drops one coin of a gap. Not while a transfer between chains may have been paid there: that is what the gap keeps from being spent. */
-export function dismissScanGap(store: Store, id: string): "done" | "not_found" | "transfer_open" {
-  for (const g of scanGaps(store)) {
-    const asset = [...g.above.map((a) => a.asset), ...g.unclear].find((a) => scanGapId(g, a) === id);
-    if (asset === undefined) continue;
-    const holds = laneHolds(store);
-    if (g.kind === undefined && (asset === null ? [...holds].some((k) => k.startsWith(holdKey(g.walletId, ""))) : holds.has(holdKey(g.walletId, asset))))
-      return "transfer_open";
-    save(
-      store,
-      scanGaps(store).map((x) =>
-        x.walletId === g.walletId && x.kind === g.kind
-          ? { ...x, above: x.above.filter((a) => a.asset !== asset), unclear: x.unclear.filter((a) => a !== asset) }
-          : x,
-      ),
-    );
-    return "done";
-  }
-  return "not_found";
-}
-
-/** Money of the wallet was taken into a pot: what was beyond the books is that much less, and a gap with nothing left is done. */
-export function takeFromScanGap(store: Store, walletId: string, asset: string, amount: bigint): void {
+/** Drops one coin of a gap; false when there is none (any more). */
+export function dismissScanGap(store: Store, id: string): boolean {
   const gaps = scanGaps(store);
-  if (!gaps.some((g) => g.walletId === walletId && g.above.some((a) => a.asset === asset))) return;
-  save(
-    store,
-    gaps.map((g) =>
-      g.walletId !== walletId
-        ? g
-        : {
-            ...g,
-            above: g.above.map((a) => (a.asset === asset ? { asset, amount: (BigInt(a.amount) - amount).toString() } : a)).filter((a) => BigInt(a.amount) > 0n),
-          },
-    ),
-  );
+  const left = gaps.map((g) => ({
+    ...g,
+    above: g.above.filter((a) => scanGapId(g, a.asset) !== id),
+    unclear: g.unclear.filter((a) => scanGapId(g, a) !== id),
+  }));
+  if (!left.some((g, i) => g.above.length + g.unclear.length < gaps[i]!.above.length + gaps[i]!.unclear.length)) return false;
+  save(store, left);
+  return true;
 }
 
-/** Whether what this wallet holds of the asset may include money that arrived in blocks nobody could read. */
-export const gapUnclear = (store: Store, walletId: string, asset: string): boolean =>
-  scanGaps(store).some((g) => g.kind === undefined && g.walletId === walletId && (g.unclear.includes(asset) || g.unclear.includes(null)));
+/** Money of the wallet was taken into a pot: it comes off what was beyond the books once, from the oldest gap first. */
+export function takeFromScanGap(store: Store, walletId: string, asset: string, amount: bigint): void {
+  let rest = amount;
+  const left = scanGaps(store)
+    .sort((a, b) => a.at - b.at)
+    .map((g) => {
+      if (g.walletId !== walletId) return g;
+      const above = g.above.flatMap((a) => {
+        if (a.asset !== asset) return [a];
+        const taken = rest < BigInt(a.amount) ? rest : BigInt(a.amount);
+        rest -= taken;
+        return taken === BigInt(a.amount) ? [] : [{ asset, amount: (BigInt(a.amount) - taken).toString() }];
+      });
+      return { ...g, above };
+    });
+  if (rest !== amount) save(store, left);
+}
+
+/**
+ * The live transfer between chains this wallet is a side of and that is not over, if any. Its payout or refund may be in blocks nobody
+ * can read, where no balance tells it from a deposit: until it is delivered, failed or settled, the scan doesn't leave blocks out.
+ */
+export function openMoveOn(store: Store, walletId: string): BridgeOpRow | undefined {
+  const states = BRIDGE_STATES.filter((s) => BRIDGE_TRANSITIONS[s].length > 0);
+  return listBridgeOps(store, { states, limit: 1_000 }).find((op) => op.mode === "live" && (op.sourceWalletId === walletId || op.destWalletId === walletId));
+}

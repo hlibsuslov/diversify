@@ -333,6 +333,8 @@ export const StuckReason = z.enum([
   "transfer_slow",
   /** The deposit scan of a chain keeps failing. */
   "scan_failing",
+  /** Blocks no node keeps may hold what an unfinished transfer paid: the wallet's scan goes on once it is over. */
+  "scan_waits_transfer",
   /** Blocks no node keeps any more were not read for deposits; `amount` is what the wallet holds beyond the books. */
   "deposits_unchecked",
   /** Deposits a strategy did not pick up when turned on, because the balance was used by hand since; `amount` is what is free of them. */

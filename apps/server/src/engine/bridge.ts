@@ -425,12 +425,6 @@ export class BridgeEngine {
     return this.startBuy(op, buy, ["REQUOTE_REQUIRED"]);
   }
 
-  /** Before the owner settles one by its transaction: its payment may be in blocks the scan could not read (engine/lane-holds.ts). */
-  async readPayout(id: string, input: BridgeOpResolve): Promise<void> {
-    const op = this.operation(id);
-    if (op.kind === "lane" && op.mode === "live" && op.state === "RECOVERY_REQUIRED" && input.txHash) await this.adapterOf(op).readPayout?.(op, input.txHash);
-  }
-
   /**
    * The owner settles a lane transfer that stopped for them: what became of its money (BridgeOpResolve). A fill or a refund is
    * credited exactly as the stepper would have, from the deposit the monitor holds for it (named by its transaction; its own amount,

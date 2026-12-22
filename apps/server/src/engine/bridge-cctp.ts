@@ -73,8 +73,6 @@ export interface BridgeAdapter {
    * leaves BRIDGE_PENDING by this instead of by attestation and receive transaction.
    */
   arrival?(op: BridgeOpRow, w: BridgeWallets): Promise<ArrivalOutcome>;
-  /** With `arrival`: stores what this transaction paid to a wallet of the operation in a block the scan could not read. */
-  readPayout?(op: BridgeOpRow, txHash: string): Promise<void>;
   /** USDC on this chain, or null when the adapter can't bridge from or to it. */
   assetOn(chain: ChainKey): string | null;
   support(from: ChainKey, to: ChainKey): CctpSupport;

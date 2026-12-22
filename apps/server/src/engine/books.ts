@@ -33,6 +33,8 @@ const PROOF_RETRY_CAP_MS = 6 * 60 * 60_000;
 /** A buy of a pot is looked into until it is settled; an operation that claims no pot money, this long. */
 const NO_POT_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const ENDED = ["failed", "skipped", "cancelled"] as const;
+/** Told when they began (monitor.unchecked, monitor.scan, or when the strategy was turned on). */
+const TOLD_BY_ITSELF: ReadonlySet<StuckOperation["reason"]> = new Set(["deposits_unchecked", "deposits_left", "scan_waits_transfer"]);
 const RETELL_MS = 6 * 60 * 60_000;
 const KEY = "books:last";
 
@@ -344,8 +346,7 @@ export class BooksWatch {
     if (newMismatches.length > 0)
       bus.log("error", "books.mismatch", `The books don't agree: ${newMismatches.map(describe).join("; ")}`, { mismatches: newMismatches });
     else if (report.agree && before?.report.mismatches.some((m) => wasOpen.has(mismatchKey(m)))) bus.log("info", "books.agree", "The books agree again", null);
-    // These were told when they were recorded (monitor.unchecked, or when the strategy was turned on).
-    const newStuck = stuck.filter((s) => news.has(stuckKey(s)) && s.reason !== "deposits_unchecked" && s.reason !== "deposits_left");
+    const newStuck = stuck.filter((s) => news.has(stuckKey(s)) && !TOLD_BY_ITSELF.has(s.reason));
     if (newStuck.length > 0) {
       bus.log(
         "warn",

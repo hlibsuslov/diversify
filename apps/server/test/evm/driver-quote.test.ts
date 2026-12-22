@@ -406,53 +406,6 @@ describe("deposit scan through the driver", () => {
     expect(result.probe).toBe(`102:${3n * E18}:4`);
   });
 
-  describe("the transfers of one transaction, read by its hash", () => {
-    const at = (cursor: string, probe: string | null = null) => ({ cursor, probe });
-    const PAYOUT = hash(0xab);
-    const receiptOf = (over: Record<string, unknown> = {}) => ({
-      eth_getBlockByNumber: ([n]: unknown[]) => rpcBlock(BigInt(n as string)),
-      eth_getTransactionReceipt: () =>
-        rpcReceipt({
-          transactionHash: PAYOUT,
-          blockNumber: "0x65",
-          logs: [
-            rpcLog(TOKEN, [TRANSFER, topic(SENDER), topic(RECIPIENT)], uint(900n), PAYOUT, 1), // to someone else
-            erc20Log(TOKEN, SENDER, 500n, PAYOUT, 2),
-            erc20Log(TOKEN, SENDER, 0n, PAYOUT, 3), // nothing moved
-            rpcLog(TOKEN, [TRANSFER, topic(SENDER), topic(WALLET), uint(77n)], "0x", PAYOUT, 4), // ERC-721 token id 77
-            rpcLog(TOKEN, [hash(0xdead), topic(SENDER), topic(WALLET)], uint(700n), PAYOUT, 5), // another event of the same shape
-            erc20Log(USDC, RECIPIENT, 6n, PAYOUT, 6),
-          ],
-          ...over,
-        }),
-    });
-
-    it("are those of fungible tokens to the wallet, as the scan would have recorded them", async () => {
-      const { driver } = await driverWith(receiptOf());
-      expect(await driver.getTokenTransfersTo(WALLET, PAYOUT, at("101"))).toEqual([
-        { txHash: PAYOUT, logIndex: 2, asset: lower(TOKEN), amount: 500n, from: SENDER, height: 101n, timestamp: 1_800_000_101_000 },
-        { txHash: PAYOUT, logIndex: 6, asset: lower(USDC), amount: 6n, from: RECIPIENT, height: 101n, timestamp: 1_800_000_101_000 },
-      ]);
-    });
-
-    it("are left to the scan while it has not come to their block, by its token logs and not its cursor", async () => {
-      const { driver } = await driverWith(receiptOf());
-      expect(await driver.getTokenTransfersTo(WALLET, PAYOUT, at("100"))).toEqual([]);
-      expect(await driver.getTokenTransfersTo(WALLET, PAYOUT, at("50", "contract|tokens:101"))).toHaveLength(2);
-    });
-
-    it("are none for a reverted, an unknown or an unrelated transaction, and a node that fails is not taken for that", async () => {
-      const none = async (handlers: Record<string, RpcHandler>) => (await driverWith(handlers)).driver.getTokenTransfersTo(WALLET, PAYOUT, at("101"));
-      expect(await none(receiptOf({ status: "0x0" }))).toEqual([]);
-      expect(await none({ eth_getTransactionReceipt: () => null })).toEqual([]);
-      expect(await none(receiptOf({ logs: [] }))).toEqual([]);
-      const failing = () => {
-        throw new RpcError("upstream is overloaded", -32603);
-      };
-      await expect(none({ eth_getTransactionReceipt: failing })).rejects.toThrow(/overloaded/);
-    });
-  });
-
   it("a wallet with code (a vault) gets the contract marker, never a balance/nonce baseline", async () => {
     const state = (code: Hex) => ({ eth_getBalance: () => toHex(E18), eth_getTransactionCount: () => "0x0", eth_getCode: () => code });
     const plain = await driverWith(state("0x"));

@@ -241,6 +241,11 @@ export const EVENTS: ServerTextTable = [
   ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
   [
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. Finish or settle the transfer, or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Завершіть або вирішіть переказ, або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. Finish or settle it, or add a node that keeps older blocks.",
+  ],
+  [
     "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources",
     "Жоден із вузлів не показує перекази токенів. Додайте інший вузол у налаштуваннях, розділ «Джерела даних».",
     "None of the nodes shows token transfers. Add another node in Settings › Data sources.",
