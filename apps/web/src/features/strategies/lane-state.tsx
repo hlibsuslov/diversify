@@ -9,6 +9,7 @@ import { useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { laneMoveGate } from "./lane-gate";
+import { LaneTransit } from "./lane-transit";
 import { owedKind, tokensPerChain } from "./lane-model";
 import { feeNeed } from "./network-fees";
 import { potProgress } from "./overview-model";
@@ -119,9 +120,12 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
                 />
               )}
               {held && <p className="text-xs text-muted-foreground tabular-nums">{held.text}</p>}
-              {(lane.inTransitUsd ?? 0) > 0 && (
-                <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) })}</p>
-              )}
+              <LaneTransit
+                strategyId={strategy.id}
+                chain={lane.chain}
+                owed={lane.owed.length > 0}
+                plain={(lane.inTransitUsd ?? 0) > 0 ? t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) }) : null}
+              />
               {(lane.cashUsd ?? 0) > 0 && (
                 <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.cash", { usd: formatUsd(lane.cashUsd) })}</p>
               )}

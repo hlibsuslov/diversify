@@ -171,6 +171,18 @@ if (flags.has("small")) {
   // The two-chain strategy never had an Ethereum wallet.
   db.wallets = db.wallets.filter((w) => w.id !== "w_lane_eth");
 }
+for (const how of ["transit", "refunded", "stuck"] as const) {
+  if (!flags.has(how) || !flags.has("small")) continue;
+  // The scenario's own move, in place of the seeded ones between chains it no longer has.
+  db.bridges = [seed.smallTransfer(db.bridges.find((b) => b.id === "br_flight")!, how), ...db.bridges.filter((b) => b.kind !== "lane")];
+  const bsc = db.strategies.find((s) => s.id === "s_lanes")?.state.lanes.find((l) => l.chain === "bsc");
+  if (bsc && how === "transit") Object.assign(bsc, { inTransitUsd: 5.8, owed: [] });
+}
+// ?mock=small,nofee: the move waits on a fee that couldn't be read.
+if (flags.has("nofee"))
+  for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
+    w.wait = { code: "fee", haveUsd: w.usd, needUsd: null, costUsd: null, costPct: null, limitPct: 0.5, at: null };
+for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
 if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
@@ -2249,6 +2261,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
     });
   }
   db.splits[dep.id] = { depositId: dep.id, strategies: allocations };
+  dep.summary = seed.depositSummaryOf(db.splits[dep.id]);
   return dep;
 });
 route("GET", "/deposits/:id/split", ({ params }) => {

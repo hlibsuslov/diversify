@@ -30,6 +30,7 @@ export function useSecondChain() {
   const toggle = useLaneTransfers();
   const [asked, setAsked] = useState<Gaining[] | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const own = useRef<HTMLButtonElement>(null);
   const answer = useRef<(on: boolean | null) => void>(() => undefined);
 
   async function confirm(gaining: Gaining[]): Promise<boolean> {
@@ -52,6 +53,10 @@ export function useSecondChain() {
     <AlertDialog open={asked !== null} onOpenChange={(open) => !open && answer.current(null)}>
       {first && asked && (
         <AlertDialogContent
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            own.current?.focus();
+          }}
           onCloseAutoFocus={(e) => {
             if (!opener.current?.isConnected) return;
             e.preventDefault();
@@ -78,7 +83,9 @@ export function useSecondChain() {
             <Button variant="outline" onClick={() => answer.current(true)}>
               {t("strategies.send.move")}
             </Button>
-            <AlertDialogAction onClick={() => answer.current(false)}>{t("strategies.send.own")}</AlertDialogAction>
+            <AlertDialogAction ref={own} onClick={() => answer.current(false)}>
+              {t("strategies.send.own")}
+            </AlertDialogAction>
           </div>
         </AlertDialogContent>
       )}

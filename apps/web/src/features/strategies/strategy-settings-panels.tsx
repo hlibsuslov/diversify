@@ -377,7 +377,7 @@ function SettingsPanelBody({
       return (
         <>
           <StepSource {...props} chains={props.newAddressChains} panel />
-          {props.strategy && <LaneTransfersSwitch strategy={props.strategy} />}
+          {props.strategy && <LaneTransfersSwitch strategy={props.strategy} baskets={props.baskets} />}
           {props.canChooseAddress && (
             <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">
               <FieldLabel htmlFor="s-enabled">{t("strategies.fields.startCollecting")}</FieldLabel>

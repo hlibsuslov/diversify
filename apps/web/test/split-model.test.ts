@@ -1,7 +1,7 @@
 /** "Where it went": one line per thing that happened and chain, and what a waiting share still needs. */
 import { describe, expect, it } from "vitest";
 import type { DepositPart, Strategy } from "@diversify/shared";
-import { gistOf, splitLines, waitingFor } from "../src/features/activity/split-model.ts";
+import { gistOf, splitLines, summaryItems, waitingFor } from "../src/features/activity/split-model.ts";
 
 const part = (chain: DepositPart["chain"], usd: number | null, status: DepositPart["status"], reason: string | null = null): DepositPart => ({
   chain,
@@ -86,5 +86,25 @@ describe("gistOf", () => {
       { kind: "kept", usd: 0.1 },
     ]);
     expect(gistOf([...parts, part("bsc", 2, "stopped")]).map((g) => g.kind)).toEqual(["needsYou", "bought", "waiting"]);
+  });
+});
+
+describe("a deposit row's second line", () => {
+  const summary = { takenUsd: 5, boughtUsd: 3.5, buyingUsd: 0, waitingUsd: 1.5, keptUsd: 0, needsYouUsd: 0 };
+
+  it("names what was bought and what waits, skipping the empty", () => {
+    expect(summaryItems(summary, 5)).toEqual([
+      { kind: "bought", usd: 3.5 },
+      { kind: "waiting", usd: 1.5 },
+    ]);
+  });
+
+  it("puts what needs the owner first and keeps buying apart from bought", () => {
+    expect(summaryItems({ ...summary, buyingUsd: 1, needsYouUsd: 0.5 }, 5)?.map((x) => x.kind)).toEqual(["needsYou", "buying", "bought"]);
+  });
+
+  it("says how much was taken when it is less than arrived, and nothing when no part has an outcome", () => {
+    expect(summaryItems({ ...summary, takenUsd: 0.5, boughtUsd: 0.5, waitingUsd: 0 }, 5)?.[0]).toEqual({ kind: "taken", usd: 0.5 });
+    expect(summaryItems({ ...summary, boughtUsd: 0, waitingUsd: 0 }, 5)).toBeNull();
   });
 });

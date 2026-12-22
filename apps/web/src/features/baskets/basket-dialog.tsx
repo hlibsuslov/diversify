@@ -268,9 +268,11 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     try {
       if (editing) {
         const changed = { ...editing, ...parsed.data } as Basket;
-        const all = baskets.data ?? [];
+        // Read afresh: without both lists a second chain would go unnoticed and the split could start unasked.
+        const [{ data: all }, { data: list }] = await Promise.all([baskets.refetch({ throwOnError: true }), strategies.refetch({ throwOnError: true })]);
+        if (!all || !list) return fail(t("baskets.dialog.saveFailed"));
         const after = all.map((b) => (b.id === editing.id ? changed : b));
-        const gaining = (strategies.data ?? []).filter((s) => gainsChain(s, all, { strategy: s, baskets: after }));
+        const gaining = list.filter((s) => gainsChain(s, all, { strategy: s, baskets: after }));
         if (!(await secondChain.confirm(gaining.map((strategy) => ({ strategy, basket: changed }))))) return;
       }
       await save.mutateAsync({ id: editing?.id, input: parsed.data });

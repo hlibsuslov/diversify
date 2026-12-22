@@ -1840,6 +1840,7 @@ export function buildBridgeOps(opts: { proposal?: boolean } = {}): BridgeOp[] {
       amount: "40000000",
       createdAt: iso(2 * MIN),
       approvedBy: null,
+      usualSec: 95,
       note: "Waits for the owner's approval",
       plan: {
         adapter: "relay",
@@ -1882,6 +1883,7 @@ export function buildBridgeOps(opts: { proposal?: boolean } = {}): BridgeOp[] {
       amount: "120000000",
       createdAt: iso(12 * MIN),
       sourceTxs: [tx(41, "ethereum", "deposit")],
+      usualSec: 600,
       note: "Waiting for Relay to fill the order",
     }),
     // Paper: nothing was signed or sent; the arrival was credited at once.
@@ -2559,4 +2561,47 @@ export function applySmallLanes(strategies: Strategy[], baskets: Basket[]): void
       ],
     },
   ];
+}
+
+/** `Deposit.summary` as the server sums it, from the deposit's own split (engine/deposit-summary.ts). */
+export function depositSummaryOf(split: DepositSplit | undefined): Deposit["summary"] {
+  const allocations = split?.strategies.filter((a) => a.parts.length > 0) ?? [];
+  if (allocations.length === 0) return undefined;
+  const parts = allocations.flatMap((a) => a.parts);
+  const sum = (...statuses: string[]) => Math.round(parts.filter((p) => statuses.includes(p.status)).reduce((n, p) => n + (p.usd ?? 0), 0) * 100) / 100;
+  return {
+    takenUsd: Math.round(allocations.reduce((n, a) => n + (a.usd ?? 0), 0) * 100) / 100,
+    boughtUsd: sum("bought"),
+    buyingUsd: sum("buying"),
+    waitingUsd: sum("scheduled", "returned", "held", "in_transit", "arrived", "refunded"),
+    keptUsd: sum("cash"),
+    needsYouUsd: sum("stopped"),
+  };
+}
+
+/**
+ * ?mock=small,transit / ,refunded / ,stuck: the small scenario's one move of $5.80 from Solana to BNB Chain, later than its route
+ * usually takes, come back, or stopped for the owner.
+ */
+export function smallTransfer(base: BridgeOp, how: "transit" | "refunded" | "stuck"): BridgeOp {
+  const state = { transit: "BRIDGE_PENDING", refunded: "SETTLED", stuck: "RECOVERY_REQUIRED" } as const;
+  return {
+    ...base,
+    id: `br_small_${how}`,
+    mode: "live",
+    state: state[how],
+    sourceChain: "solana",
+    destChain: "bsc",
+    sourceWalletId: "w_lane_sol",
+    destWalletId: "w_lane_bsc",
+    sourceAsset: T.solUsdc,
+    destAsset: "0x55d398326f99059ff775485246999027b3197955",
+    amount: "5800000",
+    receivedAmount: how === "refunded" ? "5800000" : null,
+    createdAt: new Date(Date.now() - 20 * MIN).toISOString(),
+    note: how === "refunded" ? "Refunded: owed to the destination lane again" : null,
+    error: how === "stuck" ? "Relay reported the order failed and no refund was found by the deadline" : null,
+    resumeState: how === "stuck" ? "BRIDGE_PENDING" : null,
+    usualSec: 95,
+  };
 }

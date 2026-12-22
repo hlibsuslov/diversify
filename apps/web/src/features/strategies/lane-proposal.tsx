@@ -124,6 +124,8 @@ function ProposalBody({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
         {row(t("strategies.laneProposal.from"), chainShortName(op.sourceChain), wallet(op.sourceWalletId))}
         {row(t("strategies.laneProposal.to"), chainShortName(op.destChain), wallet(op.destWalletId))}
         {row(t("strategies.laneProposal.arrives"), `≥ ${floor.toFixed(2)} ${dst?.symbol ?? ""}`.trim())}
+        {op.usualSec !== undefined &&
+          row(t("strategies.laneProposal.takes"), t("strategies.laneProposal.about", { min: Math.max(1, Math.ceil(op.usualSec / 60)) }))}
         {row(
           t("strategies.laneProposal.fee"),
           <>

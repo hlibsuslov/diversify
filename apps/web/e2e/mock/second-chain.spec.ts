@@ -35,6 +35,7 @@ for (const [answer, seen] of [
     const ask = await saveWithBasket(page);
     await expect(ask).toContainText(t("strategies.send.newChain", { chain: "Solana, BNB Chain", name: NAME }));
     await expect.poll(() => ask.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(ask.getByRole("button", { name: t("strategies.send.own") })).toBeFocused();
     await ask.getByRole("button", { name: t(answer) }).click();
     await expect(page.getByText(t("strategies.dialog.updated"))).toBeVisible();
     const dialog = await deposit(page);

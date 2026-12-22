@@ -74,6 +74,8 @@ test.describe("the chart on a touch screen", () => {
   test("a tap keeps the point visible until the user taps away", async ({ page }) => {
     await page.goto("/");
     const chart = block(page).getByRole("img", { name: chartName });
+    // The stopped transfer above the block arrives after it and moves it down: measure once it is there.
+    await expect(page.getByTestId("lane-stuck-notice")).toBeVisible();
     await chart.scrollIntoViewIfNeeded();
     await page.locator("#boot").waitFor({ state: "detached" });
     const plot = (await chart.boundingBox())!;
