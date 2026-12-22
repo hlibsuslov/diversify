@@ -483,6 +483,12 @@ export const EVENTS: ServerTextTable = [
 
   // ---- the server and outside services
   [
+    "The {_} stopped in the middle of a round and goes on with the next: {why:say}",
+    "Рушій спіткнувся й працює далі: {why}",
+    "The engine tripped and goes on: {why}",
+  ],
+  ["A background task failed, the engine goes on: {why:say}", "Фонове завдання не вдалося, рушій працює далі: {why}"],
+  [
     "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set",
     "Режим торгівлі повернуто на тест: DIVERSIFY_ALLOW_LIVE не задано",
     "Trading mode is back to test: DIVERSIFY_ALLOW_LIVE is not set",

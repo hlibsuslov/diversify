@@ -22,7 +22,7 @@ import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount
 import { setAsideDust } from "./dust.ts";
 import { holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
-import { Loop, loopFailed } from "./loop.ts";
+import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import type { WaitNote } from "./lane-waits.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
@@ -191,6 +191,7 @@ export class BatchScheduler {
   private coded = new Map<string, WaitNote>();
   private loop: Loop | null = null;
   private running = false;
+  private readonly steps = new Steps();
   /** Asked for while a round was running: its strategies may have been passed already, so another round follows. */
   private again = false;
   private onPlanned: () => void;
@@ -225,6 +226,11 @@ export class BatchScheduler {
     this.loop?.stop();
   }
 
+  /** Its last finished round and its oldest open step, epoch ms. */
+  pulse(): Pulse {
+    return { lastTickAt: this.loop?.endedAt || null, openSince: this.steps.oldest() };
+  }
+
   /** A pot got money: it is looked at now instead of at the next tick. */
   wake(): void {
     if (this.running) this.again = true;
@@ -250,12 +256,14 @@ export class BatchScheduler {
           this.forget(s.id);
           continue;
         }
-        await this.run(s, false).catch((err) => {
-          // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
-          if (this.store.lanesOf(s).length > 0) return;
-          this.waiting.set(s.id, errorMessage(err));
-          this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
-        });
+        await this.steps.take(s.id, () =>
+          this.run(s, false).catch((err) => {
+            // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
+            if (this.store.lanesOf(s).length > 0) return;
+            this.waiting.set(s.id, errorMessage(err));
+            this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
+          }),
+        );
       }
     } finally {
       this.running = false;

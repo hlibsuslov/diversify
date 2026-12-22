@@ -103,7 +103,7 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
     })),
   );
 
-  r.get("/api/diagnostics/books", { schema: { response: { 200: BooksReport } } }, async () => app.books.last());
+  r.get("/api/diagnostics/books", { schema: { response: { 200: BooksReport } } }, async () => ({ ...app.books.last(), loops: app.loops() }));
 
   r.get(
     "/api/diagnostics/reconciliation",

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
-import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
+import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
 import { analytics } from "./api/routes-strategies.ts";
@@ -24,6 +24,7 @@ import { LaneFunder } from "./engine/lane-funder.ts";
 import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositWatch } from "./engine/deposit-watch.ts";
+import type { Pulse } from "./engine/loop.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
@@ -67,6 +68,8 @@ export interface App {
   liquidity: LiquidityWatch;
   /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
   providerStatus(): ProviderStatus[];
+  /** Whether each background loop still goes round (engine/loop.ts). */
+  loops(): LoopHealth[];
   /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
   start(): Promise<void>;
   /** Stops the loops and waits (up to the grace period) for scans and trade steps in progress; call before stop() on shutdown. */
@@ -202,6 +205,18 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     passwords: new PasswordGate(),
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
+    loops: () => {
+      const now = Date.now();
+      const age = (at: number | null) => (at === null ? null : Math.max(0, Math.round((now - at) / 1000)));
+      const of = (loop: string, p: Pulse): LoopHealth => ({ loop, lastTickAgeSec: age(p.lastTickAt), oldestStepSec: age(p.openSince) });
+      return [
+        of("scheduler", scheduler.pulse()),
+        of("executor", executor.pulse()),
+        of("bridge", bridge.pulse()),
+        of("lane_funder", laneFunder.pulse()),
+        ...monitor.pulses().map((p) => of(`deposits:${p.chain}`, p)),
+      ];
+    },
     operations: new Operations(store),
     liquidity,
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),

@@ -389,6 +389,17 @@ export const UnbackedMoney = z.object({
 });
 export type UnbackedMoney = z.infer<typeof UnbackedMoney>;
 
+/** Whether a background loop of the engine still goes round. */
+export const LoopHealth = z.object({
+  /** scheduler, executor, bridge, lane_funder, or deposits:<chain>. */
+  loop: z.string(),
+  /** Seconds since its last round ended; null: none has since the start (or the chain has no wallet to scan). */
+  lastTickAgeSec: z.number().nullable(),
+  /** Seconds its oldest step has been open (a buy's step, a wallet's scan); minutes mean that it hangs. Null: none is open. */
+  oldestStepSec: z.number().nullable(),
+});
+export type LoopHealth = z.infer<typeof LoopHealth>;
+
 /** The last scheduled check of every strategy's books (engine/books.ts). */
 export const BooksReport = z.object({
   /** Null before the first check. */
@@ -400,5 +411,7 @@ export const BooksReport = z.object({
   mismatches: z.array(BooksMismatch),
   stuck: z.array(StuckOperation),
   unbacked: z.array(UnbackedMoney),
+  /** The engine's loops at the moment of the request, not of the check; absent from older servers. */
+  loops: z.array(LoopHealth).optional(),
 });
 export type BooksReport = z.infer<typeof BooksReport>;

@@ -22,7 +22,8 @@ export class Loop {
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running = false;
-  private endedAt = 0;
+  /** When the last run settled, epoch ms; 0: none has yet. */
+  endedAt = 0;
   /** When the next run is due, epoch ms; while one runs, only what a wake asked for. */
   private nextAt = Infinity;
 
@@ -76,6 +77,60 @@ export class Loop {
       }
     }
   }
+}
+
+/** How a loop is doing: when its last round ended and since when its oldest step is open, epoch ms. */
+export interface Pulse {
+  lastTickAt: number | null;
+  openSince: number | null;
+}
+
+/** A step of a loop is waited for this long. Far longer than a round of requests takes: one still open then hangs. */
+const STEP_LIMIT_MS = 5 * 60_000;
+
+/**
+ * The steps of a loop, one per key (a wallet, a strategy), taken one after another. One that does not return stops holding up the others
+ * after STEP_LIMIT_MS, and is not started again while it is still open: it may yet do its work, and must not do it twice at once.
+ */
+export class Steps {
+  private readonly open = new Map<string, number>();
+
+  /** Undefined: this step or an earlier one of the key is still open. */
+  async take<T>(key: string, step: () => Promise<T>): Promise<T | undefined> {
+    if (this.open.has(key)) return undefined;
+    this.open.set(key, Date.now());
+    const run = step().finally(() => this.open.delete(key));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), STEP_LIMIT_MS);
+    });
+    try {
+      return await Promise.race([run, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** When the oldest open step began (of the keys that start with `prefix`), epoch ms. */
+  oldest(prefix = ""): number | null {
+    return oldestOf(new Map([...this.open].filter(([key]) => key.startsWith(prefix))));
+  }
+}
+
+export const oldestOf = (began: ReadonlyMap<string, number>): number | null => (began.size > 0 ? Math.min(...began.values()) : null);
+
+/**
+ * For what no loop catches (a route's `void tick()`, a timer's promise): logged, where Node would end the process, and with it every
+ * buy in progress. Only rejections: after an exception thrown outside a promise the state is unknown, and the restart is right.
+ */
+export function onUnhandledRejection(bus: Pick<EventBus, "logThrottled">): (err: unknown) => void {
+  return (err) => {
+    try {
+      bus.logThrottled("unhandled", 60_000, "error", "engine.unhandled", `A background task failed, the engine goes on: ${errorMessage(err)}`);
+    } catch {
+      console.error(`[error] engine.unhandled: ${errorMessage(err)}`);
+    }
+  };
 }
 
 /** Says that a loop's run failed, once a minute, and never throws itself: the database it logs to may be what failed. */

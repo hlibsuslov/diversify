@@ -38,7 +38,7 @@ import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
-import { Loop, loopFailed } from "./loop.ts";
+import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
@@ -151,7 +151,7 @@ interface Prepared {
  * nonces ordered.
  */
 export class Executor {
-  private busy = new Set<string>();
+  private busy = new Map<string, number>();
   /**
    * USD a buy being sized has claimed against the daily caps, until it is stored with its usd_value. Wallets run in
    * parallel, so without it two buys could both read the same headroom and both pass.
@@ -273,7 +273,7 @@ export class Executor {
    */
   async exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null> {
     if (this.busy.has(walletId)) return null;
-    this.busy.add(walletId);
+    this.busy.set(walletId, Date.now());
     try {
       return await fn();
     } finally {
@@ -284,6 +284,11 @@ export class Executor {
   /** Whether a transaction of this wallet is signed or sent and not settled: a new one would race its nonce. */
   inFlight(walletId: string): boolean {
     return this.store.executionsByStatus(IN_FLIGHT).some((e) => e.walletId === walletId);
+  }
+
+  /** Its last finished round and its oldest open step, epoch ms. */
+  pulse(): Pulse {
+    return { lastTickAt: this.loop?.endedAt || null, openSince: oldestOf(this.busy) };
   }
 
   /** Waits (up to timeoutMs) for the steps in progress. Call after stop(); a signed transaction is already stored before it is sent. */
@@ -324,7 +329,7 @@ export class Executor {
     const jobs: Promise<void>[] = [];
     for (const [walletId, e] of firstPerWallet) {
       if (this.busy.has(walletId)) continue;
-      this.busy.add(walletId);
+      this.busy.set(walletId, Date.now());
       jobs.push(this.step(e).finally(() => this.busy.delete(walletId)));
     }
     return jobs;

@@ -35,7 +35,7 @@ import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "./events.ts";
 import { LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
-import { Loop, loopFailed } from "./loop.ts";
+import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";
 import { neverLanded } from "./landing.ts";
 import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
@@ -140,7 +140,7 @@ type Tracked =
 
 export class BridgeEngine {
   private deps: BridgeDeps;
-  private busy = new Set<string>();
+  private busy = new Map<string, number>();
   private loop: Loop | null = null;
 
   constructor(deps: BridgeDeps) {
@@ -178,6 +178,11 @@ export class BridgeEngine {
     this.loop?.stop();
   }
 
+  /** Its last finished round and its oldest open step, epoch ms. */
+  pulse(): Pulse {
+    return { lastTickAt: this.loop?.endedAt || null, openSince: oldestOf(this.busy) };
+  }
+
   async drain(timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -196,7 +201,7 @@ export class BridgeEngine {
     const jobs: Promise<void>[] = [];
     for (const op of dueBridgeOps(this.store, this.now())) {
       if (this.busy.has(op.id)) continue;
-      this.busy.add(op.id);
+      this.busy.set(op.id, Date.now());
       jobs.push(
         this.step(op).finally(() => {
           this.busy.delete(op.id);

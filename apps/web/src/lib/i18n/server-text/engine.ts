@@ -1315,6 +1315,8 @@ export const ENGINE: ServerTextTable = [
   ["Wrong network: this endpoint is not {chain}", "Це вузол іншої мережі, а потрібен {chain}", "This node is for another network; {chain} is needed"],
   ["Unexpected block number", "Вузол повернув неправильний номер блоку", "The node returned a wrong block number"],
   ["Unexpected block height", "Вузол повернув неправильний номер блоку", "The node returned a wrong block number"],
+  ["The scan of this wallet does not return", "Перевірка депозитів зависла", "The deposit check hangs"],
+  ["The question for the newest block does not return", "Вузол не відповідає", "The node does not answer"],
   ["The simulator has no RPC", "У симулятора немає вузла"],
   ["The simulator has no explorer", "У симулятора немає оглядача"],
   ["Unexpected error", "Неочікувана помилка"],
