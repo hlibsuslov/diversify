@@ -27,10 +27,10 @@ test("basket: one line says which chains the money goes to and what limits it; a
 test("picker: the token searched for says where it is best bought, and its options can be picked from the comparison", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
-  await page
-    .getByRole("dialog", { name: t("baskets.dialog.editTitle") })
-    .getByRole("button", { name: t("baskets.dialog.addToken") })
-    .click();
+  const editor = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  // A buy of a few dollars doesn't carry Ethereum's network fee: the options can be picked at a size that does.
+  await editor.getByLabel("Typical batch, USD").fill("200");
+  await editor.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
   const picker = page.getByRole("dialog", { name: t("pickers.dialog.title") });
   await expect(picker.getByRole("option").first()).toBeVisible();
   await expect(picker.getByTestId("picker-places")).toHaveCount(0);
@@ -68,7 +68,8 @@ test("picker: the comparison line waits with a placeholder, and says so when the
   const places = picker.getByTestId("picker-places");
   await expect(places.locator("[data-slot=skeleton]")).toBeVisible();
   await page.evaluate(() => (window as unknown as { answerPlacement: () => void }).answerPlacement());
-  await expect(places).toHaveText(t("compare.failed", { name: "XAUt" }));
+  await expect(places).toContainText(t("compare.failed", { name: "XAUt" }));
+  await expect(places.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
 test("a phone: a basket row's comparison shows each liquidity chip whole, and a cost is named for a screen reader", async ({ page }) => {
