@@ -44,7 +44,7 @@ import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
 import { activeBasketOf } from "./basket-mix";
-import { useSecondChain } from "./second-chain";
+import { type AfterSave, useSecondChain } from "./second-chain";
 import { spansChains } from "./send-amounts";
 import { autoStrategyName } from "./strategy-summary";
 import { wizardNav } from "./wizard-model";
@@ -372,10 +372,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     try {
       // A second chain reaching a one-chain strategy: who carries money there is stored before the change is.
       const next = saved && { chain: saved.chain, allocation: input.allocation };
+      let after: AfterSave | null = null;
       if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
         const ids = next.allocation.mode === "basket" ? [next.allocation.basketId] : next.allocation.basketIds;
         const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
-        if (basket && !(await secondChain.confirm([{ strategy: saved, basket }]))) return;
+        after = basket ? await secondChain.ask([{ strategy: saved, basket }]) : null;
+        if (basket && !after) return;
       }
       let walletId = input.walletId;
       if (ownAddress) {
@@ -388,6 +390,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
       const moves = !saved && form.laneTransfers && spansChains(baskets, form);
       const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId, ...(moves && { laneTransfers: true }) } });
+      await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
       setProposal(null);

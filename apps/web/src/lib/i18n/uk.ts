@@ -1190,6 +1190,7 @@ export const uk: typeof en = {
       moveNever: "Надішліть {usd} одним переказом. Частка {chain} не переїде в межах ліміту комісії.",
       moveUnknown: "Надішліть {usd} одним переказом. Друга частка чекає, доки її буде вигідно переміщати.",
       own: "Надсилатиму в кожну мережу",
+      movesOff: "Перекази між мережами вимкнено для {names}. Увімкніть їх у налаштуваннях стратегії.",
       newChain: "Нове для «{name}»: {chain}",
       newChainMany: "Нове для {names}: {chain}",
       every:
@@ -3860,6 +3861,7 @@ export const uk: typeof en = {
         taken: "Взято {usd} з {of}",
         bought: "{usd} куплено",
         waiting: "{usd} чекає",
+        untraced: "{usd} не відстежено",
         kept: "{usd} залишено",
       },
     },

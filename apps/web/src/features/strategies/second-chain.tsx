@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import type { Basket, Strategy } from "@diversify/shared";
 import {
   AlertDialog,
@@ -22,9 +23,13 @@ export interface Gaining {
   basket: Basket;
 }
 
+/** What to do once the save is through: `turnedOff` is the server's list of strategies whose moves the edit switched off. */
+export type AfterSave = (saved: unknown) => Promise<void>;
+
 /**
- * The one question before a save gives a strategy its second chain: who carries money there. `confirm` resolves true once every
- * named strategy has the answer stored (or there was nothing to ask), false on Cancel, so the caller saves nothing.
+ * The one question before a save gives a strategy its second chain: who carries money there. `ask` resolves null on Cancel, so the
+ * caller saves nothing; else what to run after the save. "I send it myself" is stored before the save, so nothing can split first;
+ * "move it for me" after it, because the server turns moves off with every edit that brings a second chain.
  */
 export function useSecondChain() {
   const t = useT();
@@ -34,17 +39,34 @@ export function useSecondChain() {
   const own = useRef<HTMLButtonElement>(null);
   const answer = useRef<(on: boolean | null) => void>(() => undefined);
 
-  async function confirm(gaining: Gaining[]): Promise<boolean> {
-    if (gaining.length === 0) return true;
+  /** Says which strategies ended up with moves off unasked for, or against the answer. */
+  const off = (names: string[]) => {
+    if (names.length > 0) toast.warning(t("strategies.send.movesOff", { names: names.join(", ") }), { duration: 10_000 });
+  };
+
+  async function choose(gaining: Gaining[]): Promise<boolean | null> {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setAsked(gaining);
     const on = await new Promise<boolean | null>((resolve) => {
       answer.current = resolve;
     });
     setAsked(null);
-    if (on === null) return false;
-    for (const { strategy } of gaining) await toggle.mutateAsync({ id: strategy.id, on });
-    return true;
+    return on;
+  }
+
+  async function ask(gaining: Gaining[]): Promise<AfterSave | null> {
+    const on = gaining.length > 0 ? await choose(gaining) : false;
+    if (on === null) return null;
+    if (!on) for (const { strategy } of gaining) await toggle.mutateAsync({ id: strategy.id, on: false });
+    return async (saved) => {
+      // Absent from a server that doesn't report it.
+      const turnedOff = (saved as { movesTurnedOff?: { strategyId: string; name: string }[] }).movesTurnedOff ?? [];
+      const known = new Set(gaining.map((g) => g.strategy.id));
+      const failed: string[] = [];
+      // The save is done: a switch that won't turn on leaves moves off, which is said rather than thrown.
+      if (on) for (const { strategy } of gaining) await toggle.mutateAsync({ id: strategy.id, on: true }).catch(() => failed.push(strategy.name));
+      off([...failed, ...turnedOff.filter((s) => !known.has(s.strategyId)).map((s) => s.name)]);
+    };
   }
 
   const first = asked?.[0];
@@ -93,5 +115,5 @@ export function useSecondChain() {
       )}
     </AlertDialog>
   );
-  return { confirm, dialog };
+  return { ask, dialog };
 }

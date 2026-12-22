@@ -187,7 +187,8 @@ if (flags.has("nofee"))
 for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
 // ?mock=same: Tesla trades well on Ethereum and on Solana, so a basket offers its own chain's token before taking a second one.
 if (flags.has("same")) {
-  const good = db.assessments[Object.keys(db.assessments).find((k) => k.startsWith("bsc:") && db.assessments[k]) as string]!;
+  const nvda = db.tokens.find((t) => t.chain === "bsc" && t.symbol === "NVDAx")!;
+  const good = db.assessments[`bsc:${nvda.address}`]!;
   for (const t of db.tokens) if (t.symbol === "TSLAx") db.assessments[`${t.chain}:${t.address}`] = good;
 }
 if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
@@ -1754,7 +1755,13 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
       before,
       after: basket.items,
     });
-  return basket;
+  const gaining = db.strategies.filter(
+    (s) =>
+      (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id) &&
+      s.lanes.length === 0 &&
+      basketChains(basket).length > 1,
+  );
+  return gaining.length > 0 ? movesOff(basket, ...gaining) : basket;
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
@@ -2058,7 +2065,17 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   return withState(next);
 };
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
-route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
+route("PUT", "/strategies/:id", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const one = s.lanes.length === 0;
+  const saved = saveStrategy(s, body);
+  return one && saved.lanes.length > 0 ? movesOff(saved, saved) : saved;
+});
+/** As the server: an edit that takes a strategy from one chain to several turns its moves off, and says so in the answer. */
+function movesOff<T extends object>(answer: T, ...strategies: Strategy[]) {
+  for (const s of strategies) db.strategies.find((x) => x.id === s.id)!.laneTransfers = false;
+  return { ...answer, laneTransfers: false, movesTurnedOff: strategies.map((s) => ({ strategyId: s.id, name: s.name })) };
+}
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
 route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");

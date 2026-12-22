@@ -90,7 +90,7 @@ describe("gistOf", () => {
 });
 
 describe("a deposit row's second line", () => {
-  const summary = { takenUsd: 5, boughtUsd: 3.5, buyingUsd: 0, waitingUsd: 1.5, keptUsd: 0, needsYouUsd: 0 };
+  const summary = { takenUsd: 5, boughtUsd: 3.5, buyingUsd: 0, waitingUsd: 1.5, keptUsd: 0, needsYouUsd: 0, untracedUsd: 0 };
 
   it("names what was bought and what waits, skipping the empty", () => {
     expect(summaryItems(summary, 5)).toEqual([
