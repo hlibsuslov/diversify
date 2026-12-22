@@ -71,6 +71,7 @@ const rows = () => app.store.listExecutions({ limit: 500, offset: 0 }).items;
 describe("the engine's hand-offs", () => {
   it("buys 8 tokens and forwards them within a few seconds of the deposit", async () => {
     const { wallet } = await setup(8);
+    const funder = vi.spyOn(app.laneFunder, "wake");
     await app.start();
     const started = Date.now();
     app.chains.mock.injectDeposit(wallet.address, mUSD!, 800n * 10n ** 6n);
@@ -84,6 +85,7 @@ describe("the engine's hand-offs", () => {
         .filter(([, s]) => s !== "confirmed"),
     ).toEqual([]);
     expect(rows().filter((e) => e.kind === "forward")).toHaveLength(8);
+    expect(funder).toHaveBeenCalledTimes(1); // a deposit may owe a share to another chain
     // 28.9 s when every hand-off waited for a timer (2026-12-22). The simulator is scanned once a second; the rest is ours.
     expect(seconds).toBeLessThan(6);
   }, 60_000);

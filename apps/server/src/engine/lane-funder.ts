@@ -13,6 +13,7 @@ import { relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
+import { Loop, loopFailed } from "./loop.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
 import { gasUsdOf, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
@@ -314,8 +315,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
 
 export class LaneFunder {
   private deps: LaneFunderDeps;
-  private timer: NodeJS.Timeout | null = null;
-  private stopped = true;
+  private loop: Loop | null = null;
   private running: Promise<unknown> | null = null;
 
   constructor(deps: LaneFunderDeps) {
@@ -330,18 +330,20 @@ export class LaneFunder {
   }
 
   start(intervalMs = TICK_MS): void {
-    this.stopped = false;
-    const loop = () => {
-      if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
-    };
-    loop();
+    this.loop = new Loop({ every: intervalMs, run: () => this.tick(), onError: loopFailed(this.deps.bus, "lane funder") });
+    this.loop.start();
   }
 
   stop(): void {
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.loop?.stop();
+  }
+
+  /**
+   * A deposit was split between lanes: what one owes another is looked at now. Only a deposit wakes it: a transfer that failed or was
+   * refunded waits for the next tick, so it can't start again in a circle.
+   */
+  wake(): void {
+    this.loop?.wake();
   }
 
   async drain(timeoutMs: number): Promise<void> {

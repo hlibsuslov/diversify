@@ -114,7 +114,10 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     catalog,
     pollMs: config.pollMs,
     pollIdleMs: config.pollIdleMs,
-    onCredited: () => scheduler.wake(),
+    onCredited: () => {
+      scheduler.wake();
+      laneFunder.wake();
+    },
   });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
@@ -138,6 +141,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
     executor,
+    onCredited: () => scheduler.wake(),
+    onAwaited: (chain) => monitor.boost(chain),
   });
   executor.walletsHeldByOthers = () => bridge.walletsHeld();
 

@@ -35,6 +35,7 @@ import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "./events.ts";
 import { LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
+import { Loop, loopFailed } from "./loop.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";
 import { neverLanded } from "./landing.ts";
 import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
@@ -64,6 +65,12 @@ const POLL_MS = 15_000;
 const POLL_SLOW_MS = 60_000;
 const SLOW_AFTER_MS = 5 * 60_000;
 const TRACK_MS = 5_000;
+/**
+ * A transaction just sent, and a transfer just paid for, are looked at this often for the first minute: a solver fills in seconds. One
+ * request to Relay per look, 30 a minute per transfer of the 200 it allows (docs.relay.link/references/api/api-keys, 2026-12-22).
+ */
+const QUICK_MS = 2_000;
+const QUICK_FOR_MS = 60_000;
 const REBROADCAST_MS = 15_000;
 /** A sent transaction with a nonce that is still not mined after this long is told to the owner: it may wait for ever (stuckNote). */
 const STUCK_AFTER_MS = 30 * 60_000;
@@ -100,7 +107,7 @@ export interface BridgeDeps {
   store: Store;
   chains: { get(chain: ChainKey): ChainDriver; enabled(chain: ChainKey): boolean };
   vault: Pick<Vault, "unlocked" | "withSecret">;
-  bus: Pick<EventBus, "log">;
+  bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
   /** The adapter that plans manual bridges (CCTP). */
   adapter: BridgeAdapter;
@@ -117,6 +124,10 @@ export interface BridgeDeps {
     tick(): Promise<void>;
   };
   now?: () => number;
+  /** A transfer ended with credits a pot can spend: the scheduler can plan now. */
+  onCredited?: () => void;
+  /** A transfer is paid for and will arrive on this chain: its deposits are worth looking at more often. */
+  onAwaited?: (chain: ChainKey) => void;
 }
 
 type Side = "source" | "dest";
@@ -130,8 +141,7 @@ type Tracked =
 export class BridgeEngine {
   private deps: BridgeDeps;
   private busy = new Set<string>();
-  private timer: NodeJS.Timeout | null = null;
-  private stopped = true;
+  private loop: Loop | null = null;
 
   constructor(deps: BridgeDeps) {
     this.deps = deps;
@@ -152,18 +162,20 @@ export class BridgeEngine {
   // ------------------------------------------------------------------ loop
 
   start(intervalMs = 5_000): void {
-    this.stopped = false;
-    const loop = () => {
-      if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
-    };
-    loop();
+    const failed = loopFailed(this.deps.bus, "bridge");
+    // Not awaited: an operation whose step takes long holds up only itself (`busy`), and each step wakes the loop for its next one.
+    this.loop = new Loop({
+      every: intervalMs,
+      run: () => {
+        for (const step of this.startSteps()) step.catch(failed);
+      },
+      onError: failed,
+    });
+    this.loop.start();
   }
 
   stop(): void {
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.loop?.stop();
   }
 
   async drain(timeoutMs: number): Promise<void> {
@@ -177,13 +189,36 @@ export class BridgeEngine {
   }
 
   async tick(): Promise<void> {
+    await Promise.all(this.startSteps());
+  }
+
+  private startSteps(): Promise<void>[] {
     const jobs: Promise<void>[] = [];
     for (const op of dueBridgeOps(this.store, this.now())) {
       if (this.busy.has(op.id)) continue;
       this.busy.add(op.id);
-      jobs.push(this.step(op).finally(() => this.busy.delete(op.id)));
+      jobs.push(
+        this.step(op).finally(() => {
+          this.busy.delete(op.id);
+          this.wakeFor(op);
+        }),
+      );
     }
-    await Promise.all(jobs);
+    return jobs;
+  }
+
+  /** The loop comes back when the operation asked to be looked at, or at once when its step got somewhere; never for one that changed nothing. */
+  private wakeFor(before: BridgeOpRow): void {
+    let op: BridgeOpRow | null;
+    try {
+      op = getBridgeOp(this.store, before.id);
+    } catch {
+      return; // the database closed under a running step (shutdown)
+    }
+    if (!op) return;
+    const txs = (o: BridgeOpRow) => JSON.stringify([o.sourceTxs, o.destTxs]);
+    const waits = op.nextCheckAt - this.now();
+    if (waits > 0 || op.state !== before.state || txs(op) !== txs(before)) this.loop?.wake(Math.max(0, waits));
   }
 
   /** Runs one operation for one step. Public for tests and for a manual nudge. */
@@ -743,7 +778,9 @@ export class BridgeEngine {
   }
 
   private stepSourceConfirmed(op: BridgeOpRow): void {
-    this.move(op, ["SOURCE_CONFIRMED"], { state: "BRIDGE_PENDING", nextCheckAt: this.now() + POLL_MS }, "info");
+    const filled = this.adapterOf(op).arrival !== undefined;
+    this.move(op, ["SOURCE_CONFIRMED"], { state: "BRIDGE_PENDING", nextCheckAt: this.now() + (filled ? QUICK_MS : POLL_MS) }, "info");
+    if (filled) this.deps.onAwaited?.(op.destChain);
   }
 
   private async stepBridgePending(op: BridgeOpRow): Promise<void> {
@@ -936,8 +973,9 @@ export class BridgeEngine {
         if (op.deadlineAt && this.now() > Date.parse(op.deadlineAt)) {
           return this.recover(op, "BRIDGE_PENDING", "Neither the fill nor a refund showed by the deadline; the deposit is mined, so the money is in transit");
         }
-        const waited = this.now() - Date.parse(op.updatedAt);
-        return this.wait(op, "Waiting for the fill", waited > SLOW_AFTER_MS ? POLL_SLOW_MS : POLL_MS);
+        // Since the deposit was confirmed, which set the deadline (afterBurn); `updatedAt` moves with every look.
+        const waited = op.deadlineAt ? this.now() - (Date.parse(op.deadlineAt) - PHASE_DEADLINE_MS) : QUICK_FOR_MS;
+        return this.wait(op, "Waiting for the fill", waited < QUICK_FOR_MS ? QUICK_MS : waited < SLOW_AFTER_MS ? POLL_MS : POLL_SLOW_MS);
       }
       case "arrived":
         return this.move(
@@ -1010,6 +1048,7 @@ export class BridgeEngine {
     });
     if (moved) {
       this.deps.bus.log("warn", "bridge.state", `Bridge ${op.id}: ${op.state} → SETTLED`, { operationId: op.id, state: "SETTLED", note });
+      this.deps.onCredited?.();
     }
     return moved;
   }
@@ -1274,7 +1313,7 @@ export class BridgeEngine {
     const tx = (side === "source" ? op.sourceTxs : op.destTxs).find((t) => t.state === "submitted" && t.sentAt !== undefined);
     const nonce = tx?.signed.validity.nonce;
     if (!tx || nonce === undefined || this.now() - tx.sentAt! < STUCK_AFTER_MS) {
-      this.wait(op, note, TRACK_MS);
+      this.wait(op, note, tx && this.now() - tx.sentAt! < QUICK_FOR_MS ? QUICK_MS : TRACK_MS);
       return;
     }
     const chain = side === "source" ? op.sourceChain : op.destChain;
