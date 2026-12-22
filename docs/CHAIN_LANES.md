@@ -415,7 +415,8 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   larger of the schedule's and the strategy's own, `minBatchOf`, the scheduler's formula): the money is needed when the lane's open
   spendable pot (the scheduler's `potUsd`) plus everything owed to the lane, from every wallet and coin of the strategy, reaches it.
   That sum is read once before any transfer of the pass starts, so the groups of one lane move together, and real money and test
-  money are judged apart. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
+  money are judged apart. On any other schedule the lane's own plan is asked with that same sum, the owed part less the most a move may
+  cost (`shortOnArrival`, ADR 0016): money that would buy nothing on arrival stays where it landed, with the wait code `pot`. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
   shortly before the lane's next buy", "Moves when the lane's pot reaches $X"). Then the
   route model only says whether it is time to ask (below the smallest transfer the limit allows it waits, asking nobody; the next
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
@@ -459,7 +460,11 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,
   both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
   cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
-  is signed: FAILED, and its credits are open again in the same write. Signed transactions are stored before they are sent and re-sent,
+  is signed: FAILED, and its credits are open again in the same write. A deposit proven never to have landed wakes the funder at once (any
+  other end waits for its tick), and a transfer whose deposit is proven never to have landed, up to the second failure in a row, carries `retry` (`pending`, `done`).
+  Every other failure, and the third in a row, is an error at once; after two in a row the next transfer waits 1, 2, 4... minutes, up to 30.
+  With `retry`
+  the panel, Telegram and agent tools say it didn't go through and is tried again, not that it failed. Signed transactions are stored before they are sent and re-sent,
   never re-signed. A transaction (the approval too) that was signed and held back (a switch was off) is not sent for the first time within a minute of its
   order's deadline: when no send was ever tried and the chain shows its nonce unused (or taken by another transaction) the transfer
   ends FAILED instead; one a send was tried for is followed as before. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning

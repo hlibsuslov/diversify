@@ -14,10 +14,13 @@ interface ModeSettings {
 /**
  * Whether a leg smaller than the smallest buy worth its fee is held (its money kept in the pot for its token, and the other
  * legs keep their own shares) instead of dropped (its share goes to the other legs, the token left out is owed it). "all" asks for
- * every token to keep its share, and the adaptive and economy modes accumulate what is not worth buying yet; instant, with a
- * number or "auto", is what strategies did before these settings.
+ * every token to keep its share, and the adaptive and economy modes accumulate for the number of tokens the owner set. "auto" asks for
+ * as many tokens as the fee allows, in every mode: money never waits because it is spread too thin (ADR 0016).
  */
-export const holdsSmallLegs = (s: ModeSettings): boolean => s.maxAssetsPerBuy === "all" || s.executionMode !== "instant";
+export const holdsSmallLegs = (s: ModeSettings): boolean => s.maxAssetsPerBuy === "all" || (s.maxAssetsPerBuy !== "auto" && s.executionMode !== "instant");
+
+/** Whether money kept for a token gathers until it is worth a buy (and goes along with one), rather than being tried at any size. */
+export const gathers = (s: ModeSettings): boolean => s.maxAssetsPerBuy === "all" || s.executionMode !== "instant";
 
 /** The share of a buy its network fee may take when a leg is planned: economy asks for half of what the strategy tolerates. */
 export const planFeePct = (s: ModeSettings): number => (s.executionMode === "economy" ? s.maxFeePct / 2 : s.maxFeePct);

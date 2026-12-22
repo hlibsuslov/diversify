@@ -359,7 +359,7 @@ export function laneStartedMessage(items: TransferItem[], now: Date): OutMessage
   };
 }
 
-export type LaneEnd = "delivered" | "refunded" | "failed";
+export type LaneEnd = "delivered" | "refunded" | "failed" | "retrying";
 export interface LaneEndItem extends TransferItem {
   /** What was credited, in the coin it was credited in (delivered, refunded). */
   received?: string | null;
@@ -400,6 +400,11 @@ export function laneFinishedMessage(end: LaneEnd, t: LaneEndItem, now: Date): Ou
           [transferRoute(t), t.reason ? `Why: ${esc(truncate(t.reason, 300))}` : null].filter(Boolean).join("\n"),
           footer(`Its money is back in the pot · ${time}`),
         ),
+      };
+    case "retrying":
+      return {
+        silent: true,
+        text: join(`${header("🔁", "Lane transfer didn't go through, trying again")}\n${subject}`, transferRoute(t), footer(`Nothing was lost · ${time}`)),
       };
   }
 }

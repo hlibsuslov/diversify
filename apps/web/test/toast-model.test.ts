@@ -64,6 +64,9 @@ describe("news of a move", () => {
     expect(moveNews({ ...op, mode: "paper", state: "DELIVERED" })).toBeNull();
     expect(moveNews({ ...op, state: "FAILED", error: "Cancelled by the owner; nothing was sent" })).toBeNull();
     expect(moveNews({ ...op, state: "FAILED", approvedBy: "owner", error: "The deposit reverted" })).toBe("failed");
+    // Never landed, nothing lost, sent again by itself: said as that while it is ahead, and the next move speaks for itself after.
+    expect(moveNews({ ...op, state: "FAILED", approvedBy: "policy", retry: "pending" })).toBe("retrying");
+    expect(moveNews({ ...op, state: "FAILED", approvedBy: "policy", retry: "done" })).toBeNull();
   });
 });
 

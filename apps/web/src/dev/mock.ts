@@ -2766,8 +2766,8 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   const gas = seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
-  // ?mock=small: the BNB Chain lane has no BNB at all.
-  if (flags.has("small") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
+  // ?mock=small: the BNB Chain lane has no BNB at all; with `gas` it has enough.
+  if (flags.has("small") && !flags.has("gas") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
   return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.

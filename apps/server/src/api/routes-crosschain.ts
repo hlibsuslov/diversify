@@ -98,7 +98,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
       ...(req.query.open === "true" ? { states: BRIDGE_STATES.filter((s) => !BRIDGE_TERMINAL.includes(s)) } : {}),
       ...(req.query.strategyId ? { strategyId: req.query.strategyId } : {}),
     }).map((op) => {
-      const view = publicBridgeOp(op);
+      const view = publicBridgeOp(app.store, op);
       if (op.kind !== "lane") return view;
       const route = `${op.sourceChain}>${op.destChain}`;
       if (!usual.has(route)) usual.set(route, usualTransferSec(app.store, op.sourceChain, op.destChain));
@@ -109,7 +109,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.get("/api/crosschain/bridges/:id", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     const op = getBridgeOp(app.store, req.params.id);
     if (!op) throw new HttpError(404, "not_found", "Bridge operation not found", "List them with GET /api/crosschain/bridges.");
-    return publicBridgeOp(op);
+    return publicBridgeOp(app.store, op);
   });
 
   const who = (req: Parameters<typeof requireOwner>[0]) => req.principal?.address ?? "local";
@@ -117,7 +117,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges", { schema: { body: BridgeOpCreate, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "planning a bridge");
     try {
-      return publicBridgeOp(await app.bridge.create(req.body, who(req)));
+      return publicBridgeOp(app.store, await app.bridge.create(req.body, who(req)));
     } catch (err) {
       return asHttp(err);
     }
@@ -128,14 +128,14 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     // A lane transfer's money is already set aside by its credits: its approval is the strategy's, recorded once (ADR 0005).
     if (getBridgeOp(app.store, req.params.id)?.kind === "lane") {
       try {
-        return publicBridgeOp(await approveLaneProposal(app, req.params.id, req.body.planHash, who(req), req.ip));
+        return publicBridgeOp(app.store, await approveLaneProposal(app, req.params.id, req.body.planHash, who(req), req.ip));
       } catch (err) {
         if (err instanceof LaneApprovalError) throw new HttpError(err.status, err.code, err.message);
         throw err;
       }
     }
     try {
-      return publicBridgeOp(await app.bridge.approve(req.params.id, req.body.planHash, who(req)));
+      return publicBridgeOp(app.store, await app.bridge.approve(req.params.id, req.body.planHash, who(req)));
     } catch (err) {
       return asHttp(err);
     }
@@ -144,7 +144,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/cancel", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "cancelling a bridge");
     try {
-      return publicBridgeOp(app.bridge.cancel(req.params.id, who(req)));
+      return publicBridgeOp(app.store, app.bridge.cancel(req.params.id, who(req)));
     } catch (err) {
       return asHttp(err);
     }
@@ -153,7 +153,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/resume", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "resuming a bridge");
     try {
-      return publicBridgeOp(app.bridge.resume(req.params.id, who(req)));
+      return publicBridgeOp(app.store, app.bridge.resume(req.params.id, who(req)));
     } catch (err) {
       return asHttp(err);
     }
@@ -162,7 +162,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/resolve", { schema: { params: Id, body: BridgeOpResolve, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "settling a lane transfer by hand");
     try {
-      return publicBridgeOp(app.bridge.resolveLane(req.params.id, req.body, who(req)));
+      return publicBridgeOp(app.store, app.bridge.resolveLane(req.params.id, req.body, who(req)));
     } catch (err) {
       return asHttp(err);
     }
@@ -171,7 +171,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/requote", { schema: { params: Id, body: BridgeOpRequote, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "re-quoting a bridge's purchase");
     try {
-      return publicBridgeOp(app.bridge.requote(req.params.id, req.body, who(req)));
+      return publicBridgeOp(app.store, app.bridge.requote(req.params.id, req.body, who(req)));
     } catch (err) {
       return asHttp(err);
     }

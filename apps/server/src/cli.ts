@@ -1,7 +1,7 @@
 import { loadConfig } from "./config.ts";
 import { replanStrategy } from "./engine/replan.ts";
 import { DataDirError, dataDirState, dbPath, migrateDataFiles } from "./db/data-files.ts";
-import { openDb } from "./db/db.ts";
+import { needsUpdate, openDb } from "./db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { Store } from "./db/store.ts";
 import { REPAIR_CONFIRMATION } from "@diversify/shared";
@@ -13,13 +13,14 @@ const config = loadConfig();
 if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
 
 // The commands work next to a running engine, so they take no lock, except for the one-time rename of a database from
-// before 0.3: that needs both instance locks, exactly as at the engine's start.
-if (["legacy", "both"].includes(dataDirState(config.dataDir))) {
+// before 0.3 and for an update of the database: those need both instance locks, exactly as at the engine's start.
+if (["legacy", "both"].includes(dataDirState(config.dataDir)) || needsUpdate(dbPath(config.dataDir))) {
   try {
     const release = acquireInstanceLock(config.dataDir);
     try {
       const migrated = migrateDataFiles(config.dataDir);
       if (migrated) console.log(migrated);
+      openDb(dbPath(config.dataDir)).close();
     } finally {
       release();
     }

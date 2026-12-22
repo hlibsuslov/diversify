@@ -21,10 +21,14 @@ const LOOK: Record<TransferPhase, Pick<StatusLook, "tone" | "icon">> = {
   moving: { tone: "info", icon: ClockIcon },
   done: { tone: "success", icon: CircleCheckIcon },
   failed: { tone: "danger", icon: CircleXIcon },
+  retried: { tone: "neutral", icon: ClockIcon },
 };
 
 /** The state in words and a colour: what waits for the owner or went wrong stands out, what is over is quiet. */
-export const transferLook = (op: BridgeOp): StatusLook => ({ ...LOOK[transferPhase(op)], label: `activity.transfers.state.${op.state}` });
+export const transferLook = (op: BridgeOp): StatusLook => ({
+  ...LOOK[transferPhase(op)],
+  label: op.state === "FAILED" && op.retry ? `activity.transfers.${op.retry === "pending" ? "retrying" : "retried"}` : `activity.transfers.state.${op.state}`,
+});
 
 /** The bridges the engine and the owner use, as the owner knows them. */
 const PROVIDER: Record<string, string> = { relay: "Relay", "cctp-v2": "CCTP" };
@@ -134,6 +138,7 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
     <div className={STACK}>
       <Summary amount={line.amount} usd={null} status={line.tags} at={op.createdAt} />
       {original &&
+        phase !== "retried" &&
         (phase === "stopped" || phase === "failed" ? (
           <ErrorLine text={original} tone="danger" over={phase === "failed"} code={op.dvfCode !== undefined ? op.dvfCode : transferErrorCode(op)} />
         ) : (

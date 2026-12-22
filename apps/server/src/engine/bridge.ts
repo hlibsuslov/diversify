@@ -14,6 +14,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/types.ts";
 import type { Config } from "../config.ts";
 import {
+  moveRetry,
   bridgeHeldWallets,
   dueBridgeOps,
   getBridgeOp,
@@ -128,6 +129,8 @@ export interface BridgeDeps {
   onCredited?: () => void;
   /** A transfer is paid for and will arrive on this chain: its deposits are worth looking at more often. */
   onAwaited?: (chain: ChainKey) => void;
+  /** A lane transfer's deposit is proven never to have landed: its money is owed again and another transfer can start now. */
+  onNeverLanded?: () => void;
 }
 
 type Side = "source" | "dest";
@@ -691,7 +694,7 @@ export class BridgeEngine {
               "SOURCE_SUBMITTED",
               `The ${money} looks expired, but no node can prove yet that it never landed. It is checked again by itself`,
             );
-          return this.move(
+          this.move(
             fresh,
             ["SOURCE_SUBMITTED"],
             {
@@ -701,6 +704,9 @@ export class BridgeEngine {
             },
             "error",
           );
+          // No circle: proving it takes the transaction's whole life and several checks, so the next one is a minute away at the least.
+          if (fresh.kind === "lane") this.deps.onNeverLanded?.();
+          return;
         }
         return this.wait(fresh, "The approval expired; signing it again", 1_000);
       case "confirmed":
@@ -1155,7 +1161,11 @@ export class BridgeEngine {
       ? `Moves between chains were turned off before the ${record.label} was sent. Nothing was deposited.`
       : `The ${record.label} was signed but never sent, and its Relay order has expired. Nothing was deposited.`;
     if (this.claimUnsent(op, side, record, { state: "expired" }, { state: "FAILED", error }))
-      this.deps.bus.log("error", "bridge.state", `Bridge ${op.id}: ${op.state} → FAILED`, { operationId: op.id, state: "FAILED", note: error });
+      this.deps.bus.log(this.failLevel(op.id, "error"), "bridge.state", `Bridge ${op.id}: ${op.state} → FAILED`, {
+        operationId: op.id,
+        state: "FAILED",
+        note: error,
+      });
     // Lost: another process has marked it as sent (or ended it) since this row was read. The next step reads what is true now.
     return true;
   }
@@ -1326,10 +1336,16 @@ export class BridgeEngine {
     transitionBridgeOp(this.store, op.id, [op.state], { ...(note !== null ? { note } : {}), nextCheckAt: this.now() + ms });
   }
 
+  /** A transfer the engine starts again by itself, with nothing lost, is no error. */
+  private failLevel<L extends "info" | "warn" | "error">(id: string, level: L): L | "warn" {
+    const op = getBridgeOp(this.store, id);
+    return level === "error" && op && moveRetry(this.store, op) ? "warn" : level;
+  }
+
   private move(op: BridgeOpRow, from: readonly BridgeState[], patch: BridgeOpPatch, level: "info" | "warn" | "error"): void {
     const next = transitionBridgeOp(this.store, op.id, from, patch, op);
     if (next && patch.state && patch.state !== op.state) {
-      this.deps.bus.log(level, "bridge.state", `Bridge ${op.id}: ${op.state} → ${patch.state}`, {
+      this.deps.bus.log(patch.state === "FAILED" ? this.failLevel(op.id, level) : level, "bridge.state", `Bridge ${op.id}: ${op.state} → ${patch.state}`, {
         operationId: op.id,
         state: patch.state,
         note: patch.note ?? patch.error ?? null,

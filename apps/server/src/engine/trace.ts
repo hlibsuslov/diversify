@@ -70,7 +70,7 @@ export function batchIdFor(store: Store, id: string): string | null {
   if (store.getBatch(id)) return id;
   const e = store.getExecution(id);
   if (!e) return null;
-  return e.batchId ?? (e.parentId ? (store.getExecution(e.parentId)?.batchId ?? null) : null);
+  return e.batchId ?? store.buyBehind(e)?.batchId ?? null;
 }
 
 export function toDepositView(store: Store, d: DepositRow): Deposit {

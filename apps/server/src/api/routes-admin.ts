@@ -98,7 +98,7 @@ async function adminAction<T>(run: () => T | Promise<T>): Promise<T> {
 function moveOfEvent(app: App, data: unknown): BridgeOp | null {
   const id = (data as { operationId?: unknown } | null)?.operationId;
   const op = typeof id === "string" ? getBridgeOp(app.store, id) : null;
-  return op ? publicBridgeOp(op) : null;
+  return op ? publicBridgeOp(app.store, op) : null;
 }
 
 export function registerAdminRoutes(r: ZodApi, app: App): void {

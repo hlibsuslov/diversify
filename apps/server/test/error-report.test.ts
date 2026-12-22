@@ -272,7 +272,7 @@ describe("GET /api/errors", () => {
     });
 
     it("a mint that fails after the burn never reads as nothing sent, and is not settled by another transfer", async () => {
-      const code = (id: string) => publicBridgeOp(getBridgeOp(app.store, id)!).dvfCode;
+      const code = (id: string) => publicBridgeOp(app.store, getBridgeOp(app.store, id)!).dvfCode;
       const failed = "Simulation failed (mint): execution reverted";
       const after = transfer("BRIDGE_PENDING", failed, 60_000);
       expect(code(after)).toBe("DVF-BRG-010");

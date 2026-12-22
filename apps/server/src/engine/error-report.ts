@@ -136,13 +136,14 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   ])
     transfers.set(row.id, row);
   for (const row of transfers.values()) {
-    const op = publicBridgeOp(row);
+    const op = publicBridgeOp(store, row);
     const strategyId = op.strategyId ?? null;
     const lane = [strategyId ?? op.sourceWalletId, "transfer", op.sourceChain, op.destChain].join("|");
     // One still under way settles only itself: another transfer's delivery says nothing about its money.
     const subject = BRIDGE_TERMINAL.includes(op.state) ? lane : op.id;
     if (op.state === "DELIVERED") succeeded(subject, op.updatedAt);
-    else if (op.dvfCode)
+    // Tried again by itself with nothing lost: not a failure anyone has to read about.
+    else if (op.dvfCode && !op.retry)
       failures.push({
         code: op.dvfCode,
         operation: op.id,

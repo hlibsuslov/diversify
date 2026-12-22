@@ -11,8 +11,9 @@ export interface ScanCursor {
   /**
    * Signatures listed but not retrievable yet (a node that pruned or lags): fetched again on a growing wait, so one transaction no
    * node serves holds up neither the scan of everything after it nor the RPC budget, and its deposit is still found later.
+   * `since`: when it was first missed, never before it was made (absent in cursors of older versions).
    */
-  retry?: Record<string, { slot: string; attempts: number; nextAt: number }>;
+  retry?: Record<string, { slot: string; attempts: number; nextAt: number; since?: number }>;
   /** Blocks since `height` that no node listed completely yet: looks at every endpoint so far, when the next is due, and since when. */
   gap?: { tries: number; nextAt: number; since?: number };
 }
@@ -21,7 +22,9 @@ const StoredCursor = z.object({
   v: z.literal(1),
   height: z.string().regex(/^\d+$/),
   sigs: z.record(z.string(), z.string()),
-  retry: z.record(z.string(), z.object({ slot: z.string().regex(/^\d+$/), attempts: z.number().int(), nextAt: z.number() })).optional(),
+  retry: z
+    .record(z.string(), z.object({ slot: z.string().regex(/^\d+$/), attempts: z.number().int(), nextAt: z.number(), since: z.number().optional() }))
+    .optional(),
   gap: z.object({ tries: z.number().int(), nextAt: z.number(), since: z.number().optional() }).optional(),
 });
 

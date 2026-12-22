@@ -77,7 +77,7 @@ export interface LaneFunderDeps {
   config: Pick<Config, "allowLive">;
   relay: LaneQuoter;
   /** What a lane's pot is worth (the scheduler's own reading), to tell when a threshold lane needs money. */
-  scheduler: Pick<BatchScheduler, "potUsd" | "depositUsd">;
+  scheduler: Pick<BatchScheduler, "potUsd" | "depositUsd" | "shortOnArrival">;
   /** Called after a live transfer was made, to wake the stepper. */
   onStarted?: () => void;
   now?: () => number;
@@ -346,8 +346,8 @@ export class LaneFunder {
   }
 
   /**
-   * A deposit was split between lanes: what one owes another is looked at now. Only a deposit wakes it: a transfer that failed or was
-   * refunded waits for the next tick, so it can't start again in a circle.
+   * A deposit was split between lanes, or a transfer's transaction is proven never to have landed: what one lane owes another is looked at
+   * now. Any other transfer that failed or was refunded waits for the next tick, so it can't start again in a circle.
    */
   wake(): void {
     this.loop?.wake();

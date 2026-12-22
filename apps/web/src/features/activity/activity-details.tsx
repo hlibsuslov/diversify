@@ -11,6 +11,7 @@ import { useActivityTrace } from "@/hooks/use-activity";
 import { chainName } from "@/lib/chains";
 import { formatDateTime, formatUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
 import { useSingleLine, type Single } from "./activity-row";
 import { DepositSplitView } from "./deposit-split";
@@ -294,6 +295,8 @@ export function EntryDetails({ item, lookups, onAction }: { item: Single; lookup
           code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
         />
       )}
+      {/* The steps below say it for a transfer that follows a buy. */}
+      {ex.note && !traceable && <p className="text-muted-foreground">{serverText(ex.note)}</p>}
       <Route from={from} to={to} chain={ex.chain} />
       <Facts rows={facts} />
       {traceable ? (

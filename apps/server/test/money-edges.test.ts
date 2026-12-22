@@ -12,6 +12,7 @@ import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { walletTurn } from "../src/lib/wallet-turn.ts";
 import { Executor } from "../src/engine/executor.ts";
 import { stuckOperations } from "../src/engine/stuck.ts";
+import { PICK_UPS_KEY, resumePickUps } from "../src/engine/switch-on.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
 
 // Regression tests for the faults at the edges of the money engine (review of 2026-12-22): each one fails before its fix.
@@ -23,6 +24,7 @@ const weekly = { mode: "interval", every: "week", atUtc: "00:00", weekday: (new 
 const usd = (n: number) => BigInt(n) * 10n ** 6n;
 
 let dir: string;
+let letGo = () => {};
 let app: App;
 let server: FastifyInstance;
 
@@ -127,24 +129,14 @@ describe("a confirmed buy keeps its forward", () => {
     expect(await app.chains.mock.getBalance(dest, mBTC)).toBe(0n);
   });
 
-  it("when an older version lost it: the restart creates it once", async () => {
-    const { id, dest } = await forwarding();
-    await app.executor.drive(id);
-    app.store.db.prepare("DELETE FROM executions WHERE parent_id = ?").run(id);
-    restarted().recover();
-    restarted().recover();
-    expect(forwardsOf(id)).toHaveLength(1);
-    expect(await app.executor.drive(forwardsOf(id)[0]!.id)).toMatchObject({ status: "confirmed", toAddress: dest });
-  });
-
-  describe("an older version lost it, and the bought tokens may have gone", () => {
+  describe("an older version lost it: the bought tokens may have left outside the engine, so the owner decides", () => {
     /** The buy as an older version left it: confirmed, with no forward. */
     async function lost() {
-      const { id, dest } = await forwarding();
+      const { id } = await forwarding();
       await app.executor.drive(id);
       app.store.db.prepare("DELETE FROM executions WHERE parent_id = ?").run(id);
       app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.simulated') WHERE id = ?").run(id); // real money
-      return { buy: app.store.getExecution(id)!, dest };
+      return { buy: app.store.getExecution(id)! };
     }
     const stuck = () => stuckOperations(app.store, Date.now(), { vaultUnlocked: true });
     const expectLeftToTheOwner = (buy: ExecutionRow) => {
@@ -152,66 +144,21 @@ describe("a confirmed buy keeps its forward", () => {
       expect(forwardsOf(buy.id)).toEqual([]);
       expect(stuck()).toMatchObject([{ id: buy.id, kind: "transfer", reason: "not_delivered", action: "dismiss", asset: mBTC, amount: buy.actualOut }]);
     };
-    const moved = (buy: ExecutionRow, kind: "withdraw" | "manual_buy", assetIn: string) =>
-      app.store.insertExecution({
-        kind,
-        mode: "live",
-        status: "confirmed",
-        chain: "mock",
-        walletId: buy.walletId,
-        depositId: null,
-        strategyId: null,
-        parentId: null,
-        assetIn,
-        assetOut: null,
-        amountIn: "1",
-        toAddress: null,
-      });
 
-    it.each(["withdraw", "manual_buy"] as const)("a %s of that token since: listed for the owner, not sent", async (kind) => {
+    it("nothing recorded speaks against it: still listed, not sent", async () => {
       const { buy } = await lost();
-      moved(buy, kind, mBTC);
+      expectLeftToTheOwner(buy);
       expectLeftToTheOwner(buy);
     });
 
-    it("dismissed by the owner: listed no more, and not sent even when nothing speaks against it later", async () => {
+    it("dismissed by the owner: listed no more, and not sent", async () => {
       const { buy } = await lost();
       const dismiss = () => call("POST", `/api/diagnostics/scan-gaps/${buy.id}/dismiss`);
-      expect((await dismiss()).status).toBe(404); // not listed: the engine sends this one itself
-      moved(buy, "withdraw", mBTC);
       expect((await dismiss()).status).toBe(200);
       expect(stuck()).toEqual([]);
-      app.store.db.prepare("DELETE FROM executions WHERE kind = 'withdraw'").run();
       restarted().recover();
       expect(forwardsOf(buy.id)).toEqual([]);
       expect((await dismiss()).status).toBe(404);
-    });
-
-    it("a pot that claims the token since: listed, not sent", async () => {
-      const { buy } = await lost();
-      app.store.addCredit({ strategyId: buy.strategyId!, walletId: buy.walletId, depositId: null, asset: mBTC, amount: "1" });
-      expectLeftToTheOwner(buy);
-    });
-
-    it("the strategy sends elsewhere now, or is closed: listed, not sent", async () => {
-      const { buy, dest } = await lost();
-      const set = (destination: unknown) =>
-        app.store.db
-          .prepare("UPDATE strategies SET config = json_set(config, '$.destination', json(?)) WHERE id = ?")
-          .run(JSON.stringify(destination), buy.strategyId!);
-      set({ mode: "forward", address: `0x${"d1".repeat(20)}` });
-      expectLeftToTheOwner(buy);
-      set({ mode: "forward", address: dest });
-      app.store.setStrategyLifecycle(buy.strategyId!, "archived");
-      expectLeftToTheOwner(buy);
-    });
-
-    it("another token moved: still created, and nothing is listed", async () => {
-      const { buy } = await lost();
-      moved(buy, "withdraw", mUSD);
-      restarted().recover();
-      expect(forwardsOf(buy.id)).toHaveLength(1);
-      expect(stuck()).toEqual([]);
     });
   });
 
@@ -271,6 +218,34 @@ describe("strategies on one wallet never promise more than a deposit", () => {
     expect((await call("PUT", `/api/baskets/${basketId}`, edit)).status).toBe(200);
   });
 
+  it("over 100% already: a basket edit that makes one take another coin too is still refused", async () => {
+    const w = await setupWallet();
+    const mETH = MOCK_TOKENS.map((t) => t.address).find((a) => a !== mUSD && a !== mBTC)!;
+    const items = [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ];
+    const first = await strategy(w.id, { name: "First", percentBps: 10_000, triggerAssets: ["*"], items });
+    const input = await body(w.id, { enabled: false, percentBps: 10_000 });
+    const second = (await call<Strategy>("POST", "/api/strategies", input)).body;
+    const { basketId } = second.allocation as { basketId: string };
+    expect((await call("PUT", `/api/baskets/${basketId}`, { name: "B", chain: "mock", items: [{ token: mUSD, weightBps: 10_000 }] })).status).toBe(200);
+    app.store.setStrategyEnabled(second.id, true); // as an older version saved it
+    // mBTC is First's own token: only Second takes deposits in it, until First's basket drops it.
+    const edit = { name: "Test basket", chain: "mock", items: [{ token: mETH, weightBps: 10_000 }] };
+    const firstBasket = (first.allocation as { basketId: string }).basketId;
+    expect(await call("PUT", `/api/baskets/${firstBasket}`, edit)).toMatchObject({ status: 409, body: { error: "over_allocated" } });
+    const { id: _, ...asIs } = app.store.getStrategy(first.id)!;
+    const other = (await call<{ id: string }>("POST", "/api/baskets", { ...edit, name: "Without mBTC" })).body;
+    const moved = { ...asIs, allocation: { mode: "basket", basketId: other.id } };
+    expect(await call("PUT", `/api/strategies/${first.id}`, moved)).toMatchObject({ status: 409, body: { error: "over_allocated" } });
+    const reweighted = [
+      { token: mBTC, weightBps: 4000 },
+      { token: mETH, weightBps: 6000 },
+    ];
+    expect((await call("PUT", `/api/baskets/${firstBasket}`, { ...edit, items: reweighted })).status).toBe(200);
+  });
+
   it("leaves stored ones running, says so, and takes an edit that doesn't make it worse", async () => {
     const w = await setupWallet();
     const a = await strategy(w.id, { percentBps: 10_000, triggerAssets: ["*"] });
@@ -315,8 +290,8 @@ describe("a deposit first seen after the age limit", () => {
 
 describe("turning a strategy on", () => {
   const pot = (id: string) => app.store.openCredits(id).reduce((n, c) => n + BigInt(c.amount), 0n);
-  const drain = (address: string, amount: bigint) => {
-    const mock = app.chains.mock as unknown as { credit(to: string, asset: string, amount: bigint): void };
+  const drain = (address: string, amount: bigint, from = app) => {
+    const mock = from.chains.mock as unknown as { credit(to: string, asset: string, amount: bigint): void };
     mock.credit(address, mUSD, -amount);
   };
   async function offWith(...amounts: number[]) {
@@ -353,10 +328,41 @@ describe("turning a strategy on", () => {
     const { w, s } = await offWith(10);
     app.store.insertExecution({
       ...{ kind: "withdraw", mode: "paper", status: "pending", chain: "solana", walletId: w.id, depositId: null, strategyId: null, parentId: null },
-      ...{ assetIn: mUSD, assetOut: null, amountIn: "0", toAddress: null, params: { runMode: "paper" } },
+      ...{ assetIn: mUSD, assetOut: null, amountIn: usd(10).toString(), toAddress: null, params: { runMode: "paper" } },
     });
     await turnOn(s.id);
     expect(pot(s.id)).toBe(usd(10));
+  });
+
+  it.each(["PATCH", "PUT"] as const)("the engine stopped before they were credited (%s): the next start does it, once", async (method) => {
+    const { w, s } = await offWith(10);
+    // The wallet's turn never comes in this process.
+    const stopped = walletTurn(w.id, () => new Promise<void>((resolve) => (letGo = resolve)));
+    const { id: _, ...input } = app.store.getStrategy(s.id)!;
+    const on = call(method, `/api/strategies/${s.id}`, method === "PATCH" ? { enabled: true } : { ...input, enabled: true });
+    await vi.waitFor(() => expect(app.store.getStrategy(s.id)!.enabled).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pot(s.id)).toBe(0n);
+    const copy = join(dir, "stopped.sqlite");
+    app.store.db.prepare("VACUUM INTO ?").run(copy);
+    letGo();
+    await Promise.all([stopped, on]);
+
+    const next = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }), { dbPath: copy });
+    try {
+      drain(w.address, -usd(10), next); // the simulator keeps balances in memory only
+      const credited = () => next.store.openCredits(s.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+      expect(credited()).toBe(0n);
+      await resumePickUps(next);
+      expect(credited()).toBe(usd(10));
+      expect(next.store.getKv(PICK_UPS_KEY)).toEqual([]);
+      await resumePickUps(next);
+      expect(credited()).toBe(usd(10));
+    } finally {
+      // The pick-up started a round of buys: as at a shutdown, it ends before the database closes.
+      await next.scheduler.drain(2_000);
+      next.stop();
+    }
   });
 
   it("a wallet that is not scanned any more counts as not read", async () => {

@@ -121,6 +121,21 @@ export const waitRecord = (code: WaitCode, over: Partial<Omit<WaitRecord, "code"
   ...over,
 });
 
+/**
+ * The deposit that ends a wait for size: sent in this coin to this address, enough of it stays with the waiting pot after the strategy's
+ * share of deposits and the split over its lanes.
+ */
+export const TopUp = z.object({
+  chain: ChainKey,
+  address: z.string(),
+  coin: StableCoin,
+  /** What the pot is short of, USD. */
+  missingUsd: z.number(),
+  /** What to send, in the coin (a dollar each). */
+  depositUsd: z.number(),
+});
+export type TopUp = z.infer<typeof TopUp>;
+
 export const LaneWait = z.object({
   from: LaneAsset,
   toChain: ChainKey,

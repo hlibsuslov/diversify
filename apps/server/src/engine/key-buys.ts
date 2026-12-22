@@ -119,7 +119,7 @@ export function countedShare(store: Store, mode: Execution["mode"], credits: rea
     }[];
     return rows.some((r) => {
       const e = store.getExecution(r.id);
-      const parent = e?.parentId ? store.getExecution(e.parentId) : null;
+      const parent = e ? store.buyBehind(e) : null;
       return [e, parent].some((x) => x && keyBuyOf(x)?.mode === mode);
     });
   };

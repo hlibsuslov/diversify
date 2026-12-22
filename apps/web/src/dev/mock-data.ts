@@ -2585,6 +2585,7 @@ export function applySmallLanes(strategies: Strategy[], baskets: Basket[]): void
       cashUsd: 0,
       inTransitUsd: 0,
       potWait: waitRecord("size", { haveUsd: 0.4, needUsd: 5 }),
+      topUp: { chain: "bsc", address: LANE_EVM_ADDRESS, coin: "USDC", missingUsd: 4.85, depositUsd: 16.17 },
       owed: [
         {
           from: { chain: "solana", coin: "USDC" },
