@@ -251,6 +251,61 @@ describe("bought coin that the gas reserve keeps back", () => {
   });
 });
 
+describe("coin kept back by a version that recorded nothing", () => {
+  /** As 2026-12-22 on production: the buy received more than its confirmed transfer sent, and no row says so. */
+  async function unrecorded() {
+    const cut = await cutForward();
+    app.store.db.prepare("DELETE FROM executions WHERE id = ?").run(cut.rest.id);
+    app.store.db.prepare("UPDATE executions SET params = '{}' WHERE id = ?").run(cut.first.id);
+    return cut;
+  }
+
+  it("is owed after the start, and is sent once", async () => {
+    const { w, b, first } = await unrecorded();
+    app.executor.recover();
+    app.executor.recover();
+    expect(forwards()).toHaveLength(2);
+    const rest = forwards()[1]!;
+    expect(rest).toMatchObject({ status: "pending", parentId: first.id, toAddress: COLD, amountIn: (b.got - BigInt(first.amountIn)).toString() });
+    expect(publicExecution(app.store.getExecution(first.id)!).note).toMatch(/it follows once the wallet has room$/);
+    mock().injectDeposit(w.address, NATIVE, E18);
+    expect((await look(rest.id)).status).toBe("confirmed");
+    app.executor.recover();
+    expect(forwards()).toHaveLength(2);
+    expect(await balance(COLD)).toBe(b.got);
+  });
+
+  it("is left alone when it may be gone or its recipient changed", async () => {
+    const { w, s, first } = await unrecorded();
+    const none = () => {
+      app.executor.recover();
+      expect(forwards()).toHaveLength(1);
+    };
+    const moved = app.store.insertExecution({
+      ...app.store.getExecution(first.id)!,
+      kind: "withdraw",
+      status: "confirmed",
+      parentId: null,
+      strategyId: null,
+      walletId: w.id,
+      params: {},
+    })!;
+    none();
+    app.store.db.prepare("DELETE FROM executions WHERE id = ?").run(moved.id);
+    app.store.db.prepare("UPDATE strategies SET lifecycle = 'archived' WHERE id = ?").run(s.id);
+    none();
+  });
+
+  it("does not take a transfer that sent everything for one", async () => {
+    const { buy } = await buyer(COLD);
+    await buy();
+    setReserve(1n);
+    expect((await app.executor.drive(forwards()[0]!.id)).status).toBe("confirmed");
+    app.executor.recover();
+    expect(forwards()).toHaveLength(1);
+  });
+});
+
 describe("bought coin that stays on the wallet", () => {
   it("is never offered as free money", async () => {
     const { w, s, buy } = await buyer(null);

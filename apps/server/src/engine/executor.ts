@@ -37,7 +37,7 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
-import { undeliveredBuys } from "./undelivered.ts";
+import { undeliveredBuys, unrecordedRests } from "./undelivered.ts";
 import { coinClaimedByOthers } from "./wallet-claims.ts";
 import { owedBy, waitsForReserve } from "./coin-owed.ts";
 import { isClosed, releaseClosedPot } from "./lifecycle.ts";
@@ -258,6 +258,15 @@ export class Executor {
     for (const { buy, certain } of undeliveredBuys(this.store)) {
       const child = certain ? this.createForward(buy) : null;
       if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
+    }
+    for (const { forward, bought } of unrecordedRests(this.store)) {
+      this.store.transaction(() => {
+        this.setParams(forward, { forwardAsked: bought, note: keptNote(forward.chain, BigInt(bought) - BigInt(forward.amountIn), "follows") });
+        this.createRest(this.store.getExecution(forward.id)!);
+      });
+      this.bus.log("info", "executor.recover", "A transfer had left a part of the bought coin on the wallet; it is owed to the recipient now", {
+        executionId: forward.id,
+      });
     }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
     if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);

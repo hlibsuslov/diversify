@@ -25,6 +25,30 @@ export function undeliveredBuys(store: Store): { buy: ExecutionRow; certain: boo
   });
 }
 
+/**
+ * Confirmed transfers of a strategy's bought coin that sent less than the buy received, from versions that kept the rest as the gas
+ * reserve and recorded nothing (one on production, 2026-12-22). Left out: any whose coin may be gone (a withdrawal or a move between
+ * chains took coin from the wallet since), and any whose strategy closed or delivers elsewhere now.
+ */
+export function unrecordedRests(store: Store): { forward: ExecutionRow; bought: string }[] {
+  const ids = store.db
+    .prepare(
+      `SELECT f.id, f.parent_id AS buy FROM executions f JOIN executions b ON b.id = f.parent_id
+       WHERE f.kind = 'forward' AND f.status = 'confirmed' AND f.asset_in = ? AND json_extract(f.params, '$.forwardAsked') IS NULL
+         AND b.kind = 'auto_buy' AND b.status = 'confirmed' AND (f.mode = 'live' OR f.chain = 'mock')
+         AND NOT EXISTS (SELECT 1 FROM executions r WHERE r.parent_id = f.id AND r.kind = 'forward')
+         AND NOT EXISTS (SELECT 1 FROM executions w WHERE w.wallet_id = f.wallet_id AND w.kind = 'withdraw' AND w.asset_in = f.asset_in
+           AND w.status NOT IN ('failed', 'skipped', 'cancelled') AND w.updated_at >= f.updated_at)
+         AND NOT EXISTS (SELECT 1 FROM bridge_ops o WHERE o.source_wallet_id = f.wallet_id AND o.source_asset = f.asset_in AND o.updated_at >= f.updated_at)`,
+    )
+    .all(NATIVE) as { id: string; buy: string }[];
+  return ids.flatMap(({ id, buy: buyId }) => {
+    const [forward, buy] = [store.getExecution(id)!, store.getExecution(buyId)!];
+    const less = buy.actualOut !== null && receivedAsset(buy.assetOut ?? "") === NATIVE && BigInt(forward.amountIn) < BigInt(buy.actualOut);
+    return less && recipientStands(store, buy) ? [{ forward, bought: buy.actualOut! }] : [];
+  });
+}
+
 function untouched(store: Store, buy: ExecutionRow): boolean {
   // The coin pays network fees, so some of it always leaves.
   if (receivedAsset(buy.assetOut!) === NATIVE) return false;
