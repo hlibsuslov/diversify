@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useLaneTransfers } from "@/hooks/use-strategies";
 import { useT } from "@/lib/i18n";
-import { MoveText, SendLine } from "./send-amounts";
+import { MoveText, SendRows } from "./send-amounts";
 
 /** A strategy the save gives a second chain, with the basket that does it. */
 export interface Gaining {
@@ -66,7 +66,7 @@ export function useSecondChain() {
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="flex flex-col gap-2">
-                <SendLine basket={first.basket} minDepositUsd={first.strategy.minDepositUsd} />
+                <SendRows basket={first.basket} minDepositUsd={first.strategy.minDepositUsd} />
                 <p className="tabular-nums">
                   {t("strategies.send.move")}: <MoveText basket={first.basket} />
                 </p>

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { t } from "../support/i18n.ts";
+import { t, tPlural } from "../support/i18n.ts";
 
 // A strategy on two chains that doesn't move money says how much to send to each; on one chain none of it shows.
 
@@ -20,13 +20,14 @@ test("moves off: each chain's card says how much to send, for the amount chosen"
   const card = (chain: string, usd: string) => dialog.getByRole("heading", { name: t("strategies.send.card", { chain, usd }) });
   await expect(dialog.getByRole("heading", { name: t("strategies.send.title") })).toBeVisible();
   await expect(card("Solana", "$3.50")).toBeVisible();
-  await expect(card("BNB Smart Chain", "$1.50")).toBeVisible();
-  // The minimum deposit is $2.
-  await expect(dialog.getByText(t("strategies.send.tooSmall", { min: "$2.00" }), { exact: true })).toHaveCount(1);
+  // The minimum deposit is $2: $1.50 would be set aside, so it is never proposed.
+  await expect(card("BNB Smart Chain", "$1.50")).toHaveCount(0);
+  await expect(card("BNB Smart Chain", "$3.00")).toBeVisible();
+  await expect(dialog.getByText(tPlural("strategies.send.every", 2, { min: "$2.00" }), { exact: true })).toBeVisible();
   await dialog.getByRole("radio", { name: "$10" }).click();
   await expect(card("Solana", "$7.00")).toBeVisible();
   await expect(card("BNB Smart Chain", "$3.00")).toBeVisible();
-  await expect(dialog.getByText(t("strategies.send.tooSmall", { min: "$2.00" }), { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText(tPlural("strategies.send.every", 2, { min: "$2.00" }), { exact: true })).toHaveCount(0);
   await dialog.getByRole("radio", { name: t("strategies.send.other") }).click();
   await dialog.getByRole("textbox", { name: t("strategies.send.otherLabel") }).fill("20");
   await expect(card("Solana", "$14.00")).toBeVisible();

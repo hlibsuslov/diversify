@@ -34,9 +34,21 @@ describe("sendPlan", () => {
     expect(got).toEqual([3.34, 3.33, 3.33]);
   });
 
-  it("a send under the strategy's minimum deposit is marked: it would be set aside whole", () => {
-    expect(sendPlan(shares, 3, 2).map((x) => x.tooSmall)).toEqual([false, true]);
-    expect(sendPlan(shares, 3, null).map((x) => x.tooSmall)).toEqual([false, false]);
+  // The engine values each send on its own and sets one under the minimum deposit aside for good (engine/dust.ts).
+  it("a part under the minimum is never proposed: it is saved up and sent once in N deposits", () => {
+    expect(sendPlan(shares, 5, 2).map((x) => [x.usd, x.every])).toEqual([
+      [3.5, 1],
+      [3, 2],
+    ]);
+    expect(sendPlan(shares, 3, 2).map((x) => [x.usd, x.every])).toEqual([
+      [2.1, 1],
+      [2.7, 3],
+    ]);
+    expect(sendPlan(shares, 3, null).map((x) => x.every)).toEqual([1, 1]);
+  });
+
+  it("a part equal to the minimum is saved up too: a stablecoin a little under $1 would leave it short", () => {
+    expect(sendPlan(shares, 10, 3).map((x) => x.every)).toEqual([1, 2]);
   });
 
   it("no amount or no weights: nothing", () => {

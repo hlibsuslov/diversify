@@ -104,8 +104,10 @@ export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, sha
         {mine.map((p) => (
           <span key={p.chain}>
             {t("strategies.send.card", { chain: CHAINS[p.chain].name, usd: formatUsd(p.usd) })}
-            {p.tooSmall && (
-              <span className="block text-xs font-normal text-muted-foreground">{t("strategies.send.tooSmall", { min: formatUsd(minDepositUsd) })}</span>
+            {p.every > 1 && (
+              <span className="block text-xs font-normal text-muted-foreground">
+                {t.plural("strategies.send.every", p.every, { min: formatUsd(minDepositUsd) })}
+              </span>
             )}
           </span>
         ))}

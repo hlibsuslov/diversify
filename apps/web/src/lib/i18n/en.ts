@@ -1170,11 +1170,9 @@ export const en = {
     send: {
       title: "Send USDT or USDC",
       card: "{chain} · send {usd}",
-      tooSmall: "Under the {min} minimum: it would be set aside",
       share: "The strategy buys with {pct} of what arrives.",
       one: "One send of USDT or USDC to any of these addresses is enough.",
-      off: "You send to each chain: of {usd}, {list}.",
-      to: "{usd} to {chain}",
+      off: "Of {usd}, send:",
       amount: "Deposit",
       other: "Other",
       otherLabel: "Deposit, USD",
@@ -1188,6 +1186,7 @@ export const en = {
       own: "I'll send to each chain",
       newChain: 'New for "{name}": {chain}',
       newChainMany: "New for {names}: {chain}",
+      every: "Once in {count} deposit: under {min} is set aside | Once in {count} deposits: under {min} is set aside",
     },
     lanes: {
       depositTitle: "Deposit addresses",
@@ -1202,8 +1201,8 @@ export const en = {
       waitingOff: "{have} waiting: moves are off",
       never: "{have} can't move within the fee limit",
       acrossChains: "across chains",
-      gas: "No {symbol} for fees: buys here wait. Add about {amount} {symbol}",
-      gasLow: "Low on {symbol} for fees: add about {amount} {symbol}",
+      gas: "No {symbol}: buys wait. Add {amount} {symbol}",
+      gasLow: "Low {symbol}: add {amount} {symbol}",
     },
     laneMoves: {
       off: "Moves between chains are off: owed money waits.",
@@ -1211,8 +1210,8 @@ export const en = {
       stopped: "Emergency stop: no move between chains starts.",
       inactive: "The strategy is not active: owed money waits.",
       strategyOff: "This strategy moves nothing between chains: send to each chain.",
-      paper: "Moves between chains: on, on paper (test deposits only). Fee ≤ {fee}",
-      live: "Moves between chains: on. Fee ≤ {fee} · {inTransit} in transit · {daily} a day",
+      paper: "Moves: on, on paper. Fee ≤ {fee}",
+      live: "Moves: on. Fee ≤ {fee} · {inTransit} in transit · {daily} a day",
       settings: "Cross-chain settings",
     },
     laneSwitch: {
@@ -1731,7 +1730,7 @@ export const en = {
       potReaches: "The pot is spent once it reaches this amount.",
     },
     glance: { whyWaiting: "Why it waits", toGo: "{amount} to go" },
-    form: { next: "Next: {section}", sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
+    form: { next: "Next: {section}", nextShort: "Next", sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
     wizard: {
       stepOf: "Step {step} of {total}",
       name: "Name",

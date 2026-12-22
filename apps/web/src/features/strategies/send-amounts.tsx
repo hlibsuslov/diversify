@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { laneShares, type Basket, type ChainKey } from "@diversify/shared";
+import { laneShares, type Basket } from "@diversify/shared";
+import { ChainIcon } from "@/components/common/chain-icon";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ import { lanePreviewRequest, moveEstimate } from "@/features/baskets/by-chain";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useLanePreviewOf } from "@/hooks/use-crosschain";
 import { formatFeeUsd, formatPct, formatUsd, formatUsdWhole, normalizeDecimal } from "@/lib/format";
-import { INTL_TAG, useLocale, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { sendPlan } from "./lane-model";
 import type { StrategyDraft } from "./strategy-draft";
 
@@ -49,19 +50,34 @@ export function useSendAmount() {
   return { usd, picker };
 }
 
-/** "of $5, $3.50 to Solana and $1.50 to BNB Chain" for a basket on several chains; nothing for one chain. */
-export function SendLine({ basket, minDepositUsd }: { basket: Basket | undefined; minDepositUsd: number | null }) {
+/** How many chains get a row of their own: a basket spans three at most today. */
+const ROWS = 3;
+
+/**
+ * What to send where at the usual size, one row per chain, for a basket on several chains; nothing for one chain. Spans, so it
+ * can sit inside a paragraph.
+ */
+export function SendRows({ basket, minDepositUsd }: { basket: Basket | undefined; minDepositUsd: number | null }) {
   const t = useT();
-  const { locale } = useLocale();
   const shares = basket ? laneShares(basket) : [];
   if (shares.length < 2) return null;
-  const plan = sendPlan(shares, SEND_SIZE, minDepositUsd);
-  const to = (chain: ChainKey, usd: number) => t("strategies.send.to", { chain: chainShortName(chain), usd: formatUsd(usd) });
-  const list = new Intl.ListFormat(INTL_TAG[locale], { type: "conjunction" }).format(plan.map((p) => to(p.chain, p.usd)));
   return (
-    <span className="block text-sm text-muted-foreground tabular-nums">
-      {t("strategies.send.off", { usd: formatUsdWhole(SEND_SIZE), list })}
-      {plan.some((p) => p.tooSmall) && <span className="block">{t("strategies.send.tooSmall", { min: formatUsd(minDepositUsd) })}</span>}
+    <span className="flex min-w-0 flex-col gap-1 text-sm tabular-nums">
+      <span className="text-muted-foreground">{t("strategies.send.off", { usd: formatUsdWhole(SEND_SIZE) })}</span>
+      {sendPlan(shares, SEND_SIZE, minDepositUsd)
+        .slice(0, ROWS)
+        .map((p) => (
+          <span key={p.chain} className="flex min-w-0 flex-col">
+            <span className="flex min-w-0 items-center gap-2">
+              <ChainIcon chain={p.chain} size={16} />
+              <span className="min-w-0 flex-1 truncate text-foreground">{chainShortName(p.chain)}</span>
+              <span className="font-medium text-foreground">{formatUsd(p.usd)}</span>
+            </span>
+            {p.every > 1 && (
+              <span className="ps-6 text-xs text-muted-foreground">{t.plural("strategies.send.every", p.every, { min: formatUsd(minDepositUsd) })}</span>
+            )}
+          </span>
+        ))}
     </span>
   );
 }

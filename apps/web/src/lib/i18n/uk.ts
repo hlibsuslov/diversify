@@ -1169,11 +1169,9 @@ export const uk: typeof en = {
     send: {
       title: "Надішліть USDT або USDC",
       card: "{chain} · надішліть {usd}",
-      tooSmall: "Менше мінімуму {min}: буде відкладено",
       share: "Стратегія купує на {pct} від отриманого.",
       one: "Досить одного переказу USDT або USDC на будь-яку з цих адрес.",
-      off: "Ви надсилаєте в кожну мережу: з {usd} {list}.",
-      to: "{usd} у {chain}",
+      off: "З {usd} надішліть:",
       amount: "Депозит",
       other: "Інша",
       otherLabel: "Депозит, USD",
@@ -1187,6 +1185,8 @@ export const uk: typeof en = {
       own: "Надсилатиму в кожну мережу",
       newChain: "Нове для «{name}»: {chain}",
       newChainMany: "Нове для {names}: {chain}",
+      every:
+        "Раз на {count} депозит: менше {min} відкладається | Раз на {count} депозити: менше {min} відкладається | Раз на {count} депозитів: менше {min} відкладається",
     },
     lanes: {
       depositTitle: "Адреси депозиту",
@@ -1201,8 +1201,8 @@ export const uk: typeof en = {
       waitingOff: "{have} чекають: перекази вимкнено",
       never: "{have} не переїде в межах ліміту комісії",
       acrossChains: "у всіх мережах",
-      gas: "Немає {symbol} на комісії: купівлі тут чекають. Додайте приблизно {amount} {symbol}",
-      gasLow: "Мало {symbol} на комісії: додайте приблизно {amount} {symbol}",
+      gas: "Немає {symbol}: купівлі чекають. Додайте {amount} {symbol}",
+      gasLow: "Мало {symbol}: додайте {amount} {symbol}",
     },
     laneMoves: {
       off: "Перекази між мережами вимкнені: належні гроші чекають.",
@@ -1210,8 +1210,8 @@ export const uk: typeof en = {
       stopped: "Аварійна зупинка: перекази між мережами не починаються.",
       inactive: "Стратегія не активна: належні гроші чекають.",
       strategyOff: "Ця стратегія нічого не переказує між мережами: надсилайте в кожну мережу.",
-      paper: "Перекази між мережами: увімкнені, на папері (лише тестові депозити). Комісія ≤ {fee}",
-      live: "Перекази між мережами: увімкнені. Комісія ≤ {fee} · {inTransit} у дорозі · {daily} на день",
+      paper: "Перекази: увімкнено, на папері. Комісія ≤ {fee}",
+      live: "Перекази: увімкнено. Комісія ≤ {fee} · {inTransit} у дорозі · {daily} на день",
       settings: "Налаштування мереж",
     },
     laneSwitch: {
@@ -1733,7 +1733,7 @@ export const uk: typeof en = {
       potReaches: "Накопичення витрачається, щойно сягне цієї суми.",
     },
     glance: { whyWaiting: "Чому чекає", toGo: "ще {amount}" },
-    form: { next: "Далі: {section}", sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
+    form: { next: "Далі: {section}", nextShort: "Далі", sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
     wizard: {
       stepOf: "Крок {step} з {total}",
       name: "Назва",

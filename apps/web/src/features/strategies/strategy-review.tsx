@@ -6,7 +6,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { draftBasket, SendLine, spansChains } from "./send-amounts";
+import { draftBasket, SendRows, spansChains } from "./send-amounts";
 import { scheduleSummary } from "./advanced-summary";
 import { customizedKeys } from "./details-model";
 import { familyField, minDepositValue, percentValue, triggerAssets } from "./strategy-draft";
@@ -77,7 +77,7 @@ export function StrategyReview({
       title: title("allocation"),
       value: buys,
       ...(spansChains(baskets, draft) && {
-        detail: draft.laneTransfers ? t("strategies.send.moved") : <SendLine basket={sendBasket} minDepositUsd={minDepositValue(draft)} />,
+        detail: draft.laneTransfers ? t("strategies.send.moved") : <SendRows basket={sendBasket} minDepositUsd={minDepositValue(draft)} />,
       }),
     },
     {

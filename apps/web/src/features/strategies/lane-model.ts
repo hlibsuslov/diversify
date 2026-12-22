@@ -73,18 +73,28 @@ export function laneRow(
   return { kind: waiting ? "waiting" : "nothing" };
 }
 
+/** A stablecoin trades a little under $1 at times, and the engine values each send at its price: this much over the minimum. */
+const UNDER_PAR = 1.005;
+
 /**
  * What to send to each chain's own address when the strategy moves nothing: `usd` over the basket's token weights (the stablecoin
- * share follows each send), in cents that add up. `tooSmall`: under the minimum deposit, so the strategy would set it aside whole.
+ * share follows each send), in cents that add up. A send under the minimum deposit is set aside for good (engine/dust.ts), so such
+ * a part is never proposed: it is saved up and sent once in `every` deposits, `usd` then being that send.
  */
-export function sendPlan(shares: readonly LaneShare[], usd: number, minDepositUsd: number | null): { chain: ChainKey; usd: number; tooSmall: boolean }[] {
+export function sendPlan(shares: readonly LaneShare[], usd: number, minDepositUsd: number | null): { chain: ChainKey; usd: number; every: number }[] {
   const total = shares.reduce((sum, s) => sum + s.bps, 0);
   if (!(usd > 0) || total <= 0) return [];
   const cents = Math.round(usd * 100);
   const parts = shares.map((s) => Math.floor((cents * s.bps) / total));
   const largest = shares.reduce((best, s, i) => (s.bps > shares[best]!.bps ? i : best), 0);
   parts[largest]! += cents - parts.reduce((sum, p) => sum + p, 0);
-  return shares.map((s, i) => ({ chain: s.chain, usd: parts[i]! / 100, tooSmall: minDepositUsd !== null && parts[i]! < Math.round(minDepositUsd * 100) }));
+  const floor = minDepositUsd === null ? 0 : Math.ceil(minDepositUsd * UNDER_PAR * 100 - 1e-9);
+  return shares.flatMap((s, i) => {
+    const part = parts[i]!;
+    if (part <= 0) return [];
+    const every = Math.max(1, Math.ceil(floor / part));
+    return [{ chain: s.chain, usd: (part * every) / 100, every }];
+  });
 }
 
 /** The chains the strategy would buy on besides its own, over every basket it may buy. */

@@ -606,8 +606,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                 </Button>
               )}
               {step?.next ? (
-                <Button onClick={single(() => step.next && walk(step.next))}>
-                  {t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                <Button
+                  aria-label={t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                  onClick={single(() => step.next && walk(step.next))}
+                >
+                  {/* A phone has no room for the step's name beside Back; the accessible name keeps it. */}
+                  <span className="sm:hidden">{t("strategies.form.nextShort")}</span>
+                  <span className="max-sm:hidden">{t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}</span>
                   <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               ) : (

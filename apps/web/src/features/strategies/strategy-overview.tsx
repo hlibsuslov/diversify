@@ -112,11 +112,8 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
   };
   const total = assets?.length ?? null;
   const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
-  const next = !strategy.enabled
-    ? null
-    : state.nextRunAt
-      ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}`
-      : scheduleWords(strategy.schedule, strategy.lanes.length > 0);
+  // Without a date the schedule is all there is to say, and "Buys" above has said it.
+  const next = strategy.enabled && state.nextRunAt ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}` : null;
   return (
     <section aria-label={t("strategies.overview.summary")} className="flex min-w-0 flex-col gap-3.5">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pb-2 @min-[44rem]/strategy:grid-cols-[1.2fr_0.9fr_1fr_1.25fr] @min-[44rem]/strategy:gap-x-6">

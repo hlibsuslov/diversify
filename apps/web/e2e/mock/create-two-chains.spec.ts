@@ -26,7 +26,7 @@ const move = (dialog: Locator) => dialog.getByRole("checkbox", { name: t("strate
 
 test("two chains: how much to send to each, moves offered and off, and the choice is saved", async ({ page }) => {
   const dialog = await toBuy(page, /^Gold and Visa/);
-  const off = dialog.getByText(t("strategies.send.off", { usd: "$5", list: "" }).split(",")[0]!);
+  const off = dialog.getByText(t("strategies.send.off", { usd: "$5" }));
   await expect(off).toBeVisible();
   await expect(move(dialog)).not.toBeChecked();
   await move(dialog).focus();
@@ -50,7 +50,7 @@ test("two chains: how much to send to each, moves offered and off, and the choic
 test("one chain: no choice and no amounts", async ({ page }) => {
   const dialog = await toBuy(page, /^Blue chips/);
   await expect(move(dialog)).toHaveCount(0);
-  await expect(dialog.getByText(t("strategies.send.off", { usd: "$5", list: "" }).split(",")[0]!)).toHaveCount(0);
+  await expect(dialog.getByText(t("strategies.send.off", { usd: "$5" }))).toHaveCount(0);
 });
 
 test("two chains: the moves are told in the engine's figures", async ({ page }) => {
@@ -67,6 +67,8 @@ test("two chains: the moves are told in the engine's figures", async ({ page }) 
   await dialog.getByRole("button", { name: next(t("strategies.allocation.title")) }).click();
   await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
   await page.getByRole("option", { name: /^Gold and Visa/ }).click();
-  await expect(dialog.getByText(t("strategies.send.off", { usd: "$5", list: "$3.50 to Solana and $1.50 to BNB Chain" }))).toBeVisible();
+  await expect(dialog.getByText(t("strategies.send.off", { usd: "$5" }), { exact: true })).toBeVisible();
+  await expect(dialog.getByText("$3.50", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("$1.50", { exact: true })).toBeVisible();
   await expect(move(dialog)).toHaveAccessibleDescription(/^Send \$5 once\. \$1\.50 for BNB Chain waits for about \d+ deposits, then moves for about (\$|< \$)/);
 });
