@@ -266,6 +266,8 @@ export class DepositMonitor {
     return out;
   }
 
+  /** Wallets whose last scan found transactions it could not read yet. */
+  private unread = new Set<string>();
   /** Wallets whose last scan failed, or could not read their earlier blocks: why, and since when. */
   private failing = new Map<string, { error: string; code: string | null; since: number; waits?: Waits; told?: string; tries?: number; nextAt?: number }>();
 
@@ -367,7 +369,7 @@ export class DepositMonitor {
     // One under way may have passed this wallet already.
     while (this.running.has(wallet.chain)) await Promise.race(this.inflight);
     const { ok, behind } = await this.tick(wallet.chain);
-    return ok && !behind && !this.failing.has(wallet.id);
+    return ok && !behind && !this.failing.has(wallet.id) && !this.unread.has(wallet.id);
   }
 
   /** Every wallet a strategy takes deposits on: its own, and each lane's. */
@@ -521,6 +523,8 @@ export class DepositMonitor {
             "own",
           );
     const nextProbe = result.probe ?? null;
+    if (result.unread) this.unread.add(wallet.id);
+    else this.unread.delete(wallet.id);
     if (result.behind)
       this.failing.set(wallet.id, {
         error: result.behind,

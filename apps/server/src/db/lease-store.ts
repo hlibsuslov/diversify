@@ -37,7 +37,9 @@ export function syncLeases(db: Db): void {
       SELECT u.wallet_id, s.id,
              s.lifecycle != 'archived' AND 1 < (SELECT COUNT(*) FROM (${USES}) o JOIN strategies os ON os.id = o.strategy_id
                                                  WHERE o.wallet_id = u.wallet_id AND os.lifecycle != 'archived'),
-             s.created_at, 0, CASE WHEN s.lifecycle = 'archived' THEN COALESCE(s.closed_at, s.updated_at) END
+             s.created_at,
+             CASE WHEN EXISTS (SELECT 1 FROM wallet_leases p WHERE p.wallet_id = u.wallet_id) THEN NULL ELSE 0 END, -- somebody had it before: block times decide
+             CASE WHEN s.lifecycle = 'archived' THEN COALESCE(s.closed_at, s.updated_at) END
         FROM (${USES}) u JOIN strategies s ON s.id = u.strategy_id
        WHERE NOT EXISTS (SELECT 1 FROM wallet_leases l WHERE l.strategy_id = s.id AND l.wallet_id = u.wallet_id
                            AND (l.released_at IS NULL OR s.lifecycle = 'archived'))
@@ -71,7 +73,7 @@ export function openLeases(db: Db, walletId: string): LeaseRow[] {
 /**
  * Gives a strategy a wallet, inside the caller's transaction. A wallet that another strategy has becomes shared by all of them; with
  * `exclusive` that is refused instead. `height`: the first block whose deposits count (the chain's head when the lease was asked for,
- * plus one); left out, a wallet never scanned takes all its scan finds (a first scan starts at the head), any other goes by block times.
+ * plus one); left out, block times decide. A wallet nobody had and never scanned takes all its scan finds (a first scan starts at the head).
  */
 export function openLease(db: Db, walletId: string, strategyId: string, opts: { height?: bigint | null; exclusive?: boolean } = {}): void {
   const others = openLeases(db, walletId);
@@ -79,7 +81,7 @@ export function openLease(db: Db, walletId: string, strategyId: string, opts: { 
   if (others.length > 0 && opts.exclusive) throw new Error(`Wallet ${walletId} is another strategy's`);
   if (others.length > 0) db.prepare("UPDATE wallet_leases SET shared = 1 WHERE wallet_id = ? AND released_at IS NULL").run(walletId);
   const scanned = db.prepare("SELECT 1 FROM cursors WHERE wallet_id = ?").get(walletId) !== undefined;
-  const height = scanned ? (opts.height ?? null) : 0n;
+  const height = scanned || leasesOf(db, walletId).length > 0 ? (opts.height ?? null) : 0n;
   db.prepare("INSERT INTO wallet_leases (wallet_id, strategy_id, shared, leased_at, leased_height) VALUES (?, ?, ?, ?, ?)").run(
     walletId,
     strategyId,

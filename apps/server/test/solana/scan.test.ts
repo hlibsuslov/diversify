@@ -414,6 +414,7 @@ describe("scanDeposits", () => {
     const net = fakeNode(ledger);
     const first = await driver().scanDeposits(WALLET, encodeCursor({ height: 100n, sigs: {} }), 130n);
     expect(first.deposits).toEqual([]);
+    expect(first.unread).toBe(true);
     const cursor = decodeCursor(first.cursor);
     expect(cursor.sigs[WALLET]).toBe(sig(31)); // the scan moved on
     expect(cursor.retry?.[sig(31)]).toMatchObject({ slot: "110", attempts: 1, nextAt: 1_030_000 });
@@ -431,6 +432,7 @@ describe("scanDeposits", () => {
     const later = await driver().scanDeposits(WALLET, waiting.cursor, 130n);
     expect(later.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
     expect(decodeCursor(later.cursor).retry).toBeUndefined();
+    expect(later.unread).toBeUndefined();
     vi.useRealTimers();
   });
 

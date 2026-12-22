@@ -255,8 +255,9 @@ export function usedByHandSince(store: Store, deposit: DepositRow): boolean {
     any(`SELECT 1 FROM credits WHERE wallet_id = :wallet AND asset = :asset AND created_at >= :since AND deposit_id IS NULL AND simulated = 0
            AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`) ||
     any(`SELECT 1 FROM executions WHERE wallet_id = :wallet AND asset_in = :asset AND created_at >= :since AND kind IN ('withdraw', 'manual_buy')
-           AND (status NOT IN ('failed', 'skipped', 'cancelled') OR txs <> '[]')`) ||
-    any(`SELECT 1 FROM bridge_ops WHERE source_wallet_id = :wallet AND source_asset = :asset AND approved_at >= :since AND kind = 'manual'`)
+           AND (status NOT IN ('failed', 'skipped', 'cancelled') OR txs <> '[]')
+           AND NOT (mode = 'paper' AND status = 'confirmed' AND chain <> 'mock')`) ||
+    any(`SELECT 1 FROM bridge_ops WHERE source_wallet_id = :wallet AND source_asset = :asset AND approved_at >= :since AND kind = 'manual' AND mode = 'live'`)
   );
 }
 

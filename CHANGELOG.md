@@ -30,6 +30,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Unlocking the vault while its password is being changed never keeps the old key, and a check of the old password that overlaps the
   change no longer passes.
 - Setting the Telegram bot up again can't bring back a used bind link.
+- A transfer is not signed once its recipient has left the address book, even while it was being simulated.
+- Locking the vault while an unlock is still checking the password keeps it locked.
+- A withdrawal or buy made on paper no longer keeps a real missed deposit from being credited.
+- Turning a strategy on credits no missed deposit while Solana still owes the scan a transaction: that one may be the money on the balance.
+- A wallet that another strategy had before counts deposits only since the new one got it, also when it was never scanned.
 
 ### Added (locked vault, updates)
 

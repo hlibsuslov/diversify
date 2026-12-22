@@ -600,14 +600,16 @@ export class SolanaDriver implements ChainDriver {
     if (Object.keys(retry).length > TX_RETRY_MAX_QUEUE)
       throw new Error(`${Object.keys(retry).length} listed transactions are not returned by any RPC endpoint yet`);
     const height = toHeight > cursor.height ? toHeight : cursor.height;
+    const unread = Object.keys(retry).length > 0 ? { unread: true } : {};
     // What was found counts (a deposit is stored once); the place to go on from stays, until the blocks before it are read or given up.
     if (keep)
       return {
         deposits,
         cursor: encodeCursor({ height: cursor.height, sigs: cursor.sigs, retry, gap }),
         behind: `No node with the history since block ${cursor.height + 1n} has answered yet: older deposits may be missing`,
+        ...unread,
       };
-    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }), ...(unchecked ? { unchecked } : {}) };
+    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }), ...unread, ...(unchecked ? { unchecked } : {}) };
   }
 
   /**

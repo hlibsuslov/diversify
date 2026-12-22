@@ -73,6 +73,8 @@ export class Vault {
   private key: Buffer | null = null;
   private header: VaultHeader | null;
   private store: Store | null = null;
+  /** Counts lock(): an unlock that began before one must not undo it. */
+  private locks = 0;
   /** Unix ms since when it is locked (while it is): this process starts with it locked. */
   lockedSince = Date.now();
 
@@ -111,7 +113,12 @@ export class Vault {
 
   async unlock(password: string): Promise<void> {
     const header = this.requireHeader();
+    const locks = this.locks;
     const key = await openKey(password, header);
+    if (this.locks !== locks) {
+      key.fill(0);
+      throw new VaultLockedError();
+    }
     // The password was changed while this key was derived: it opens nothing any more, so the password is asked of the new header.
     if (this.header !== header) {
       key.fill(0);
@@ -160,6 +167,7 @@ export class Vault {
   }
 
   lock(): void {
+    this.locks++;
     if (this.key) this.lockedSince = Date.now();
     this.key?.fill(0);
     this.key = null;

@@ -1825,6 +1825,9 @@ export class Executor {
     this.assertLiveAllowed(e);
     const stopped = this.emergencyStopped(e);
     if (stopped) throw new NotSignedError(`Not signed: ${stopped}`);
+    // Prepared again, it is then refused for good (prepareTransfer) or given back to its pot (prepareBuy).
+    if (e.toAddress && (isTransfer(e) || e.delivery === "direct") && !this.recipientAllowed(e))
+      throw new NotSignedError("Not signed: the recipient is no longer in the address book");
   }
 
   /** Sends `record`; `rows`: the executions it carries, more than one for a sweep. What is stored of it is stored for all of them at once. */

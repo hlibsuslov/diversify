@@ -436,6 +436,17 @@ describe("master password change", () => {
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
   });
 
+  it("a lock that comes while an unlock derives its key wins", async () => {
+    const rig = await fresh();
+    rig.app.vault.lock();
+    const unlocking = rig.app.vault.unlock(PASSWORD);
+    rig.app.vault.lock();
+    await expect(unlocking).rejects.toThrow("locked");
+    expect(rig.app.vault.unlocked).toBe(false);
+    await rig.app.vault.unlock(PASSWORD);
+    expect(rig.app.vault.unlocked).toBe(true);
+  });
+
   it.each([
     ["a locked", true],
     ["an unlocked", false],
