@@ -264,6 +264,16 @@ export const MarketQuote = z.object({
 });
 export type MarketQuote = z.infer<typeof MarketQuote>;
 
+/** How many tokens the owner may add to the watchlist on Home. */
+export const MAX_WATCHED = 12;
+/** What the server keeps at most: lists brought over from several browsers may add up to more than MAX_WATCHED, and none is dropped. */
+export const MAX_WATCHED_KEPT = 200;
+export const WatchToken = z.object({ chain: ChainKey, address: z.string().min(20).max(120) });
+export type WatchToken = z.infer<typeof WatchToken>;
+/** The tokens the owner follows, in the owner's order. Their figures are refreshed before the rest of the catalog. */
+export const Watchlist = z.object({ tokens: z.array(WatchToken).max(MAX_WATCHED_KEPT) });
+export type Watchlist = z.infer<typeof Watchlist>;
+
 /** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
 export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
 export type StockProvider = z.infer<typeof StockProvider>;

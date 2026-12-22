@@ -536,6 +536,29 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS key_funding_created ON key_funding (created_at);
   `,
+  // v27 (#98): the owner's watchlist (it was in the browser); when each token's DEX figures were last asked for (market_checked_at also
+  // moves with CoinGecko's sweep, so it can't order this one); and companies' shares outstanding from SEC EDGAR (null: none reported).
+  `
+  CREATE TABLE IF NOT EXISTS watchlist (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (chain, address)
+  );
+  CREATE TABLE IF NOT EXISTS market_checks (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    dex_at INTEGER NOT NULL,
+    PRIMARY KEY (chain, address)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS market_checks_dex ON market_checks (dex_at);
+  CREATE TABLE IF NOT EXISTS company_shares (
+    ticker TEXT PRIMARY KEY,
+    shares REAL,
+    as_of TEXT,
+    checked_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

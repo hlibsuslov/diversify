@@ -616,6 +616,7 @@ export const en = {
       more: "More results",
       noMatches: "No matching tokens.",
       searchFailed: "The token catalog could not be loaded.",
+      loadFailed: "The watchlist could not be loaded",
       count: "{count} of {max} followed",
       full: "The list is full. Remove a token to add another.",
       done: "Done",

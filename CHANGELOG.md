@@ -30,6 +30,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **A daily limit on what API keys buy and put into strategies**: $500 per rolling 24 hours for all keys together, apart from the send
   limit; raising it needs the master password. Existing keys fall under it too.
 - **Sign-in**: a shorter first run, the list of sessions and their revocation.
+- **The watchlist lives on the server**: the same on every device, moved there once from the browser. API keys can read it, only the
+  owner changes it (`/api/watchlist`).
 
 ### Fixed
 
