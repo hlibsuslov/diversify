@@ -76,7 +76,8 @@ test.describe("the chart on a touch screen", () => {
     const chart = block(page).getByRole("img", { name: chartName });
     // The stopped transfer above the block arrives after it and moves it down: measure once it is there.
     await expect(page.getByTestId("lane-stuck-notice")).toBeVisible();
-    await chart.scrollIntoViewIfNeeded();
+    // Centred: at the bottom edge a tap would land on the tab bar over it.
+    await chart.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await page.locator("#boot").waitFor({ state: "detached" });
     const plot = (await chart.boundingBox())!;
     const tip = chart.locator("[data-slot=trend-tooltip]");
