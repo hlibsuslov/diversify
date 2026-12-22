@@ -9,6 +9,17 @@ export interface SplitCredit {
   batchId: string | null;
 }
 
+/** What became of the money a batch took in one asset. What is none of these was bought. */
+export interface BatchUse {
+  spent: bigint;
+  /** Back in the pot: a buy that didn't go through, or a token that couldn't be bought. */
+  returned: bigint;
+  /** Held by buys that are not confirmed. */
+  buying?: bigint;
+  /** The stablecoin share it left in the wallet. */
+  kept?: bigint;
+}
+
 export interface SplitContext {
   /** The chain the deposit landed on. */
   chain: ChainKey;
@@ -21,8 +32,8 @@ export interface SplitContext {
    * and a refund both pass SETTLED and end DELIVERED, so only that credit tells them apart.
    */
   transfer(transferId: string): { state: BridgeState; landed: "dest" | "source" | null } | null;
-  /** Of what a batch took, how much its buys gave back to the pot (a buy that didn't go through), in the batch's own units. */
-  returned(batchId: string): { returned: bigint; spent: bigint };
+  /** What a batch did with the money it took, in the deposit's coin. */
+  returned(batchId: string): BatchUse;
   /** Why money owed to `chain` waits where it landed (the lane state's own words). */
   heldReason(chain: ChainKey): string | null;
   /** The same wait as a code and figures. */
@@ -40,6 +51,7 @@ const UNSENT: readonly BridgeState[] = ["PLANNED", "APPROVED"];
 const STOPPED: readonly BridgeState[] = ["RECOVERY_REQUIRED", "REQUOTE_REQUIRED"];
 const ORDER: DepositPartStatus[] = [
   "scheduled",
+  "buying",
   "bought",
   "returned",
   "cash",
@@ -55,7 +67,8 @@ const ORDER: DepositPartStatus[] = [
 
 type Piece = { chain: ChainKey; status: DepositPartStatus; amount: bigint; reason?: string };
 
-function piecesOf(c: SplitCredit, ctx: SplitContext): Piece[] {
+/** What one credit of a deposit became. The deposit's split and the feed's summary (deposit-summary.ts) both read credits with it. */
+export function piecesOf(c: SplitCredit, ctx: Pick<SplitContext, "chain" | "dust" | "transfer" | "returned">): Piece[] {
   const amount = BigInt(c.amount);
   const lane = c.reservedForLane === null || c.reservedForLane.startsWith(RELEASED) ? null : c.reservedForLane;
   const batch = c.batchId;
@@ -75,12 +88,15 @@ function piecesOf(c: SplitCredit, ctx: SplitContext): Piece[] {
     if (t && UNSENT.includes(t.state)) return one(chain, "held", NOT_SENT);
     return one(chain, t && STOPPED.includes(t.state) ? "stopped" : "in_transit");
   }
-  // Taken by a batch: what its buys gave back went to the pot again; the rest was bought.
-  const { returned, spent } = ctx.returned(batch);
-  const back = spent <= 0n ? 0n : returned >= spent ? amount : (amount * returned) / spent;
+  // Taken by a batch: this credit's share of what the batch did. Cut at running totals, so the parts always add up to the credit.
+  const { spent, returned, buying = 0n, kept = 0n } = ctx.returned(batch);
+  const upTo = (part: bigint) => (spent <= 0n ? 0n : part >= spent ? amount : (amount * part) / spent);
+  const [back, open, cash] = [upTo(returned), upTo(returned + buying), upTo(returned + buying + kept)];
   return [
-    { chain, status: "bought" as const, amount: amount - back },
+    { chain, status: "bought" as const, amount: amount - cash },
     { chain, status: "returned" as const, amount: back },
+    { chain, status: "buying" as const, amount: open - back },
+    { chain, status: "cash" as const, amount: cash - open },
   ].filter((p) => p.amount > 0n);
 }
 

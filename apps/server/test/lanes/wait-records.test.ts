@@ -18,6 +18,7 @@ const store = () => w.rig.app.store;
 const funder = () =>
   new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault: w.rig.app.vault,
@@ -50,7 +51,15 @@ describe("a quote over the owner's limit", () => {
     await funder().tick();
     const seen = await owed();
     expect(seen?.reason).toMatch(/costs 0\.8/);
-    expect(seen?.wait).toMatchObject({ code: "fee", haveUsd: 16, costUsd: 0.128, costPct: 0.8, limitPct: 0.5, at: new Date(clock + 600_000).toISOString() });
+    // $0.128 kept by the quote and the $0.00342 of network fee it names.
+    expect(seen?.wait).toMatchObject({
+      code: "fee",
+      haveUsd: 16,
+      costUsd: expect.closeTo(0.1314, 4),
+      costPct: expect.closeTo(0.821, 3),
+      limitPct: 0.5,
+      at: new Date(clock + 600_000).toISOString(),
+    });
     const split = (await w.rig.call<DepositSplit>("GET", `/api/deposits/${id}/split`)).body.strategies[0]?.parts.find((p) => p.status === "held");
     expect(split).toMatchObject({ reason: seen?.reason, wait: seen?.wait });
     // The same words while the funder waits to ask again, and nobody is asked meanwhile.

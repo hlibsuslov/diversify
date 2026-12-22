@@ -59,8 +59,10 @@ export type RelayRefusal =
   | "slippage_over_limit";
 
 export interface ExpectedRelayMove extends RelayMove {
-  /** What the move may cost: the quoted output after fees is at least `amount x (1 - maxFeePct / 100)`. */
+  /** What the move may cost, network fee included: `amount - quoted output + network fee` is at most this share of the amount. */
   maxFeePct: number;
+  /** Our own estimate of the origin network fee, USD (engine/lane-gas.ts). The larger of it and the quote's figure counts. */
+  ownGasUsd: number;
   /** The floor the order guarantees may sit at most this far under the quoted output (default DEFAULT_MAX_SLIPPAGE_PCT). */
   maxSlippagePct?: number;
   /** Solana only: the most a compute-budget price x limit in the quote may pay (default DEFAULT_MAX_PRIORITY_LAMPORTS). */
@@ -111,8 +113,11 @@ export type RelayVerdict =
       orderDeadline: number;
       /** Relay's estimate of the origin network fee, USD, approval included; null when not given. */
       originGasUsd: number | null;
+      /** The network fee the limit was held against, USD: the larger of Relay's figure and our own. */
+      networkFeeUsd: number;
     }
-  | { ok: false; code: RelayRefusal; reason: string /** What the quote costs, when that is what refused it. */; costUsd?: number; costPct?: number };
+  /** `costUsd` and `costPct`: what the move would cost, when that is what refused it. */
+  | { ok: false; code: RelayRefusal; reason: string; costUsd?: number; costPct?: number };
 
 class Refuse extends Error {
   readonly code: RelayRefusal;
@@ -174,6 +179,7 @@ interface Move {
   recipient: string;
   refundTo: string;
   maxFeePpm: bigint;
+  ownGasUsd: number;
   maxSlippagePpm: bigint;
   maxPriorityLamports: bigint;
   now: number;
@@ -209,6 +215,7 @@ function readExpected(e: ExpectedRelayMove): Move {
   if (!isWallet(origin.family, e.user) || !isWallet(origin.family, e.refundTo))
     return refuse("bad_expectation", "user and refundTo must be addresses on the origin chain");
   if (!isWallet(dest.family, e.recipient)) return refuse("bad_expectation", "recipient must be an address on the destination chain");
+  if (!Number.isFinite(e.ownGasUsd) || e.ownGasUsd < 0) return refuse("bad_expectation", "ownGasUsd must be a known, non-negative fee");
   const maxPriority = e.maxPriorityLamports ?? DEFAULT_MAX_PRIORITY_LAMPORTS;
   if (!Number.isInteger(maxPriority) || maxPriority < 0) return refuse("bad_expectation", "maxPriorityLamports must be a non-negative integer");
   return {
@@ -223,6 +230,7 @@ function readExpected(e: ExpectedRelayMove): Move {
     recipient: e.recipient,
     refundTo: e.refundTo,
     maxFeePpm: pctToPpm("maxFeePct", e.maxFeePct),
+    ownGasUsd: e.ownGasUsd,
     maxSlippagePpm: pctToPpm("maxSlippagePct", e.maxSlippagePct ?? DEFAULT_MAX_SLIPPAGE_PCT),
     maxPriorityLamports: BigInt(maxPriority),
     now: e.now,
@@ -242,7 +250,7 @@ async function verify(raw: unknown, expected: ExpectedRelayMove): Promise<RelayV
   const order = checkOrder(quote, move);
   const steps = move.origin.family === "evm" ? checkEvmSteps(quote.steps, move, order.id) : await checkSolanaSteps(quote.steps, move, order.id);
 
-  const originGas = Number(quote.fees?.gas?.amountUsd);
+  const originGas = quotedGasUsd(quote);
   return {
     ok: true,
     requestId: quote.requestId,
@@ -251,8 +259,14 @@ async function verify(raw: unknown, expected: ExpectedRelayMove): Promise<RelayV
     quotedOut: order.expectedOut,
     minimumOut: order.minimumOut,
     orderDeadline: order.deadline,
-    originGasUsd: Number.isFinite(originGas) && originGas >= 0 ? originGas : null,
+    originGasUsd: originGas,
+    networkFeeUsd: Math.max(originGas ?? 0, move.ownGasUsd),
   };
+}
+
+function quotedGasUsd(quote: RelayQuote): number | null {
+  const usd = quote.fees?.gas?.amountUsd === undefined ? Number.NaN : Number(quote.fees.gas.amountUsd);
+  return Number.isFinite(usd) && usd >= 0 ? usd : null;
 }
 
 /** The quote's own summary of the move: who, which coins on which chains, how much. */
@@ -345,16 +359,22 @@ function checkOrder(quote: RelayQuote, m: Move): CheckedOrder {
   if (BigInt(shown.amount) !== expectedOut || (shown.minimumAmount !== undefined && BigInt(shown.minimumAmount) !== minimumOut))
     return refuse("order_mismatch", "The output the quote shows is not the output of its order");
 
-  // Cost: what comes out against what goes in, both as dollars (the price between the coins is part of the cost).
+  // Cost: what comes out against what goes in, both as dollars (the price between the coins is part of the cost), and the network fee
+  // the source wallet pays on top.
+  const gasUsd = Math.max(quotedGasUsd(quote) ?? 0, m.ownGasUsd);
   const scale = Math.max(m.originCoin.decimals, m.destCoin.decimals);
   const inScaled = m.amount * 10n ** BigInt(scale - m.originCoin.decimals);
   const outScaled = expectedOut * 10n ** BigInt(scale - m.destCoin.decimals);
-  if (outScaled * PPM < inScaled * (PPM - m.maxFeePpm)) {
-    const costPct = Number(((inScaled - outScaled) * PPM) / inScaled) / 10_000;
-    return refuse("fee_over_limit", `The quote costs ${costPct.toFixed(3)}% of the amount, over the ${Number(m.maxFeePpm) / 10_000}% limit`, {
-      costUsd: Number(inScaled - outScaled) / 10 ** scale,
-      costPct,
-    });
+  // Rounded up: a fraction of a unit never lets a quote through.
+  const gasScaled = BigInt(Math.ceil(gasUsd * 1e6)) * 10n ** BigInt(scale - 6);
+  const costScaled = inScaled - outScaled + gasScaled;
+  if (costScaled * PPM > inScaled * m.maxFeePpm) {
+    const costPct = Number((costScaled * PPM) / inScaled) / 10_000;
+    return refuse(
+      "fee_over_limit",
+      `The quote costs ${costPct.toFixed(3)}% of the amount with $${gasUsd.toFixed(4)} of network fee, over the ${Number(m.maxFeePpm) / 10_000}% limit`,
+      { costUsd: Number(costScaled) / 10 ** scale, costPct },
+    );
   }
   // The order only guarantees its floor, so the floor is bounded too: the quoted output alone proves nothing.
   if (minimumOut * PPM < expectedOut * (PPM - m.maxSlippagePpm)) {

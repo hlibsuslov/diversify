@@ -44,7 +44,7 @@ function makeEngine(): BridgeEngine {
     bus: w.rig.app.bus,
     config,
     adapter: new CctpAdapter({ chains }),
-    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, now: () => clock.now })],
+    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, prices: w.rig.app.prices, now: () => clock.now })],
     freeBalance: async () => 10n ** 30n,
     executor: { exclusive: async (_id: string, fn: () => Promise<unknown>) => fn(), inFlight: () => false, tick: async () => undefined } as never,
     now: () => clock.now,
@@ -94,6 +94,7 @@ beforeEach(async () => {
   bsc = new FakeChain();
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault,

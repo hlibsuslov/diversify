@@ -65,7 +65,7 @@ const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
  * sits, but the column is not set back to NULL, because the guard against crediting a part of a deposit twice is unique on (deposit,
  * strategy, lane) and the deposit's own part already holds the NULL slot. A reader that looks for a chain never matches it.
  */
-const RELEASED_LANE = "released:";
+export const RELEASED_LANE = "released:";
 /**
  * What `reserved_for_lane` holds besides a chain: `cash`, the part of a deposit that stays on the wallet it landed on as the
  * strategy's stablecoin share. No lane spends it and none is owed it: the scheduler of that wallet's lane books it as cash kept.
@@ -812,17 +812,6 @@ export class Store {
   transferLandedOn(transferId: string): string[] {
     return (this.db.prepare("SELECT wallet_id FROM credits WHERE transferred_from = ?").all(transferId) as Row[]).map((r) => String(r.wallet_id));
   }
-  /** Of what a batch took in one asset, what its buys gave back to the pot (settleUnspent), both in base units. */
-  batchReturned(batchId: string, asset: string): { returned: bigint; spent: bigint } {
-    const sum = (rows: Row[]) => rows.reduce((n, r) => n + BigInt(String(r.amount)), 0n);
-    const spent = sum(this.db.prepare("SELECT amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as Row[]);
-    const returned = sum(
-      this.db
-        .prepare("SELECT c.amount FROM executions e JOIN credits c ON c.source_execution_id = e.id WHERE e.batch_id = ? AND c.asset = ?")
-        .all(batchId, asset) as Row[],
-    );
-    return { returned, spent };
-  }
   /** Every credit a deposit made, open or taken, with its lane reservation and what took it as stored (deposit-split.ts reads them). */
   depositCredits(depositId: string): { strategyId: string; amount: string; reservedForLane: string | null; batchId: string | null }[] {
     return (
@@ -1348,6 +1337,24 @@ export class Store {
   /** The buys (and gas top-up) a batch created, in the order they were planned. */
   batchExecutions(batchId: string): ExecutionRow[] {
     return (this.db.prepare("SELECT * FROM executions WHERE batch_id = ? ORDER BY created_at, rowid").all(batchId) as Row[]).map(executionRow);
+  }
+  /** The same of several batches at once, each with what it gave back to the pot (settleUnspent). */
+  executionsOfBatches(batchIds: readonly string[]): { execution: ExecutionRow; returned: string | null }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT e.*, c.amount returned_amount FROM executions e LEFT JOIN credits c ON c.source_execution_id = e.id WHERE e.batch_id IN (${batchIds.map(() => "?").join(",")})`,
+        )
+        .all(...batchIds) as Row[]
+    ).map((r) => ({ execution: executionRow(r), returned: str(r.returned_amount) }));
+  }
+  /** The plans of several batches, each with its strategy's own chain. */
+  batchPlans(batchIds: readonly string[]): { id: string; plan: BatchRow["plan"]; chain: ChainKey }[] {
+    return (
+      this.db
+        .prepare(`SELECT b.id, b.plan, s.chain FROM batches b JOIN strategies s ON s.id = b.strategy_id WHERE b.id IN (${batchIds.map(() => "?").join(",")})`)
+        .all(...batchIds) as Row[]
+    ).map((r) => ({ id: String(r.id), plan: json(r.plan, {}), chain: r.chain as ChainKey }));
   }
   /** Transfers created after the given executions confirmed (at most one forward per parent). */
   childExecutions(parentIds: string[]): ExecutionRow[] {

@@ -64,6 +64,7 @@ import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
+import { batchUses } from "../engine/deposit-summary.ts";
 import { getBridgeOp } from "../db/bridge-store.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
@@ -531,6 +532,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!d) throw new HttpError(404, "not_found", "Deposit not found");
     const wallet = app.store.getWallet(d.walletId);
     const credits = app.store.depositCredits(d.id);
+    const batchUse = batchUses(app.store, [...new Set(credits.flatMap((c) => (c.batchId && !c.batchId.includes(":") ? [c.batchId] : [])))]);
     const usd = await app.scheduler.depositUsd(d);
     const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(d.chain, k) === d.asset);
     const out: DepositSplit["strategies"] = [];
@@ -571,7 +573,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
             landed: landed.includes(op.destWalletId) ? "dest" : landed.includes(op.sourceWalletId) ? "source" : null,
           };
         },
-        returned: (batchId) => app.store.batchReturned(batchId, d.asset),
+        returned: (batchId) => batchUse(batchId, d.asset),
         heldReason: (chain) => owedTo(chain)?.reason ?? null,
         heldWait: (chain) => owedTo(chain)?.wait ?? null,
         // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).

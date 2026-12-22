@@ -176,6 +176,8 @@ export const BridgeLanePlan = z.object({
     expiresAt: z.number().int(),
     /** Unix ms by our clock when the quote arrived (a quote has no timestamp of its own). */
     quotedAt: z.number().int(),
+    /** The origin network fee counted against the owner's limit, USD (ADR 0011); absent from transfers made before it was counted. */
+    networkFeeUsd: z.number().optional(),
     raw: z.unknown(),
   }),
 });
@@ -254,6 +256,8 @@ export const BridgeOp = z.object({
   approvedBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Lane transfers, in the list: how long this route's last ones took, median seconds. Left out until one has arrived. */
+  usualSec: z.number().int().optional(),
 });
 export type BridgeOp = z.infer<typeof BridgeOp>;
 
