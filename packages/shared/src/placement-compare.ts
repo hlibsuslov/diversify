@@ -34,7 +34,18 @@ type Why = NonNullable<PlacementOption["why"]>;
 type Quote = ReturnType<typeof placementQuote>;
 
 /** What can't change by waiting or by another buy size is said first. */
-const ORDER: readonly PlacementCheck["code"][] = ["verified", "halted", "chain", "native", "funding", "assessed", "liquidity", "impact", "network_fee"];
+const ORDER: readonly PlacementCheck["code"][] = [
+  "verified",
+  "halted",
+  "listing",
+  "chain",
+  "native",
+  "funding",
+  "assessed",
+  "liquidity",
+  "impact",
+  "network_fee",
+];
 
 const UNTOLD: Partial<Record<string, PlacementWhyCode>> = {
   MARKET_CLOSED: "market_closed",
@@ -54,6 +65,8 @@ function whyOf(o: RankedPlacement, f: PlacementFacts, ctx: PlacementContext, quo
       return why("unverified");
     case "halted":
       return why("halted");
+    case "listing":
+      return why("foreign_listing");
     case "chain":
       return why("chain_off");
     case "native":

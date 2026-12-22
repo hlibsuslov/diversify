@@ -210,9 +210,9 @@ describe("the liquidity rule after the 2026-12-17 research", () => {
     expect(buyCostPct(size(null, null))).toBeNull();
   });
 
-  it("gold's bridged copies are the issuers' own, and still bridged", () => {
+  it("Tether's gold on other chains is its bridged copy; Paxos issues its own on Solana", () => {
     expect(commodityToken("bsc", "0x21CAEF8A43163EEA865BAEE23B9C2E327696A3BF")).toMatchObject({ symbol: "XAUt0", issuer: "tether", native: false });
-    expect(commodityToken("solana", "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW")).toMatchObject({ symbol: "PAXG", native: false });
+    expect(commodityToken("solana", "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW")).toMatchObject({ symbol: "PAXG", native: true });
     // Solana mints are case-sensitive.
     expect(commodityToken("solana", "5ggraemv8zxf2pr5hy72qs5x1bnq6uk2rbtpoqj3wsww")).toBeNull();
   });

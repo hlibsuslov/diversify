@@ -6,7 +6,6 @@ import {
   type ChainKey,
   type MarketQuote,
   type PricingPolicy,
-  type StockProvider,
   type Token,
   type TokenMarket,
   type TokenRisk,
@@ -39,12 +38,11 @@ const RANKS_RETRY_MS = 6 * 3_600_000;
 const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
 /** When CoinGecko's market figures were last written (the rank sync and the market sweep both write them). */
 export const QUOTES_SWEPT_KEY = "market.coingeckoSweptAt";
-/** Tokenized-stock lists change slowly and cost ~8 MB: when a sync found nothing to store, don't repeat it at every start. */
-const STOCKS_RETRY_MS = 7 * 24 * 3_600_000;
+/** The issuers' stock lists change slowly and cost ~18 MB: read as often as the ranks, and no sooner than this after a try that failed. */
+const STOCKS_RETRY_MS = 6 * 3_600_000;
 const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
+const STOCKS_TRIED_KEY = "tokens.stocksTriedAt";
 const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
-/** Issuer decimals (verified on-chain) for lists that leave them out: xStocks 18 on EVM / 8 on Solana, Ondo 18 / 9. Binance's bStocks list carries its own. */
-const STOCK_DECIMALS: Partial<Record<StockProvider, { evm: number; solana: number }>> = { xstocks: { evm: 18, solana: 8 }, ondo: { evm: 18, solana: 9 } };
 
 /** Why a token has no reference price now: a code for the hold, the words, the check that said no, and when to look again if known. */
 export interface ReferenceFailure {
@@ -110,9 +108,7 @@ export class TokenCatalog {
     for (const chain of ["ethereum", "bsc", "solana"] as const) {
       if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
     }
-    const hasStocks = this.store.queryTokens({ assetClass: "stock", sort: "updated", limit: 1, offset: 0 }).total > 0;
-    const stocksTried = this.store.getKv<string>(STOCKS_SYNCED_KEY);
-    if (!hasStocks && !(stocksTried && Date.now() - Date.parse(stocksTried) < STOCKS_RETRY_MS)) await this.syncStocks().catch(() => undefined);
+    await this.refreshStocks(true);
     await this.syncRanks();
   }
 
@@ -130,10 +126,40 @@ export class TokenCatalog {
     return added;
   }
 
+  /** syncStocks when the last one is older than the ranks may be: halts, new tokens and listings change at the issuers. Never throws. A start tries again at once after a failure. */
+  async refreshStocks(atStart = false): Promise<void> {
+    if (!this.store.getSettings().marketData.tokenLists) return;
+    const since = (key: string) => {
+      const at = this.store.getKv<string>(key);
+      return at ? Date.now() - Date.parse(at) : Number.POSITIVE_INFINITY;
+    };
+    if (since(STOCKS_SYNCED_KEY) < this.ranksTtlMs) return;
+    if (!atStart && (since(STOCKS_TRIED_KEY) < STOCKS_RETRY_MS || !RANKED_CHAINS.some((c) => this.chains.enabled(c)))) return;
+    this.store.setKv(STOCKS_TRIED_KEY, new Date().toISOString());
+    await this.syncStocks().catch((err) => {
+      this.bus.log("warn", "tokens.stocks", `Tokenized stocks not updated, keeping the previous ones: ${errorMessage(err)}`);
+    });
+  }
+
+  /** Decimals as the chain says, by `chain:address`. A chain that doesn't answer adds none and is named in `unread`. */
+  private async readDecimals(tokens: readonly { chain: ChainKey; address: string }[]): Promise<{ decimals: Map<string, number>; unread: ChainKey[] }> {
+    const decimals = new Map<string, number>();
+    const unread: ChainKey[] = [];
+    for (const chain of new Set(tokens.map((t) => t.chain))) {
+      try {
+        const read = await this.chains.get(chain).getDecimals!(tokens.filter((t) => t.chain === chain).map((t) => t.address));
+        for (const [address, n] of read) decimals.set(`${chain}:${address}`, n);
+      } catch {
+        unread.push(chain);
+      }
+    }
+    return { decimals, unread };
+  }
+
   /**
-   * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter
-   * mints, Binance's bStocks list). Decimals are fixed per issuer and chain (checked on-chain during
-   * research) when the list omits them; a stock whose decimals nobody states is left out.
+   * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter mints, Binance's bStocks list).
+   * Decimals are read on chain, never assumed per issuer: the old Backed tokens have 9 on Solana where newer xStocks have 8 (bTSLA,
+   * read 2026-12-22). A new token whose decimals can't be read is left out until they can; a stored one is corrected.
    */
   async syncStocks(): Promise<number> {
     // bStocks are on BNB Chain only: no request to Binance's list when it is off.
@@ -143,18 +169,32 @@ export class TokenCatalog {
       this.chains.enabled("bsc") ? fetchBStocks().catch(() => []) : [],
     ]);
     let added = 0;
+    const seeds = [...x, ...ondo, ...b].filter((s) => this.chains.enabled(s.chain)).map((s) => ({ ...s, address: normalizeAsset(s.chain, s.address) }));
+    const { decimals: onChain, unread } = await this.readDecimals(seeds);
     this.store.transaction(() => {
-      for (const s of [...x, ...ondo, ...b]) {
-        if (!this.chains.enabled(s.chain)) continue;
-        const address = normalizeAsset(s.chain, s.address);
-        const decimals = s.decimals ?? STOCK_DECIMALS[s.stock.provider]?.[s.chain === "solana" ? "solana" : "evm"];
+      for (const s of seeds) {
+        const { address } = s;
+        const read = onChain.get(`${s.chain}:${address}`);
+        const known = this.store.getToken(s.chain, address);
+        const decimals = read ?? s.decimals ?? known?.decimals;
         if (decimals === undefined) continue;
+        if (known && read !== undefined && known.decimals !== read) {
+          this.store.setTokenDecimals(s.chain, address, read);
+          this.bus.log(
+            "warn",
+            "tokens.stocks",
+            `${s.symbol} on ${CHAINS[s.chain].name}: decimals corrected from ${known.decimals} to ${read}, as the chain says`,
+          );
+        }
         if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...new Set([...s.tags, "stock", s.stock.provider])] })) added++;
         const prev = this.store.getToken(s.chain, address)?.stock;
         this.store.setTokenStock(s.chain, address, {
           provider: s.stock.provider,
-          ticker: s.stock.ticker,
+          ticker: s.stock.listing || !prev?.listing ? s.stock.ticker : prev.ticker,
           isin: s.stock.isin,
+          underlyingIsin: s.stock.underlyingIsin ?? null,
+          // A listing not read this time keeps the one known: a failed page must not make a foreign share look like an unread one.
+          ...((s.stock.listing ?? prev?.listing) ? { listing: s.stock.listing ?? prev?.listing } : {}),
           halted: s.stock.halted,
           multiplier: s.stock.multiplier ?? prev?.multiplier ?? null,
           referencePriceUsd: prev?.referencePriceUsd ?? null,
@@ -162,7 +202,7 @@ export class TokenCatalog {
         });
       }
     });
-    if (x.length + ondo.length + b.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
+    if (x.length + ondo.length + b.length > 0 && unread.length === 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
     this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });
     return added;
   }

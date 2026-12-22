@@ -288,6 +288,8 @@ const TxPayload = z.object({
 type TxPayload = z.infer<typeof TxPayload>;
 
 const Int = z.union([z.number(), z.bigint()]).transform(Number);
+/** The most accounts one getMultipleAccounts call takes. */
+const MULTIPLE_ACCOUNTS_MAX = 100;
 const MintInfo = z.object({
   parsed: z.object({
     type: z.literal("mint"),
@@ -680,6 +682,25 @@ export class SolanaDriver implements ChainDriver {
     // A failed Jupiter lookup (undefined) is not cached, so the next call tries again.
     if (listed !== undefined) this.metaCache.set(asset, meta);
     return meta;
+  }
+
+  async getDecimals(assets: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (let i = 0; i < assets.length; i += MULTIPLE_ACCOUNTS_MAX) {
+      const batch = assets.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
+      const { value } = await send(
+        this.rpc.getMultipleAccounts(
+          batch.map((a) => address(a)),
+          { encoding: "jsonParsed", commitment: this.commitment },
+        ),
+      );
+      value.forEach((account, j) => {
+        if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return;
+        const mint = MintInfo.safeParse(account.data);
+        if (mint.success) out.set(batch[j]!, mint.data.parsed.info.decimals);
+      });
+    }
+    return out;
   }
 
   async getUiMultiplier(asset: string): Promise<UiMultiplier | null> {

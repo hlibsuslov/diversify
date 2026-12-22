@@ -108,7 +108,7 @@ Checked against live quotes: `docs/research/2026-12-21-placement-check.md`.
 |---|---|---|---|
 | NVDA | NVDAx (xStocks) Solana · NVDAx Ethereum · NVDAon (Ondo) Ethereum · NVDAon BNB | $3.9M · $4.8k · $2.5M · $2.2k | money on Solana: NVDAx on Solana; money on Ethereum: NVDAon there; the thin two never |
 | TSLA | TSLAx Solana · TSLAx Ethereum | $2.4M · $221 | Solana |
-| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum · XAUt0 (Tether's LayerZero copy) BNB · XAUt0 and PAXG Solana | $15.2M · $20.9M · $2.1M · $1.0M and $174k | Ethereum by default; the bridged copies (XAUt0 had the tightest quote on 2026-12-17) only when the owner allows bridged tokens |
+| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum and Solana, both issued by Paxos · XAUt0 (Tether's LayerZero copy) BNB and Solana | XAUt $15.2M · PAXG $20.9M and $174k · XAUt0 $2.1M and $1.0M | Ethereum by default; the bridged copies (XAUt0 had the tightest quote on 2026-12-17) only when the owner allows bridged tokens |
 
 xStocks issues natively on Ethereum, BNB Smart Chain and Solana alike (its docs list 11 networks), so "xStocks belong on Solana"
 is not a rule about the issuer: it is what the liquidity says today, and the algorithm reads it from data. If a BNB market

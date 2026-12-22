@@ -15,10 +15,13 @@ import {
   isBridgedCopy,
   isUsMarketOpen,
   laneRoutes,
+  listingHold,
   normalizeAsset,
   placementQuote,
   placementReason,
   rankPlacements,
+  shareTicker,
+  stockCompany,
   type AssetKind,
   type ChainKey,
   type Placement,
@@ -122,7 +125,10 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     const t = store.getToken(req.chain, normalizeAsset(req.chain, req.token));
     if (!t)
       throw new PlacementError("not_in_catalog", `That token is not in the catalog of ${CHAINS[req.chain].name}`, "Find it with search_tokens, or import it.");
-    if (t.stock) return resolve(store, { ...req, chain: undefined, token: undefined, query: t.stock.ticker });
+    if (t.stock) {
+      const ticker = shareTicker(t);
+      return { kind: assetKindOf(t), underlying: ticker, name: stockCompany(ticker), tokens: store.sameShare(t).map(fromToken) };
+    }
     const others = store.sameAssetElsewhere(t).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
     return { kind: "crypto", underlying: t.symbol, name: t.name, tokens: [t, ...others].map(fromToken) };
   }
@@ -194,6 +200,7 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     verified,
     native,
     halted: t.stock?.halted ?? false,
+    listingHold: listingHold(t),
     chainEnabled: deps.chains.enabled(t.chain),
     liquidityUsd: t.market?.liquidityUsd ?? null,
     poolsUsd: t.market?.poolsUsd ?? null,

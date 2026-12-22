@@ -47,6 +47,8 @@ import {
   LimitHit,
   SwapFailure,
   redactSecrets,
+  sameShare,
+  shareTicker,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
@@ -252,6 +254,10 @@ export class Store {
       .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
     return false;
   }
+  /** Only for decimals read on chain: amounts are stored raw, so this changes how they are counted, not what is held. */
+  setTokenDecimals(chain: ChainKey, address: string, decimals: number): void {
+    this.db.prepare("UPDATE tokens SET decimals = ?, updated_at = ? WHERE chain = ? AND address = ?").run(decimals, now(), chain, address);
+  }
   /** The logo URL one source (a list, an issuer's API, CoinGecko) gives for a token; a later sync of the same source replaces it. */
   setTokenLogo(chain: ChainKey, address: string, source: string, url: string): void {
     this.db
@@ -267,34 +273,36 @@ export class Store {
   }
   /**
    * The same asset deployed on other chains, identified by what is not forgeable by a look-alike: the CoinGecko id (set on a
-   * canonical contract only) or, for a tokenized stock, the issuer plus the underlying ticker (set from the issuer's own list).
+   * canonical contract only) or, for a tokenized stock, the issuer plus the share (sameShare; set from the issuer's own list).
    * Never the symbol: any token can be called USDC.
    */
-  sameAssetElsewhere(token: Pick<Token, "chain" | "address" | "stock">): { chain: ChainKey; address: string }[] {
-    const rows = this.db
+  sameAssetElsewhere(token: Pick<Token, "chain" | "address" | "symbol" | "stock">): { chain: ChainKey; address: string }[] {
+    const coins = this.db
       .prepare(
         `SELECT chain, address FROM tokens
          WHERE NOT (chain = ?1 AND address = ?2)
-           AND (
-             (coingecko_id IS NOT NULL AND coingecko_id = (SELECT coingecko_id FROM tokens WHERE chain = ?1 AND address = ?2))
-             OR (?3 IS NOT NULL AND asset_class = 'stock' AND json_extract(stock, '$.provider') = ?3 AND json_extract(stock, '$.ticker') = ?4)
-           )
-         ORDER BY chain, address`,
+           AND coingecko_id IS NOT NULL AND coingecko_id = (SELECT coingecko_id FROM tokens WHERE chain = ?1 AND address = ?2)`,
       )
-      .all(token.chain, token.address, token.stock?.provider ?? null, token.stock?.ticker ?? null) as Row[];
-    return rows.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
+      .all(token.chain, token.address) as Row[];
+    const shares = this.sameShare(token).filter((t) => t.stock?.provider === token.stock?.provider);
+    const found = new Map<string, { chain: ChainKey; address: string }>();
+    for (const t of [...coins.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) })), ...shares]) {
+      if (t.chain !== token.chain || t.address !== token.address) found.set(`${t.chain} ${t.address}`, { chain: t.chain, address: t.address });
+    }
+    return [...found.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, t]) => t);
   }
-  /** The tokenized-stock tokens of one share on one chain, by ticker or ISIN (any issuer), deepest pool first. */
-  sameShareOnChain(chain: ChainKey, ticker: string, isin: string | null): Token[] {
+  /** Every issuer's token of the share this token stands for, itself included, deepest pool first (shared sameShare: never by ticker alone). */
+  sameShare(token: Pick<Token, "symbol" | "stock">, chain: ChainKey | null = null): Token[] {
+    if (!token.stock) return [];
     const rows = this.db
       .prepare(
         `SELECT * FROM tokens
-         WHERE chain = ?1 AND asset_class = 'stock'
-           AND (upper(json_extract(stock, '$.ticker')) = upper(?2) OR (?3 IS NOT NULL AND json_extract(stock, '$.isin') = ?3))
+         WHERE asset_class = 'stock' AND (?1 IS NULL OR chain = ?1)
+           AND (upper(json_extract(stock, '$.ticker')) IN (upper(?2), ?3) OR (?4 IS NOT NULL AND json_extract(stock, '$.underlyingIsin') = ?4))
          ORDER BY liquidity_usd IS NULL, liquidity_usd DESC, address`,
       )
-      .all(chain, ticker, isin) as Row[];
-    return rows.map(tokenRow);
+      .all(chain, token.stock.ticker, shareTicker(token), token.stock.underlyingIsin ?? null) as Row[];
+    return rows.map(tokenRow).filter((t) => sameShare(token, t));
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.transaction(() => {

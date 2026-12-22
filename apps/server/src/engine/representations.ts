@@ -6,6 +6,10 @@ import {
   type Basket,
   compareIssuerTokens,
   keepsRepresentation,
+  listingHold,
+  sameShare,
+  shareTicker,
+  type Token,
   type Tradability,
   TokenQuery,
   normalizeAsset,
@@ -15,6 +19,7 @@ import {
 import type { Store } from "../db/store.ts";
 import { lastTradability } from "./tradability.ts";
 
+/** The tokens of one underlying share: never treated as one asset, each keeps its issuer, chain, multiplier and its own last assessment. */
 export type RepresentationGroup = AssetRepresentationGroup;
 
 /** A token's last assessment as a representation carries it: the raw status and the catalog's reading of it. */
@@ -25,10 +30,6 @@ function representationTradability(last: Tradability | null) {
   return { status: last.status, tradingStatus, ...rest };
 }
 
-/**
- * Tokens of one underlying share are grouped by its ticker (and ISIN where the issuer gives it): never treated as one asset, each
- * keeps its issuer, chain, multiplier and its own last assessment.
- */
 /** Before an issuer's token is added as a fallback: how it is bought (only what the engine knows for sure). */
 const PROVIDER_NOTES: Record<string, string> = {
   ondo: "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
@@ -36,7 +37,7 @@ const PROVIDER_NOTES: Record<string, string> = {
 };
 
 /**
- * The other tokens of each basket stock's share on the basket's chain, by ticker (or ISIN), that the item doesn't list yet: what may be
+ * The other tokens of each basket stock's share on the basket's chain, by the share itself (shared sameShare), that the item doesn't list yet: what may be
  * added as its fallbacks. Halted ones last; tradable ones (by their last assessment), then deeper pools, first.
  */
 export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "chain" | "items">): BasketAlternatives {
@@ -50,8 +51,8 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
     const listed = item.alternatives ?? [];
     const taken = new Set([item.token, ...listed].map((a) => normalizeAsset(chain, a)));
     const suggestions = store
-      .sameShareOnChain(chain, stock.ticker, stock.isin)
-      .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock)
+      .sameShare(token, chain)
+      .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock && listingHold(t) === null)
       .map((t) => {
         const tradability = representationTradability(lastTradability(store, t.chain, t.address));
         return {
@@ -68,7 +69,7 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
     items.push({
       token: normalizeAsset(chain, item.token),
       symbol: token.symbol,
-      ticker: stock.ticker.toUpperCase(),
+      ticker: shareTicker(token),
       provider: stock.provider,
       listed,
       room: Math.max(0, MAX_ALTERNATIVES - listed.length),
@@ -84,13 +85,18 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
  */
 export function representationsOf(store: Store, query: string): AssetRepresentationGroup[] {
   const page = store.queryTokens(TokenQuery.parse({ q: query, assetClass: "stock", limit: 200 }));
-  const groups = new Map<string, AssetRepresentationGroup>();
+  // By share, not by ticker: two companies whose tokens carry one ticker are two groups.
+  const groups: { first: Token; group: AssetRepresentationGroup }[] = [];
   for (const t of page.items) {
     const stock = t.stock;
     if (!stock) continue;
-    const ticker = stock.ticker.toUpperCase();
     if (!keepsRepresentation(t, query)) continue;
-    const g = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
+    let g = groups.find(({ first }) => sameShare(first, t))?.group;
+    if (!g) {
+      const ticker = shareTicker(t);
+      g = { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
+      groups.push({ first: t, group: g });
+    }
     g.isin ??= stock.isin;
     g.representations.push({
       chain: t.chain,
@@ -102,7 +108,6 @@ export function representationsOf(store: Store, query: string): AssetRepresentat
       liquidityUsd: t.market?.liquidityUsd ?? null,
       tradability: representationTradability(lastTradability(store, t.chain, t.address)),
     });
-    groups.set(ticker, g);
   }
-  return [...groups.values()];
+  return groups.map(({ group }) => group);
 }

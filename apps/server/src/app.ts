@@ -210,6 +210,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       timers.push(setInterval(() => void catalog.refreshTracked(), 10 * 60_000));
       // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
       timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
+      timers.push(setInterval(() => void catalog.refreshStocks(), 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {

@@ -9,6 +9,7 @@ import {
   type CrossChainPreview,
   type CrossChainPreviewRequest,
   type CrossChainSettings,
+  shareTicker,
   type RouteOption,
   type Tradability,
   type WalletResiduals,
@@ -467,7 +468,7 @@ function resolveReps(store: Store, target: CrossChainPreviewRequest["target"]): 
       `${address} is not in the catalog of ${CHAINS[chain].name}`,
       "Find it with search_tokens, or have it imported first.",
     );
-  const ticker = token.stock?.ticker.toUpperCase() ?? null;
+  const ticker = shareTicker(token) || null;
   const group = ticker ? representationsOf(store, ticker).find((g) => g.underlying === ticker) : undefined;
   const reps = (group?.representations ?? []).map((r) => toRep(r, r.chain === chain && r.address === address));
   if (!reps.some((r) => r.requested)) {

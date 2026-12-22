@@ -17,6 +17,7 @@ import {
   DepositSplit,
   destinationOn,
   diffBasket,
+  listingHold,
   FundingSource,
   GasStatus,
   itemChain,
@@ -110,8 +111,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   // ---------------- baskets ----------------
 
-  const validateBasket = async (input: BasketInput): Promise<BasketInput> => {
+  /** `before`: the basket as saved, whose tokens stay whatever their listing: this check is about what is added. */
+  const validateBasket = async (input: BasketInput, before: Pick<Basket, "chain" | "items"> | null = null): Promise<BasketInput> => {
     if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
+    const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
     const items = [];
     const listed = new Set<string>();
     for (const item of input.items) {
@@ -142,6 +145,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       for (const t of [token, ...alternatives]) {
         if (listed.has(`${chain}:${t}`)) throw new HttpError(400, "bad_token", `A token can be listed once, as an item or as one alternative: ${t}`);
         listed.add(`${chain}:${t}`);
+        const row = had.has(`${chain}:${t}`) ? null : app.store.getToken(chain, t);
+        const hold = row && listingHold(row);
+        if (hold) throw new HttpError(400, "foreign_listing", `${row.symbol} can't be added: ${hold}`);
       }
       items.push({ token, weightBps: item.weightBps, ...(chain !== input.chain ? { chain } : {}), ...(alternatives.length ? { alternatives } : {}) });
     }
@@ -228,7 +234,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change");
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
-    const checked = await validateBasket(req.body);
+    const checked = await validateBasket(req.body, existing);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
     const saved = app.store.transaction(() => {
       const b = app.store.saveBasket(req.params.id, checked);

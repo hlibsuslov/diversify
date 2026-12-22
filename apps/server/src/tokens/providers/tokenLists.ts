@@ -26,6 +26,10 @@ export type StockSeed = Omit<TokenSeed, "decimals"> & {
     /** Underlying ticker, e.g. TSLA. */
     ticker: string;
     isin: string | null;
+    /** The underlying share's ISIN. */
+    underlyingIsin?: string | null;
+    /** Where the share is listed; missing when the list didn't say this time (the stored one stays). */
+    listing?: { country: string | null; mic: string | null };
     /** The issuer halted trading or minting: never buy while true. */
     halted: boolean;
     /** Corporate-action multiplier when the list carries one (bStocks); otherwise it is read later or stays unknown. */

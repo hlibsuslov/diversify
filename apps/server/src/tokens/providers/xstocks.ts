@@ -17,6 +17,9 @@ const DEFAULT_MIN_INTERVAL_MS = 100;
 /** The list is ~1,550 tokens (~2.7 MB). Pages of 500 keep each response below 1 MB. */
 const PAGE_SIZE = 500;
 const MAX_PAGES = 20;
+/** v2 (exchange and country of the share) serves at most 100 a page, whatever is asked (read 2026-12-22). */
+const LISTING_PAGE_SIZE = 100;
+const MAX_LISTING_PAGES = 60;
 
 /** The API's network names, and the chain each maps to. */
 const NETWORK_NAME: Record<XStockChain, string> = { ethereum: "Ethereum", bsc: "BinanceSmartChain", solana: "Solana" };
@@ -36,9 +39,17 @@ const XStockNode = z.object({
   name: z.string(),
   isin: z.string().nullish(),
   underlyingSymbol: z.string().nullish(),
+  underlyingIsin: z.string().nullish(),
+  /** What the issuer still does with the token. Without "Issuance" it is being wound down: it can only be given back. */
+  allowedOperations: z.array(z.string()).nullish(),
   logo: z.string().nullish(),
   isTradingHalted: z.boolean().nullish(),
   deployments: z.array(z.object({ address: z.string(), network: z.string() })),
+});
+const ListingNode = z.object({
+  symbol: z.string(),
+  underlying: z.object({ exchange: z.object({ mic: z.string().nullish(), country: z.string().nullish() }).nullish() }).nullish(),
+  trading: z.object({ tradingHoursMode: z.string().nullish() }).nullish(),
 });
 const MultiplierResponse = z.object({
   currentMultiplier: z.number().positive(),
@@ -62,7 +73,37 @@ function deploymentAddress(chain: XStockChain, raw: string): string | null {
   return EVM_ADDRESS.test(raw) ? raw.toLowerCase() : null;
 }
 
-function toSeeds(rawNodes: readonly unknown[], out: Map<string, StockSeed>): void {
+const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
+const COUNTRY = /^[A-Z]{2}$/;
+const MIC = /^[A-Z0-9]{4}$/;
+
+type Listing = { country: string | null; mic: string | null };
+
+/**
+ * Where a share is listed. 64 of 1,554 assets have no exchange (2026-12-22): a share traded "TwentyFourFive" is a US one (all 1,139
+ * with both fields are), and so is one with a US ISIN. Anything else stays unknown.
+ */
+function listingOf(raw: unknown, isin: string | null): Listing {
+  const node = ListingNode.safeParse(raw);
+  const exchange = node.success ? node.data.underlying?.exchange : null;
+  const country = exchange?.country && COUNTRY.test(exchange.country) ? exchange.country : null;
+  const mic = exchange?.mic && MIC.test(exchange.mic) ? exchange.mic : null;
+  if (country) return { country, mic };
+  const us = (node.success && node.data.trading?.tradingHoursMode === "TwentyFourFive") || isin?.startsWith("US");
+  return { country: us ? "US" : null, mic };
+}
+
+/**
+ * The ticker the catalog keeps. A foreign share's API ticker has its exchange's letter glued on ("AIP" for Air Liquide in Paris), which
+ * reads as another company's US ticker: the issuer's own symbol without its x is kept instead, with the country ("AI.FR", "ML.FR").
+ */
+function shareTickerOf(symbol: string, ticker: string, listing: Listing, isin: string | null): string {
+  if (listing.country === "US" || ticker.includes(".")) return ticker;
+  const base = symbol.replace(/x$/, "");
+  return base.includes(".") ? base : `${base}.${listing.country ?? isin?.slice(0, 2) ?? "INTL"}`;
+}
+
+function toSeeds(rawNodes: readonly unknown[], listings: { nodes: ReadonlyMap<string, unknown>; complete: boolean }, out: Map<string, StockSeed>): void {
   for (const raw of rawNodes) {
     const parsed = XStockNode.safeParse(raw);
     if (!parsed.success) continue;
@@ -70,6 +111,11 @@ function toSeeds(rawNodes: readonly unknown[], out: Map<string, StockSeed>): voi
     const symbol = cleanText(node.symbol, 32);
     const ticker = cleanText(node.underlyingSymbol ?? "", 32) || symbol;
     if (!symbol) continue;
+    const underlyingIsin = node.underlyingIsin && ISIN.test(node.underlyingIsin) ? node.underlyingIsin : null;
+    const raw2 = listings.nodes.get(node.symbol);
+    // Not in v2's full list: one of the old Backed tokens (bNVDA), told by its ISIN. A page that failed: unknown this time.
+    const listing = raw2 !== undefined || listings.complete ? listingOf(raw2, underlyingIsin) : undefined;
+    const halted = node.isTradingHalted === true || (Array.isArray(node.allowedOperations) && !node.allowedOperations.includes("Issuance"));
     for (const deployment of node.deployments) {
       const chain = CHAIN_BY_NETWORK[deployment.network];
       const address = chain ? deploymentAddress(chain, deployment.address) : null;
@@ -84,7 +130,14 @@ function toSeeds(rawNodes: readonly unknown[], out: Map<string, StockSeed>): voi
         source: "xstocks",
         verified: true,
         tags: ["stock", "xstocks"],
-        stock: { provider: "xstocks", ticker, isin: node.isin ? cleanText(node.isin, 16) : null, halted: node.isTradingHalted === true },
+        stock: {
+          provider: "xstocks",
+          ticker: listing && node.underlyingSymbol ? shareTickerOf(symbol, ticker, listing, underlyingIsin) : ticker,
+          isin: node.isin ? cleanText(node.isin, 16) : null,
+          underlyingIsin,
+          ...(listing ? { listing } : {}),
+          halted,
+        },
       });
     }
   }
@@ -94,10 +147,11 @@ function toSeeds(rawNodes: readonly unknown[], out: Map<string, StockSeed>): voi
  * Every xStocks token deployed on Ethereum, BNB Chain or Solana, as stock seeds. The API pages with
  * `pageSize` and a zero-based `page`; pages are read in order until `hasNextPage` is false. Decimals
  * are not in the API (null): read them on-chain. Never throws: a failing page ends the walk, keeps the
- * tokens read so far and reports through `opts.onError`.
+ * tokens read so far and reports through `opts.onError`. The exchange and country come from v2 of the API, which leaves out the old
+ * Backed tokens; without it the tokens are still returned, their listing unknown.
  */
 export async function fetchXStocks(opts: XStocksOptions = {}): Promise<StockSeed[]> {
-  const seeds = new Map<string, StockSeed>();
+  const nodes: unknown[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
     const res = await getJson(
@@ -110,10 +164,35 @@ export async function fetchXStocks(opts: XStocksOptions = {}): Promise<StockSeed
       opts.onError?.(res.error);
       break;
     }
-    toSeeds(res.data.nodes, seeds);
+    nodes.push(...res.data.nodes);
     if (!res.data.page.hasNextPage) break;
   }
+  const seeds = new Map<string, StockSeed>();
+  if (nodes.length > 0) toSeeds(nodes, await fetchListings(opts), seeds);
   return [...seeds.values()];
+}
+
+async function fetchListings(opts: XStocksOptions): Promise<{ nodes: Map<string, unknown>; complete: boolean }> {
+  const nodes = new Map<string, unknown>();
+  for (let page = 0; page < MAX_LISTING_PAGES; page++) {
+    await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
+    const res = await getJson(
+      `${BASE_URL}/api/v2/public/assets?pageSize=${LISTING_PAGE_SIZE}&page=${page}`,
+      TokenPageResponse,
+      "xstocks-listings",
+      opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
+    if (!res.ok) {
+      opts.onError?.(res.error);
+      return { nodes, complete: false };
+    }
+    for (const node of res.data.nodes) {
+      const symbol = z.object({ symbol: z.string() }).safeParse(node);
+      if (symbol.success) nodes.set(symbol.data.symbol, node);
+    }
+    if (!res.data.page.hasNextPage) return { nodes, complete: nodes.size > 0 };
+  }
+  return { nodes, complete: false };
 }
 
 export interface XStockMultiplier {

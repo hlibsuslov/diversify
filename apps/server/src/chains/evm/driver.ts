@@ -318,6 +318,20 @@ export class EvmDriver implements ChainDriver {
     });
   }
 
+  async getDecimals(assets: readonly string[]): Promise<Map<string, number>> {
+    const results = await this.client.multicall({
+      allowFailure: true,
+      contracts: assets.map((asset) => ({ address: toAddress(asset), abi: erc20Abi, functionName: "decimals" as const })),
+    });
+    const out = new Map<string, number>();
+    results.forEach((r, i) => {
+      if (r.status === "success") out.set(assets[i]!, Number(r.result));
+    });
+    // multicall reports a node that doesn't answer as a failure of every call: that is no answer about any token.
+    if (assets.length > 0 && out.size === 0) throw new Error(`No decimals could be read on ${this.meta.name}`);
+    return out;
+  }
+
   async getTokenMeta(asset: string): Promise<TokenMeta> {
     if (asset === NATIVE) {
       return { address: NATIVE, symbol: this.meta.nativeSymbol, name: this.meta.nativeSymbol, decimals: this.meta.nativeDecimals };

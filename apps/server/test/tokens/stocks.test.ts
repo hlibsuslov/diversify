@@ -20,6 +20,7 @@ function xNode(overrides: Record<string, unknown> = {}) {
     symbol: "TSLAx",
     isin: "CH1412858490",
     underlyingSymbol: "TSLA",
+    underlyingIsin: "US88160R1014",
     logo: "https://xstocks-metadata.backed.fi/logos/tokens/TSLAx.png",
     isTradingHalted: false,
     deployments: [
@@ -38,7 +39,7 @@ describe("fetchXStocks", () => {
     const fetchMock = mockFetch(() => json({ nodes: [xNode()], page: { currentPage: 0, hasNextPage: false } }));
     const seeds = await fetchXStocks(FAST);
 
-    expect(requestedUrls(fetchMock)).toEqual([`${XS}/api/v1/token?pageSize=500&page=0`]);
+    expect(requestedUrls(fetchMock)).toEqual([`${XS}/api/v1/token?pageSize=500&page=0`, `${XS}/api/v2/public/assets?pageSize=100&page=0`]);
     expect(seeds.map((s) => [s.chain, s.address])).toEqual([
       ["ethereum", TSLAX_ETH.toLowerCase()],
       ["bsc", "0x1111111111111111111111111111111111111111"],
@@ -54,7 +55,14 @@ describe("fetchXStocks", () => {
       source: "xstocks",
       verified: true,
       tags: ["stock", "xstocks"],
-      stock: { provider: "xstocks", ticker: "TSLA", isin: "CH1412858490", halted: false },
+      stock: {
+        provider: "xstocks",
+        ticker: "TSLA",
+        isin: "CH1412858490",
+        underlyingIsin: "US88160R1014",
+        listing: { country: "US", mic: null },
+        halted: false,
+      },
     });
   });
 
@@ -88,7 +96,8 @@ describe("fetchXStocks", () => {
     });
     const seeds = await fetchXStocks(FAST);
 
-    expect(requestedUrls(fetchMock)).toHaveLength(2);
+    expect(requestedUrls(fetchMock).filter((u) => u.includes("/api/v1/token"))).toHaveLength(2);
+    expect(requestedUrls(fetchMock).filter((u) => u.includes("/api/v2/public/assets"))).toHaveLength(2);
     expect(seeds.map((s) => `${s.symbol}@${s.chain}`)).toEqual(["TSLAx@ethereum", "TSLAx@bsc", "TSLAx@solana", "AAPLx@ethereum"]);
   });
 
@@ -98,7 +107,7 @@ describe("fetchXStocks", () => {
     const { errors, onError } = errorCollector();
     const seeds = await fetchXStocks({ ...FAST, onError });
     expect(seeds).toHaveLength(3);
-    expect(errors).toEqual(["xstocks: HTTP 503"]);
+    expect(errors).toEqual(["xstocks: HTTP 503", "xstocks-listings: HTTP 503"]);
   });
 
   it("returns [] and reports an error on a bad shape", async () => {

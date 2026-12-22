@@ -103,8 +103,9 @@ export const ETF_TICKERS: ReadonlySet<string> = new Set([
 /**
  * Gold and other commodities as tokens, by the address their issuer publishes: never found by symbol (look-alikes abound).
  * `native: false` marks the issuer's own bridged copies (LayerZero OFT): listed by the issuer, still behind a bridge.
- * Sources (read 2026-12-17): Tether/USDT0 deployments https://docs.tenet.network/api/deployments (xaut0.native), Paxos
- * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md.
+ * PAXG on Solana is Paxos' own Token-2022 issuance ("a Solana-native PAXG token"), not a copy.
+ * Sources (read 2026-12-22): USDT0 deployments https://docs.usdt0.to/api/deployments, Paxos
+ * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md and https://www.paxos.com/blog/bringing-paxg-to-solana.
  */
 export const COMMODITY_TOKENS: readonly {
   chain: ChainKey;
@@ -158,7 +159,7 @@ export const COMMODITY_TOKENS: readonly {
     issuer: "paxos",
     underlying: "XAU",
     name: "PAX Gold",
-    native: false,
+    native: true,
   },
 ];
 
@@ -361,7 +362,7 @@ export const PlacementRules = z.object({
 export type PlacementRules = z.infer<typeof PlacementRules>;
 export const DEFAULT_PLACEMENT_RULES: PlacementRules = PlacementRules.parse({});
 
-export const PlacementCheckCode = z.enum(["verified", "halted", "chain", "native", "assessed", "liquidity", "impact", "network_fee", "funding"]);
+export const PlacementCheckCode = z.enum(["verified", "halted", "listing", "chain", "native", "assessed", "liquidity", "impact", "network_fee", "funding"]);
 export type PlacementCheckCode = z.infer<typeof PlacementCheckCode>;
 
 /** One rule for one option: passed, failed, or unknown (null: not enough data; the option can't be recommended until it is). */
@@ -379,6 +380,8 @@ export interface PlacementCandidate {
   /** Issued on this chain by the issuer itself; false for a bridged or wrapped copy; null when not known (most crypto). */
   native: boolean | null;
   halted: boolean;
+  /** Why the share's listing holds the token back (share-identity.ts, listingHold); null or missing when it doesn't. */
+  listingHold?: string | null;
   chainEnabled: boolean;
   /** The deepest DEX pool, USD (DexScreener). Market makers' quotes (RFQ) are not in it. */
   liquidityUsd: number | null;
@@ -501,6 +504,8 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
       : { code: "verified", ok: false, text: "Not on the issuer's list: a look-alike can carry any symbol" },
   );
   checks.push(c.halted ? { code: "halted", ok: false, text: "The issuer halted trading" } : { code: "halted", ok: true, text: "Trading" });
+  // Only said when it holds: a coin or a US share has no line about it.
+  if (c.listingHold) checks.push({ code: "listing", ok: false, text: c.listingHold });
   checks.push(c.chainEnabled ? { code: "chain", ok: true, text: "Chain enabled" } : { code: "chain", ok: false, text: "The chain is off on this server" });
   checks.push(
     c.native === false

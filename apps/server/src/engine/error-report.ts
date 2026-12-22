@@ -183,7 +183,7 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
       const found = {
         symbol: t?.symbol ?? null,
         stock: t?.assetClass === "stock",
-        otherIssuers: Boolean(t?.stock && store.sameShareOnChain(chain, t.stock.ticker, t.stock.isin ?? null).some((o) => o.address !== t.address)),
+        otherIssuers: Boolean(t?.stock && store.sameShare(t, chain).some((o) => o.address !== t.address)),
       };
       tokens.set(key, found);
       return found;
