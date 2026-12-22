@@ -29,6 +29,7 @@ import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
 import type { PickerTokenRef } from "@/components/common/token-picker-model";
 import { BasketChainField } from "./basket-chain-field";
+import { RetryLine } from "@/components/common/states";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useBaskets, useSaveBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -37,7 +38,7 @@ import { type AfterSave, useSecondChain } from "@/features/strategies/second-cha
 import { SEND_SIZE } from "@/features/strategies/send-amounts";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { useLiquidity } from "@/hooks/use-liquidity";
-import { useTokensOnChains } from "@/hooks/use-tokens";
+import { useTokenLookups } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { ApiError } from "@/lib/api";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
@@ -182,9 +183,10 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
 
   /** The chain a row's token is on: its own when it names one, else the basket's. */
   const chainOf = (row: Pick<WeightRow, "chain">): ChainKey => row.chain ?? chain;
-  const known = useTokensOnChains(
+  const lookups = useTokenLookups(
     rows.flatMap((r) => (r.token && r.token !== CASH ? [r.token, ...(r.alternatives ?? [])].map((address) => ({ chain: chainOf(r), address })) : [])),
   );
+  const known = lookups.tokens;
   const byAddressOn = (on: ChainKey) => new Map(known.filter((k) => k.chain === on).map((k) => [k.address.toLowerCase(), k]));
   const includedNetworks = [...new Set(rows.filter((row) => row.token !== CASH).map(chainOf))];
   const metaOf = (row: WeightRow): Token | undefined => known.find((k) => k.chain === chainOf(row) && k.address.toLowerCase() === row.token.toLowerCase());
@@ -574,6 +576,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 )}
               </div>
 
+              {(liquidity.failed || lookups.failed.length > 0) && (
+                <RetryLine
+                  text={t("baskets.table.failed")}
+                  onRetry={() => {
+                    if (liquidity.failed) liquidity.retry();
+                    lookups.retry();
+                  }}
+                />
+              )}
               {looked.length > 0 && batch !== null && (
                 <BasketPlaces
                   chain={chain}

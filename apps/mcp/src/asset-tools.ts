@@ -145,6 +145,7 @@ export function liquidityText(a: LiquidityAnswerT, nowMs: number = Date.now()): 
     else if (p.queued) parts.push("queued for a measurement");
     return `- ${parts.join("; ")}`;
   });
+  for (const u of a.unknown ?? []) lines.push(`- ${u.chain} ${u.address}: not in the catalog (find it with search_tokens, or have it imported first)`);
   if (a.pending > 0)
     lines.push(`${a.pending} measurement${a.pending === 1 ? "" : "s"} waiting in the queue (one at a time, behind real buys): ask again in a minute or two.`);
   return lines.join("\n");

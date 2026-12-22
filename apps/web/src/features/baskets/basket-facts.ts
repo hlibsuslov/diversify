@@ -1,7 +1,7 @@
 import { CASH, itemChain, laneShares, type Basket, type ChainKey, type LiquidityAnswer, type Strategy, type Token } from "@diversify/shared";
 import { usesBasket } from "./basket-liquidity";
 
-export type ProfileView = Pick<LiquidityAnswer["profiles"][number], "chain" | "token" | "grade" | "buyCostPct">;
+export type ProfileView = Pick<LiquidityAnswer["profiles"][number], "chain" | "token" | "grade" | "buyCostPct" | "stale">;
 
 /** halted and no_market: it can't be bought. unlisted (gone from its issuer's list) and costly: it can, and it is worth knowing. */
 export type AssetIssue = "halted" | "no_market" | "unlisted" | "costly";
@@ -17,6 +17,8 @@ export interface AssetFact {
   /** One buy of this asset out of the batch, USD. */
   buyUsd: number;
   costPct: number | null;
+  /** The cost is of an earlier day: shown as such, never as today's. */
+  stale: boolean;
   issue: AssetIssue | null;
 }
 
@@ -49,6 +51,7 @@ export function basketFacts(basket: Basket, tokens: readonly Token[], profiles: 
         bps: item.weightBps,
         buyUsd: (batchUsd * item.weightBps) / 10_000,
         costPct: profile?.buyCostPct ?? null,
+        stale: profile?.stale ?? false,
         issue,
       };
     })

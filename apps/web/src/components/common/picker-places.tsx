@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n";
 import { ChainComparison } from "./chain-comparison";
 import { compareRequest, costWithPct, optionWho, type TokenRef } from "./chain-comparison-model";
 import { sizeText } from "./liquidity-chip-model";
+import { RetryLine } from "./states";
 
 /** The picker doesn't know the weight yet: the size the list's own grades are read at. */
 const BUY_USD = 100;
@@ -39,9 +40,7 @@ export function PickerPlaces({
     return (
       <div className="flex min-h-10 shrink-0 items-center border-t px-4 py-2 sm:px-6" data-testid="picker-places">
         {placement.isError ? (
-          <p role="status" className="text-xs text-warning">
-            {t("compare.failed", { name })}
-          </p>
+          <RetryLine text={t("compare.failed", { name })} onRetry={() => void placement.refetch()} />
         ) : (
           <Skeleton aria-hidden="true" className="h-4 w-56 max-w-full" />
         )}

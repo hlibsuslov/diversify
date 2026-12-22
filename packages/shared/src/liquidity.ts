@@ -330,6 +330,8 @@ export const LiquidityAnswer = z.object({
       wait: MeasureWait.nullable().default(null),
     }),
   ),
+  /** Asked about, and not in the catalog: they have no profile here. */
+  unknown: z.array(z.object({ chain: ChainKey, address: z.string() })).optional(),
   /** Measurements waiting in the queue, all tokens. */
   pending: z.number().int(),
 });

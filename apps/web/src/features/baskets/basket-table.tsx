@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { CASH, type Basket } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { RetryLine } from "@/components/common/states";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -139,6 +140,7 @@ function Row({ basket, draft, buyColumn, ...actions }: RowProps) {
             )}
           </p>
           <Problem assets={f.assets} batchUsd={f.batchUsd} assumed={f.usersKnown && !used} />
+          {f.failed && <RetryLine className="relative z-10 self-start" text={t("baskets.table.failed")} onRetry={f.retry} />}
         </div>
         <ul className="col-span-2 flex flex-wrap gap-x-4 gap-y-1 text-sm xl:col-span-1 xl:flex-col" aria-label={t("baskets.table.chains")}>
           {f.shares.map((s) => (
@@ -182,6 +184,7 @@ function Row({ basket, draft, buyColumn, ...actions }: RowProps) {
           <BasketRowDetails
             assets={f.assets}
             chains={f.shares.length > 1}
+            failed={f.costsFailed}
             buyHead={used ? t("baskets.table.perBuy") : t("baskets.table.atBuy", { usd: formatUsd(f.batchUsd) })}
           />
         )}

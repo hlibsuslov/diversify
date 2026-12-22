@@ -309,12 +309,14 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     "/api/liquidity",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: LiquidityRequest, response: { 200: LiquidityAnswer } } },
     async (req) => {
-      const rows = req.body.tokens.map((t) => {
+      const asked = req.body.tokens.map((t) => {
         const address = normalizeAsset(t.chain, t.address);
         return { chain: t.chain, address, buyUsd: t.buyUsd, token: app.store.getToken(t.chain, address) };
       });
-      const unknown = rows.filter((r) => !r.token);
-      if (unknown.length) {
+      const unknown = asked.filter((r) => !r.token);
+      const rows = asked.filter((r) => r.token);
+      // One the catalog doesn't know is named; it doesn't cost the others their answer.
+      if (rows.length === 0) {
         throw new HttpError(
           404,
           "not_in_catalog",
@@ -343,6 +345,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
           return { ...profile, queued: position !== null, position, wait: app.liquidity.waitOf(r.chain, r.address) };
         }),
         pending: app.liquidity.pending(),
+        unknown: unknown.map((r) => ({ chain: r.chain, address: r.address })),
       };
     },
   );

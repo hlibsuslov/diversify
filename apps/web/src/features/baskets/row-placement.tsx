@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
+import { RetryLine } from "@/components/common/states";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
@@ -114,8 +115,10 @@ function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone: () => 
   const t = useT();
   const placement = useRowPlacement(placed);
   const current = { chain: placed.chain, address: placed.token };
-  if (placement.isError)
-    return <p className="text-xs text-warning">{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</p>;
+  if (placement.isError && !placement.data)
+    return (
+      <RetryLine text={placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")} onRetry={() => void placement.refetch()} />
+    );
   if (!placement.data) return <Skeleton className="h-20 w-full" />;
   return (
     <ChainComparison

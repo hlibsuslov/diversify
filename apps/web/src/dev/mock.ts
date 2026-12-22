@@ -1245,6 +1245,7 @@ const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === 
 const MAINNET_CHAINS: ReadonlySet<string> = new Set(Object.values(CHAINS).flatMap((c) => (c.testnet ? [] : [c.key])));
 const TokenSortKey = TokenQuery.shape.sort.unwrap();
 route("GET", "/tokens", ({ query: q }) => {
+  listsFail();
   const text = q.get("q")?.trim() ?? "";
   const chain = q.get("chain");
   // The server's search and order (packages/shared/src/token-rank.ts): what matches, unverified tokens only by their address.
@@ -1296,6 +1297,7 @@ route("GET", "/tokens", ({ query: q }) => {
 });
 // Every token of one underlying share, by issuer and chain, each with its last assessment (as the server groups them).
 route("GET", "/assets/representations", ({ query: q }) => {
+  listsFail();
   const text = (q.get("query") ?? "").trim();
   const groups = new Map<string, AssetRepresentationGroup>();
   // The server's rule and order (representationsOf): shares the search names by more than a substring, ranked as a search.
@@ -1400,6 +1402,10 @@ route("POST", "/assets/placement", ({ body }) => {
     session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
 });
+/** ?mock=lists-error: the searches and the liquidity don't answer. */
+const listsFail = () => {
+  if (flags.has("lists-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the list");
+};
 route("GET", "/assets/catalog", ({ query: q }) => {
   if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
   const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
@@ -1411,6 +1417,7 @@ route("GET", "/assets/catalog", ({ query: q }) => {
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
 // Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.
 route("POST", "/liquidity", ({ body }) => {
+  listsFail();
   const parsed = LiquidityRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const now = new Date().toISOString();

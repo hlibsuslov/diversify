@@ -16,7 +16,6 @@ import {
   TrustTier,
   trustTier,
 } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -29,7 +28,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { OldSources } from "@/components/common/catalog-sources";
-import { ErrorState, LoadingRows } from "@/components/common/states";
+import { ErrorState, LoadingRows, RetryLine } from "@/components/common/states";
 import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
 import { sizeText, waitText } from "@/components/common/liquidity-chip-model";
 import { useAssetCatalog, usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
@@ -221,7 +220,8 @@ function CatalogList({ kind, buyUsd, onPick }: { kind: AssetKind; buyUsd: number
         </ToggleGroup>
       )}
       {theme === "leveraged" && <p className="text-sm text-muted-foreground">{t("baskets.finder.leveragedNote")}</p>}
-      {catalog.isError ? (
+      {catalog.isError && catalog.data && <RetryLine text={t("baskets.finder.old")} onRetry={() => void catalog.refetch()} />}
+      {catalog.isError && !catalog.data ? (
         <ErrorState error={catalog.error} onRetry={() => void catalog.refetch()} />
       ) : catalog.isPending ? (
         <LoadingRows rows={3} />
@@ -407,20 +407,24 @@ function useCoins(q: string) {
     }
     return [...byAsset.values()].slice(0, 8);
   }, [coins.data]);
-  return { rows, fetching: coins.isFetching };
+  return { rows, fetching: coins.isFetching, error: coins.error, retry: () => void coins.refetch() };
 }
 
 function CryptoList({ onPick }: { onPick: (a: AssetRow) => void }) {
   const t = useT();
-  const { rows, fetching } = useCoins("");
+  const { rows, fetching, error, retry } = useCoins("");
   if (fetching && rows.length === 0) return <LoadingRows rows={3} />;
-  if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
+  if (error && rows.length === 0) return <ErrorState error={error} onRetry={retry} />;
+  if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("baskets.finder.noCoins")}</p>;
   return (
-    <ul className="flex flex-col">
-      {rows.map((r) => (
-        <PlainLine key={r.id} row={r} onPick={onPick} />
-      ))}
-    </ul>
+    <>
+      {error && <RetryLine text={t("baskets.finder.old")} onRetry={retry} />}
+      <ul className="flex flex-col">
+        {rows.map((r) => (
+          <PlainLine key={r.id} row={r} onPick={onPick} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -447,17 +451,27 @@ function SearchResults({ q, buyUsd, onPick }: { q: string; buyUsd: number; onPic
       chains: [...new Set(g.representations.map((r) => r.chain as ChainKey))],
     }));
   const fetching = [commodities, funds, leveraged, groups].some((c) => c.isFetching) || coins.fetching;
-  if (priced.length + shares.length + coins.rows.length === 0)
-    return fetching ? <LoadingRows rows={3} /> : <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
+  const failed = [commodities, funds, leveraged, groups].filter((c) => c.isError);
+  const error = failed[0]?.error ?? coins.error;
+  const retry = () => {
+    for (const c of failed) void c.refetch();
+    if (coins.error) coins.retry();
+  };
+  const nothing = priced.length + shares.length + coins.rows.length === 0;
+  if (nothing && error && !fetching) return <ErrorState error={error} onRetry={retry} />;
+  if (nothing) return fetching ? <LoadingRows rows={3} /> : <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
   return (
-    <ul className="flex flex-col">
-      {priced.map((r) => (
-        <CatalogLine key={r.id} row={r} buyUsd={buyUsd} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
-      ))}
-      {[...shares, ...coins.rows].map((r) => (
-        <PlainLine key={r.id} row={r} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
-      ))}
-    </ul>
+    <>
+      {error && <RetryLine text={t("baskets.finder.partial")} onRetry={retry} />}
+      <ul className="flex flex-col">
+        {priced.map((r) => (
+          <CatalogLine key={r.id} row={r} buyUsd={buyUsd} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
+        ))}
+        {[...shares, ...coins.rows].map((r) => (
+          <PlainLine key={r.id} row={r} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -517,11 +531,12 @@ function PlacementView({ asset, buy, onBuy, onBack, add }: { asset: AssetRow; bu
         </Field>
       </div>
       {placement.isPending && req && <Skeleton className="h-28 w-full" />}
-      {placement.isError && (
-        <Alert variant="danger">
-          <AlertDescription>{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</AlertDescription>
-        </Alert>
-      )}
+      {placement.isError &&
+        (placement.data ? (
+          <RetryLine text={t("baskets.finder.old")} onRetry={() => void placement.refetch()} />
+        ) : (
+          <ErrorState title={t("baskets.finder.failed")} error={placement.error} onRetry={() => void placement.refetch()} />
+        ))}
       {placement.data && <PlacementResult placement={placement.data} moving={deposit !== ANYWHERE} {...(add && { add })} />}
     </div>
   );

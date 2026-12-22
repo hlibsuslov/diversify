@@ -113,8 +113,8 @@ export function useTokensByAddress(chain: ChainKey | undefined, addresses: strin
   return results.flatMap((r) => (r.data ? [r.data] : []));
 }
 
-/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache. Unknown or still-loading ones are left out. */
-export function useTokensOnChains(refs: readonly { chain: ChainKey; address: string }[]): Token[] {
+/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache, and the ones that couldn't be read. */
+export function useTokenLookups(refs: readonly { chain: ChainKey; address: string }[]) {
   const results = useQueries({
     queries: refs.map(({ chain, address }) => ({
       queryKey: qk.token(chain, address),
@@ -124,8 +124,17 @@ export function useTokensOnChains(refs: readonly { chain: ChainKey; address: str
       retry: false,
     })),
   });
-  return results.flatMap((r) => (r.data ? [r.data] : []));
+  return {
+    tokens: results.flatMap((r) => (r.data ? [r.data] : [])),
+    failed: refs.filter((_, i) => results[i]?.isError && !results[i].data),
+    retry: () => {
+      for (const r of results) if (r.isError) void r.refetch();
+    },
+  };
 }
+
+/** The same without the failures: unknown or still-loading tokens are left out. */
+export const useTokensOnChains = (refs: readonly { chain: ChainKey; address: string }[]): Token[] => useTokenLookups(refs).tokens;
 
 export interface AssetMeta {
   symbol: string;

@@ -1891,6 +1891,7 @@ export const en = {
     failed: "Couldn't check",
     beyond: "Untested above {usd}",
     notAtSize: "Not measured at {usd}",
+    failedList: "Couldn't check liquidity.",
     inQueue: "#{n} in queue",
     wait: {
       budget: "daily limit, next at {at}",
@@ -1977,6 +1978,9 @@ export const en = {
       empty: "Nothing in this theme yet.",
       showMore: "Show more",
       search: "Ticker or name, e.g. NVDA",
+      old: "Couldn't refresh: this is the last answer.",
+      partial: "Some lists didn't answer.",
+      noCoins: "No ranked coins yet: the CoinGecko list isn't read.",
       searchLabel: "Search assets",
       none: "Nothing found",
       back: "Back",
@@ -2038,6 +2042,7 @@ export const en = {
       atBuy: "At {usd}",
       cost: "Cost",
       notMeasured: "Not measured",
+      failed: "Couldn't check every asset.",
       haltedShort: "Halted",
       noMarketShort: "No market",
     },
@@ -2283,6 +2288,7 @@ export const en = {
       checked: "Checked {when}",
     },
     company: {
+      failed: "Couldn't look for companies.",
       heading: "Companies matching “{query}”",
       tokens: "{count} token | {count} tokens",
       compare: "Compare",

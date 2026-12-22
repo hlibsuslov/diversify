@@ -64,7 +64,8 @@ export function measurementEnded(before: LiquidityAnswer | undefined, answer: Li
  */
 export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readonly string[]) {
   const qc = useQueryClient();
-  const settled = useDebounced(JSON.stringify(liquidityTokens(tokens)), SETTLE_MS);
+  const wanted = JSON.stringify(liquidityTokens(tokens));
+  const settled = useDebounced(wanted, SETTLE_MS);
   const list = useMemo(() => JSON.parse(settled) as LiquidityToken[], [settled]);
   // A new set of waiting tokens is a new look: a placement measures its options two at a time.
   const key = waiting ? [...qk.liquidity(list), "read", ...waiting] : qk.liquidity(list);
@@ -87,7 +88,10 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
   return {
     profileOf: (chain: ChainKey, address: string): LiquidityView | undefined => byToken.get(liquidityKey(chain, address)),
     /** The first answer is still on its way. */
-    loading: query.isFetching,
+    loading: query.isFetching || wanted !== settled,
+    /** The last request failed: what is shown is older. */
+    failed: query.isError,
+    retry: () => void query.refetch(),
   };
 }
 

@@ -1898,6 +1898,7 @@ export const uk: typeof en = {
     failed: "Не вдалося перевірити",
     beyond: "Не перевірено вище {usd}",
     notAtSize: "Не виміряно на {usd}",
+    failedList: "Не вдалося перевірити ліквідність.",
     inQueue: "№{n} у черзі",
     wait: {
       budget: "денний ліміт, далі о {at}",
@@ -1984,6 +1985,9 @@ export const uk: typeof en = {
       empty: "У цій темі поки нічого.",
       showMore: "Показати ще",
       search: "Тикер або назва, напр. NVDA",
+      old: "Не вдалося оновити: це остання відповідь.",
+      partial: "Деякі списки не відповіли.",
+      noCoins: "Монет із рейтингом ще немає: список CoinGecko не прочитано.",
       searchLabel: "Пошук активів",
       none: "Нічого не знайдено",
       back: "Назад",
@@ -2045,6 +2049,7 @@ export const uk: typeof en = {
       atBuy: "На {usd}",
       cost: "Витрати",
       notMeasured: "Не виміряно",
+      failed: "Не вдалося перевірити всі активи.",
       haltedShort: "Зупинено",
       noMarketShort: "Немає ринку",
     },
@@ -2291,6 +2296,7 @@ export const uk: typeof en = {
       checked: "Перевірено {when}",
     },
     company: {
+      failed: "Не вдалося пошукати компанії.",
       heading: "Компанії за запитом «{query}»",
       tokens: "{count} токен | {count} токени | {count} токенів",
       compare: "Порівняти",
