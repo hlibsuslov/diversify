@@ -28,6 +28,7 @@ import { PriceService } from "./engine/prices.ts";
 import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
+import { selfCheck } from "./engine/self-check.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
 import { TelegramBot } from "./notify/telegram.ts";
 import { TokenCatalog } from "./tokens/catalog.ts";
@@ -222,6 +223,11 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       timers.push(setInterval(() => void catalog.refreshStocks(), 3600_000));
       timers.push(setInterval(() => void catalog.refreshFunds(), 3600_000));
       timers.push(setInterval(() => catalog.checkSources(), 3600_000));
+      const known = () =>
+        void selfCheck({ store, chains, prices, liquidity, bus }).catch((err) =>
+          bus.log("warn", "selfcheck", `The daily check of known assets stopped: ${(err as Error).message}`),
+        );
+      if (config.mode === "always" && (["ethereum", "bsc", "solana"] as const).some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {
