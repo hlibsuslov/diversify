@@ -31,11 +31,11 @@ const LINKED = 2;
 
 const share = (bps: number) => formatPct(bps / 100, { digits: bps % 100 === 0 ? 0 : 1 });
 
-function Bar({ assets }: { assets: AssetFact[] }) {
+function Bar({ assets, label }: { assets: AssetFact[]; label: string }) {
   // By share, whatever order the names are in: the bar shows proportion.
   const bySize = [...assets].sort((a, b) => b.bps - a.bps);
   return (
-    <div className="flex h-2 w-full gap-px overflow-hidden rounded-md" aria-hidden="true">
+    <div className="flex h-2 w-full gap-px overflow-hidden rounded-md" role="img" aria-label={label}>
       {bySize.map((a, i) => (
         <span
           key={`${a.chain}:${a.address}`}
@@ -119,7 +119,7 @@ function Row({ basket, draft, buyColumn, ...actions }: RowProps) {
           </div>
         </div>
         <div className="col-span-2 flex min-w-0 flex-col gap-2 xl:col-span-1">
-          <Bar assets={f.assets} />
+          <Bar assets={f.assets} label={t("baskets.bar.weights", { list: basket.items.map((i) => formatPct(i.weightBps / 100, { digits: 1 })).join(", ") })} />
           <p className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs xl:flex-nowrap">
             {f.assets.slice(0, 4).map((a, i) => (
               <span key={`${a.chain}:${a.address}`} className={cn("inline-flex min-w-0 items-center gap-1.5", NAMED[Math.max(0, i - 1)]?.item)}>

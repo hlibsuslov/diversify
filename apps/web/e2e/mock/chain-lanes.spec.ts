@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { basketRow } from "../support/basket.ts";
-import { t, tPlural } from "../support/i18n.ts";
+import { t } from "../support/i18n.ts";
 
 // Chain lanes (docs/CHAIN_LANES.md, phase 2): the panel shows a basket across chains, the addresses to deposit to, and what each lane holds.
 
