@@ -175,8 +175,8 @@ export class MarketDataService {
    * (2 to 30 min), because its limits are shared with the prices buys ask for.
    */
   private async lane(id: string, label: string, run: (fail: (message: string) => void) => Promise<void>): Promise<void> {
-    let breaker = this.breakers.get(id);
-    if (!breaker) this.breakers.set(id, (breaker = new Breaker({ threshold: 1, baseMs: 2 * MIN, capMs: 30 * MIN })));
+    const breaker = this.breakers.get(id) ?? new Breaker({ threshold: 1, baseMs: 2 * MIN, capMs: 30 * MIN });
+    this.breakers.set(id, breaker);
     if (this.stopped || !breaker.canTry()) return;
     let failure: string | null = null;
     try {
@@ -219,7 +219,8 @@ export class MarketDataService {
       let batch = batches.find((b) => b.chain === ref.chain && b.addresses.length < DEX_BATCH);
       if (!batch) {
         if (batches.length >= MARKET_BUDGET.dexscreener) return;
-        batches.push((batch = { chain: ref.chain, addresses: [] }));
+        batch = { chain: ref.chain, addresses: [] };
+        batches.push(batch);
       }
       batch.addresses.push(ref.address);
       taken.add(keyOf(ref));
