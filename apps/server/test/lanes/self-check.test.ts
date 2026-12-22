@@ -71,4 +71,11 @@ it("known assets of every kind: one warning when one stops answering, one line w
   expect(await run()).toEqual(failed);
   quote(all);
   expect(await run()).toEqual([...failed, "The daily check of known assets passes again"]);
+
+  // The owner switched the lists off: stocks come from nowhere else, so nothing is wrong with them.
+  const { marketData } = app.store.getSettings();
+  app.store.updateSettings({ marketData: { ...marketData, tokenLists: false } });
+  later(49);
+  quote([link, paxg]);
+  expect(await run()).toHaveLength(2);
 });

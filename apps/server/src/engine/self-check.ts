@@ -63,9 +63,12 @@ async function problemOf(deps: SelfCheckDeps, a: (typeof KNOWN)[number], now: nu
 export async function selfCheck(deps: SelfCheckDeps): Promise<void> {
   const now = (deps.now?.() ?? new Date()).getTime();
   const state = deps.store.getKv<State>(KEY) ?? { since: new Date(now).toISOString(), told: "" };
+  const lists = deps.store.getSettings().marketData.tokenLists;
   const problems: string[] = [];
   for (const a of KNOWN) {
     if (a.onlyOn && !deps.chains.enabled(a.onlyOn)) continue;
+    // With the token lists off stocks come from nowhere, and a coin never read is no fault either.
+    if (!lists && (a.kind === "stock" || a.kind === "etf" || !found(deps.store, a))) continue;
     const p = await problemOf(deps, a, now);
     if (p) problems.push(p);
   }
