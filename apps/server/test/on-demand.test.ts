@@ -208,15 +208,15 @@ describe("shutdown", () => {
   it("the executor waits for a step in progress and gives up at the timeout", async () => {
     vi.useRealTimers();
     const { app } = await boot({ DIVERSIFY_AUTH: "none" });
-    const busy = (app.executor as unknown as { busy: Set<string> }).busy;
-    busy.add("wallet-1");
+    const busy = (app.executor as unknown as { busy: Map<string, number> }).busy;
+    busy.set("wallet-1", Date.now());
     setTimeout(() => busy.delete("wallet-1"), 120);
     let t = Date.now();
     await app.executor.drain(2000);
     expect(Date.now() - t).toBeGreaterThanOrEqual(100);
     expect(Date.now() - t).toBeLessThan(1000);
 
-    busy.add("wallet-2");
+    busy.set("wallet-2", Date.now());
     t = Date.now();
     await app.executor.drain(150);
     expect(Date.now() - t).toBeGreaterThanOrEqual(140);
