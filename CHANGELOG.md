@@ -9,6 +9,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (an own Solana RPC beside the public ones)
+
+- With both in the list, buys ask your endpoint first and scans, looks and timers the public ones, each falling back to the other: a free key's monthly quota is left for buys.
+
 ### Changed (small pots buy)
 
 - "Most tokens per batch: Auto" no longer keeps money waiting because it is spread too thin, in every mode. A pot worth at least one

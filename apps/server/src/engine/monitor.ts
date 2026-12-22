@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { normalizeError } from "../lib/errors.ts";
+import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { CHAINS, formatUnits, laneCoinAddress, normalizeAsset, StableCoin, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
@@ -405,7 +406,8 @@ export class DepositMonitor {
           ...(onThisChain.some((s) => this.store.lanesOf(s).length > 0) ? StableCoin.options.flatMap((c) => laneCoinAddress(chain, c) ?? []) : []),
         ]);
       }
-      const safe = await this.steps.take(`${chain}:height`, () => driver.getSafeHeight());
+      // Background like the scan it bounds: the monitor's timer asks, nobody waits.
+      const safe = await this.steps.take(`${chain}:height`, () => withRpcPriority(2, () => driver.getSafeHeight()));
       if (safe === undefined) throw new Error("The question for the newest block does not return");
       this.chains.reportOk(chain, safe);
       state.told = null;
