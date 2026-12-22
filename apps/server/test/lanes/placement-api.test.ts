@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
-function seed(chain: "ethereum" | "bsc", address: string, symbol: string, stock?: { provider: StockProvider; ticker: string }, name = symbol) {
+function seed(chain: "ethereum" | "bsc" | "solana", address: string, symbol: string, stock?: { provider: StockProvider; ticker: string }, name = symbol) {
   app.store.upsertTokenSeed({ chain, address, symbol, name, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
   if (stock) app.store.setTokenStock(chain, address, { ...stock, isin: null, halted: false, multiplier: 1, referencePriceUsd: null, referenceAt: null });
 }
@@ -194,6 +194,40 @@ describe("POST /api/assets/placement", () => {
     const old = app.store.saveBasket(null, { name: "Old", chain: "mock", items } as never);
     expect((await save("PUT", `/api/baskets/${old.id}`, [us, fr])).statusCode).toBe(200);
     expect((await save("PUT", `/api/baskets/${old.id}`, [us, fr2])).statusCode).toBe(400);
+  });
+
+  it("a symbol that is a coin's and a share's is answered with both, never with one of them; the kind decides", async () => {
+    seed("ethereum", addr(60), "SUIx", { provider: "xstocks", ticker: "SUI" }, "Sun Communities xStock");
+    seed("solana", "11111111111111111111111111111112", "SUI", undefined, "Sui");
+    app.store.setTokenRanks([{ chain: "solana", address: "11111111111111111111111111111112", rank: 20, coingeckoId: "sui" }]);
+    const both = await post<{ error: string; message: string; candidates: unknown[] }>({ query: "sui", buyUsd: 5 });
+    expect([both.status, both.body.error]).toEqual([409, "ambiguous"]);
+    expect(both.body.candidates).toEqual([
+      expect.objectContaining({ kind: "stock", symbol: "SUI" }),
+      expect.objectContaining({ kind: "crypto", symbol: "SUI", name: "Sui", chain: "solana", token: "11111111111111111111111111111112" }),
+    ]);
+    const as = async (kind: string) => (await post<Placement>({ query: "SUI", kind, buyUsd: 5 })).body.options.map((o) => o.symbol);
+    expect(await as("stock")).toEqual(["SUIx"]);
+    expect(await as("crypto")).toEqual(["SUI"]);
+  });
+
+  it("the coin is still a candidate while its rank is lost, and a kind never falls back to another one", async () => {
+    seed("ethereum", addr(61), "NEARon", { provider: "ondo", ticker: "NEAR" });
+    seed("bsc", addr(62), "NEAR"); // on a curated list; CoinGecko's rank is gone
+    expect((await post<{ error: string }>({ query: "NEAR", buyUsd: 5 })).body.error).toBe("ambiguous");
+    seed("ethereum", addr(63), "WMTx", { provider: "xstocks", ticker: "WMT" });
+    seed("ethereum", addr(64), "PEAR");
+    expect((await post<{ error: string }>({ query: "WMT", kind: "crypto", buyUsd: 5 })).status).toBe(404);
+    expect((await post<{ error: string }>({ query: "PEAR", kind: "stock", buyUsd: 5 })).status).toBe(404);
+    expect((await post<Placement>({ query: "WMT", buyUsd: 5 })).body.kind).toBe("stock");
+  });
+
+  it("gold and a company whose ticker is GOLD: both are named, the kind picks one", async () => {
+    seed("ethereum", "0x68749665ff8d2d112fa859aa293f07a622782f38", "XAUt");
+    seed("ethereum", addr(65), "GOLDx", { provider: "xstocks", ticker: "GOLD" });
+    expect((await post<{ error: string }>({ query: "gold", buyUsd: 5 })).body.error).toBe("ambiguous");
+    expect((await post<Placement>({ query: "gold", kind: "commodity", buyUsd: 5 })).body.kind).toBe("commodity");
+    expect((await post<Placement>({ query: "gold", kind: "stock", buyUsd: 5 })).body.options.map((o) => o.symbol)).toEqual(["GOLDx"]);
   });
 
   it("refuses what isn't in the catalog, and a request that names nothing", async () => {

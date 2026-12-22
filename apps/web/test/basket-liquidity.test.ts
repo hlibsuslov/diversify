@@ -3,7 +3,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
 import { adviceText, batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
-import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, measurementEnded, type LiquidityView } from "../src/hooks/use-liquidity.ts";
+import {
+  asksToMeasure,
+  liquidityPollMs,
+  liquidityTokens,
+  lookupChunks,
+  lookupState,
+  measurementEnded,
+  type LiquidityView,
+} from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -30,6 +38,7 @@ const profile = (token: string, over: Partial<LiquidityView> = {}): LiquidityVie
   poolsUsd: null,
   volume24hUsd: null,
   queued: false,
+  wait: null,
   ...over,
 });
 
@@ -75,6 +84,17 @@ describe("polling", () => {
     expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(30_000);
     expect(liquidityPollMs({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
     expect(liquidityPollMs(undefined)).toBe(false);
+  });
+
+  it("doesn't poll for tomorrow's budget; a token that got no place in the queue is asked for again once the queue is free", () => {
+    const budget = profile(A, { queued: true, wait: { why: "budget", until: "2026-12-18T00:00:00.000Z" } });
+    const full = profile(B, { wait: { why: "queue_full", until: null } });
+    expect(liquidityPollMs({ profiles: [budget], pending: 1 })).toBe(false);
+    expect(liquidityPollMs({ profiles: [profile(A), full], pending: 0 })).toBe(30_000);
+    expect(asksToMeasure(undefined)).toBe(true);
+    expect(asksToMeasure({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
+    expect(asksToMeasure({ profiles: [profile(A, { queued: true }), full], pending: 1 })).toBe(false);
+    expect(asksToMeasure({ profiles: [profile(A), full], pending: 0 })).toBe(true);
   });
 
   it("a measurement ended: one waited, by the last answer or by the placement's, and none does now", () => {

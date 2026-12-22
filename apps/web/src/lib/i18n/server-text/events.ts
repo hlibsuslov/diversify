@@ -234,7 +234,27 @@ export const EVENTS: ServerTextTable = [
   ],
 
   // ---- deposits and the chains
+  [
+    "{wallet}: deposits can't be read, the other {chain} wallets are fine: {why:say}",
+    "{wallet}: не вдалося перевірити депозити, інші гаманці {chain} працюють. {why}",
+    "{wallet}: deposits could not be checked, the other {chain} wallets are fine. {why}",
+  ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
+  [
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, відкрийте його й перевірте причину. Або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, open it to see why. Or add a node that keeps older blocks.",
+  ],
+  [
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, позначте його втраченим: те, що надійшло, з’явиться у вікні «Облік». Або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, mark it as lost: what did arrive is then listed in Books. Or add a node that keeps older blocks.",
+  ],
+  [
+    "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources",
+    "Жоден із вузлів не показує перекази токенів. Додайте інший вузол у налаштуваннях, розділ «Джерела даних».",
+    "None of the nodes shows token transfers. Add another node in Settings › Data sources.",
+  ],
   ["{chain} RPC error: {why:say}", "{chain}: помилка вузла. {why}", "{chain}: the node failed. {why}"],
   ["{chain}: catching up, {n:num} blocks behind", "{chain}: надолужуємо, лишилося блоків: {n}"],
   [
@@ -264,6 +284,11 @@ export const EVENTS: ServerTextTable = [
     "{wallet}: {_} of {asset:short} arrived from your own {_} {hash:short}; not counted as a deposit",
     "{wallet}: {asset} надійшли з вашої ж операції {hash}, це не депозит",
     "{wallet}: {asset} arrived from your own operation {hash}; it is not a deposit",
+  ],
+  [
+    "{wallet} ({_}): {chain} blocks {from} to {to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it. The wallet holds more than the books know: {above}.",
+    "{wallet}: частину блоків {chain} не перевірено на депозити, бо вузли їх уже не зберігають. На гаманці більше, ніж в обліку: {above}. Якщо це ваш депозит, додайте його до стратегії вручну.",
+    "{wallet}: some {chain} blocks were not checked for deposits, because no node keeps them. The wallet holds more than the books know: {above}. If that is your deposit, add it to the strategy by hand.",
   ],
   [
     "{wallet} ({_}): {chain} blocks {from} to {to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.",
@@ -500,6 +525,12 @@ export const EVENTS: ServerTextTable = [
 
   // ---- the server and outside services
   [
+    "The {_} stopped in the middle of a round and goes on with the next: {why:say}",
+    "Рушій спіткнувся й працює далі: {why}",
+    "The engine tripped and goes on: {why}",
+  ],
+  ["A background task failed, the engine goes on: {why:say}", "Фонове завдання не вдалося, рушій працює далі: {why}"],
+  [
     "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set",
     "Режим торгівлі повернуто на тест: DIVERSIFY_ALLOW_LIVE не задано",
     "Trading mode is back to test: DIVERSIFY_ALLOW_LIVE is not set",
@@ -591,6 +622,17 @@ export const EVENTS: ServerTextTable = [
     "Market-cap ranks updated: {n} tokens, {more} added",
   ],
   ["Market data failed for {chain}: {why:say}", "Не вдалося оновити ринкові дані {chain}: {why}", "The market data of {chain} could not be updated: {why}"],
+  [
+    "coingecko-list: only {n:num} contracts on {chain}, {before:num} are ranked now",
+    "список CoinGecko неповний: {n} контрактів у {chain}, а зараз із рейтингом {before}",
+    "CoinGecko's list is cut: {n} contracts on {chain}, {before} are ranked now",
+  ],
+  ["coingecko-list: no coin has a contract", "у списку CoinGecko немає жодного контракту", "CoinGecko's list has no contracts"],
+  [
+    "coingecko-markets: only {n:num} rows on page {page:num}",
+    "CoinGecko дав лише {n} рядків на сторінці {page}",
+    "CoinGecko returned only {n} rows on page {page}",
+  ],
   ["coingecko-markets: only {n:num} rows returned", "CoinGecko дав лише {n} рядків", "CoinGecko returned only {n} rows"],
   ["Icon for {_} {_} not cached: {why:say}", "Не вдалося зберегти значок токена: {why}", "A token's icon could not be saved: {why}"],
   ["Icon cache not written: {why:say}", "Не вдалося зберегти значки токенів: {why}", "The token icons could not be saved: {why}"],
@@ -629,6 +671,46 @@ export const EVENTS: ServerTextTable = [
     "{n} {n|entry|entries} of the issuers' lists not taken. {what}",
   ],
   ["{symbol} at {token:short} on {chain} ({why:say})", "{symbol} ({token}, {chain}): {why}", "{symbol} ({token}, {chain}): {why}"],
+  [
+    "The list of {name} was not read whole since {at:time} UTC, the last copy stays in use: {why:say}",
+    "Список {name} не читається повністю з {at}, діє попередній: {why}",
+    "The list of {name} has not been read whole since {at}; the last copy stays in use: {why}",
+  ],
+  ["The list of {name} was not read yet: {why:say}", "Список {name} ще не прочитано: {why}", "The list of {name} has not been read yet: {why}"],
+  [
+    "Not on the issuer's list any more, still bought where a basket has it: {what:say}",
+    "Більше немає у списку емітента, але кошики й далі купують: {what}",
+    "Not on the issuer's list any more, but baskets still buy it: {what}",
+  ],
+  ["{where}: the list has {address:short} now", "{where}, тепер у списку адреса {address}", "{where}, now listed at {address}"],
+  [
+    "{old} on {chain} is called {symbol} by its issuer now",
+    "Емітент перейменував {old} ({chain}) на {symbol}",
+    "The issuer renamed {old} ({chain}) to {symbol}",
+  ],
+  ["the list came empty", "список порожній", "the list is empty"],
+  ["the list has only {n:num} of {all:num} known tokens", "у списку лише {n} з {all} відомих токенів", "the list has only {n} of {all} known tokens"],
+  [
+    "the decimals of {symbol} on {chain} could not be read",
+    "не вдалося прочитати кількість знаків після коми для {symbol} ({chain})",
+    "the decimals of {symbol} on {chain} could not be read",
+  ],
+  ["decimals on {chain} could not be read", "мережа {chain} не відповіла", "{chain} did not answer"],
+  [
+    "Basket '{name:name}' has tokens whose address is not verified: {what}",
+    "У кошику «{name}» є токени з непідтвердженою адресою: {what}",
+    "Basket '{name}' has tokens whose address isn't verified: {what}",
+  ],
+  [
+    "The daily check of known assets failed: {what:say}",
+    "Щоденна перевірка відомих активів не пройшла: {what}",
+    "The daily check of known assets failed: {what}",
+  ],
+  ["The daily check of known assets passes again", "Щоденна перевірка відомих активів знову проходить"],
+  ["The daily check of known assets stopped: {why:say}", "Щоденна перевірка відомих активів перервалася: {why}"],
+  ["{asset} is not found by a search", "пошук не знаходить {asset}"],
+  ["{asset} has no verified token to buy", "для {asset} немає перевіреного токена"],
+  ["{asset} had no quote for two days", "для {asset} два дні немає котирувань"],
   ["a known look-alike", "відома підробка", "a known fake"],
   ["already {symbol} of {issuer}", "ця адреса вже належить {symbol} від {issuer}", "this address already belongs to {symbol} of {issuer}"],
   ["already known as {symbol}", "ця адреса вже відома як {symbol}", "this address is already known as {symbol}"],

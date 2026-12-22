@@ -104,6 +104,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
         chains: app.chains,
         prices: app.prices,
         scheduler: app.scheduler,
+        monitor: app.monitor,
         analytics: (p) => analytics(app, "all", p),
       },
       { fetch: tg.fetch, minIntervalMs: 0, burstMs: 60_000, sleep: async (ms) => void sleeps.push(ms), ...extra },

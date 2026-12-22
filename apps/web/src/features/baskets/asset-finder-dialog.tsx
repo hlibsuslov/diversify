@@ -16,7 +16,6 @@ import {
   TrustTier,
   trustTier,
 } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -28,16 +27,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
-import { ErrorState, LoadingRows } from "@/components/common/states";
-import { costWithPct, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
-import { sizeText } from "@/components/common/liquidity-chip-model";
+import { OldSources } from "@/components/common/catalog-sources";
+import { DEFAULT_BUY_USD, useBuySize } from "@/hooks/buy-context";
+import { ErrorState, LoadingRows, RetryLine } from "@/components/common/states";
+import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
+import { sizeText, waitText } from "@/components/common/liquidity-chip-model";
 import { useAssetCatalog, usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatFeeUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { type Locale, type Translate, useLocale, useT } from "@/lib/i18n";
 import { cn } from "cn";
 import { issuerName } from "@/lib/stocks";
-import { catalogCost, catalogStatus, defaultBuyUsd, followsName, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
+import { catalogCost, catalogStatus, followsName, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
 
 const ANYWHERE = "any";
 const PAGE = 20;
@@ -62,8 +63,6 @@ export interface FinderAdd {
   has: (option: PlacementOption) => boolean;
   /** The basket can take no more tokens. */
   full: boolean;
-  /** One row's share of the typical batch, when a strategy says what that is: the list is priced at it. */
-  sliceUsd?: number | undefined;
 }
 
 /**
@@ -81,7 +80,8 @@ export function AssetFinderDialog({ add, open: openProp, onOpenChange }: { add?:
   const [asset, setAsset] = useState<AssetRow | null>(null);
   // One buy, for the list and the asset alike; untouched, it follows the strategies' slice.
   const [buyText, setBuyText] = useState<string | null>(null);
-  const buy = buyText ?? String(defaultBuyUsd(add?.sliceUsd));
+  const buySize = useBuySize().buyUsd;
+  const buy = buyText ?? String(buySize);
   // Closed by the basket after an add, or by the dialog itself: either way the next opening starts at the list.
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
@@ -152,7 +152,7 @@ interface ListProps {
 function AssetList({ kind, search, onSearch, buy, onBuy, onPick }: ListProps) {
   const t = useT();
   const typed = Number(normalizeDecimal(buy));
-  const buyUsd = useDeferredValue(Number.isFinite(typed) && typed > 0 ? typed : defaultBuyUsd(undefined));
+  const buyUsd = useDeferredValue(Number.isFinite(typed) && typed > 0 ? typed : DEFAULT_BUY_USD);
   const q = useDeferredValue(search.trim());
 
   return (
@@ -167,6 +167,7 @@ function AssetList({ kind, search, onSearch, buy, onBuy, onPick }: ListProps) {
           <Input id="finder-list-buy" inputMode="decimal" value={buy} onChange={(e) => onBuy(e.target.value)} className="tabular-nums" />
         </Field>
       </div>
+      <OldSources {...(q.length < 2 && { kind })} />
       {q.length >= 2 ? (
         <SearchResults q={q} buyUsd={buyUsd} onPick={onPick} />
       ) : kind === "crypto" ? (
@@ -219,7 +220,8 @@ function CatalogList({ kind, buyUsd, onPick }: { kind: AssetKind; buyUsd: number
         </ToggleGroup>
       )}
       {theme === "leveraged" && <p className="text-sm text-muted-foreground">{t("baskets.finder.leveragedNote")}</p>}
-      {catalog.isError ? (
+      {catalog.isError && catalog.data && <RetryLine text={t("baskets.finder.old")} onRetry={() => void catalog.refetch()} />}
+      {catalog.isError && !catalog.data ? (
         <ErrorState error={catalog.error} onRetry={() => void catalog.refetch()} />
       ) : catalog.isPending ? (
         <LoadingRows rows={3} />
@@ -295,12 +297,12 @@ function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow;
       : status.kind === "fine"
         ? t("baskets.finder.enough", { usd })
         : status.kind === "closed"
-          ? t("baskets.finder.marketClosed")
+          ? t(cost ? "compare.measuredClosed" : "baskets.finder.marketClosed")
           : status.kind === "queued" && status.position !== null
             ? t("baskets.finder.measuring", { position: status.position })
             : status.kind === "blocked"
               ? whyText(status.why, t)
-              : t("baskets.finder.notMeasured");
+              : [t("baskets.finder.notMeasured"), status.kind === "unmeasured" && status.wait && waitText(status.wait, t)].filter(Boolean).join(" · ");
   const Mark = min !== null || status.kind === "blocked" ? TriangleAlertIcon : status.kind === "fine" ? CheckIcon : ClockIcon;
   const notes = [
     row.leverage < 0 ? t("baskets.finder.inverse") : null,
@@ -405,20 +407,24 @@ function useCoins(q: string) {
     }
     return [...byAsset.values()].slice(0, 8);
   }, [coins.data]);
-  return { rows, fetching: coins.isFetching };
+  return { rows, fetching: coins.isFetching, error: coins.error, retry: () => void coins.refetch() };
 }
 
 function CryptoList({ onPick }: { onPick: (a: AssetRow) => void }) {
   const t = useT();
-  const { rows, fetching } = useCoins("");
+  const { rows, fetching, error, retry } = useCoins("");
   if (fetching && rows.length === 0) return <LoadingRows rows={3} />;
-  if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
+  if (error && rows.length === 0) return <ErrorState error={error} onRetry={retry} />;
+  if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("baskets.finder.noCoins")}</p>;
   return (
-    <ul className="flex flex-col">
-      {rows.map((r) => (
-        <PlainLine key={r.id} row={r} onPick={onPick} />
-      ))}
-    </ul>
+    <>
+      {error && <RetryLine text={t("baskets.finder.old")} onRetry={retry} />}
+      <ul className="flex flex-col">
+        {rows.map((r) => (
+          <PlainLine key={r.id} row={r} onPick={onPick} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -445,17 +451,27 @@ function SearchResults({ q, buyUsd, onPick }: { q: string; buyUsd: number; onPic
       chains: [...new Set(g.representations.map((r) => r.chain as ChainKey))],
     }));
   const fetching = [commodities, funds, leveraged, groups].some((c) => c.isFetching) || coins.fetching;
-  if (priced.length + shares.length + coins.rows.length === 0)
-    return fetching ? <LoadingRows rows={3} /> : <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
+  const failed = [commodities, funds, leveraged, groups].filter((c) => c.isError);
+  const error = failed[0]?.error ?? coins.error;
+  const retry = () => {
+    for (const c of failed) void c.refetch();
+    if (coins.error) coins.retry();
+  };
+  const nothing = priced.length + shares.length + coins.rows.length === 0;
+  if (nothing && error && !fetching) return <ErrorState error={error} onRetry={retry} />;
+  if (nothing) return fetching ? <LoadingRows rows={3} /> : <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>;
   return (
-    <ul className="flex flex-col">
-      {priced.map((r) => (
-        <CatalogLine key={r.id} row={r} buyUsd={buyUsd} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
-      ))}
-      {[...shares, ...coins.rows].map((r) => (
-        <PlainLine key={r.id} row={r} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
-      ))}
-    </ul>
+    <>
+      {error && <RetryLine text={t("baskets.finder.partial")} onRetry={retry} />}
+      <ul className="flex flex-col">
+        {priced.map((r) => (
+          <CatalogLine key={r.id} row={r} buyUsd={buyUsd} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
+        ))}
+        {[...shares, ...coins.rows].map((r) => (
+          <PlainLine key={r.id} row={r} onPick={onPick} kindLabel={t(`baskets.finder.kindOne.${r.kind}`)} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -468,7 +484,7 @@ function PlacementView({ asset, buy, onBuy, onBack, add }: { asset: AssetRow; bu
   const req: PlacementRequest | null =
     Number.isFinite(buyUsd) && buyUsd > 0
       ? {
-          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query }),
+          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query, kind: asset.kind }),
           buyUsd,
           ...(deposit !== ANYWHERE && { deposit: DEPOSITS.find((d) => `${d.chain}:${d.coin}` === deposit) }),
         }
@@ -515,11 +531,12 @@ function PlacementView({ asset, buy, onBuy, onBack, add }: { asset: AssetRow; bu
         </Field>
       </div>
       {placement.isPending && req && <Skeleton className="h-28 w-full" />}
-      {placement.isError && (
-        <Alert variant="danger">
-          <AlertDescription>{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</AlertDescription>
-        </Alert>
-      )}
+      {placement.isError &&
+        (placement.data ? (
+          <RetryLine text={t("baskets.finder.old")} onRetry={() => void placement.refetch()} />
+        ) : (
+          <ErrorState title={t("baskets.finder.failed")} error={placement.error} onRetry={() => void placement.refetch()} />
+        ))}
       {placement.data && <PlacementResult placement={placement.data} moving={deposit !== ANYWHERE} {...(add && { add })} />}
     </div>
   );
@@ -536,7 +553,7 @@ function PlacementResult({ placement, moving, add }: { placement: Placement; mov
               what: `${optionWho(recommended)} · ${chainName(recommended.chain)}`,
               cost: costWithPct(recommended.costPct.total ?? 0, placement.buyUsd),
             })
-          : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
+          : noneText(placement, t)}
       </p>
       <ChainComparison placement={placement} moving={moving} {...(add && { action: (o: PlacementOption) => <AddOption option={o} add={add} /> })} />
     </div>

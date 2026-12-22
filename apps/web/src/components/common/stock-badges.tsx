@@ -22,6 +22,7 @@ export function StockBadges({ token, compact = false }: { token: Pick<Token, "as
           {t("status.halted")}
         </Badge>
       )}
+      {s.unlistedSince && <Badge variant="warning">{t("status.unlisted")}</Badge>}
     </span>
   );
 }

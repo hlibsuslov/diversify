@@ -12,12 +12,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed (money at the edges)
 
 - A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one
-  that is missing. If the bought tokens may have been moved by hand since, nothing is sent: Home lists the buy instead.
+  that is missing. If the bought tokens may have been moved by hand since, nothing is sent: Home lists the buy until you dismiss it.
 - Enabled strategies on one wallet can't take more than 100% of the same coin together: saving or turning one on is refused, and so is
   a basket edit that would lead to it. Strategies that already do keep running, and the Strategies page shows it.
 - A deposit first seen more than 24 hours late is still not invested by itself, but you are told: in the log, in Telegram and on the deposit.
 - Turning a strategy on picks up missed deposits only while their money is still free on the wallet, and not once you used that coin by
-  hand; the same from the panel, an edit and Telegram. A closed strategy can't be turned on from Telegram.
+  hand; the same from the panel, an edit and Telegram. Money that arrived meanwhile is left to the deposit scan, so it is never credited
+  twice, even when the missed deposit was sent away outside the engine. A closed strategy can't be turned on from Telegram.
 - A move between chains without the coin for its fee, or with too little on the wallet, says so and waits longer each time instead of
   starting again every 10 minutes.
 - A refill of the fee coin runs while the coin left pays for its own swap.
@@ -36,6 +37,24 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Changed (Telegram)
 
 - Connecting a bot and every new bind link need the master password. The bound chat is told of a new link, and of losing the bot.
+
+### Fixed (deposit scan on EVM chains)
+
+- A wallet that fell further behind than the nodes keep logs (about 75 minutes on BNB Chain with the default public nodes) catches up
+  again. If its balances show that nothing arrived in the blocks no node keeps, it moves on by itself; otherwise you are told once, with
+  the blocks and the amount beyond the books, and it stays in the Books window until you use the wallet balance or dismiss it. An own RPC
+  with archive logs avoids this.
+- A node that serves no logs is no longer asked for them, and its refusal no longer hides the error of the node that does. Nodes with a
+  short range limit are asked in smaller pieces.
+- One wallet that can't be read no longer makes its whole chain look broken, and a failing scan is reported once, not every minute.
+- "Use wallet balance" and one-time runs leave out money that has just arrived and is about to be credited as a deposit, so it can't be
+  credited twice. When that can't be told yet, they ask you to try again in a few minutes.
+- A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
+  What is left of them is shown in the Books window until you use or dismiss it.
+- While a move between chains is unfinished, the scan of its wallets does not skip blocks nobody can read: the Books window names the
+  wallet; if the transfer has stopped, mark it as lost, and what did arrive is listed there. A transfer you started yourself can't be
+  marked as lost: open it to see why it stopped, or add a node that keeps older blocks.
+- A strategy turned on, or money claimed, while a one-time run is being prepared can no longer have the same money counted twice.
 
 ### Fixed (moves between chains, after the last review)
 

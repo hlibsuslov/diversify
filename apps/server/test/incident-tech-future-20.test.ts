@@ -244,7 +244,10 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
 
     const status = app.store.getAssetStatus("mock", INTU)!;
     expect(status).toMatchObject({ state: "unavailable", reasonCode: "not_tradable", errorClass: "asset", failures: 1 });
-    expect(status.nextCheckAt - Date.now()).toBeGreaterThanOrEqual(54 * 60_000); // an hour, ±10%
+    // An hour, ±10%, from the failure itself: the clock has run on since.
+    const wait = status.nextCheckAt - Date.parse(status.lastFailureAt!);
+    expect(wait).toBeGreaterThanOrEqual(54 * 60_000);
+    expect(wait).toBeLessThanOrEqual(66 * 60_000);
     const keptForIntu = () =>
       app.store
         .openCredits(s.id)
@@ -1055,6 +1058,78 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     const rec = await reconcile(app.store, app.chains);
     expect(rec.strategies.find((x) => x.strategyId === s.id)).toMatchObject({ balanced: true });
     expect(rec.wallets.find((x) => x.walletId === w.id && x.asset === mUSD)).toMatchObject({ claimed: "950000", balance: "950000", shortfall: "0" });
+  });
+
+  it("turned on after a run took its deposit from the balance, it doesn't credit that deposit again; a later one it does", async () => {
+    const { w, s } = await offStrategyWithBalance();
+    app.chains.mock.injectDeposit(w.address, mUSD, 1_500_000n); // a second one, which the run leaves on the wallet
+    await app.monitor.tick("mock");
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect((await call("POST", `/api/runs/${run.id}/execute`)).status).toBe(200);
+    const credited = () =>
+      (
+        app.store.db.prepare("SELECT amount FROM credits WHERE strategy_id = ? AND (deposit_id IS NOT NULL OR id LIKE 'run-%')").all(s.id) as {
+          amount: string;
+        }[]
+      )
+        .map((c) => BigInt(c.amount))
+        .reduce((a, b) => a + b, 0n);
+    expect(credited()).toBe(DEPOSIT);
+    await new Promise((r) => setTimeout(r, 5));
+    app.chains.mock.injectDeposit(w.address, mUSD, 2_000_000n);
+    await app.monitor.tick("mock");
+    expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);
+    expect(credited()).toBe(DEPOSIT + 2_000_000n);
+    expect(app.store.listEvents({ type: "strategies", limit: 20 }).map((e) => e.message)).toContainEqual(
+      expect.stringMatching(/could not pick up 2 earlier deposits in full: that money was used since, or can't be read now\. Use 'Use wallet balance'/),
+    );
+    // What is left of them is listed for the owner until they use it.
+    const left = async () => (await app.books.tick()).stuck.filter((x) => x.reason === "deposits_left").map((x) => [x.walletId, x.asset, x.amount, x.action]);
+    expect(await left()).toEqual([[w.id, mUSD, "1500000", "dismiss"]]);
+    expect((await call("POST", `/api/strategies/${s.id}/fund`, { asset: mUSD, amount: "max", runNow: false })).status).toBe(200);
+    expect(await left()).toEqual([]);
+  });
+
+  /** A confirmed run whose execution waits in its planning until `go`. */
+  async function runHeldInPlanning() {
+    const { w, s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const real = app.scheduler.planRun.bind(app.scheduler);
+    const planning = vi.spyOn(app.scheduler, "planRun").mockImplementation(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    const executed = call<{ error?: string }>("POST", `/api/runs/${run.id}/execute`);
+    await vi.waitFor(() => expect(planning).toHaveBeenCalled());
+    return { w, s, run, executed, go };
+  }
+  const allCredits = () =>
+    (
+      app.store.db.prepare("SELECT amount FROM credits WHERE simulated = 0 AND (deposit_id IS NOT NULL OR id LIKE 'run-%')").all() as { amount: string }[]
+    ).reduce((a, c) => a + BigInt(c.amount), 0n);
+
+  it("a strategy turned on while its run is being planned doesn't credit the deposit the run is about to take", async () => {
+    const { s, executed, go } = await runHeldInPlanning();
+    const on = server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } }).then((r) => r);
+    await vi.waitFor(() => expect(app.store.getStrategy(s.id)!.enabled).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    go();
+    expect((await executed).status).toBe(200);
+    expect((await on).statusCode).toBe(200);
+    expect(allCredits()).toBe(DEPOSIT);
+  });
+
+  it("money claimed while the run is being planned is not taken again: nothing is credited, and the run can be tried once more", async () => {
+    const { w, s, run, executed, go } = await runHeldInPlanning();
+    app.store.addCredit({ id: "other", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: DEPOSIT.toString(), note: "Someone else's" });
+    go();
+    expect(await executed).toMatchObject({ status: 409, body: { error: "balance_changed" } });
+    expect(allCredits()).toBe(0n);
+    expect((await call<R>("GET", `/api/runs/${run.id}`)).body.status).toBe("confirmed");
   });
 
   it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {

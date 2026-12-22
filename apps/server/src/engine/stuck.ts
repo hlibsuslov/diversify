@@ -3,6 +3,7 @@ import { listBridgeOps } from "../db/bridge-store.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { isPotFunded, potAmount, unbackedAmount, unsettledBuys } from "./settlement.ts";
 import { undeliveredBuys } from "./undelivered.ts";
+import { scanGapId, scanGaps } from "./scan-gaps.ts";
 import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
 /**
@@ -31,10 +32,17 @@ export const NORMAL_AGE_MS = {
 
 export interface ScanHealth {
   chain: ChainKey;
+  /** The one wallet it is about, when the others of the chain are read. */
+  walletId?: string;
   /** Unix ms of the last scan without an error, or of the start of this process. */
   lastOkAt: number;
   error: string | null;
+  /** It stands still on purpose, until a transfer between chains is over (monitor.ts). */
+  waits?: Waits;
 }
+
+/** The transfer it waits for: a lane's, which the owner can mark as lost, or one the owner started, which can't be. */
+export type Waits = "lane" | "own";
 
 export interface StuckOptions {
   vaultUnlocked: boolean;
@@ -145,7 +153,7 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
       id: buy.id,
       kind: "transfer",
       reason: "not_delivered",
-      action: "open",
+      action: "dismiss",
       strategyId: buy.strategyId,
       strategyName: buy.strategyId ? (names.get(buy.strategyId) ?? null) : null,
       walletId: buy.walletId,
@@ -186,15 +194,16 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
   }
 
   for (const s of opts.scans ?? []) {
-    if (!s.error || now - s.lastOkAt <= NORMAL_AGE_MS.scan) continue;
+    // One that waits for a transfer is no passing trouble of a node, and its money can't be used meanwhile: listed at once.
+    if (!s.error || (!s.waits && now - s.lastOkAt <= NORMAL_AGE_MS.scan)) continue;
     out.push({
-      id: s.chain,
+      id: s.walletId ?? s.chain,
       kind: "scan",
-      reason: "scan_failing",
-      action: "check_rpc",
+      reason: s.waits === "own" ? "scan_waits_own_transfer" : s.waits ? "scan_waits_transfer" : "scan_failing",
+      action: s.waits ? "open_transfer" : "check_rpc",
       strategyId: null,
       strategyName: null,
-      walletId: null,
+      walletId: s.walletId ?? null,
       chain: s.chain,
       asset: null,
       symbol: null,
@@ -204,6 +213,30 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
       txHash: null,
       detail: s.error,
     });
+  }
+
+  // Money no record explains, a row per coin: each is used or dismissed by itself. Without an amount where that can't be told.
+  for (const g of scanGaps(store)) {
+    const w = store.getWallet(g.walletId);
+    if (!w) continue;
+    for (const a of [...g.above, ...g.unclear.map((asset) => ({ asset, amount: null }))]) {
+      out.push({
+        id: scanGapId(g, a.asset),
+        kind: "scan",
+        reason: g.kind === "left" ? "deposits_left" : "deposits_unchecked",
+        action: "dismiss",
+        strategyId: null,
+        strategyName: null,
+        walletId: w.id,
+        chain: w.chain,
+        asset: a.asset,
+        ...(a.asset ? coin(w.chain, a.asset) : { symbol: null, decimals: null }),
+        amount: a.amount,
+        since: new Date(g.at).toISOString(),
+        txHash: null,
+        detail: g.kind === "left" ? null : `${g.from}-${g.to}`,
+      });
+    }
   }
   return out;
 }

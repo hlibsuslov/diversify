@@ -5,6 +5,7 @@ import { buildServer } from "./api/http.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { DataDirError, dataDirState, emptyDataDirWarning, migrateDataFiles } from "./db/data-files.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
+import { onUnhandledRejection } from "./engine/loop.ts";
 import { IDLE_SETTLE_MS } from "./engine/readiness.ts";
 
 let config: Config;
@@ -44,6 +45,7 @@ const app = await createApp(config).catch((err: unknown) => {
 const server = await buildServer(app);
 
 await app.start();
+process.on("unhandledRejection", onUnhandledRejection(app.bus));
 await server.listen({ host: config.host, port: config.port });
 
 const line = "─".repeat(64);

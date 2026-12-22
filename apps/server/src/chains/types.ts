@@ -45,12 +45,29 @@ export interface ChainDriver {
    * every token (EVM on public RPCs that reject unfiltered log queries) watch at least these.
    */
   setWatchedTokens?(assets: string[]): void;
+  /**
+   * One cheap request: did anything change on these wallets since the last look? Only a reason to scan sooner (engine/deposit-watch.ts),
+   * never proof of a deposit. False while the node is rate limiting.
+   */
+  depositsTouched?(wallets: string[]): Promise<boolean>;
   /** Present when the chain supports the non-custodial vault mode. */
   readonly vault?: VaultSupport;
   /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */
   readonly cctp?: CctpEvmReader;
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
+  /**
+   * How much of `balance`, just read, the scan at `at` (its cursor and probe) has seen: the rest arrived after it. Null when that can't be
+   * told: the wallet doesn't hold `balance` at the head (a node behind the others answered), the scan is far behind, or, for the coin,
+   * one of `senders`, the accounts that can move it, sent a transaction since. Rejects when the nodes don't answer.
+   */
+  getScannedBalance?(
+    wallet: string,
+    asset: string,
+    at: { cursor: string; probe: string | null },
+    senders: readonly string[],
+    balance: bigint,
+  ): Promise<bigint | null>;
   /**
    * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
    * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:
@@ -343,6 +360,8 @@ export interface ScanDepositsOptions {
   ignoreSenders?: string[];
   /** The `probe` of the previous result for this wallet (opaque; only meaningful together with the cursor it was returned with). */
   probe?: string | null;
+  /** Wants `balances` in the result. */
+  compare?: boolean;
 }
 
 export interface ScanResult {
@@ -364,6 +383,11 @@ export interface ScanResult {
    * there was not seen. Reported once: the cursor returned with it is past them.
    */
   unchecked?: { from: bigint; to: bigint };
+  /**
+   * With `unchecked` or when asked for (`compare`): what the wallet held, per token whose deposits count, at the height the scan was to
+   * reach (null: that token could not be read). Absent when it didn't reach it, or the nodes keep no state of it.
+   */
+  balances?: ReadonlyMap<string, bigint | null>;
   /** Why the cursor did not move although the scan worked: earlier blocks could not be read yet. Told if it lasts (engine/stuck.ts). */
   behind?: string;
 }

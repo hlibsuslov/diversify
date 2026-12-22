@@ -132,7 +132,7 @@ describe("a confirmed buy keeps its forward", () => {
     const expectLeftToTheOwner = (buy: ExecutionRow) => {
       restarted().recover();
       expect(forwardsOf(buy.id)).toEqual([]);
-      expect(stuck()).toMatchObject([{ id: buy.id, kind: "transfer", reason: "not_delivered", action: "open", asset: mBTC, amount: buy.actualOut }]);
+      expect(stuck()).toMatchObject([{ id: buy.id, kind: "transfer", reason: "not_delivered", action: "dismiss", asset: mBTC, amount: buy.actualOut }]);
     };
     const moved = (buy: ExecutionRow, kind: "withdraw" | "manual_buy", assetIn: string) =>
       app.store.insertExecution({
@@ -154,6 +154,19 @@ describe("a confirmed buy keeps its forward", () => {
       const { buy } = await lost();
       moved(buy, kind, mBTC);
       expectLeftToTheOwner(buy);
+    });
+
+    it("dismissed by the owner: listed no more, and not sent even when nothing speaks against it later", async () => {
+      const { buy } = await lost();
+      const dismiss = () => call("POST", `/api/diagnostics/scan-gaps/${buy.id}/dismiss`);
+      expect((await dismiss()).status).toBe(404); // not listed: the engine sends this one itself
+      moved(buy, "withdraw", mBTC);
+      expect((await dismiss()).status).toBe(200);
+      expect(stuck()).toEqual([]);
+      app.store.db.prepare("DELETE FROM executions WHERE kind = 'withdraw'").run();
+      restarted().recover();
+      expect(forwardsOf(buy.id)).toEqual([]);
+      expect((await dismiss()).status).toBe(404);
     });
 
     it("a pot that claims the token since: listed, not sent", async () => {
@@ -330,15 +343,21 @@ describe("turning a strategy on", () => {
   });
 
   describe("a new deposit is on the balance, not scanned yet", () => {
-    /** Turned on now, then scanned: the new 10 are credited once, and the old deposit's money is not taken from them. */
+    /** The new 10 are credited once, by the scan, however often it runs, and the old deposit's money is not taken from them. */
     async function onThenScanned(w: Wallet, s: Strategy) {
       app.chains.mock.injectDeposit(w.address, mUSD, usd(10));
       await turnOn(s.id);
-      expect(pot(s.id)).toBe(0n);
+      expect(pot(s.id)).toBe(usd(10));
       expect(toldShort()).toBe(true);
       await app.monitor.tick("mock");
       expect(pot(s.id)).toBe(usd(10));
     }
+
+    it("and the old one was sent away outside the engine", async () => {
+      const { w, s } = await offWith(10);
+      drain(w.address, usd(10));
+      await onThenScanned(w, s);
+    });
 
     it.each(["withdraw", "manual_buy"] as const)("and the old one left with a %s", async (kind) => {
       const { w, s } = await offWith(10);

@@ -50,6 +50,8 @@ export interface SpeedOptions {
   metisRate?: number;
   /** Hours since the tokens' last analysis. */
   analysedHoursAgo?: number;
+  /** Jupiter names its limits and holds to them, as it does (2026-12-22): per 10 s 100 quotes, 20 orders and 5 of everything else. */
+  limits?: boolean;
   /** How long one Jupiter request takes, in ms. */
   jupiterMs?: number;
   /** Money of an earlier batch too small for a buy, kept for a token: the scheduler looks at it every 5 s. */
@@ -61,6 +63,8 @@ export interface SpeedResult {
   /** Jupiter requests by kind ("quote", "swap", "order", "search"), of the whole batch. */
   jupiter: Record<string, number>;
   jupiterTotal: number;
+  /** With `limits`: requests Jupiter refused (429). */
+  jupiterRefused: number;
   rpcTotal: number;
   /** From the deposit's credit to the last confirmation, s. */
   seconds: number;
@@ -123,6 +127,25 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const chain = new Map<string, { at: number; tx: unknown }>();
   const rate = o.metisRate ?? 1;
   const jupiter: Record<string, number> = {};
+  let jupiterRefused = 0;
+  const windows = new Map<string, { until: number; used: number }>();
+  /** Counts one request against its window; the headers its answer carries, and whether it is refused. */
+  const limitOf = (kind: string) => {
+    if (!o.limits) return { headers: {}, refused: false };
+    const group = kind === "quote" || kind === "order" ? kind : "other";
+    const max = { quote: 100, order: 20, other: 5 }[group];
+    const now = Date.now();
+    let w = windows.get(group);
+    if (!w || w.until <= now) {
+      w = { until: Math.floor(now / 1000) * 1000 + 10_000, used: 0 };
+      windows.set(group, w);
+    }
+    const refused = w.used >= max;
+    if (refused) jupiterRefused++;
+    else w.used++;
+    const headers = { "x-ratelimit-current": w.used, "x-ratelimit-remaining": max - w.used, "x-ratelimit-reset": w.until / 1000 };
+    return { headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, String(v)])), refused };
+  };
   let limited = 0;
   const scannedAt: number[] = [];
   const rpcAt: { at: number; method: string }[] = [];
@@ -259,7 +282,13 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     const kind = url.pathname.endsWith("/swap/v2/order") ? "order" : url.pathname.includes("/tokens/") ? "search" : url.pathname.split("/").at(-1)!;
     if (url.hostname !== "api.jup.ag") return json({ error: `not faked: ${url.hostname}` }, 503);
     jupiter[kind] = (jupiter[kind] ?? 0) + 1;
+    const { headers, refused } = limitOf(kind);
     await wait(o.jupiterMs ?? JUPITER_MS);
+    const res = refused ? json({ code: 429, message: "[API Gateway] Too many requests" }, 429) : await answerOf(kind, url, init);
+    for (const [k, v] of Object.entries(headers)) res.headers.set(k, v);
+    return res;
+  });
+  const answerOf = async (kind: string, url: URL, init: RequestInit): Promise<Response> => {
     if (kind === "quote") return json(quoteOf(url.searchParams));
     if (kind === "order") {
       const a = o.order?.(url.searchParams) ?? { status: 400, body: { error: "Failed to get quotes" } };
@@ -282,7 +311,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       });
     }
     return json([]);
-  });
+  };
   void net;
 
   // Prices are ours (the market sources), never Jupiter's: given here.
@@ -371,6 +400,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const result: SpeedResult = {
     jupiter,
     jupiterTotal: Object.values(jupiter).reduce((a, b) => a + b, 0),
+    jupiterRefused,
     rpcTotal: rpcAt.length,
     seconds,
     buyTimes: timings.filter((t) => t.kind === "auto_buy").map((t) => t.timing),

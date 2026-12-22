@@ -6,6 +6,21 @@ export const REFUSALS: ServerTextTable = [
   ["Not found", "Нічого не знайдено. Оновіть сторінку.", "Nothing found here. Refresh the page."],
   ["Strategy not found", "Цієї стратегії вже немає. Оновіть сторінку.", "This strategy no longer exists. Refresh the page."],
   ["Wallet not found", "Цього гаманця вже немає. Оновіть сторінку.", "This wallet no longer exists. Refresh the page."],
+  [
+    "This is already settled, or more blocks were added to it. Look again.",
+    "Це вже вирішено або змінилося. Оновіть сторінку.",
+    "This is already settled, or it changed. Refresh the page.",
+  ],
+  [
+    "The wallet's free balance changed while this was being prepared; nothing was added. Try again.",
+    "Вільний баланс гаманця щойно змінився, нічого не додано. Спробуйте ще раз.",
+    "The wallet's free balance just changed; nothing was added. Try again.",
+  ],
+  [
+    "This wallet's latest deposits are still being read. Try again in a few minutes.",
+    "Останні депозити цього гаманця ще перевіряються. Спробуйте за кілька хвилин.",
+    "The wallet's latest deposits are still being checked. Try again in a few minutes.",
+  ],
   ["Basket not found", "Цього кошика вже немає. Оновіть сторінку.", "This basket no longer exists. Refresh the page."],
   ["Basket {id} not found", "Вибраного кошика вже немає. Виберіть інший.", "The chosen basket no longer exists. Pick another one."],
   ["Deposit not found", "Цей депозит не знайдено"],
@@ -363,6 +378,11 @@ export const REFUSALS: ServerTextTable = [
     "This token is not in the catalog of {chain}. Import it first.",
   ],
   ["No {commodity} token is in the catalog", "У каталозі немає токена для {commodity}"],
+  [
+    "{symbol} is the symbol of several assets: {names}",
+    "{symbol} — це кілька різних активів: {names}. Виберіть вид активу.",
+    "{symbol} stands for several assets: {names}. Choose the kind of asset.",
+  ],
   ["Nothing in the catalog matches {query}", "У каталозі нічого не знайдено за запитом «{query}»", 'Nothing in the catalog matches "{query}"'],
   ["No tokenized share matches {query}", "Токенізованої акції «{query}» не знайдено", 'No tokenized share matches "{query}"'],
   ["Invalid address for this network", "Адреса не підходить для цієї мережі. Перевірте адресу й мережу.", "The address does not fit this network. Check both."],

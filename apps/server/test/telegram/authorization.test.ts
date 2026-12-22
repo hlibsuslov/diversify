@@ -319,6 +319,11 @@ describe("a button does its job once", () => {
     await h.bot.handleUpdate(callback(OWNER, on.callback_data));
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
     expect(lastEdit()).toContain("is closed");
+    // Nor is it asked about from an older list.
+    const edits = h.tg.of("editMessageText").length;
+    await h.bot.handleUpdate(callback(OWNER, `st:t:${s.id}`));
+    expect(h.tg.of("editMessageText")).toHaveLength(edits + 1);
+    expect(lastEdit()).toContain("is closed");
     await h.bot.handleUpdate(message(OWNER, "/strategies"));
     expect(JSON.stringify(h.tg.of("sendMessage").at(-1))).not.toContain(s.id);
   });
@@ -452,6 +457,7 @@ describe("no further than a control API key", () => {
         chains: h.app.chains,
         prices: h.app.prices,
         scheduler: h.app.scheduler,
+        monitor: h.app.monitor,
         analytics: (p) => analytics(h.app, "all", p),
       },
       { fetch: h.tg.fetch, minIntervalMs: 0, sleep: async () => undefined },

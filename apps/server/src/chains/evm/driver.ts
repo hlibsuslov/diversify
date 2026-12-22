@@ -39,6 +39,7 @@ import type {
 import { erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
 import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
 import { createEvmClient } from "./client.ts";
+import { TransferLogs } from "./logs.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
@@ -57,7 +58,7 @@ import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
 import type { RouteQuote } from "./quote.ts";
-import { scanDeposits } from "./scan.ts";
+import { baselineOf, readLogs, scanDeposits, tokensReadTo } from "./scan.ts";
 import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
@@ -155,27 +156,23 @@ function bytes32ToString(value: Hex): string {
     .trim();
 }
 
-/** Adapts a viem client to the narrow interface the scanner reads. */
-/**
- * Many public RPCs reject eth_getLogs without a contract filter. The first rejection switches this
- * source to a filtered query over `watched()` (stablecoins, wrapped native, strategy trigger tokens),
- * so deposits of those tokens are still seen; a private RPC keeps the unfiltered, catch-all query.
- */
-function viemScanSource(client: EvmClient, watched: () => Address[]): ScanSource {
-  let filtered = false;
-  const query = async (wallet: Address, fromBlock: bigint, toBlock: bigint) => {
-    if (!filtered) {
-      try {
-        return await client.getLogs({ event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
-      } catch {
-        filtered = true;
-      }
-    }
-    return client.getLogs({ address: watched(), event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
-  };
+/** Adapts a viem client, and the nodes' logs, to the narrow interface the scanner reads. */
+function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () => Address[]): ScanSource {
   return {
-    async getTransferLogs(wallet, fromBlock, toBlock): Promise<ScanLog[]> {
-      const logs = await query(wallet as Address, fromBlock, toBlock);
+    logSpan: () => transfers.span,
+    async getTokenBalances(wallet, blockNumber) {
+      const tokens = watched();
+      const read = await client.multicall({
+        allowFailure: true,
+        blockNumber,
+        contracts: tokens.map((address) => ({ address, abi: erc20Abi, functionName: "balanceOf" as const, args: [wallet as Address] as const })),
+      });
+      // multicall reports a node that doesn't answer as a failure of every call: nothing was read then.
+      if (read.every((r) => r.status === "failure")) throw read[0]?.error ?? new Error("No token balance could be read");
+      return new Map(tokens.map((t, i) => [t.toLowerCase(), read[i]?.status === "success" ? (read[i].result as bigint) : null]));
+    },
+    async getTransferLogs(wallet, fromBlock, toBlock, token): Promise<ScanLog[]> {
+      const logs = await transfers.read(wallet as Address, fromBlock, toBlock, token as Address | undefined);
       const out: ScanLog[] = [];
       for (const log of logs) {
         const fromTopic = log.topics[1];
@@ -221,9 +218,14 @@ function viemScanSource(client: EvmClient, watched: () => Address[]): ScanSource
   };
 }
 
+/** BNB Chain makes a block every 0.45 s (2026-12): a transaction is mined a block or two after it was sent. */
+const BSC_POLL_MS = 750;
+
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
+  /** Set on the chains whose blocks are faster than the engine's own tick (1.5 s); a look at one not mined yet is three requests. */
+  readonly pollMs?: number;
   /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
   readonly vault: VaultSupport;
   /** Reads for a CCTP bridge leg (allowance, nonce use, the message a burn emitted). */
@@ -234,6 +236,7 @@ export class EvmDriver implements ChainDriver {
   private readonly client: EvmClient;
   private readonly confirmations: bigint;
   private readonly scanOptions: ScanOptions;
+  private readonly transferLogs: TransferLogs;
   private readonly scanSource: ScanSource;
   private readonly tokenMetaCache = new Map<string, TokenMeta>();
   private readonly uniswap: UniswapVenue;
@@ -252,6 +255,7 @@ export class EvmDriver implements ChainDriver {
     }
 
     this.chain = options.chain;
+    if (options.chain === "bsc" || options.chain === "bsc-testnet") this.pollMs = BSC_POLL_MS;
     this.meta = CHAINS[options.chain];
     this.cfg = evmChainConfig(options.chain);
     this.client = createEvmClient(options.chain, options.rpcUrls);
@@ -286,10 +290,12 @@ export class EvmDriver implements ChainDriver {
       factoryEnvName: `DIVERSIFY_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
     });
     this.cctp = new EvmCctp(this.client);
-    this.scanSource = viemScanSource(this.client, () => {
+    const watched = () => {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
       return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
-    });
+    };
+    this.transferLogs = new TransferLogs(options.chain, options.rpcUrls, watched);
+    this.scanSource = viemScanSource(this.client, this.transferLogs, watched);
   }
 
   private extraWatched: string[] = [];
@@ -301,7 +307,7 @@ export class EvmDriver implements ChainDriver {
   // --- heights and deposits -------------------------------------------------------------------
 
   getHead(): Promise<bigint> {
-    return this.client.getBlockNumber({ cacheTime: 0 });
+    return this.transferLogs.getHead();
   }
 
   async getSafeHeight(): Promise<bigint> {
@@ -311,19 +317,57 @@ export class EvmDriver implements ChainDriver {
 
   scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint, opts?: ScanDepositsOptions): Promise<ScanResult> {
     const ignoreSenders = opts?.ignoreSenders?.map(toAddress);
-    return scanDeposits(this.scanSource, this.scanOptions, toAddress(wallet), fromCursor, toHeight, { ignoreSenders, probe: opts?.probe });
+    return scanDeposits(this.scanSource, this.scanOptions, toAddress(wallet), fromCursor, toHeight, { ...opts, ignoreSenders });
   }
 
   // --- balances and token info ----------------------------------------------------------------
 
-  async getBalance(wallet: string, asset: string): Promise<bigint> {
+  getBalance(wallet: string, asset: string): Promise<bigint> {
+    return this.balanceAt(wallet, asset);
+  }
+
+  async getScannedBalance(
+    wallet: string,
+    asset: string,
+    at: { cursor: string; probe: string | null },
+    senders: readonly string[],
+    balance: bigint,
+  ): Promise<bigint | null> {
+    const scanned = asset === NATIVE ? BigInt(at.cursor) : tokensReadTo(at);
+    const head = await this.transferLogs.highest();
+    // The scan stood this far below the head already: a lower one is of nodes that are behind, and hides what happened since.
+    if (head < scanned + this.confirmations) return null;
+    if ((await this.balanceAt(wallet, asset, head)) !== balance) return null;
+    if (asset !== NATIVE) {
+      const { maxLogBlocks } = this.scanOptions;
+      if (head - scanned > BigInt(maxLogBlocks)) return null;
+      // Named, or a node that answers only for the watched tokens would leave its transfers out.
+      const source: ScanSource = { ...this.scanSource, getTransferLogs: (w, from, to) => this.scanSource.getTransferLogs(w, from, to, asset) };
+      const { to, logs } = await readLogs(source, wallet.toLowerCase(), scanned + 1n, head, BigInt(maxLogBlocks));
+      if (to < head) return null;
+      const arrived = logs.reduce((sum, l) => (l.token.toLowerCase() === asset.toLowerCase() ? sum + l.amount : sum), 0n);
+      return balance > arrived ? balance - arrived : 0n;
+    }
+    // Coin leaves no logs: what the wallet held at the scan's position, if nothing was sent since. A plain account's is in the probe.
+    const nonces = (blockNumber: bigint) => Promise.all(senders.map((s) => this.client.getTransactionCount({ address: toAddress(s), blockNumber })));
+    const known = baselineOf(at);
+    const [then, sentThen, sentNow] = await Promise.all([
+      known?.balance ?? this.balanceAt(wallet, asset, scanned),
+      known ? [known.nonce] : nonces(scanned),
+      nonces(head),
+    ]);
+    return balance < then || sentThen.some((n, i) => n !== sentNow[i]) ? null : then;
+  }
+
+  private async balanceAt(wallet: string, asset: string, atHeight?: bigint): Promise<bigint> {
     const owner = toAddress(wallet);
-    if (asset === NATIVE) return this.client.getBalance({ address: owner });
+    if (asset === NATIVE) return this.client.getBalance({ address: owner, blockNumber: atHeight });
     return this.client.readContract({
       address: toAddress(asset),
       abi: erc20Abi,
       functionName: "balanceOf",
       args: [owner],
+      blockNumber: atHeight,
     });
   }
 

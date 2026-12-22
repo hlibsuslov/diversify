@@ -255,6 +255,10 @@ export class Store {
       .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
     return false;
   }
+  /** Only for a token's own issuer, at its own address. */
+  renameToken(chain: ChainKey, address: string, symbol: string, name: string): void {
+    this.db.prepare("UPDATE tokens SET symbol = ?, name = ?, updated_at = ? WHERE chain = ? AND address = ?").run(symbol, name, now(), chain, address);
+  }
   /** Only for decimals read on chain: amounts are stored raw, so this changes how they are counted, not what is held. */
   setTokenDecimals(chain: ChainKey, address: string, decimals: number): void {
     this.db.prepare("UPDATE tokens SET decimals = ?, updated_at = ? WHERE chain = ? AND address = ?").run(decimals, now(), chain, address);
@@ -435,6 +439,10 @@ export class Store {
       }
       return ranked;
     });
+  }
+  /** How many contracts carry a CoinGecko rank on one chain. */
+  countRanked(chain: ChainKey): number {
+    return Number((this.db.prepare("SELECT COUNT(*) c FROM tokens WHERE chain = ? AND mcap_rank IS NOT NULL").get(chain) as Row).c);
   }
   /** Addresses of the catalog's tokens on one chain, for telling which ranked tokens still need adding. */
   tokenAddresses(chain: ChainKey): Set<string> {
@@ -999,6 +1007,11 @@ export class Store {
   /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex). */
   insertDeposit(d: Omit<DepositRow, "id" | "detectedAt">): DepositRow | null {
     const id = randomUUID();
+    // A transaction is in one block: seen again in another, the chain replaced the first, and its logs may be numbered anew.
+    const moved = this.db
+      .prepare("SELECT 1 FROM deposits WHERE chain = ? AND wallet_id = ? AND tx_hash = ? AND block_number <> ? LIMIT 1")
+      .get(d.chain, d.walletId, d.txHash, d.blockNumber);
+    if (moved) return null;
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)

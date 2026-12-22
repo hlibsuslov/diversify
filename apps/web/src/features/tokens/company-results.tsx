@@ -1,3 +1,4 @@
+import { RetryLine } from "@/components/common/states";
 import { useState } from "react";
 import { ColumnsIcon } from "lucide-react";
 import type { AssetRepresentationGroup, StockProvider, Token } from "@diversify/shared";
@@ -43,7 +44,7 @@ export function CompanyResults({
   const groups = useRepresentations(query, { enabled: assetClass !== "crypto" });
   const [comparing, setComparing] = useState<string | null>(null);
   const shown = (groups.data ?? []).filter((g) => g.representations.length > 0);
-  if (shown.length === 0) return null;
+  if (shown.length === 0) return groups.isError ? <RetryLine text={t("tokens.company.failed")} onRetry={() => void groups.refetch()} /> : null;
   const compared = shown.find((g) => g.underlying === comparing) ?? null;
   return (
     <section aria-label={t("tokens.company.heading", { query: query.trim() })} className="flex flex-col gap-2">

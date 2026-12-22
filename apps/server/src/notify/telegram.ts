@@ -31,6 +31,7 @@ import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { pickUpMissed, switchOn } from "../engine/switch-on.ts";
+import type { DepositMonitor } from "../engine/monitor.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
 import { VaultError, VaultLockedError, type Vault } from "../vault/vault.ts";
@@ -147,6 +148,7 @@ export interface TelegramDeps {
   chains: ChainRegistry;
   prices: PriceService;
   scheduler: BatchScheduler;
+  monitor: DepositMonitor;
   /** Whether the locked vault holds back buys on this chain (app.ts). */
   cantSign?: (chain: ChainKey) => boolean;
   /** All-time analytics, for the PnL line of the daily summary. */
@@ -736,6 +738,10 @@ export class TelegramBot {
         await ack("Not found");
         return void (await show(this.strategiesView()));
       }
+      if (!s.enabled && isClosed(s)) {
+        await ack("Closed");
+        return void (await settle(outcome.closed(s.name)));
+      }
       await ack();
       return void (await show(toggleConfirmMessage(s, nowSec)));
     }
@@ -1104,9 +1110,12 @@ export class TelegramBot {
         return;
       }
       case "monitor.unchecked": {
+        const above = z.array(z.string()).catch([]).parse(data.above);
         const [wallet, from, to] = [this.deps.store.getWallet(id("walletId") ?? ""), id("from"), id("to")];
         if (wallet && from && to)
-          await this.notify(uncheckedRangeMessage({ wallet: wallet.label, address: wallet.address, chain: CHAINS[wallet.chain].name, from, to }, this.now()));
+          await this.notify(
+            uncheckedRangeMessage({ wallet: wallet.label, address: wallet.address, chain: CHAINS[wallet.chain].name, from, to, above }, this.now()),
+          );
         return;
       }
       case "monitor.unexplained":

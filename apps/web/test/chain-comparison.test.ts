@@ -1,7 +1,16 @@
 /** The words of the chain comparison: one state and one reason per option, and nothing claimed that wasn't measured. */
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Placement, PlacementOption } from "@diversify/shared";
-import { compareRequest, costUsdText, costWithPct, legendText, noteText, splitOptions, stateText } from "../src/components/common/chain-comparison-model.ts";
+import { ownSizeUsd, type Placement, type PlacementOption } from "@diversify/shared";
+import {
+  compareRequest,
+  costUsdText,
+  costWithPct,
+  legendText,
+  noneText,
+  noteText,
+  splitOptions,
+  stateText,
+} from "../src/components/common/chain-comparison-model.ts";
 import { placementLine } from "../src/features/baskets/row-placement.tsx";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
@@ -29,7 +38,9 @@ const option = (over: Partial<PlacementOption> = {}): PlacementOption => ({
   premiumPct: null,
   minBuy: null,
   betterVenue: null,
+  unlisted: false,
   queued: false,
+  wait: null,
   position: null,
   ...over,
 });
@@ -56,6 +67,17 @@ describe("state", () => {
     expect(stateText(fails("small_pools"), best, t, 100)).toBe("No market");
   });
 
+  it("a stock quoted while its market is closed says so, and why nothing is recommended", () => {
+    const at = (code: "market_closed" | "no_share_price", total: number | null = 0.4) =>
+      option({ state: "unmeasured", eligible: null, why: { code, usd: null, pct: null, text: "" }, costPct: { impact: total, network: 0, funding: 0, total } });
+    expect(stateText(at("market_closed"), undefined, t, 5)).toBe("Measured while the market is closed");
+    expect(stateText(at("market_closed", null), undefined, t, 5)).toBeNull();
+    const none = (...options: PlacementOption[]) => noneText({ options } as Placement, t);
+    expect(none(at("market_closed"))).toBe("Nothing recommended now: measured while the market is closed.");
+    expect(none(at("no_share_price"))).toBe("Nothing recommended: no current share price to check against.");
+    expect(none(at("market_closed"), at("market_closed", null))).toBe("Nothing recommended yet: some options need a check.");
+  });
+
   it("an option not measured leaves it to its liquidity chip", () => {
     expect(stateText(option({ state: "unmeasured", eligible: null, why: { code: "not_measured", usd: null, pct: null, text: "" } }), best, t, 100)).toBeNull();
   });
@@ -64,6 +86,7 @@ describe("state", () => {
 describe("note", () => {
   it("says a premium past the noise and a venue that is off, else nothing", () => {
     expect(noteText(option({ premiumPct: 0.1 }), t)).toBeNull();
+    expect(noteText(option({ unlisted: true }), t)).toBe("Not on the issuer's list any more");
     expect(noteText(option({ premiumPct: 1.24 }), t)).toBe("+1.2% vs the share price");
     expect(noteText(option({ betterVenue: { venue: "kyberswap", gainPct: 1.5 } }), t)).toBe("KyberSwap, off here, pays 1.5% more");
     expect(noteText(option({ betterVenue: { venue: "jupiter-order", gainPct: null } }), t)).toBe("Only JupiterZ quotes it, and it is off here");
@@ -79,7 +102,7 @@ it("more than two failing options fold; the token in hand never does", () => {
 
 it("a buy is asked at two digits, so a dragged weight rarely asks again", () => {
   expect(compareRequest({ chain: "bsc", address: addr(1) }, 33.33)).toEqual({ chain: "bsc", token: addr(1), buyUsd: 34 });
-  expect(compareRequest({ chain: "bsc", address: addr(1) }, 0.2).buyUsd).toBe(1);
+  expect(compareRequest({ chain: "bsc", address: addr(1) }, 0.234).buyUsd).toBe(ownSizeUsd(0.234));
 });
 
 it("the legend says whether moving the money is counted, and that the US market is closed", () => {
@@ -105,13 +128,26 @@ describe("a row's line says cheaper only when it is", () => {
     expect(line(fails("too_large", 100))).toEqual({ tone: "warning", text: "Fills up to $100" });
   });
 
-  it("nothing for a row that costs less, costs the same, or isn't measured", () => {
+  it("nothing for a row that costs less, or costs the same", () => {
     const at = (total: number | null, eligible: boolean | null = true) => line(option({ eligible, costPct: { impact: total, network: 0, funding: 0, total } }));
     expect(at(0.02)).toBeNull();
     expect(at(0.05)).toBeNull();
     expect(at(0.052)).toBeNull(); // the same to the two digits shown
-    expect(at(0.4, null)).toBeNull();
-    expect(at(null, null)).toBeNull();
+  });
+
+  it("a token the rules can't judge yet says it isn't recommended, and why", () => {
+    const waits = (code: NonNullable<PlacementOption["why"]>["code"], total: number | null) =>
+      line(
+        option({
+          eligible: null,
+          state: "unmeasured",
+          why: { code, usd: null, pct: null, text: "" },
+          costPct: { impact: total, network: 0, funding: 0, total },
+        }),
+      );
+    expect(waits("not_measured", null)).toEqual({ tone: "muted", text: "Not recommended yet: Not measured" });
+    expect(waits("market_closed", 0.4)).toEqual({ tone: "muted", text: "Not recommended yet: Measured while the market is closed" });
+    expect(waits("no_share_price", 0.4)).toEqual({ tone: "muted", text: "Not recommended yet: No share price" });
   });
 });
 

@@ -91,6 +91,7 @@ import {
   PricingPolicyApplyResult,
   PrimaryWallet,
   PrimaryWallets,
+  ProviderStatus,
   TransferRequest,
   ProviderSettingsUpdate,
   ProviderSettingsView,
@@ -324,6 +325,18 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/diagnostics/reconciliation/repair", body: { executionIds: ["ex_unknown"], expiredVerified: ["ex_unknown"], confirm: REPAIR_CONFIRMATION } },
     ],
+  },
+  "POST /diagnostics/scan-gaps/:id/dismiss": {
+    declared: "Ok",
+    schema: Ok,
+    flags: ["books"],
+    samples: () => [{ path: "/diagnostics/scan-gaps/gap%3Aw_eth%3A140850000/dismiss", body: {} }],
+  },
+  "GET /diagnostics/providers": {
+    declared: "z.array(ProviderStatus)",
+    schema: z.array(ProviderStatus),
+    flags: ["old-sources"],
+    samples: () => [{ path: "/diagnostics/providers" }],
   },
   "GET /settings": { declared: "Settings", schema: Settings, samples: () => [{ path: "/settings" }] },
   "PATCH /settings": {

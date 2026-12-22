@@ -740,6 +740,11 @@ function RiskMarks({ token, ranked }: { token: Token; ranked: boolean }) {
           {t("status.halted")}
         </Badge>
       )}
+      {stock?.unlistedSince && (
+        <Badge variant="warning" className="h-4 px-1 text-[10px]">
+          {t("status.unlisted")}
+        </Badge>
+      )}
       {unranked && (
         <Badge variant="warning" className="h-4 px-1 text-[10px]">
           {t("pickers.notTop", { n: TRUSTED_RANK_MAX })}

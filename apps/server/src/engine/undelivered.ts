@@ -14,7 +14,8 @@ export function undeliveredBuys(store: Store): { buy: ExecutionRow; certain: boo
     .prepare(
       `SELECT e.id FROM executions e WHERE e.status = 'confirmed' AND e.kind IN ('auto_buy', 'manual_buy') AND e.to_address IS NOT NULL
          AND e.asset_out IS NOT NULL AND CAST(e.actual_out AS REAL) > 0 AND COALESCE(e.delivery, 'forward') NOT IN ('direct', 'none')
-         AND NOT EXISTS (SELECT 1 FROM executions f WHERE f.parent_id = e.id AND f.kind = 'forward')`,
+         AND NOT EXISTS (SELECT 1 FROM executions f WHERE f.parent_id = e.id AND f.kind = 'forward')
+         AND json_extract(e.params, '$.undeliveredSeen') IS NULL`,
     )
     .all() as { id: string }[];
   return ids.map(({ id }) => {
@@ -40,4 +41,11 @@ function recipientStands(store: Store, buy: ExecutionRow): boolean {
   if (!s || isClosed(s)) return false;
   const to = destinationOn(s.destination, s.chain, buy.chain);
   return to !== null && sameAddress(buy.chain, to, buy.toAddress!);
+}
+
+/** The owner looked at one that is listed and it needs nothing more: not listed again, and never sent. False when it isn't listed. */
+export function dismissUndelivered(store: Store, id: string): boolean {
+  if (!undeliveredBuys(store).some((u) => u.buy.id === id && !u.certain)) return false;
+  store.db.prepare("UPDATE executions SET params = json_set(params, '$.undeliveredSeen', json('true')) WHERE id = ?").run(id);
+  return true;
 }
