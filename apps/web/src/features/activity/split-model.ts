@@ -2,7 +2,7 @@
  * Pure rules of "Where it went": the server's parts (one per chain and status) as the few lines the owner reads, and what a
  * waiting share still needs, from the strategy's own state.
  */
-import type { ChainKey, DepositPart, DepositPartStatus, LaneWait, Strategy, WaitRecord } from "@diversify/shared";
+import type { ChainKey, DepositPart, DepositSummary, DepositPartStatus, LaneWait, Strategy, WaitRecord } from "@diversify/shared";
 
 export interface SplitLine {
   status: DepositPartStatus;
@@ -18,6 +18,8 @@ export interface SplitLine {
 /** Needs the owner, then spent, then what still waits or moves, then what stays. */
 const ORDER: DepositPartStatus[] = [
   "stopped",
+  "unsettled",
+  "buying",
   "bought",
   "scheduled",
   "held",
@@ -29,9 +31,10 @@ const ORDER: DepositPartStatus[] = [
   "ignored",
   "closed",
   "withdrawn",
+  "untraced",
 ];
 /** Statuses whose chain says nothing more to act on or wait for: one line over every chain. */
-const MERGED: ReadonlySet<DepositPartStatus> = new Set(["bought", "returned", "cash", "ignored", "closed", "withdrawn"]);
+const MERGED: ReadonlySet<DepositPartStatus> = new Set(["buying", "bought", "returned", "cash", "ignored", "closed", "withdrawn", "untraced"]);
 
 export function splitLines(parts: readonly DepositPart[]): SplitLine[] {
   const lines = new Map<string, SplitLine>();
@@ -70,10 +73,13 @@ export function waitingFor(strategy: Strategy | undefined, from: ChainKey, chain
   return { wait, moreDeposits: short > 0 && shareUsd !== null && shareUsd > 0 ? Math.ceil(short / shareUsd) : null };
 }
 
-export type GistKind = "needsYou" | "bought" | "waiting" | "kept";
+export type GistKind = "needsYou" | "buying" | "bought" | "waiting" | "kept" | "untraced";
 
 const GIST: Partial<Record<DepositPartStatus, GistKind>> = {
   stopped: "needsYou",
+  unsettled: "needsYou",
+  untraced: "untraced",
+  buying: "buying",
   bought: "bought",
   scheduled: "waiting",
   held: "waiting",
@@ -83,7 +89,7 @@ const GIST: Partial<Record<DepositPartStatus, GistKind>> = {
   returned: "waiting",
   cash: "kept",
 };
-const GIST_ORDER: GistKind[] = ["needsYou", "bought", "waiting", "kept"];
+const GIST_ORDER: GistKind[] = ["needsYou", "buying", "bought", "waiting", "kept", "untraced"];
 /** More than this is a list, not a summary. */
 const GIST_SHOWN = 3;
 
@@ -97,4 +103,25 @@ export function gistOf(parts: readonly DepositPart[]): { kind: GistKind; usd: nu
     sums.set(kind, sum === null || p.usd === null ? null : Math.round((sum + p.usd) * 100) / 100);
   }
   return GIST_ORDER.flatMap((kind) => (sums.has(kind) ? [{ kind, usd: sums.get(kind)! }] : [])).slice(0, GIST_SHOWN);
+}
+
+export type SummaryKind = GistKind | "taken";
+
+/**
+ * A deposit's `summary` as the few words of its row, what needs the owner first; null when no part has an outcome to name (set aside,
+ * closed out, withdrawn), so the row keeps saying who sent it. `taken` leads when the strategies took less than arrived.
+ */
+export function summaryItems(s: DepositSummary, usdValue: number | null): { kind: SummaryKind; usd: number }[] | null {
+  const all: [GistKind, number][] = [
+    ["needsYou", s.needsYouUsd],
+    ["buying", s.buyingUsd],
+    ["bought", s.boughtUsd],
+    ["waiting", s.waitingUsd],
+    ["kept", s.keptUsd],
+    ["untraced", s.untracedUsd],
+  ];
+  const items = all.flatMap(([kind, usd]) => (usd > 0 ? [{ kind: kind as SummaryKind, usd }] : []));
+  if (items.length === 0) return null;
+  const partial = usdValue !== null && usdValue - s.takenUsd >= 0.01;
+  return [...(partial ? [{ kind: "taken" as const, usd: s.takenUsd }] : []), ...items].slice(0, GIST_SHOWN);
 }

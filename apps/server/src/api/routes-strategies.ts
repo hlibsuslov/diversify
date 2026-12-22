@@ -64,7 +64,7 @@ import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
-import { getBridgeOp } from "../db/bridge-store.ts";
+import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
@@ -531,6 +531,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!d) throw new HttpError(404, "not_found", "Deposit not found");
     const wallet = app.store.getWallet(d.walletId);
     const credits = app.store.depositCredits(d.id);
+    const trail = moneyTrail(app.store, [d.id]);
     const usd = await app.scheduler.depositUsd(d);
     const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(d.chain, k) === d.asset);
     const out: DepositSplit["strategies"] = [];
@@ -562,16 +563,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         amount,
         usd: share,
         dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
-        transfer: (id) => {
-          const op = getBridgeOp(app.store, id);
-          if (!op) return null;
-          const landed = app.store.transferLandedOn(id);
-          return {
-            state: op.state,
-            landed: landed.includes(op.destWalletId) ? "dest" : landed.includes(op.sourceWalletId) ? "source" : null,
-          };
-        },
-        returned: (batchId) => app.store.batchReturned(batchId, d.asset),
+        transfer: trail.transfer,
+        returned: (batchId) => trail.batch(batchId, d.asset),
+        withdrawn: trail.withdrawn,
         heldReason: (chain) => owedTo(chain)?.reason ?? null,
         heldWait: (chain) => owedTo(chain)?.wait ?? null,
         // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).

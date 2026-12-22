@@ -77,7 +77,10 @@ function ProposalBody({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
   const sent = units(op.amount, srcDec);
   const out = lane ? units(lane.quote.outAmount, dstDec) : sent;
   const floor = lane ? units(lane.quote.minOut, dstDec) : sent;
-  const fee = Math.max(0, sent - out);
+  // What the limit is held against, the network fee included; older proposals carry only the two amounts.
+  const quoted = lane?.quote as { costUsd?: number; costPct?: number } | undefined;
+  const fee = quoted?.costUsd ?? Math.max(0, sent - out);
+  const feePct = quoted?.costPct ?? (sent > 0 ? (fee / sent) * 100 : 0);
   const limit = settings.data?.crossChain.maxBridgeFeePct;
   const now = Date.now();
   const expired = !lane || now - lane.quote.quotedAt > QUOTE_MAX_AGE_MS || now >= lane.quote.expiresAt * 1000;
@@ -124,10 +127,12 @@ function ProposalBody({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
         {row(t("strategies.laneProposal.from"), chainShortName(op.sourceChain), wallet(op.sourceWalletId))}
         {row(t("strategies.laneProposal.to"), chainShortName(op.destChain), wallet(op.destWalletId))}
         {row(t("strategies.laneProposal.arrives"), `≥ ${floor.toFixed(2)} ${dst?.symbol ?? ""}`.trim())}
+        {op.usualSec !== undefined &&
+          row(t("strategies.laneProposal.takes"), t("strategies.laneProposal.about", { min: Math.max(1, Math.ceil(op.usualSec / 60)) }))}
         {row(
           t("strategies.laneProposal.fee"),
           <>
-            {formatUsd(fee)} · {formatPct(sent > 0 ? (fee / sent) * 100 : 0, { digits: 2 })}
+            {formatUsd(fee)} · {formatPct(feePct, { digits: 2 })}
             {limit !== undefined && (
               <span className="text-muted-foreground"> · {t("strategies.laneProposal.limit", { pct: formatPct(limit, { digits: 1 }) })}</span>
             )}

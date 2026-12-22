@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey } from "@diversify/shared";
+import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -13,6 +13,8 @@ import { relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
+import { netOppositeDebts } from "./lane-netting.ts";
+import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
 import {
@@ -66,7 +68,8 @@ export interface LaneQuoter {
 
 export interface LaneFunderDeps {
   store: Store;
-  chains: { enabled(chain: ChainKey): boolean };
+  chains: { enabled(chain: ChainKey): boolean } & OriginGasDeps["chains"];
+  prices: OriginGasDeps["prices"];
   vault: Pick<Vault, "unlocked">;
   bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
@@ -132,7 +135,7 @@ export interface StartLaneTransfer {
   /** Made on paper: simulated deposit money, or paper trading. */
   paper: boolean;
   /** What Relay quoted (live and paper), or null on paper when only the route model was available. */
-  quoted: { requestId: string; quotedOut: bigint; minimumOut: bigint; orderDeadline: number; receivedAtMs: number; raw: unknown } | null;
+  quoted: { requestId: string; quotedOut: bigint; minimumOut: bigint; orderDeadline: number; networkFeeUsd: number; receivedAtMs: number; raw: unknown } | null;
   /** The simulated output, destination base units (paper). */
   paperOut: bigint;
   config: Pick<Config, "allowLive">;
@@ -226,6 +229,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
             expiresAt: i.quoted?.orderDeadline ?? Math.floor(i.nowMs / 1000),
             quotedAt: i.quoted?.receivedAtMs ?? i.nowMs,
             raw: i.quoted?.raw ?? null,
+            ...(i.quoted ? { networkFeeUsd: i.quoted.networkFeeUsd } : {}),
           },
         },
       };
@@ -380,20 +384,14 @@ export class LaneFunder {
       );
     }
     const s = this.store.getSettings();
+    // Books only: nothing moves on a chain, so the switches for moves don't matter. The emergency stop does: freed money is spent.
+    const failed = s.killSwitch ? new Set<string>() : await this.netDebts();
     if (!s.crossChain.enabled || !s.crossChain.autoLanes || s.killSwitch) return out;
     for (const strategy of this.store.listStrategies()) {
       if (strategy.lifecycle !== "active") continue;
       const lanes = this.store.lanesOf(strategy);
       if (lanes.length < 2) continue;
-      try {
-        await this.setAsideDust(strategy);
-      } catch (err) {
-        // Nothing of this strategy moves until the check can be made: a part of a dust deposit must never be bridged.
-        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Setting aside dust deposits failed: ${errorMessage(err)}`, {
-          strategyId: strategy.id,
-        });
-        continue;
-      }
+      if (failed.has(strategy.id)) continue;
       const chains = strategyChains(this.store, strategy);
       const groups = owedGroups(this.store, strategy);
       let short: Map<string, PotNeed>;
@@ -421,6 +419,33 @@ export class LaneFunder {
       pruneOutcomes(this.store, strategy.id);
     }
     return out;
+  }
+
+  /**
+   * Before anything is quoted: deposits too small to count are set aside, and what two lanes owe each other is settled in the books.
+   * Returns the strategies it failed for: nothing of theirs moves this round (a part of a dust deposit must never be bridged).
+   */
+  private async netDebts(): Promise<Set<string>> {
+    const failed = new Set<string>();
+    for (const strategy of this.store.listStrategies()) {
+      if (strategy.lifecycle !== "active" || this.store.lanesOf(strategy).length < 2) continue;
+      try {
+        await this.setAsideDust(strategy);
+        for (const n of netOppositeDebts(this.store, strategy)) {
+          const [a, b] = n.between.map((c) => CHAINS[c].name);
+          this.deps.bus.log("info", "lanes.netted", `${strategy.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
+            strategyId: strategy.id,
+            ...n,
+          });
+        }
+      } catch (err) {
+        failed.add(strategy.id);
+        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Settling what lanes owe each other failed: ${errorMessage(err)}`, {
+          strategyId: strategy.id,
+        });
+      }
+    }
+    return failed;
   }
 
   /**
@@ -473,6 +498,13 @@ export class LaneFunder {
       destAddress: dest.address,
     });
 
+    // What the owner's limit counts beside the quote. Not known: nobody is asked, the money waits and it is read again.
+    const ownGasUsd = await originGasUsd(this.deps, source.chain, g.asset);
+    if (ownGasUsd === null) {
+      const reason = `The network fee on ${CHAINS[source.chain].name} can't be read, so what moving it costs is unknown`;
+      return this.later(s, g, { reason, wait: waitRecord("provider", { haveUsd: usd }) }, "waiting");
+    }
+
     // Read right now, for exactly this sum. Deposits that land while it is read are other credits: they stay where they are.
     let quoted: StartLaneTransfer["quoted"] = null;
     let received: RelayQuoteResult | null = null;
@@ -483,7 +515,7 @@ export class LaneFunder {
       // On paper the route model stands in for a quote that couldn't be read.
     }
     if (received) {
-      const verdict = await verifyRelayQuote(received.quote, { ...move, maxFeePct: cc.maxBridgeFeePct, now: Math.floor(this.now() / 1000) });
+      const verdict = await verifyRelayQuote(received.quote, { ...move, maxFeePct: cc.maxBridgeFeePct, ownGasUsd, now: Math.floor(this.now() / 1000) });
       if (!verdict.ok) {
         const over = verdict.code === "fee_over_limit" || verdict.code === "slippage_over_limit";
         this.deps.bus.logThrottled(
@@ -506,6 +538,7 @@ export class LaneFunder {
         quotedOut: verdict.quotedOut,
         minimumOut: verdict.minimumOut,
         orderDeadline: verdict.orderDeadline,
+        networkFeeUsd: verdict.networkFeeUsd,
         receivedAtMs: received.receivedAtMs,
         raw: received.quote,
       };

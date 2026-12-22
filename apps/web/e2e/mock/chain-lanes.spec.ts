@@ -194,6 +194,9 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     ).toBeDisabled();
     await page.keyboard.press("Escape");
 
+    // NVDA's only token on this basket's chain is halted: nothing is suggested in its place.
+    await expect(added.getByTestId("same-company")).toHaveCount(0);
+
     await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();
     // The strategies on this basket had one chain: the save asks who carries money to the new one.
     await page
@@ -387,4 +390,21 @@ test("overview: each chain's pot is measured against the strategy's amount; the 
   await expect(summary.getByText(t("strategies.lanes.acrossChains"), { exact: true })).toBeVisible();
   await expect(summary.getByText(t("strategies.schedule.thresholdPerChain", { amount: "$25.00" }), { exact: true }).first()).toBeVisible();
   await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test("basket: a token on a second chain is answered with the same company on the basket's own", async ({ page }) => {
+  // A Solana basket and Tesla from Ethereum, where the network fee alone rules out a small buy.
+  await page.goto("/strategies/baskets?mock=small,same");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await dialog.getByRole("button", { name: t("baskets.finder.trigger") }).click();
+  const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
+  await finder.getByLabel(t("baskets.finder.searchLabel")).fill("TSLA");
+  await finder.getByRole("button", { name: /^TSLA/ }).first().click();
+  await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
+
+  const added = basketRow(dialog, 3);
+  await expect(added.getByTestId("same-company")).toContainText("TSLAx on Solana");
+  await added.getByRole("button", { name: t("baskets.sameCompany.use", { symbol: "TSLAx" }) }).click();
+  await expect(added.getByTestId("same-company")).toHaveCount(0);
 });

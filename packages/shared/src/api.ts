@@ -1033,6 +1033,24 @@ export const BuyFeeQuery = z.object({ walletId: Id.optional() });
 // ---------- Deposits ----------
 
 export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);
+/**
+ * A deposit over every strategy that took from it, USD. taken: what they took of it, less than the deposit when their shares are;
+ * bought: confirmed buys only; buying: held by buys not confirmed yet; waiting: for the next buy or a move, moving included;
+ * kept: the stablecoin share; needsYou: a stopped transfer, one waiting for approval, or a failed buy nobody can
+ * tell the end of; untraced: the books don't say where it went. What was set aside, withdrawn or closed
+ * out is in taken alone.
+ */
+export const DepositSummary = z.object({
+  takenUsd: z.number(),
+  boughtUsd: z.number(),
+  buyingUsd: z.number(),
+  waitingUsd: z.number(),
+  keptUsd: z.number(),
+  needsYouUsd: z.number(),
+  untracedUsd: z.number(),
+});
+export type DepositSummary = z.infer<typeof DepositSummary>;
+
 export const Deposit = z.object({
   id: Id,
   chain: ChainKey,
@@ -1049,31 +1067,38 @@ export const Deposit = z.object({
   usdValue: Usd,
   simulated: z.boolean(),
   detectedAt: Iso,
+  /** In lists (the deposits page, the activity feed); left out when no strategy took from it or it has no price. */
+  summary: DepositSummary.optional(),
 });
 export type Deposit = z.infer<typeof Deposit>;
 
 /**
  * What became of one part of a deposit in a strategy's books (docs/CHAIN_LANES.md, "How a deposit flows"):
- * scheduled: on the lane it landed on, waiting for that lane's next buy; bought: spent by a buy; returned: a buy didn't go through
+ * scheduled: on the lane it landed on, waiting for that lane's next buy; buying: held by a buy not confirmed yet; bought: spent by a confirmed buy; returned: a buy didn't go through
  * and gave it back to the pot; held: owed to another lane, kept on the chain it landed on until it moves (a transfer planned but not
  * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
  * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
  * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed; withdrawn: sent off the wallet by a
- * withdrawal the owner confirmed with the master password (ADR 0006).
+ * withdrawal the owner confirmed with the master password (ADR 0006); unsettled: a buy ended and nobody can tell whether its swap landed,
+ * so the owner checks it; untraced: the books don't say where it went on to. Money is followed to its end: what a buy gave back and a later
+ * buy spent is bought, and returned, arrived and refunded are said only of money still where that left it.
  */
 export const DepositPartStatus = z.enum([
   "scheduled",
+  "buying",
   "bought",
   "returned",
   "held",
   "in_transit",
   "stopped",
+  "unsettled",
   "arrived",
   "refunded",
   "cash",
   "ignored",
   "closed",
   "withdrawn",
+  "untraced",
 ]);
 export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
 
@@ -1424,7 +1449,7 @@ export type CloseTokenAccountsResult = z.infer<typeof CloseTokenAccountsResult>;
 export const CrossChainSettings = z.object({
   /** Execution of bridge operations. Off: the planner still previews, nothing is ever signed for a bridge. */
   enabled: z.boolean(),
-  /** A route whose bridge fee is above this share of the amount (percent) is refused. */
+  /** A route that costs more than this share of the amount (percent) is refused; a lane transfer's cost includes its network fee (ADR 0011). */
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),

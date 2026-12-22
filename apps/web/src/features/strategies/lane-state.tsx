@@ -1,5 +1,6 @@
 import { CHAINS, formatUnits, type Basket, type ChainKey, type LaneWait, type Strategy, type StrategyLane } from "@diversify/shared";
 import { CircleAlertIcon } from "lucide-react";
+import { Fragment } from "react";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { Progress } from "@/components/ui/progress";
@@ -8,7 +9,9 @@ import { useSettings } from "@/hooks/use-settings";
 import { useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { FeeChoices } from "./fee-choices";
 import { laneMoveGate } from "./lane-gate";
+import { LaneTransit } from "./lane-transit";
 import { owedKind, tokensPerChain } from "./lane-model";
 import { feeNeed } from "./network-fees";
 import { potProgress } from "./overview-model";
@@ -119,15 +122,21 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
                 />
               )}
               {held && <p className="text-xs text-muted-foreground tabular-nums">{held.text}</p>}
-              {(lane.inTransitUsd ?? 0) > 0 && (
-                <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) })}</p>
-              )}
+              <LaneTransit
+                strategyId={strategy.id}
+                chain={lane.chain}
+                owed={lane.owed.length > 0}
+                plain={(lane.inTransitUsd ?? 0) > 0 ? t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) }) : null}
+              />
               {(lane.cashUsd ?? 0) > 0 && (
                 <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.cash", { usd: formatUsd(lane.cashUsd) })}</p>
               )}
               {wallet && <LaneGas lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} />}
               {lane.owed.map((wait) => (
-                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
+                <Fragment key={`${wait.from.chain}:${wait.from.coin}`}>
+                  <OwedLine wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
+                  {movesOn && <FeeChoices strategy={strategy} chain={lane.chain} wait={wait} />}
+                </Fragment>
               ))}
             </li>
           );

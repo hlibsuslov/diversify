@@ -43,11 +43,12 @@ test("the strategy shows its proposal, and its own switch holds its moves", asyn
   await expect(strategy.getByRole("region", { name: t("strategies.laneProposal.notice") })).toBeVisible();
 
   await strategy.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
-  const lanesSwitch = strategy.getByRole("switch", { name: t("strategies.laneSwitch.label") });
-  await expect(lanesSwitch).toBeChecked();
-  await lanesSwitch.click();
+  const move = strategy.getByRole("radio", { name: t("strategies.send.move") });
+  const own = strategy.getByRole("radio", { name: t("strategies.send.own") });
+  await expect(move).toBeChecked();
+  await own.click();
   await expect(page.getByText(t("strategies.laneSwitch.off"))).toBeVisible();
-  await expect(lanesSwitch).not.toBeChecked();
+  await expect(own).toBeChecked();
 
   await strategy.getByRole("tab", { name: t("strategies.dialog.tabOverview") }).click();
   await expect(strategy.getByTestId("lane-moves")).toHaveText(t("strategies.laneMoves.strategyOff"));

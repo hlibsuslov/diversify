@@ -5,6 +5,7 @@ import type { Store } from "../db/store.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { LANE_QUOTE_MAX_AGE_MS, relayMoveOf } from "./bridge-relay.ts";
 import type { EventBus } from "./events.ts";
+import { originGasUsd, type OriginGasDeps } from "./lane-gas.ts";
 import { laneCapRefusal } from "./lane-funder.ts";
 
 /** Within this of its order's deadline a quote counts as expired (the stepper's send margin). */
@@ -24,6 +25,8 @@ export interface LaneApprovalDeps {
   store: Store;
   config: Pick<Config, "allowLive">;
   bus: Pick<EventBus, "log">;
+  chains: OriginGasDeps["chains"];
+  prices: OriginGasDeps["prices"];
   now?: () => number;
 }
 
@@ -85,6 +88,9 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
     const source = store.getWallet(op.sourceWalletId);
     const dest = store.getWallet(op.destWalletId);
     if (!source || !dest) throw new LaneApprovalError(409, "quote_refused", "A wallet of this transfer is gone");
+    // The owner approves a cost within the limit, network fee included, as the funder and the signer count it.
+    const ownGasUsd = await originGasUsd(deps, op.sourceChain, op.sourceAsset);
+    if (ownGasUsd === null) throw new LaneApprovalError(503, "fee_unknown", "The network fee can't be read right now: try again in a minute");
     const verdict = await verifyRelayQuote(lane.quote.raw, {
       ...relayMoveOf({
         sourceChain: op.sourceChain,
@@ -96,6 +102,7 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
         destAddress: dest.address,
       }),
       maxFeePct: before.cc.maxBridgeFeePct,
+      ownGasUsd,
       now: Math.floor(now / 1000),
     });
     if (!verdict.ok && verdict.code !== "expired") {

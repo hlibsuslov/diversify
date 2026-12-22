@@ -18,7 +18,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { getBridgeOp, listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
+import { getBridgeOp, listBridgeOps, publicBridgeOp, usualTransferSec } from "../db/bridge-store.ts";
 import { BridgeError } from "../engine/bridge.ts";
 import { approveLaneProposal, LaneApprovalError } from "../engine/lane-approval.ts";
 import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
@@ -92,12 +92,19 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
 
   // Filters apply before the list's row cap, so an old operation still open is never cut off by newer finished ones.
   const ListQuery = z.object({ open: z.enum(["true", "false"]).optional(), strategyId: z.string().min(1).max(100).optional() });
-  r.get("/api/crosschain/bridges", { schema: { querystring: ListQuery, response: { 200: BridgeOpList } } }, async (req) =>
-    listBridgeOps(app.store, {
+  r.get("/api/crosschain/bridges", { schema: { querystring: ListQuery, response: { 200: BridgeOpList } } }, async (req) => {
+    const usual = new Map<string, number | null>(); // one read per route, not per transfer
+    return listBridgeOps(app.store, {
       ...(req.query.open === "true" ? { states: BRIDGE_STATES.filter((s) => !BRIDGE_TERMINAL.includes(s)) } : {}),
       ...(req.query.strategyId ? { strategyId: req.query.strategyId } : {}),
-    }).map(publicBridgeOp),
-  );
+    }).map((op) => {
+      const view = publicBridgeOp(op);
+      if (op.kind !== "lane") return view;
+      const route = `${op.sourceChain}>${op.destChain}`;
+      if (!usual.has(route)) usual.set(route, usualTransferSec(app.store, op.sourceChain, op.destChain));
+      return { ...view, usualSec: usual.get(route) ?? undefined };
+    });
+  });
 
   r.get("/api/crosschain/bridges/:id", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     const op = getBridgeOp(app.store, req.params.id);

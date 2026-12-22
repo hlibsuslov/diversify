@@ -400,6 +400,20 @@ export function insertLaneApproval(
 /** What a lane transfer writes into `credits.batch_id` of the credits it consumes: the way back from FAILED, and the sum its amount is checked against. */
 export const laneBatchId = (opId: string): string => `lane:${opId}`;
 
+/** How long the last live lane transfers of a route took from approval to arrival, median seconds; null when none has arrived. */
+export function usualTransferSec(store: Store, from: ChainKey, to: ChainKey): number | null {
+  const rows = store.db
+    .prepare(
+      `SELECT (julianday(c.created_at) - julianday(b.approved_at)) * 86400 sec FROM bridge_ops b
+       JOIN credits c ON c.transferred_from = b.id AND c.wallet_id = b.dest_wallet_id
+       WHERE b.kind = 'lane' AND b.mode = 'live' AND b.source_chain = ? AND b.dest_chain = ? AND b.approved_at IS NOT NULL
+       ORDER BY c.created_at DESC LIMIT 20`,
+    )
+    .all(from, to) as { sec: number }[];
+  const sorted = rows.map((r) => r.sec).sort((a, b) => a - b);
+  return sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)]!) : null;
+}
+
 export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
   const tx = (t: BridgeTxRecord) => ({ label: t.label, hash: t.signed.hash, state: t.state });
   return {

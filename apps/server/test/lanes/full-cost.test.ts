@@ -1,0 +1,127 @@
+import type { Strategy } from "@diversify/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { verifyRelayQuote } from "../../src/chains/relay/checks.ts";
+import { listBridgeOps } from "../../src/db/bridge-store.ts";
+import { SourceRefusal } from "../../src/engine/bridge-cctp.ts";
+import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
+import { approveLaneProposal } from "../../src/engine/lane-approval.ts";
+import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { originGasUsd } from "../../src/engine/lane-gas.ts";
+import { planDeposit } from "../../src/engine/planner.ts";
+import { expectedFor, fixture } from "../relay/fixtures.ts";
+import { ethUsdc, FakeRelay, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+import { depositOf } from "./rig.ts";
+
+// The bridge fee limit covers everything a move costs: what the quote keeps and the network fee the source wallet pays (ADR 0011).
+
+describe("the quote check", () => {
+  const f = fixture("ethereum-usdt-to-bsc-usdc-10");
+  const gas = Number((f.response as { fees: { gas: { amountUsd: string } } }).fees.gas.amountUsd);
+  const quoteCost = async () => {
+    const v = await verifyRelayQuote(f.response, expectedFor(f, { maxFeePct: 0.0001 }));
+    if (v.ok) throw new Error("expected a refusal");
+    return v;
+  };
+
+  it("counts the network fee the quote itself names", async () => {
+    const { costPct } = await quoteCost();
+    // $10 moves, so a dollar is 10%: without the fee the same quote costs that much less.
+    const bare = (costPct ?? 0) - gas * 10;
+    expect(bare).toBeGreaterThan(0);
+    expect(await verifyRelayQuote(f.response, expectedFor(f, { maxFeePct: bare + (gas * 10) / 2 }))).toMatchObject({ ok: false, code: "fee_over_limit" });
+    expect((await verifyRelayQuote(f.response, expectedFor(f, { maxFeePct: (costPct ?? 0) + 0.001 }))).ok).toBe(true);
+  });
+
+  it("takes our own estimate where it is the larger, and refuses a fee that is not a number", async () => {
+    const { costPct } = await quoteCost();
+    const roomy = { maxFeePct: (costPct ?? 0) + 0.001 };
+    expect(await verifyRelayQuote(f.response, expectedFor(f, { ...roomy, ownGasUsd: gas + 0.01 }))).toMatchObject({ ok: false, code: "fee_over_limit" });
+    const ok = await verifyRelayQuote(f.response, expectedFor(f, { ...roomy, ownGasUsd: gas / 2 }));
+    expect(ok).toMatchObject({ ok: true, networkFeeUsd: gas });
+    expect((await verifyRelayQuote(f.response, expectedFor(f, { ...roomy, ownGasUsd: Number.NaN }))).ok).toBe(false);
+  });
+});
+
+describe("a lane transfer", () => {
+  let w: LaneWorld;
+  let relay: FakeRelay;
+  let clock = 0;
+  /** What the source chain's coin fee is worth, USD, or null: can't be read. */
+  let gasUsd: number | null = 0;
+  const store = () => w.rig.app.store;
+  const funder = () =>
+    new LaneFunder({
+      store: store(),
+      prices: w.rig.app.prices,
+      chains: w.rig.app.chains,
+      scheduler: w.rig.app.scheduler,
+      vault: { unlocked: true },
+      bus: w.rig.app.bus,
+      config: { allowLive: true },
+      relay,
+      now: () => clock,
+    });
+
+  beforeEach(async () => {
+    w = await laneWorld();
+    relay = new FakeRelay();
+    clock = Date.now();
+    gasUsd = 0;
+    const real = vi.mocked(w.rig.app.prices.valueUsd).getMockImplementation()!;
+    vi.mocked(w.rig.app.prices.valueUsd).mockImplementation(async (chain, asset, amount) => (asset === "native" ? gasUsd : real(chain, asset, amount)));
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(40))); // $16 owed: the limit is 8 cents
+  });
+  afterEach(() => w.rig.close());
+
+  it("waits when the network fee takes it over the limit, and says the full cost", async () => {
+    gasUsd = 0.07; // and the quote keeps 0.1%, 1.6 cents
+    await funder().tick();
+    expect(listBridgeOps(store())).toHaveLength(0);
+    const s = (await w.rig.call<Strategy>("GET", `/api/strategies/${w.strategy.id}`)).body;
+    expect(store().getKv(`lane-waits:${s.id}`)).toMatchObject({
+      [Object.keys(store().getKv<object>(`lane-waits:${s.id}`)!)[0]!]: { wait: { code: "fee", costUsd: expect.closeTo(0.086, 5) } },
+    });
+    gasUsd = 0.05;
+    clock += 11 * 60_000;
+    expect(await funder().tick()).toMatchObject([{ outcome: "started" }]);
+    expect(listBridgeOps(store())[0]?.plan.lane?.quote.networkFeeUsd).toBe(0.05);
+  });
+
+  it("asks for no quote while the network fee can't be read: unknown is not free", async () => {
+    gasUsd = null;
+    expect(await funder().tick()).toMatchObject([{ outcome: "waiting", reason: expect.stringMatching(/network fee.*can't be read/) }]);
+    expect(relay.asked).toHaveLength(0);
+    vi.mocked(w.rig.app.prices.valueUsd).mockResolvedValue(1);
+    const broken = { get: () => ({ estimateSwapFee: () => Promise.reject(new Error("rpc")) }) } as never;
+    expect(await originGasUsd({ chains: broken, prices: w.rig.app.prices }, "ethereum", ethUsdc())).toBeNull();
+  });
+
+  it("can't be approved by the owner over the limit either; a fee that can't be read keeps the proposal", async () => {
+    store().db.prepare("DELETE FROM lane_approvals").run();
+    expect(await funder().tick()).toMatchObject([{ outcome: "proposed" }]);
+    const op = listBridgeOps(store())[0]!;
+    const { chains, prices, bus } = w.rig.app;
+    const approve = () =>
+      approveLaneProposal({ store: store(), config: { allowLive: true }, bus, chains, prices, now: () => clock }, op.id, op.planHash, "o", null);
+    gasUsd = null;
+    await expect(approve()).rejects.toMatchObject({ code: "fee_unknown" });
+    expect(listBridgeOps(store())[0]?.state).toBe("PLANNED");
+    gasUsd = 0.07;
+    await expect(approve()).rejects.toMatchObject({ code: "quote_refused" });
+    expect(listBridgeOps(store())[0]?.state).toBe("FAILED");
+  });
+
+  it("is held to it again before the signature: over it nothing is signed, unread it is only tried again", async () => {
+    expect(await funder().tick()).toMatchObject([{ outcome: "started" }]);
+    const op = listBridgeOps(store())[0]!;
+    const adapter = new RelayBridgeAdapter({ store: store(), chains: w.rig.app.chains, client: relay, prices: w.rig.app.prices, now: () => clock });
+    const next = () => adapter.nextSourceTx(op, { source: w.eth.address, dest: w.bsc.address } as never);
+    expect((await next())?.label).toBe("approve");
+    gasUsd = 0.07;
+    await expect(next()).rejects.toThrow(SourceRefusal);
+    gasUsd = null;
+    const unread = await next().catch((e: unknown) => e);
+    expect(unread).toBeInstanceOf(Error);
+    expect(unread).not.toBeInstanceOf(SourceRefusal);
+  });
+});

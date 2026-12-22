@@ -27,6 +27,7 @@ import { deliveryTargets } from "./lane-model";
 import { LaneMap } from "./lane-map";
 import { LaneMoves } from "./lane-moves";
 import { LaneProposalNotice } from "./lane-proposal";
+import { LaneStuckNotice } from "./lane-transit";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyLabel, nextBuyShape, potProgress, strategyActivity } from "./overview-model";
@@ -194,6 +195,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
       <LaneState strategy={strategy} basket={basket} />
+      <LaneStuckNotice strategyId={strategy.id} />
       <LaneProposalNotice strategyId={strategy.id} />
       <LaneMoves strategy={strategy} />
       <StrategyTransfers strategy={strategy} />
