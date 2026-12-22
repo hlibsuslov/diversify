@@ -1,5 +1,6 @@
-import type { AssetReadinessState, SplitPreview, StrategyReadiness } from "@diversify/shared";
+import { CASH, type AssetReadinessState, type SplitPreview, type StrategyReadiness } from "@diversify/shared";
 import type { FinancialState } from "@/components/common/financial-status";
+import { shortMiddle } from "@/lib/format";
 
 type SplitRow = Pick<SplitPreview["rows"][number], "token" | "symbol" | "nextShareBps">;
 
@@ -14,6 +15,10 @@ export function nextBuyShape<R extends SplitRow>(rows: readonly R[]): { bought: 
   const equalBps = first !== undefined && last !== undefined && bought.length > 1 && first - last <= 1 ? Math.round(10_000 / bought.length) : null;
   return { bought, equalBps };
 }
+
+/** A row of the next buy by name. The stablecoin share is a word of the panel's, never the basket's internal token id. */
+export const nextBuyLabel = (row: Pick<SplitRow, "token" | "symbol">, stablecoins: string): string =>
+  row.token === CASH ? stablecoins : (row.symbol ?? shortMiddle(row.token));
 
 /**
  * How each readiness state reads as a status: normal waiting (the pot filling up, the market closed, a later batch) in calm

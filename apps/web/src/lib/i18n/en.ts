@@ -3239,7 +3239,7 @@ export const en = {
     },
     crossChain: {
       title: "Cross-chain",
-      desc: "Move USDC between chains with Circle's CCTP. Off by default.",
+      desc: "Move stablecoins between your own wallets on different chains. Strategy moves go through Relay.",
       on: "On",
       off: "Off",
       enable: "Allow bridging USDC",

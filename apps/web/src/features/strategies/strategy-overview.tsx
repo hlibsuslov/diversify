@@ -29,7 +29,7 @@ import { LaneMoves } from "./lane-moves";
 import { LaneProposalNotice } from "./lane-proposal";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
-import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
+import { nextBuyLabel, nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StockPolicyLine } from "./stock-policy-line";
 import { StrategyHealth } from "./strategy-health";
 import { StrategyTransfers } from "./strategy-transfers";
@@ -280,7 +280,8 @@ function NextBuy({
               <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
                 {bought.slice(0, 3).map((r) => (
                   <span key={r.token}>
-                    <span className="font-medium text-foreground">{r.symbol ?? shortMiddle(r.token)}</span> {formatPct(r.nextShareBps / 100, { digits: 0 })}
+                    <span className="font-medium text-foreground">{nextBuyLabel(r, t("baskets.bar.stablecoins"))}</span>{" "}
+                    {formatPct(r.nextShareBps / 100, { digits: 0 })}
                   </span>
                 ))}
                 {bought.length > 3 && <span>{t("strategies.cards.more", { count: bought.length - 3 })}</span>}
