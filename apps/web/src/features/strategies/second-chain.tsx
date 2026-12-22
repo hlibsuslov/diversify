@@ -24,7 +24,7 @@ export interface Gaining {
 }
 
 /** What to do once the save is through: `turnedOff` is the server's list of strategies whose moves the edit switched off. */
-export type AfterSave = (saved: unknown) => Promise<void>;
+export type AfterSave = (saved: Pick<Strategy, "movesTurnedOff">) => Promise<void>;
 
 /**
  * The one question before a save gives a strategy its second chain: who carries money there. `ask` resolves null on Cancel, so the
@@ -59,8 +59,7 @@ export function useSecondChain() {
     if (on === null) return null;
     if (!on) for (const { strategy } of gaining) await toggle.mutateAsync({ id: strategy.id, on: false });
     return async (saved) => {
-      // Absent from a server that doesn't report it.
-      const turnedOff = (saved as { movesTurnedOff?: { strategyId: string; name: string }[] }).movesTurnedOff ?? [];
+      const turnedOff = saved.movesTurnedOff ?? [];
       const known = new Set(gaining.map((g) => g.strategy.id));
       const failed: string[] = [];
       // The save is done: a switch that won't turn on leaves moves off, which is said rather than thrown.

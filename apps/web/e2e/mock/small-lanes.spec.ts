@@ -59,6 +59,7 @@ test("a sum the fee limit holds says why and offers the three ways out", async (
   await dialog.getByRole("link", { name: t("strategies.feeWait.raise", { pct: "1.0%" }) }).press("Enter");
   const field = page.locator("#cc-fee");
   await expect(field).toBeFocused();
+  await expect(field).toBeInViewport();
   await expect(field).toHaveValue("1");
   await expect(page.getByText(t("settings.crossChain.maxFeeFor", { pct: "1.0%", usd: "$3.00" }))).toBeVisible();
 });

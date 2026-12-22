@@ -1919,7 +1919,7 @@ export const uk: typeof en = {
     },
   },
   baskets: {
-    sameCompany: { text: "{symbol} у мережі {chain}: та сама компанія ({who}), близько {cost} за купівлю, друга мережа не потрібна.", use: "Взяти {symbol}" },
+    sameCompany: { text: "{symbol} у мережі {chain}: та сама компанія ({who}), {cost} за купівлю, друга мережа не потрібна.", use: "Взяти {symbol}" },
     finder: {
       trigger: "Знайти актив",
       title: "Знайти актив",
