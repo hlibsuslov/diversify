@@ -1,3 +1,4 @@
+import { markOwn } from "@/features/live/own-actions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BridgeOp, BridgeOpResolve } from "@diversify/shared";
 import { transferPhase } from "@/features/activity/transfer-model";
@@ -24,8 +25,10 @@ export function useResolveTransfer() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: ({ id, ...body }: { id: string } & Omit<BridgeOpResolve, "confirm">) =>
-      api.post<BridgeOp>(`/crosschain/bridges/${encodeURIComponent(id)}/resolve`, { ...body, confirm: true }),
+    mutationFn: ({ id, ...body }: { id: string } & Omit<BridgeOpResolve, "confirm">) => {
+      markOwn(`move:${id}`);
+      return api.post<BridgeOp>(`/crosschain/bridges/${encodeURIComponent(id)}/resolve`, { ...body, confirm: true });
+    },
     // Also after a refusal: "the transfer moved" means the list on screen is out of date.
     onSettled: () =>
       Promise.all([

@@ -44,3 +44,10 @@ test("a deposit row says where it went and keeps its dollar value on a phone", a
   await expect(row).toContainText("$40.00");
   await expect(row).toContainText("waiting");
 });
+
+test("a move that needs the owner still says so after a reload, while it is unresolved", async ({ page }) => {
+  await page.goto("/?mock=move-stuck");
+  await expect(page.getByTestId("lane-stuck-notice")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("lane-stuck-notice")).toBeVisible();
+});

@@ -1,3 +1,4 @@
+import { coinText } from "./coin-text.ts";
 import {
   BRIDGE_TRANSITIONS,
   CHAINS,
@@ -297,7 +298,12 @@ export class BridgeEngine {
       plan,
       createdBy: by,
     });
-    this.deps.bus.log("warn", "bridge.planned", `Bridge planned: ${amount} USDC base units ${src.chain} → ${dst.chain} (${speed})`, { operationId: op.id, by });
+    this.deps.bus.log(
+      "warn",
+      "bridge.planned",
+      `Bridge planned: ${coinText(this.store, src.chain, sourceAsset, amount)} ${src.chain} → ${dst.chain} (${speed})`,
+      { operationId: op.id, by },
+    );
     return op;
   }
 
@@ -528,7 +534,12 @@ export class BridgeEngine {
         if (err instanceof TurnTimeoutError) return this.wait(op, "Waiting: the source wallet's free balance could not be read in time", 60_000);
         throw err;
       }
-      if (short !== null) return this.wait(op, `Waiting: only ${short} of ${op.amount} USDC base units are free on the source wallet`, 60_000);
+      if (short !== null)
+        return this.wait(
+          op,
+          `Waiting: only ${coinText(this.store, op.sourceChain, op.sourceAsset, short)} of ${coinText(this.store, op.sourceChain, op.sourceAsset, op.amount)} are free on the source wallet`,
+          60_000,
+        );
     }
     await this.signNextSource(op);
   }
@@ -557,7 +568,7 @@ export class BridgeEngine {
     if (short === null) return;
     throw new BridgeError(
       "not_free",
-      `Only ${short} USDC base units are free on the source wallet (the rest is claimed by strategy pots, open trades or other bridges); ${amount} were asked`,
+      `Only ${coinText(this.store, wallet.chain, asset, short)} are free on the source wallet (the rest is claimed by strategy pots, open trades or other bridges); ${coinText(this.store, wallet.chain, asset, amount)} were asked`,
       "Bridge less, or wait for the claims to clear. Another strategy's money is never moved.",
     );
   }
@@ -830,7 +841,12 @@ export class BridgeEngine {
     if (!e) {
       this.move(op, from, { state: "REQUOTE_REQUIRED", note: "The purchase is gone; the USDC is on the destination wallet" }, "warn");
     } else if (e.status === "confirmed") {
-      this.move(op, from, { state: "SETTLED", note: `Bought: ${e.actualOut ?? "?"} base units`, nextCheckAt: 0 }, "warn");
+      this.move(
+        op,
+        from,
+        { state: "SETTLED", note: e.actualOut && e.assetOut ? `Bought: ${coinText(this.store, e.chain, e.assetOut, e.actualOut)}` : "Bought", nextCheckAt: 0 },
+        "warn",
+      );
     } else if (e.status === "failed" || e.status === "skipped" || e.status === "cancelled") {
       this.move(
         op,

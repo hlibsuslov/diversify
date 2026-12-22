@@ -297,7 +297,7 @@ function StatusLeg({
 }) {
   const t = useT();
   const hash = leg.forward?.txHash ?? leg.execution.txHash;
-  const received = leg.received !== null ? formatUnits(leg.received, targetDecimals ?? 0, 6) : null;
+  const received = leg.received !== null && targetDecimals !== null ? formatUnits(leg.received, targetDecimals, 6) : null;
   return (
     <li className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">

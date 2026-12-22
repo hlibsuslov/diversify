@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { isClosed } from "../engine/lifecycle.ts";
 import { NATIVE, normalizeAsset, Preflight, Run, RunConfirmRequest, RunPrepareRequest, type Blocker, type RunBounds } from "@diversify/shared";
@@ -113,7 +114,7 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
     if (c.shortfall !== null && c.shortfall !== "0") {
       blockers.push({
         code: "pot_exceeds_balance",
-        message: `The pots on this wallet claim ${c.claimed} of ${c.asset} but it holds ${c.balance} (base units)`,
+        message: `The pots on this wallet claim ${coinText(app.store, w.chain, c.asset, c.claimed)} but it holds ${coinText(app.store, w.chain, c.asset, c.balance ?? "0")}`,
         nextAction: "Run get_reconciliation and let the owner decide before spending; no run should plan on money that isn't there.",
       });
     }
@@ -314,7 +315,7 @@ function splitChange(confirmed: Run["legs"], plan: BatchPlan): string | null {
   for (const [token, w] of was) {
     const n = now.get(token);
     if (!n) return `${token} would no longer be bought or kept`;
-    if (n.amount !== w.amount) return `${token} would now get ${n.amount} instead of ${w.amount} (base units)`;
+    if (n.amount !== w.amount) return `${token} would now get a different amount than the one confirmed`;
     if (n.kept !== w.kept) return `${token} would now be ${n.kept ? "kept" : "bought"} instead of ${w.kept ? "kept" : "bought"}`;
   }
   for (const token of now.keys()) if (!was.has(token)) return `the plan would now also include ${token}`;

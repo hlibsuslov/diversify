@@ -9,6 +9,25 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (notifications)
+
+- **One pop-up per operation.** A deposit (several at once share one), a finished batch (what was bought, not each buy), money that
+  arrived on the other chain or came back, and failures in the error catalog's words with where to fix them. A move waiting for your
+  approval keeps its pop-up until handled and opens from it. "View" opens that very item. Nothing is repeated by a reload or a second
+  tab, and what you just did on screen is not announced back.
+- Closing a strategy and converting never print raw base units for a coin whose decimals are unknown; the server's refusals and
+  a move's notes give amounts with the coin too.
+- "View" is a quiet button (only "Review" and a fix are filled); on a wide screen pop-ups are wider and sit at the bottom right,
+  clear of page actions.
+- The chain filter of Activity finds a buy under the chain it was bought on.
+
+### Added (moves in Activity)
+
+- **A move between chains is its own row in Activity**, where it happened: from and to, sent and received, what it cost, its state and
+  how long it took; opened, its steps with times, both transactions and links to the deposit and the buy (and back). A waiting one is
+  approved from the row. A "Moves between chains" filter. Money arriving from your own other chain is no longer listed, announced or
+  counted as a deposit (panel, Home, Telegram, MCP).
+
 ### Fixed (notifications)
 
 - **A deposit is never announced in raw base units** ("5000000000000000000"): the pop-up gets the coin and its decimals, and a token

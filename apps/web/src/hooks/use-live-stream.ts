@@ -3,9 +3,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { Settings, StreamEvent } from "@diversify/shared";
-import { depositLine } from "@/features/live/toast-model";
+import { createNotifier } from "@/features/live/notify";
+import { wasOwn } from "@/features/live/own-actions";
 import { tNow } from "@/lib/i18n";
-import { serverText } from "@/lib/i18n/server-text";
 import { qk } from "@/lib/query-keys";
 
 export type StreamStatus = "connecting" | "open" | "closed";
@@ -41,7 +41,7 @@ export function useLiveStream() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const seenFailures = new Set<string>();
+    const notify = createNotifier(qc, navigate);
     const source = new EventSource("/api/stream");
     source.onopen = () => setStatus("open");
     source.onerror = () => {
@@ -63,27 +63,20 @@ export function useLiveStream() {
           void qc.invalidateQueries({ queryKey: qk.activityFeedAll });
           void qc.invalidateQueries({ queryKey: qk.overview });
           void qc.invalidateQueries({ queryKey: qk.wallets });
-          if (event.deposit.status !== "ignored") {
-            toast.info(event.deposit.simulated ? tNow("live.simulatedDeposit") : tNow("live.depositDetected"), {
-              description: depositLine(event.deposit, tNow),
-              action: { label: tNow("live.view"), onClick: () => void navigate("/activity") },
-            });
-          }
+          notify.deposit(event.deposit);
           break;
         }
         case "execution": {
           refreshAfterExecution(qc);
-          const ex = event.execution;
-          const key = `${ex.id}:${ex.attempts}`;
-          if (ex.status === "failed" && !seenFailures.has(key)) {
-            seenFailures.add(key);
-            toast.error(tNow("live.executionFailed"), {
-              description: serverText(ex.error) ?? tNow("live.seeActivity"),
-              action: { label: tNow("live.view"), onClick: () => void navigate("/activity?type=failed") },
-            });
-          }
+          notify.execution(event.execution);
           break;
         }
+        case "move":
+          void qc.invalidateQueries({ queryKey: qk.bridges });
+          void qc.invalidateQueries({ queryKey: qk.activityFeedAll });
+          void qc.invalidateQueries({ queryKey: qk.overview });
+          notify.move(event.move);
+          break;
         case "event":
           void qc.invalidateQueries({ queryKey: qk.eventsAll });
           if (/^(books|operation|reconcile|bridge)\./.test(event.event.type)) void qc.invalidateQueries({ queryKey: qk.books });
@@ -92,7 +85,7 @@ export function useLiveStream() {
           const prev = qc.getQueryData<Settings>(qk.settings);
           qc.setQueryData<Settings>(qk.settings, (old) => (old ? { ...old, tradingMode: event.tradingMode, killSwitch: event.killSwitch } : old));
           void qc.invalidateQueries({ queryKey: qk.overview });
-          if (prev && prev.killSwitch !== event.killSwitch) {
+          if (prev && prev.killSwitch !== event.killSwitch && !wasOwn("kill")) {
             if (event.killSwitch) toast.warning(tNow("killSwitch.bannerTitle"), { description: tNow("live.heldUntilResume") });
             else toast.success(tNow("live.resumed"));
           }
@@ -102,6 +95,7 @@ export function useLiveStream() {
     };
     return () => {
       source.close();
+      notify.stop();
       setStatus("connecting");
     };
   }, [qc, navigate]);

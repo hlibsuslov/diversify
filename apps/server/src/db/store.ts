@@ -1333,6 +1333,7 @@ export class Store {
       depositId: str(r.deposit_id),
       sourceExecutionId: str(r.source_execution_id),
       convertedFrom: str(r.converted_from),
+      transferredFrom: str(r.transferred_from),
       asset: String(r.asset),
       amount: String(r.amount),
       note: str(r.note),
@@ -1377,7 +1378,7 @@ export class Store {
    * forward and withdrawal views list those events one by one.
    */
   activityFeed(q: {
-    type: "all" | "deposit" | "buy" | "forward" | "withdraw" | "failed";
+    type: "all" | "deposit" | "buy" | "move" | "forward" | "withdraw" | "failed";
     chain?: string | undefined;
     strategyId?: string | undefined;
     limit: number;
@@ -1386,12 +1387,13 @@ export class Store {
     const selects: string[] = [];
     const args: (string | number)[] = [];
     const add = (sql: string, params: string[]) => (selects.push(sql), args.push(...params));
-    const flat = q.type === "deposit" || q.type === "forward" || q.type === "withdraw";
+    const flat = q.type === "deposit" || q.type === "move" || q.type === "forward" || q.type === "withdraw";
 
     if (!flat) {
       const where = ["1 = 1"];
       const p: string[] = [];
-      if (q.chain) where.push("s.chain = ?"), p.push(q.chain);
+      // A lane's batch was bought on its own chain (the plan names it); any other on the strategy's.
+      if (q.chain) where.push("COALESCE(json_extract(b.plan, '$.lane'), s.chain) = ?"), p.push(q.chain);
       if (q.strategyId) where.push("b.strategy_id = ?"), p.push(q.strategyId);
       if (q.type === "failed")
         where.push(
@@ -1412,10 +1414,23 @@ export class Store {
         p.push(q.strategyId);
         if (q.type === "all") where.push(`NOT ${spent(true)}`), p.push(q.strategyId);
       } else if (q.type === "all") where.push(`NOT ${spent(false)}`);
+      // Money of the strategy's own from its other chain is the move's row, not a deposit (engine/lane-holds.ts). While it can't
+      // be told apart yet it is listed among everything, never among deposits.
+      where.push(q.type === "all" ? "(d.note IS NULL OR d.note NOT LIKE 'lane:%' OR d.note = 'lane:held')" : "(d.note IS NULL OR d.note NOT LIKE 'lane:%')");
       add(`SELECT 'deposit' AS kind, d.id AS id, d.detected_at AS at FROM deposits d WHERE ${where.join(" AND ")}`, p);
     }
 
-    if (q.type !== "deposit") {
+    if (q.type === "all" || q.type === "move" || q.type === "failed") {
+      // One that ended before anyone approved it (declined, expired) moved no money.
+      const where = ["NOT (o.state = 'FAILED' AND o.source_tx_hash IS NULL AND o.approved_by IS NULL)"];
+      const p: string[] = [];
+      if (q.chain) where.push("(o.source_chain = ? OR o.dest_chain = ?)"), p.push(q.chain, q.chain);
+      if (q.strategyId) where.push("o.strategy_id = ?"), p.push(q.strategyId);
+      if (q.type === "failed") where.push("o.state IN ('FAILED', 'RECOVERY_REQUIRED', 'REQUOTE_REQUIRED')");
+      add(`SELECT 'move' AS kind, o.id AS id, COALESCE(o.approved_at, o.created_at) AS at FROM bridge_ops o WHERE ${where.join(" AND ")}`, p);
+    }
+
+    if (q.type !== "deposit" && q.type !== "move") {
       const where = ["1 = 1"];
       const p: string[] = [];
       if (q.chain) where.push("e.chain = ?"), p.push(q.chain);
@@ -1653,11 +1668,12 @@ export interface BatchRow {
 }
 export interface BatchCreditRow extends CreditRow {
   sourceExecutionId: string | null;
+  transferredFrom: string | null;
   note: string | null;
 }
 /** A timeline entry before it is loaded: what it is and when it happened. */
 export interface FeedRef {
-  kind: "batch" | "deposit" | "execution";
+  kind: "batch" | "deposit" | "execution" | "move";
   id: string;
   at: string;
 }

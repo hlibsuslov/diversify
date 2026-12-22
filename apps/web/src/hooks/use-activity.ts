@@ -1,3 +1,4 @@
+import { markOwn } from "@/features/live/own-actions";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ActivityTrace, Deposit, DepositSplit, Execution, ExecutionStatus, ChainKey } from "@diversify/shared";
 import { api } from "@/lib/api";
@@ -61,7 +62,10 @@ export function useSimulateDeposit() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: (v: { walletId: string; asset: string; amount: string }) => api.post<Deposit>("/deposits/simulate", v),
+    mutationFn: (v: { walletId: string; asset: string; amount: string }) => {
+      markOwn("simulate");
+      return api.post<Deposit>("/deposits/simulate", v);
+    },
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.depositsAll }),

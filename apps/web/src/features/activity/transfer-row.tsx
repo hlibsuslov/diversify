@@ -34,7 +34,7 @@ const providerName = (op: BridgeOp) => {
 };
 
 /** Where the money goes: the source chain's mark and the destination's, one over the other's corner. */
-function RouteMark({ from, to }: { from: ChainKey; to: ChainKey }) {
+export function RouteMark({ from, to }: { from: ChainKey; to: ChainKey }) {
   return (
     <span className="relative flex size-10 shrink-0" aria-hidden="true">
       <ChainIcon chain={from} size={26} className="absolute top-0 left-0 rounded-full ring-2 ring-background" />

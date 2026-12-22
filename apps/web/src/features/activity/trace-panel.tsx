@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { ArrowDownToLineIcon, ArrowUpRightIcon, FuelIcon, Undo2Icon, WalletIcon } from "lucide-react";
 import {
   batchHealth,
@@ -239,7 +240,13 @@ function SourceRow({ source: s, chain, lookups }: { source: TraceSource; chain: 
       main={
         <>
           <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          <span className="text-muted-foreground">{t(`activity.trace.src.${s.kind}`)}</span>
+          {s.moveId ? (
+            <Link to={`/activity?open=${s.moveId}`} className="rounded-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+              {t("activity.move.fromMove")}
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">{t(`activity.trace.src.${s.kind}`)}</span>
+          )}
           <TokenAmount chain={chain} asset={s.asset} amount={s.amount} className="font-medium" />
         </>
       }

@@ -102,6 +102,7 @@ import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
+import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
 
 type Json = Record<string, any>;
@@ -170,6 +171,8 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+const scene = moveScene(flags);
+if (scene && !empty) applyMoveScene(db, scene);
 if (flags.has("small")) {
   seed.applySmallLanes(db.strategies, db.baskets);
   // The two-chain strategy never had an Ethereum wallet.
@@ -250,7 +253,7 @@ function assetInfo(chain: ChainKey, asset: string) {
 }
 
 // Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
-const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors") });
+const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors"), flags });
 
 function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
   const a = assetInfo(chain, assetIn);
@@ -692,7 +695,7 @@ route("POST", "/withdraw", ({ body }) => {
   const free = freeRaw > 0n ? freeRaw : 0n;
   if (BigInt(body.amount) > free) {
     const spend = body.spendCommitted as { password?: string } | undefined;
-    if (!spend) throw new MockHttpError(409, "committed_funds", `Only ${free} (base units) is free on this wallet; the rest is credited to strategies`);
+    if (!spend) throw new MockHttpError(409, "committed_funds", "Less than that is free on this wallet; the rest is credited to strategies");
     if (!spend.password || spend.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
     if (db.settings.tradingMode !== "live") throw new MockHttpError(409, "paper_mode", "A paper withdrawal can't take money credited to strategies");
   }
@@ -823,7 +826,7 @@ function convertPlan(body: Json): ConvertPreview {
       return leg;
     };
     if (!row || amount <= 0n) return refuse("nothing_free", `The wallet holds no free ${info.symbol}`);
-    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Only ${row.free} base units of ${info.symbol} are free; ${amount} was asked`);
+    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Less ${info.symbol} is free than was asked`);
     const feeUsd = MOCK_FEE_USD(chain) * (same ? 1 : 2);
     leg.feeUsd = feeUsd;
     leg.feePct = Math.round((feeUsd / Math.max(usd, 0.01)) * 10_000) / 100;
@@ -2322,7 +2325,11 @@ route("POST", "/deposits/simulate", ({ body }) => {
 });
 route("GET", "/deposits/:id/split", ({ params }) => {
   const d = find(db.deposits, params.id as string, "Deposit");
-  return db.splits[d.id] ?? { depositId: d.id, strategies: [] };
+  const moves = activity && db.bridges.filter((op) => activity.move(op).depositIds.includes(d.id));
+  return {
+    ...(db.splits[d.id] ?? { depositId: d.id, strategies: [] }),
+    moves: (moves ?? []).map(({ id, sourceChain, destChain }) => ({ id, sourceChain, destChain })),
+  };
 });
 
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -2899,5 +2906,7 @@ export function installMock() {
     }
   };
   window.EventSource = MockEventSource as unknown as typeof EventSource;
+  // Lets a browser check or a test send what the server would push.
+  (window as unknown as { __mockEmit: typeof emit }).__mockEmit = emit;
   console.info("[diversify] mock API enabled", [...flags]);
 }

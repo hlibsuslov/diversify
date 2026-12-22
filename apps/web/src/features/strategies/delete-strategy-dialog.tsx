@@ -101,7 +101,7 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
                   amounts: preview.data.pot
                     .map((p) => {
                       const d = decimals(p.asset);
-                      return `${d === null ? p.amount : formatUnits(p.amount, d)} ${p.symbol ?? ""}`.trim();
+                      return `${d === null ? t("strategies.close.unknownAmount") : formatUnits(p.amount, d)} ${p.symbol ?? ""}`.trim();
                     })
                     .join(", "),
                 })}

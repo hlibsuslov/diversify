@@ -176,7 +176,6 @@ function PlanLeg({
   const t = useT();
   const symbol = leg.symbol ?? shortMiddle(leg.asset, 4, 4);
   const target = plan.target.symbol ?? shortMiddle(plan.target.asset, 4, 4);
-  const decimals = leg.decimals ?? 0;
   const out = leg.receives !== null && plan.target.decimals !== null ? formatUnits(leg.receives, plan.target.decimals, 6) : null;
   const details = [
     leg.quote?.priceImpactBps != null ? t("convert.impact", { pct: percentText(leg.quote.priceImpactBps) }) : null,
@@ -192,9 +191,7 @@ function PlanLeg({
     <li className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
         <TokenIcon chain={chain} asset={leg.asset} symbol={leg.symbol} size="sm" />
-        <span className="flex-1 font-medium tabular-nums">
-          {formatUnits(leg.amount, decimals, 6)} {symbol}
-        </span>
+        <span className="flex-1 font-medium tabular-nums">{leg.decimals === null ? symbol : `${formatUnits(leg.amount, leg.decimals, 6)} ${symbol}`}</span>
         {leg.usdValue !== null && <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(leg.usdValue)}</span>}
       </div>
       {leg.check.ok ? (

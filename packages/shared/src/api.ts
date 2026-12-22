@@ -1,3 +1,4 @@
+import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
@@ -1089,6 +1090,11 @@ export const Deposit = z.object({
   usdValue: Usd,
   simulated: z.boolean(),
   detectedAt: Iso,
+  /**
+   * Money of the strategy's own arriving from its other chain, not a new deposit: it must never be announced or counted as one.
+   * `moveId` is the transfer it belongs to; null while a transfer is under way and this can't be told apart from a deposit yet.
+   */
+  lane: z.object({ moveId: z.string().nullable() }).optional(),
   /** In lists (the deposits page, the activity feed); left out when no strategy took from it or it has no price. */
   summary: DepositSummary.optional(),
 });
@@ -1156,7 +1162,12 @@ export const DepositAllocation = z.object({
 });
 export type DepositAllocation = z.infer<typeof DepositAllocation>;
 
-export const DepositSplit = z.object({ depositId: Id, strategies: z.array(DepositAllocation) });
+export const DepositSplit = z.object({
+  depositId: Id,
+  strategies: z.array(DepositAllocation),
+  /** The moves between chains that carried part of it. */
+  moves: z.array(z.object({ id: Id, sourceChain: ChainKey, destChain: ChainKey })).optional(),
+});
 export type DepositSplit = z.infer<typeof DepositSplit>;
 
 export const SimulateDeposit = z.object({
@@ -1697,6 +1708,8 @@ export const EventQuery = z.object({
 export type StreamEvent =
   | { type: "deposit"; deposit: Deposit }
   | { type: "execution"; execution: Execution }
+  /** A move between chains changed (read-only, as GET /api/crosschain/bridges gives it). */
+  | { type: "move"; move: BridgeOp }
   | { type: "event"; event: EventEntry }
   | { type: "state"; tradingMode: "paper" | "live"; killSwitch: boolean };
 
