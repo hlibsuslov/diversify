@@ -561,9 +561,7 @@ const MIGRATIONS: string[] = [
     checked_at INTEGER NOT NULL
   );
   `,
-  // v28: free. A migration that lands before this branch takes this place; once this has shipped, the next one is v30.
-  "",
-  // v29 (ADR 0014): the wallet pool. wallet_leases: which strategy has a wallet, from when until when (db/lease-store.ts; filled by
+  // v28 (ADR 0014): the wallet pool. wallet_leases: which strategy has a wallet, from when until when (db/lease-store.ts; filled by
   // syncLeases right after). One open exclusive lease per wallet. hd_indexes: the accounts of the recovery phrase ever given a wallet on a
   // chain, kept when a wallet is removed. An account below the highest one that has no wallet now may have had one: it counts as used.
   `

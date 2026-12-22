@@ -239,6 +239,157 @@ describe("when a wallet is free", () => {
   });
 });
 
+describe("where money is on its way to", () => {
+  it("the recipient of a withdrawal, a forward or a move that has not ended is not free", async () => {
+    const [a, b] = [await open("A"), await open("B")];
+    await close(b);
+    const free = () => freeWallets(app.store, "mock").some((w) => w.id === b.walletId);
+    expect(free()).toBe(true);
+    const e = app.store.insertExecution({
+      kind: "withdraw",
+      mode: "live",
+      status: "pending",
+      chain: "mock",
+      walletId: a.walletId,
+      assetIn: mUSD,
+      amountIn: "1",
+      toAddress: wallet(b).address.toUpperCase().replace("0X", "0x"),
+      params: {},
+    } as never)!;
+    const set = (kind: string, status: string, txs: unknown[] = []) =>
+      app.store.db.prepare("UPDATE executions SET kind = ?, status = ?, txs = ? WHERE id = ?").run(kind, status, JSON.stringify(txs), e.id);
+    // A buy that will be forwarded there, or pays there directly, counts from its plan on.
+    for (const kind of ["withdraw", "forward", "auto_buy", "manual_buy"])
+      for (const status of ["pending", "signed", "submitted", "held"]) {
+        set(kind, status);
+        expect(free(), `${kind} ${status}`).toBe(false);
+      }
+    expect((await use(b.walletId)).state).toBe("settling");
+    set("withdraw", "failed", [{ label: "transfer", state: "expired", signed: { hash: "0x02" } }]);
+    expect(free(), "sent, end unknown").toBe(false);
+    for (const [status, txs] of [
+      ["confirmed", []],
+      ["cancelled", []],
+      ["failed", [{ label: "transfer", state: "expired", neverLanded: true, signed: { hash: "0x02" } }]],
+    ] as const) {
+      set("withdraw", status, [...txs]);
+      expect(free(), status).toBe(true);
+    }
+
+    const op = insertBridgeOp(app.store, {
+      kind: "manual",
+      adapter: "relay",
+      sourceChain: "bsc",
+      destChain: "mock",
+      sourceWalletId: "elsewhere",
+      destWalletId: "unknown",
+      recipient: wallet(b).address,
+      sourceAsset: mUSD,
+      destAsset: mUSD,
+      amount: "1",
+      plan: {},
+      createdBy: "owner",
+    } as never);
+    app.store.db.prepare("UPDATE bridge_ops SET state = 'BRIDGE_PENDING' WHERE id = ?").run(op.id);
+    expect(free(), "a move").toBe(false);
+    app.store.db.prepare("UPDATE bridge_ops SET state = 'SETTLED' WHERE id = ?").run(op.id);
+    expect(free()).toBe(true);
+  });
+});
+
+describe("a strategy closed while a request about it waits for the network", () => {
+  /** Runs `then` once, inside the next call of a driver's or catalog's method. */
+  const during = (target: object, method: string, then: () => unknown) => {
+    const real = (target as Record<string, (...args: unknown[]) => unknown>)[method]!.bind(target);
+    let done = false;
+    vi.spyOn(target as Record<string, (...args: unknown[]) => unknown>, method).mockImplementation(async (...args: unknown[]) => {
+      if (!done) {
+        done = true;
+        await then();
+      }
+      return real(...args);
+    });
+  };
+  const row = (s: Strategy) => app.store.getStrategy(s.id)!;
+
+  it("an edit is refused: it stays archived and off, without a lease", async () => {
+    const [a, b] = [await open("A"), await open("B")];
+    await close(b);
+    await scan();
+    const { body } = await call<Strategy>("GET", `/api/strategies/${a.id}`);
+    during(app.chains.get("mock"), "getHead", () => close(a));
+    const res = await call("PUT", `/api/strategies/${a.id}`, {
+      name: "A",
+      enabled: true,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: body.allocation,
+      ...weekly,
+      walletId: b.walletId,
+    });
+    expect(res).toMatchObject({ status: 409, body: { error: "strategy_closed" } });
+    expect(row(a)).toMatchObject({ lifecycle: "archived", enabled: false, walletId: a.walletId });
+    expect([a, b].flatMap((s) => leasesOf(app.store.db, s.walletId)).filter((l) => l.releasedAt === null)).toEqual([]);
+    vi.restoreAllMocks();
+    await arrives(wallet(b), 5);
+    expect(pot(a)).toBe(0n);
+  });
+
+  it("money of its wallet is not put into it", async () => {
+    const a = await open("A");
+    await arrives(wallet(a), 5);
+    await call("POST", `/api/strategies/${a.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION });
+    const b = await open("B", { walletId: a.walletId });
+    during(app.chains.get("mock"), "getWalletBalances", () => close(b));
+    const res = await call("POST", `/api/strategies/${b.id}/fund`, { asset: mUSD, amount: "max", runNow: false });
+    expect(res).toMatchObject({ status: 409, body: { error: "strategy_closed" } });
+    expect(pot(b)).toBe(0n);
+  });
+
+  it("closing it twice at once closes it once", async () => {
+    const [a, other] = [await open("A"), await open("Other")];
+    await arrives(wallet(a), 5);
+    app.chains.mock.injectDeposit(wallet(a).address, "native", 10n ** 18n);
+    const send = () => call("POST", `/api/strategies/${a.id}/close`, { pot: { action: "send", to: wallet(other).address }, confirm: CLOSE_CONFIRMATION });
+    const both = await Promise.all([send(), send()]);
+    expect(both.map((r) => r.status).sort(), JSON.stringify(both.map((r) => r.body))).toEqual([200, 409]);
+  });
+
+  it("an edit of a basket deleted meanwhile is refused", async () => {
+    const mine = (await call<{ id: string }>("POST", "/api/baskets", { name: "Old", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] })).body.id;
+    during(app.catalog, "ensure", () => call("DELETE", `/api/baskets/${mine}`));
+    const res = await call("PUT", `/api/baskets/${mine}`, { name: "New", chain: "mock", items: [{ token: MOCK_TOKENS[2]!.address, weightBps: 10_000 }] });
+    expect(res.status, JSON.stringify(res.body)).toBe(404);
+  });
+});
+
+describe("when several wallets are free", () => {
+  it("the lowest without money on it comes first; when all hold some, the lowest", async () => {
+    const all = [await open("A"), await open("B"), await open("C")];
+    const [a, b, c] = all as [Strategy, Strategy, Strategy];
+    await arrives(wallet(a), 5);
+    // The fee coin is for the wallet's own fees: the next strategy uses it, so it is no reason to pass the wallet over.
+    app.chains.mock.injectDeposit(wallet(b).address, "native", 10n ** 17n);
+    await scan();
+    for (const s of all) await close(s);
+    const next = await open("D");
+    expect(next.walletId).toBe(b.walletId);
+    await close(next);
+    await arrives(wallet(b), 5);
+    await arrives(wallet(c), 5);
+    expect((await open("E")).walletId).toBe(a.walletId);
+  });
+
+  it("a balance that can't be read doesn't hold up the strategy", async () => {
+    const [a, b] = [await open("A"), await open("B")];
+    await arrives(wallet(a), 5);
+    await close(a);
+    await close(b);
+    vi.spyOn(app.chains.get("mock"), "getWalletBalances").mockRejectedValue(new Error("busy"));
+    expect((await open("C")).walletId).toBe(a.walletId);
+  });
+});
+
 describe("whose deposit it is", () => {
   it("one that arrives while the wallet is free is recorded, told once and never invested by the next strategy", async () => {
     const a = await open("A");

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CHAINS, destinationAddresses, normalizeAsset, type ChainKey, type WalletUse } from "@diversify/shared";
+import { CHAINS, destinationAddresses, NATIVE, normalizeAsset, type ChainKey, type WalletUse } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { leasesOf, openLeases, usedHdIndexes } from "../db/lease-store.ts";
 import type { Store, WalletRow } from "../db/store.ts";
@@ -23,9 +23,13 @@ const MAX_DERIVE_SKIPS = 20;
  * created by an older version keeps working.
  */
 const FIRST_INDEX = 1;
-/** How long a creation waits for the chain's head before the lease goes by block times instead. */
-const HEAD_TIMEOUT_MS = 4_000;
+/** How long a creation waits for the network: without a head the lease goes by block times, without a balance the wallet counts as empty. */
+const NETWORK_TIMEOUT_MS = 4_000;
 const OPEN_EXECUTION = "('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')";
+/** A move between chains counts from the moment it is approved (a strategy's: proposed, which already takes its credits). */
+const OPEN_MOVE = "state NOT IN ('SETTLED', 'DELIVERED', 'FAILED') AND NOT (state = 'PLANNED' AND kind != 'lane')";
+/** A token worth less than this left on a wallet is a rest of a trade, not money. */
+const HOLDS_MIN_USD = 1;
 
 export type WalletPoolErrorCode = "vault_locked" | "no_seed" | "not_seed_wallet" | "chain_disabled" | "no_free_index";
 
@@ -66,34 +70,43 @@ function hasOtherJob(store: Store, w: WalletRow): boolean {
   );
 }
 
+const ENDED = "('failed', 'skipped', 'cancelled')";
+
 /**
- * A withdrawal or forward that ended without proof that its transfer never landed. One of free money took no credits, so no repair
+ * A transfer, forward or manual buy that ended without proof that it never landed. One of free money took no credits, so no repair
  * settles it: the wallet stays out of the pool, and the owner can still give it to a strategy by name.
  */
-function hasUnprovenTransfer(store: Store, walletId: string): boolean {
-  const rows = store.db
+const isUnproven = (store: Store, id: string): boolean =>
+  spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id));
+
+/** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
+function isRecipient(store: Store, w: WalletRow): boolean {
+  const here = (address: string) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+  const sends = store.db
     .prepare(
-      "SELECT id FROM executions WHERE wallet_id = ? AND kind IN ('withdraw', 'forward') AND status IN ('failed', 'skipped', 'cancelled') AND txs != '[]'",
+      `SELECT id, to_address, status IN ${OPEN_EXECUTION} AS open FROM executions
+       WHERE chain = ? AND to_address IS NOT NULL AND (status IN ${OPEN_EXECUTION} OR (status IN ${ENDED} AND txs != '[]'))`,
     )
-    .all(walletId) as { id: string }[];
-  return rows.some(({ id }) => spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id)));
+    .all(w.chain) as { id: string; to_address: string; open: number }[];
+  const moves = store.db.prepare(`SELECT recipient FROM bridge_ops WHERE dest_chain = ? AND ${OPEN_MOVE}`).all(w.chain) as { recipient: string }[];
+  return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
 }
 
-/** Whether something on the wallet has not ended: strategies' money, a trade or transfer (or one nobody knows the end of), a held deposit. */
-export function isBusy(store: Store, walletId: string): boolean {
-  const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
+/** Whether something on the wallet, or on its way to it, has not ended: strategies' money, a trade, transfer or move, a held deposit. */
+export function isBusy(store: Store, w: WalletRow): boolean {
+  const any = (sql: string) => store.db.prepare(sql).get(w.id) !== undefined;
+  const ended = store.db
+    .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
+    .all(w.id) as { id: string }[];
   return (
     any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1") ||
     any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
     any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
-    // A move between chains, from the moment it is approved (a strategy's: proposed, which already takes its credits).
-    any(
-      `SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) AND state NOT IN ('SETTLED', 'DELIVERED', 'FAILED')
-        AND NOT (state = 'PLANNED' AND kind != 'lane') LIMIT 1`,
-    ) ||
-    unresolvedWithdrawals(store, walletId).length > 0 ||
-    unsettledBuys(store, walletId).length > 0 ||
-    hasUnprovenTransfer(store, walletId)
+    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) AND ${OPEN_MOVE} LIMIT 1`) ||
+    unresolvedWithdrawals(store, w.id).length > 0 ||
+    unsettledBuys(store, w.id).length > 0 ||
+    ended.some((e) => isUnproven(store, e.id)) ||
+    isRecipient(store, w)
   );
 }
 
@@ -101,9 +114,7 @@ export function isBusy(store: Store, walletId: string): boolean {
 export function freeWallets(store: Store, chain: ChainKey): WalletRow[] {
   return store
     .listWallets()
-    .filter(
-      (w) => w.chain === chain && w.enabled && isPoolWallet(w) && openLeases(store.db, w.id).length === 0 && !hasOtherJob(store, w) && !isBusy(store, w.id),
-    )
+    .filter((w) => w.chain === chain && w.enabled && isPoolWallet(w) && openLeases(store.db, w.id).length === 0 && !hasOtherJob(store, w) && !isBusy(store, w))
     .sort((a, b) => a.hdIndex! - b.hdIndex!);
 }
 
@@ -121,7 +132,7 @@ export function walletUse(store: Store, w: WalletRow): WalletUse {
         ? "leased"
         : !w.enabled || !isPoolWallet(w) || hasOtherJob(store, w)
           ? "outside"
-          : isBusy(store, w.id)
+          : isBusy(store, w)
             ? "settling"
             : "free";
   return {
@@ -194,51 +205,77 @@ function newWallet(app: App, chain: ChainKey, prefer?: number): WalletRow {
 }
 
 /**
- * The wallet of a new strategy on its own chain: the lowest account free on every chain it needs, so that they share one where possible,
- * else the lowest free here, else a new one.
+ * The wallet of a new strategy on its own chain: an account free on every chain it needs, so that they share one where possible, else one
+ * free here, else a new one. Each time one without money left on it goes first, then the lowest account.
  */
-export function takeWallet(app: App, chain: ChainKey, otherChains: readonly ChainKey[] = []): WalletRow {
+export function takeWallet(app: App, chain: ChainKey, otherChains: readonly ChainKey[], holding: LeaseFacts["holding"]): WalletRow {
   const free = freeWallets(app.store, chain);
-  const others = otherChains.map((c) => new Set(freeWallets(app.store, c).map((w) => w.hdIndex)));
-  return free.find((w) => others.every((o) => o.has(w.hdIndex))) ?? free[0] ?? newWallet(app, chain);
+  const others = otherChains.map((c) => new Map(freeWallets(app.store, c).map((w) => [w.hdIndex, w.id])));
+  const empty = (w: WalletRow) => !holding.has(w.id);
+  const shared = free.filter((w) => others.every((o) => o.has(w.hdIndex)));
+  return (
+    shared.find((w) => empty(w) && others.every((o) => !holding.has(o.get(w.hdIndex)!))) ?? free.find(empty) ?? shared[0] ?? free[0] ?? newWallet(app, chain)
+  );
 }
 
-/** The wallet of a lane: the strategy's own account when it is free on this chain, else the lowest free, else a new one (its account first). */
-export function takeLaneWallet(app: App, chain: ChainKey, index: number): WalletRow {
+/** The wallet of a lane: the strategy's own account when it is free on this chain, else the lowest free (one without money first), else a new one. */
+export function takeLaneWallet(app: App, chain: ChainKey, index: number, holding: LeaseFacts["holding"]): WalletRow {
   const free = freeWallets(app.store, chain);
-  return free.find((w) => w.hdIndex === index) ?? free[0] ?? newWallet(app, chain, index);
+  const empty = free.filter((w) => !holding.has(w.id));
+  const own = (w: WalletRow) => w.hdIndex === index;
+  return empty.find(own) ?? empty[0] ?? free.find(own) ?? free[0] ?? newWallet(app, chain, index);
 }
 
-/** Per chain, the first block whose deposits count for a lease taken now; missing for a chain that couldn't be asked. */
-export type LeaseHeights = ReadonlyMap<ChainKey, bigint>;
+/** What only the network knows about the wallets a lease may take, asked before the transaction that takes it (which can't wait). */
+export interface LeaseFacts {
+  /** Per chain, the first block whose deposits count for a lease taken now; missing for a chain that couldn't be asked (see leaseCovers). */
+  from: ReadonlyMap<ChainKey, bigint>;
+  /** Free wallets known to have tokens worth something left on them. The fee coin doesn't count: it pays the next strategy's fees. */
+  holding: ReadonlySet<string>;
+}
 
-/**
- * Asked before the transaction that leases (which can't wait for a network). Only of chains with a wallet that was scanned already: the
- * others start at the head by themselves. A chain that doesn't answer doesn't hold up the strategy: see leaseCovers.
- */
-export async function leaseHeights(app: App, chains: readonly ChainKey[]): Promise<LeaseHeights> {
-  const out = new Map<ChainKey, bigint>();
+/** Everything else is read again after this: the strategy, the basket and the free wallets may have changed while it waited. */
+export async function leaseFacts(app: App, chains: readonly ChainKey[]): Promise<LeaseFacts> {
+  const from = new Map<ChainKey, bigint>();
+  const holding = new Set<string>();
+  // A wallet never scanned starts at the head by itself, so a chain with none scanned isn't asked.
   const scanned = new Set(
     app.store
       .listWallets()
       .filter((w) => app.store.getCursor(w.id) !== null)
       .map((w) => w.chain),
   );
-  await Promise.all(
-    [...new Set(chains)]
-      .filter((c) => scanned.has(c) && app.chains.enabled(c))
-      .map(async (chain) => {
-        let timer: NodeJS.Timeout | undefined;
-        const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), HEAD_TIMEOUT_MS)));
-        try {
-          const head = await Promise.race([app.chains.get(chain).getHead(), late]);
-          if (head !== null) out.set(chain, head + 1n);
-        } catch {
-          // The lease goes by block times.
-        } finally {
-          clearTimeout(timer);
-        }
-      }),
-  );
-  return out;
+  const asked = [...new Set(chains)].filter((c) => app.chains.enabled(c));
+  const questions = asked.flatMap((chain) => {
+    const free = freeWallets(app.store, chain);
+    return [
+      ...(scanned.has(chain) ? [async () => void from.set(chain, (await app.chains.get(chain).getHead()) + 1n)] : []),
+      ...(free.length > 1 ? free.map((w) => async () => void ((await holdsMoney(app, w)) && holding.add(w.id))) : []),
+    ];
+  });
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, NETWORK_TIMEOUT_MS)));
+  // A question that fails or is late is left unanswered; the answers are copied, so a late one changes nothing.
+  await Promise.race([Promise.allSettled(questions.map((ask) => ask())), late]);
+  clearTimeout(timer);
+  return { from: new Map(from), holding: new Set(holding) };
+}
+
+/** Whether a token the wallet ever received or bought is still on it and worth something. */
+async function holdsMoney(app: App, w: WalletRow): Promise<boolean> {
+  const known = app.store.db
+    .prepare(
+      "SELECT asset FROM deposits WHERE wallet_id = ?1 AND simulated = 0 UNION SELECT asset_out FROM executions WHERE wallet_id = ?1 AND asset_out IS NOT NULL",
+    )
+    .all(w.id) as { asset: string }[];
+  const assets = known.map((r) => r.asset).filter((a) => a !== NATIVE);
+  if (assets.length === 0) return false;
+  const driver = app.chains.get(w.chain);
+  const all = driver.getWalletBalances ? new Map([...(await driver.getWalletBalances(w.address))].map(([a, v]) => [normalizeAsset(w.chain, a), v])) : null;
+  // One after the other: a burst of reads is what a node answers with 429, and the first one found is enough.
+  for (const asset of assets) {
+    const amount = all ? (all.get(asset) ?? 0n) : await driver.getBalance(w.address, asset);
+    if (amount > 0n && ((await app.prices.valueUsd(w.chain, asset, amount)) ?? 0) >= HOLDS_MIN_USD) return true;
+  }
+  return false;
 }

@@ -7,14 +7,14 @@ import { leasesOf, usedHdIndexes } from "../src/db/lease-store.ts";
 import { Store } from "../src/db/store.ts";
 import { freeWallets } from "../src/engine/wallet-pool.ts";
 
-// v29 on a made-up database shaped like a real one: wallets with accounts 0 to 3 on three chains, a Solana wallet two archived strategies
+// v28 on a made-up database shaped like a real one: wallets with accounts 0 to 3 on three chains, a Solana wallet two archived strategies
 // used before the one that runs there now, a strategy with a lane on BNB Smart Chain, a disabled wallet.
 
 let dir: string;
 let path: string;
 let db: Db;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "diversify-v29-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-v28-"));
   path = join(dir, "old.sqlite");
   db = openDb(path);
 });
@@ -83,12 +83,12 @@ const open_ = () =>
     .all()
     .map((r) => Object.values(r as object));
 
-describe.each([27, 28])("from schema v%i", (version) => {
+describe("from schema v27", () => {
   it("every strategy keeps its wallet, the archived ones' leases are over, nothing is lost", () => {
-    production(version);
+    production(27);
     const before = [rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")];
     reopen();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 29 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 28 });
     expect([rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")]).toEqual(before);
     expect(open_()).toEqual([
       ["lanes", "bsc-2", 0],

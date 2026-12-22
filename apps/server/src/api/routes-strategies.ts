@@ -73,7 +73,7 @@ import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { openLeases } from "../db/lease-store.ts";
 import { ensureLaneWallets } from "../engine/lane-wallets.ts";
-import { type LeaseHeights, leaseHeights, takeWallet } from "../engine/wallet-pool.ts";
+import { type LeaseFacts, leaseFacts, takeWallet } from "../engine/wallet-pool.ts";
 import { toHttp } from "./routes-keys.ts";
 import {
   isRemoteLane,
@@ -179,11 +179,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
    * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
    * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
    */
-  const ensureLanes = (s: StrategyRow, from: LeaseHeights): void => {
+  const ensureLanes = (s: StrategyRow, facts: LeaseFacts): void => {
     const lanes = app.store.lanesOf(s).length;
     if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
     try {
-      ensureLaneWallets(app, s, from);
+      ensureLaneWallets(app, s, facts);
     } catch (err) {
       throw toHttp(err);
     }
@@ -266,17 +266,23 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   r.put("/api/baskets/:id", { schema: { params: IdParam, body: BasketInput, response: { 200: Basket } } }, async (req) => {
     requireAdmin(req);
-    const existing = app.store.getBasket(req.params.id);
-    if (!existing) throw new HttpError(404, "not_found", "Basket not found");
-    if (existing.chain !== req.body.chain && usedBy(req.params.id).length)
-      throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change", null, { strategies: namesOf(usedBy(req.params.id)) });
-    // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
-    for (const s of usedBy(req.params.id)) configVersion(app.store, s);
-    const checked = await validateBasket(req.body, existing);
-    const from = await leaseHeights(
+    const editable = (): Basket => {
+      const b = app.store.getBasket(req.params.id);
+      if (!b) throw new HttpError(404, "not_found", "Basket not found");
+      if (b.chain !== req.body.chain && usedBy(b.id).length)
+        throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change", null, { strategies: namesOf(usedBy(b.id)) });
+      return b;
+    };
+    const seen = editable();
+    const checked = await validateBasket(req.body, seen);
+    const facts = await leaseFacts(
       app,
-      basketChains(checked).filter((c) => !basketChains(existing).includes(c)),
+      basketChains(checked).filter((c) => !basketChains(seen).includes(c)),
     );
+    // Read again: it may have been edited, deleted or taken into use while the network answered. Nothing waits from here to the commit.
+    const existing = editable();
+    // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
+    for (const s of usedBy(existing.id)) configVersion(app.store, s);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
     const { saved, movesOff } = app.store.transaction(() => {
       const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
@@ -289,7 +295,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
         try {
           assertDeliveryFamilies(s);
-          ensureLanes(s, from);
+          ensureLanes(s, facts);
         } catch (err) {
           // The basket is being saved, so the refusal says which strategy it comes from.
           if (err instanceof HttpError) err.about = { ...err.about, strategies: namesOf([s]) };
@@ -480,12 +486,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   });
 
   /** The wallet the pool gives a new strategy (engine/wallet-pool.ts), called in the transaction that creates it. */
-  const freeWallet = (chain: ChainKey, allocation: StrategyInput["allocation"]): string => {
+  const freeWallet = (chain: ChainKey, allocation: StrategyInput["allocation"], facts: LeaseFacts): string => {
     try {
       return takeWallet(
         app,
         chain,
         strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
+        facts.holding,
       ).id;
     } catch (err) {
       throw toHttp(err);
@@ -707,12 +714,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const { laneTransfers, shareWallet, ...given } = req.body;
       if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
       const body = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
-      const from = await leaseHeights(app, strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation }));
+      const facts = await leaseFacts(app, strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation }));
       // Nothing waits from here to the commit: the wallet that is free now is still free when it is leased.
       const chain = validateStrategy(body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
       const s = app.store.transaction(() => {
-        const walletId = body.walletId ?? freeWallet(chain, body.allocation);
+        const walletId = body.walletId ?? freeWallet(chain, body.allocation, facts);
         if (shareWallet === false && openLeases(app.store.db, walletId).length > 0)
           throw new HttpError(409, "wallet_in_use", "Another strategy has this wallet now", "Leave the choice to the engine, or share the wallet.");
         const saved = app.store.saveStrategy(
@@ -720,9 +727,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           chain,
           normalize(chain, { ...body, walletId, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }),
           laneTransfers,
-          from.get(chain),
+          facts.from.get(chain),
         );
-        ensureLanes(saved, from);
+        ensureLanes(saved, facts);
         return saved;
       });
       app.bus.log(
@@ -736,21 +743,26 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);
-    const existing = strategyOr404(req.params.id);
-    if (isClosed(existing)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
+    const editable = (): StrategyRow => {
+      const s = strategyOr404(req.params.id);
+      if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
+      return s;
+    };
+    const seen = editable();
+    const leased = [seen.chain, ...app.store.lanesOf(seen).map((l) => l.chain)];
+    const wanted = strategyChains(app.store, { chain: chainFor(req.body), allocation: req.body.allocation });
+    const facts = await leaseFacts(
+      app,
+      wanted.filter((c) => req.body.walletId !== seen.walletId || !leased.includes(c)),
+    );
+    // Read again: it may have been closed or edited while the network answered. Nothing waits from here to the commit.
+    const existing = editable();
     // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
     // it echoes is the old one, so it is read from the rules. A policy that differs from the saved one is the client's choice and wins.
     const rulesEdited =
       req.body.stockRules.tradingHours !== existing.stockRules.tradingHours || req.body.stockRules.closedMarket !== existing.stockRules.closedMarket;
     const { pricingPolicy: echoed, ...unpolicied } = req.body;
     const body: StrategyInput = rulesEdited && echoed === existing.pricingPolicy ? unpolicied : req.body;
-    const moved = body.walletId !== existing.walletId;
-    const leased = [existing.chain, ...app.store.lanesOf(existing).map((l) => l.chain)];
-    const wanted = strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation });
-    const from = await leaseHeights(
-      app,
-      wanted.filter((c) => moved || !leased.includes(c)),
-    );
     const chain = validateStrategy(body, existing);
     assertDestinationAllowed(req, chain, existing.destination, body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
@@ -780,9 +792,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
     let movesOff = false;
     const s = app.store.transaction(() => {
+      editable();
       const chainsBefore = strategyChains(app.store, existing);
-      const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }), undefined, from.get(chain));
-      ensureLanes(saved, from);
+      const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }), undefined, facts.from.get(chain));
+      ensureLanes(saved, facts);
       movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);
       if (!movesOff) releaseStrandedReservations(app.store, saved);
       return app.store.getStrategy(saved.id)!;
@@ -930,6 +943,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
       app.store.transaction(() => {
+        // Checked again: the balance and the price were waited for, and a closed strategy's wallet may be another's by now.
+        const current = strategyOr404(s.id);
+        if (isClosed(current)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
+        if (!current.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
+        if (current.walletId !== w.id) throw new HttpError(409, "strategy_changed", "The strategy moved to another wallet; nothing was added", "Try again.");
         const id = randomUUID();
         app.store.addCredit({ id, strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
         if (key) countKeyFunding(app.store, id, { ...key, usd });
