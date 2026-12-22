@@ -579,4 +579,66 @@ export const EVENTS: ServerTextTable = [
   ["set ({how:say})", "змінено ({how})"],
   ["create a full API key", "створити API-ключ із повним доступом", "create an API key with full access"],
   ["API key ({name})", "API-ключ ({name})"],
+
+  // ---- the asset catalog (ADR 0012)
+  [
+    "Basket '{name}': {why:say}. Remove it from the basket.",
+    "Кошик «{name}»: {why}. Приберіть цей токен із кошика.",
+    "Basket '{name}': {why}. Remove this token from the basket.",
+  ],
+  [
+    "{alt} is listed as an alternative of {symbol}, but it is not the share of {_}",
+    "{alt} записано запасним для {symbol}, але це інша акція, тому його не купуємо",
+    "{alt} is listed as a fallback of {symbol}, but it is another share, so it is not bought",
+  ],
+  ["{symbol} is a known copy, not the issuer's token", "{symbol} — відома підробка, а не токен емітента", "{symbol} is a known fake, not the issuer's token"],
+  ["the order venue has no verified way back", "майданчик ордерів не показав перевіреної ціни продажу", "the order venue shows no verified price to sell at"],
+  ["the pool route costs too much, and the order venue is off", "купівля через пул задорога, а майданчик ордерів вимкнено"],
+  ["no pool route, and the order venue is off", "пулу для купівлі немає, а майданчик ордерів вимкнено", "no pool to buy from, and the order venue is off"],
+  [
+    "Tokenized stocks not updated, keeping the previous ones: {why:say}",
+    "Список токенізованих акцій не оновлено, діє попередній: {why}",
+    "The list of tokenized stocks was not updated; the last one stays: {why}",
+  ],
+  [
+    "{n:num} entries of the issuers' lists not taken: {what:say}",
+    "Зі списків емітентів не прийнято записів: {n}. {what}",
+    "{n} {n|entry|entries} of the issuers' lists not taken. {what}",
+  ],
+  ["{symbol} at {token:short} on {chain} ({why:say})", "{symbol} ({token}, {chain}): {why}", "{symbol} ({token}, {chain}): {why}"],
+  ["a known look-alike", "відома підробка", "a known fake"],
+  ["already {symbol} of {issuer}", "ця адреса вже належить {symbol} від {issuer}", "this address already belongs to {symbol} of {issuer}"],
+  ["already known as {symbol}", "ця адреса вже відома як {symbol}", "this address is already known as {symbol}"],
+  [
+    "a second address for that symbol, with no second source yet",
+    "друга адреса для того самого символу, ще без підтвердження з другого джерела",
+    "a second address for the same symbol, not confirmed by a second source yet",
+  ],
+  [
+    "xStocks' list says {n:num} tokens more are only taken back: not believed, they stay as they were",
+    "За списком xStocks, ще {n} токенів більше не випускають. Це схоже на помилку, тому нічого не змінено.",
+    "xStocks' list says {n} more tokens are no longer issued. That looks like a mistake, so nothing was changed.",
+  ],
+  [
+    "{symbol} on {chain}: decimals corrected from {from:num} to {to:num}, as the chain says",
+    "{symbol} ({chain}): кількість знаків після коми виправлено з {from} на {to} за даними мережі",
+    "{symbol} on {chain}: decimals corrected from {from} to {to}, as read from the chain",
+  ],
+  [
+    "Fund directory not updated, keeping the one of {date}: {why:say}",
+    "Довідник фондів не оновлено, діє попередній: {why}",
+    "The fund directory was not updated; the last one stays: {why}",
+  ],
+  ["it is cut or not the directory", "файл неповний або це не довідник", "the file is cut, or it is not the directory"],
+  ["it has only {n:num} securities and {funds:num} funds", "у файлі лише {n} паперів і {funds} фондів", "the file has only {n} securities and {funds} funds"],
+  [
+    "it would turn {n:num} known tickers from company to fund or back ({_})",
+    "він змінив би вид {n} відомих тикерів",
+    "it would change the kind of {n} known tickers",
+  ],
+  [
+    "xstocks-listings: {n:num} xStocks are missing, the list was cut",
+    "у списку xStocks бракує {n} токенів: він неповний",
+    "{n} tokens are missing from xStocks' list: it was cut",
+  ],
 ];

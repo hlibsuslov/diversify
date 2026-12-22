@@ -154,7 +154,7 @@ describe.each(FLAGS)("?mock=%s", (flag) => {
   const reads = Object.entries(ROUTES).filter(([route, contract]) => route.startsWith("GET ") && !route.includes(":") && !contract.refuses);
 
   it.each(reads)("%s", async (route, contract) => {
-    const path = route.slice("GET ".length);
+    const path = route.slice("GET ".length) + (contract.read ?? "");
     const call = await loadMock([flag]);
     const res = await call("GET", path);
     if (res.status === 500 && flag === "error") expectEncodes(ErrorBody, res.body, route);

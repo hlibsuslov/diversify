@@ -155,6 +155,8 @@ export interface RouteContract {
   schema: z.ZodType;
   /** The server routes this mock route stands for, when they are not "<method> /api<path>". */
   server?: readonly string[];
+  /** The query a GET needs to answer at all. */
+  read?: string;
   /** The schema the server validates the request body with; every sample body must pass it. */
   input?: z.ZodType;
   /** Requests to send to a fresh mock, in order. Several when the response shape depends on the request. */
@@ -610,10 +612,12 @@ export const ROUTES: Record<string, RouteContract> = {
   "GET /assets/catalog": {
     declared: "AssetCatalog",
     schema: AssetCatalog,
+    read: "?kind=etf",
     samples: () => [
       { path: "/assets/catalog?kind=stock" },
       { path: "/assets/catalog?kind=commodity&theme=gold&buyUsd=10" },
-      { path: "/assets/catalog?kind=etf&theme=leveraged" },
+      { path: "/assets/catalog?kind=etf&theme=leveraged&buyUsd=10" },
+      { path: "/assets/catalog?kind=etf" },
       { path: "/assets/catalog?kind=crypto&limit=5&offset=5" },
     ],
   },

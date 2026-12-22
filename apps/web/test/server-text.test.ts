@@ -26,6 +26,8 @@ const SILENT: Record<string, string> = {
   "packages/shared/src/liquidity-status.ts": "worded by key in the panel",
   "packages/shared/src/placement.ts": "the panel words a token's checks by their code (features/tokens)",
   "packages/shared/src/token-search.ts": "company names",
+  "packages/shared/src/funds-snapshot.ts": "fund names",
+  "packages/shared/src/asset-rows.ts": "keys",
   "packages/shared/src/token-rank.ts": "keys",
   "packages/shared/src/redact.ts": "masks",
   "apps/server/src/tokens/order.ts": "SQL",
@@ -96,6 +98,9 @@ const LEFT_OUT = new Set(
     "{} RPC endpoints",
     "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
     "bStocks count their multiplier as shares per token in the premium check",
+    // The header and the last line of Nasdaq Trader's file.
+    "Nasdaq Traded|Symbol|Security Name|Listing Exchange|Market Category|ETF|",
+    "File Creation Time:",
     // Names, headers, the log's technical detail and a route's label.
     "invalid url",
     "public, max-age=604800",

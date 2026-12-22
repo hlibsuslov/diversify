@@ -156,7 +156,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           throw new HttpError(
             400,
             hold.code,
-            `${row.symbol} (${t}) can't be ${saved ? "kept in" : "added to"} a basket: ${hold.reason}`,
+            saved ? `${row.symbol} (${t}) can't stay in a basket: ${hold.reason}` : `${row.symbol} (${t}) can't be added to a basket: ${hold.reason}`,
             saved ? "Remove it from the basket, then save." : undefined,
           );
       }

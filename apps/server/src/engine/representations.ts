@@ -27,13 +27,14 @@ import { lastTradability } from "./tradability.ts";
 /** The tokens of one underlying share: never treated as one asset, each keeps its issuer, chain, multiplier and its own last assessment. */
 export type RepresentationGroup = AssetRepresentationGroup;
 
+const copyNote = (symbol: string) => `${symbol} is a known copy, not the issuer's token`;
+
 /** Why the engine doesn't buy a saved alternative for its item, though the owner listed it: a known look-alike, or another share. */
 function wrongAlternative(store: Store, chain: ChainKey, item: string, alternative: string): string | null {
   const own = store.getToken(chain, item);
   const alt = store.getToken(chain, alternative);
-  const name = `${alt?.symbol ?? alternative} is listed as an alternative of ${own?.symbol ?? item}`;
-  if (isLookalike(chain, alternative)) return `${name}, but it is a known copy, not the issuer's token`;
-  return own && alt && otherShare(own, alt) ? `${name}, but it is not the share of ${own.symbol}` : null;
+  if (isLookalike(chain, alternative)) return copyNote(alt?.symbol ?? alternative);
+  return own && alt && otherShare(own, alt) ? `${alt.symbol} is listed as an alternative of ${own.symbol}, but it is not the share of ${own.symbol}` : null;
 }
 
 /** The tokens an item may be bought as (`representations`), without the saved alternatives that are known to be something else. */
@@ -43,7 +44,7 @@ export function buyableAs(store: Store, chain: ChainKey, item: Pick<BasketItem, 
 
 /** What the owner should fix in an item: each alternative left out by `buyableAs`, and the item's own token when it is a look-alike. */
 export function wrongTokens(store: Store, chain: ChainKey, item: Pick<BasketItem, "token" | "alternatives">): string[] {
-  const own = isLookalike(chain, item.token) ? [`${store.getToken(chain, item.token)?.symbol ?? item.token} is a known copy, not the issuer's token`] : [];
+  const own = isLookalike(chain, item.token) ? [copyNote(store.getToken(chain, item.token)?.symbol ?? item.token)] : [];
   return [...own, ...(item.alternatives ?? []).flatMap((a) => wrongAlternative(store, chain, item.token, a) ?? [])];
 }
 

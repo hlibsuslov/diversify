@@ -80,6 +80,7 @@ import {
   LiquidityRequest,
   liquidityProfile,
   PlacementRequest,
+  AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
   assetKindOf,
@@ -95,17 +96,12 @@ import {
   previewLanes,
   type ErrorAbout,
   subBasket,
-  AssetCatalogQuery,
-  catalogAssets,
-  catalogRow,
-  FUNDS_AS_OF,
-  inTheme,
-  THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
+import { catalogTokens, mockCatalog } from "./mock-catalog";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
@@ -1357,6 +1353,7 @@ route("POST", "/assets/placement", ({ body }) => {
         ? t.stock.ticker.toUpperCase() === q && (!one || Boolean(one.stock))
         : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
+  if (!tokens.length) tokens.push(...(catalogTokens(q) as unknown as Token[]));
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
   const { rules, options } = placed(tokens, req);
   const first = tokens[0];
@@ -1372,23 +1369,12 @@ route("POST", "/assets/placement", ({ body }) => {
     session: first?.stock ? (isUsMarketOpen(new Date()) ? "open" : "closed") : null,
   };
 });
-// As the server groups and ranks it; the kind may be left out here (stocks). Nothing is queued.
-route("GET", "/assets/catalog", ({ query }) => {
-  const parsed = AssetCatalogQuery.safeParse({ kind: "stock", ...Object.fromEntries(query) });
+route("GET", "/assets/catalog", ({ query: q }) => {
+  if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
+  const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
-  const { kind, theme, buyUsd, limit, offset } = parsed.data;
-  const all = catalogAssets(kind, db.tokens);
-  const shown = all.filter((a) => inTheme(a, theme));
-  return {
-    kind,
-    theme: theme ?? null,
-    buyUsd,
-    themes: THEMES_OF_KIND[kind].map((x) => ({ theme: x, count: all.filter((a) => a.theme === x).length })).filter((x) => x.count > 0),
-    rows: shown.slice(offset, offset + limit).map((a) => catalogRow(a, placed(a.tokens, { buyUsd }).options, buyUsd)),
-    total: shown.length,
-    session: kind === "crypto" ? null : isUsMarketOpen(new Date()) ? "open" : "closed",
-    fundsAsOf: kind === "crypto" ? null : FUNDS_AS_OF,
-  };
+  const catalog = mockCatalog(parsed.data);
+  return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
 // Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.
