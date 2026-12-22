@@ -84,6 +84,7 @@ import {
   Strategy,
   StrategyFund,
   StrategyFundResult,
+  StrategyCreate,
   StrategyInput,
   PricingPolicyApply,
   PricingPolicyApplyResult,
@@ -683,7 +684,7 @@ export const ROUTES: Record<string, RouteContract> = {
   "POST /strategies": {
     declared: "Strategy",
     schema: Strategy,
-    input: StrategyInput,
+    input: StrategyCreate,
     samples: (s) => s.strategies.map((st) => ({ path: "/strategies", body: { ...strategyInput(st), name: `${st.name} (copy)`, enabled: false } })),
   },
   "PUT /strategies/:id": {

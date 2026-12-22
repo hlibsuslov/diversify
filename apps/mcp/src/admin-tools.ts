@@ -201,7 +201,7 @@ export function adminTools(): Tool[] {
       name: "create_strategy",
       title: "Create a strategy (always disabled)",
       description:
-        "Create an auto-buy strategy: which deposits feed its pot, which basket (or rotation) it buys, when it spends, how it rebalances, fee guard, stock rules, limits and destination. The strategy is ALWAYS created disabled; there is no way to enable it here. Show the plan (preview_batch or quote_swap, get_wallet_gas) to the human and enable it with set_strategy_enabled only after explicit approval. Needs the admin scope.",
+        "Create an auto-buy strategy: which deposits feed its pot, which basket (or rotation) it buys, when it spends, how it rebalances, fee guard, stock rules, limits and destination. The strategy is ALWAYS created disabled; there is no way to enable it here. On a basket across chains it also starts with 'Moves between chains' off: each deposit buys on the chain it lands on, and only the owner turns the switch on, in the panel. Show the plan (preview_batch or quote_swap, get_wallet_gas) to the human and enable it with set_strategy_enabled only after explicit approval. Needs the admin scope.",
       inputSchema: strategyCreateShape(),
       annotations: ADDS,
       async run(args, { api }) {

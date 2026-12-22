@@ -35,6 +35,7 @@ import {
   type Settings,
   type StockInfo,
   type Strategy,
+  DEFAULT_LANE_TRANSFERS,
   type StrategyInput,
   type Token,
   type TokenMarket,
@@ -600,7 +601,8 @@ export class Store {
   isLaneWallet(walletId: string): boolean {
     return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
-  saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput): StrategyRow {
+  /** `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does). */
+  saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput, laneTransfers = DEFAULT_LANE_TRANSFERS): StrategyRow {
     const t = now();
     const { name, enabled, walletId, ...rest } = input;
     // Stored resolved, both forms: the speed decides, `rebalance` is what older clients read back.
@@ -616,8 +618,10 @@ export class Store {
     }
     const newId = randomUUID();
     this.db
-      .prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t);
+      .prepare(
+        "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at, lane_transfers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t, laneTransfers ? 1 : 0);
     return this.getStrategy(newId)!;
   }
   /** Marks a strategy closing (off, with the owner's pot plan) or archived. Never reopens one. */
@@ -638,6 +642,8 @@ export class Store {
   }
   deleteStrategy(id: string): void {
     this.db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
+    // Why its money waited is kept beside the settings, not in a table that cascades.
+    this.db.prepare("DELETE FROM settings WHERE key IN (?, ?) OR key LIKE ?").run(`lane-waits:${id}`, `pot-wait:${id}`, `pot-wait:${id}:%`);
   }
   /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
   strategyHasHistory(id: string): boolean {

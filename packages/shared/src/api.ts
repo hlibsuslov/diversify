@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
-import { LaneWait } from "./lanes.ts";
+import { LaneWait, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
@@ -777,11 +777,24 @@ export const StrategyState = z.object({
         cashUsd: z.number().nullable().default(0),
         /** Money moving to this lane from another chain (a lane transfer under way), priced where it left. Absent from older servers. */
         inTransitUsd: z.number().nullable().default(0),
+        /** Why what the lane's pot holds isn't spent yet; null when it holds nothing or nothing holds it. Absent from older servers. */
+        potWait: WaitRecord.nullable().optional(),
       }),
     )
     .default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
+
+/**
+ * Where "Moves between chains" starts for a new strategy (ADR 0011): off, so a deposit of a few dollars buys where it lands instead of
+ * waiting for a transfer that costs more than it is worth. One default for the panel, the API and agent tools; strategies made before
+ * keep what they have stored.
+ */
+export const DEFAULT_LANE_TRANSFERS = false;
+
+/** What creating a strategy takes: its settings and the owner's switch "Moves between chains", which an edit never carries. */
+export const StrategyCreate = StrategyInput.extend({ laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS) });
+export type StrategyCreate = z.infer<typeof StrategyCreate>;
 
 /**
  * Where a strategy is in its life. draft: never ran and nothing moved; active: on; paused: off, its pot and history kept;
@@ -809,7 +822,7 @@ export const Strategy = StrategyInput.extend({
   retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
-  /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
+  /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
   createdAt: Iso,
   updatedAt: Iso,
@@ -957,6 +970,8 @@ export const BatchLanePreview = z.object({
   status: BatchPreviewStatus,
   /** Why this lane can't buy yet, in the scheduler's words. */
   waitingReason: z.string().nullable(),
+  /** The lane's own wait as a code and figures, as in StrategyState.lanes. Absent from older servers. */
+  wait: WaitRecord.nullable().optional(),
   blockingReasons: z.array(z.string()),
   nextCheckAt: z.string().nullable(),
   /** Money that landed on another chain for this lane and has not moved here yet, with what it waits for. */
@@ -1070,6 +1085,8 @@ export const DepositPart = z.object({
   status: DepositPartStatus,
   /** What it waits for, in the engine's words; null when nothing is left to wait for. */
   reason: z.string().nullable(),
+  /** The same as a code and figures (held, scheduled); left out when nothing is left to wait for, and by older servers. */
+  wait: WaitRecord.optional(),
   /** When its lane buys next (scheduled, on an interval). */
   nextAt: Iso.nullable(),
 });

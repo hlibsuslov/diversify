@@ -888,7 +888,10 @@ export class BridgeEngine {
     if (!op.strategyId) throw new BridgeError("bad_operation", "A lane transfer names no strategy");
     const wallet = this.wallet(side === "dest" ? op.destWalletId : op.sourceWalletId);
     const asset = side === "dest" ? op.destAsset : op.sourceAsset;
-    const note = noteOverride ?? (side === "dest" ? "Filled: credited to the destination lane" : "Refunded: owed to the destination lane again");
+    // A refund is owed to the destination lane again only while the strategy moves money between chains (ADR 0011).
+    const owedAgain = this.store.getStrategy(op.strategyId)?.laneTransfers !== false;
+    const refunded = owedAgain ? "Refunded: owed to the destination lane again" : "Refunded: it stays on the lane it came from";
+    const note = noteOverride ?? (side === "dest" ? "Filled: credited to the destination lane" : refunded);
     const moved = this.store.transaction(() => {
       const next = transitionBridgeOp(this.store, op.id, from, {
         state: "SETTLED",
@@ -908,7 +911,7 @@ export class BridgeEngine {
         asset,
         amount: amount.toString(),
         simulated: op.mode === "paper",
-        reservedForLane: side === "dest" ? null : op.destChain,
+        reservedForLane: side === "dest" || !owedAgain ? null : op.destChain,
         transferredFrom: op.id,
         note: `lane:${op.id}`,
       });
