@@ -74,17 +74,20 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const realTurns = async (n: number) => {
     for (let i = 0; i < n; i++) await new Promise<void>((r) => turn(r));
   };
-  // WebCrypto (address derivation) answers outside the simulated clock: time stands still while a digest is out.
-  let digests = 0;
-  const digest = crypto.subtle.digest.bind(crypto.subtle);
-  vi.spyOn(crypto.subtle, "digest").mockImplementation(async (...args) => {
-    digests++;
-    try {
-      return await digest(...args);
-    } finally {
-      digests--;
-    }
-  });
+  // WebCrypto (addresses, keys, signatures) answers outside the simulated clock: time stands still while a call of it is out.
+  let outside = 0;
+  const subtle = crypto.subtle as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  for (const name of ["digest", "sign", "verify", "importKey", "exportKey", "generateKey"]) {
+    const real = subtle[name]!.bind(crypto.subtle); // every name above is a method of SubtleCrypto
+    vi.spyOn(subtle, name).mockImplementation(async (...args) => {
+      outside++;
+      try {
+        return await real(...args);
+      } finally {
+        outside--;
+      }
+    });
+  }
 
   const app = await createApp(
     loadConfig({
@@ -316,9 +319,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const rows = () => app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => e.kind !== "gas_topup");
   const done = () => rows().filter((e) => e.status === "confirmed").length;
   for (let i = 0; i < 200_000 && done() < want && Date.now() - started < 3_600_000; i++) {
-    await realTurns(3);
-    while (digests > 0) await realTurns(1);
-    await realTurns(3);
+    for (let quiet = 0; quiet < 6; quiet = outside > 0 ? 0 : quiet + 1) await realTurns(1);
     await vi.advanceTimersToNextTimerAsync();
   }
   const seconds = (Date.now() - started) / 1000;
