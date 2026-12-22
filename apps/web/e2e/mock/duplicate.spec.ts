@@ -14,7 +14,10 @@ test("a duplicated basket opens as a new one and is saved only on Create", async
   await page.getByRole("menuitem", { name: t("common.duplicate") }).press("Enter");
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
   await expect(dialog.getByLabel(t("baskets.dialog.name"))).toHaveValue(`${BASKET} copy`);
-  await dialog.getByRole("button", { name: t("common.close"), exact: true }).last().click();
+  await dialog
+    .getByRole("button", { name: t("common.close"), exact: true })
+    .last()
+    .click();
   await expect(more).toBeFocused();
   await expect(page.getByRole("button", { name: t("baskets.card.edit", { name: `${BASKET} copy` }) })).toHaveCount(0);
 
@@ -30,7 +33,10 @@ test("a duplicated strategy opens at Review, keeps an unfinished new one, and st
   await newButton.click();
   let dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").first().fill("Half done");
-  await dialog.getByRole("button", { name: t("common.close"), exact: true }).last().click();
+  await dialog
+    .getByRole("button", { name: t("common.close"), exact: true })
+    .last()
+    .click();
 
   await page.getByRole("button", { name: t("strategies.card.more", { name: STRATEGY }) }).click();
   await page.getByRole("menuitem", { name: new RegExp(`^${t("common.duplicate")}`) }).click();
