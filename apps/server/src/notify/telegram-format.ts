@@ -574,6 +574,30 @@ export function bindWrongAccountMessage(ownerUsername: string): OutMessage {
   };
 }
 
+/** Security notice to the bound chat: the panel made a link that hands the bot to whoever opens it. */
+export function bindLinkIssuedMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🔑", "New bind link issued"),
+      "Whoever opens it takes over this bot. Not you? Send /stop, then sign out other sessions in the admin panel.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
+/** Security notice to the chat that has just lost the bot. */
+export function chatUnboundMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🔑", "This chat is disconnected"),
+      "Reports no longer come here. Not you? Check the admin panel now: sign out other sessions and change the master password.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
 export function unknownMessage(): OutMessage {
   return { silent: true, text: "I only understand commands. Send /help to see them." };
 }

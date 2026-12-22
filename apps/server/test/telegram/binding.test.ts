@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import { apiKeyAllowed } from "../../src/api/http.ts";
 import { OFFSET_KV, TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, STRANGER, TOKEN, type Harness } from "./helpers.ts";
+import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, STRANGER, TOKEN, type Harness } from "./helpers.ts";
 
 let h: Harness;
 beforeEach(async () => {
@@ -14,7 +14,7 @@ afterEach(async () => {
 
 describe("telegram setup routes", () => {
   it("validates the token with getMe, seals it and never returns it", async () => {
-    const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@Owner_Name" });
+    const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@Owner_Name", password: PASSWORD });
     expect(put.status).toBe(200);
     expect(put.body).toMatchObject({
       configured: true,
@@ -38,7 +38,7 @@ describe("telegram setup routes", () => {
 
   it("rejects a token Telegram refuses", async () => {
     h.tg.next.set("getMe", [{ status: 401, body: { ok: false, error_code: 401, description: "Unauthorized" } }]);
-    const put = await h.call<{ error: string }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    const put = await h.call<{ error: string }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     expect(put.status).toBe(400);
     expect(put.body.error).toBe("bad_token");
     expect(h.app.store.getKv(TELEGRAM_KV)).toBeNull();
@@ -65,12 +65,12 @@ describe("telegram setup routes", () => {
   });
 
   it("shows a locked vault as an error and needs it unlocked to save a token", async () => {
-    await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     await h.call("POST", "/api/vault/lock");
     const fresh = h.newBot();
     await expect(fresh.pollOnce()).rejects.toThrow("Vault is locked");
     expect(fresh.status()).toMatchObject({ status: "error", lastError: "Vault is locked" });
-    expect((await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" })).status).toBe(423);
+    expect((await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD })).status).toBe(423);
   });
 });
 
@@ -94,7 +94,7 @@ describe("binding and authorization", () => {
   });
 
   it("returns a t.me deep link with the code", async () => {
-    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@owner_name" });
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@owner_name", password: PASSWORD });
     expect(put.body.bind!.url).toBe(`https://t.me/diversify_test_bot?start=${put.body.bind!.code}`);
   });
 
@@ -156,13 +156,13 @@ describe("binding and authorization", () => {
     await h.bot.handleUpdate(message(OWNER, "/status"));
     expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
     // Re-saving the same bot and owner keeps the binding and issues no code.
-    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     expect(put.body).toMatchObject({ boundUserId: String(OWNER.id), bind: null });
   });
 
   it("re-bind issues a new code, keeps the old binding until it is used, then moves it", async () => {
     await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
-    const res = await h.call<TelegramSetupResult>("POST", "/api/integrations/telegram/rebind");
+    const res = await h.call<TelegramSetupResult>("POST", "/api/integrations/telegram/rebind", { password: PASSWORD });
     expect(res.status).toBe(200);
     const fresh = res.body.bind!.code;
     expect(fresh).not.toBe(code);
@@ -179,6 +179,45 @@ describe("binding and authorization", () => {
     const before = h.tg.calls.length;
     await h.bot.handleUpdate(message(OWNER, "/status"));
     expect(h.tg.calls.length).toBe(before);
+  });
+
+  it("a session without the master password gets no bind link, by re-bind or by setting the bot up again", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    const before = h.tg.calls.length;
+    const mine = { botToken: TOKEN, ownerUsername: "someone_else" };
+    expect((await h.call("POST", "/api/integrations/telegram/rebind")).status).toBe(400);
+    expect((await h.call("PUT", "/api/integrations/telegram", mine)).status).toBe(400);
+    for (const [method, url, body] of [
+      ["POST", "/api/integrations/telegram/rebind", {}],
+      ["PUT", "/api/integrations/telegram", mine],
+    ] as const)
+      expect(await h.call(method, url, { ...body, password: "wrong password" })).toMatchObject({ status: 401, body: { error: "wrong_password" } });
+    expect(h.bot.status()).toMatchObject({ boundUserId: String(OWNER.id), bindExpiresAt: null, ownerUsername: "owner_name" });
+    // Telegram was not asked either.
+    expect(h.tg.calls.length).toBe(before);
+  });
+
+  it("the bound chat is told of a new link, and the old chat when the bot leaves it", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    const told = () => h.tg.sent().filter((m) => m.params.chat_id === OWNER.id).at(-1)!;
+    const res = await h.call<TelegramSetupResult>("POST", "/api/integrations/telegram/rebind", { password: PASSWORD });
+    await vi.waitFor(() => expect(told().text).toContain("New bind link issued"));
+    expect(told().params.disable_notification).toBe(false);
+    expect(told().text).not.toContain(res.body.bind!.code);
+
+    const next = { id: 777, username: "owner_name" };
+    await h.bot.handleUpdate(message(next, `/start ${res.body.bind!.code}`));
+    expect(told().text).toContain("This chat is disconnected");
+
+    // Set up again for another account, and removed: the chat that had the bot hears of both.
+    const chats = () => h.tg.sent().filter((m) => m.text.includes("This chat is disconnected")).map((m) => m.params.chat_id);
+    const again = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_two", password: PASSWORD });
+    expect(chats()).toEqual([OWNER.id, 777]);
+    await h.bot.handleUpdate(message({ id: 888, username: "owner_two" }, `/start ${again.body.bind!.code}`));
+    h.tg.next.set("sendMessage", [new Error("network down")]);
+    expect((await h.call("DELETE", "/api/integrations/telegram")).status).toBe(200);
+    expect(chats()).toEqual([OWNER.id, 777, 888]);
+    expect(h.app.store.getKv(TELEGRAM_KV)).toBeNull();
   });
 
   it("re-bind and setup are owner-only: no API key scope may call them", () => {

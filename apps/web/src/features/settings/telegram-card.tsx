@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLinkIcon, LinkIcon, SendIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { TelegramPatch, TelegramSetup, type TelegramStatus } from "@diversify/shared";
@@ -11,6 +11,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
+import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
+import { ApiError } from "@/lib/api";
 import { usePatchTelegram, useRebindTelegram, useRemoveTelegram, useSetupTelegram, useTelegram, useTelegramBind, useTestTelegram } from "@/hooks/use-telegram";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
@@ -74,10 +76,11 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
   const [owner, setOwner] = useState(current?.ownerUsername ?? "");
   const [errors, setErrors] = useState<{ botToken?: string; ownerUsername?: string; form?: string }>({});
 
-  async function submit(e: FormEvent) {
+  const [confirming, setConfirming] = useState<Omit<TelegramSetup, "password"> | null>(null);
+
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (setup.isPending) return;
-    const parsed = TelegramSetup.safeParse({ botToken: botToken.trim(), ownerUsername: owner.trim() });
+    const parsed = TelegramSetup.omit({ password: true }).safeParse({ botToken: botToken.trim(), ownerUsername: owner.trim() });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const issue of parsed.error.issues) next[issue.path[0] === "botToken" ? "botToken" : "ownerUsername"] = serverText(issue.message);
@@ -85,16 +88,23 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
       return;
     }
     setErrors({});
+    setConfirming(parsed.data);
+  }
+
+  async function connect(password: string) {
+    if (!confirming) return;
     try {
-      await setup.mutateAsync(parsed.data);
+      await setup.mutateAsync({ ...confirming, password });
       onDone();
     } catch (err) {
+      // About the password: said in the dialog, which stays open. Anything else is about the bot.
+      if (err instanceof ApiError && (err.code === "wrong_password" || err.code === "too_many_attempts")) throw err;
       setErrors({ form: err instanceof Error ? err.message : t("settings.telegram.connectFailed") });
     } finally {
-      // The token was sent: it does not stay in the page, whatever the answer was.
-      setBotToken("");
       setup.reset();
     }
+    // The bot's token was used: it does not stay in the page, whatever the answer was.
+    setBotToken("");
   }
 
   function cancel() {
@@ -104,7 +114,7 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
 
   return (
     <SettingsPanel>
-      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate autoComplete="off">
+      <form onSubmit={submit} className="flex flex-col gap-5" noValidate autoComplete="off">
         {current ? <p className="text-sm text-muted-foreground">{t("settings.telegram.replaceNote")}</p> : <HelpLink topic="telegram" />}
         <FieldGroup>
           <Field data-invalid={Boolean(errors.botToken) || undefined}>
@@ -141,16 +151,24 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
           </Alert>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="lg" loading={setup.isPending} disabled={!botToken.trim() || !owner.trim()}>
+          <Button type="submit" size="lg" disabled={!botToken.trim() || !owner.trim()}>
             {t("settings.telegram.connect")}
           </Button>
           {onCancel && (
-            <Button type="button" size="lg" variant="outline" disabled={setup.isPending} onClick={cancel}>
+            <Button type="button" size="lg" variant="outline" onClick={cancel}>
               {t("settings.telegram.keepCurrent")}
             </Button>
           )}
         </div>
       </form>
+      <MasterPasswordDialog
+        open={confirming !== null}
+        title={t("settings.telegram.connect")}
+        description={t("settings.telegram.passwordWhy")}
+        action={t("settings.telegram.connect")}
+        onConfirm={connect}
+        onClose={() => setConfirming(null)}
+      />
     </SettingsPanel>
   );
 }
@@ -319,6 +337,29 @@ function RemoveButton({ status, label }: { status: TelegramStatus; label: string
   );
 }
 
+/** Asks for the master password, then for a new bind link. */
+function NewLinkButton({ label, variant, icon }: { label: MessageKey; variant?: "outline"; icon?: ReactNode }) {
+  const t = useT();
+  const rebind = useRebindTelegram();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="lg" variant={variant} onClick={() => setOpen(true)}>
+        {icon}
+        {t(label)}
+      </Button>
+      <MasterPasswordDialog
+        open={open}
+        title={t("settings.telegram.bindGetLink")}
+        description={t("settings.telegram.passwordWhy")}
+        action={t("settings.telegram.bindGetLink")}
+        onConfirm={(password) => rebind.mutateAsync(password)}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}
+
 /**
  * The one-time bind link (t.me/<bot>?start=<code>) and the typed fallback. The code lives only in this
  * tab's memory; when it is gone or expired, the owner asks for a new one.
@@ -326,7 +367,6 @@ function RemoveButton({ status, label }: { status: TelegramStatus; label: string
 function BindLink({ status, getLabel }: { status: TelegramStatus; getLabel: MessageKey }) {
   const t = useT();
   const { data: bind } = useTelegramBind();
-  const rebind = useRebindTelegram();
   const live = bind !== null && status.bindExpiresAt === bind.expiresAt && Date.parse(bind.expiresAt) > Date.now();
   const bot = status.botUsername ? handle(status.botUsername) : t("settings.telegram.theBot");
 
@@ -334,14 +374,7 @@ function BindLink({ status, getLabel }: { status: TelegramStatus; getLabel: Mess
     return (
       <div className="flex flex-col items-start gap-2">
         {bind && <p className="text-sm text-muted-foreground">{t("settings.telegram.bindExpired")}</p>}
-        <Button
-          size="lg"
-          loading={rebind.isPending}
-          onClick={() => rebind.mutate(undefined, { onError: (err) => toast.error(t("settings.telegram.bindFailed"), { description: err.message }) })}
-        >
-          <LinkIcon data-icon="inline-start" />
-          {t(getLabel)}
-        </Button>
+        <NewLinkButton label={getLabel} icon={<LinkIcon data-icon="inline-start" />} />
       </div>
     );
   }
@@ -396,7 +429,6 @@ function Waiting({ status, onReplace }: { status: TelegramStatus; onReplace: () 
 
 function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: () => void }) {
   const t = useT();
-  const rebind = useRebindTelegram();
   const recipient = useRecipient(status.boundUserId);
   // A re-bind link is pending on the server (the code itself is only in this tab, if it was issued here).
   const rebinding = status.bindExpiresAt !== null;
@@ -442,14 +474,7 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
       <SettingsGroup>
         {!rebinding && (
           <SettingsRow label={t("settings.telegram.rebindRow")} help={t("settings.telegram.rebindHint")}>
-            <Button
-              variant="outline"
-              size="lg"
-              loading={rebind.isPending}
-              onClick={() => rebind.mutate(undefined, { onError: (err) => toast.error(t("settings.telegram.bindFailed"), { description: err.message }) })}
-            >
-              {t("settings.telegram.rebind")}
-            </Button>
+            <NewLinkButton label="settings.telegram.rebind" variant="outline" />
           </SettingsRow>
         )}
         <SettingsRow label={t("settings.telegram.changeBotRow")}>

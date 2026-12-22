@@ -1805,7 +1805,10 @@ export const TelegramSetup = z.object({
   botToken: z.string().regex(/^\d{5,}:[A-Za-z0-9_-]{30,}$/, "Looks like not a bot token from @BotFather"),
   ownerUsername: z.string().regex(/^@?[A-Za-z0-9_]{5,32}$/, "Telegram username, 5–32 letters, digits or _"),
   notifications: TelegramNotifications.partial().optional(),
+  /** The master password: whoever is bound turns the emergency stop off and outlives the session that bound them. */
+  password: z.string().min(1).max(1024),
 });
+export type TelegramSetup = z.infer<typeof TelegramSetup>;
 export const TelegramPatch = z.object({
   ownerUsername: TelegramSetup.shape.ownerUsername.optional(),
   notifications: TelegramNotifications.partial().optional(),

@@ -430,6 +430,7 @@ export const EVENTS: ServerTextTable = [
   ["API key '{key}' revoked ({scope})", "API-ключ «{key}» відкликано ({scope})"],
 
   // ---- signing in, the vault, settings
+  ["Refused to bind Telegram: wrong master password", "Прив’язку Telegram відхилено: неправильний головний пароль"],
   ["Refused to {what:say}: wrong master password", "Неправильний головний пароль, дію відхилено: {what}", "Wrong master password, refused: {what}"],
   ["add a sign-in wallet", "додати гаманець для входу"],
   ["remove a sign-in wallet", "прибрати гаманець для входу"],

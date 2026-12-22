@@ -3715,7 +3715,7 @@ export const en = {
       bindGetLink: "Get a bind link",
       rebind: "Re-bind",
       rebindHint: "Reports keep going here until another account binds.",
-      bindFailed: "Could not create a bind link.",
+      passwordWhy: "Whoever binds the bot can pause and resume trading.",
       yourAccount: "your account",
     },
     reports: {

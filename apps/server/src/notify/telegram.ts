@@ -68,7 +68,9 @@ import {
   unknownMessage,
   vaultLockedMessage,
   welcomeMessage,
+  bindLinkIssuedMessage,
   bindWrongAccountMessage,
+  chatUnboundMessage,
   COMMANDS,
   type BuyItem,
   type DepositItem,
@@ -103,6 +105,7 @@ const MAX_429_RETRIES = 3;
 const BIND_TTL_MS = 15 * 60_000;
 /** 144 bits, base64url: 24 chars, inside Telegram's 64-char [A-Za-z0-9_-] start parameter. */
 const BIND_CODE_BYTES = 18;
+const TELL_TIMEOUT_MS = 10_000;
 const LANE_STARTS = "lanes:started";
 
 export interface TelegramConfig {
@@ -300,6 +303,8 @@ export class TelegramBot {
     const keepBinding = sameBot && prev.ownerUsername === owner && prev.boundUserId !== null;
     // Not bound (new bot, new owner or never bound): a fresh one-time code is the only way in.
     const fresh = keepBinding ? null : this.newBindCode();
+    // Told by the bot that chat knows, before its token is replaced.
+    if (!keepBinding) await this.tellUnbound(prev?.boundUserId ?? null);
     await this.halt();
     this.deps.store.transaction(() => {
       this.deps.store.setKv(TELEGRAM_KV, {
@@ -330,7 +335,15 @@ export class TelegramBot {
     if (!cfg) throw new Error("Telegram is not configured");
     const fresh = this.newBindCode();
     this.deps.store.setKv(TELEGRAM_KV, { ...cfg, bindCodeHash: fresh.hash, bindExpiresAt: fresh.expiresAt } satisfies TelegramConfig);
+    // The chat bound now hears of it while it can still stop trading.
+    if (cfg.boundUserId) void this.notify(bindLinkIssuedMessage(this.now()));
     return { ...this.status(), bind: this.bindView(fresh.code, fresh.expiresAt, cfg.botUsername) };
+  }
+
+  /** The chat that loses the bot is told so. Best effort: a blocked bot or no network must not keep the binding. */
+  private async tellUnbound(chat: string | null): Promise<void> {
+    if (!chat || !(await this.loadToken())) return;
+    await this.send(chat, chatUnboundMessage(this.now()), AbortSignal.timeout(TELL_TIMEOUT_MS)).catch(() => undefined);
   }
 
   private newBindCode(): { code: string; hash: string; expiresAt: number } {
@@ -363,6 +376,7 @@ export class TelegramBot {
   /** Forgets the token and the binding and stops polling. */
   async remove(): Promise<TelegramStatus> {
     const cfg = this.config();
+    await this.tellUnbound(cfg?.boundUserId ?? null);
     if (cfg?.boundUserId && this.token)
       await this.call("deleteMyCommands", { scope: { type: "chat", chat_id: Number(cfg.boundUserId) } }).catch(() => undefined);
     await this.halt();
@@ -542,8 +556,10 @@ export class TelegramBot {
       username: from.username ?? null,
       previousUserId: previous,
     });
-    if (previous && previous !== boundUserId)
+    if (previous && previous !== boundUserId) {
+      await this.tellUnbound(previous);
       await this.call("deleteMyCommands", { scope: { type: "chat", chat_id: Number(previous) } }).catch(() => undefined);
+    }
     await this.setCommands(boundUserId);
     await this.send(boundUserId, welcomeMessage());
     return true;
@@ -1279,7 +1295,7 @@ export class TelegramBot {
    * Sends go out one at a time, at most one per minIntervalMs. A send that errors without a Telegram
    * answer (network, timeout) is not retried: its outcome is unknown and a retry could duplicate it.
    */
-  private send(chatId: string, msg: OutMessage): Promise<unknown> {
+  private send(chatId: string, msg: OutMessage, signal?: AbortSignal): Promise<unknown> {
     return this.enqueue(() =>
       this.call("sendMessage", {
         chat_id: Number(chatId),
@@ -1288,7 +1304,7 @@ export class TelegramBot {
         link_preview_options: { is_disabled: true },
         disable_notification: msg.silent,
         ...(msg.keyboard ? { reply_markup: msg.keyboard } : {}),
-      }),
+      }, signal),
     );
   }
 

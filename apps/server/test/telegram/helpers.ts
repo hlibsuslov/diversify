@@ -138,7 +138,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
 
 /** PUT the token and return the one-time bind code from the response. */
 export async function configure(h: Harness, ownerUsername = "@owner_name"): Promise<string> {
-  const res = await h.call<{ bind: { code: string } | null }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername });
+  const res = await h.call<{ bind: { code: string } | null }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername, password: PASSWORD });
   if (res.status !== 200 || !res.body.bind) throw new Error(res.raw);
   return res.body.bind.code;
 }

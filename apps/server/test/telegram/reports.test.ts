@@ -178,7 +178,7 @@ describe("the connection to Telegram", () => {
 
   it("a bot without a public username gets no deep link; the typed code still binds", async () => {
     h.tg.next.set("getMe", [{ body: { ok: true, result: { id: 1, is_bot: true } } }]);
-    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     expect(put.status, put.raw).toBe(200);
     expect(put.body).toMatchObject({ botUsername: null, bind: { url: null } });
     expect(events("telegram")[0]!.message).toBe("Telegram bot @? configured for @owner_name");

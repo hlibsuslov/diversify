@@ -227,7 +227,8 @@ taxes or freezes transfers, will be bought if the user chose it.
 - The token is sealed in the vault. The bot binds to the Telegram user id that sends a private `/start` with a
   one-time code from the panel (random, valid 15 minutes, single use, stored only as a hash); a configured owner
   username is an extra check, never enough on its own. Wrong codes, groups and strangers get no answer. Setup and
-  re-binding are owner-only.
+  re-binding are owner-only and need the master password, so a stolen session can't take the bot; the bound chat is told of
+  every new link, and the old chat when the bot leaves it.
 - From the bound account it can read status (`/status`, `/strategies`, `/addresses`: deposit addresses with their
   balances), operate the kill switch (`/stop`, `/resume`), and turn individual strategies on or off from the
   `/strategies` buttons. Every change goes through a confirmation button that expires after 10 minutes. It cannot
