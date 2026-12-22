@@ -3,6 +3,9 @@ import type { DetectedDeposit } from "../types.ts";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 
+/** What a swap leaves on the wallet: one that buys wrapped SOL pays plain SOL (Jupiter unwraps it, wrapAndUnwrapSol), so it is measured and sent on as SOL. */
+export const receivedAsset = (asset: string): string => (asset === WSOL_MINT ? NATIVE : asset);
+
 /** Structural slices of an RPC jsonParsed transaction, so fixtures and kit's response types both fit. */
 type Num = bigint | number;
 

@@ -279,12 +279,13 @@ function readTools(): Tool[] {
     defineTool({
       name: "list_baskets",
       title: "List baskets",
-      description: "Baskets: named sets of tokens on one chain with target weights (what a strategy buys). Weights are in basis points and sum to 10000.",
+      description:
+        "Baskets: named sets of tokens with target weights (what a strategy buys), on one chain or several: an item with a `chain` is bought there, the others on the basket's own chain. Weights are in basis points and sum to 10000.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api, resolveAssets }) {
         const baskets = await api.get("/api/baskets", z.array(Basket));
-        const lookup = await resolveAssets(baskets.flatMap((b) => b.items.map((i) => ({ chain: b.chain, asset: i.token }))));
+        const lookup = await resolveAssets(baskets.flatMap((b) => b.items.map((i) => ({ chain: i.chain ?? b.chain, asset: i.token }))));
         return { text: basketsText(baskets, lookup), data: { baskets } };
       },
     }),
