@@ -40,7 +40,14 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
   const suggested = asked !== null && asked > cc.maxBridgeFeePct ? asked : null;
   const [fee, setFee] = useState(String(suggested ?? cc.maxBridgeFeePct));
   useEffect(() => {
-    if (suggested !== null) document.getElementById("cc-fee")?.focus({ preventScroll: true });
+    if (suggested === null) return;
+    // After the section's own scroll to its hash: the field must end up in view, with its hint.
+    const frame = requestAnimationFrame(() => {
+      const field = document.getElementById("cc-fee");
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [suggested]);
   const [gain, setGain] = useState(String(cc.minGainPct));
   const [inTransit, setInTransit] = useState(String(cc.maxInTransitUsd));

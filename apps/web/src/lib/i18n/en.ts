@@ -1886,7 +1886,7 @@ export const en = {
     },
   },
   baskets: {
-    sameCompany: { text: "{symbol} on {chain} is the same company ({who}), about {cost} a buy: no second chain needed.", use: "Use {symbol}" },
+    sameCompany: { text: "{symbol} on {chain} is the same company ({who}), {cost} a buy: no second chain needed.", use: "Use {symbol}" },
     finder: {
       trigger: "Find an asset",
       title: "Find an asset",
