@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (faster Solana batches, off by default)
+
+- `DIVERSIFY_PARALLEL_LEGS`: up to four buys of one batch run at a time. Each claims its money, fee and rent before it asks for a price.
+- `DIVERSIFY_SWEEP`: up to six bought tokens go to your address in one transaction. A token that can't go with others goes alone.
+
 ### Fixed (money at the edges)
 
 - A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one

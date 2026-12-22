@@ -99,7 +99,9 @@ flowchart LR
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
   tracks it. A wallet with a transaction a node may hold (sent, or a send tried) starts nothing else until it settles,
-  also while it waits for its next check; one only signed and parked by the switches doesn't hold the wallet. On EVM an
+  also while it waits for its next check; one only signed and parked by the switches doesn't hold the wallet. Two settings
+  let the token-paid buys of one Solana batch, and transactions that forward several bought tokens, share their wallet:
+  each claims its input, fee and rent first (`engine/wallet-work.ts`, ADR 0015). On EVM an
   approval covers every open buy of the wallet from that token (at most its balance, never unlimited), and a swap uses an
   allowance only when it covers them all, so no buy spends what another one's swap relies on. The swap after its
   approval is simulated at the approval's block and signed above the approval's nonce.
@@ -147,7 +149,7 @@ strategy's delivery never becomes another strategy's deposit.
 | Batch | credits consumed + batch + one `pending` buy per leg, one transaction | a credit is spent once (the consumed count is checked); one buy per leg: UNIQUE(batch_id, asset_in, asset_out, kind) |
 | Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
 | Settle | final status and the unspent rest of the buy's pot share as one credit, one transaction (`engine/settlement.ts`) | planned = spent + returned + unbacked; the money returns once: UNIQUE(source_execution_id); never while a tx may still land; a buy whose money is back never runs, and a retry is refused |
-| Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it |
+| Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it. A transaction shared by several forwards is stored in each of them in one write, and so is its outcome |
 | Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; a swap, forward or withdrawal is replaced only with the proof that it never landed ("Books" below), looked for at growing intervals (15 s to 1 min); without one after 30 minutes it ends `failed`, its money withheld, and goes to the owner. An approval's replacement needs no proof and reuses the nonce |
 | Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
 

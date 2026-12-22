@@ -56,6 +56,7 @@ import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
+import { nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
@@ -80,6 +81,14 @@ export class DeferError extends SkipError {
 }
 /** The wallet lacks the chain coin for fees or account rent: wait for it instead of failing. */
 export class WaitForGasError extends Error {}
+/** Only what other work of the wallet has claimed makes its money short: a moment later that work has settled (ADR 0015). */
+class WaitForWalletError extends Error {
+  constructor() {
+    super("Waiting for the other work of this batch");
+  }
+}
+/** Stopped at the last look before the key was used. */
+class NotSignedError extends Error {}
 
 const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "submitted"];
 const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
@@ -140,6 +149,15 @@ export async function nativeFeeReserve(driver: ChainDriver, wallet: string, to: 
   return { fee, reserve: driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee };
 }
 
+/** What an execution may take from its wallet, from before it is quoted until its transaction settles. */
+interface Claim {
+  walletId: string;
+  asset: string;
+  amount: bigint;
+  /** The chain's coin for its fee and the accounts it may open, beside `amount`. */
+  coin: bigint;
+}
+
 interface Prepared {
   txs: PreparedTx[];
   patch: Partial<ExecutionPatch>;
@@ -150,10 +168,16 @@ interface Prepared {
  * confirmed. Every transition is persisted before the side effect that follows it; the signed raw
  * transaction is stored before broadcast, so after a crash the same transaction is re-broadcast or
  * proven expired — never signed twice for the same step. One execution at a time per wallet keeps
- * nonces ordered.
+ * nonces ordered; only the token-paid buys of one Solana batch share their wallet (wallet-work.ts).
  */
 export class Executor {
   private busy = new Map<string, number>();
+  /** Steps that share their wallet, by execution. */
+  private sharing = new Map<string, SharedWork & { walletId: string; since: number }>();
+  /** What the steps running now have claimed; a signed transaction carries its claim itself (claims()). */
+  private claimed = new Map<string, Claim>();
+  /** The height at which each wallet's last transaction was seen confirmed: no balance is read from a node behind it. */
+  private landedAt = new Map<string, bigint>();
   /**
    * USD a buy being sized has claimed against the daily caps, until it is stored with its usd_value. Wallets run in
    * parallel, so without it two buys could both read the same headroom and both pass.
@@ -168,7 +192,7 @@ export class Executor {
   /** When the loop last looked at the watched transactions, epoch ms. */
   private lookedAt = 0;
   /** Transactions just sent on a chain with its own pace: looked at between two ticks (execution id → which, until when, how often). */
-  private watched = new Map<string, { tx: string; until: number; everyMs: number }>();
+  private watched = new Map<string, { tx: string; until: number; everyMs: number; together: boolean }>();
   /** Where each execution's time goes (measurement only, step-timing.ts). */
   private clock = new StepClock();
   private store: Store;
@@ -251,7 +275,9 @@ export class Executor {
     const now = Date.now();
     for (const [id, w] of this.watched) if (w.until <= now) this.watched.delete(id);
     if (this.watched.size === 0) return Infinity;
-    return this.lookedAt + Math.max(...[...this.watched.values()].map((w) => w.everyMs)) * this.watched.size - now;
+    const paces = [...this.watched.values()];
+    const turns = Math.max(1, paces.filter((w) => !w.together).length);
+    return this.lookedAt + Math.max(...paces.map((w) => w.everyMs)) * turns - now;
   }
 
   private watch(e: ExecutionRow): void {
@@ -264,7 +290,8 @@ export class Executor {
       const tx = sent(row);
       if (everyMs === undefined || tx === undefined) this.watched.delete(e.id);
       // Each transaction of an execution (an approval, then its swap) has its own time from when it was sent.
-      else if (tx !== this.watched.get(e.id)?.tx && tx !== sent(e)) this.watched.set(e.id, { tx, until: Date.now() + QUICK_LOOK_MS, everyMs });
+      else if (tx !== this.watched.get(e.id)?.tx && tx !== sent(e))
+        this.watched.set(e.id, { tx, until: Date.now() + QUICK_LOOK_MS, everyMs, together: this.chains.get(e.chain).looksTogether === true });
       if (this.watched.has(e.id)) this.loop?.wake(this.nextLookIn());
     } catch {
       this.watched.delete(e.id); // the database closed under a running step (shutdown)
@@ -280,7 +307,7 @@ export class Executor {
    * nonce sequence); null, without calling `fn`, when a step of the wallet is running now.
    */
   async exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null> {
-    if (this.busy.has(walletId)) return null;
+    if (this.busy.has(walletId) || [...this.sharing.values()].some((s) => s.walletId === walletId)) return null;
     this.busy.set(walletId, Date.now());
     try {
       return await fn();
@@ -296,16 +323,19 @@ export class Executor {
 
   /** Its last finished round and its oldest open step, epoch ms. */
   pulse(): Pulse {
-    return { lastTickAt: this.loop?.endedAt || null, openSince: oldestOf(this.busy) };
+    return {
+      lastTickAt: this.loop?.endedAt || null,
+      openSince: oldestOf(new Map([...this.busy, ...[...this.sharing].map(([id, s]) => [id, s.since] as const)])),
+    };
   }
 
   /** Waits (up to timeoutMs) for the steps in progress. Call after stop(); a signed transaction is already stored before it is sent. */
   async drain(timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    while (this.busy.size + this.sharing.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  /** Starts at most one step per idle wallet (with `only`, of these executions). Resolves when the started steps finish. */
+  /** Starts what each wallet may do next: one step, or the buys of a batch that share it (with `only`, of these executions). Resolves when the started steps finish. */
   async tick(only?: ReadonlySet<string>): Promise<void> {
     await Promise.all(this.startSteps(only));
   }
@@ -313,34 +343,116 @@ export class Executor {
   private startSteps(only?: ReadonlySet<string>): Promise<void>[] {
     const killSwitch = this.store.getSettings().killSwitch;
     const due = this.store.dueExecutions(ACTIVE, 200);
-    // A wallet with a transaction a node may hold belongs to that execution until the transaction settles, due or not: between
-    // two checks of it (a retry after an RPC error, the gap between expiry checks) another execution of the wallet would read the
-    // pending nonce and the router's allowance as if that transaction did not exist, sign on the same nonce, and spend the
-    // allowance its swap relies on.
-    const held = new Set(
-      this.store
-        .executionsByStatus(IN_FLIGHT)
-        .filter(mayBeSent)
-        .map((e) => e.walletId),
-    );
+    const inFlight = this.store.executionsByStatus(IN_FLIGHT);
     const heldByOthers = this.walletsHeldByOthers();
-    const firstPerWallet = new Map<string, ExecutionRow>();
+    const byWallet = new Map<string, ExecutionRow[]>();
     for (const e of due) {
       if (only && !only.has(e.id)) continue;
       if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
-      if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
-      // In-flight work on a wallet goes first: nonces must stay ordered.
-      const current = firstPerWallet.get(e.walletId);
-      if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
+      const rows = byWallet.get(e.walletId);
+      if (rows) rows.push(e);
+      else byWallet.set(e.walletId, [e]);
     }
-    if (due.length === 0 && held.size === 0) this.analyzeNext();
+    if (due.length === 0 && !inFlight.some(mayBeSent)) this.analyzeNext();
     const jobs: Promise<void>[] = [];
-    for (const [walletId, e] of firstPerWallet) {
+    for (const [walletId, rows] of byWallet) {
       if (this.busy.has(walletId)) continue;
-      this.busy.set(walletId, Date.now());
-      jobs.push(this.step(e).finally(() => this.busy.delete(walletId)));
+      // A transaction a node may hold keeps its wallet until it settles, due or not: between two checks of it (a retry after an RPC error,
+      // the gap between expiry checks) another execution would read the pending nonce and the router's allowance as if it did not exist, sign
+      // on the same nonce, and spend the allowance its swap relies on. Buys of one batch without a nonce keep only what they claimed.
+      const steps = nextSteps({
+        due: rows,
+        inFlight: inFlight.filter((e) => e.walletId === walletId),
+        running: new Map([...this.sharing].filter(([, s]) => s.walletId === walletId)),
+        heldByOthers: heldByOthers.has(walletId),
+        sharedWork: (e) => this.sharedWork(e),
+        mayBeSent,
+        maxSweep: this.maxSweep(rows[0]!), // a wallet is listed with its first row
+        now: Date.now(),
+        maxLegs: Math.max(...rows.map((e) => this.maxLegs(e))),
+      });
+      for (const step of steps) jobs.push(this.run(walletId, step));
     }
     return jobs;
+  }
+
+  private maxLegs(e: ExecutionRow): number {
+    return this.config.parallelLegs ? (this.chains.get(e.chain).parallelBuys?.(e.assetIn) ?? 1) : 1;
+  }
+
+  private maxSweep(e: ExecutionRow): number {
+    const driver = this.chains.get(e.chain);
+    return this.config.sweep && driver.buildSweep ? (driver.sweepMax ?? 0) : 0;
+  }
+
+  /**
+   * A forward that may share its transaction, or does: the first transaction of a token that an automatic buy brought. The chain's coin
+   * goes alone (it also pays the fees), and so does whatever a shared transaction already failed for.
+   */
+  private sharedForward(e: ExecutionRow): SharedWork | null {
+    const batchId = e.parentId ? this.store.getExecution(e.parentId)?.batchId : null;
+    if (!batchId) return null;
+    const open = openTx(e);
+    if (open) return open.sweep ? { batchId, kind: "forward", group: open.signed.hash } : null;
+    if (e.txs.length > 0 || e.assetIn === NATIVE || e.params.runAlone === true || this.maxSweep(e) < 2) return null;
+    if (this.modeFor(e) === "paper" && e.chain !== "mock") return null;
+    return { batchId, kind: "forward", group: null };
+  }
+
+  /**
+   * The batch whose other buys may run beside this one, or null: a token-paid automatic buy on a chain without nonces. A conversion is
+   * not (what it buys is the input of the next buy), nor a buy that stepped back to be one (`runAlone`). A sent one stays what it was
+   * when the setting is turned off.
+   */
+  private sharedWork(e: ExecutionRow): SharedWork | null {
+    if (e.kind === "forward") return this.sharedForward(e);
+    if (e.kind !== "auto_buy" || !e.batchId || conversionFor(e) || e.params.runAlone === true) return null;
+    const sentShared = e.txs.some((t) => (t.state === "signed" || t.state === "submitted") && t.coinClaim !== undefined);
+    return sentShared || this.maxLegs(e) > 1 ? { batchId: e.batchId, kind: "leg", spends: e.assetIn } : null;
+  }
+
+  private async run(walletId: string, { rows, shared }: WalletStep): Promise<void> {
+    const [row] = rows;
+    if (!row) return;
+    const all = rows.length > 1 ? rows : this.sweepOf(row);
+    if (shared) for (const e of all) this.sharing.set(e.id, { ...shared, walletId, since: Date.now() });
+    else this.busy.set(walletId, Date.now());
+    try {
+      await (shared?.kind === "forward" ? this.sweepStep(all) : this.step(row));
+    } finally {
+      if (shared) for (const e of all) this.sharing.delete(e.id);
+      else this.busy.delete(walletId);
+    }
+  }
+
+  /** The executions whose open transaction is this one's: they are looked at, sent and settled together. */
+  private sweepOf(e: ExecutionRow): ExecutionRow[] {
+    const open = openTx(e);
+    if (!open?.sweep) return [e];
+    const rows = open.sweep.flatMap((id) => (id === e.id ? [e] : (this.store.getExecution(id) ?? [])));
+    return rows.filter((r) => openTx(r)?.signed.hash === open.signed.hash);
+  }
+
+  private sharesWallets(driver: ChainDriver): boolean {
+    return driver.parallelBuys !== undefined && (this.config.parallelLegs || this.config.sweep);
+  }
+
+  /** Where steps follow each other at once, a node that hasn't seen the last one land would answer with the balance before it. */
+  private readAt(walletId: string, driver: ChainDriver): { atHeight?: bigint } {
+    const landed = this.landedAt.get(walletId);
+    return landed !== undefined && this.sharesWallets(driver) ? { atHeight: landed } : {};
+  }
+
+  /** What other work of the wallet may still take: transactions that can land, and steps that are being prepared. */
+  private claims(walletId: string, exceptId: string): Map<string, Claim> {
+    const out = new Map<string, Claim>();
+    for (const e of this.store.executionsByStatus(["quoted", "simulated", ...IN_FLIGHT])) {
+      if (e.walletId !== walletId || e.id === exceptId || isClose(e)) continue;
+      const open = openTx(e);
+      out.set(e.id, { walletId, asset: e.assetIn, amount: BigInt(open?.amountIn ?? e.amountIn), coin: BigInt(open?.coinClaim ?? "0") });
+    }
+    for (const [id, c] of this.claimed) if (c.walletId === walletId && id !== exceptId) out.set(id, c);
+    return out;
   }
 
   private analyzeNext(): void {
@@ -368,6 +480,7 @@ export class Executor {
   }
 
   private async step(e: ExecutionRow): Promise<void> {
+    if (openTx(e)?.sweep) return this.sweepStep(this.sweepOf(e));
     this.clock.start(e);
     try {
       // Confirming what was sent and moving the owner's money out go before buys and background scans at a shared RPC.
@@ -394,6 +507,7 @@ export class Executor {
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
+      this.claimed.delete(e.id);
       this.clock.stop(e);
       this.watch(e);
       const after = this.progress(e);
@@ -865,6 +979,8 @@ export class Executor {
       }
     }
     amountIn = limits.amountIn;
+    const claim = this.claimed.get(e.id);
+    if (claim) claim.amount = amountIn; // never more than what was claimed
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
 
     // The token's risk flags are stored for the owner to read; they never stop a buy. So an old analysis (two to three requests of
@@ -975,7 +1091,8 @@ export class Executor {
     const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
     const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     // Solana's fee estimate takes two of Jupiter's paced requests when its 30 s are over: made now, it doesn't age the quote it is held against.
-    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel).catch(() => undefined);
+    // One about to run out is renewed too, or it would run out while the quote is asked for.
+    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel, { freshForMs: 10_000 }).catch(() => undefined);
     const first = await fairQuote(ask);
     let { quote, verdict } = first;
     ask = first.ask;
@@ -1048,6 +1165,11 @@ export class Executor {
       minLiquidityUsd: minLiquidity,
     });
     if (through) {
+      if (this.sharing.has(e.id)) {
+        // What it buys is another buy's input: it goes on once the batch in flight is over, and is quoted anew then.
+        this.setParams(e, { runAlone: true });
+        throw new WaitForWalletError();
+      }
       const turned = this.saveWithParams(
         e,
         { assetOut: through.hub },
@@ -1195,6 +1317,8 @@ export class Executor {
       const rentNowUsd = await rentUsd(rentNative);
       // Only the rent has to fit now; once the account exists the buy is quoted again and sized with this rent already taken out.
       const fit = sizeTrade(amountIn, limits.usdIn, rentPaidUsd + rentNowUsd);
+      const claimedUsd = this.reserved.get(e.id);
+      if (fit.ok && claimedUsd) claimedUsd.usd = (limits.usdIn ?? 0) + rentNowUsd;
       if (!fit.ok) {
         const why = `the recipient's token account needs ~$${rentNowUsd.toFixed(2)} of rent, which doesn't fit the spending limits (${fit.reason})`;
         if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
@@ -1425,7 +1549,7 @@ export class Executor {
     const paysOwnFee = e.kind === "withdraw" && e.assetIn === NATIVE && !vault;
     // On paper too when the coin is real, so the record says what live would send.
     if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
-      const balance = await driver.getBalance(wallet.address, e.assetIn);
+      const balance = await driver.getBalance(wallet.address, e.assetIn, this.readAt(wallet.id, driver));
       if (balance < amount) throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
       // A strategy forwarding the native coin it bought never pays for it out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
       if (e.kind === "forward" && e.assetIn === NATIVE && !vault) {
@@ -1501,11 +1625,36 @@ export class Executor {
       if (balance <= 0n) throw new SkipError("Vault balance is zero");
       return { amount: amount > balance ? balance : amount, balance };
     }
-    const native = await driver.getBalance(wallet.address, NATIVE);
+    // Taken before the read and again after it: a transaction that settles in between is in neither the old balance nor the new claims.
+    const before = this.claims(wallet.id, e.id);
+    const at = this.readAt(wallet.id, driver);
+    const shares = this.sharing.has(e.id);
+    const [native, held, coin] = await Promise.all([
+      driver.getBalance(wallet.address, NATIVE, at),
+      e.assetIn === NATIVE ? null : driver.getBalance(wallet.address, e.assetIn, at),
+      shares ? this.coinNeeded(e, wallet, driver, reserve) : 0n,
+    ]);
+    const after = this.claims(wallet.id, e.id);
+    const others = [...new Map([...before, ...after]).values()];
+    const claimedOf = (asset: string) => others.reduce((sum, c) => sum + (c.asset === asset ? c.amount : 0n) + (asset === NATIVE ? c.coin : 0n), 0n);
+    // Only where steps share a wallet (or did, before the settings went off): elsewhere at most a transaction nobody has sent is open,
+    // and its money is spent as before.
+    if (this.sharesWallets(driver) || others.some((c) => c.coin > 0n)) {
+      const [input, fees] = [claimedOf(e.assetIn), claimedOf(NATIVE)];
+      const needed = coin > reserve / 4n ? coin : reserve / 4n;
+      if ((input > 0n && (held ?? native - reserve) - input < amount) || (e.assetIn !== NATIVE && fees > 0n && native - fees < needed)) {
+        // One settled during the read: its end has been announced already, and this buy may go on.
+        if ([...before.keys()].some((id) => !after.has(id))) this.wake();
+        throw new WaitForWalletError();
+      }
+    }
+    const claim = (n: bigint) => this.claimed.set(e.id, { walletId: wallet.id, asset: e.assetIn, amount: n, coin });
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
-      return { amount: amount > available ? available : amount, balance: native };
+      if (amount > available) amount = available;
+      claim(amount);
+      return { amount, balance: native };
     }
     if (native < reserve / 4n && !(e.kind === "gas_topup" && (await this.paysForTopUp(e, wallet, driver, native)))) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
@@ -1515,9 +1664,22 @@ export class Executor {
       throw new SkipError(reason);
     }
     if (e.strategyId && native >= reserve / 4n) clearNoGas(this.store, e.strategyId, e.chain);
-    const balance = await driver.getBalance(wallet.address, e.assetIn);
+    const balance = held!; // read above for every input but the chain's coin
     if (balance <= 0n) throw new SkipError("Token balance is zero");
-    return { amount: amount > balance ? balance : amount, balance };
+    if (amount > balance) amount = balance;
+    claim(amount);
+    return { amount, balance };
+  }
+
+  /** The chain's coin a buy that shares its wallet may take: its network fee, and the rent of the accounts that receive what it buys. */
+  private async coinNeeded(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, reserve: bigint): Promise<bigint> {
+    const owners = [wallet.address, ...(e.toAddress && chooseDelivery(e, wallet, false).mode === "direct" ? [e.toAddress] : [])];
+    const parts = await Promise.all([
+      driver.estimateSwapFee(this.feeLevel(e)),
+      ...owners.map(async (o) => (e.assetOut ? ((await driver.accountSetupCost?.(o, e.assetOut)) ?? 0n) : 0n)),
+    ]).catch(() => null);
+    // No estimate now: what a single buy has to leave on the wallet anyway.
+    return parts === null ? reserve / 4n : parts.reduce((a, b) => a + b, 0n);
   }
 
   /** Whether the coin left pays for the refill's own approval and swap (on Solana also the wSOL account it opens and closes). */
@@ -1626,7 +1788,7 @@ export class Executor {
     }
     const feeLevel = this.feeLevel(e);
     const nonce = this.reusableNonce(e, tx.label);
-    const signOpts: SignOptions = { feeLevel, ...(nonce !== undefined ? { nonce } : {}) };
+    const signOpts: SignOptions = { feeLevel, beforeSign: () => this.lastLook(e.id), ...(nonce !== undefined ? { nonce } : {}) };
     if (after) {
       signOpts.atBlock = after.block;
       if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
@@ -1643,6 +1805,7 @@ export class Executor {
         : {}),
       ...(tx.requoteAfter ? { requoteAfter: true } : {}),
       ...(tx.costs?.rentNative ? { rentNative: tx.costs.rentNative } : {}),
+      ...(this.sharing.has(e.id) ? { coinClaim: (this.claimed.get(e.id)?.coin ?? 0n).toString() } : {}),
     };
     // Persist before broadcast: the raw tx is the recovery point. The transactions that follow it (the swap after its approval) are
     // stored with it: a stop between two writes would leave a signed approval whose swap nobody remembers.
@@ -1650,20 +1813,47 @@ export class Executor {
     await this.broadcast(e, record);
   }
 
-  private async broadcast(e: ExecutionRow, record: TxRecord): Promise<void> {
+  /**
+   * The last look, right before the key is used and with no wait after it: every switch, the vault and the execution itself may have
+   * changed while the chain was read.
+   */
+  private lastLook(id: string): void {
+    if (!this.vault.unlocked) throw new VaultLockedError();
+    const e = this.store.getExecution(id);
+    if (e?.status !== "simulated") throw new NotSignedError("Not signed: it was stopped meanwhile");
+    if (!this.store.getWallet(e.walletId)?.enabled) throw new NotSignedError("Not signed: its wallet was disabled");
+    this.assertLiveAllowed(e);
+    const stopped = this.emergencyStopped(e);
+    if (stopped) throw new NotSignedError(`Not signed: ${stopped}`);
+  }
+
+  /** Sends `record`; `rows`: the executions it carries, more than one for a sweep. What is stored of it is stored for all of them at once. */
+  private async broadcast(e: ExecutionRow, record: TxRecord, rows: ExecutionRow[] = [e]): Promise<void> {
+    const change = (patch: Partial<ExecutionPatch>, tx?: Partial<TxRecord>) => {
+      const next = this.store.transaction(() =>
+        rows.map((r) =>
+          this.store.updateExecution(r.id, {
+            ...patch,
+            ...(tx ? { txs: r.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...tx } : t)) } : {}),
+          }),
+        ),
+      );
+      rows = next;
+      for (const r of next) this.bus.publish({ type: "execution", execution: publicExecution(r) });
+    };
     const driver = this.chains.get(e.chain);
     if (record.state === "signed") {
       // First send of a signed tx (right after signing, or after a restart): every switch is checked again, because the
       // emergency stop may have gone on, or live trading off, since the signature. The tx is parked and re-checked later.
-      const blocked = this.firstSendBlocked(e);
+      const blocked = rows.map((r) => this.firstSendBlocked(r)).find((reason) => reason !== null);
       if (blocked) {
-        this.save(e, { error: `Signed, not sent: ${blocked}`, nextAttemptAt: Date.now() + 10_000 });
+        change({ error: `Signed, not sent: ${blocked}`, nextAttemptAt: Date.now() + 10_000 });
         return;
       }
       // From the first attempt on, a node may hold the tx even when the call fails (a timeout, a refusal from one node of several):
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined && record.label === "swap") this.startSlicePause(e);
-      if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
+      if (record.sentAt === undefined) change({}, { sentAt: Date.now() });
     }
     // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
     const sent = await this.timed(e.id, "send", () =>
@@ -1672,10 +1862,10 @@ export class Executor {
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
     const again = record.lastBroadcastAt !== undefined;
-    const txs = e.txs.map((t) =>
-      t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
+    change(
+      { status: "submitted", ...(hash === record.signed.hash ? {} : { txHash: hash }) },
+      { signed: { ...record.signed, hash }, state: "submitted", lastBroadcastAt: Date.now() },
     );
-    this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
     // A transaction may be sent again every few seconds (see rebroadcastMs): the first send is the event, the rest is a line a minute.
     if (again)
       this.bus.logThrottled(`resent:${e.id}`, 60_000, "info", "executor.resent", `${record.label} sent again: ${hash}`, {
@@ -1790,6 +1980,7 @@ export class Executor {
       return;
     }
 
+    if (status.height !== undefined && status.height > (this.landedAt.get(e.walletId) ?? 0n)) this.landedAt.set(e.walletId, status.height);
     const fee = (BigInt(e.feeNative ?? "0") + (status.fee ?? 0n)).toString();
     if (status.state === "failed") {
       const txs = mark({ state: "failed", fee: status.fee?.toString() });
@@ -1847,6 +2038,8 @@ export class Executor {
     if (remaining.length > 0) {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
+      if (this.sharing.has(e.id))
+        this.claimed.set(e.id, { walletId: e.walletId, asset: e.assetIn, amount: BigInt(e.amountIn), coin: BigInt(record.coinClaim ?? "0") });
       e = this.save(e, { txs, feeNative: fee, status: "simulated" });
       await this.signAndSend(e, wallet2, driver, remaining, 0, { block: status.height, nonce: record.signed.validity.nonce });
       return;
@@ -1904,6 +2097,259 @@ export class Executor {
       txHash: record.signed.hash,
     });
     this.afterConfirmed(e);
+  }
+
+  // ------------------------------------------------------------------ several forwards in one transaction (ADR 0015)
+
+  private async sweepStep(rows: ExecutionRow[]): Promise<void> {
+    const [first] = rows;
+    if (!first) return;
+    for (const e of rows) this.clock.start(e);
+    try {
+      await withWaitMeter(
+        (kind, ms) => this.clock.add(first.id, kind, ms),
+        () => withRpcPriority(0, () => (openTx(first) ? this.trackSweep(rows) : this.startSweep(rows))),
+      );
+    } catch (err) {
+      try {
+        const now = rows.flatMap((e) => this.store.getExecution(e.id) ?? []);
+        const unsigned = now.filter((e) => PRE_SIGN.includes(e.status));
+        const waits = err instanceof WaitForWalletError || err instanceof NotSignedError || err instanceof VaultLockedError;
+        // Whatever is wrong with sending them together is no verdict on any of them: alone, each gets its own.
+        if (unsigned.length > 0 && !waits && classifyFailure(err).class !== "infrastructure") this.release(unsigned, errorMessage(err), true);
+        else for (const e of now) this.handleError(e, err);
+      } catch {
+        // The database closed under a running step: every transition was stored before its side effect.
+      }
+    } finally {
+      for (const e of rows) {
+        this.claimed.delete(e.id);
+        this.clock.stop(e);
+      }
+      this.watch(first);
+      const after = rows.map((e) => [e.id, this.progress(e)] as const);
+      for (const [id, how] of after) if (how === "ended") this.logTiming(id);
+      if (after.some(([, how]) => how !== "waits")) this.wake();
+    }
+  }
+
+  /** Forwards that did not go together go back to waiting, the attempt given back; `alone`: each on its own from now on. */
+  private release(rows: readonly ExecutionRow[], why: string | null, alone: boolean): void {
+    const next = this.store.transaction(() =>
+      rows.flatMap((e) => {
+        const row = this.store.transitionExecution(e.id, PRE_SIGN, {
+          status: "pending",
+          error: why,
+          attempts: Math.max(0, (this.store.getExecution(e.id)?.attempts ?? 1) - 1),
+          nextAttemptAt: 0,
+        });
+        if (row && alone) this.setParams(row, { runAlone: true });
+        return row ?? [];
+      }),
+    );
+    for (const row of next) this.bus.publish({ type: "execution", execution: publicExecution(row) });
+  }
+
+  private async startSweep(planned: ExecutionRow[]): Promise<void> {
+    const [first] = planned;
+    const wallet = first && this.store.getWallet(first.walletId);
+    const driver = first && this.chains.get(first.chain);
+    if (!first?.toAddress || !wallet?.secret || !wallet.enabled || !driver?.buildSweep) return this.release(planned, null, true);
+    if (!this.vault.unlocked) throw new VaultLockedError();
+    const to = first.toAddress;
+    const barred = planned.filter((e) => !this.recipientAllowed(e) || sendKeyRevoked(this.store, e));
+    if (barred.length > 0) this.release(barred, null, true);
+    let rows = planned
+      .filter((e) => !barred.includes(e))
+      .flatMap((e) => this.advance(e, PRE_SIGN, { status: "quoted", mode: this.modeFor(e), attempts: e.attempts + 1, error: null }) ?? []);
+    if (rows.length === 0) return;
+
+    const before = this.claims(wallet.id, first.id);
+    const at = this.readAt(wallet.id, driver);
+    const feeLevel = this.feeLevel(first);
+    const build = driver.buildSweep(
+      wallet.address,
+      to,
+      rows.map((e) => ({ asset: e.assetIn, amount: BigInt(e.amountIn) })),
+      feeLevel,
+      at,
+    );
+    const [{ tx, included, alone, coin }, native, ...values] = await this.timed(first.id, "quote", () =>
+      Promise.all([
+        build,
+        driver.getBalance(wallet.address, NATIVE, at),
+        ...rows.map((e) => this.prices.valueUsd(e.chain, e.assetIn, BigInt(e.amountIn)).catch(() => null)),
+      ]),
+    );
+    const byItem = rows;
+    for (const { index, reason } of alone) this.release([byItem[index]!], `Goes in a transaction of its own: ${reason}`, true); // positions in what was asked
+    const usd = new Map(byItem.map((e, i) => [e.id, values[i] ?? null]));
+    rows = included.map((i) => byItem[i]!);
+    this.release(
+      byItem.filter((e, i) => !rows.includes(e) && !alone.some((a) => a.index === i)),
+      null,
+      false,
+    );
+    if (!tx || rows.length === 0) return;
+
+    // As for a buy (clampToBalance): the fee and the rents are claimed before anything is signed, next to what the others may take.
+    const ids = new Set(rows.map((e) => e.id));
+    const others = [...new Map([...before, ...this.claims(wallet.id, first.id)])].filter(([id]) => !ids.has(id)).map(([, c]) => c);
+    const taken = others.reduce((sum, c) => sum + c.coin + (c.asset === NATIVE ? c.amount : 0n), 0n);
+    if (native - taken < coin) {
+      if (taken > 0n) throw new WaitForWalletError();
+      return this.release(rows, null, true); // really short: alone, each opens one account and waits for the coin as before
+    }
+    for (const [i, e] of rows.entries())
+      this.claimed.set(e.id, { walletId: wallet.id, asset: e.assetIn, amount: BigInt(e.amountIn), coin: i === 0 ? coin : 0n });
+
+    rows = rows.flatMap((e) => this.advance(e, ["quoted"], { status: "simulated", usdValue: usd.get(e.id) ?? null, route: `→ ${to}` }) ?? []);
+    if (rows.length < included.length) return this.release(rows, null, false); // one was cancelled: the others without it
+    const sim = await this.timed(first.id, "simulate", () => driver.simulate(tx, wallet.address));
+    if (!sim.ok) {
+      const culprit = sim.failedItem === undefined ? undefined : rows[sim.failedItem];
+      const why = `Goes in a transaction of its own: ${sim.error ?? "the shared one fails"}`;
+      if (!culprit) return this.release(rows, why, true);
+      this.release([culprit], why, true);
+      return this.release(
+        rows.filter((e) => e !== culprit),
+        null,
+        false,
+      );
+    }
+    // The last looks a single forward gets, for each of them.
+    if (rows.some((e) => this.store.getExecution(e.id)?.status !== "simulated" || this.emergencyStopped(e))) return this.release(rows, null, false);
+    if (rows.some((e) => !this.recipientAllowed(e) || sendKeyRevoked(this.store, e))) return this.release(rows, null, true);
+    const signed = await this.timed(first.id, "sign", () =>
+      this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) =>
+        driver.sign(tx, key, { feeLevel, beforeSign: () => rows.forEach((e) => this.lastLook(e.id)) }),
+      ),
+    );
+    const record: TxRecord = { label: tx.label, signed, state: "signed", signedAt: Date.now(), sweep: rows.map((e) => e.id) };
+    // One transaction of the database for all of them, before it is sent: after a stop either every row knows it or it never left.
+    const stored = this.store.transaction(() =>
+      rows.map((e, i) =>
+        this.store.updateExecution(e.id, { status: "signed", txs: [...e.txs, { ...record, coinClaim: i === 0 ? coin.toString() : "0" }], txHash: signed.hash }),
+      ),
+    );
+    for (const row of stored) this.bus.publish({ type: "execution", execution: publicExecution(row) });
+    await this.broadcast(stored[0]!, record, stored); // `rows` is not empty
+  }
+
+  /** The outcome of a shared transaction, written to every forward it carries at once. The rules are those of track(). */
+  private async trackSweep(rows: ExecutionRow[]): Promise<void> {
+    const [first] = rows;
+    const record = first && openTx(first);
+    if (!first?.toAddress || !record?.sweep) throw new PermanentError("In-flight execution without a pending transaction");
+    const driver = this.chains.get(first.chain);
+    const wallet = this.store.getWallet(first.walletId)!; // a wallet with open executions can't be deleted
+    const shares = BigInt(record.sweep.length);
+    const settle = (
+      change: Partial<TxRecord> | ((e: ExecutionRow, i: number) => Partial<TxRecord>),
+      patch: (e: ExecutionRow, i: number) => Partial<ExecutionPatch>,
+      alone = false,
+    ) => {
+      const next = this.store.transaction(() =>
+        rows.map((e, i) => {
+          const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
+          const own = patch(e, i);
+          const row = this.store.updateExecution(e.id, { txs, ...own });
+          if (alone) this.setParams(row, { runAlone: true });
+          return row;
+        }),
+      );
+      for (const row of next) this.bus.publish({ type: "execution", execution: publicExecution(row) });
+      return next;
+    };
+    const watch = { owner: first.toAddress, asset: first.assetIn, also: rows.slice(1).map((e) => e.assetIn) };
+    const status = await this.timed(first.id, "confirm", () => driver.getTxStatus(record.signed, watch));
+    const now = Date.now();
+
+    if (status.state === "pending") {
+      if (record.expiredChecks) rows = settle({ expiredChecks: undefined, lastExpiredCheckAt: undefined }, () => ({}));
+      const send = this.broadcast.bind(this, rows[0]!, openTx(rows[0]!) ?? record, rows);
+      if (record.state === "signed") return send();
+      if (now - (record.lastBroadcastAt ?? 0) <= (driver.rebroadcastMs ?? REBROADCAST_MS)) return;
+      return send().catch((err: unknown) => {
+        this.bus.logThrottled(`resend:${first.id}`, 60_000, "warn", "executor.rebroadcast", `transfer could not be sent again: ${errorMessage(err)}`, {
+          executionId: first.id,
+          chain: first.chain,
+          txHash: record.signed.hash,
+        });
+      });
+    }
+
+    if (status.state === "expired") {
+      const last = record.lastExpiredCheckAt ?? 0;
+      if (now - last < EXPIRY_GAP_MS) {
+        settle({}, (e) => ({ nextAttemptAt: Math.max(e.nextAttemptAt, last + EXPIRY_GAP_MS) }));
+        return;
+      }
+      const seen = (record.expiredChecks ?? 0) + 1;
+      const checked = { expiredChecks: seen, lastExpiredCheckAt: now };
+      if (seen < EXPIRY_CHECKS) {
+        settle(checked, () => ({ nextAttemptAt: now + EXPIRY_GAP_MS }));
+        return;
+      }
+      const unsent = record.state === "signed" && record.sentAt === undefined;
+      if (unsent || (await neverLanded(this.store, driver, wallet, record.signed)))
+        settle({ ...checked, state: "expired", neverLanded: true }, (e) =>
+          e.attempts >= MAX_ATTEMPTS
+            ? { status: "failed", error: "Transaction expired before inclusion (max attempts reached)" }
+            : { status: "pending", error: "Transaction expired before inclusion; retrying", nextAttemptAt: now + 5_000 },
+        );
+      else if (now - (record.sentAt ?? record.signedAt ?? Date.parse(first.createdAt)) <= NORMAL_AGE_MS.sent) {
+        const wait = Math.min(PROOF_GAP_CAP_MS, EXPIRY_GAP_MS * 2 ** (seen - EXPIRY_CHECKS));
+        settle(checked, () => ({ error: "transfer looks expired; waiting for the proof that it never landed", nextAttemptAt: now + wait }));
+        return;
+      } else
+        settle({ ...checked, state: "expired" }, () => ({ status: "failed", error: "Transaction looks expired, but no node can prove that it never landed" }));
+      this.bus.log("warn", "executor.expired", `transfer of ${rows.length} tokens expired: ${record.signed.hash}`, { executionId: first.id });
+      return;
+    }
+
+    if (status.height !== undefined && status.height > (this.landedAt.get(first.walletId) ?? 0n)) this.landedAt.set(first.walletId, status.height);
+    // One fee for all of them: each carries its part, the first the remainder. By the plan's order, whichever rows are read now.
+    const part = (e: ExecutionRow) => {
+      const fee = status.fee ?? 0n;
+      return fee / shares + (record.sweep?.[0] === e.id ? fee % shares : 0n);
+    };
+    const feeNative = (e: ExecutionRow) => (BigInt(e.feeNative ?? "0") + part(e)).toString();
+    if (status.state === "failed") {
+      // Nothing moved. Which token it was is not known for certain: each goes alone, and what fails alone ends as before.
+      const error = `On-chain failure (transfer): ${status.error}`;
+      settle(
+        (e) => ({ state: "failed", fee: part(e).toString() }),
+        (e) => ({
+          feeNative: feeNative(e),
+          error,
+          ...(e.attempts >= MAX_ATTEMPTS ? { status: "failed" as const } : { status: "pending" as const, nextAttemptAt: 0 }),
+        }),
+        true,
+      );
+      this.bus.log("warn", "executor.sweep_failed", `${rows.length} forwards in one transaction were refused; each goes alone: ${status.error}`, {
+        executionId: first.id,
+        txHash: record.signed.hash,
+      });
+      return;
+    }
+    const outs = [status.amountOut, ...(status.alsoOut ?? [])];
+    const done = settle(
+      (e, i) => ({ state: "confirmed", fee: part(e).toString(), amountOut: outs[i]?.toString() ?? null }),
+      (e, i) => ({
+        status: "confirmed",
+        feeNative: feeNative(e),
+        actualOut: (outs[i] ?? BigInt(e.amountIn)).toString(),
+        error: null,
+      }),
+    );
+    for (const e of done) {
+      this.bus.log("info", "executor.confirmed", `${e.kind} confirmed: ${e.route ?? ""} ${record.signed.hash}`, {
+        executionId: e.id,
+        txHash: record.signed.hash,
+      });
+      await this.recordFeeUsd(e);
+    }
   }
 
   private async recordFeeUsd(e: ExecutionRow): Promise<void> {
@@ -2052,6 +2498,12 @@ export class Executor {
     if (err instanceof VaultLockedError) {
       // Locked between the quote and the signature: back to waiting, the attempt given back.
       this.save(e, { status: "pending", error: VAULT_WAIT, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + VAULT_WAIT_MS });
+      return;
+    }
+    if (err instanceof WaitForWalletError || err instanceof NotSignedError) {
+      // Due at once: looked at again when a step of the wallet ends, or at the next tick.
+      const wait = err instanceof WaitForWalletError ? 0 : 10_000;
+      this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + wait });
       return;
     }
     if (err instanceof WaitForGasError) {
@@ -2234,6 +2686,10 @@ export class Executor {
  */
 export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
+}
+
+function openTx(e: ExecutionRow): TxRecord | undefined {
+  return e.txs.find((t) => t.state === "signed" || t.state === "submitted");
 }
 
 /** A swap the market refused is tried again with a fresh quote; any other failed simulation is a broken trade. */

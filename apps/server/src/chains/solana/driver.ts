@@ -68,6 +68,8 @@ import {
   type SimulationResult,
   type SwapQuote,
   type SwapQuoteRequest,
+  type Sweep,
+  type SweepItem,
   type TokenAccountInfo,
   type TokenAccountStaticBlock,
   type TokenMeta,
@@ -84,6 +86,7 @@ import {
   classifyRecipientAccount,
   inspectSignedTransaction,
   measureRecipientDelivery,
+  parseTokenAccountBase,
   proveDirectDelivery,
   recipientAccountSize,
   staticAccountKeys,
@@ -95,6 +98,7 @@ import {
   assertSafeCloseAccountsTx,
   assertSafeRecipientAccountTx,
   assertSafeSwap,
+  assertSafeSweepTx,
   assertSafeSwapTransaction,
   messageFeeLamports,
   PROGRAMS,
@@ -224,6 +228,11 @@ const EXPIRY_MARGIN_BLOCKS = 5n;
  * transaction every tick, about 2 s, and a leader's turn is four slots, 1.6 s: this makes it every look, about one send per turn.
  */
 const REBROADCAST_MS = 1_500;
+/** Buys of one batch in flight on one wallet together (ADR 0015). More would not help while Jupiter's builds are the limit. */
+const PARALLEL_BUYS = 4;
+/** Tokens one transaction forwards at most; how many fit is measured (1232 bytes: each brings 3 account keys and 2 instructions). */
+const SWEEP_MAX = 6;
+const TX_MAX_BYTES = 1232;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
 
 export interface SolanaDriverOptions {
@@ -284,6 +293,13 @@ const TxPayload = z.object({
   prep: PrepPayload.optional(),
   /** Account closing only: the accounts the owner approved; sign() and simulate() check the transaction closes exactly these. */
   close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
+  /** Several forwards in one transaction: what was planned; sign() and simulate() check the transaction holds exactly this. */
+  sweep: z
+    .object({
+      recipient: z.string(),
+      items: z.array(z.object({ mint: z.string(), tokenProgram: z.string(), amount: z.string().regex(/^\d+$/), decimals: z.number().int() })).min(1),
+    })
+    .optional(),
   /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
   order: OrderTxPayload.optional(),
   /**
@@ -318,6 +334,9 @@ const TransferFeeState = z.looseObject({
 });
 const OwnedTokenAccount = z.object({
   parsed: z.object({ info: z.object({ mint: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
+});
+const HeldTokens = z.object({
+  parsed: z.object({ info: z.object({ state: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
 });
 const TokenAccountData = z.object({
   parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }),
@@ -388,6 +407,7 @@ export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   readonly rebroadcastMs = REBROADCAST_MS;
+  readonly looksTogether = true; // statusOf
   /** Quick looks only while no endpoint is rate limiting: they are a convenience, a deposit scan or a send is not. */
   get pollMs(): number | undefined {
     return this.rpcPool.limitedRecently() ? undefined : POLL_MS;
@@ -703,15 +723,19 @@ export class SolanaDriver implements ChainDriver {
 
   // ── balances & token metadata ──────────────────────────────────────────────
 
-  async getBalance(wallet: string, asset: string): Promise<bigint> {
+  /** SOL and wrapped SOL share one account between transactions: a buy paid in them runs alone. */
+  parallelBuys(assetIn: string): number {
+    return assetIn === NATIVE || assetIn === WSOL_MINT ? 1 : PARALLEL_BUYS;
+  }
+
+  async getBalance(wallet: string, asset: string, opts: { atHeight?: bigint } = {}): Promise<bigint> {
     assertAddress(wallet, "wallet");
+    const at = { commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) };
     if (asset === NATIVE) {
-      return send(this.rpc.getBalance(address(wallet), { commitment: this.commitment })).then((r) => r.value);
+      return send(this.rpc.getBalance(address(wallet), at)).then((r) => r.value);
     }
     assertAddress(asset, "asset");
-    const { value } = await send(
-      this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", commitment: this.commitment }),
-    );
+    const { value } = await send(this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", ...at }));
     let total = 0n;
     for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
     return total;
@@ -1089,12 +1113,20 @@ export class SolanaDriver implements ChainDriver {
     const mint = await this.fetchMint(asset);
     if (!mint) return 0n; // not a mint: the quote refuses it before any rent matters
     const [ata] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(asset), tokenProgram: mint.programId });
-    const cost =
-      (await this.readAccount(ata)) !== null
-        ? 0n
-        : BigInt(await send(this.rpc.getMinimumBalanceForRentExemption(BigInt(recipientAccountSize(mint.programId)), { commitment: this.commitment })));
+    const cost = (await this.readAccount(ata)) !== null ? 0n : await this.rentOf(recipientAccountSize(mint.programId));
     this.setupCostCache.set(key, { cost, at: Date.now() });
     return cost;
+  }
+
+  private rents = new Map<number, { rent: Promise<bigint>; at: number }>();
+  /** The rent of an account of `size` bytes, for what is claimed and shown (the transaction itself is simulated): the network changes it once in years. */
+  private rentOf(size: number): Promise<bigint> {
+    const hit = this.rents.get(size);
+    if (hit && Date.now() - hit.at < 3_600_000) return hit.rent;
+    const rent = send(this.rpc.getMinimumBalanceForRentExemption(BigInt(size), { commitment: this.commitment })).then(BigInt);
+    this.rents.set(size, { rent, at: Date.now() });
+    rent.catch(() => this.rents.delete(size));
+    return rent;
   }
 
   private async buildRecipientAccountTx(wallet: string, recipient: string, mint: string, tokenProgram: Address, ata: string): Promise<PreparedTx> {
@@ -1129,22 +1161,26 @@ export class SolanaDriver implements ChainDriver {
    * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
    * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
    */
-  async estimateSwapFee(level: FeeLevel): Promise<bigint> {
-    return (await this.estimateSwapFeeDetail(level)).total;
+  async estimateSwapFee(level: FeeLevel, opts: { freshForMs?: number } = {}): Promise<bigint> {
+    return (await this.estimateSwapFeeDetail(level, opts)).total;
   }
 
   /**
    * The swap fee split into what every transaction pays (the base fee per signature) and the priority fee at `level`. A refresh that
    * fails (a slow or rate-limited Jupiter) falls back to the last estimate for up to 30 minutes, marked stale; never to a guess.
    */
-  async estimateSwapFeeDetail(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }> {
+  async estimateSwapFeeDetail(
+    level: FeeLevel,
+    opts: { freshForMs?: number } = {},
+  ): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }> {
+    const maxAge = FEE_ESTIMATE_TTL_MS - (opts.freshForMs ?? 0);
     const detail = (fee: bigint, at: number, stale: boolean) => ({ total: fee, base: BASE_FEE_LAMPORTS, priority: fee - BASE_FEE_LAMPORTS, stale, at });
     const cached = this.swapFeeCache.get(level);
-    if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return detail(cached.fee, cached.at, false);
+    if (cached && Date.now() - cached.at < maxAge) return detail(cached.fee, cached.at, false);
     try {
       let inflight = this.swapFeeInflight.get(level);
       if (!inflight) {
-        inflight = this.freshSwapFee(level).finally(() => this.swapFeeInflight.delete(level));
+        inflight = this.freshSwapFee(level, maxAge).finally(() => this.swapFeeInflight.delete(level));
         this.swapFeeInflight.set(level, inflight);
       }
       const fee = await inflight;
@@ -1156,13 +1192,13 @@ export class SolanaDriver implements ChainDriver {
     }
   }
 
-  private async freshSwapFee(level: FeeLevel): Promise<bigint> {
+  private async freshSwapFee(level: FeeLevel, maxAge: number): Promise<bigint> {
     // Devnet has no Jupiter and no fee market worth pricing.
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
     const priority = this.swapPriority(level);
     // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows few).
-    if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= FEE_ESTIMATE_TTL_MS) {
+    if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= maxAge) {
       const q = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
       this.estimateQuote = { raw: q.raw, at: Date.now() };
     }
@@ -1238,6 +1274,83 @@ export class SolanaDriver implements ChainDriver {
       lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
     };
     return [{ label: "transfer", payload }];
+  }
+
+  readonly sweepMax = SWEEP_MAX;
+
+  async buildSweep(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<Sweep> {
+    assertAddress(wallet, "wallet");
+    assertAddress(to, "recipient");
+    for (const i of items) assertAddress(i.asset, "asset");
+    const payer = createNoopSigner(address(wallet));
+    const alone: Sweep["alone"] = [];
+    const planned = (
+      await Promise.all(
+        items.map(async ({ asset, amount }, index) => {
+          const mint = await this.fetchMint(asset);
+          const reason = !mint ? "not a token mint" : hookProgram(mint) ? "it has a transfer hook" : amount <= 0n ? "nothing to send" : null;
+          if (!mint || reason) {
+            alone.push({ index, reason: reason ?? "not a token mint" });
+            return [];
+          }
+          const ata = async (owner: string) => (await findAssociatedTokenPda({ owner: address(owner), tokenProgram: mint.programId, mint: address(asset) }))[0];
+          return [{ index, asset, amount, mint, source: await ata(wallet), destination: await ata(to) }];
+        }),
+      )
+    ).flat();
+    if (planned.length === 0) return { tx: null, included: [], alone, coin: 0n };
+
+    const { value } = await send(
+      this.rpc.getMultipleAccounts(
+        planned.flatMap((p) => [p.source, p.destination]),
+        { encoding: "jsonParsed", commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) },
+      ),
+    );
+    const sendable = planned.flatMap((p, n) => {
+      const held = HeldTokens.safeParse(value[n * 2]?.data);
+      const reason = !held.success
+        ? "the wallet's token account could not be read"
+        : held.data.parsed.info.state !== "initialized"
+          ? `the wallet's token account is ${held.data.parsed.info.state}`
+          : BigInt(held.data.parsed.info.tokenAmount.amount) < p.amount
+            ? "the wallet holds less than was bought"
+            : null;
+      if (reason === null) return [{ ...p, opens: value[n * 2 + 1] === null }];
+      alone.push({ index: p.index, reason });
+      return [];
+    });
+
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    for (let fit = sendable.slice(0, SWEEP_MAX); fit.length > 0; fit = fit.slice(0, -1)) {
+      const instructions = fit.flatMap(({ asset, amount, mint, source, destination }) => [
+        getCreateAssociatedTokenIdempotentInstruction({ payer, ata: destination, owner: address(to), mint: address(asset), tokenProgram: mint.programId }),
+        getTransferCheckedInstruction(
+          { source, mint: address(asset), destination, authority: payer, amount, decimals: mint.decimals },
+          { programAddress: mint.programId },
+        ),
+      ]);
+      const compiled = compileWithFeeVariants(buildMessage(wallet, blockhash, instructions), TRANSFER_CU_LIMIT.token * fit.length);
+      if (Buffer.from(compiled.variants?.fast ?? compiled.txBase64, "base64").length > TX_MAX_BYTES) continue;
+      const sizes = fit.filter((p) => p.opens).map((p) => recipientAccountSize(p.mint.programId));
+      const rents = await Promise.all(sizes.map((size) => this.rentOf(size)));
+      const rent = rents.reduce((a, b) => a + b, 0n);
+      const price = level === "economy" ? 0n : TRANSFER_CU_PRICE[level];
+      const payload: TxPayload = {
+        ...compiled,
+        lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+        sweep: {
+          recipient: to,
+          items: fit.map((p) => ({ mint: p.asset, tokenProgram: p.mint.programId, amount: p.amount.toString(), decimals: p.mint.decimals })),
+        },
+      };
+      return {
+        tx: { label: "transfer", payload },
+        included: fit.map((p) => p.index),
+        alone,
+        coin: BASE_FEE_LAMPORTS + (price * BigInt(TRANSFER_CU_LIMIT.token * fit.length) + 999_999n) / 1_000_000n + rent,
+      };
+    }
+    return { tx: null, included: [], alone, coin: 0n };
   }
 
   async buildInstructions(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx> {
@@ -1409,6 +1522,13 @@ export class SolanaDriver implements ChainDriver {
         return { ok: false, error: `Safety check failed: ${err instanceof Error ? err.message : String(err)}`, fee: null, amountOut: null };
       }
     }
+    if (payload.sweep) {
+      try {
+        await assertSafeSweepTx(decodeWireTransaction(payload.txBase64), sweepIntent(wallet, payload.sweep));
+      } catch (err) {
+        return { ok: false, error: `Safety check failed: ${err instanceof Error ? err.message : String(err)}`, fee: null, amountOut: null };
+      }
+    }
     const { value } = await send(
       this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
         encoding: "base64",
@@ -1461,7 +1581,15 @@ export class SolanaDriver implements ChainDriver {
     }
     const logs = value.logs ?? undefined;
     if (value.err === null) return { ok: true, error: null, fee, amountOut, logs };
-    return { ok: false, error: describeError(value.err), fee, amountOut, logs, ...(await this.marketFailure(tx.label === "swap", value.err, logs)) };
+    return {
+      ok: false,
+      error: describeError(value.err),
+      fee,
+      amountOut,
+      logs,
+      ...(await this.marketFailure(tx.label === "swap", value.err, logs)),
+      ...(payload.sweep ? failedItem(value.err) : {}),
+    };
   }
 
   /**
@@ -1545,6 +1673,7 @@ export class SolanaDriver implements ChainDriver {
       tokenProgram: address(intent.outputTokenProgram),
     });
     const tracked = [inputAta, address(wallet), address(intent.destinationAta), ownOutputAta];
+    const walletIndex = staticAccountKeys(unsigned.messageBytes).indexOf(wallet);
     const before = await send(this.rpc.getMultipleAccounts(tracked, { encoding: "base64", commitment: "confirmed" }));
     const { value } = await send(
       this.rpc.simulateTransaction(txBase64 as Base64EncodedWireTransaction, {
@@ -1591,6 +1720,17 @@ export class SolanaDriver implements ChainDriver {
       },
       recipientBefore,
     });
+    // The accounts "before" and the simulation are two reads. Another leg of the batch that landed in between (ADR 0015) looks like this swap
+    // taking too much: the two reads then disagree about where the wallet started, and nothing is proven either way.
+    if (!proof.ok) {
+      const [input, own] = before.value.map(snapshotOf);
+      const start = input ? parseTokenAccountBase(input.data)?.amount : undefined;
+      const simulatedStart = value.preTokenBalances.find((b) => b.owner === wallet && b.mint === intent.inputMint)?.uiTokenAmount.amount;
+      const moved =
+        (start !== undefined && simulatedStart !== undefined && start !== BigInt(simulatedStart)) ||
+        (own && walletIndex >= 0 && own.lamports !== BigInt(value.preBalances[walletIndex] ?? own.lamports));
+      if (moved) throw new Error("The wallet's balance changed while the swap was simulated; trying again");
+    }
     return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
   }
 
@@ -1602,7 +1742,7 @@ export class SolanaDriver implements ChainDriver {
     const payload = readPayload(tx);
     const txBase64 = variantFor(payload, opts?.feeLevel ?? "standard");
     const signer = await createKeyPairSignerFromBytes(key);
-    if (payload.order) return this.signOrder(payload, payload.order, signer);
+    if (payload.order) return this.signOrder(payload, payload.order, signer, opts?.beforeSign);
     const unsigned = decodeWireTransaction(txBase64);
     const required = Object.keys(unsigned.signatures);
     if (required[0] !== signer.address) throw new Error("This transaction was built for a different wallet than the key being used to sign it");
@@ -1630,6 +1770,8 @@ export class SolanaDriver implements ChainDriver {
       }
     }
 
+    if (payload.sweep) await assertSafeSweepTx(unsigned, sweepIntent(signer.address, payload.sweep)).catch(refuseToSign);
+
     opts?.beforeSign?.();
     const signed = await signTransaction([signer.keyPair], unsigned);
     return {
@@ -1644,7 +1786,12 @@ export class SolanaDriver implements ChainDriver {
    * addresses resolved when the order was verified), and only the wallet's signature slot is filled. The market maker adds its own in
    * /execute, so the transaction id (its first signature) is not known yet: `hash` is the wallet's own signature until broadcast() learns it.
    */
-  private async signOrder(payload: TxPayload, order: OrderTxPayload, signer: Awaited<ReturnType<typeof createKeyPairSignerFromBytes>>): Promise<SignedTx> {
+  private async signOrder(
+    payload: TxPayload,
+    order: OrderTxPayload,
+    signer: Awaited<ReturnType<typeof createKeyPairSignerFromBytes>>,
+    beforeSign?: () => void,
+  ): Promise<SignedTx> {
     const unsigned = decodeWireTransaction(payload.txBase64);
     if (order.intent.wallet !== signer.address || !(signer.address in unsigned.signatures))
       throw new Error("This order was made for a different wallet than the key being used to sign it");
@@ -1656,6 +1803,7 @@ export class SolanaDriver implements ChainDriver {
     // Whatever this machine's clock says, the transaction lands after this slot: how it is looked for if /execute's answer is lost. Not
     // the finalized slot, 13 s older: the deposit it spends may be the wallet's only older transaction, which a proof has to see.
     const afterSlot = await send(this.rpc.getSlot({ commitment: this.commitment }));
+    beforeSign?.();
     const partial = await partiallySignTransaction([signer.keyPair], unsigned);
     const takerSignature = getBase58Decoder().decode(partial.signatures[signer.address]!);
     return {
@@ -1701,7 +1849,7 @@ export class SolanaDriver implements ChainDriver {
     return isSignature(result.signature) ? { hash: result.signature } : undefined;
   }
 
-  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
+  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string; also?: readonly string[] }): Promise<TxStatus> {
     // A Jupiter order has its market maker's signature first. The id /execute named is only Jupiter's word: it counts once the
     // transaction under it carries the wallet's own signature. Without one, ours is looked for on the chain.
     let landed = signed.hash;
@@ -1784,7 +1932,9 @@ export class SolanaDriver implements ChainDriver {
         }
       }
     }
-    return { state: "confirmed", fee, height: status.slot, amountOut };
+    const { meta } = tx;
+    const also = watch?.also?.map((asset) => receivedAmount(meta, watch.owner, asset, null, 0n));
+    return { state: "confirmed", fee, height: status.slot, amountOut, ...(also ? { alsoOut: also } : {}) };
   }
 
   private lastHeight: { height: bigint; at: number } | null = null;
@@ -2103,6 +2253,17 @@ function closeComputeUnits(accounts: number): number {
 /** What a close transaction may do: exactly these accounts, rent back to the wallet, at most the fast variant's priority fee. */
 function closeIntent(wallet: string, accounts: readonly string[]) {
   return { wallet, accounts, maxPriorityLamports: Number((TRANSFER_CU_PRICE.fast * BigInt(closeComputeUnits(accounts.length))) / 1_000_000n) };
+}
+
+function sweepIntent(wallet: string, { recipient, items }: NonNullable<TxPayload["sweep"]>) {
+  const maxPriorityLamports = Number((TRANSFER_CU_PRICE.fast * BigInt(TRANSFER_CU_LIMIT.token * items.length)) / 1_000_000n);
+  return { wallet, recipient, items: items.map((i) => ({ ...i, amount: BigInt(i.amount) })), maxPriorityLamports };
+}
+
+/** Which item of a sweep failed: the simulated message holds two instructions for each and nothing before them. */
+function failedItem(err: unknown): { failedItem?: number } {
+  const at = z.object({ InstructionError: z.tuple([z.union([z.number(), z.bigint()]).transform(Number)], z.unknown()) }).safeParse(err);
+  return at.success ? { failedItem: Math.floor(at.data.InstructionError[0] / 2) } : {};
 }
 
 function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program: TokenAccountInfo["program"]): TokenAccountInfo {

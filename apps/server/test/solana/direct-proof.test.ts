@@ -170,6 +170,15 @@ describe("the simulation proof", () => {
     expect(result.error).toMatch(/above the approved 10000000/);
   });
 
+  it("proves nothing when another buy of the wallet landed between the two reads: tried again, not refused", async () => {
+    const between = sim({
+      ...post(30_000_000n, OK_LAMPORTS, BigInt(OUT_BEFORE + RECEIVED)),
+      preTokenBalances: [tokenEntry(1, USDC, A, 40_000_000), tokenEntry(2, JUP, B, OUT_BEFORE)],
+      postTokenBalances: [tokenEntry(1, USDC, A, 30_000_000), tokenEntry(2, JUP, B, OUT_BEFORE + RECEIVED)],
+    });
+    await expect(between).rejects.toThrow(/balance changed while/);
+  });
+
   it("refuses when another token balance of the wallet changes", async () => {
     const { result } = await sim({
       postTokenBalances: [tokenEntry(1, USDC, A, 40_000_000), tokenEntry(2, JUP, B, OUT_BEFORE + RECEIVED), tokenEntry(4, addr(61), A, 777)],

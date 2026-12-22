@@ -26,6 +26,9 @@ const DEFAULT_RPC: Record<ChainKey, string[]> = {
 type KeyEnvShape = { [K in (typeof KEY_PROVIDERS)[number] as K["env"]]: z.ZodOptional<z.ZodString> };
 const keyEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.env, z.string().optional()])) as KeyEnvShape;
 
+/** Vitest sets it in its workers. Only the defaults below look at it. */
+const UNDER_TEST = process.env.VITEST === "true";
+
 const Env = z.object({
   DIVERSIFY_HOST: z.string().default("127.0.0.1"),
   /** Extra host names the panel answers to (comma-separated), e.g. a Tailscale name or a LAN hostname. */
@@ -56,6 +59,10 @@ const Env = z.object({
   // The owner says a tunnel (Cloudflare, Tailscale Funnel...) publishes this server. It starts nothing: it only refuses
   // settings that are unsafe behind one. Off until the owner approves docs/design/tunnels.md.
   DIVERSIFY_TUNNEL: bool.default(false),
+  // Up to four token-paid buys of one Solana batch at a time (ADR 0015). Off until the owner turns it on; the tests run with it.
+  DIVERSIFY_PARALLEL_LEGS: bool.default(UNDER_TEST),
+  // Bought tokens of one Solana batch go on to the recipient several in a transaction (ADR 0015). Off and on like the one above.
+  DIVERSIFY_SWEEP: bool.default(UNDER_TEST),
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
   ...keyEnv,
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
@@ -98,6 +105,10 @@ export interface Config extends Record<KeyField, string | undefined> {
   cookieSecure: boolean;
   /** A tunnel publishes this server (DIVERSIFY_TUNNEL); checked in loadConfig, opens nothing by itself. */
   tunnel: boolean;
+  /** Buys of one Solana batch run in parallel (ADR 0015). */
+  parallelLegs: boolean;
+  /** Bought tokens of one Solana batch are forwarded several in a transaction (ADR 0015). */
+  sweep: boolean;
   jupiterUrl: string | undefined;
   pythUrl: string | undefined;
   /** The contact sent to SEC EDGAR; undefined: companies' market caps are off. */
@@ -171,6 +182,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionHours: e.DIVERSIFY_SESSION_HOURS,
     cookieSecure: e.DIVERSIFY_COOKIE_SECURE,
     tunnel: e.DIVERSIFY_TUNNEL,
+    parallelLegs: e.DIVERSIFY_PARALLEL_LEGS,
+    sweep: e.DIVERSIFY_SWEEP,
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     ...keys,
     pythUrl: e.DIVERSIFY_PYTH_URL,

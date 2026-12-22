@@ -18,6 +18,20 @@ export interface UiMultiplier {
   at: number;
 }
 
+export interface SweepItem {
+  asset: string;
+  amount: bigint;
+}
+export interface Sweep {
+  /** Null: nothing is left to send together. */
+  tx: PreparedTx | null;
+  /** Positions in `items`, in the order of the transaction. */
+  included: number[];
+  alone: { index: number; reason: string }[];
+  /** Fee plus the rent of the accounts it opens, in the chain's coin. */
+  coin: bigint;
+}
+
 export interface ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind;
@@ -55,7 +69,20 @@ export interface ChainDriver {
   /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */
   readonly cctp?: CctpEvmReader;
 
-  getBalance(wallet: string, asset: string): Promise<bigint>;
+  /** `atHeight`: never the answer of a node that is behind this height (Solana; ignored where the engine runs one transaction at a time). */
+  getBalance(wallet: string, asset: string, opts?: { atHeight?: bigint }): Promise<bigint>;
+  /**
+   * How many buys of one batch, paid in `assetIn`, may be in flight on one wallet together (ADR 0015); 1: one at a time. Absent on chains
+   * whose transactions are ordered by a nonce.
+   */
+  parallelBuys?(assetIn: string): number;
+  /** Tokens one transaction may send to one recipient (ADR 0015); 0 or absent: each goes in a transaction of its own. */
+  readonly sweepMax?: number;
+  /**
+   * One transaction, all or nothing, that sends each of `items` (different tokens) to `to`, opening its accounts where needed. An item it
+   * can't carry is named in `alone`; one that only found no room is in neither list and goes with a later one.
+   */
+  buildSweep?(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel, opts?: { atHeight?: bigint }): Promise<Sweep>;
   /**
    * How much of `balance`, just read, the scan at `at` (its cursor and probe) has seen: the rest arrived after it. Null when that can't be
    * told: the wallet doesn't hold `balance` at the head (a node behind the others answered), the scan is far behind, or, for the coin,
@@ -128,8 +155,9 @@ export interface ChainDriver {
   /**
    * Expected network fee (native base units) of one typical swap at `level` under current conditions.
    * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
+   * `freshForMs`: renews a cached estimate that would run out within that time.
    */
-  estimateSwapFee(level: FeeLevel): Promise<bigint>;
+  estimateSwapFee(level: FeeLevel, opts?: { freshForMs?: number }): Promise<bigint>;
   /** The same estimate split into the base fee and the priority fee, and whether it is a stale fallback (Solana). */
   estimateSwapFeeDetail?(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }>;
   /**
@@ -187,13 +215,16 @@ export interface ChainDriver {
    * withdraw it for a while (its node is rate limiting), so it is read at every look.
    */
   readonly pollMs?: number;
+  /** The looks of one round go to the node as one request, so more transactions in flight don't slow the pace (Solana). */
+  readonly looksTogether?: boolean;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
    * `watch.owner` received in this tx (from receipt logs / pre-post token balances; for the native coin
-   * on EVM the lower of the unwrap event and the owner's balance change); null when it can't be measured.
+   * on EVM the lower of the unwrap event and the owner's balance change); null when it can't be measured. `also`: more assets the
+   * same owner receives in it (a sweep).
    */
-  getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus>;
+  getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string; also?: readonly string[] }): Promise<TxStatus>;
 
   /**
    * Whether the chain proves that this transaction never landed and never can: true only on proof, false for "can't tell" (a node
@@ -578,6 +609,8 @@ export interface SimulationResult {
   logs?: string[];
   /** A swap the market refused (its price moved, a venue of the route failed): what failed. A fresh quote may pass. */
   failure?: ProgramFailure;
+  /** A sweep whose transfer of one item fails: its place in Sweep.included. */
+  failedItem?: number;
 }
 
 export interface SignedTx {
@@ -610,7 +643,7 @@ export interface BroadcastResult {
 
 export type TxStatus =
   | { state: "pending" }
-  | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null }
+  | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null /** As `watch.also`, in its order. */; alsoOut?: (bigint | null)[] }
   | {
       state: "failed";
       fee: bigint | null;

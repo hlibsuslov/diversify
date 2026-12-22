@@ -175,6 +175,17 @@ export const EVENTS: ServerTextTable = [
   ["{note:say} — {route}", "{note}: {route}", "{note}: {route}"],
   ["{label:say} sent: {hash:short}", "{label}: надіслано {hash}"],
   ["{label:say} sent again: {hash:short}", "{label}: надіслано ще раз {hash}"],
+  [
+    "{n} forwards in one transaction were refused; each goes alone: {why:say}",
+    "Мережа відхилила спільне пересилання ({n}); кожен токен піде окремо: {why}",
+    "The chain refused a shared transfer of {n} tokens; each goes alone: {why}",
+  ],
+  [
+    "transfer of {n} tokens expired: {hash:short}",
+    "Пересилання {n} токенів не потрапило в мережу: {hash}",
+    "A transfer of {n} tokens never got on the chain: {hash}",
+  ],
+  ["transfer could not be sent again: {why:say}", "Пересилання не вдалося надіслати ще раз. {why}", "The transfer could not be sent again. {why}"],
   ["{label:say} could not be sent again: {why:say}", "{label}: не вдалося надіслати ще раз. {why}", "{label}: could not be sent again. {why}"],
   ["{label:say} expired: {hash:short}", "{label}: термін минув, {hash}"],
   ["{label:say} reverted: {why:say}", "{label}: відхилено в мережі. {why}", "{label}: rejected by the chain. {why}"],

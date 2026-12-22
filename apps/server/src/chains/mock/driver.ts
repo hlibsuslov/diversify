@@ -12,8 +12,11 @@ import {
   type ScanResult,
   type SecretKey,
   type SignedTx,
+  type SignOptions,
   type SimulationResult,
   type SwapQuote,
+  type Sweep,
+  type SweepItem,
   type SwapQuoteRequest,
   type TokenMeta,
   type TransferFee,
@@ -132,6 +135,26 @@ export class MockDriver implements ChainDriver {
     const from = fromCursor === null ? 0n : BigInt(fromCursor);
     const deposits = this.deposits.filter((d) => d.to === w && d.height > from && d.height <= toHeight).map(({ to: _to, ...d }) => d);
     return { deposits, cursor: toHeight.toString() };
+  }
+
+  /** Test hook: how many token-paid buys of one batch may be in flight together (see ChainDriver.parallelBuys). */
+  maxParallelBuys = 1;
+  parallelBuys(assetIn: string): number {
+    return assetIn === NATIVE ? 1 : this.maxParallelBuys;
+  }
+
+  /** Test hook: how many tokens one transaction may forward (see ChainDriver.buildSweep); 0: each on its own. */
+  sweepMax = 0;
+  /** Test hook: tokens that can't be sent with others, seen before the transaction is built, or only when it is simulated. */
+  sendsAlone = new Set<string>();
+  failsInSweep = new Set<string>();
+  async buildSweep(wallet: string, to: string, items: readonly SweepItem[]): Promise<Sweep> {
+    const all = await Promise.all(items.map(async (i) => (await this.getBalance(wallet, i.asset)) >= i.amount && !this.sendsAlone.has(i.asset)));
+    const included = all.flatMap((ok, index) => (ok ? [index] : [])).slice(0, this.sweepMax);
+    const alone = all.flatMap((ok, index) => (ok ? [] : [{ index, reason: "it goes alone" }]));
+    const moves = included.map((i) => ({ asset: items[i]!.asset, amount: items[i]!.amount.toString() }));
+    const tx = included.length > 0 ? { label: "transfer", payload: { type: "sweep", from: wallet, to, items: JSON.stringify(moves) } } : null;
+    return { tx, included, alone, coin: FEE_PER_TX };
   }
 
   async getBalance(wallet: string, asset: string): Promise<bigint> {
@@ -295,6 +318,11 @@ export class MockDriver implements ChainDriver {
       const need = BigInt(p.type === "swap" ? p.amountIn! : p.amount!) + (asset === NATIVE ? FEE_PER_TX : 0n);
       if ((await this.getBalance(wallet, asset)) < need) return { ok: false, error: "transfer amount exceeds balance", fee: FEE_PER_TX, amountOut: null };
     }
+    if (p.type === "sweep") {
+      for (const [n, i] of sweepItems(p).entries())
+        if (this.failsInSweep.has(i.asset) || (await this.getBalance(wallet, i.asset)) < i.amount)
+          return { ok: false, error: "transfer refused", fee: FEE_PER_TX, amountOut: null, failedItem: n };
+    }
     if (p.type === "swap" && (await this.accountSetupCost(p.to!, p.assetOut!)) > native - FEE_PER_TX) {
       return { ok: false, error: "insufficient lamports for the rent of a new token account", fee: FEE_PER_TX, amountOut: null };
     }
@@ -311,8 +339,9 @@ export class MockDriver implements ChainDriver {
     return { ok: true, error: null, fee: FEE_PER_TX, amountOut: null };
   }
 
-  async sign(tx: PreparedTx, key: SecretKey, _opts?: FeeOptions): Promise<SignedTx> {
+  async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const from = this.addressFromSecret(key);
+    opts?.beforeSign?.();
     const nonce = this.nonces.get(from) ?? 0;
     this.nonces.set(from, nonce + 1);
     const raw = Buffer.from(JSON.stringify({ ...(tx.payload as object), nonce, signer: from })).toString("base64");
@@ -347,6 +376,12 @@ export class MockDriver implements ChainDriver {
       this.credit(p.to!, p.asset!, BigInt(p.amount!));
       outs.push({ owner: p.to!.toLowerCase(), asset: p.asset!, amount: BigInt(p.amount!) });
     }
+    if (!fail && p.type === "sweep")
+      for (const i of sweepItems(p)) {
+        this.debit(from, i.asset, i.amount);
+        this.credit(p.to!, i.asset, i.amount);
+        outs.push({ owner: p.to!.toLowerCase(), asset: i.asset, amount: i.amount });
+      }
     const height = this.nextHeight();
     this.txs.set(signed.hash, { from, height, status: fail ? "failed" : "confirmed", outs });
     // Like a real chain: what lands on someone other than the sender is an incoming transfer for that address's scan.
@@ -365,12 +400,14 @@ export class MockDriver implements ChainDriver {
     }
   }
 
-  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
+  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string; also?: readonly string[] }): Promise<TxStatus> {
     const t = this.txs.get(signed.hash);
     if (!t) return this.signedOnly.has(signed.hash) ? { state: "pending" } : { state: "expired" };
     if (t.status === "failed") return { state: "failed", fee: FEE_PER_TX, error: "execution reverted" };
-    const amountOut = watch ? t.outs.filter((o) => o.owner === watch.owner.toLowerCase() && o.asset === watch.asset).reduce((s, o) => s + o.amount, 0n) : null;
-    return { state: "confirmed", fee: FEE_PER_TX, height: t.height, amountOut };
+    const got = (asset: string) =>
+      watch ? t.outs.filter((o) => o.owner === watch.owner.toLowerCase() && o.asset === asset).reduce((s, o) => s + o.amount, 0n) : null;
+    const alsoOut = watch?.also?.map(got);
+    return { state: "confirmed", fee: FEE_PER_TX, height: t.height, amountOut: watch ? got(watch.asset) : null, ...(alsoOut ? { alsoOut } : {}) };
   }
 
   async provesNeverLanded(signed: SignedTx): Promise<boolean> {
@@ -437,4 +474,6 @@ export class MockDriver implements ChainDriver {
   }
 }
 
+const sweepItems = (p: Record<string, string>) =>
+  (JSON.parse(p.items!) as { asset: string; amount: string }[]).map((i) => ({ asset: i.asset, amount: BigInt(i.amount) }));
 const key = (owner: string, asset: string) => `${owner.toLowerCase()}:${asset.toLowerCase()}`;
