@@ -3,6 +3,7 @@ import { normalizeError } from "../lib/errors.ts";
 import { CHAINS, formatUnits, laneCoinAddress, normalizeAsset, StableCoin, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
+import { leaseCovers, openLeases } from "../db/lease-store.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
@@ -11,6 +12,7 @@ import { flyingOn, walletClaims } from "./wallet-claims.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { loopFailed, type Pulse, Steps } from "./loop.ts";
 import { planDeposit } from "./planner.ts";
+import { isPoolWallet } from "./wallet-pool.ts";
 import type { PriceService } from "./prices.ts";
 import { toDepositView } from "./trace.ts";
 import type { ScanHealth } from "./stuck.ts";
@@ -395,11 +397,16 @@ export class DepositMonitor {
       // deposits to them are still recorded, but nothing waits on them, so they don't cost an active strategy's RPC budget.
       const strategies = this.store.listStrategies();
       const investing = new Set(strategies.filter((s) => s.enabled).flatMap((s) => this.walletsOf(s)));
-      // Only wallets whose strategies are all off (or closed): a wallet with no strategy yet is where a new one may start.
+      // Only wallets whose strategies are all off (or closed), and the free ones of the pool (a new strategy's lease ends that at once);
+      // any other wallet with no strategy yet is where the owner may start one.
       const withStrategies = new Set(strategies.flatMap((s) => this.walletsOf(s)));
       const busy = new Set(this.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"]).map((e) => e.walletId));
       for (const wallet of wallets) {
-        const idle = withStrategies.has(wallet.id) && !investing.has(wallet.id) && !busy.has(wallet.id) && this.store.getCursor(wallet.id) !== null;
+        const idle =
+          (withStrategies.has(wallet.id) || isPoolWallet(wallet)) &&
+          !investing.has(wallet.id) &&
+          !busy.has(wallet.id) &&
+          this.store.getCursor(wallet.id) !== null;
         // Only the timer's scans thin out; a rescan asked for (and the first scan of a wallet) always reads everything.
         if (scheduled && idle && Date.now() - (this.lastScanAt.get(wallet.id) ?? 0) < IDLE_WALLET_SCAN_MS) continue;
         // One that keeps failing waits longer each time, like a failing chain, whatever the pace of the others.
@@ -568,19 +575,7 @@ export class DepositMonitor {
         out.push(row);
         if (laneOp === null) claimed.set(asset, (claimed.get(asset) ?? 0n) + d.amount); // seen now, so not from the blocks nobody could read
         planDeposit(this.store, wallet, row); // only confirmed deposits are planned (a held one waits, see lane-holds.ts)
-        // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
-        // to its sender by itself: the owner is told, and decides.
-        if (!ignored && !held) {
-          const own = this.store.strategiesOnWallet(wallet.id);
-          if (own.length > 0 && own.every((s) => s.lifecycle === "closing" || s.lifecycle === "archived")) {
-            this.bus.log(
-              "warn",
-              "deposit.closed_wallet",
-              `Funds arrived on ${wallet.label}, the wallet of a closed strategy: they stay on the wallet and are not invested. Send them or start a strategy on it.`,
-              { walletId: wallet.id, depositId: row.id, asset: row.asset, amount: row.amount },
-            );
-          }
-        }
+        if (!ignored && !held) this.warnUnowned(wallet, row);
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);
@@ -610,6 +605,25 @@ export class DepositMonitor {
       else await this.announce(wallet, d);
     }
     return cursorLag(result.cursor, safe);
+  }
+
+  /**
+   * Money that arrived on a wallet no strategy has, or before the one that has it took the address (ADR 0014): it is recorded, never
+   * invested and never sent back to its sender by itself. The owner is told once, with the deposit, and decides.
+   */
+  private warnUnowned(wallet: WalletRow, row: DepositRow): void {
+    const live = openLeases(this.store.db, wallet.id).flatMap((l) => this.store.getStrategy(l.strategyId) ?? []);
+    const running = live.filter((s) => s.lifecycle !== "closing");
+    if (running.some((s) => leaseCovers(this.store.db, s.id, wallet.id, row))) return;
+    const closed = this.store.strategiesOnWallet(wallet.id).some((s) => s.lifecycle === "closing" || s.lifecycle === "archived");
+    if (running.length === 0 && !closed && !isPoolWallet(wallet)) return;
+    const message =
+      running.length > 0
+        ? `Funds arrived on ${wallet.label} before '${running[0]!.name}' got its address: they stay on the wallet and are not invested. Use them from the strategy ("Use wallet balance") or send them.`
+        : closed
+          ? `Funds arrived on ${wallet.label}, the wallet of a closed strategy: they stay on the wallet and are not invested. Send them or start a strategy on it.`
+          : `Funds arrived on ${wallet.label}, a wallet no strategy uses: they stay on the wallet and are not invested. Send them or start a strategy on it.`;
+    this.bus.log("warn", "deposit.closed_wallet", message, { walletId: wallet.id, depositId: row.id, asset: row.asset, amount: row.amount });
   }
 
   /** The buy or forward of ours that sent this transaction, if it is one. Withdrawals are the owner's own moves and stay as they are. */

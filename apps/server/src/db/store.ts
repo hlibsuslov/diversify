@@ -53,6 +53,7 @@ import {
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
+import { noteHdIndex, openLease, releaseLeases } from "./lease-store.ts";
 import { type Db, tx } from "./db.ts";
 import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
 import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
@@ -197,6 +198,7 @@ export class Store {
         "INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
       )
       .run(w.id, w.chain, w.address, w.label, w.role, w.secret, now(), keySource, w.derivationPath ?? null, w.hdIndex ?? null);
+    if (w.hdIndex !== null && w.hdIndex !== undefined) noteHdIndex(this.db, w.chain, w.hdIndex);
     return this.getWallet(w.id)!;
   }
   /** Replaces a wallet's sealed secret (master password change, restore). */
@@ -627,17 +629,25 @@ export class Store {
     const lanes = rows.map((r) => ({ chain: r.chain, walletId: r.wallet_id }));
     return [...lanes.filter((l) => l.chain === s.chain), ...lanes.filter((l) => l.chain !== s.chain)];
   }
-  /** Gives a strategy a wallet on a chain; a lane that exists is left as it is (its wallet holds its money and history). */
-  addLane(strategyId: string, chain: ChainKey, walletId: string): void {
+  /**
+   * Gives a strategy a wallet on a chain; a lane that exists is left as it is (its wallet holds its money and history). A lane's wallet
+   * is never one that another strategy has. `leaseFrom`: see openLease.
+   */
+  addLane(strategyId: string, chain: ChainKey, walletId: string, leaseFrom: bigint | null = null): void {
     const added = this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
-    if (added.changes > 0) dropOtherLaneSets(this, strategyId);
+    if (added.changes === 0) return;
+    openLease(this.db, walletId, strategyId, { height: leaseFrom, exclusive: true });
+    dropOtherLaneSets(this, strategyId);
   }
   /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
   isLaneWallet(walletId: string): boolean {
     return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
-  /** `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does). */
-  saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput, laneTransfers = DEFAULT_LANE_TRANSFERS): StrategyRow {
+  /**
+   * `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does).
+   * The strategy gets the lease of its wallet in the same transaction (`leaseFrom`: see openLease), and gives back one it moves off.
+   */
+  saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput, laneTransfers = DEFAULT_LANE_TRANSFERS, leaseFrom: bigint | null = null): StrategyRow {
     const t = now();
     const { name, enabled, walletId, ...rest } = input;
     // Stored resolved, both forms: the speed decides, `rebalance` is what older clients read back.
@@ -645,28 +655,40 @@ export class Store {
     // The pricing policy and the older stock rules are stored to agree: the policy wins when both are given (see stockRulesWithPolicy).
     const stock = stockRulesWithPolicy(rest.stockRules, rest.pricingPolicy);
     const config = { ...rest, stockRules: stock.rules, pricingPolicy: stock.policy, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
-    if (id) {
-      this.db
-        .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
-        .run(walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, id);
-      return this.getStrategy(id)!;
-    }
+    if (id)
+      return this.transaction(() => {
+        const before = this.getStrategy(id);
+        this.db
+          .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
+          .run(walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, id);
+        if (before && before.walletId !== walletId) {
+          releaseLeases(this.db, id, before.walletId);
+          openLease(this.db, walletId, id, { height: leaseFrom });
+        }
+        return this.getStrategy(id)!;
+      });
     const newId = randomUUID();
-    this.db
-      .prepare(
-        "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at, lane_transfers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t, laneTransfers ? 1 : 0);
-    return this.getStrategy(newId)!;
+    return this.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at, lane_transfers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t, laneTransfers ? 1 : 0);
+      openLease(this.db, walletId, newId, { height: leaseFrom });
+      return this.getStrategy(newId)!;
+    });
   }
-  /** Marks a strategy closing (off, with the owner's pot plan) or archived. Never reopens one. */
+  /** Marks a strategy closing (off, with the owner's pot plan) or archived (its wallets are given back). Never reopens one. */
   setStrategyLifecycle(id: string, lifecycle: "closing" | "archived", closePlan?: unknown): void {
     const t = now();
-    this.db
-      .prepare(
-        "UPDATE strategies SET lifecycle = ?, enabled = 0, close_plan = COALESCE(?, close_plan), closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE id = ?",
-      )
-      .run(lifecycle, closePlan === undefined ? null : JSON.stringify(closePlan), t, t, id);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE strategies SET lifecycle = ?, enabled = 0, close_plan = COALESCE(?, close_plan), closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE id = ?",
+        )
+        .run(lifecycle, closePlan === undefined ? null : JSON.stringify(closePlan), t, t, id);
+      if (lifecycle === "archived") releaseLeases(this.db, id);
+    });
   }
   closePlanOf(id: string): unknown {
     const row = this.db.prepare("SELECT close_plan FROM strategies WHERE id = ?").get(id) as { close_plan: string | null } | undefined;

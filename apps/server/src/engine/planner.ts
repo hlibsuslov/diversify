@@ -12,6 +12,7 @@ import {
   splitDeposit,
   StableCoin,
 } from "@diversify/shared";
+import { leaseCovers } from "../db/lease-store.ts";
 import type { DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { activeBasket } from "./allocator.ts";
 
@@ -30,10 +31,18 @@ export function planDeposit(store: Store, wallet: WalletRow, deposit: DepositRow
 
 /**
  * Whether a strategy would take a share of this deposit on this wallet if it were on (the same checks crediting makes), whether
- * or not it is on or already credited it. What the panel says of a deposit that landed while the strategy was off.
+ * or not it is on or already credited it. What the panel says of a deposit that landed while the strategy was off. Without `block` the
+ * question is about money that would arrive now.
  */
-export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): boolean {
+export function takesDeposit(
+  store: Store,
+  s: StrategyRow,
+  wallet: WalletRow,
+  deposit: Pick<DepositRow, "status" | "asset" | "amount">,
+  block?: Pick<DepositRow, "blockNumber" | "blockTime" | "simulated">,
+): boolean {
   if (deposit.status !== "confirmed" || wallet.role !== "deposit") return false;
+  if (block && !leaseCovers(store.db, s.id, wallet.id, block)) return false;
   const lanes = store.lanesOf(s);
   if (lanes.length > 0) return laneShareOf(store, s, lanes, wallet, deposit) !== null;
   return s.walletId === wallet.id && singleChainShareOf(store, s, deposit) !== null;
@@ -52,6 +61,8 @@ function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositR
 }
 
 function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
+  // The address may have been another strategy's when this money came (ADR 0014).
+  if (!leaseCovers(store.db, s.id, wallet.id, deposit)) return false;
   const lanes = store.lanesOf(s);
   if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit);
   const amount = singleChainShareOf(store, s, deposit);

@@ -108,7 +108,7 @@ export default function WalletsPage() {
     setSending({ wallet, sweep: false, mode: "single", ...(note ? { note } : {}) });
   };
   // Send all from a wallet no strategy uses is a sweep: it goes to where money is invested, or to a saved address.
-  const sendAll = (wallet: Wallet) => setSending({ wallet, sweep: groups.unassigned.some((w) => w.id === wallet.id), mode: "all" });
+  const sendAll = (wallet: Wallet) => setSending({ wallet, sweep: [...groups.free, ...groups.unassigned].some((w) => w.id === wallet.id), mode: "all" });
   /** What the card needs besides the wallet: the same handlers everywhere, the closed strategies of that address. */
   const cardProps = (wallet: Wallet) => ({
     wallet,
@@ -185,6 +185,13 @@ export default function WalletsPage() {
                 >
                   {groups.strategies.map(({ wallet, strategies: using, lanes }) => (
                     <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} lanes={lanes} />
+                  ))}
+                </WalletGroup>
+              )}
+              {groups.free.length > 0 && (
+                <WalletGroup id="free" title={t("wallets.groups.free")} description={t("wallets.groups.freeDesc")} count={groups.free.length}>
+                  {groups.free.map((w) => (
+                    <WalletCard key={w.id} {...cardProps(w)} onAttach={setAttaching} />
                   ))}
                 </WalletGroup>
               )}

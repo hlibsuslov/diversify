@@ -31,6 +31,12 @@ describe("walletRole", () => {
     expect(walletRole({ wallet: wallet(), strategies: [], archived: [strategy("b")], isPrimary: false })).toBe("archived");
   });
 
+  it("a wallet of the pool is Free though closed strategies used it, and Shared when several strategies have it", () => {
+    const use = (state: "free" | "shared") => ({ use: { state, strategies: [], before: [] } });
+    expect(walletRole({ wallet: wallet(use("free")), strategies: [], archived: [strategy("b")], isPrimary: false })).toBe("free");
+    expect(walletRole({ wallet: wallet(use("shared")), strategies: [strategy("a"), strategy("b")], archived: [], isPrimary: false })).toBe("shared");
+  });
+
   it("a wallet nothing ever used is unassigned", () => {
     expect(walletRole({ wallet: wallet(), strategies: [], archived: [], isPrimary: false })).toBe("unassigned");
   });

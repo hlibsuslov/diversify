@@ -269,6 +269,16 @@ export const EVENTS: ServerTextTable = [
     "Money arrived on {wallet}, the wallet of a closed strategy. It is not invested: withdraw it or start a strategy there.",
   ],
   [
+    "Funds arrived on {wallet}, a wallet no strategy uses: they stay on the wallet and are not invested. Send them or start a strategy on it.",
+    "На вільний гаманець {wallet} надійшли гроші. Їх не інвестовано: виведіть їх або створіть стратегію.",
+    "Money arrived on {wallet}, which no strategy uses. It is not invested: withdraw it or start a strategy there.",
+  ],
+  [
+    `Funds arrived on {wallet} before '{strategy}' got its address: they stay on the wallet and are not invested. Use them from the strategy ("Use wallet balance") or send them.`,
+    "На {wallet} надійшли гроші, надіслані до того, як адресу отримала «{strategy}». Їх не інвестовано: додайте їх у стратегії або виведіть.",
+    'Money sent before "{strategy}" got its address arrived on {wallet}. It is not invested: add it in the strategy ("Use wallet balance") or withdraw it.',
+  ],
+  [
     "{amount:name} arrived on {wallet} from your own move between chains; not counted as a deposit",
     "{amount} надійшло на {wallet} з вашого переказу між мережами, це не депозит",
     "{amount} arrived on {wallet} from your own move between chains; it is not a deposit",

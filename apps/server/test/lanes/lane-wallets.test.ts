@@ -137,20 +137,48 @@ describe("a strategy with a basket on Ethereum and BNB Smart Chain", () => {
     expect(first.lanes[1]?.walletId).toBe(sol[0]?.id);
   });
 
-  it("takes the next free Solana account when the primary's account is already a wallet there", async () => {
+  it("takes a free Solana wallet of the pool before making one, and a new account when another strategy has the primary's", async () => {
     await withSeed(rig);
-    const eth = await deriveWallet(rig, "ethereum");
-    const taken = await deriveWallet(rig, "solana", "Taken");
+    const [eth1, eth2] = [await deriveWallet(rig, "ethereum"), await deriveWallet(rig, "ethereum")];
+    const free = await deriveWallet(rig, "solana", "Free");
     const basket = await makeBasket(rig, "ethereum", [
       { token: ETH_TOKEN, weightBps: 5_000 },
       { token: SOL_TOKEN, weightBps: 5_000, chain: "solana" },
     ]);
-    const s = await makeStrategy(rig, eth.id, basket.id);
-    const sol = walletsOn("solana");
-    expect(sol).toHaveLength(2);
-    const lane = sol.find((w) => w.id !== taken.id);
-    expect(s.lanes[1]?.walletId).toBe(lane?.id);
-    expect(lane?.hdIndex).toBe((rig.app.store.getWallet(taken.id)?.hdIndex ?? 0) + 1);
+    // Account 2 is asked for first, but account 1 is free: no wallet is made.
+    const first = await makeStrategy(rig, eth2.id, basket.id);
+    expect(first.lanes[1]?.walletId).toBe(free.id);
+    const second = await makeStrategy(rig, eth1.id, basket.id);
+    const made = walletsOn("solana").find((w) => w.id !== free.id);
+    expect(second.lanes[1]?.walletId).toBe(made?.id);
+    expect(made?.hdIndex).toBe(2);
+  });
+});
+
+describe("the wallet pool of a strategy on several chains", () => {
+  it("one account for every chain when it can, given back whole when the strategy is archived", async () => {
+    await withSeed(rig);
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 4_000 },
+      { token: BSC_TOKEN, weightBps: 3_000, chain: "bsc" },
+      { token: SOL_TOKEN, weightBps: 3_000, chain: "solana" },
+    ]);
+    const solana = await makeBasket(rig, "solana", [{ token: SOL_TOKEN, weightBps: 10_000 }]);
+    const auto = (basketId: string) => makeStrategy(rig, undefined as never, basketId);
+    const indexes = (s: { walletId: string; lanes: { walletId: string }[] }) =>
+      (s.lanes.length > 0 ? s.lanes : [s]).map((l) => rig.app.store.getWallet(l.walletId)?.hdIndex);
+    const a = await auto(basket.id);
+    expect(indexes(a)).toEqual([1, 1, 1]);
+    const b = await auto(basket.id);
+    expect(indexes(b)).toEqual([2, 2, 2]);
+    rig.app.store.setStrategyLifecycle(a.id, "archived");
+    rig.app.store.setStrategyLifecycle(b.id, "archived");
+    // One chain only: the lowest there. The next on all three chains takes the account that is free on each.
+    expect(indexes(await auto(solana.id))).toEqual([1]);
+    expect(indexes(await auto(basket.id))).toEqual([2, 2, 2]);
+    // No account is free on all: the lowest free per chain, and only what is missing is made.
+    expect(indexes(await auto(basket.id))).toEqual([1, 1, 3]);
+    expect(rig.app.store.listWallets()).toHaveLength(7);
   });
 });
 

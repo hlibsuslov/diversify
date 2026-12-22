@@ -130,6 +130,16 @@ describe("strategies", () => {
     expect(calls[0]?.body).toMatchObject({ triggerAssets: ["*", "native"] });
   });
 
+  it("create_strategy without a wallet leaves the choice to the server and pays with the basket chain's stablecoins", async () => {
+    const { walletId: _w, ...rest } = input;
+    const { api, calls } = fakeApi({ "GET /api/baskets": { body: [basketFixture] }, "POST /api/strategies": { body: strategyFixture() } });
+    const result = await tool("create_strategy").call(rest, createToolContext(api));
+    expect(result.isError, textOf(result)).toBeFalsy();
+    const body = calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
+    expect(body).toMatchObject({ enabled: false, triggerAssets: CHAIN_STABLES.ethereum.map((s) => s.address) });
+    expect(body).not.toHaveProperty("walletId");
+  });
+
   it("create_strategy pays with any token (never the native coin) on a chain with no known stablecoin", async () => {
     const { api, calls } = fakeApi({
       "GET /api/wallets": { body: [{ ...walletFixture, chain: "bsc-testnet" }] },

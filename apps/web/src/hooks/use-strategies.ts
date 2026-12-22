@@ -44,20 +44,30 @@ export function useCloseStrategy() {
   return useMutation({
     mutationFn: ({ id, pot }: { id: string; pot: ClosePotAction }) =>
       api.post<StrategyCloseResult>(`/strategies/${id}/close`, { pot, confirm: CLOSE_CONFIRMATION }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.strategies }), qc.invalidateQueries({ queryKey: qk.overview })]),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk.strategies }),
+        qc.invalidateQueries({ queryKey: qk.wallets }),
+        qc.invalidateQueries({ queryKey: qk.overview }),
+      ]),
   });
 }
+
+/** A new strategy may leave the wallet to the server; an edit always names the one it has. */
+type SaveInput = Omit<StrategyInput, "walletId"> & { walletId?: string; shareWallet?: boolean; laneTransfers?: boolean };
 
 export function useSaveStrategy() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: ({ id, input }: { id?: string | undefined; input: StrategyInput & { laneTransfers?: boolean } }) =>
+    mutationFn: ({ id, input }: { id?: string | undefined; input: SaveInput }) =>
       id ? api.put<Strategy>(`/strategies/${id}`, input) : api.post<Strategy>("/strategies", input),
     // Switching the basket of a running strategy can cancel unsigned buys and change what its results are compared with.
+    // A new one took a wallet, so whose each wallet is changed too.
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.strategies }),
+        qc.invalidateQueries({ queryKey: qk.wallets }),
         qc.invalidateQueries({ queryKey: qk.overview }),
         qc.invalidateQueries({ queryKey: qk.executionsAll }),
         qc.invalidateQueries({ queryKey: qk.analyticsAll }),
@@ -89,7 +99,12 @@ export function useDeleteStrategy() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/strategies/${id}`),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.strategies }), qc.invalidateQueries({ queryKey: qk.overview })]),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk.strategies }),
+        qc.invalidateQueries({ queryKey: qk.wallets }),
+        qc.invalidateQueries({ queryKey: qk.overview }),
+      ]),
   });
 }
 

@@ -852,7 +852,7 @@ describe("over the MCP protocol", () => {
     const { tools } = await client.listTools();
 
     const create = tools.find((t) => t.name === "create_strategy");
-    expect([...(create?.inputSchema.required ?? [])].sort()).toEqual(["allocation", "name", "percentBps", "walletId"]);
+    expect([...(create?.inputSchema.required ?? [])].sort()).toEqual(["allocation", "name", "percentBps"]);
     expect(create?.inputSchema.properties).not.toHaveProperty("enabled");
     expect(create?.inputSchema.properties).toHaveProperty("stockRules");
 
