@@ -6,8 +6,8 @@ import type { Store, WalletRow } from "../db/store.ts";
 import { derivationPath } from "../vault/hd.ts";
 import { walletAad } from "../vault/vault.ts";
 import { getPrimary } from "./primary-wallet.ts";
-import { unsettledBuys } from "./settlement.ts";
-import { unresolvedWithdrawals } from "./withdrawals.ts";
+import { spendState, unsettledBuys } from "./settlement.ts";
+import { unresolvedWithdrawals, withdrawReturnKey } from "./withdrawals.ts";
 
 /**
  * The pool of deposit wallets (ADR 0014): a strategy leases one per chain, an archived one gives them back, a new one takes the lowest
@@ -66,6 +66,19 @@ function hasOtherJob(store: Store, w: WalletRow): boolean {
   );
 }
 
+/**
+ * A withdrawal or forward that ended without proof that its transfer never landed. One of free money took no credits, so no repair
+ * settles it: the wallet stays out of the pool, and the owner can still give it to a strategy by name.
+ */
+function hasUnprovenTransfer(store: Store, walletId: string): boolean {
+  const rows = store.db
+    .prepare(
+      "SELECT id FROM executions WHERE wallet_id = ? AND kind IN ('withdraw', 'forward') AND status IN ('failed', 'skipped', 'cancelled') AND txs != '[]'",
+    )
+    .all(walletId) as { id: string }[];
+  return rows.some(({ id }) => spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id)));
+}
+
 /** Whether something on the wallet has not ended: strategies' money, a trade or transfer (or one nobody knows the end of), a held deposit. */
 export function isBusy(store: Store, walletId: string): boolean {
   const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
@@ -79,7 +92,8 @@ export function isBusy(store: Store, walletId: string): boolean {
         AND NOT (state = 'PLANNED' AND kind != 'lane') LIMIT 1`,
     ) ||
     unresolvedWithdrawals(store, walletId).length > 0 ||
-    unsettledBuys(store, walletId).length > 0
+    unsettledBuys(store, walletId).length > 0 ||
+    hasUnprovenTransfer(store, walletId)
   );
 }
 

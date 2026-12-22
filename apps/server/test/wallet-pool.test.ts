@@ -9,6 +9,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { leasesOf } from "../src/db/lease-store.ts";
+import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import type { WalletRow } from "../src/db/store.ts";
 import { freeWallets } from "../src/engine/wallet-pool.ts";
 import { ABANDON, PASSWORD } from "./vault/helpers.ts";
@@ -172,6 +173,69 @@ describe("when a wallet is free", () => {
 
     app.store.addCredit({ strategyId: a.id, walletId: a.walletId, depositId: deposit.id, asset: mUSD, amount: "1", simulated: false });
     expect(freeWallets(app.store, "mock")).toEqual([]);
+  });
+
+  it("not while a trade, a transfer or a move between chains on it has not ended", async () => {
+    const a = await open("A");
+    await close(a);
+    const free = () => freeWallets(app.store, "mock").length === 1;
+    expect(free()).toBe(true);
+
+    const e = app.store.insertExecution({
+      kind: "withdraw",
+      mode: "live",
+      status: "pending",
+      chain: "mock",
+      walletId: a.walletId,
+      assetIn: mUSD,
+      amountIn: "1",
+      params: {},
+    } as never)!;
+    const execution = (status: string) => app.store.db.prepare("UPDATE executions SET status = ? WHERE id = ?").run(status, e.id);
+    for (const status of ["pending", "quoted", "simulated", "signed", "submitted", "held"]) {
+      execution(status);
+      expect(free(), status).toBe(false);
+    }
+    execution("confirmed");
+    expect(free()).toBe(true);
+    // Sent and given up as expired: only a proof that it never landed ends it, also for money no strategy had.
+    const ended = (proof: object) =>
+      app.store.db
+        .prepare("UPDATE executions SET status = 'failed', txs = ? WHERE id = ?")
+        .run(JSON.stringify([{ label: "transfer", state: "expired", signed: { hash: "0x02" }, ...proof }]), e.id);
+    ended({});
+    expect(free(), "sent, end unknown").toBe(false);
+    ended({ neverLanded: true });
+    expect(free(), "proven not sent").toBe(true);
+    execution("confirmed");
+
+    const op = insertBridgeOp(app.store, {
+      kind: "lane",
+      strategyId: a.id,
+      adapter: "relay",
+      sourceChain: "mock",
+      destChain: "bsc",
+      sourceWalletId: "elsewhere",
+      destWalletId: a.walletId,
+      recipient: "0x03",
+      sourceAsset: mUSD,
+      destAsset: mUSD,
+      amount: "1",
+      plan: {},
+      createdBy: "policy",
+    } as never);
+    const move = (state: string, kind: string) => app.store.db.prepare("UPDATE bridge_ops SET state = ?, kind = ? WHERE id = ?").run(state, kind, op.id);
+    for (const state of ["PLANNED", "APPROVED", "SOURCE_SUBMITTED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "RECOVERY_REQUIRED"]) {
+      move(state, "lane");
+      expect(free(), state).toBe(false);
+    }
+    // Only proposed by hand: it holds nothing, and may never be approved.
+    move("PLANNED", "manual");
+    expect(free()).toBe(true);
+    for (const state of ["SETTLED", "DELIVERED", "FAILED"]) {
+      move(state, "lane");
+      expect(free(), state).toBe(true);
+    }
   });
 });
 
