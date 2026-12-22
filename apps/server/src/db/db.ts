@@ -1,6 +1,7 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { copyBeforeUpdate, DataDirError } from "./data-files.ts";
 
 export type Db = DatabaseSync;
 
@@ -569,7 +570,12 @@ export function openDb(path: string): Db {
   // too, otherwise a restart could sign the same buy a second time. Cursor writes are throttled, so the extra fsyncs are rare.
   // journal_size_limit: after a checkpoint the WAL file shrinks back instead of keeping its largest size forever.
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = 8388608;");
-  migrate(db);
+  try {
+    migrate(db, path);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   return db;
 }
 
@@ -587,13 +593,26 @@ export function closeDb(db: Db): void {
   }
 }
 
-function migrate(db: Db): void {
+function migrate(db: Db, path: string): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
-  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+  if (row.user_version > MIGRATIONS.length)
+    throw new DataDirError(
+      `The database ${path} was written by a newer version of diversify (schema ${row.user_version}, this version knows ${MIGRATIONS.length}). ` +
+        `Start that version, or restore the copy made before the update (${path}.before-v…). Nothing was changed.`,
+    );
+  if (row.user_version === MIGRATIONS.length) return;
+  // Nothing to copy for a new database, and none of an in-memory one.
+  const copy = path !== ":memory:" && row.user_version > 0 ? copyBeforeUpdate(db, path, MIGRATIONS.length) : null;
+  if (copy) console.log(`Database copied to ${copy} before its update`);
+  try {
+    // All of them or none: an update that fails leaves the database as it was, and its copy says nothing the database doesn't.
     tx(db, () => {
-      db.exec(MIGRATIONS[v]!);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
+      for (let v = row.user_version; v < MIGRATIONS.length; v++) db.exec(MIGRATIONS[v]!);
+      db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
     });
+  } catch (err) {
+    if (copy) rmSync(copy, { force: true });
+    throw err;
   }
 }
 

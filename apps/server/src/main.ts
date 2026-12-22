@@ -36,7 +36,11 @@ try {
   console.error(err.message);
   process.exit(1);
 }
-const app = await createApp(config);
+const app = await createApp(config).catch((err: unknown) => {
+  if (!(err instanceof DataDirError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+});
 const server = await buildServer(app);
 
 await app.start();

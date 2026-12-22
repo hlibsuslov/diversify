@@ -1,5 +1,5 @@
-import { existsSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const DB_FILE = "diversify.sqlite";
@@ -61,3 +61,53 @@ export function migrateDataFiles(dataDir: string): string | null {
   renameSync(legacy, current);
   return `Migrated data file ${LEGACY_DB_FILE} -> ${DB_FILE}`;
 }
+
+/** How many of its own copies the engine keeps next to the database (the newest). */
+export const UPDATE_COPIES_KEPT = 3;
+/** Room left for the update itself (its write-ahead log) beside the copy. */
+const UPDATE_ROOM_BYTES = 64 * 1024 * 1024;
+
+/** The copies the engine made of this database before updates, oldest first: only files named exactly as it names them. */
+function updateCopies(path: string): string[] {
+  const name = /^\.before-v\d+-(\d{8}T\d{6}Z)$/;
+  const file = basename(path);
+  return readdirSync(dirname(path))
+    .filter((f) => f.startsWith(file) && name.test(f.slice(file.length)))
+    .sort((a, b) => (a.slice(-16) < b.slice(-16) ? -1 : 1))
+    .map((f) => join(dirname(path), f));
+}
+
+/**
+ * A complete copy of the database as it is before an update to schema `to`: the schema only moves forward, so going back to the older
+ * version needs it. Without room for it the update doesn't start and nothing is changed.
+ */
+export function copyBeforeUpdate(db: DatabaseSync, path: string, to: number, freeBytes = roomIn(dirname(path))): string {
+  const { pages } = db.prepare("SELECT page_count * page_size AS pages FROM pragma_page_count, pragma_page_size").get() as { pages: number };
+  const needed = pages + UPDATE_ROOM_BYTES;
+  if (freeBytes < needed) {
+    const mb = (n: number) => Math.ceil(n / 1_000_000);
+    throw new DataDirError(
+      `Not enough disk space in ${dirname(path)} to copy the database before updating it: ${mb(needed)} MB needed, ${mb(freeBytes)} MB free. ` +
+        `Free some space and start again. Nothing was changed.`,
+    );
+  }
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+  const target = `${path}.before-v${to}-${stamp}`;
+  const partial = `${target}.partial`;
+  rmSync(partial, { force: true });
+  try {
+    db.prepare("VACUUM INTO ?").run(partial);
+    chmodSync(partial, 0o600);
+    renameSync(partial, target);
+    for (const old of updateCopies(path).slice(0, -UPDATE_COPIES_KEPT)) if (statSync(old).isFile()) rmSync(old, { force: true });
+  } catch (err) {
+    rmSync(partial, { force: true });
+    throw new DataDirError(`The database could not be copied before updating it (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
+  }
+  return target;
+}
+
+const roomIn = (dir: string): number => {
+  const s = statfsSync(dir);
+  return s.bavail * s.bsize;
+};
