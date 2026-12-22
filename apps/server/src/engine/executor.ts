@@ -1623,7 +1623,8 @@ export class Executor {
         return wait(`Waiting for more ${coin}: the network fee is too large for the part that can be sent now`);
     }
     if (part) this.setParams(e, { forwardAsked: asked.toString(), note: keptNote(e.chain, asked - amount, "follows") });
-    else if (e.params.forwardAsked !== undefined) this.setParams(e, { forwardAsked: undefined, note: undefined });
+    // What is owed stays written: this attempt may never go out, and the next one may have room for a part again.
+    else if (e.params.forwardAsked !== undefined) this.setParams(e, { note: undefined });
     return amount;
   }
 
@@ -1633,9 +1634,12 @@ export class Executor {
     return before?.kind === "forward" ? before : null;
   }
 
-  /** Says what became of the coin the transfers before this one kept. */
+  /** Says what became of the coin that this transfer had to send for others: the ones it follows, and those whose rest it took along. */
   private noteKept(e: ExecutionRow, outcome: "sent" | "stays"): void {
-    for (let t = this.keptBefore(e); t; t = this.keptBefore(t)) this.setParams(t, { note: keptNote(t.chain, owedBy(t) - BigInt(t.amountIn), outcome) });
+    const before = this.keptBefore(e);
+    const carried = Array.isArray(e.params.carries) ? e.params.carries.flatMap((id) => this.store.getExecution(String(id)) ?? []) : [];
+    if (before) this.setParams(before, { note: keptNote(before.chain, owedBy(before) - BigInt(before.amountIn), outcome) });
+    for (const t of [...(before ? [before] : []), ...carried]) this.noteKept(t, outcome);
   }
 
   /**
@@ -2430,8 +2434,8 @@ export class Executor {
   private createForward(e: ExecutionRow): ExecutionRow | null {
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return null;
     if (e.delivery === "direct" || e.delivery === "none") return null;
-    const carried = this.takeWaitingRests(e);
-    const note = carried > 0n ? { note: `Includes ${coinAmount(e.chain, carried)} kept earlier for network fees` } : {};
+    const { sum: carried, ids: carries } = this.takeWaitingRests(e);
+    const note = carried > 0n ? { carries, note: `Includes ${coinAmount(e.chain, carried)} kept earlier for network fees` } : {};
     const groupId = typeof e.params.groupId === "string" ? { groupId: e.params.groupId } : {};
     return this.store.insertExecution({
       kind: "forward",
@@ -2485,18 +2489,19 @@ export class Executor {
    * The next transfer of the strategy's bought coin to the same address takes along what earlier ones kept, for one network fee. In the
    * transaction that creates it. Only what has no transaction: one that may have been sent is never sent again.
    */
-  private takeWaitingRests(buy: ExecutionRow): bigint {
-    if (!buy.strategyId || receivedAsset(buy.assetOut!) !== NATIVE) return 0n;
+  private takeWaitingRests(buy: ExecutionRow): { sum: bigint; ids: string[] } {
+    if (!buy.strategyId || receivedAsset(buy.assetOut!) !== NATIVE) return { sum: 0n, ids: [] };
     let sum = 0n;
+    const ids: string[] = [];
     for (const e of this.store.executionsByStatus(["pending"])) {
       if (!waitsForReserve(e) || e.txs.length > 0 || e.strategyId !== buy.strategyId || e.walletId !== buy.walletId || e.mode !== buy.mode) continue;
       if (e.assetIn !== NATIVE || e.toAddress !== buy.toAddress || !this.keptBefore(e)) continue;
       const row = this.advance(e, ["pending"], { status: "cancelled", error: "Sent together with a later transfer to the same address" });
       if (!row) continue;
-      this.noteKept(row, "sent");
+      ids.push(row.id);
       sum += owedBy(row);
     }
-    return sum;
+    return { sum, ids };
   }
 
   private afterConfirmed(e: ExecutionRow): void {

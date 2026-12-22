@@ -22,6 +22,8 @@ export const NORMAL_AGE_MS = {
   /** Nothing is bought or sent while the vault is locked: told early (five buys waited 10 h on 2026-12-19). */
   vault: 15 * MIN,
   gas: 30 * MIN,
+  /** Bought coin the gas reserve needs for now. */
+  reserve: 7 * 24 * 60 * MIN,
   /** Retries of an outside service end by themselves within the executor's own window (6 h). */
   waiting: 7 * 60 * MIN,
   /** The engine looks for a proof first (engine/books.ts). */
@@ -90,7 +92,11 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
       else push(e, "unconfirmed", "check_rpc", since);
       continue;
     }
-    if (waitsForReserve(e)) continue; // goes out by itself; the transfer says what it waits for
+    if (waitsForReserve(e)) {
+      // It goes with the next purchase, or once coin arrives: worth a word only when neither came for long.
+      if (now - due > NORMAL_AGE_MS.reserve) push(e, "needs_gas", "add_gas", due);
+      continue;
+    }
     const waitingFor = e.params.waitingFor;
     if (waitingFor === "vault" && !opts.vaultUnlocked) {
       if (now - due > NORMAL_AGE_MS.vault) push(e, "vault_locked", "unlock_vault", due);

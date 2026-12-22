@@ -148,7 +148,7 @@ describe("bought coin that the gas reserve keeps back", () => {
     // No room: it waits as long as it takes, no attempt used, and is neither stuck nor free money.
     for (let i = 0; i < 8; i++) expect((await look(rest.id)).status).toBe("pending");
     expect(app.store.getExecution(rest.id)).toMatchObject({ attempts: 0, params: { waitingFor: "reserve" } });
-    expect(stuckOperations(app.store, Date.now() + 30 * 24 * 3_600_000, { vaultUnlocked: true })).toEqual([]);
+    expect(stuckOperations(app.store, Date.now() + 24 * 3_600_000, { vaultUnlocked: true })).toEqual([]);
     expect(inMotion(app.store, w.id)).toBe(false);
     expect(walletClaims(app.store, w.id).get(NATIVE)).toBe(BigInt(rest.amountIn));
 
@@ -223,12 +223,46 @@ describe("bought coin that the gas reserve keeps back", () => {
     const next = await buy(50);
     expect(app.store.getExecution(rest.id)).toMatchObject({ status: "cancelled", error: "Sent together with a later transfer to the same address" });
     const both = forwards().at(-1)!;
+    expect(publicExecution(app.store.getExecution(first.id)!).note).toMatch(/it follows/); // not sent yet: the one that took it along may fail
     expect(both.amountIn).toBe((next.got + BigInt(rest.amountIn)).toString());
     expect(publicExecution(both).note).toMatch(/^Includes \S+ MOCK kept earlier for network fees$/);
     expect((await app.executor.drive(both.id)).status).toBe("confirmed");
     expect(await balance(COLD)).toBe(b.got + next.got);
     expect(await balance(w.address)).toBeGreaterThanOrEqual(reserve);
     expect(publicExecution(app.store.getExecution(first.id)!).note).toMatch(/sent it later$/);
+  });
+
+  it("is not forgotten when an attempt that could send all of it is not sent, and the next can send only a part again", async () => {
+    const { w, buy } = await buyer(COLD);
+    const b = await buy();
+    const coin = await balance(w.address);
+    const id = forwards()[0]!.id;
+    setReserve(coin - b.got / 3n);
+    const refused = vi.spyOn(mock(), "simulate").mockResolvedValue({ ok: false, error: "execution reverted" } as never);
+    expect(await app.executor.drive(id)).toMatchObject({ status: "failed", amountIn: (b.got / 3n).toString() });
+    refused.mockRestore();
+    app.store.updateExecution(id, { status: "pending", nextAttemptAt: 0 });
+    // Room for all of it now, and the node fails while the transfer is built.
+    setReserve(1n);
+    const build = vi.spyOn(mock(), "buildTransfer").mockRejectedValueOnce(new Error("fetch failed"));
+    await app.executor.drive(id, 1);
+    expect(build).toHaveBeenCalled();
+    build.mockRestore();
+    setReserve(coin - b.got / 3n);
+    expect((await look(id)).status).toBe("confirmed");
+    expect(forwards().map((e) => e.status)).toEqual(["confirmed", "pending"]);
+    expect(forwards().reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(b.got);
+    expect(publicExecution(app.store.getExecution(id)!).note).toMatch(/it follows/);
+  });
+
+  it("waiting for a week is shown to the owner, who can add coin or cancel it", async () => {
+    const { rest } = await cutForward("manual_buy");
+    const day = 24 * 3_600_000;
+    const listed = (days: number) => stuckOperations(app.store, Date.now() + days * day, { vaultUnlocked: true });
+    expect(listed(6)).toEqual([]);
+    expect(listed(8)).toMatchObject([{ id: rest.id, kind: "transfer", reason: "needs_gas", action: "add_gas" }]);
+    expect((await call("POST", `/api/executions/${rest.id}/cancel`)).status).toBe(200);
+    expect(listed(8)).toEqual([]);
   });
 
   it("of a closed strategy stays on the wallet and stops waiting", async () => {
@@ -259,7 +293,7 @@ describe("coin kept back by a version that recorded nothing", () => {
 
   it("is owed after the start, and is sent once", async () => {
     const { w, b, first } = await unrecorded();
-    const listed = () => stuckOperations(app.store, Date.now() + 30 * 24 * 3_600_000, { vaultUnlocked: true });
+    const listed = () => stuckOperations(app.store, Date.now() + 24 * 3_600_000, { vaultUnlocked: true });
     expect(listed()).toEqual([]); // its transfer exists: not a buy without one
     app.executor.recover();
     app.executor.recover();
@@ -317,6 +351,32 @@ describe("bought coin that stays on the wallet", () => {
     const b = await buy();
     expect(boughtCoinHeld(app.store, w.id)).toBe(b.got);
     expect(await free()).toBe(before + (await balance(w.address)) - fee - b.got); // only the buy's own fee is gone
+  });
+
+  it("is the owner's again once they withdrew as much", async () => {
+    const { w, s, buy } = await buyer(null);
+    setReserve(E18 / 10n);
+    const b = await buy();
+    const withdraw = (amount: bigint) =>
+      app.store.insertExecution({
+        ...app.store.getExecution(b.id)!,
+        kind: "withdraw",
+        status: "confirmed",
+        strategyId: null,
+        assetIn: NATIVE,
+        assetOut: null,
+        amountIn: amount.toString(),
+        toAddress: COLD,
+        params: {},
+      });
+    withdraw(b.got / 4n);
+    expect(boughtCoinHeld(app.store, w.id)).toBe(b.got - b.got / 4n);
+    withdraw(b.got);
+    expect(boughtCoinHeld(app.store, w.id)).toBe(0n);
+    const free = (await fundingSources(app, app.store.getStrategy(s.id)!)).find((f) => f.asset === NATIVE)!;
+    expect(BigInt(free.available)).toBe((await balance(w.address)) - E18 / 10n);
+    const next = await buy(50); // what is bought after it is held again
+    expect(boughtCoinHeld(app.store, w.id)).toBe(next.got);
   });
 
   it("is not eaten by fees: they are refilled while the coin beside it is below the reserve", async () => {
