@@ -12,6 +12,7 @@ import {
   type ScanResult,
   type SecretKey,
   type SignedTx,
+  type SignOptions,
   type SimulationResult,
   type SwapQuote,
   type SwapQuoteRequest,
@@ -132,6 +133,12 @@ export class MockDriver implements ChainDriver {
     const from = fromCursor === null ? 0n : BigInt(fromCursor);
     const deposits = this.deposits.filter((d) => d.to === w && d.height > from && d.height <= toHeight).map(({ to: _to, ...d }) => d);
     return { deposits, cursor: toHeight.toString() };
+  }
+
+  /** Test hook: how many token-paid buys of one batch may be in flight together (see ChainDriver.parallelBuys). */
+  maxParallelBuys = 1;
+  parallelBuys(assetIn: string): number {
+    return assetIn === NATIVE ? 1 : this.maxParallelBuys;
   }
 
   async getBalance(wallet: string, asset: string): Promise<bigint> {
@@ -311,8 +318,9 @@ export class MockDriver implements ChainDriver {
     return { ok: true, error: null, fee: FEE_PER_TX, amountOut: null };
   }
 
-  async sign(tx: PreparedTx, key: SecretKey, _opts?: FeeOptions): Promise<SignedTx> {
+  async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const from = this.addressFromSecret(key);
+    opts?.beforeSign?.();
     const nonce = this.nonces.get(from) ?? 0;
     this.nonces.set(from, nonce + 1);
     const raw = Buffer.from(JSON.stringify({ ...(tx.payload as object), nonce, signer: from })).toString("base64");

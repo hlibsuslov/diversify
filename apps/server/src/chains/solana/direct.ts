@@ -136,7 +136,7 @@ interface TokenAccountBase {
   state: number;
 }
 
-function parseTokenAccountBase(data: Uint8Array): TokenAccountBase | null {
+export function parseTokenAccountBase(data: Uint8Array): TokenAccountBase | null {
   if (data.length < TOKEN_ACCOUNT_BASE_SIZE) return null;
   const decoder = getAddressDecoder();
   let amount = 0n;

@@ -55,7 +55,13 @@ export interface ChainDriver {
   /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */
   readonly cctp?: CctpEvmReader;
 
-  getBalance(wallet: string, asset: string): Promise<bigint>;
+  /** `atHeight`: never the answer of a node that is behind this height (Solana; ignored where the engine runs one transaction at a time). */
+  getBalance(wallet: string, asset: string, opts?: { atHeight?: bigint }): Promise<bigint>;
+  /**
+   * How many buys of one batch, paid in `assetIn`, may be in flight on one wallet together (ADR 0015); 1: one at a time. Absent on chains
+   * whose transactions are ordered by a nonce.
+   */
+  parallelBuys?(assetIn: string): number;
   /**
    * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
    * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:
@@ -175,6 +181,8 @@ export interface ChainDriver {
    * withdraw it for a while (its node is rate limiting), so it is read at every look.
    */
   readonly pollMs?: number;
+  /** The looks of one round go to the node as one request, so more transactions in flight don't slow the pace (Solana). */
+  readonly looksTogether?: boolean;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the

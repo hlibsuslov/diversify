@@ -1816,6 +1816,8 @@ export interface TxRecord {
   requoteAfter?: boolean;
   /** Rent this tx locks in an account owned by the recipient, native base units (a deposit, not a fee). */
   rentNative?: string;
+  /** Work that shared the wallet with others (ADR 0015): the chain coin its fee and account rent may take, claimed until it settles. */
+  coinClaim?: string;
   /** Consecutive "expired" answers so far; the tx is only given up on after several, spaced apart (see Executor.track). */
   expiredChecks?: number;
   lastExpiredCheckAt?: number;

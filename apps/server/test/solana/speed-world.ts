@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getBase58Decoder, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
+import { getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { vi } from "vitest";
 import { NATIVE, type StepTiming, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../../src/api/http.ts";
@@ -52,6 +52,12 @@ export interface SpeedOptions {
   analysedHoursAgo?: number;
   /** Jupiter names its limits and holds to them, as it does (2026-12-22): per 10 s 100 quotes, 20 orders and 5 of everything else. */
   limits?: boolean;
+  /** With `limits`: builds and other requests in 10 s (5 without a key). */
+  builds?: number;
+  /** Buys of the batch run in parallel, and forwards share transactions (ADR 0015). Default: neither. */
+  together?: boolean;
+  /** How long the chain takes to confirm the n-th transaction, in ms. */
+  landsAfterMs?: (n: number) => number;
   /** How long one Jupiter request takes, in ms. */
   jupiterMs?: number;
   /** Money of an earlier batch too small for a buy, kept for a token: the scheduler looks at it every 5 s. */
@@ -110,6 +116,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       DIVERSIFY_ALLOW_LIVE: "true",
       DIVERSIFY_RPC_SOLANA: RPC_URL,
       DIVERSIFY_LOG_LEVEL: process.env.SPEED_LOG ?? "error",
+      DIVERSIFY_PARALLEL_LEGS: String(o.together === true),
       ...(o.keyed ? { DIVERSIFY_JUPITER_API_KEY: "test-key" } : {}),
     }),
   );
@@ -123,7 +130,15 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const balances = new Map<string, bigint>([[USDC, 1_000_000_000n]]);
   let wallet = "";
   let landings = 0;
-  let built: { tx: string; out: string; amountIn: bigint; amountOut: bigint } | null = null;
+  /** The swaps built for the wallet, by message. */
+  const built = new Map<string, { out: string; amountIn: bigint; amountOut: bigint }>();
+  /** What sent transactions do to the wallet's balances once they land. */
+  let landing: { at: number; apply: () => void }[] = [];
+  const settle = () => {
+    const now = Date.now();
+    for (const l of landing.filter((x) => x.at <= now)) l.apply();
+    landing = landing.filter((x) => x.at > now);
+  };
   const chain = new Map<string, { at: number; tx: unknown }>();
   const rate = o.metisRate ?? 1;
   const jupiter: Record<string, number> = {};
@@ -133,7 +148,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const limitOf = (kind: string) => {
     if (!o.limits) return { headers: {}, refused: false };
     const group = kind === "quote" || kind === "order" ? kind : "other";
-    const max = { quote: 100, order: 20, other: 5 }[group];
+    const max = { quote: 100, order: 20, other: o.builds ?? 5 }[group];
     const now = Date.now();
     let w = windows.get(group);
     if (!w || w.until <= now) {
@@ -167,11 +182,19 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       routePlan: [{ swapInfo: { ammKey: addr(20), label: "Raydium", inputMint: inMint, outputMint: outMint }, percent: 100 }],
     };
   };
-  /** The balances a transaction moves: the swap last built, or (anything else) a send of a bought token. */
-  const moves = async (raw: string) => {
-    if (built && raw === built.tx) return { spend: USDC, spent: built.amountIn, gain: built.out, gained: built.amountOut, owner: wallet, swap: true as const };
-    const token = [...balances].find(([mint, v]) => mint !== USDC && v > 0n)!;
-    return { spend: token[0], spent: token[1], gain: token[0], gained: token[1], owner: COLD, swap: false as const };
+  /** What a transaction moves: a swap built here, or the token transfers it holds (TransferChecked: source, mint, destination, authority). */
+  const moves = (raw: string): { spend: string; spent: bigint; gain: string; gained: bigint; owner: string; swap: boolean }[] => {
+    const swap = built.get(messageOf(raw));
+    if (swap) return [{ spend: USDC, spent: swap.amountIn, gain: swap.out, gained: swap.amountOut, owner: wallet, swap: true }];
+    const msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(raw)).messageBytes);
+    if (!("instructions" in msg)) throw new Error("unknown message version");
+    return msg.instructions
+      .filter((i) => String(msg.staticAccounts[i.programAddressIndex]) === TOKEN_PROGRAM && i.data?.[0] === 12)
+      .map((i) => {
+        const mint = String(msg.staticAccounts[i.accountIndices![1]!]);
+        const amount = Buffer.from(i.data!).readBigUInt64LE(1);
+        return { spend: mint, spent: amount, gain: mint, gained: amount, owner: COLD, swap: false };
+      });
   };
   const messageOf = (raw: string) => Buffer.from(getTransactionDecoder().decode(getBase64Encoder().encode(raw)).messageBytes).toString("base64");
   const rpc = {
@@ -225,9 +248,10 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         return json({ jsonrpc: "2.0", id: body.id, error: { code: -32005, message: "Too many requests" } }, 429);
       }
       if (body.method === "simulateTransaction") {
-        const m = await moves(String(body.params[0]));
-        const held = balances.get(m.spend) ?? 0n;
-        const result = m.swap
+        settle();
+        const [m] = moves(String(body.params[0]));
+        const held = balances.get(m?.spend ?? "") ?? 0n;
+        const result = m?.swap
           ? simulation({
               preBalances: [LAMPORTS],
               postBalances: [LAMPORTS - 5_000],
@@ -243,13 +267,21 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         const id = getBase58Decoder().decode(Object.values(tx.signatures)[0]!);
         if (!chain.has(id)) {
           sent.push(raw);
-          const m = await moves(built && messageOf(raw) === messageOf(built.tx) ? built.tx : raw);
-          const held = balances.get(m.spend) ?? 0n;
-          balances.set(m.spend, held - m.spent);
-          if (m.owner === wallet) balances.set(m.gain, (balances.get(m.gain) ?? 0n) + m.gained);
-          const entry = (index: number, mint: string, owner: string, amount: bigint) => tokenEntry(index, mint, owner, amount);
+          const all = moves(raw);
+          const at = Date.now() + (o.landsAfterMs ?? landsAfterMs)(landings++);
+          landing.push({
+            at,
+            apply: () => {
+              for (const m of all) {
+                balances.set(m.spend, (balances.get(m.spend) ?? 0n) - m.spent);
+                if (m.owner === wallet) balances.set(m.gain, (balances.get(m.gain) ?? 0n) + m.gained);
+              }
+            },
+          });
+          const before = (mint: string) => balances.get(mint) ?? 0n;
+          const keys = [wallet, ...Array.from({ length: all.length * 2 }, (_, i) => addr(41 + i))];
           chain.set(id, {
-            at: Date.now() + landsAfterMs(landings++),
+            at,
             tx: {
               slot: 10,
               blockTime: Math.floor(Date.now() / 1000),
@@ -257,10 +289,13 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
               meta: {
                 err: null,
                 fee: 5_000,
-                preBalances: [LAMPORTS, 0, 0],
-                postBalances: [LAMPORTS - 5_000, 0, 0],
-                preTokenBalances: [entry(1, m.spend, wallet, held)],
-                postTokenBalances: [entry(1, m.spend, wallet, held - m.spent), entry(2, m.gain, m.owner, m.gained)],
+                preBalances: keys.map((_, i) => (i === 0 ? LAMPORTS : 0)),
+                postBalances: keys.map((_, i) => (i === 0 ? LAMPORTS - 5_000 : 0)),
+                preTokenBalances: all.map((m, i) => tokenEntry(1 + i * 2, m.spend, wallet, before(m.spend))),
+                postTokenBalances: all.flatMap((m, i) => [
+                  tokenEntry(1 + i * 2, m.spend, wallet, before(m.spend) - m.spent),
+                  tokenEntry(2 + i * 2, m.gain, m.owner, m.gained),
+                ]),
                 innerInstructions: [],
                 logMessages: [],
               },
@@ -269,7 +304,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
                 message: {
                   recentBlockhash: addr(77),
                   instructions: [],
-                  accountKeys: [wallet, addr(41), addr(42)].map((pubkey, i) => ({ pubkey, signer: i === 0, writable: true, source: "transaction" })),
+                  accountKeys: keys.map((pubkey, i) => ({ pubkey, signer: i === 0, writable: true, source: "transaction" })),
                 },
               },
             },
@@ -277,6 +312,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         }
         return json({ jsonrpc: "2.0", id: body.id, result: id });
       }
+      settle();
       return base(RPC_URL, init);
     }
     const kind = url.pathname.endsWith("/swap/v2/order") ? "order" : url.pathname.includes("/tokens/") ? "search" : url.pathname.split("/").at(-1)!;
@@ -302,7 +338,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         inAmount: BigInt(q.inAmount),
         quotedOut: BigInt(q.outAmount),
       });
-      if (userPublicKey === wallet) built = { tx, out: q.outputMint, amountIn: BigInt(q.inAmount), amountOut: BigInt(q.outAmount) };
+      if (userPublicKey === wallet) built.set(messageOf(tx), { out: q.outputMint, amountIn: BigInt(q.inAmount), amountOut: BigInt(q.outAmount) });
       return json({
         swapTransaction: tx,
         lastValidBlockHeight: 5_000,

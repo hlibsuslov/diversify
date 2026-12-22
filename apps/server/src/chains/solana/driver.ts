@@ -82,6 +82,7 @@ import {
   classifyRecipientAccount,
   inspectSignedTransaction,
   measureRecipientDelivery,
+  parseTokenAccountBase,
   proveDirectDelivery,
   recipientAccountSize,
   staticAccountKeys,
@@ -222,6 +223,8 @@ const EXPIRY_MARGIN_BLOCKS = 5n;
  * transaction every tick, about 2 s, and a leader's turn is four slots, 1.6 s: this makes it every look, about one send per turn.
  */
 const REBROADCAST_MS = 1_500;
+/** Buys of one batch in flight on one wallet together (ADR 0015). More would not help while Jupiter's builds are the limit. */
+const PARALLEL_BUYS = 4;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
 
 export interface SolanaDriverOptions {
@@ -386,6 +389,7 @@ export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   readonly rebroadcastMs = REBROADCAST_MS;
+  readonly looksTogether = true; // statusOf
   /** Quick looks only while no endpoint is rate limiting: they are a convenience, a deposit scan or a send is not. */
   get pollMs(): number | undefined {
     return this.rpcPool.limitedRecently() ? undefined : POLL_MS;
@@ -695,15 +699,19 @@ export class SolanaDriver implements ChainDriver {
 
   // ── balances & token metadata ──────────────────────────────────────────────
 
-  async getBalance(wallet: string, asset: string): Promise<bigint> {
+  /** SOL and wrapped SOL share one account between transactions: a buy paid in them runs alone. */
+  parallelBuys(assetIn: string): number {
+    return assetIn === NATIVE || assetIn === WSOL_MINT ? 1 : PARALLEL_BUYS;
+  }
+
+  async getBalance(wallet: string, asset: string, opts: { atHeight?: bigint } = {}): Promise<bigint> {
     assertAddress(wallet, "wallet");
+    const at = { commitment: this.commitment, ...(opts.atHeight === undefined ? {} : { minContextSlot: opts.atHeight }) };
     if (asset === NATIVE) {
-      return send(this.rpc.getBalance(address(wallet), { commitment: this.commitment })).then((r) => r.value);
+      return send(this.rpc.getBalance(address(wallet), at)).then((r) => r.value);
     }
     assertAddress(asset, "asset");
-    const { value } = await send(
-      this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", commitment: this.commitment }),
-    );
+    const { value } = await send(this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", ...at }));
     let total = 0n;
     for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
     return total;
@@ -1537,6 +1545,7 @@ export class SolanaDriver implements ChainDriver {
       tokenProgram: address(intent.outputTokenProgram),
     });
     const tracked = [inputAta, address(wallet), address(intent.destinationAta), ownOutputAta];
+    const walletIndex = staticAccountKeys(unsigned.messageBytes).indexOf(wallet);
     const before = await send(this.rpc.getMultipleAccounts(tracked, { encoding: "base64", commitment: "confirmed" }));
     const { value } = await send(
       this.rpc.simulateTransaction(txBase64 as Base64EncodedWireTransaction, {
@@ -1583,6 +1592,17 @@ export class SolanaDriver implements ChainDriver {
       },
       recipientBefore,
     });
+    // The accounts "before" and the simulation are two reads. Another leg of the batch that landed in between (ADR 0015) looks like this swap
+    // taking too much: the two reads then disagree about where the wallet started, and nothing is proven either way.
+    if (!proof.ok) {
+      const [input, own] = before.value.map(snapshotOf);
+      const start = input ? parseTokenAccountBase(input.data)?.amount : undefined;
+      const simulatedStart = value.preTokenBalances.find((b) => b.owner === wallet && b.mint === intent.inputMint)?.uiTokenAmount.amount;
+      const moved =
+        (start !== undefined && simulatedStart !== undefined && start !== BigInt(simulatedStart)) ||
+        (own && walletIndex >= 0 && own.lamports !== BigInt(value.preBalances[walletIndex] ?? own.lamports));
+      if (moved) throw new Error("The wallet's balance changed while the swap was simulated; trying again");
+    }
     return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
   }
 
@@ -1594,7 +1614,7 @@ export class SolanaDriver implements ChainDriver {
     const payload = readPayload(tx);
     const txBase64 = variantFor(payload, opts?.feeLevel ?? "standard");
     const signer = await createKeyPairSignerFromBytes(key);
-    if (payload.order) return this.signOrder(payload, payload.order, signer);
+    if (payload.order) return this.signOrder(payload, payload.order, signer, opts?.beforeSign);
     const unsigned = decodeWireTransaction(txBase64);
     const required = Object.keys(unsigned.signatures);
     if (required[0] !== signer.address) throw new Error("This transaction was built for a different wallet than the key being used to sign it");
@@ -1636,7 +1656,12 @@ export class SolanaDriver implements ChainDriver {
    * addresses resolved when the order was verified), and only the wallet's signature slot is filled. The market maker adds its own in
    * /execute, so the transaction id (its first signature) is not known yet: `hash` is the wallet's own signature until broadcast() learns it.
    */
-  private async signOrder(payload: TxPayload, order: OrderTxPayload, signer: Awaited<ReturnType<typeof createKeyPairSignerFromBytes>>): Promise<SignedTx> {
+  private async signOrder(
+    payload: TxPayload,
+    order: OrderTxPayload,
+    signer: Awaited<ReturnType<typeof createKeyPairSignerFromBytes>>,
+    beforeSign?: () => void,
+  ): Promise<SignedTx> {
     const unsigned = decodeWireTransaction(payload.txBase64);
     if (order.intent.wallet !== signer.address || !(signer.address in unsigned.signatures))
       throw new Error("This order was made for a different wallet than the key being used to sign it");
@@ -1648,6 +1673,7 @@ export class SolanaDriver implements ChainDriver {
     // Whatever this machine's clock says, the transaction lands after this slot: how it is looked for if /execute's answer is lost. Not
     // the finalized slot, 13 s older: the deposit it spends may be the wallet's only older transaction, which a proof has to see.
     const afterSlot = await send(this.rpc.getSlot({ commitment: this.commitment }));
+    beforeSign?.();
     const partial = await partiallySignTransaction([signer.keyPair], unsigned);
     const takerSignature = getBase58Decoder().decode(partial.signatures[signer.address]!);
     return {
