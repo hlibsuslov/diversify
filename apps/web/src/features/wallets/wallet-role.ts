@@ -2,7 +2,7 @@ import type { Strategy, Wallet } from "@diversify/shared";
 import { usesWallet } from "./wallet-groups";
 
 /** What a wallet is for, as the card names it. One value, picked by the order below. */
-export type WalletRole = "primary" | "vault" | "archived" | "strategy" | "watch" | "unassigned";
+export type WalletRole = "primary" | "vault" | "archived" | "strategy" | "shared" | "free" | "watch" | "unassigned";
 
 interface RoleInput {
   wallet: Wallet;
@@ -14,14 +14,15 @@ interface RoleInput {
 }
 
 /**
- * The owner's choice first (primary), then whether the server holds a key at all (watch-only), what the wallet holds (vault), then its strategies: a wallet whose strategies
- * are all archived is "archived", not unassigned, so it is not mistaken for a spare address.
+ * The owner's choice first (primary), then whether the server holds a key at all (watch-only), what the wallet holds (vault), then its strategies (shared by several, or one), then whether
+ * the pool has it (free: a new strategy may get it). A wallet outside the pool whose strategies are all archived is "archived".
  */
 export function walletRole({ wallet, strategies, archived, isPrimary }: RoleInput): WalletRole {
   if (isPrimary) return "primary";
   if (wallet.keySource === "watch") return "watch";
   if (wallet.role === "vault" || wallet.keySource === "contract") return "vault";
-  if (strategies.length > 0) return "strategy";
+  if (strategies.length > 0) return wallet.use?.state === "shared" ? "shared" : "strategy";
+  if (wallet.use?.state === "free") return "free";
   if (archived.length > 0) return "archived";
   return "unassigned";
 }

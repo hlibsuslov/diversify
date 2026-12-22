@@ -47,6 +47,7 @@ import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { settleUnspent } from "../engine/settlement.ts";
+import { walletUse } from "../engine/wallet-pool.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
 import { toDepositView } from "../engine/trace.ts";
 import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
@@ -81,7 +82,9 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   // ---------------- wallets ----------------
 
-  r.get("/api/wallets", { schema: { response: { 200: z.array(Wallet) } } }, async () => app.store.listWallets().map(publicWallet));
+  r.get("/api/wallets", { schema: { response: { 200: z.array(Wallet) } } }, async () =>
+    app.store.listWallets().map((w) => ({ ...publicWallet(w), use: walletUse(app.store, w) })),
+  );
 
   // POST /api/wallets (all create modes) and POST /api/wallets/:id/reveal live in routes-keys.ts.
 

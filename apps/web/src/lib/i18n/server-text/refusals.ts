@@ -168,6 +168,22 @@ export const REFUSALS: ServerTextTable = [
   ],
   ["Create or import a recovery phrase first", "Спершу створіть або імпортуйте фразу відновлення"],
   [
+    "Unlock the vault: no wallet is free on {chain}, and a new address is derived from the recovery phrase",
+    "Розблокуйте сховище: вільного гаманця в мережі {chain} немає, потрібна нова адреса",
+    "Unlock the vault: no wallet is free on {chain}, so a new address is needed",
+  ],
+  [
+    "The strategy moved to another wallet; nothing was added",
+    "Стратегія перейшла на інший гаманець, нічого не додано. Спробуйте ще раз.",
+    "The strategy moved to another wallet, nothing was added. Try again.",
+  ],
+  [
+    "The strategy moved to another wallet; nothing was closed",
+    "Стратегія перейшла на інший гаманець, її не закрито. Спробуйте ще раз.",
+    "The strategy moved to another wallet and was not closed. Try again.",
+  ],
+  ["Another strategy has this wallet now", "Цей гаманець уже має інша стратегія", "Another strategy already has this wallet"],
+  [
     "Not a valid recovery phrase: check the words and the checksum",
     "Фраза відновлення неправильна. Перевірте слова та їхній порядок.",
     "This recovery phrase is not valid. Check the words and their order.",
@@ -489,6 +505,11 @@ export const REFUSALS: ServerTextTable = [
     "With {names} this strategy would take {pct}% of the same deposits.",
   ],
   ["Lower the shares to 100% together, or turn one of the strategies off.", "Зменште частки до 100% разом або вимкніть одну зі стратегій."],
+  [
+    "Basket '{basket}' is on {chain}, the first one on {other}",
+    "Кошик «{basket}» у мережі {chain}, а перший — у {other}. Виберіть кошики в одній мережі.",
+    'Basket "{basket}" is on {chain}, but the first one is on {other}. Pick baskets on one chain.',
+  ],
   [
     "Basket '{basket}' is on {chain}, the wallet on {other}",
     "Кошик «{basket}» у мережі {chain}, а гаманець у {other}. Виберіть обидва в одній мережі.",

@@ -105,6 +105,13 @@ export default function StrategyListPage() {
       { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) },
     );
   const walletLabel = (id: string) => wallets.data?.find((w) => w.id === id)?.label ?? t("strategies.list.unknownWallet");
+  /** A closed strategy's address may be another's now. */
+  const closedWalletLabel = (id: string) => {
+    const use = wallets.data?.find((w) => w.id === id)?.use;
+    const label = { wallet: walletLabel(id) };
+    if (use && use.strategies.length > 0) return t("strategies.archive.addressNow", { ...label, names: use.strategies.map((s) => s.name).join(", ") });
+    return use?.state === "free" ? t("strategies.archive.addressFree", label) : label.wallet;
+  };
   // The wallet a deleted strategy leaves without any strategy: shared wallets stay invested by the others.
   const leftAlone =
     deleting && !list.some((o) => o.id !== deleting.id && o.walletId === deleting.walletId) ? wallets.data?.find((w) => w.id === deleting.walletId) : undefined;
@@ -207,7 +214,7 @@ export default function StrategyListPage() {
           ))}
         </div>
       )}
-      {!loading && !error && <ArchivedStrategies walletLabel={walletLabel} onDuplicate={duplicate} />}
+      {!loading && !error && <ArchivedStrategies walletLabel={closedWalletLabel} onDuplicate={duplicate} />}
       <StrategyDialog
         target={target}
         wallets={wallets.data ?? []}

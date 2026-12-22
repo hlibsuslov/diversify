@@ -27,7 +27,6 @@ import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
 import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useVault } from "@/hooks/use-vault";
-import { useCreateWallet } from "@/hooks/use-wallets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -153,8 +152,6 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [failedSaves, setFailedSaves] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Strategy | undefined>(editing);
-  /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
-  const [created, setCreated] = useState<Wallet | undefined>();
   const [tab, setTab] = useState<HeaderTab>(
     editing && !suggested ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings",
   );
@@ -176,7 +173,6 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [discardingDraft, setDiscardingDraft] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveStrategy();
-  const createWallet = useCreateWallet();
   const vault = useVault();
   const overview = useOverview();
 
@@ -187,7 +183,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (!touched.has("pricingPolicy")) setDraft((d) => (d.pricingPolicy === seededPolicy ? { ...d, pricingPolicy: defaultPolicy } : d));
   }
 
-  // A new address is derived from the recovery phrase. While the vault status loads, assume it exists.
+  // Addresses come from the recovery phrase. While the vault status loads, assume it exists.
   const canDerive = vault.data?.hasSeed ?? vault.isPending;
   const gasTopUp = settings.data?.gasTopUp.enabled ?? false;
   const newAddressChains = useMemo(
@@ -227,7 +223,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     newChain: newChainOf(draft),
     ...(!saved && !triggersTouched && defaultTriggers(chain)),
   };
-  const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
+  const depositWallet = live ? wallets.find((w) => w.id === live.walletId) : undefined;
   const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
   // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
   const stocks = classMix(useTokensOnChains(basketTokenRefs(draft, baskets)));
@@ -248,7 +244,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const otherPercent = strategies
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
-  const pending = save.isPending || createWallet.isPending;
+  const pending = save.isPending;
   const ownDraft = withoutProposal(draft, proposal);
   const ownDirty = JSON.stringify(ownDraft) !== JSON.stringify(baseline);
   const autosave = useDraftAutosave({
@@ -268,7 +264,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
   // Second guard: purchases go only to an address saved for this chain, or to the strategy's own saved one on that chain.
-  const savedWallet = saved && (wallets.find((w) => w.id === saved.walletId) ?? (created?.id === saved.walletId ? created : undefined));
+  const savedWallet = saved && wallets.find((w) => w.id === saved.walletId);
   const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
   // The chain families the picked baskets buy on. A forwarding strategy sends to an address of each, saved for every chain of it.
   const pickedIds = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
@@ -391,17 +387,17 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         after = basket ? await secondChain.ask([{ strategy: saved, basket }]) : null;
         if (basket && !after) return;
       }
-      let walletId = input.walletId;
-      if (ownAddress) {
-        // First the strategy's own deposit address, derived from the recovery phrase and named after the strategy.
-        const reusable = created && created.chain === form.newChain ? created : undefined;
-        const fresh = reusable ?? (await createWallet.mutateAsync({ mode: "derive", chain: form.newChain, label: name.slice(0, 64), role: "deposit" }));
-        setCreated(fresh);
-        walletId = fresh.id;
-      }
+      // The server picks the address in the same step that creates the strategy. A wallet chosen by hand is shared only when the form
+      // showed that another strategy has it.
+      const { walletId, ...rest } = input;
+      const wallet = saved
+        ? { walletId }
+        : ownAddress
+          ? {}
+          : { walletId, shareWallet: (wallets.find((w) => w.id === walletId)?.use?.strategies.length ?? 1) > 0 };
       // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
       const moves = !saved && form.laneTransfers && spansChains(baskets, form);
-      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId, ...(moves && { laneTransfers: true }) } });
+      const result = await save.mutateAsync({ id: saved?.id, input: { ...rest, ...wallet, ...(moves && { laneTransfers: true }) } });
       await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
