@@ -372,7 +372,8 @@ describe("parallel legs under random interleavings", () => {
     seen.widest = Math.max(seen.widest, r.widest);
     seen.lives = Math.max(seen.lives, r.lives);
   };
-  it.each(seeds)(
+  // 69: one of the few that have four buys in the network at once.
+  it.each([...seeds, 69])(
     "seed %i: the money adds up and nothing is signed twice",
     async (seed) => {
       note(await run(seed, { legs: [4, 5, 8, 10][seed % 4]!, short: seed % 5 === 0 }));

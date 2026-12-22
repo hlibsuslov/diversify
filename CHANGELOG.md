@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (parked buys)
+
+- A buy or shared transfer that was signed but not sent (the emergency stop, a restart) no longer freezes its wallet when an older buy
+  needs the money it holds: it is sent first, as signed.
+
 ### Added (faster Solana batches, off by default)
 
 - `DIVERSIFY_PARALLEL_LEGS`: up to four buys of one batch run at a time. Each claims its money, fee and rent before it asks for a price.
