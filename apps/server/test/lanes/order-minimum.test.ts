@@ -105,6 +105,8 @@ describe("measuring", () => {
     const t = await assess([1, 10]);
     expect(t.sizes.map((s) => s.buy?.source)).toEqual(["jupiter-metis", "jupiter-order"]);
     expect(t.sizes[1]!.alternatives).toMatchObject([{ source: "jupiter-metis", priceImpactBps: 3_000 }]);
+    order = () => 20;
+    expect((await assess([10])).sizes[0]!.buy?.source).toBe("jupiter-metis");
   });
 
   it("only while the venue is on, and never for xStocks, whose orders it refuses with a wallet", async () => {

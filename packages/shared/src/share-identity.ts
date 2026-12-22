@@ -9,12 +9,16 @@ import type { StockInfo } from "./api.ts";
 export type ShareToken = { symbol: string; stock: Pick<StockInfo, "provider" | "ticker" | "underlyingIsin" | "listing"> | null };
 
 /**
- * An xStocks row stored before listings were read, whose symbol isn't its ticker plus x: a foreign share under a glued ticker
- * ("AI.FRx", AIP). MSGSx (ticker MSGK) reads the same until the next sync. The old Backed tokens (bNVDA) have no x and keep plain tickers.
+ * An xStocks row stored before listings were read that is a foreign share by how its ticker is written: the symbol names a country
+ * ("AI.FRx"), the ticker isn't letters (7203, TOYOTAx), or it is the symbol's own with the exchange's letter glued on (SAPx, SAPD). True of
+ * every foreign one whose symbol ends in x on 2026-12-22, and of no US one.
  */
 function unreadForeign(t: ShareToken): boolean {
   const s = t.stock;
-  return s?.provider === "xstocks" && s.listing === undefined && t.symbol.endsWith("x") && s.ticker !== t.symbol && t.symbol !== `${s.ticker}x`;
+  if (s?.provider !== "xstocks" || s.listing !== undefined || !t.symbol.endsWith("x") || t.symbol === `${s.ticker}x`) return false;
+  const own = t.symbol.slice(0, -1);
+  const glued = s.ticker.length === own.length + 1 && s.ticker.startsWith(own);
+  return own.includes(".") || !/^[A-Za-z.]+$/.test(s.ticker) || glued;
 }
 
 /** The share's own key: its ticker, told apart by country where it is not listed in the US ("AI.FR"). */

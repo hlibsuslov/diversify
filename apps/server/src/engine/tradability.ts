@@ -161,7 +161,7 @@ async function byOrderVenue(
       ? { ...size, status: "MARKET_CLOSED", reason: buy.error }
       : size;
   const out = BigInt(buy.amountOut);
-  if (!buy.executable || out <= 0n || (size.buy?.amountOut && BigInt(size.buy.amountOut) >= out)) return size;
+  if (!buy.executable || out <= 0n) return size;
   const back = await driver.readOnlyQuotes!({ assetIn: i.token, assetOut: i.quoteAsset, amountIn: out })
     .then((qs) => qs.find((q) => q.source === i.min.venue))
     .catch(() => undefined);
@@ -174,7 +174,7 @@ async function byOrderVenue(
   const roundTrip = sell ? (1 - Number(sell.amountOut) / Number(size.amountIn)) * 100 : null;
   const reference = await i.toReference(out);
   const pool: Venue = size.buy ?? { source: "jupiter-metis", router: null, executable: true, amountOut: null, priceImpactBps: null, error: size.reason };
-  return {
+  const ordered: Size = {
     ...size,
     buy,
     sell,
@@ -184,6 +184,8 @@ async function byOrderVenue(
     paths: [],
     ...withReference(judge({ impactBps: buy.priceImpactBps, roundTripPct: roundTrip, sellFailure, maxImpactBps: i.maxImpactBps }), reference),
   };
+  // It replaces a pool route that costs too much only where it doesn't itself.
+  return size.buy && sizeFails(ordered, DEFAULT_PLACEMENT_RULES.maxOneWayCostPct) ? size : ordered;
 }
 
 /** The measurement without what only the order venue filled, for when the owner has turned it off since. */

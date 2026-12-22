@@ -542,7 +542,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   if (c.minBuy && ctx.buyUsd < c.minBuy.usd && fresh) {
     const byVenue = tradable && q.venue === c.minBuy.venue && sized && (quoted === null || quoted <= r.maxOneWayCostPct);
     const tooSmall = NO_FILL_STATUSES.has(q.status) && q.sizeUsd < c.minBuy.usd;
-    if (byVenue || tooSmall) checks.push({ code: "minimum", ok: false, text: `${c.minBuy.reason}, and none fills ${usd(ctx.buyUsd)}` });
+    if (byVenue || tooSmall) checks.push({ code: "minimum", ok: false, text: `${c.minBuy.reason}, and none fits ${usd(ctx.buyUsd)} within the cost limit` });
   }
 
   const fee = ctx.networkFeeUsd[c.chain];
