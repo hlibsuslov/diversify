@@ -22,7 +22,7 @@ function explain(err: unknown): Error {
   const e = err as { code?: number; message?: string } | undefined;
   if (e?.code === 4001 || /reject|denied|cancel/i.test(e?.message ?? "")) return new Error(tNow("vaultFlow.declined"));
   if (e?.code === -32002) return new Error(tNow("auth.walletErrors.pending"));
-  return err instanceof Error ? err : new Error(tNow("vaultFlow.walletTrouble"));
+  return new Error(e?.message ? tNow("auth.walletErrors.walletSaid", { text: e.message }) : tNow("vaultFlow.walletTrouble"));
 }
 
 async function switchChain(eth: Eip1193Provider, chain: ChainKey, chainId: number) {

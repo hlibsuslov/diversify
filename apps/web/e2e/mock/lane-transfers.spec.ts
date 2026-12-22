@@ -117,7 +117,7 @@ test("resolve: the server's refusals show inside the dialog; a deposit picked fr
     await dialog.getByRole("textbox", { name: t("activity.transfers.resolve.txHash") }).fill("0xdeadbeef");
     await settle.click();
     const refusal = dialog.getByRole("alert");
-    await expect(refusal).toContainText("No deposit held for this transfer has that transaction on that wallet");
+    await expect(refusal).toContainText("This wallet has no deposit with that transaction yet");
     await expect(refusal).toContainText(t("activity.transfers.resolve.noDeposit"));
   });
 
@@ -128,7 +128,7 @@ test("resolve: the server's refusals show inside the dialog; a deposit picked fr
       .click();
     await dialog.getByRole("textbox", { name: t("activity.transfers.resolve.amount") }).fill("59");
     await settle.click();
-    await expect(dialog.getByRole("alert")).toContainText("The wallet recorded 59840000 for that transaction, not 59000000");
+    await expect(dialog.getByRole("alert")).toContainText("The amount does not match the wallet's deposit. Check it.");
   });
 
   await test.step("missing fields are caught before anything is sent", async () => {

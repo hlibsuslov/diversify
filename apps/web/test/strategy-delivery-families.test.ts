@@ -3,7 +3,7 @@
  * buys to an address of that family. What the form asks for, what Save sends, what the draft keeps, and the mock's server rule.
  */
 import { describe, expect, it, afterEach } from "vitest";
-import { Destination, StrategyInput, type Strategy } from "@diversify/shared";
+import { type Basket, Destination, ErrorBody, StrategyInput, type Strategy } from "@diversify/shared";
 import { buildStrategies } from "../src/dev/mock-data.ts";
 import { deliveryFamilies } from "../src/features/strategies/lane-model.ts";
 import { buildInput, draftFromStrategy, familyField, newStrategyDraft } from "../src/features/strategies/strategy-draft.ts";
@@ -62,6 +62,15 @@ describe("the form's destination", () => {
     expect(buildInput({ ...base(), forwardTo: EVM }, []).input?.destination).toEqual({ mode: "forward", address: EVM, delivery: "direct_or_forward" });
   });
 
+  it("takes an address in advance for a family no basket buys on yet, and saves without one", () => {
+    const s = lanesStrategy();
+    const ahead = deliveryFamilies(s.chain, [], ["solana"]);
+    expect(buildInput({ ...base(), forwardTo: EVM, forwardSolana: SOL }, ahead).input?.destination).toMatchObject({ family: { solana: SOL } });
+    const without = buildInput({ ...base(), forwardTo: EVM, forwardSolana: "" }, ahead);
+    expect(without.errors).toEqual({});
+    expect(without.input?.destination).toEqual({ mode: "forward", address: EVM, delivery: "direct_or_forward" });
+  });
+
   it("needs no address of the other family when it holds", () => {
     const s = lanesStrategy();
     const { input, errors } = buildInput({ ...base(), destMode: "hold" }, across(s));
@@ -94,7 +103,7 @@ describe("a saved destination and its draft", () => {
     expect([draft.forwardEvm, draft.forwardSolana]).toEqual(["", ""]);
     // The base a draft is compared with: without another family it is what it was before the two fields existed, so no draft of an
     // older strategy turns stale; with one, it changes when the address does.
-    const { forwardEvm, forwardSolana, ...before } = draft;
+    const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...before } = draft;
     expect(strategyBase(old)).toBe(fingerprint({ ...before, enabled: null, rotationAnchor: "" }));
     expect(strategyBase(withFamily())).not.toBe(strategyBase(old));
     expect(strategyBase({ ...withFamily(), destination: { mode: "forward", address: EVM, delivery: "direct_or_forward", family: { solana: EVM } } })).not.toBe(
@@ -145,5 +154,24 @@ describe("the mock server", () => {
     expect(saved.status).toBe(200);
     expect((saved.body as Strategy).destination).toEqual(destination);
     expect((await call("POST", "/strategies", await body(call, { mode: "hold" }))).status).toBe(200);
+  });
+
+  it("refuses a basket edit that adds a family one of its strategies has no address for, names it, and keeps the basket", async () => {
+    const call = await loadMock();
+    const basket = ((await call("GET", "/baskets")).body as Basket[]).find((b) => b.id === "b_blue")!;
+    const edit = {
+      ...basket,
+      items: [
+        { ...basket.items[0]!, weightBps: 5_000 },
+        { token: "SoLmInT", weightBps: 5_000, chain: "solana" },
+      ],
+    };
+    const refused = await call("PUT", "/baskets/b_blue", edit);
+    expect(refused.status).toBe(400);
+    expect(ErrorBody.parse(refused.body).about).toEqual({
+      strategies: [{ id: "s_fwd", name: "Forward blue chips to cold storage" }],
+      missingAddressOn: "solana",
+    });
+    expect(((await call("GET", "/baskets")).body as Basket[]).find((b) => b.id === "b_blue")?.items).toEqual(basket.items);
   });
 });

@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
-import { ArrowDownToLineIcon, ArrowUpRightIcon, CoinsIcon, FuelIcon, RepeatIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowUpRightIcon, ClockIcon, CoinsIcon, FuelIcon, RepeatIcon } from "lucide-react";
 import { NATIVE, type Deposit, type Execution } from "@diversify/shared";
 import type { FeedItem } from "@/hooks/use-activity-feed";
-import { formatClock, formatUsd } from "@/lib/format";
+import { formatClock, formatFeeUsd, formatUsd } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
 import type { Lookups, Party } from "./activity-model";
 import { FeedRow } from "./feed-row";
 import { depositLook, executionLook, FeedLine, GlyphMark, PartyMark, PartyName, partyText, SignedAmount, StatusTag, TokenMark, useSymbol } from "./feed-parts";
+import { summaryItems } from "./split-model";
 
-type Single = Exclude<FeedItem, { kind: "batch" }>;
+export type Single = Extract<FeedItem, { kind: "deposit" | "execution" }>;
 
 /** "$12.40 · 14:05": the dollar value next to the time, when the figure above is in tokens. */
 export function metaLine(usd: number | null, at: string): ReactNode {
@@ -18,6 +19,21 @@ export function metaLine(usd: number | null, at: string): ReactNode {
   return (
     <>
       <span className="max-sm:hidden">{`${formatUsd(usd)} · `}</span>
+      {time}
+    </>
+  );
+}
+
+/** A deposit keeps its dollar value on a phone too, on a line of its own. */
+function depositMeta(usd: number | null, at: string): ReactNode {
+  const time = formatClock(at);
+  if (usd === null) return time;
+  return (
+    <>
+      <span className="max-sm:block">
+        {formatUsd(usd)}
+        <span className="max-sm:hidden"> · </span>
+      </span>
       {time}
     </>
   );
@@ -63,13 +79,34 @@ function BuySub({ ex, lookups }: { ex: Execution; lookups: Lookups }) {
 
 function depositLine(d: Deposit, lookups: Lookups, t: Translate, full: boolean) {
   const wallet = lookups.wallet(d.walletId)?.label;
+  const items = d.summary ? summaryItems(d.summary, d.usdValue) : null;
+  // May be the strategy's own money arriving from its other chain: not called a deposit and not added with a plus.
+  if (d.lane)
+    return {
+      mark: <GlyphMark icon={ArrowDownToLineIcon} chain={d.chain} />,
+      title: wallet ? t("activity.row.receivedOn", { wallet }) : t("activity.row.received"),
+      status: <StatusTag look={{ tone: "info", icon: ClockIcon, label: "activity.move.state.checking" }} />,
+      sub: <span className="min-w-0 truncate">{t("activity.row.checkingNote")}</span>,
+      amount: <SignedAmount chain={d.chain} asset={d.asset} amount={d.amount} sign={null} short={!full} />,
+      meta: depositMeta(d.usdValue, d.detectedAt),
+    };
   return {
     mark: <GlyphMark icon={ArrowDownToLineIcon} chain={d.chain} />,
     title: wallet ? t("activity.row.depositTo", { wallet }) : t("activity.row.deposit"),
     status: <StatusTag look={depositLook(d.status, full)} compact={!full} />,
-    sub: <From party={d.fromAddress ? lookups.party(d.chain, d.fromAddress) : null} extra={d.simulated ? t("status.test") : null} />,
+    // Where it went says more than who sent it, which the details keep.
+    sub: items ? (
+      <span className="min-w-0">
+        {[
+          ...items.map((i) => t(`activity.split.gist.${i.kind}`, { usd: formatFeeUsd(i.usd), of: formatUsd(d.usdValue) })),
+          ...(d.simulated ? [t("status.test")] : []),
+        ].join(" · ")}
+      </span>
+    ) : (
+      <From party={d.fromAddress ? lookups.party(d.chain, d.fromAddress) : null} extra={d.simulated ? t("status.test") : null} />
+    ),
     amount: <SignedAmount chain={d.chain} asset={d.asset} amount={d.amount} sign="+" short={!full} />,
-    meta: metaLine(d.usdValue, d.detectedAt),
+    meta: depositMeta(d.usdValue, d.detectedAt),
   };
 }
 

@@ -9,6 +9,7 @@ import type { EventBus } from "./events.ts";
 import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
+import { toDepositView } from "./trace.ts";
 import type { ScanHealth } from "./stuck.ts";
 
 /** Pause between two scans while a chain is still catching up: just enough to let the rest of the engine run. */
@@ -109,6 +110,8 @@ export class DepositMonitor {
   private lastScanAt = new Map<string, number>();
   private watcher: NodeJS.Timeout | null = null;
   private stopped = true;
+  /** Deposits held for a transfer, not announced yet (null: not read from the database). Announced if it lets them go. */
+  private held: Set<string> | null = null;
   private store: Store;
   private chains: ChainRegistry;
   private bus: EventBus;
@@ -281,6 +284,9 @@ export class DepositMonitor {
       return { ok: true, behind: false };
     }
     this.running.add(chain);
+    this.held ??= new Set(
+      (this.store.db.prepare("SELECT id FROM deposits WHERE status = 'pending' AND note = ?").all(HELD_NOTE) as { id: string }[]).map((r) => r.id),
+    );
     for (const w of wallets) this.attempted.add(w.id);
     let ok = true;
     let behind = false;
@@ -337,6 +343,7 @@ export class DepositMonitor {
     } finally {
       this.running.delete(chain);
     }
+    await this.announceReleased();
     state.lastTickAt = Date.now();
     state.behind = behind;
     state.lag = lag;
@@ -458,7 +465,7 @@ export class DepositMonitor {
         this.bus.log(
           "info",
           "monitor.own_delivery",
-          `${wallet.label}: ${d.amount} of ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`,
+          `${wallet.label}: ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`,
           { walletId: wallet.id, depositId: d.id, executionId: ours.id, chain: wallet.chain, txHash: d.txHash },
         );
       else await this.announce(wallet, d);
@@ -539,18 +546,42 @@ export class DepositMonitor {
     return row;
   }
 
+  /** A held deposit that was not a transfer's payout after all is a deposit: it is announced now. */
+  private async announceReleased(): Promise<void> {
+    for (const id of this.held ?? []) {
+      const d = this.store.getDeposit(id);
+      if (d?.status === "pending") continue;
+      this.held!.delete(id);
+      const wallet = d && this.store.getWallet(d.walletId);
+      if (d && wallet && d.status === "confirmed") await this.announce(wallet, d);
+    }
+  }
+
   private async announce(wallet: WalletRow, d: DepositRow): Promise<void> {
     const usd = await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null);
     if (usd !== null) this.store.setDepositUsd(d.id, usd);
     const deposit = this.store.getDeposit(d.id)!;
-    this.bus.publish({ type: "deposit", deposit: { ...deposit, symbol: null, decimals: null } });
+    // Read before publishing: without the decimals an amount is base units, which nobody may be shown.
     const decimals = await this.catalog.decimals(d.chain, d.asset).catch(() => null);
-    const amount = decimals === null ? d.amount : formatUnits(d.amount, decimals);
     const symbol = await this.catalog.symbol(d.chain, d.asset);
+    const view = { ...toDepositView(this.store, deposit), symbol: decimals === null ? null : symbol, decimals };
+    this.bus.publish({ type: "deposit", deposit: view });
+    const amount = decimals === null ? `an unknown token (${symbol})` : `${formatUnits(d.amount, decimals)} ${symbol}`;
+    if (view.lane) {
+      // Not a deposit: its own event type, so neither Telegram nor the log calls it one.
+      if (view.lane.moveId === null) this.held?.add(d.id);
+      this.bus.log(
+        "info",
+        "monitor.lane_arrival",
+        `${amount} arrived on ${wallet.label} ${view.lane.moveId ? "from your own move between chains" : "while a move between chains is under way"}; not counted as a deposit`,
+        { depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash },
+      );
+      return;
+    }
     this.bus.log(
       "info",
       "deposit",
-      `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount} ${symbol}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`,
+      `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`,
       {
         depositId: d.id,
         walletId: wallet.id,

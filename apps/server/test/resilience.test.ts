@@ -326,13 +326,14 @@ describe("RpcPool: 429, 403 and priorities (the GOOGLx withdrawal incident)", ()
         Array.from({ length: count }, () => withRpcPriority(priority, () => p.transport({ payload: { method: "getSignaturesForAddress" } } as never))),
       );
     };
-    const pool = (starts: number[], limitFirst: boolean) => {
+    const pool = (starts: number[], limitFirst: boolean, backgroundPaceMs?: number) => {
       let limited = limitFirst;
       return new RpcPool(["https://a.example/"], {
         random: () => 0.5,
         retryBaseMs: 0,
         minIntervalMs: 0,
         backgroundGapMs: 60,
+        ...(backgroundPaceMs === undefined ? {} : { backgroundPaceMs }),
         create: () =>
           (async () => {
             if (limited) {
@@ -352,6 +353,16 @@ describe("RpcPool: 429, 403 and priorities (the GOOGLx withdrawal incident)", ()
       starts.length = 0;
       await burst(p, 4, 2);
       expect(starts[3]! - starts[0]!).toBeGreaterThanOrEqual(150); // 3 gaps of 60 ms
+      starts.length = 0;
+      await burst(p, 4, 0);
+      expect(starts[3]! - starts[0]!).toBeLessThan(40);
+    });
+
+    it("a pool given a pace for background work keeps it before any limit, and never holds urgent requests to it", async () => {
+      const starts: number[] = [];
+      const p = pool(starts, false, 40);
+      await burst(p, 4, 2);
+      expect(starts[3]! - starts[0]!).toBeGreaterThanOrEqual(100); // 3 gaps of 40 ms
       starts.length = 0;
       await burst(p, 4, 0);
       expect(starts[3]! - starts[0]!).toBeLessThan(40);

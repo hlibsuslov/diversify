@@ -1,14 +1,15 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ActivityIcon } from "lucide-react";
 import { toast } from "sonner";
-import { ChainKey, type Execution } from "@diversify/shared";
+import { ChainKey, type BridgeOp, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { PAGE as PAGE_COLUMN } from "@/components/layout/frame";
 import { PageHead, PageTitle, SubNav } from "@/components/layout/sub-nav";
+import { LaneProposalDialog } from "@/features/strategies/lane-proposal";
 import { useExecutionAction, type ExecutionAction } from "@/hooks/use-activity";
 import { useBridgeOps } from "@/hooks/use-bridges";
 import { feedKey, useActivityFeed, type FeedItem } from "@/hooks/use-activity-feed";
@@ -23,11 +24,15 @@ import { BatchDetails, EntryDetails } from "./activity-details";
 import { ActivityFilters, ANY, TYPES } from "./activity-filters";
 import { ActivityRow } from "./activity-row";
 import { BatchRow } from "./batch-row";
+import { MoveRow } from "./move-row";
+import { ResolveTransferDialog } from "./resolve-transfer-dialog";
 import type { RowAction } from "./execution-actions";
 import { SystemLog } from "./system-log";
 import { TransferFilters, TransfersList } from "./transfers-view";
 
 const PAGE = 30;
+/** How far back a link to one entry is followed. */
+const FOLLOW_PAGES = 10;
 
 const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKey; done: MessageKey }> = {
   retry: { label: "activity.retry", title: "activity.retryTitle", done: "activity.retryDone" },
@@ -78,6 +83,28 @@ export default function ActivityPage() {
   // The tab appears with the first transfer or once bridging is allowed; a link that opens it keeps it.
   const hasTransfers = showTransfers || (transfers.data?.length ?? 0) > 0 || Boolean(settings.data?.crossChain.enabled);
   const filtered = type !== "all" || Boolean(chain) || Boolean(strategyId);
+  // `?open=<id>`: a link from a notification or from a related entry opens that very row.
+  const wanted = params.get("open");
+  const [approving, setApproving] = useState<BridgeOp | null>(null);
+  const [resolving, setResolving] = useState<BridgeOp | null>(null);
+  const found = wanted ? feed.items.find((i) => feedKey(i).slice(2) === wanted) : undefined;
+  useEffect(() => {
+    if (!wanted || showLog || showTransfers || feed.isFetching) return;
+    if (found) {
+      setOpenKey(feedKey(found));
+      const row = document.querySelector<HTMLElement>(`[data-feed-row$="-${CSS.escape(wanted)}"]`);
+      row?.scrollIntoView({ block: "center" });
+      row?.querySelector("button")?.focus({ preventScroll: true });
+    } else if (feed.hasMore && pages < FOLLOW_PAGES) return setPages(pages + 1);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("open");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [wanted, found, showLog, showTransfers, feed.isFetching, feed.hasMore, pages, setParams]);
 
   function setParam(key: string, value: string | null) {
     setParams(
@@ -170,7 +197,15 @@ export default function ActivityPage() {
           />
         ) : (
           <div className="flex flex-col gap-6" aria-busy={feed.isFetching}>
-            <Feed items={feed.items} lookups={lookups} openKey={openKey} onToggle={toggle} onAction={onAction} />
+            <Feed
+              items={feed.items}
+              lookups={lookups}
+              openKey={openKey}
+              onToggle={toggle}
+              onAction={onAction}
+              onApprove={setApproving}
+              onResolve={setResolving}
+            />
             {feed.hasMore && (
               <Button variant="outline" className="self-center" onClick={() => setPages((p) => p + 1)} disabled={feed.isFetching}>
                 {t("activity.showMore")}
@@ -179,6 +214,8 @@ export default function ActivityPage() {
           </div>
         )}
 
+        <LaneProposalDialog op={approving} onClose={() => setApproving(null)} />
+        <ResolveTransferDialog op={resolving} onClose={() => setResolving(null)} />
         <ConfirmDialog
           open={pending !== null}
           onOpenChange={(o) => !o && setPending(null)}
@@ -211,12 +248,16 @@ function Feed({
   openKey,
   onToggle,
   onAction,
+  onApprove,
+  onResolve,
 }: {
   items: FeedItem[];
   lookups: Lookups;
   openKey: string | null;
   onToggle: (key: string, row: HTMLElement) => void;
   onAction: (ex: Execution, action: RowAction) => void;
+  onApprove: (op: BridgeOp) => void;
+  onResolve: (op: BridgeOp) => void;
 }) {
   const t = useT();
   const days = useMemo(() => groupByDay(items, (i) => i.at), [items]);
@@ -237,6 +278,8 @@ function Feed({
                 const key = feedKey(item);
                 // Another row opening folds this one at once (the page keeps the clicked row in place); its own toggle glides.
                 const row = { open: openKey === key, instantClose: openKey !== null, onToggle: (el: HTMLElement) => onToggle(key, el) };
+                if (item.kind === "move")
+                  return <MoveRow key={key} move={item.move} at={item.at} lookups={lookups} onApprove={onApprove} onResolve={onResolve} {...row} />;
                 return item.kind === "batch" ? (
                   <BatchRow
                     key={key}

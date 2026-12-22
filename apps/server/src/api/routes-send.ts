@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import {
   CHAINS,
   NATIVE,
@@ -157,10 +158,14 @@ async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "a
   if (!w.enabled) block("wallet_disabled", "The wallet is disabled", "The owner enables the wallet.");
   if (!w.hasKey) block("watch_only", "This wallet is watch-only: nothing can be sent from it", "Pick a wallet with a key.");
   if (amount <= 0n || amount > room.free) {
-    block("committed_funds", `Only ${room.free} base units are free on this wallet; the rest belongs to strategies or open operations`, EMPTY_WALLET_NOTE);
+    block(
+      "committed_funds",
+      `Only ${coinText(app.store, chain, asset, room.free)} are free on this wallet; the rest belongs to strategies or open operations`,
+      EMPTY_WALLET_NOTE,
+    );
   }
   if (asset !== NATIVE && room.feeShort > 0n) {
-    block("fee_not_free", `The network fee needs ${room.feeShort} more base units of the chain's coin than is free`, "Top up the wallet's coin.");
+    block("fee_not_free", `The network fee needs ${coinText(app.store, chain, NATIVE, room.feeShort)} more than is free`, "Top up the wallet's coin.");
   }
   if (amountUsd === null || feeUsd === null) {
     block("price_unknown", "No current USD price for this asset or its network fee: the daily limit can't be checked", "The owner sends it from the panel.");
@@ -261,7 +266,10 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
       if (now.mode !== plan.mode) changed(`trading mode is now ${now.mode}`);
       const [blocker] = now.blockers;
       if (blocker) throw new HttpError(blocker.code === "vault_locked" ? 423 : 409, blocker.code, blocker.message, blocker.nextAction);
-      if (now.fee > BigInt(plan.maxFeeNative)) changed(`the network fee rose to ${now.fee} base units, over the previewed ceiling of ${plan.maxFeeNative}`);
+      if (now.fee > BigInt(plan.maxFeeNative))
+        changed(
+          `the network fee rose to ${coinText(app.store, w.chain, NATIVE, now.fee)}, over the previewed ceiling of ${coinText(app.store, w.chain, NATIVE, plan.maxFeeNative)}`,
+        );
       const usd = now.amountUsd! + now.feeUsd!;
       try {
         // One transaction: the cap is read, the withdrawal queued and the audit row written together, or none of it.

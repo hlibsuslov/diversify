@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { itemChain, normalizeAsset, pricingPolicyOf, type ChainKey, type ExecutionStatus } from "@diversify/shared";
-import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
+import type { CreditRow, ExecutionRow, Store, StoredPlan, StrategyRow } from "../db/store.ts";
 import { cooldownKey } from "./lanes.ts";
 import { isPotFunded, settleUnspent } from "./settlement.ts";
 
@@ -13,7 +13,7 @@ import { isPotFunded, settleUnspent } from "./settlement.ts";
  * and are left out, so renaming a strategy or switching it off changes nothing.
  *
  * What a batch left behind is only valid while that fingerprint holds:
- *  - money it kept in the pot for a token (policy "keep") is free again once the configuration changed, and the next batch
+ *  - money it kept in the pot for a token is free again once what it is owed changed (stillOwed), and the next batch
  *    splits it by the current basket (the planner reads it that way at once, even before anything is written);
  *  - a buy of it not signed yet is cancelled and its money goes back to the pot, free.
  * Anything signed, sent, or simulated before signing is left alone: it settles on chain first, and only what it gives back
@@ -75,6 +75,35 @@ export function allocationFingerprint(store: Store, s: StrategyRow): string {
   return createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16);
 }
 
+/** What a share waiting for its venue's smallest order depends on besides its token's weight. */
+const holdTerms = (s: StrategyRow): string => `${s.primary?.walletId ?? s.walletId}:${s.unavailableFunds}`;
+
+/** The weights the strategy's baskets give a token, each in its whole basket: a lane's plan has them scaled to its own chain. */
+const basketWeights = (store: Store, s: StrategyRow, key: string): number[] =>
+  basketIds(s).flatMap((id) => {
+    const basket = store.getBasket(id);
+    return basket?.items.filter((i) => tokenKey(itemChain(i, basket), i.token) === key).map((i) => i.weightBps) ?? [];
+  });
+
+/** What a batch writes down about the tokens whose money waits for their venue's smallest order (or waited, and is spent by it). */
+export function venueHoldsOf(store: Store, s: StrategyRow, tokens: string[]): StoredPlan["venueHolds"] {
+  if (tokens.length === 0) return undefined;
+  const weights = tokens.map((t): [string, number[]] => [tokenKey(s.chain, t), basketWeights(store, s, tokenKey(s.chain, t))]);
+  return { weights: Object.fromEntries(weights), terms: holdTerms(s) };
+}
+
+/**
+ * Whether the batch kept the token's share for its venue's smallest order (ADR 0013) and the strategy's baskets still give the token
+ * the same weight. Such a share is gathered over many deposits and with catch-up off nothing would restore it, so an edit of the other
+ * weights leaves it alone.
+ */
+function venueHoldStands(store: Store, s: StrategyRow, chain: ChainKey, token: string, plan: StoredPlan): boolean {
+  if (plan.venueHolds?.terms !== holdTerms(s)) return false;
+  const key = tokenKey(chain, token);
+  const planned = plan.venueHolds.weights[key];
+  return planned !== undefined && planned.length > 0 && planned.join() === basketWeights(store, s, key).join();
+}
+
 /** A token as one set holds it: its chain and its address, since an address means a token only on its chain. */
 const tokenKey = (chain: ChainKey, token: string) => `${chain}:${normalizeAsset(chain, token)}`;
 
@@ -95,7 +124,7 @@ function basketTokens(store: Store, s: StrategyRow): Set<string> {
 
 /**
  * Whether money kept for `token` by a batch (or by a buy of it) is still owed to that token: the token is still in the basket and the
- * batch was planned with the allocation the strategy has now. A batch from before allocation fingerprints is judged by its token alone.
+ * batch was planned with the allocation the strategy has now, or (a share waiting for its venue's smallest order) at least with the token's own weight in it. A batch from before allocation fingerprints is judged by its token alone.
  */
 function stillOwed(
   store: Store,
@@ -111,7 +140,7 @@ function stillOwed(
   if (!batchId) return true;
   const b = store.getBatch(batchId);
   if (!b) return true;
-  if (typeof b.plan.allocationFingerprint === "string") return b.plan.allocationFingerprint === allocation;
+  if (typeof b.plan.allocationFingerprint === "string") return b.plan.allocationFingerprint === allocation || venueHoldStands(store, s, chain, token, b.plan);
   // Planned before allocation fingerprints: an unchanged configuration is an unchanged allocation; a changed one can't tell which
   // part changed, so it is judged as before (freed). Batches from before any fingerprint keep money for a token still in the basket.
   if (typeof b.plan.configFingerprint === "string") return b.plan.configFingerprint === config();
@@ -189,7 +218,7 @@ function originBatch(store: Store, c: CreditRow): string | null {
 }
 
 /**
- * Reserved credits no longer owed to their token: the token left the basket, or the allocation they were kept under changed. The planner
+ * Reserved credits no longer owed to their token: the token left the basket, or the allocation they were kept under changed (for a venue's smallest order: its own weight). The planner
  * spends them as free money. A change of how buys are made (fee level, limits, slippage, delivery) keeps them: the money was owed to the
  * token and still is.
  */

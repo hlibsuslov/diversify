@@ -4,6 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ChainIcon } from "@/components/common/chain-icon";
 import { formatInt, timeAgo } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 
 /** A quiet line of networks with a status dot each. A red dot is the only thing that should draw the eye. */
@@ -13,7 +14,7 @@ export function ChainHealth({ chains }: { chains: ChainStatus[] }) {
   // A node's failure in plain words; one no rule knows keeps its own text.
   const plain = (c: ChainStatus) => {
     const code = c.lastErrorCode ?? errorCodeOf(c.lastError);
-    return code && code !== UNKNOWN_ERROR_CODE ? errorCodeText(code, locale).title : c.lastError;
+    return code && code !== UNKNOWN_ERROR_CODE ? errorCodeText(code, locale).title : serverText(c.lastError);
   };
   const active = chains.filter((c) => c.enabled && c.kind !== "mock");
   if (active.length === 0) return null;

@@ -1,3 +1,4 @@
+import { markOwn } from "@/features/live/own-actions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   defaultSources,
@@ -38,7 +39,11 @@ export const useUpdateSettings = () => useSettingsMutation((patch: SettingsPatch
 
 export const useSetTradingMode = () => useSettingsMutation((v: { mode: "paper" | "live"; confirmPhrase?: string }) => api.post("/settings/trading-mode", v));
 
-export const useSetKillSwitch = () => useSettingsMutation((v: { on: boolean; reason?: string }) => api.post("/settings/kill-switch", v));
+export const useSetKillSwitch = () =>
+  useSettingsMutation((v: { on: boolean; reason?: string }) => {
+    markOwn("kill");
+    return api.post("/settings/kill-switch", v);
+  });
 
 /** Owner-only: explorers, contract checkers, AI assistant and RPC endpoints. */
 export const useUpdateSources = () => useSettingsMutation((patch: SourcesPatch) => api.patch("/settings/sources", patch));

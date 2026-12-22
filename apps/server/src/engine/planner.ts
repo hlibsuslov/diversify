@@ -135,11 +135,13 @@ function laneShareOf(
 /**
  * The weight of each lane in the strategy's active basket, and the stablecoin share (`cash`) that the lane the money landed on keeps
  * on top of its own weight. A chain the basket names that the strategy has no wallet on (it can't be paid there) counts as the chain
- * the money landed on; without a basket the deposit stays where it landed.
+ * the money landed on; without a basket, or with the strategy's moves between chains off, the deposit stays where it landed.
  */
 function depositShares(store: Store, s: StrategyRow, lanes: { chain: ChainKey }[], depositChain: ChainKey): { shares: LaneShare[]; cash: number } {
   const active = safeActiveBasket(store, s);
   if (!active) return { shares: [{ chain: depositChain, bps: 10_000 }], cash: 0 };
+  // Moves between chains off (ADR 0011): nothing could ever carry another lane's part there, so there is none.
+  if (!s.laneTransfers) return { shares: [{ chain: depositChain, bps: 10_000 }], cash: cashBps(active) };
   const known = new Set(lanes.map((l) => l.chain));
   const shares = new Map<ChainKey, number>();
   for (const x of laneShares(active)) {

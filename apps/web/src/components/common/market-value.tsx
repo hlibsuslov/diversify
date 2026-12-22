@@ -11,7 +11,8 @@ export function useFigureNote() {
     const parts: string[] = [t(`market.source.${f.source}`)];
     if (f.venue === "dex") parts.push(t("market.dexOn", { chain: CHAINS[chain].name }));
     else if (f.venue === "all") parts.push(t("market.allVenues"));
-    if (f.scope === "asset") parts.push(t("market.sameAsset"));
+    if (f.source === "xstocks") parts.push(t("market.sharePrice"));
+    else if (f.scope === "asset" && f.source !== "sec-edgar") parts.push(t("market.sameAsset"));
     if (f.asOf) parts.push(timeAgo(f.asOf));
     return parts.join(" · ");
   };

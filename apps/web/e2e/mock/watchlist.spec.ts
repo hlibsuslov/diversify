@@ -30,6 +30,8 @@ test("search across networks by token name or ticker and add from the keyboard",
   await expect(jup).toHaveAttribute("aria-disabled", "true");
 
   await dialog.getByRole("button", { name: t("home.watch.done") }).click();
+  // The mock answers in the page itself, so a reload would cut the call short: wait until its "server" has the token.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("mock-server-watchlist"))).toContain("JUP");
   await page.reload();
   const reopened = await openWatchlist(page);
   await expect(reopened.getByRole("button", { name: t("home.watch.remove", { symbol: "JUP" }) })).toBeVisible();
@@ -43,6 +45,9 @@ test("on a phone two listings of the same ticker remain distinguishable and a sa
   await page.goto("/");
   const dialog = await openWatchlist(page);
   const following = dialog.getByRole("list", { name: t("home.watch.following") });
+  // The list this browser kept moved to the server, and is not kept here any more.
+  await expect(following.getByRole("listitem")).toHaveCount(1);
+  expect(await page.evaluate(() => localStorage.getItem("diversify-home-watchlist"))).toBeNull();
   const search = dialog.getByRole("combobox", { name: t("home.watch.search") });
   await search.fill("USDC");
   const eth = dialog.getByRole("option", { name: /^USDC.*Ethereum/ });

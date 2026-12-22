@@ -11,6 +11,7 @@ import { useOverview } from "@/hooks/use-overview";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 import { usdLimitState, usdLimitValue } from "./settings-model";
 
@@ -83,7 +84,7 @@ export function SettingsForm({ settings }: { settings: Settings }) {
     setErrors(found);
     if (Object.keys(found).length > 0) return focusFirstInvalid();
     const parsed = SettingsPatch.safeParse(out);
-    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
+    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: serverText(parsed.error.issues[0]?.message) });
     // mutateAsync: a save remounts this form with the server state, and mutate's own callbacks would be dropped with it.
     // A failure is already reported by the query client's error toast.
     update.mutateAsync(parsed.data as Parameters<typeof update.mutate>[0]).then(

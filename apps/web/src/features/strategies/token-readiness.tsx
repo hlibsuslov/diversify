@@ -9,6 +9,7 @@ import { TokenIcon } from "@/components/common/token-icon";
 import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
 import { activeBasketOf } from "./basket-mix";
 import { useMarketClock } from "@/hooks/use-market";
@@ -82,9 +83,9 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const basketNeeds = data.basketMinimum?.batchUsd ?? null;
   // The engine's own wording, once each, for Technical details.
   const raw = [
-    data.potReason,
-    data.stockWindow?.note ?? null,
-    ...data.assets.map((a) => (a.reason && a.reason !== data.potReason ? `${a.symbol ?? a.token}: ${a.reason}` : null)),
+    serverText(data.potReason),
+    serverText(data.stockWindow?.note),
+    ...data.assets.map((a) => (a.reason && a.reason !== data.potReason ? `${a.symbol ?? a.token}: ${serverText(a.reason)}` : null)),
   ];
   // What the strategy's policy lets its stock buys do now, from the server's own reading of its window.
   const stockNext = data.stockWindow ? nextBuyOfWindow(data.stockWindow) : null;

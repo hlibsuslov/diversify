@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import { randomUUID } from "node:crypto";
 import { CHAINS, NATIVE, ConvertExecuteRequest, ConvertPreview, ConvertRequest, ConvertResult } from "@diversify/shared";
 import { z } from "zod";
@@ -179,7 +180,8 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
         const floor = floors.get(leg.asset);
         // What the transaction would guarantee now, against the minimum the owner confirmed.
         if (floor !== undefined && leg.quote && BigInt(leg.quote.minOut) < floor) {
-          changed(`${name} would now guarantee ${leg.quote.minOut} instead of at least ${floor} (base units)`);
+          const coin = (v: bigint | string) => coinText(app.store, w.chain, plan.view.target.asset, v);
+          changed(`${name} would now guarantee ${coin(leg.quote.minOut)} instead of at least ${coin(floor)}`);
         }
       }
       const first = plan.view.blockers[0];

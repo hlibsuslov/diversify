@@ -779,6 +779,7 @@ describe("readiness states, one by one", () => {
     const leg = (ticker: string, shareBps: number) => ({ token: tokenOf(ticker), shareBps, targetWeightBps: 500, currentWeightBps: null });
     const plan = {
       basketId: "b",
+      configuration: "",
       basketItems: "[]",
       totalUsd: 2,
       feeEstimateUsd: 0,

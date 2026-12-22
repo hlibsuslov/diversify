@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { CASH, LANE_RUNNABLE, laneRoutes, previewLanes } from "@diversify/shared";
-import { depositCoin, depositSplit, groupByChain, laneCost, lanePreviewRequest } from "../src/features/baskets/by-chain.ts";
+import { depositCoin, depositSplit, groupByChain, laneCost, lanePreviewRequest, moveEstimate } from "../src/features/baskets/by-chain.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
 
 const row = (token: string, bps: number, chain?: WeightRow["chain"]): WeightRow => ({ token, bps, pinned: 0, ...(chain && { chain }) });
@@ -103,5 +103,28 @@ describe("what moving each chain's share costs", () => {
     expect(split.stays + split.owed).toBeCloseTo(10, 6);
     const sol = laneCost(preview, "solana", 10);
     expect(sol?.kind === "moves" && sol.pct > 0 && sol.pct <= 0.5).toBe(true);
+  });
+});
+
+describe("what moving a small share means: how many deposits and how much", () => {
+  const two = groupByChain([row("sol", 7000, "solana"), row("0xcake", 3000, "bsc")], "solana");
+  const preview = previewLanes(
+    lanePreviewRequest(two.groups, two.cashBps, "solana", 5)!,
+    laneRoutes(() => true, LANE_RUNNABLE),
+    0.5,
+  );
+
+  it("counts the deposits that reach the smallest transfer, and prices that one transfer", () => {
+    const move = moveEstimate(preview, "bsc");
+    expect(move).toMatchObject({ kind: "moves", shareUsd: 1.5 });
+    if (move?.kind !== "moves") return;
+    expect(move.deposits).toBeGreaterThan(1);
+    expect(move.feeUsd).toBeGreaterThan(0);
+    // The fee of the transfer that happens stays within the owner's limit.
+    expect(move.feeUsd).toBeLessThanOrEqual((move.deposits * 1.5 * 0.5) / 100);
+  });
+
+  it("says nothing about a chain nothing is owed to", () => {
+    expect(moveEstimate(preview, "solana")).toBeNull();
   });
 });

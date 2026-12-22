@@ -13,6 +13,7 @@ import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { usePatchTelegram, useRebindTelegram, useRemoveTelegram, useSetupTelegram, useTelegram, useTelegramBind, useTestTelegram } from "@/hooks/use-telegram";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { HelpLink } from "@/features/help/help-link";
 import { StatusBadge } from "./integration-card";
 import { useUnsavedChanges } from "./leave-guard";
@@ -79,7 +80,7 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
     const parsed = TelegramSetup.safeParse({ botToken: botToken.trim(), ownerUsername: owner.trim() });
     if (!parsed.success) {
       const next: typeof errors = {};
-      for (const issue of parsed.error.issues) next[issue.path[0] === "botToken" ? "botToken" : "ownerUsername"] = issue.message;
+      for (const issue of parsed.error.issues) next[issue.path[0] === "botToken" ? "botToken" : "ownerUsername"] = serverText(issue.message);
       setErrors(next);
       return;
     }
@@ -203,7 +204,7 @@ function OwnerRow({ status }: { status: TelegramStatus }) {
   function submit(e: FormEvent) {
     e.preventDefault();
     const parsed = TelegramPatch.safeParse({ ownerUsername: next });
-    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? t("settings.telegram.invalidUsername"));
+    if (!parsed.success) return setError(serverText(parsed.error.issues[0]?.message) ?? t("settings.telegram.invalidUsername"));
     setError(null);
     setConfirming(true);
   }
@@ -410,7 +411,7 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
           tone="danger"
           icon={TriangleAlertIcon}
           title={t("settings.telegram.problemTitle")}
-          detail={t("settings.telegram.problemHelp", { error: status.lastError ?? t("settings.telegram.notAccepted") })}
+          detail={t("settings.telegram.problemHelp", { error: serverText(status.lastError) ?? t("settings.telegram.notAccepted") })}
         />
       )}
       <SettingsGroup>

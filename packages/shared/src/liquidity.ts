@@ -180,6 +180,31 @@ export function measurementCovers(t: Tradability, buyUsd: number, limit: number 
   return last !== undefined && NO_FILL_STATUSES.has(last.status);
 }
 
+/**
+ * Whether the token's routes other than `venue` fill a buy of `buyUsd` within `limitPct`, one way: true when a size at least as large
+ * did, false when the covering size shows that the buy fails too, null when the measurement is missing, over a day old, or says neither.
+ * A size only `venue` filled says that the others didn't. The hours of the share market don't matter here: a route was quoted or not.
+ */
+export function ordinaryRouteFills(t: Tradability | null, buyUsd: number, limitPct: number, venue: string, now: string): boolean | null {
+  if (!t || Date.parse(now) - Date.parse(t.checkedAt) > LIQUIDITY_CAP_MAX_AGE_MS) return null;
+  const fills = (s: (typeof t.sizes)[number]): boolean | null => {
+    if (s.buy?.source === venue) return false;
+    const impactPct = s.buy?.priceImpactBps != null ? s.buy.priceImpactBps / 100 : null;
+    if (impactPct !== null && impactPct > limitPct) return false;
+    // A venue's own impact figure is not proof of a fair price; what comes back out is.
+    if (s.buy && s.roundTripCostPct !== null) return (buyCostPct(s) ?? 0) <= limitPct;
+    return NO_FILL_STATUSES.has(s.status) ? false : null;
+  };
+  const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
+  const covering = sizes.filter((s) => s.usd >= buyUsd);
+  if (covering.some((s) => fills(s) === true)) return true;
+  const below = sizes.filter((s) => s.usd < buyUsd).at(-1);
+  const smallerFails = below !== undefined && fills(below) === false;
+  const at = covering.find((s) => fills(s) !== null);
+  if (!at) return smallerFails ? false : null;
+  return provesFailure(at.usd, buyUsd, smallerFails) ? false : null;
+}
+
 // ---------- buy cap ----------
 
 /** A measurement older than this caps no buy: depth moves, and an old figure would hold a buy back on a guess. */

@@ -13,6 +13,7 @@ export const TYPES: { value: FeedType; label: MessageKey }[] = [
   { value: "all", label: "activity.typeAll" },
   { value: "deposit", label: "activity.typeDeposit" },
   { value: "buy", label: "activity.typeBuy" },
+  { value: "move", label: "activity.typeMove" },
   { value: "forward", label: "activity.typeForward" },
   { value: "withdraw", label: "activity.typeWithdraw" },
   { value: "failed", label: "activity.typeFailed" },

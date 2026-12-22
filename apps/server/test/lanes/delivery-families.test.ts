@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { addressFamily, Destination, destinationAddresses, destinationOn, normalizeAsset, type ChainKey, type Strategy } from "@diversify/shared";
+import {
+  addressFamily,
+  Destination,
+  destinationAddresses,
+  destinationOn,
+  normalizeAsset,
+  type ChainKey,
+  type ErrorAbout,
+  type Strategy,
+} from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import type { StrategyRow } from "../../src/db/store.ts";
@@ -56,7 +65,7 @@ function book(...entries: [ChainKey, string][]): void {
 }
 
 const walletsOn = (chain: string) => rig.app.store.listWallets().filter((w) => w.chain === chain);
-type Err = { error: string; message: string };
+type Err = { error: string; message: string; about?: ErrorAbout };
 
 const ethSol = () =>
   makeBasket(rig, "ethereum", [
@@ -199,6 +208,8 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("bad_destination");
     expect(res.body.message).toMatch(/Solana/);
+    // The basket editor names the strategy and opens its settings: the refusal says whose address is missing, and where.
+    expect(res.body.about).toEqual({ strategies: [{ id: s.id, name: s.name }], missingAddressOn: "solana" });
     expect(rig.app.store.getBasket(single.id)?.items).toHaveLength(1);
     expect(walletsOn("solana")).toHaveLength(0);
 
@@ -208,6 +219,27 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     res = (await rig.call("PUT", `/api/baskets/${single.id}`, edit)) as never;
     expect(res.status).toBe(200);
     expect(rig.app.store.lanesOf(rig.app.store.getStrategy(s.id)!).map((l) => l.chain)).toEqual(["ethereum", "solana"]);
+  });
+
+  it("names the strategies in every refusal of a basket edit that comes from them", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const single = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const s = await makeStrategy(rig, eth.id, single.id);
+    const about = { strategies: [{ id: s.id, name: s.name }] };
+    const items = [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: SOL_TOKEN, weightBps: 4_000, chain: "solana" },
+    ];
+    rig.app.vault.lock();
+    const locked = await rig.call<Err>("PUT", `/api/baskets/${single.id}`, { name: single.name, chain: "ethereum", items });
+    expect(locked.body).toMatchObject({ error: "vault_locked", about });
+    const moved = await rig.call<Err>("PUT", `/api/baskets/${single.id}`, {
+      name: single.name,
+      chain: "bsc",
+      items: [{ token: BSC_TOKEN, weightBps: 10_000 }],
+    });
+    expect(moved.body).toMatchObject({ error: "in_use", about });
   });
 
   it("keeps an address for a family it doesn't buy on yet only if it is valid and in the book", async () => {

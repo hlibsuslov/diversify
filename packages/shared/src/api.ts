@@ -1,7 +1,8 @@
+import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
-import { LaneWait } from "./lanes.ts";
+import { LaneWait, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
@@ -239,7 +240,7 @@ export const TokenMarket = z.object({
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
 /** Who measured a market figure. `simulator`: the built-in test chain's fixed numbers. */
-export const MarketSource = z.enum(["coingecko", "dexscreener", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
+export const MarketSource = z.enum(["coingecko", "dexscreener", "defillama", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
 export type MarketSource = z.infer<typeof MarketSource>;
 
 /**
@@ -261,8 +262,23 @@ export const MarketQuote = z.object({
   marketCapSource: MarketSource.optional(),
   /** The date the shares outstanding are as of (the filing's cover page). */
   sharesAsOf: Iso.optional(),
+  /**
+   * Why a stock has no company market cap: `off`: the operator set no contact for SEC EDGAR, so it is not asked; `pending`: not asked
+   * yet; `unreported`: EDGAR has no current count for the company (a foreign filer, several share classes).
+   */
+  marketCapMissing: z.enum(["off", "pending", "unreported"]).optional(),
 });
 export type MarketQuote = z.infer<typeof MarketQuote>;
+
+/** How many tokens the owner may add to the watchlist on Home. */
+export const MAX_WATCHED = 12;
+/** What the server keeps at most: lists brought over from several browsers may add up to more than MAX_WATCHED, and none is dropped. */
+export const MAX_WATCHED_KEPT = 200;
+export const WatchToken = z.object({ chain: ChainKey, address: z.string().min(20).max(120) });
+export type WatchToken = z.infer<typeof WatchToken>;
+/** The tokens the owner follows, in the owner's order. Their figures are refreshed before the rest of the catalog. */
+export const Watchlist = z.object({ tokens: z.array(WatchToken).max(MAX_WATCHED_KEPT) });
+export type Watchlist = z.infer<typeof Watchlist>;
 
 /** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
 export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
@@ -507,7 +523,13 @@ export const BasketInput = z.object({
     }, "A token can be listed once, as an item or as one alternative"),
 });
 export type BasketInput = z.infer<typeof BasketInput>;
-export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
+/**
+ * In the answer to an edit only: the strategies it took from one chain to several, whose "Moves between chains" it turned off (ADR 0011).
+ * Left out when there are none.
+ */
+export const MovesTurnedOff = z.array(z.object({ strategyId: Id, name: z.string() }));
+
+export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso, movesTurnedOff: MovesTurnedOff.optional() });
 export type Basket = z.infer<typeof Basket>;
 
 /** One saved edit of a basket's tokens or weights: what it held before and what it holds now. Tokens are addresses; names come from the catalog. */
@@ -777,11 +799,24 @@ export const StrategyState = z.object({
         cashUsd: z.number().nullable().default(0),
         /** Money moving to this lane from another chain (a lane transfer under way), priced where it left. Absent from older servers. */
         inTransitUsd: z.number().nullable().default(0),
+        /** Why what the lane's pot holds isn't spent yet; null when it holds nothing or nothing holds it. Absent from older servers. */
+        potWait: WaitRecord.nullable().optional(),
       }),
     )
     .default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
+
+/**
+ * Where "Moves between chains" starts for a new strategy (ADR 0011): off, so a deposit of a few dollars buys where it lands instead of
+ * waiting for a transfer that costs more than it is worth. One default for the panel, the API and agent tools; strategies made before
+ * keep what they have stored.
+ */
+export const DEFAULT_LANE_TRANSFERS = false;
+
+/** What creating a strategy takes: its settings and the owner's switch "Moves between chains", which an edit never carries. */
+export const StrategyCreate = StrategyInput.extend({ laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS) });
+export type StrategyCreate = z.infer<typeof StrategyCreate>;
 
 /**
  * Where a strategy is in its life. draft: never ran and nothing moved; active: on; paused: off, its pot and history kept;
@@ -809,8 +844,9 @@ export const Strategy = StrategyInput.extend({
   retryMinutes: z.number().int().min(5).max(360).default(30),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
-  /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
+  /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),
+  movesTurnedOff: MovesTurnedOff.optional(),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -957,6 +993,8 @@ export const BatchLanePreview = z.object({
   status: BatchPreviewStatus,
   /** Why this lane can't buy yet, in the scheduler's words. */
   waitingReason: z.string().nullable(),
+  /** The lane's own wait as a code and figures, as in StrategyState.lanes. Absent from older servers. */
+  wait: WaitRecord.nullable().optional(),
   blockingReasons: z.array(z.string()),
   nextCheckAt: z.string().nullable(),
   /** Money that landed on another chain for this lane and has not moved here yet, with what it waits for. */
@@ -1018,6 +1056,24 @@ export const BuyFeeQuery = z.object({ walletId: Id.optional() });
 // ---------- Deposits ----------
 
 export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);
+/**
+ * A deposit over every strategy that took from it, USD. taken: what they took of it, less than the deposit when their shares are;
+ * bought: confirmed buys only; buying: held by buys not confirmed yet; waiting: for the next buy or a move, moving included;
+ * kept: the stablecoin share; needsYou: a stopped transfer, one waiting for approval, or a failed buy nobody can
+ * tell the end of; untraced: the books don't say where it went. What was set aside, withdrawn or closed
+ * out is in taken alone.
+ */
+export const DepositSummary = z.object({
+  takenUsd: z.number(),
+  boughtUsd: z.number(),
+  buyingUsd: z.number(),
+  waitingUsd: z.number(),
+  keptUsd: z.number(),
+  needsYouUsd: z.number(),
+  untracedUsd: z.number(),
+});
+export type DepositSummary = z.infer<typeof DepositSummary>;
+
 export const Deposit = z.object({
   id: Id,
   chain: ChainKey,
@@ -1034,31 +1090,43 @@ export const Deposit = z.object({
   usdValue: Usd,
   simulated: z.boolean(),
   detectedAt: Iso,
+  /**
+   * Money of the strategy's own arriving from its other chain, not a new deposit: it must never be announced or counted as one.
+   * `moveId` is the transfer it belongs to; null while a transfer is under way and this can't be told apart from a deposit yet.
+   */
+  lane: z.object({ moveId: z.string().nullable() }).optional(),
+  /** In lists (the deposits page, the activity feed); left out when no strategy took from it or it has no price. */
+  summary: DepositSummary.optional(),
 });
 export type Deposit = z.infer<typeof Deposit>;
 
 /**
  * What became of one part of a deposit in a strategy's books (docs/CHAIN_LANES.md, "How a deposit flows"):
- * scheduled: on the lane it landed on, waiting for that lane's next buy; bought: spent by a buy; returned: a buy didn't go through
+ * scheduled: on the lane it landed on, waiting for that lane's next buy; buying: held by a buy not confirmed yet; bought: spent by a confirmed buy; returned: a buy didn't go through
  * and gave it back to the pot; held: owed to another lane, kept on the chain it landed on until it moves (a transfer planned but not
  * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
  * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
  * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed; withdrawn: sent off the wallet by a
- * withdrawal the owner confirmed with the master password (ADR 0006).
+ * withdrawal the owner confirmed with the master password (ADR 0006); unsettled: a buy ended and nobody can tell whether its swap landed,
+ * so the owner checks it; untraced: the books don't say where it went on to. Money is followed to its end: what a buy gave back and a later
+ * buy spent is bought, and returned, arrived and refunded are said only of money still where that left it.
  */
 export const DepositPartStatus = z.enum([
   "scheduled",
+  "buying",
   "bought",
   "returned",
   "held",
   "in_transit",
   "stopped",
+  "unsettled",
   "arrived",
   "refunded",
   "cash",
   "ignored",
   "closed",
   "withdrawn",
+  "untraced",
 ]);
 export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
 
@@ -1070,6 +1138,8 @@ export const DepositPart = z.object({
   status: DepositPartStatus,
   /** What it waits for, in the engine's words; null when nothing is left to wait for. */
   reason: z.string().nullable(),
+  /** The same as a code and figures (held, scheduled); left out when nothing is left to wait for, and by older servers. */
+  wait: WaitRecord.optional(),
   /** When its lane buys next (scheduled, on an interval). */
   nextAt: Iso.nullable(),
 });
@@ -1092,7 +1162,12 @@ export const DepositAllocation = z.object({
 });
 export type DepositAllocation = z.infer<typeof DepositAllocation>;
 
-export const DepositSplit = z.object({ depositId: Id, strategies: z.array(DepositAllocation) });
+export const DepositSplit = z.object({
+  depositId: Id,
+  strategies: z.array(DepositAllocation),
+  /** The moves between chains that carried part of it. */
+  moves: z.array(z.object({ id: Id, sourceChain: ChainKey, destChain: ChainKey })).optional(),
+});
 export type DepositSplit = z.infer<typeof DepositSplit>;
 
 export const SimulateDeposit = z.object({
@@ -1407,7 +1482,7 @@ export type CloseTokenAccountsResult = z.infer<typeof CloseTokenAccountsResult>;
 export const CrossChainSettings = z.object({
   /** Execution of bridge operations. Off: the planner still previews, nothing is ever signed for a bridge. */
   enabled: z.boolean(),
-  /** A route whose bridge fee is above this share of the amount (percent) is refused. */
+  /** A route that costs more than this share of the amount (percent) is refused; a lane transfer's cost includes its network fee (ADR 0011). */
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),
@@ -1633,6 +1708,8 @@ export const EventQuery = z.object({
 export type StreamEvent =
   | { type: "deposit"; deposit: Deposit }
   | { type: "execution"; execution: Execution }
+  /** A move between chains changed (read-only, as GET /api/crosschain/bridges gives it). */
+  | { type: "move"; move: BridgeOp }
   | { type: "event"; event: EventEntry }
   | { type: "state"; tradingMode: "paper" | "live"; killSwitch: boolean };
 
@@ -1724,8 +1801,16 @@ export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: A
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 
+/** What a refusal is about when that is not what was being saved: a basket is refused because of a strategy that uses it. */
+export const ErrorAbout = z.object({
+  strategies: z.array(z.object({ id: Id, name: z.string() })).optional(),
+  /** The strategy sends on what it buys and has no address for what it would buy on this chain. */
+  missingAddressOn: ChainKey.optional(),
+});
+export type ErrorAbout = z.infer<typeof ErrorAbout>;
+
 /** Every error the API answers: a stable code, a message, and (when there is one) what the caller can do about it. */
-export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional() });
+export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional(), about: ErrorAbout.optional() });
 
 // ---------- Non-custodial vaults (connect a wallet instead of handing over keys) ----------
 

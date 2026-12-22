@@ -30,6 +30,7 @@ const owed = () =>
 const funderOf = (allowLive = true) =>
   new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     vault: { unlocked: true },
     bus: w.rig.app.bus,

@@ -11,6 +11,7 @@ import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
+import { stuckOperations } from "../../src/engine/stuck.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 import { depositOf } from "./rig.ts";
@@ -18,6 +19,10 @@ import { depositOf } from "./rig.ts";
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 const FILL = `0x${"f1".repeat(32)}`;
 const REFUND = `0x${"e2".repeat(32)}`;
+/** The address Relay's solver pays from on EVM chains. */
+const SOLVER = "0xf70da97812cb96acdf810712aa562db8dfa3dbef";
+/** A payment of Relay's as the monitor stores it while the transfer is under way. */
+const relayPaid = (txHash: string) => ({ txHash, status: "pending" as const, note: "lane:held", fromAddress: SOLVER, blockTime: clock.now });
 
 let w: LaneWorld;
 let relay: FakeRelay;
@@ -44,7 +49,7 @@ function makeEngine(): BridgeEngine {
     bus: w.rig.app.bus,
     config,
     adapter: new CctpAdapter({ chains }),
-    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, now: () => clock.now })],
+    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, prices: w.rig.app.prices, now: () => clock.now })],
     freeBalance: async () => 10n ** 30n,
     executor: { exclusive: async (_id: string, fn: () => Promise<unknown>) => fn(), inFlight: () => false, tick: async () => undefined } as never,
     now: () => clock.now,
@@ -83,7 +88,7 @@ async function toPending(id: string): Promise<BridgeOpRow> {
 
 /** What the monitor records when the solver pays the destination wallet. */
 const fill = (o: BridgeOpRow, amount = BigInt(o.plan.lane!.quote.outAmount), txHash = FILL) =>
-  depositOf(w.rig.app, w.bsc, o.destAsset, amount, { txHash, status: "pending", note: "lane:held" });
+  depositOf(w.rig.app, w.bsc, o.destAsset, amount, relayPaid(txHash));
 
 beforeEach(async () => {
   w = await laneWorld();
@@ -94,6 +99,7 @@ beforeEach(async () => {
   bsc = new FakeChain();
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault,
@@ -214,7 +220,7 @@ describe("a lane transfer that is refunded", () => {
     const { id } = await started();
     await toPending(id);
     relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
-    const refund = depositOf(w.rig.app, w.eth, ethUsdc(), usd(16), { txHash: REFUND, status: "pending", note: "lane:held" });
+    const refund = depositOf(w.rig.app, w.eth, ethUsdc(), usd(16), relayPaid(REFUND));
     expect((await step(id)).state).toBe("SETTLED");
     const back = credits().filter((c) => c.transferred_from === id);
     expect(back).toHaveLength(1);
@@ -237,7 +243,7 @@ describe("a refund Relay's order names on the destination chain", () => {
     await toPending(id);
     relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
     expect((await step(id)).state).toBe("BRIDGE_PENDING"); // nothing has landed yet
-    const back = depositOf(w.rig.app, w.bsc, op(id).destAsset, 15n * 10n ** 18n, { txHash: REFUND, status: "pending", note: "lane:held" });
+    const back = depositOf(w.rig.app, w.bsc, op(id).destAsset, 15n * 10n ** 18n, relayPaid(REFUND));
     expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
     expect((await step(id)).state).toBe("SETTLED");
     const credit = credits().filter((c) => c.transferred_from === id);
@@ -253,6 +259,78 @@ describe("a refund Relay's order names on the destination chain", () => {
     depositOf(w.rig.app, w.bsc, op(id).destAsset, 1_000n * 10n ** 18n, { txHash: REFUND, status: "pending", note: "lane:held" });
     expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
     expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+});
+
+describe("a payment Relay names that may be the owner's own deposit", () => {
+  const taken = (id: string) => credits().filter((c) => c.transferred_from === id);
+  type Case = [string, "success" | "refund", "eth" | "bsc", (o: BridgeOpRow) => bigint, Record<string, unknown>, RegExp];
+  const cases: Case[] = [
+    [
+      "as the refund, from someone else",
+      "refund",
+      "eth",
+      (o) => BigInt(o.amount),
+      { fromAddress: "0x00000000000000000000000000000000000000aa" },
+      /not by Relay/,
+    ],
+    [
+      "as the fill, from someone else",
+      "success",
+      "bsc",
+      (o) => BigInt(o.plan.lane!.quote.outAmount),
+      { fromAddress: "0x00000000000000000000000000000000000000aa" },
+      /not by Relay/,
+    ],
+    [
+      "as the fill, from a sender the scan couldn't tell",
+      "success",
+      "bsc",
+      (o) => BigInt(o.plan.lane!.quote.outAmount),
+      { fromAddress: null },
+      /paid by unknown, not by Relay/,
+    ],
+    [
+      "as the fill, from before the transfer's deposit",
+      "success",
+      "bsc",
+      (o) => BigInt(o.plan.lane!.quote.outAmount),
+      { blockTime: T0 - 3_600_000 },
+      /not paid after/,
+    ],
+    ["as the fill, at a time nobody knows", "success", "bsc", (o) => BigInt(o.plan.lane!.quote.outAmount), { blockTime: null }, /not paid after/],
+    ["as a refund of a third", "refund", "eth", (o) => BigInt(o.amount) / 3n, {}, /far less/],
+  ];
+  for (const [name, status, on, amount, over, why] of cases)
+    it(`is not taken ${name}: it stays in sight, unspent, and the owner is asked`, async () => {
+      const { id } = await started();
+      await toPending(id);
+      const hash = status === "refund" ? REFUND : FILL;
+      relay.answer(op(id).plan.lane!.quote.requestId, status, [hash]);
+      const own = depositOf(w.rig.app, w[on], on === "eth" ? op(id).sourceAsset : op(id).destAsset, amount(op(id)), { ...relayPaid(hash), ...over });
+      expect(await step(id)).toMatchObject({ state: "RECOVERY_REQUIRED", error: expect.stringMatching(why) });
+      expect(taken(id)).toHaveLength(0);
+      expect(store().getDeposit(own.id)).toMatchObject({ status: "pending", note: "lane:held" });
+      const feed = await w.rig.call<unknown>("GET", "/api/activity/feed?type=all");
+      expect(JSON.stringify(feed.body)).toContain(own.id);
+    });
+
+  it("in the same transaction as the fill is still a deposit: only the fill itself is the transfer's", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    const own = depositOf(w.rig.app, w.bsc, op(id).destAsset, 7n * 10n ** 18n, {
+      ...relayPaid(FILL),
+      logIndex: 5,
+      fromAddress: "0x00000000000000000000000000000000000000aa",
+    });
+    const paid = fill(op(id));
+    await step(id);
+    expect((await step(id)).state).toBe("SETTLED");
+    expect(taken(id).map((c) => c.amount)).toEqual([paid.amount]);
+    expect(store().getDeposit(paid.id)?.status).toBe("ignored");
+    expect(store().getDeposit(own.id)?.status).toBe("confirmed");
+    expect(store().hasDepositCredit(own.id, w.strategy.id)).toBe(true);
   });
 });
 
@@ -340,7 +418,51 @@ describe("a lane transfer that fails", () => {
     eth.statuses.set(eth.last().hash, { state: "failed", fee: 10n, error: "reverted" });
     const failed = await step(id);
     expect(failed.state).toBe("FAILED");
+    expect(failed.sourceTxs.at(-1)).toMatchObject({ state: "failed", fee: "10" });
     expect(credited(id)).toBe(0);
+  });
+
+  it("is never signed again after a revert, whether the crash came before the end was stored or an older version left it half stored", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id); // deposit signed
+    eth.statuses.set(eth.last().hash, { state: "failed", fee: 10n, error: "reverted" });
+    store().db.exec("CREATE TRIGGER crash BEFORE UPDATE OF state ON bridge_ops WHEN NEW.state = 'FAILED' BEGIN SELECT RAISE(ABORT, 'crash'); END");
+    await step(id);
+    expect(op(id)).toMatchObject({ state: "SOURCE_SUBMITTED" });
+    expect(op(id).sourceTxs.at(-1)?.state).toBe("submitted"); // all of it or nothing
+    store().db.exec("DROP TRIGGER crash");
+    const half = op(id).sourceTxs.map((t) => (t.label === "deposit" ? { ...t, state: "failed" } : t));
+    store().db.prepare("UPDATE bridge_ops SET source_txs = ? WHERE id = ?").run(JSON.stringify(half), id);
+    expect(await step(id)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/reverted on chain/) });
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect(credited(id)).toBe(0);
+  });
+});
+
+describe("a transaction the network doesn't mine", () => {
+  it("is told to the owner with what to do; it, its money and its wallet stay held", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id); // deposit signed and sent
+    clock.now += 29 * 60_000;
+    expect((await step(id)).note).not.toMatch(/not mined/);
+    expect(stuckOperations(store(), clock.now, { vaultUnlocked: true })).toEqual([]);
+    clock.now += 2 * 60_000;
+    expect(await step(id)).toMatchObject({
+      state: "SOURCE_SUBMITTED",
+      note: expect.stringMatching(/deposit is not mined after 30 minutes.*with nonce 1 and a higher fee/),
+    });
+    expect(stuckOperations(store(), clock.now, { vaultUnlocked: true })).toMatchObject([
+      { id, action: "open_transfer", detail: expect.stringMatching(/not mined/) },
+    ]);
+    expect(engine.walletsHeld()).toContain(w.eth.id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(1);
   });
 });
 
@@ -466,7 +588,7 @@ describe("deposits while a transfer is under way", () => {
       getSafeHeight: async () => 100n,
       setWatchedTokens: () => undefined,
       scanDeposits: async () => ({
-        deposits: deposits.map((d, i) => ({ ...d, logIndex: i, from: "0xsolver", height: 50n, timestamp: Date.now() })),
+        deposits: deposits.map((d, i) => ({ ...d, logIndex: i, from: SOLVER, height: 50n, timestamp: Date.now() })),
         cursor: "100",
         probe: null,
       }),

@@ -1,11 +1,12 @@
 import { CHAINS, normalizeAsset, type BridgeSpeed, type ChainKey } from "@diversify/shared";
 import { verifyRelayQuote, type RelayVerdict } from "../chains/relay/checks.ts";
 import type { RelayClient } from "../chains/relay/client.ts";
-import { RELAY_CHAINS, relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
+import { RELAY_CHAINS, RELAY_PAYERS, relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
 import type { CctpSupport } from "../chains/cctp/config.ts";
 import type { ChainDriver, PreparedTx } from "../chains/types.ts";
 import { laneBatchId, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
+import { gasUsdOf, originGas, signingRoom, type OriginGas, type OriginGasDeps } from "./lane-gas.ts";
 import { HELD_NOTE } from "./lane-holds.ts";
 import {
   BridgeRefusal,
@@ -36,6 +37,28 @@ import {
 
 /** A quote older than this is not signed (the deposit may land after the order's own deadline); the funder quotes right before it starts. */
 export const LANE_QUOTE_MAX_AGE_MS = 10 * 60_000;
+
+/** Nothing of a transfer is signed, or sent for the first time, this close to its order's deadline (the margin its quote is verified with). */
+export const LANE_SEND_MARGIN_SEC = 60;
+
+/**
+ * Relay takes only the gas of the refund out of it (docs.relay.link, Refunds, read 2026-12-22), and an order names no floor for one. One
+ * that gives back less than this share is asked about, not credited: a guess on the safe side, not a measurement.
+ */
+const REFUND_FLOOR_PCT = 90;
+
+/** How far a block's time may be behind our clock. */
+const CLOCK_SKEW_MS = 60_000;
+
+/** A payment to one of the transfer's wallets, as our own scan recorded it. */
+interface Payment {
+  side: "source" | "dest";
+  amount: bigint;
+  txHash: string;
+  from: string | null;
+  /** Block time, ms. */
+  at: number | null;
+}
 
 /** How far above its quote a fill may be (a solver paying a little more than quoted): anything beyond is not this transfer. */
 const ARRIVAL_SLACK_PCT = 1;
@@ -77,6 +100,7 @@ export interface RelayAdapterDeps {
   store: Store;
   chains: { get(chain: ChainKey): ChainDriver };
   client: Pick<RelayClient, "status">;
+  prices: OriginGasDeps["prices"];
   now?: () => number;
 }
 
@@ -86,9 +110,11 @@ export class RelayBridgeAdapter implements BridgeAdapter {
   private store: Store;
   private chains: RelayAdapterDeps["chains"];
   private client: RelayAdapterDeps["client"];
+  private prices: RelayAdapterDeps["prices"];
   private clock: () => number;
 
   constructor(deps: RelayAdapterDeps) {
+    this.prices = deps.prices;
     this.store = deps.store;
     this.chains = deps.chains;
     this.client = deps.client;
@@ -120,24 +146,30 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const approve = live("approve");
     if (approve && approve.state !== "confirmed") return null;
 
-    const verdict = await this.verify(op, w);
+    const { verdict, gas, readAt } = await this.verify(op, w);
     const step = approve ? verdict.steps.find((s) => s.id === "deposit") : verdict.steps[0];
     if (!step) throw new SourceRefusal("The verified quote has no deposit step");
+    const { quotedAt, expiresAt } = op.plan.lane!.quote;
+    const signBy = Math.min(quotedAt + LANE_QUOTE_MAX_AGE_MS, (expiresAt - LANE_SEND_MARGIN_SEC) * 1000, readAt + gas.priceLeftMs);
     if (step.family === "evm") {
       const payload = { to: step.to, data: step.data, value: "0" };
-      return approve && step.id === "deposit" ? { label: step.id, payload, dependsOnPrevious: true } : { label: step.id, payload };
+      // The two transactions share what the limit leaves for the network fee: this one may take what the other doesn't need. The approval
+      // leaves the deposit the room it will need to be signed, or its own fee would be spent for nothing.
+      const room = BigInt(Math.floor((verdict.networkFeeRoomUsd / gas.coinUsd) * 10 ** CHAINS[op.sourceChain].nativeDecimals));
+      const other = step.id === "deposit" ? BigInt(approve?.fee ?? 0) : gas.deposit * BigInt(signingRoom(op.sourceChain));
+      const maxFee = room > other ? room - other : 0n;
+      return { label: step.id, payload, maxFee, signBy, ...(approve && step.id === "deposit" ? { dependsOnPrevious: true } : {}) };
     }
     const build = this.chains.get(op.sourceChain).buildInstructions;
     if (!build) throw new SourceRefusal(`${CHAINS[op.sourceChain].name} can't build a program call`);
-    return build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
+    const tx = await build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
+    return { ...tx, signBy };
   }
 
   /** Verifies the stored quote against the operation alone. Throws SourceRefusal (nothing was signed) with the reason. */
-  private async verify(op: BridgeOpRow, w: BridgeWallets): Promise<Extract<RelayVerdict, { ok: true }>> {
+  private async verify(op: BridgeOpRow, w: BridgeWallets): Promise<{ verdict: Extract<RelayVerdict, { ok: true }>; gas: OriginGas; readAt: number }> {
     const lane = op.plan.lane;
     if (op.kind !== "lane" || !op.strategyId || !lane || lane.provider !== "relay") throw new SourceRefusal("This operation is not a Relay lane transfer");
-    if (this.clock() - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS) throw new SourceRefusal("The quote is too old to sign");
-
     // The recipient is the strategy's own wallet on the destination chain, and the sender its own wallet on the source chain: from the
     // strategy's lanes, not from anything the quote or the operation row names.
     const strategy = this.store.getStrategy(op.strategyId);
@@ -156,6 +188,12 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const sum = credits.reduce((total, c) => total + BigInt(c.amount), 0n);
     if (credits.length === 0 || sum !== BigInt(op.amount)) throw new SourceRefusal("The transfer's amount is not the sum of the credits it consumed");
 
+    // Fees may have risen since the quote was taken, so they are read now. One that can't be read now is not a refusal: the step is tried again.
+    const gas = await originGas({ chains: this.chains, prices: this.prices }, op.sourceChain, op.sourceAsset, { fresh: true });
+    const readAt = this.clock();
+    // After the last read that can take its time: a quote goes stale meanwhile.
+    if (this.clock() - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS) throw new SourceRefusal("The quote is too old to sign");
+    if (gas === null) throw new Error(`The network fee on ${CHAINS[op.sourceChain].name} can't be read, so the transfer's cost is unknown`);
     const verdict = await verifyRelayQuote(lane.quote.raw, {
       ...relayMoveOf({
         sourceChain: op.sourceChain,
@@ -167,11 +205,13 @@ export class RelayBridgeAdapter implements BridgeAdapter {
         destAddress: w.dest,
       }),
       maxFeePct: this.store.getSettings().crossChain.maxBridgeFeePct,
+      ownGasUsd: gasUsdOf(gas, lane.quote.raw),
+      coinUsd: gas.coinUsd,
       now: Math.floor(this.clock() / 1000),
     });
     if (!verdict.ok) throw new SourceRefusal(`Relay's quote no longer passes (${verdict.code}): ${verdict.reason}`);
     if (verdict.requestId !== lane.quote.requestId) throw new SourceRefusal("The quote's request id is not the one the operation was made with");
-    return verdict;
+    return { verdict, gas, readAt };
   }
 
   /** The deposit is mined: the request id is its identity from here (kept unique in message_hash, one operation per request). */
@@ -193,45 +233,65 @@ export class RelayBridgeAdapter implements BridgeAdapter {
         error: `Relay reports that the transfer failed${status.failReason ? ` (${status.failReason})` : ""} and has not refunded it`,
       };
     if (status.status !== "success" && status.status !== "refund") return { state: "pending" };
-    const hashes = status.txHashes ?? [];
     // Not believed until the monitor shows the money on the wallet that should have it. A refund goes back to the source wallet; the
     // order also names a refund on the destination chain (to the destination wallet, in its coin), which is money of the strategy that
     // is already where the transfer was going: it is credited as an arrival, without the fill's floor.
-    const onSource = status.status === "refund" ? this.paidBy(op.id, op.sourceWalletId, op.sourceAsset, hashes) : null;
-    const onDest = onSource ? null : this.paidBy(op.id, op.destWalletId, op.destAsset, hashes);
-    const hit = onSource ?? onDest;
-    if (!hit) return { state: "pending" };
-    const refund = onSource !== null;
-    if (status.status === "success" && hit.amount < BigInt(lane.quote.minOut))
-      return { state: "mismatch", error: `The destination wallet received ${hit.amount}, below the order's floor of ${lane.quote.minOut}` };
-    // Never more than the transfer can pay: a status naming someone's larger deposit is not this transfer's money.
-    const ceiling = payoutCeiling(op, refund ? "refund" : "fill");
-    if (hit.amount > ceiling)
-      return { state: "mismatch", error: `The ${refund ? "refund" : "fill"} Relay names paid ${hit.amount}, more than this transfer can pay (${ceiling})` };
-    return { state: refund ? "refunded" : "arrived", amount: hit.amount, txHash: hit.txHash };
+    const refund = status.status === "refund";
+    const hashes = status.txHashes ?? [];
+    const paid = [...(refund ? this.paidBy(op, "source", hashes) : []), ...this.paidBy(op, "dest", hashes)];
+    if (paid.length === 0) return { state: "pending" };
+    const judged = paid.map((p) => ({ p, doubt: this.doubt(op, p, refund) }));
+    const [hit, another] = judged.filter((j) => j.doubt === null);
+    // In doubt it stays the owner's own deposit, in sight and unspent, and they say which it is (resolveLane).
+    if (!hit) return { state: "mismatch", error: judged[0]!.doubt! };
+    if (another) return { state: "mismatch", error: "Relay names more than one payment that could be this transfer's" };
+    return { state: hit.p.side === "source" ? "refunded" : "arrived", amount: hit.p.amount, txHash: hit.p.txHash };
   }
 
   /**
-   * The largest transfer of `asset` to `walletId` in one of these transactions, among the deposits held while this transfer was
-   * under way (lane-holds.ts) and not taken by another transfer. Relay's status is untrusted: a transaction it names counts only if
-   * it paid this wallet after this transfer's money left, so an older deposit can never be passed off as the fill or the refund.
+   * The payments these transactions made to a wallet of the transfer in its coin, as our own scan recorded them, among the deposits held
+   * while it was under way (lane-holds.ts) and not taken by another transfer.
    */
-  private paidBy(opId: string, walletId: string, asset: string, hashes: string[]): { amount: bigint; txHash: string } | null {
-    let best: { amount: bigint; txHash: string } | null = null;
+  private paidBy(op: BridgeOpRow, side: "source" | "dest", hashes: string[]): Payment[] {
     const wanted = new Set(hashes.map((h) => h.toLowerCase()));
     const rows = this.store.db
       .prepare(
-        `SELECT d.tx_hash, d.amount FROM deposits d
+        `SELECT d.tx_hash, d.amount, d.from_address, d.block_time FROM deposits d
          WHERE d.wallet_id = ? AND d.asset = ? AND d.simulated = 0 AND d.status = 'pending' AND d.note = ?
            AND NOT EXISTS (SELECT 1 FROM bridge_ops b WHERE b.kind = 'lane' AND b.id != ? AND LOWER(b.dest_tx_hash) = LOWER(d.tx_hash))`,
       )
-      .all(walletId, asset, HELD_NOTE, opId) as { tx_hash: string; amount: string }[];
-    for (const row of rows) {
-      if (!wanted.has(row.tx_hash.toLowerCase())) continue;
-      const amount = BigInt(row.amount);
-      if (!best || amount > best.amount) best = { amount, txHash: row.tx_hash };
-    }
-    return best;
+      .all(side === "source" ? op.sourceWalletId : op.destWalletId, side === "source" ? op.sourceAsset : op.destAsset, HELD_NOTE, op.id) as {
+      tx_hash: string;
+      amount: string;
+      from_address: string | null;
+      block_time: number | null;
+    }[];
+    return rows
+      .filter((r) => wanted.has(r.tx_hash.toLowerCase()))
+      .map((r) => ({ side, amount: BigInt(r.amount), txHash: r.tx_hash, from: r.from_address, at: r.block_time }));
+  }
+
+  /**
+   * Why a payment Relay names may not be this transfer's, or null. Relay's word is untrusted: it could name a deposit the owner made
+   * meanwhile, which would then be hidden and spent as the transfer's. So the chain has to agree: who paid it, when, and how much.
+   */
+  private doubt(op: BridgeOpRow, p: Payment, refund: boolean): string | null {
+    const quote = op.plan.lane!.quote;
+    const what = refund ? "refund" : "fill";
+    if (!refund && p.amount < BigInt(quote.minOut)) return `The destination wallet received ${p.amount}, below the order's floor of ${quote.minOut}`;
+    // Never more than the transfer can pay: a status naming someone's larger deposit is not this transfer's money.
+    const ceiling = payoutCeiling(op, p.side === "source" ? "refund" : "fill");
+    if (p.amount > ceiling) return `The ${what} Relay names paid ${p.amount}, more than this transfer can pay (${ceiling})`;
+    const whole = p.side === "source" ? BigInt(op.amount) : BigInt(quote.outAmount);
+    if (refund && p.amount * 100n < whole * BigInt(REFUND_FLOOR_PCT))
+      return `The refund Relay names paid ${p.amount}, far less than the ${whole} it should give back`;
+    const chain = (p.side === "source" ? op.sourceChain : op.destChain) as RelayChain;
+    const from = p.from === null ? null : normalizeAsset(chain, p.from);
+    if (from === null || !RELAY_PAYERS[chain].includes(from))
+      return `The ${what} Relay names was paid by ${p.from ?? "unknown"}, not by Relay: it may be your own deposit`;
+    const sentAt = op.sourceTxs.find((t) => t.label === "deposit" && t.state === "confirmed")?.sentAt ?? Date.parse(op.approvedAt ?? op.createdAt);
+    if (p.at === null || p.at < sentAt - CLOCK_SKEW_MS) return `The ${what} Relay names was not paid after this transfer's deposit: it may be your own deposit`;
+    return null;
   }
 
   async attestation(): Promise<AttestationOutcome> {

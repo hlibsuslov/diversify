@@ -1,7 +1,7 @@
 /** The words of the chain comparison: one state and one reason per option, and nothing claimed that wasn't measured. */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Placement, PlacementOption } from "@diversify/shared";
-import { compareRequest, legendText, noteText, splitOptions, stateText } from "../src/components/common/chain-comparison-model.ts";
+import { compareRequest, costUsdText, costWithPct, legendText, noteText, splitOptions, stateText } from "../src/components/common/chain-comparison-model.ts";
 import { placementLine } from "../src/features/baskets/row-placement.tsx";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
@@ -47,16 +47,16 @@ beforeEach(() => setLocale("en"));
 
 describe("state", () => {
   it("the winner, how much more a fitting one costs, or the one reason", () => {
-    expect(stateText(best, best, t)).toBe("Engine's choice");
-    expect(stateText(option(), best, t)).toBe("0.15% more");
-    expect(stateText(option({ costPct: best.costPct }), best, t)).toBe("Fits too");
-    expect(stateText(fails("too_large", 100), best, t)).toBe("Fills up to $100");
-    expect(stateText(fails("network_fee", 12), best, t)).toBe("Fee needs a $12+ buy");
-    expect(stateText(fails("small_pools"), best, t)).toBe("No market");
+    expect(stateText(best, best, t, 100)).toBe("Engine's choice");
+    expect(stateText(option(), best, t, 100)).toBe("$0.15 more");
+    expect(stateText(option({ costPct: best.costPct }), best, t, 100)).toBe("Fits too");
+    expect(stateText(fails("too_large", 100), best, t, 100)).toBe("Fills up to $100");
+    expect(stateText(fails("network_fee", 12), best, t, 100)).toBe("Fee needs a $12+ buy");
+    expect(stateText(fails("small_pools"), best, t, 100)).toBe("No market");
   });
 
   it("an option not measured leaves it to its liquidity chip", () => {
-    expect(stateText(option({ state: "unmeasured", eligible: null, why: { code: "not_measured", usd: null, pct: null, text: "" } }), best, t)).toBeNull();
+    expect(stateText(option({ state: "unmeasured", eligible: null, why: { code: "not_measured", usd: null, pct: null, text: "" } }), best, t, 100)).toBeNull();
   });
 });
 
@@ -91,14 +91,14 @@ it("the legend says whether moving the money is counted, and that the US market 
 
 it("a row's line: a cheaper chain of the same issuer warns; another issuer's token is only mentioned", () => {
   const mine = option();
-  const at = (winner: PlacementOption) => placementLine({ options: [winner, mine] } as Placement, "ethereum", mine.address, t);
-  expect(at({ ...best, issuer: "ondo" })).toEqual({ tone: "warning", text: "Cheaper on Solana: about 0.05% per buy" });
-  expect(at(best)).toEqual({ tone: "muted", text: "Cheaper: xStocks on Solana, about 0.05% per buy" });
+  const at = (winner: PlacementOption) => placementLine({ options: [winner, mine], buyUsd: 100 } as Placement, "ethereum", mine.address, t);
+  expect(at({ ...best, issuer: "ondo" })).toEqual({ tone: "warning", text: "Cheaper on Solana: about $0.05 (0.05%) per buy" });
+  expect(at(best)).toEqual({ tone: "muted", text: "Cheaper: xStocks on Solana, about $0.05 (0.05%) per buy" });
 });
 
 describe("a row's line says cheaper only when it is", () => {
   const winner = { ...best, issuer: "ondo" };
-  const line = (mine: PlacementOption) => placementLine({ options: [winner, mine] } as Placement, "ethereum", mine.address, t);
+  const line = (mine: PlacementOption) => placementLine({ options: [winner, mine], buyUsd: 100 } as Placement, "ethereum", mine.address, t);
 
   it("the row's own failure comes first, however cheap the winner is", () => {
     expect(line(fails("too_large", 100))).toEqual({ tone: "warning", text: "Fills up to $100" });
@@ -111,5 +111,19 @@ describe("a row's line says cheaper only when it is", () => {
     expect(at(0.052)).toBeNull(); // the same to the two digits shown
     expect(at(0.4, null)).toBeNull();
     expect(at(null, null)).toBeNull();
+  });
+});
+
+describe("cost", () => {
+  it("in dollars first: cents for a small buy, never a false zero", () => {
+    expect(costUsdText(1.86, 10)).toBe("$0.19");
+    expect(costUsdText(0.05, 5)).toBe("< $0.01");
+    expect(costUsdText(null, 5)).toBe("—");
+    expect(costWithPct(1.86, 10)).toBe("$0.19 (1.86%)");
+  });
+
+  it("how much more a fitting option costs is money at this buy's size", () => {
+    expect(stateText(option(), best, t, 10)).toBe("$0.02 more");
+    expect(stateText(option(), best, t, 3)).toBe("< $0.01 more");
   });
 });

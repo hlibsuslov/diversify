@@ -22,6 +22,7 @@ import { useConvertExecute, useConvertPreview, useConvertStatus, useWalletResidu
 import { ApiError } from "@/lib/api";
 import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { amountOf, freshReady, NO_FRESH_ADDRESS, recipientOf, type FreshAddress, type RecipientChoice } from "./convert-model";
 import { AmountField, PlanSummary, RecipientPicker } from "./convert-parts";
@@ -296,7 +297,7 @@ function StatusLeg({
 }) {
   const t = useT();
   const hash = leg.forward?.txHash ?? leg.execution.txHash;
-  const received = leg.received !== null ? formatUnits(leg.received, targetDecimals ?? 0, 6) : null;
+  const received = leg.received !== null && targetDecimals !== null ? formatUnits(leg.received, targetDecimals, 6) : null;
   return (
     <li className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
@@ -314,7 +315,7 @@ function StatusLeg({
       {leg.status === "failed" && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
-          <p className="mt-1 break-words [overflow-wrap:anywhere]">{leg.error ?? t(`status.execution.${leg.execution.status}`)}</p>
+          <p className="mt-1 break-words [overflow-wrap:anywhere]">{serverText(leg.error) ?? t(`status.execution.${leg.execution.status}`)}</p>
           <p className="mt-1">{t("convert.stays")}</p>
         </details>
       )}

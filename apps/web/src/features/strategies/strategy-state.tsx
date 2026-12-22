@@ -4,9 +4,15 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { strategyActivity } from "./overview-model";
 
-/** The amount the pot must reach before it is spent, if the strategy has one. */
+/** The amount one pot must reach before it is spent, if the strategy has one: each chain's pot, on a strategy with lanes. */
+export function laneTarget(s: Strategy): number | null {
+  const floor = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : s.minBatchUsd;
+  return floor && floor > 0 ? floor : null;
+}
+
+/** The target of the strategy's pot as one sum: none with lanes, where each chain buys on its own and the sum fills nothing. */
 export function potTarget(s: Strategy): number | null {
-  return s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : s.minBatchUsd;
+  return s.lanes.length > 0 ? null : laneTarget(s);
 }
 
 export function basketName(baskets: Basket[], id: string | null): string | undefined {

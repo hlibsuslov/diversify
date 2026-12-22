@@ -17,6 +17,7 @@ import { useCreateWallet } from "@/hooks/use-wallets";
 import { Link } from "react-router";
 import { chainName, isValidAddress, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 
 type Mode = "derive" | "generate" | "import" | "watch";
 
@@ -75,7 +76,7 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
           : { mode, ...base, address: address.trim() };
     const parsed = WalletCreate.safeParse(candidate);
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? t("wallets.create.checkForm"));
+      setError(serverText(parsed.error.issues[0]?.message) ?? t("wallets.create.checkForm"));
       return;
     }
     try {

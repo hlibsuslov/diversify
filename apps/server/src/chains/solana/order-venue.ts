@@ -47,6 +47,24 @@ export const isOrderPayload = (payload: unknown): payload is { venue: "jupiter-o
 const MAX_QUOTE_AGE_MS = 20_000;
 const TABLE_TTL_MS = 5 * 60_000;
 const LOG_REPEAT_MS = 10 * 60_000;
+/**
+ * Refusals remembered per pair (texts read live 2026-12-22), so that a venue that can't answer costs no request per buy.
+ * `fixed`: a rule of the venue, the same at the next try. The others mean no fill now: after NO_FILL_LIMIT of them in a row (market
+ * hours: at once) the venue is left out of comparisons, and is still asked where it is the only chance of a buy.
+ */
+const FIXED_REFUSAL = /only \S+ is available for swapping/i;
+const SIZE_REFUSAL = /minimum size/i;
+const CLOSED_REFUSAL = /market hours/i;
+const FIXED_REFUSAL_MS = 6 * 3_600_000;
+const NO_FILL_MS = 10 * 60_000;
+const NO_FILL_LIMIT = 2;
+interface Refusal {
+  count: number;
+  until: number;
+  fixed: boolean;
+  /** Only orders up to this size: a larger one may be filled. Null: any. */
+  upTo: bigint | null;
+}
 const LOOKUP_TABLE_PROGRAM = "AddressLookupTab1e1111111111111111111111111";
 /** The lookup-table account header: type, deactivation slot, last extended slot and index, authority (the addresses follow). */
 const LOOKUP_TABLE_HEADER_BYTES = 56;
@@ -71,6 +89,8 @@ export class OrderVenue {
   private readonly deps: OrderVenueDeps;
   private readonly tables = new Map<string, { at: number; addresses: readonly string[] }>();
   private readonly told = new Map<string, number>();
+  /** By input and output mint. */
+  private readonly refusals = new Map<string, Refusal>();
 
   constructor(deps: OrderVenueDeps) {
     this.deps = deps;
@@ -89,8 +109,29 @@ export class OrderVenue {
     this.deps.log(level, `venue.${code}`, text);
   }
 
-  /** An order for the request that passed the guard, as a quote; null (with the reason logged) when there is none. */
-  async quote(req: SwapQuoteRequest): Promise<SwapQuote | null> {
+  private refused(key: string, amount: bigint, onlyChance: boolean): boolean {
+    const r = this.refusals.get(key);
+    if (!r || r.until <= Date.now() || (r.upTo !== null && amount > r.upTo)) return false;
+    return r.fixed || !onlyChance;
+  }
+
+  private remember(key: string, amount: bigint, why: string): void {
+    const now = Date.now();
+    if (FIXED_REFUSAL.test(why)) this.refusals.set(key, { count: 0, until: now + FIXED_REFUSAL_MS, fixed: true, upTo: null });
+    else if (SIZE_REFUSAL.test(why)) this.refusals.set(key, { count: 0, until: now + FIXED_REFUSAL_MS, fixed: true, upTo: amount });
+    else {
+      const last = this.refusals.get(key);
+      const count = (last && !last.fixed ? last.count : 0) + 1;
+      const out = CLOSED_REFUSAL.test(why) || count >= NO_FILL_LIMIT;
+      this.refusals.set(key, { count, until: out ? now + NO_FILL_MS : 0, fixed: false, upTo: amount });
+    }
+  }
+
+  /**
+   * An order for the request that passed the guard, as a quote; null (with the reason logged) when there is none. `onlyChance`: the
+   * pinned route has no usable quote, so a venue that only failed to fill lately is asked all the same.
+   */
+  async quote(req: SwapQuoteRequest, opts: { onlyChance: boolean } = { onlyChance: true }): Promise<SwapQuote | null> {
     const inputMint = req.assetIn === NATIVE ? WSOL_MINT : req.assetIn;
     const outputMint = req.assetOut === NATIVE ? WSOL_MINT : req.assetOut;
     const pair = `${inputMint.slice(0, 4)}…→${outputMint.slice(0, 4)}…`;
@@ -99,22 +140,31 @@ export class OrderVenue {
       return null;
     };
 
+    const key = `${inputMint}:${outputMint}`;
+    if (this.refused(key, req.amountIn, opts.onlyChance)) return null;
+
     let order: JupiterOrder;
     try {
       order = await this.deps.jupiter.order({ inputMint, outputMint, amount: req.amountIn, taker: req.wallet, excludeRouters: EXCLUDED_ORDER_ROUTERS });
     } catch (err) {
+      // A 400 is an answer about this swap; anything else (a rate limit, an outage) says nothing about it.
+      if (err instanceof JupiterError && err.status === 400) this.remember(key, req.amountIn, err.message);
       return skip("order_unavailable", err instanceof JupiterError ? err.message : String(err));
     }
     if (!order.transaction || !order.requestId) {
       const why =
         order.errorMessage ?? order.error ?? (order.errorCode === undefined || order.errorCode === null ? "no transaction" : `error code ${order.errorCode}`);
+      this.remember(key, req.amountIn, why);
       return skip("order_unbuildable", `${order.router} priced it but built no transaction (${why})`);
     }
-    if (!VERIFIED_ORDER_ROUTERS.includes(order.router))
+    if (!VERIFIED_ORDER_ROUTERS.includes(order.router)) {
+      this.remember(key, req.amountIn, "unverified router");
       return skip("router_unverified", `the router ${order.router} builds transactions this guard cannot verify`);
+    }
     if (order.inputMint !== inputMint || order.outputMint !== outputMint || order.inAmount !== req.amountIn.toString() || order.taker !== req.wallet)
       return skip("order_mismatch", "Jupiter answered for a different swap than requested");
 
+    this.refusals.delete(key);
     const [inputTokenProgram, outputTokenProgram] = await Promise.all([this.deps.tokenProgramOf(inputMint), this.deps.tokenProgramOf(outputMint)]);
     if (!inputTokenProgram || !outputTokenProgram) return skip("not_a_mint", "an asset is not an SPL token mint");
 

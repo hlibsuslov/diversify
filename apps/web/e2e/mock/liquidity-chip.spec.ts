@@ -88,7 +88,8 @@ test("asset finder: every option carries its liquidity, measured by looking, wit
 test("asset finder: a token being measured reads Measuring… and fills in by itself; looking stops when none waits", async ({ page }) => {
   // The next look comes 30 s after the first.
   test.setTimeout(70_000);
-  await page.goto("/strategies/baskets");
+  // With no baskets the page asks for no liquidity of its own, so the first answer below is the finder's.
+  await page.goto("/strategies/baskets?mock=baskets-0");
   // The mock installs itself while the app starts: wait for a page it has answered before standing in front of it.
   await expect(page.getByRole("button", { name: t("baskets.finder.trigger") })).toBeVisible();
   // The mock never queues. Stand in for the server: the first answer says every unmeasured token waits, the next ones don't.

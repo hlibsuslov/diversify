@@ -140,14 +140,16 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
 }
 
 /** Header of the window that creates a strategy: there is nothing to show yet, only the form. */
-export function NewStrategyHeader() {
+export function NewStrategyHeader({ copy }: { copy?: boolean }) {
   const t = useT();
   return (
     <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 pr-14 sm:px-6 sm:py-4 sm:pr-16">
       <IconTile icon={RepeatIcon} />
       <div className="flex min-w-0 flex-col gap-0.5">
-        <DialogTitle className="text-base leading-snug font-semibold sm:text-lg">{t("strategies.dialog.newTitle")}</DialogTitle>
-        <DialogDescription>{t("strategies.dialog.newSubtitle")}</DialogDescription>
+        <DialogTitle className="text-base leading-snug font-semibold sm:text-lg">
+          {t(copy ? "strategies.dialog.copyTitle" : "strategies.dialog.newTitle")}
+        </DialogTitle>
+        <DialogDescription>{t(copy ? "strategies.dialog.copySubtitle" : "strategies.dialog.newSubtitle")}</DialogDescription>
       </div>
     </header>
   );

@@ -52,6 +52,7 @@ import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
+import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
@@ -103,6 +104,8 @@ const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed 
 const REBROADCAST_MS = 15_000;
 /** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
 const HURRY_MS = 50;
+/** How long after it was sent a transaction is looked at at its chain's own pace (ChainDriver.pollMs); past that it is a slow one. */
+const QUICK_LOOK_MS = 15_000;
 /**
  * A quote older than this when the swap is about to be built is asked for again (same request, same checks). The checks between a quote and
  * its swap can wait behind other requests of a rate-limited aggregator (2.1 s apart without a key), up to the driver's 30-second refusal.
@@ -159,6 +162,11 @@ export class Executor {
   private stopped = true;
   /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
   private hurry = false;
+  /** Tokens bought on an analysis over a day old: analysed again, one at a time, once no buy waits. */
+  private toAnalyze = new Map<string, { chain: ChainKey; asset: string }>();
+  private analyzing = false;
+  /** Transactions just sent on a chain with its own pace: looked at between two ticks (execution id → until when, and how often). */
+  private watched = new Map<string, { until: number; everyMs: number }>();
   /** Where each execution's time goes (measurement only, step-timing.ts). */
   private clock = new StepClock();
   private store: Store;
@@ -207,13 +215,44 @@ export class Executor {
   start(intervalMs = 1500): void {
     this.recover();
     this.stopped = false;
+    let nextTick = Date.now() + intervalMs;
     const loop = () => {
       if (this.stopped) return;
-      const wait = this.hurry ? HURRY_MS : intervalMs;
+      const now = Date.now();
+      if (this.hurry) nextTick = now + HURRY_MS;
       this.hurry = false;
-      this.timer = setTimeout(() => void this.tick().finally(loop), wait);
+      const look = now + this.lookEvery(now);
+      const full = look >= nextTick;
+      this.timer = setTimeout(
+        () => {
+          void this.tick(full ? undefined : new Set(this.watched.keys())).finally(() => {
+            if (full) nextTick = Date.now() + intervalMs;
+            loop();
+          });
+        },
+        Math.max(0, Math.min(look, nextTick) - now),
+      );
     };
     loop();
+  }
+
+  /** The wait before the watched transactions are looked at again: their chain's pace, shared between them. */
+  private lookEvery(now: number): number {
+    for (const [id, w] of this.watched) if (w.until <= now) this.watched.delete(id);
+    return this.watched.size === 0 ? Infinity : Math.max(...[...this.watched.values()].map((w) => w.everyMs)) * this.watched.size;
+  }
+
+  private watch(e: ExecutionRow): void {
+    try {
+      const row = this.store.getExecution(e.id);
+      // A transaction a venue lands (SignedTx.order) keeps the idle tick: until its id is known each look reads the wallet's history.
+      const quick = row?.status === "submitted" && !row.txs.some((t) => t.state === "submitted" && t.signed.order);
+      const everyMs = quick ? this.chains.get(row.chain).pollMs : undefined;
+      if (everyMs === undefined) this.watched.delete(e.id);
+      else if (!this.watched.has(e.id) && e.status !== "submitted") this.watched.set(e.id, { until: Date.now() + QUICK_LOOK_MS, everyMs });
+    } catch {
+      this.watched.delete(e.id); // the database closed under a running step (shutdown)
+    }
   }
 
   stop(): void {
@@ -247,8 +286,8 @@ export class Executor {
     while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  /** Starts at most one step per idle wallet. Resolves when the started steps finish. */
-  async tick(): Promise<void> {
+  /** Starts at most one step per idle wallet (with `only`, of these executions). Resolves when the started steps finish. */
+  async tick(only?: ReadonlySet<string>): Promise<void> {
     const killSwitch = this.store.getSettings().killSwitch;
     const due = this.store.dueExecutions(ACTIVE, 200);
     // A wallet with a transaction a node may hold belongs to that execution until the transaction settles, due or not: between
@@ -264,12 +303,14 @@ export class Executor {
     const heldByOthers = this.walletsHeldByOthers();
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
+      if (only && !only.has(e.id)) continue;
       if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
       if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
     }
+    if (due.length === 0 && held.size === 0) this.analyzeNext();
     const jobs: Promise<void>[] = [];
     for (const [walletId, e] of firstPerWallet) {
       if (this.busy.has(walletId)) continue;
@@ -277,6 +318,20 @@ export class Executor {
       jobs.push(this.step(e).finally(() => this.busy.delete(walletId)));
     }
     await Promise.all(jobs);
+  }
+
+  private analyzeNext(): void {
+    const [next] = this.toAnalyze;
+    if (this.analyzing || !next) return;
+    const [key, { chain, asset }] = next;
+    this.toAnalyze.delete(key);
+    this.analyzing = true;
+    // A failure leaves the old analysis; the token's next buy asks for it again.
+    void withRpcPriority(3, () => this.catalog.analyze(chain, asset))
+      .catch(() => undefined)
+      .finally(() => {
+        this.analyzing = false;
+      });
   }
 
   /** Runs one execution until it is terminal or waiting on the chain. For tests and manual actions. */
@@ -317,6 +372,7 @@ export class Executor {
     } finally {
       this.reserved.delete(e.id);
       this.clock.stop(e);
+      this.watch(e);
       // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
       // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
       if (this.ended(e.id)) {
@@ -578,7 +634,9 @@ export class Executor {
       // The live market refused the whole buy although the measurement said it fits (ADR 0008): the next proven size down.
       (e.params.smallerSlice === true ? smallerSliceUsd(measured, usdIn, limitPct) : null);
     if (cap === null) return null;
-    if (strategy.maxFeePct === null) return cap;
+    // A slice under the smallest order of the only venue that fills the token would be refused there.
+    const venueUsd = venueMinimum({ store: this.store, driver, health: this.health }, strategy, assetOut, cap)?.needUsd ?? 0;
+    if (strategy.maxFeePct === null) return Math.max(cap, venueUsd) < usdIn ? Math.max(cap, venueUsd) : null;
     // A buy of a shared fee budget keeps its allowance, up to the most one buy's fee may be of it.
     const feePct = typeof e.params.feeAllowanceUsd === "number" ? legFeePct(strategy) : strategy.maxFeePct;
     const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, {
@@ -590,7 +648,7 @@ export class Executor {
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee + BigInt(e.feeNative ?? "0")).catch(() => null);
     if (feeUsd === null) return null;
     // Up to the next cent: a floor rounded down would put the fee a hair over the limit.
-    const cut = Math.max(cap, Math.ceil((100 * feeUsd * 100) / feePct) / 100);
+    const cut = Math.max(cap, venueUsd, Math.ceil((100 * feeUsd * 100) / feePct) / 100);
     return cut < usdIn ? cut : null;
   }
 
@@ -773,14 +831,30 @@ export class Executor {
         this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
       throw new SkipError(limits.reason);
     }
+    // What is left of today's cap can be under the smallest order of the only venue that fills the token: refused there, it would set the
+    // token aside. The money waits for the next UTC day instead.
+    if (strategy && isPotFunded(e) && limits.usdIn !== null && limits.notes.some((n) => n.endsWith("daily cap"))) {
+      const needUsd = cutUnderMinimum({ store: this.store, driver, health: this.health }, strategy, assetOut, limits.usdIn);
+      if (needUsd !== null) {
+        const why = `The daily cap leaves $${limits.usdIn.toFixed(2)} for today, below the $${needUsd.toFixed(2)} the venue's smallest order needs`;
+        this.deferToPot(e, why, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
+      }
+    }
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
 
-    // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
-    // keeps the market data (liquidity, price) the guards below rely on from going stale.
+    // The token's risk flags are stored for the owner to read; they never stop a buy. So an old analysis (two to three requests of
+    // Jupiter's queue on Solana) is made again after the buys; only the market data a guard below relies on is refreshed first.
     const token = assetOut === NATIVE ? null : await this.catalog.ensure(e.chain, assetOut);
-    const analysisAge = token?.risk ? Date.now() - Date.parse(token.risk.checkedAt) : Infinity;
-    const checked = token && analysisAge > ANALYSIS_MAX_AGE_MS ? await this.catalog.analyze(e.chain, assetOut).catch(() => token) : token;
+    let checked = token;
+    if (token && !token.risk) checked = await this.catalog.analyze(e.chain, assetOut).catch(() => token);
+    else if (token?.risk && Date.now() - Date.parse(token.risk.checkedAt) > ANALYSIS_MAX_AGE_MS) {
+      this.toAnalyze.set(`${e.chain}:${assetOut}`, { chain: e.chain, asset: assetOut });
+      if (!isTopUp && strategy && strategy.minLiquidityUsd !== null) {
+        await this.catalog.refreshMarket(e.chain, [assetOut]).catch(() => undefined);
+        checked = this.store.getToken(e.chain, assetOut) ?? token;
+      }
+    }
 
     const slippageBps = strategy?.slippageBps ?? Number(e.params.slippageBps ?? 100);
     const dex = strategy?.dex ?? (e.params.dex as string | undefined) ?? "auto";
@@ -802,6 +876,7 @@ export class Executor {
       wallet: wallet.address,
       ...(avoid.length > 0 ? { excludeVenues: avoid } : {}),
       ...(outPerNative !== null ? { outPerNative } : {}),
+      ...(await this.fairOut(e.chain, driver, e.assetIn, amountIn, assetOut)),
     };
     // The request behind the quote in hand: what a fresh one asks again.
     let ask: SwapQuoteRequest = {
@@ -872,13 +947,18 @@ export class Executor {
       }
       return { quote: q, verdict, ask: asked };
     };
+    const feeLevel = this.feeLevel(e);
+    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
+    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
+    // Solana's fee estimate takes two of Jupiter's paced requests when its 30 s are over: made now, it doesn't age the quote it is held against.
+    if (checkFees && driver.kind === "solana") await driver.estimateSwapFee(feeLevel).catch(() => undefined);
     const first = await fairQuote(ask);
     let { quote, verdict } = first;
     ask = first.ask;
     // A stock that only a venue left out of direct delivery fills well (Solana: JupiterZ) is bought to the wallet and sent on, where the
     // strategy allows forwarding: the venue's quote already had to beat the direct route by its margin, or the direct one is refused.
     if (choice.mode === "direct" && choice.policy === "direct_or_forward" && checked?.assetClass === "stock" && driver.directSkipsVenues?.()) {
-      const walletAsk = { ...base, directDelivery: false };
+      const walletAsk = { ...base, directDelivery: false, pinned: quote };
       const toWallet = await driver.quote(walletAsk).catch(() => null);
       if (toWallet && (venueOf(toWallet) !== venueOf(quote) || !verdict.ok)) {
         const walletVerdict = await check(toWallet);
@@ -901,7 +981,7 @@ export class Executor {
     // A stock whose pinned route was refused by a check may still be filled by a venue that pays less than the owner's margin more:
     // with no buy as the alternative, any better quote of the venue will do. Bought to the wallet (the venue can't pay a third party).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode !== "direct" && driver.directSkipsVenues?.()) {
-      const anyAsk = { ...base, directDelivery: false, venueMarginBps: 0 };
+      const anyAsk = { ...base, directDelivery: false, venueMarginBps: 0, pinned: quote };
       const anyBetter = await driver.quote(anyAsk).catch(() => null);
       if (anyBetter && venueOf(anyBetter) !== venueOf(quote)) {
         const venueVerdict = await check(anyBetter);
@@ -915,7 +995,7 @@ export class Executor {
     // A strategy that never forwards (direct_or_defer) can't use a venue that can't pay its recipient. When only that venue fills the
     // stock fairly, the refusal says so and what would buy it; the hold applies to such strategies only (asset-health.ts venue_only).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode === "direct" && choice.policy === "direct_or_defer" && driver.directSkipsVenues?.()) {
-      const toWallet = await driver.quote({ ...base, directDelivery: false, venueMarginBps: 0 }).catch(() => null);
+      const toWallet = await driver.quote({ ...base, directDelivery: false, venueMarginBps: 0, pinned: quote }).catch(() => null);
       if (toWallet && venueOf(toWallet) !== venueOf(quote) && (await check(toWallet)).ok) {
         const reason = `only ${toWallet.route ?? toWallet.dex} fills ${checked.symbol} within the limits, and it can't pay ${shortAddress(e.toAddress ?? "")} directly; this strategy never forwards (delivery direct_or_defer): switch its delivery to "direct, else forward" to buy it now`;
         verdict = {
@@ -990,9 +1070,6 @@ export class Executor {
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
-    const feeLevel = this.feeLevel(e);
-    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
-    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     // An approval that landed in an earlier try is among the fees paid; the next one needs its own only for another venue (seen in `txs`).
     const approved = e.txs.some((t) => t.label === "approve" && t.state === "confirmed");
     const guardFees = async (extra: { transfers?: number; swaps?: number; approved?: boolean } = {}) =>
@@ -1168,6 +1245,7 @@ export class Executor {
         slippageBps: c.slippageBps,
         wallet: c.wallet,
         directDelivery: false,
+        ...(await this.fairOut(e.chain, driver, e.assetIn, c.amountIn, hub.asset)),
       });
       const fromHub = await driver.quote({
         assetIn: hub.asset,
@@ -1885,6 +1963,21 @@ export class Executor {
     return coin !== null && out !== null && coin > 0 && out > 0 ? coin / out : null;
   }
 
+  /**
+   * What `amountIn` is worth of `assetOut` at prices of ours fresh enough for a limit, for the venues beside the pinned route (see
+   * SwapQuoteRequest.fairOut). Not for a stock: its pools can be off its share price, where a market maker pays more than our own price.
+   */
+  private async fairOut(chain: ChainKey, driver: ChainDriver, assetIn: string, amountIn: bigint, assetOut: string): Promise<{ fairOut?: bigint }> {
+    if (driver.directSkipsVenues?.() !== true || this.store.getToken(chain, assetOut)?.assetClass === "stock") return {};
+    const unit = 10n ** 9n;
+    const [inUsd, unitUsd] = await Promise.all([this.prices.limitValueUsd(chain, assetIn, amountIn), this.prices.limitValueUsd(chain, assetOut, unit)]).catch(
+      () => [null, null],
+    );
+    if (inUsd === null || unitUsd === null || !(unitUsd > 0)) return {};
+    const out = (inUsd / unitUsd) * 1e9;
+    return Number.isFinite(out) && out >= 1 ? { fairOut: BigInt(Math.floor(out)) } : {};
+  }
+
   private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {
     // A withdrawal of the chain's coin is short of the very coin it sends: its own amount (with the fee, or what a Solana account
     // must keep) is more than the wallet holds, and waiting for coin to arrive would keep it queued for ever. Not so for a vault,
@@ -2069,13 +2162,14 @@ export class Executor {
     if (hold.scope === "none") return;
     if (hold.scope === "asset") {
       if (!e.assetOut) return;
+      const buyUsd = this.reserved.get(e.id)?.usd;
       // A conversion's refusal is about reaching its stock: the stock waits, never the hub asset every other buy of it uses.
       this.health.recordFailure(e.chain, conversionFor(e) ?? e.assetOut, {
         code: hold.code,
         class: hold.class,
         reason,
         ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}),
-        ...(hold.detail ? { detail: hold.detail } : {}),
+        detail: { ...hold.detail, ...(buyUsd !== undefined ? { buyUsd } : {}) },
       });
       return;
     }

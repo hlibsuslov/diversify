@@ -21,15 +21,14 @@ export function StockPolicyLine({ strategy: s, baskets, className }: { strategy:
   if (waits.length === 0 && !tokens.some(isStock)) return null;
   const reason = s.enabled ? stockWaitLine(waits, s.pricingPolicy, new Date()) : null;
   return (
-    <div className={cn("flex min-w-0 items-center gap-x-2 text-xs", className)}>
+    <div className={cn("flex min-w-0 items-baseline gap-x-2 text-xs", className)}>
       <Badge variant="neutral" className="shrink-0" title={t(`strategies.policy.${s.pricingPolicy}.name`)}>
         <span className="sr-only">{t("strategies.stockWait.label")}: </span>
         {t(`strategies.brief.policy.${s.pricingPolicy}`)}
       </Badge>
       {reason && (
-        <span className="min-w-0 truncate text-muted-foreground" title={reason}>
-          {reason}
-        </span>
+        // Wraps: a cut line would lose the time it waits for.
+        <span className="min-w-0 text-muted-foreground">{reason}</span>
       )}
     </div>
   );

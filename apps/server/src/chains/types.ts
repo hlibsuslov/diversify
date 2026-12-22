@@ -1,4 +1,4 @@
-import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
+import type { ChainKey, ChainKind, DexId, MinBuy, Token } from "@diversify/shared";
 import type { ProgramFailure } from "./solana/program-error.ts";
 
 /**
@@ -74,6 +74,8 @@ export interface ChainDriver {
    * transactions are not proven to pay a third party). A buy that may fall back to forwarding then compares both.
    */
   directSkipsVenues?(): boolean;
+  /** The smallest order the token's own venue takes, while that venue is on (Solana: Ondo at the order venue). Null: none applies. */
+  minBuy?(token: Pick<Token, "chain" | "stock">): MinBuy | null;
   /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
    * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a
@@ -119,9 +121,10 @@ export interface ChainDriver {
   /**
    * Network fee (native base units) of one send of `asset` (null: some token, the costlier case) from a wallet to a recipient, at
    * `level`, without building it: what delivering a bought token costs. A token account the recipient lacks is rent, not a fee, and is
-   * not part of it. Absent: the engine counts such a send as costly as a swap.
+   * not part of it. Absent: the engine counts such a send as costly as a swap. `fresh`: read the fee market now instead of taking a
+   * recent reading.
    */
-  estimateDeliveryFee?(asset: string | null, level: FeeLevel): Promise<bigint>;
+  estimateDeliveryFee?(asset: string | null, level: FeeLevel, opts?: { fresh?: boolean }): Promise<bigint>;
   /**
    * Native base units the wallet has to lock before it can receive `asset`: the rent of its token account on Solana, 0 once the
    * account exists. A refundable deposit (it comes back when the account is closed), not a fee: it is planned against the wallet's
@@ -159,6 +162,12 @@ export interface ChainDriver {
    * keeps it in the race until its blockhash is gone. Not used for a transaction a venue lands itself (see `SignedTx.order`).
    */
   readonly rebroadcastMs?: number;
+  /**
+   * How soon to look again at a transaction in flight, in ms, on a chain that confirms faster than the engine's idle tick. Shared by all
+   * the chain's transactions in flight together, so it also bounds the requests. Absent: the idle tick; the driver may
+   * withdraw it for a while (its node is rate limiting), so it is read at every look.
+   */
+  readonly pollMs?: number;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
@@ -216,6 +225,13 @@ export interface SignOptions extends FeeOptions, ReadOptions {
    * still counts that nonce as free (the transaction would be refused: "nonce too low"). Ignored when `nonce` is given.
    */
   minNonce?: number;
+  /**
+   * EVM only (a Solana transaction carries its own fee): the most this transaction may ever pay, native base units. The fee market is read
+   * again to sign, so it may have moved since the cost was checked: over this nothing is signed.
+   */
+  maxFee?: bigint;
+  /** Called once everything is read, right before the key signs; throws to refuse. For a switch turned off while the chain answered. */
+  beforeSign?: () => void;
 }
 
 export interface SwapBuildOptions extends FeeOptions {
@@ -362,6 +378,12 @@ export interface BroadcastOptions {
   resend?: boolean;
 }
 
+/**
+ * The takers of a quote that only measures (engine/tradability.ts): nobody's wallets, so none of ours is sent. A venue that builds its
+ * transaction for the taker (Jupiter's /order) can never answer them.
+ */
+export const QUOTE_ONLY_WALLET = { solana: "11111111111111111111111111111111", evm: "0x0000000000000000000000000000000000000001" } as const;
+
 export interface SwapQuoteRequest {
   assetIn: string;
   assetOut: string;
@@ -382,6 +404,13 @@ export interface SwapQuoteRequest {
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
    */
   venueMarginBps?: number;
+  /**
+   * The output `amountIn` is worth at our own prices (Solana). A pinned route that pays it within the venue's margin can't be beaten by
+   * that margin, so the venue is not asked. Absent: no usable price, or one that can't tell (a stock's pools may be off its share price).
+   */
+  fairOut?: bigint;
+  /** The pinned route's quote for this very swap, just taken (Solana): compared with the venue instead of being asked for again. */
+  pinned?: SwapQuote;
   /** Venues to leave out (as SwapQuote.venues names them): what just failed for this token. The caller asks again without it when nothing is left. */
   excludeVenues?: readonly string[];
   /**
@@ -428,6 +457,9 @@ export interface ProgramInstruction {
   data: Uint8Array;
 }
 
+/** sign() refused: the fee market is too close to SignOptions.maxFee. Nothing was signed; it can be tried again. */
+export class FeeOverCeiling extends Error {}
+
 export interface PreparedTx {
   /** What the tx does, for logs and UI ("approve", "swap", "transfer"). */
   label: string;
@@ -451,6 +483,10 @@ export interface PreparedTx {
    * should, since an aggregator's answer is untrusted input.
    */
   recipient?: string;
+  /** The most its network fee may be, native base units: passed to sign() (SignOptions.maxFee). Bridge transactions only. */
+  maxFee?: bigint;
+  /** Unix ms after which the price or the quote its cost was checked with is too old to sign on. Bridge transactions only. */
+  signBy?: number;
   /** Costs besides the network fee that this tx causes, in native base units. */
   costs?: {
     /** Rent deposit locked in a new account owned by the recipient (not a fee: it stays on that account). */

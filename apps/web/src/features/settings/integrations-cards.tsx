@@ -9,6 +9,7 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useTelegram } from "@/hooks/use-telegram";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { BrandTile, IntegrationCard, StatusBadge } from "./integration-card";
 import { agentsState, keysByScope } from "./integrations-model";
 import { countReports, handle, TELEGRAM_STATUS } from "./notifications-model";
@@ -77,7 +78,7 @@ export function TelegramIntegration() {
       facts={facts}
       note={
         status.status === "error" && (
-          <Notice role="alert" tone="danger" icon={TriangleAlertIcon} title={status.lastError ?? t("settings.telegram.notAccepted")} />
+          <Notice role="alert" tone="danger" icon={TriangleAlertIcon} title={serverText(status.lastError) ?? t("settings.telegram.notAccepted")} />
         )
       }
       actions={

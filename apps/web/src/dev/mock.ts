@@ -57,6 +57,7 @@ import {
   type DepositSplit,
   cashBps,
   laneShares,
+  DEFAULT_LANE_TRANSFERS,
   splitDeposit,
   type Execution,
   type PricingPolicy,
@@ -66,6 +67,8 @@ import {
   type StreamEvent,
   type Strategy,
   type Token,
+  type Watchlist,
+  type WatchToken,
   VAULT_BACKUP_FORMAT,
   type VaultBackup,
   type Wallet,
@@ -90,6 +93,7 @@ import {
   isUsMarketOpen,
   type PlacementContext,
   previewLanes,
+  type ErrorAbout,
   subBasket,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
@@ -98,7 +102,9 @@ import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
+import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
+import { applyBasketScenario } from "./mock-baskets";
 
 type Json = Record<string, any>;
 
@@ -107,6 +113,7 @@ class MockHttpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly about?: ErrorAbout,
   ) {
     super(message);
   }
@@ -164,7 +171,34 @@ function syncRpcHosts() {
     c.rpcHost = first ? new URL(first).host : (DEFAULT_RPC_HOST[c.key] ?? null);
   }
 }
+applyBasketScenario(flags, db);
 if (flags.has("live")) db.settings.tradingMode = "live";
+const scene = moveScene(flags);
+if (scene && !empty) applyMoveScene(db, scene);
+if (flags.has("small")) {
+  seed.applySmallLanes(db.strategies, db.baskets);
+  // The two-chain strategy never had an Ethereum wallet.
+  db.wallets = db.wallets.filter((w) => w.id !== "w_lane_eth");
+}
+for (const how of ["transit", "refunded", "stuck"] as const) {
+  if (!flags.has(how) || !flags.has("small")) continue;
+  // The scenario's own move, in place of the seeded ones between chains it no longer has.
+  db.bridges = [seed.smallTransfer(db.bridges.find((b) => b.id === "br_flight")!, how), ...db.bridges.filter((b) => b.kind !== "lane")];
+  const bsc = db.strategies.find((s) => s.id === "s_lanes")?.state.lanes.find((l) => l.chain === "bsc");
+  if (bsc && how === "transit") Object.assign(bsc, { inTransitUsd: 5.8, owed: [] });
+}
+// ?mock=small,nofee: the move waits on a fee that couldn't be read.
+if (flags.has("nofee"))
+  for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
+    w.wait = { code: "fee", haveUsd: w.usd, needUsd: null, costUsd: null, costPct: null, limitPct: 0.5, at: null };
+for (const d of db.deposits) d.summary = seed.depositSummaryOf(db.splits[d.id]);
+// ?mock=same: Tesla trades well on Ethereum and on Solana, so a basket offers its own chain's token before taking a second one.
+if (flags.has("same")) {
+  const nvda = db.tokens.find((t) => t.chain === "bsc" && t.symbol === "NVDAx")!;
+  const good = db.assessments[`bsc:${nvda.address}`]!;
+  for (const t of db.tokens) if (t.symbol === "TSLAx") db.assessments[`${t.chain}:${t.address}`] = good;
+}
+if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = false;
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
@@ -221,7 +255,7 @@ function assetInfo(chain: ChainKey, asset: string) {
 }
 
 // Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
-const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors") });
+const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors"), flags });
 
 function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
   const a = assetInfo(chain, assetIn);
@@ -663,7 +697,7 @@ route("POST", "/withdraw", ({ body }) => {
   const free = freeRaw > 0n ? freeRaw : 0n;
   if (BigInt(body.amount) > free) {
     const spend = body.spendCommitted as { password?: string } | undefined;
-    if (!spend) throw new MockHttpError(409, "committed_funds", `Only ${free} (base units) is free on this wallet; the rest is credited to strategies`);
+    if (!spend) throw new MockHttpError(409, "committed_funds", "Less than that is free on this wallet; the rest is credited to strategies");
     if (!spend.password || spend.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
     if (db.settings.tradingMode !== "live") throw new MockHttpError(409, "paper_mode", "A paper withdrawal can't take money credited to strategies");
   }
@@ -794,7 +828,7 @@ function convertPlan(body: Json): ConvertPreview {
       return leg;
     };
     if (!row || amount <= 0n) return refuse("nothing_free", `The wallet holds no free ${info.symbol}`);
-    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Only ${row.free} base units of ${info.symbol} are free; ${amount} was asked`);
+    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Less ${info.symbol} is free than was asked`);
     const feeUsd = MOCK_FEE_USD(chain) * (same ? 1 : 2);
     leg.feeUsd = feeUsd;
     leg.feePct = Math.round((feeUsd / Math.max(usd, 0.01)) * 10_000) / 100;
@@ -1346,6 +1380,20 @@ route("POST", "/liquidity", ({ body }) => {
   });
   return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });
+/** The server's watchlist: kept in the browser, so it outlives a reload like the server's does. */
+const WATCHLIST_KEY = "mock-server-watchlist";
+const watched = (): WatchToken[] => JSON.parse(globalThis.localStorage?.getItem(WATCHLIST_KEY) ?? "[]") as WatchToken[];
+const saveWatched = (tokens: WatchToken[]) => {
+  const byKey = new Map(tokens.map((t) => [`${t.chain}:${t.address.toLowerCase()}`, t]));
+  globalThis.localStorage?.setItem(WATCHLIST_KEY, JSON.stringify([...byKey.values()]));
+  return { tokens: [...byKey.values()] };
+};
+route("GET", "/watchlist", () => ({ tokens: watched() }));
+route("POST", "/watchlist", ({ body }) => saveWatched([...watched(), ...(body as Watchlist).tokens]));
+route("DELETE", "/watchlist/:chain/:address", ({ params }) =>
+  saveWatched(watched().filter((t) => t.chain !== params.chain || t.address.toLowerCase() !== params.address?.toLowerCase())),
+);
+
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
   if (existing) return existing;
@@ -1716,19 +1764,36 @@ route("POST", "/baskets", ({ body }) => {
 });
 route("PUT", "/baskets/:id", ({ params, body }) => {
   const basket = find(db.baskets, params.id, "Basket");
-  const before = basket.items;
+  const before = structuredClone(basket);
   Object.assign(basket, body, { updatedAt: new Date().toISOString() });
-  const diff = diffBasket(basket.chain, before, basket.items);
+  try {
+    for (const s of db.strategies)
+      if (
+        !["closing", "settlement_pending", "archived"].includes(s.lifecycle) &&
+        (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id)
+      )
+        assertDeliveryFamilies(s.chain, s.allocation, s.destination, { strategies: [{ id: s.id, name: s.name }] });
+  } catch (err) {
+    Object.assign(basket, before);
+    throw err;
+  }
+  const diff = diffBasket(basket.chain, before.items, basket.items);
   if (!basketDiffIsEmpty(diff))
     db.basketChanges.unshift({
       id: Math.max(0, ...db.basketChanges.map((c) => c.id)) + 1,
       basketId: basket.id,
       basketName: basket.name,
       at: basket.updatedAt,
-      before,
+      before: before.items,
       after: basket.items,
     });
-  return basket;
+  const gaining = db.strategies.filter(
+    (s) =>
+      (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(basket.id) &&
+      s.lanes.length === 0 &&
+      basketChains(basket).length > 1,
+  );
+  return gaining.length > 0 ? movesOff(basket, ...gaining) : basket;
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
@@ -1980,6 +2045,20 @@ function lanesOf(s: Strategy, primary: Wallet): StrategyLane[] {
   });
 }
 
+/** Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on. */
+function assertDeliveryFamilies(home: ChainKey, allocation: Strategy["allocation"], destination: Strategy["destination"], about: ErrorAbout = {}): void {
+  const basketIds = allocation.mode === "rotation" ? allocation.basketIds : [allocation.basketId];
+  const chains = [...new Set([home, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
+  for (const chain of destination.mode === "forward" ? chains : [])
+    if (!destinationOn(destination, home, chain))
+      throw new MockHttpError(
+        400,
+        "bad_destination",
+        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
+        { ...about, missingAddressOn: chain },
+      );
+}
+
 const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
@@ -1989,16 +2068,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
       "wallet_locked",
       "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
     );
-  // Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on.
-  const basketIds: string[] = body.allocation?.mode === "rotation" ? body.allocation.basketIds : [body.allocation?.basketId];
-  const chains = [...new Set([w.chain, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
-  for (const chain of body.destination?.mode === "forward" ? chains : [])
-    if (!destinationOn(body.destination, w.chain, chain))
-      throw new MockHttpError(
-        400,
-        "bad_destination",
-        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
-      );
+  assertDeliveryFamilies(w.chain, body.allocation, body.destination);
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
@@ -2011,7 +2081,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
   );
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [] }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [], laneTransfers: DEFAULT_LANE_TRANSFERS }),
     ...body,
     // The guard against the last close belongs to ANY_TIME_DEX only.
     stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
@@ -2032,11 +2102,29 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   return withState(next);
 };
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
-route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
+route("PUT", "/strategies/:id", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const one = s.lanes.length === 0;
+  const saved = saveStrategy(s, body);
+  return one && saved.lanes.length > 0 ? movesOff(saved, saved) : saved;
+});
+/** As the server: an edit that takes a strategy from one chain to several turns its moves off, and says so in the answer. */
+function movesOff<T extends object>(answer: T, ...strategies: Strategy[]) {
+  for (const s of strategies) db.strategies.find((x) => x.id === s.id)!.laneTransfers = false;
+  return { ...answer, laneTransfers: false, movesTurnedOff: strategies.map((s) => ({ strategyId: s.id, name: s.name })) };
+}
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
-route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) =>
-  withState(Object.assign(find(db.strategies, params.id, "Strategy"), { laneTransfers: Boolean(body.on) })),
-);
+route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  s.laneTransfers = Boolean(body.on);
+  // As the server does: off, what was owed to other lanes is the money of the lane it sits on.
+  if (!body.on)
+    for (const { from, usd } of s.state.lanes.flatMap((l) => l.owed.splice(0))) {
+      const lane = s.state.lanes.find((l) => l.chain === from.chain);
+      if (lane) lane.potUsd = cents((lane.potUsd ?? 0) + usd);
+    }
+  return withState(s);
+});
 route("GET", "/strategies/:id/close-preview", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   return {
@@ -2234,11 +2322,16 @@ route("POST", "/deposits/simulate", ({ body }) => {
     });
   }
   db.splits[dep.id] = { depositId: dep.id, strategies: allocations };
+  dep.summary = seed.depositSummaryOf(db.splits[dep.id]);
   return dep;
 });
 route("GET", "/deposits/:id/split", ({ params }) => {
   const d = find(db.deposits, params.id as string, "Deposit");
-  return db.splits[d.id] ?? { depositId: d.id, strategies: [] };
+  const moves = activity && db.bridges.filter((op) => activity.move(op).depositIds.includes(d.id));
+  return {
+    ...(db.splits[d.id] ?? { depositId: d.id, strategies: [] }),
+    moves: (moves ?? []).map(({ id, sourceChain, destChain }) => ({ id, sourceChain, destChain })),
+  };
 });
 
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -2252,7 +2345,9 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
   const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
   if (!basket) return [];
   const cash = cashBps(basket);
-  const shares = laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
+  // Moves between chains off: the whole deposit belongs to the lane it lands on (ADR 0011).
+  const shares =
+    s.laneTransfers === false ? [{ chain: landed, bps: 10_000 }] : laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
   if (cash > 0 && !shares.some((x) => x.chain === landed)) shares.push({ chain: landed, bps: cash });
   const scaled = (amount * BigInt(s.percentBps)) / 10_000n;
   const priced = (part: bigint) => (scaled === 0n ? 0 : cents((usd * Number((part * 1_000_000n) / scaled)) / 1e6));
@@ -2582,6 +2677,8 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   const gas = seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
+  // ?mock=small: the BNB Chain lane has no BNB at all.
+  if (flags.has("small") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
   return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.
@@ -2776,7 +2873,8 @@ const json = (data: unknown, status = 200) =>
  */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
-  if (asset === NATIVE && fallbackIconLoader(symbol)) return "data:,";
+  // "no-logo": the server has no icon for it, so the initials show.
+  if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;
@@ -2806,10 +2904,12 @@ export function installMock() {
       }
       throw new MockHttpError(404, "not_found", `No mock for ${method} ${path}`);
     } catch (err) {
-      if (err instanceof MockHttpError) return json({ error: err.code, message: err.message }, err.status);
+      if (err instanceof MockHttpError) return json({ error: err.code, message: err.message, ...(err.about && { about: err.about }) }, err.status);
       return json({ error: "mock_error", message: err instanceof Error ? err.message : "Mock failure" }, 500);
     }
   };
   window.EventSource = MockEventSource as unknown as typeof EventSource;
+  // Lets a browser check or a test send what the server would push.
+  (window as unknown as { __mockEmit: typeof emit }).__mockEmit = emit;
   console.info("[diversify] mock API enabled", [...flags]);
 }

@@ -2,6 +2,8 @@ import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedIt
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { publicExecution } from "../db/store.ts";
+import { depositSummaries } from "../engine/deposit-summary.ts";
+import { moveView } from "../engine/move-view.ts";
 import { batchIdFor, buildTrace, summarizeBatch, summaryContext, toDepositView } from "../engine/trace.ts";
 import { HttpError, type ZodApi } from "./http.ts";
 
@@ -11,13 +13,20 @@ export function registerActivityRoutes(r: ZodApi, app: App): void {
     const page = app.store.activityFeed(req.query);
     const items: ActivityFeedItem[] = [];
     const ctx = summaryContext(app.store);
+    const deposits = new Map(
+      page.items.flatMap((ref) => (ref.kind === "deposit" ? [app.store.getDeposit(ref.id)] : [])).flatMap((d) => (d ? [[d.id, d]] : [])),
+    );
+    const summaries = depositSummaries(app.store, [...deposits.values()]);
     for (const ref of page.items) {
       if (ref.kind === "batch") {
         const batch = summarizeBatch(app.store, ref.id, ctx);
         if (batch) items.push({ kind: "batch", at: ref.at, batch });
       } else if (ref.kind === "deposit") {
-        const deposit = app.store.getDeposit(ref.id);
-        if (deposit) items.push({ kind: "deposit", at: ref.at, deposit: toDepositView(app.store, deposit) });
+        const deposit = deposits.get(ref.id);
+        if (deposit) items.push({ kind: "deposit", at: ref.at, deposit: { ...toDepositView(app.store, deposit), summary: summaries.get(ref.id) } });
+      } else if (ref.kind === "move") {
+        const move = moveView(app.store, ref.id);
+        if (move) items.push({ kind: "move", at: ref.at, move });
       } else {
         const execution = app.store.getExecution(ref.id);
         if (execution) items.push({ kind: "execution", at: ref.at, execution: publicExecution(execution) });

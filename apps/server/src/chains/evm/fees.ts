@@ -1,4 +1,4 @@
-import type { FeeLevel } from "../types.ts";
+import { FeeOverCeiling, type FeeLevel } from "../types.ts";
 import type { EvmClient } from "./client.ts";
 import type { FeeModel } from "./dexes.ts";
 
@@ -93,6 +93,15 @@ export function feesFor(snapshot: FeeSnapshot, level: FeeLevel): TxFees {
   const gasPrice = snapshot.prices[level];
   if (gasPrice === undefined) throw new Error(`Unknown fee level: ${String(level)}`);
   return { type: "legacy", gasPrice, effectiveGasPrice: gasPrice };
+}
+
+/**
+ * Refuses fees that could pay more than `cap` per gas. They are never lowered to it: with less room over the base fee than an ordinary
+ * transaction has, it could be overtaken, sit unmined and hold the wallet's nonce, and nothing replaces a signed transaction.
+ */
+export function assertUnderCeiling(fees: TxFees, cap: bigint): void {
+  if ((fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) > cap)
+    throw new FeeOverCeiling("the network fee is too close to what this transaction may pay");
 }
 
 export async function loadFeeSnapshot(client: EvmClient, model: FeeModel): Promise<FeeSnapshot> {

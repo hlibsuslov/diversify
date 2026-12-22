@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatClock, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import type { Lookups } from "./activity-model";
 import { ErrorLine, Facts, STACK, Summary } from "./activity-details";
 import { FeedRow } from "./feed-row";
@@ -33,7 +34,7 @@ const providerName = (op: BridgeOp) => {
 };
 
 /** Where the money goes: the source chain's mark and the destination's, one over the other's corner. */
-function RouteMark({ from, to }: { from: ChainKey; to: ChainKey }) {
+export function RouteMark({ from, to }: { from: ChainKey; to: ChainKey }) {
   return (
     <span className="relative flex size-10 shrink-0" aria-hidden="true">
       <ChainIcon chain={from} size={26} className="absolute top-0 left-0 rounded-full ring-2 ring-background" />
@@ -111,7 +112,7 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
   const t = useT();
   const line = useTransferLine(op, lookups, "clock", true);
   const phase = transferPhase(op);
-  const reason = op.error ?? op.note;
+  const original = op.error ?? op.note;
   const strategy = isLaneTransfer(op) ? lookups.strategy(op.strategyId ?? null) : undefined;
   const facts: [string, ReactNode][] = [];
   if (strategy) facts.push([t("activity.details.strategy"), strategy]);
@@ -132,11 +133,11 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
   return (
     <div className={STACK}>
       <Summary amount={line.amount} usd={null} status={line.tags} at={op.createdAt} />
-      {reason &&
+      {original &&
         (phase === "stopped" || phase === "failed" ? (
-          <ErrorLine text={reason} tone="danger" over={phase === "failed"} code={op.dvfCode !== undefined ? op.dvfCode : transferErrorCode(op)} />
+          <ErrorLine text={original} tone="danger" over={phase === "failed"} code={op.dvfCode !== undefined ? op.dvfCode : transferErrorCode(op)} />
         ) : (
-          <p className="break-words text-muted-foreground">{reason}</p>
+          <p className="break-words text-muted-foreground">{serverText(original)}</p>
         ))}
       <Facts rows={facts} />
       {txs.length > 0 && (
