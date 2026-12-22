@@ -482,6 +482,11 @@ export const ENGINE: ServerTextTable = [
     "Не надіслано: стратегію закрито, решта {coin} лишається на гаманці",
     "Not sent: the strategy is closed, the rest of the {coin} stays on the wallet",
   ],
+  [
+    "A transfer had left a part of the bought coin on the wallet; it is owed to the recipient now",
+    "Частина купленої монети лишилася на гаманці після переказу; надішлемо її одержувачу згодом",
+    "A part of the bought coin stayed on the wallet after a transfer; it will be sent to the recipient later",
+  ],
   ["Sent together with a later transfer to the same address", "Надіслано разом із пізнішим переказом на ту саму адресу"],
   ["This network has no token accounts to close", "У цій мережі немає токен-рахунків, які можна закрити"],
   ["No token accounts to close", "Немає токен-рахунків, які можна закрити"],

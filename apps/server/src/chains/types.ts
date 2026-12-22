@@ -86,12 +86,13 @@ export interface ChainDriver {
   /**
    * How much of `balance`, just read, the scan at `at` (its cursor and probe) has seen: the rest arrived after it. Null when that can't be
    * told: the wallet doesn't hold `balance` at the head (a node behind the others answered), the scan is far behind, or, for the coin,
-   * one of `senders`, the accounts that can move it, sent a transaction since. Rejects when the nodes don't answer.
+   * one of `senders`, the accounts that can move it, sent a transaction since. Rejects when the nodes don't answer. `maxAgeMs`: a deposit
+   * found later than this after it arrived is not credited, so one that has been missing for longer holds nothing back.
    */
   getScannedBalance?(
     wallet: string,
     asset: string,
-    at: { cursor: string; probe: string | null },
+    at: { cursor: string; probe: string | null; maxAgeMs?: number },
     senders: readonly string[],
     balance: bigint,
   ): Promise<bigint | null>;

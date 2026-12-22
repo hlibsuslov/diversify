@@ -73,6 +73,8 @@ interface Pending {
   origin: string;
   rpId: string;
   expires: number;
+  /** Vault.lockCount when it was issued: a lock since then ends it. */
+  locks: number;
   /** register only: the second challenge (assertion with PRF), the PRF salt and the user handle. */
   assertChallenge?: string;
   prfSalt?: string;
@@ -247,12 +249,12 @@ export class Passkeys {
     }
   }
 
-  private issue(p: Omit<Pending, "expires">): string {
+  private issue(p: Omit<Pending, "expires" | "locks">): string {
     const now = Date.now();
     for (const [k, v] of this.pending) if (v.expires < now) this.pending.delete(k);
     while (this.pending.size >= MAX_CHALLENGES) this.pending.delete(this.pending.keys().next().value!);
     const challenge = b64url(randomBytes(32));
-    this.pending.set(challenge, { ...p, expires: now + CHALLENGE_TTL_MS });
+    this.pending.set(challenge, { ...p, expires: now + CHALLENGE_TTL_MS, locks: this.vault.lockCount });
     return challenge;
   }
 
@@ -263,6 +265,7 @@ export class Passkeys {
     if (!p || p.expires < Date.now()) throw new PasskeyError(401, "challenge", "Challenge expired or unknown; try again");
     if (p.purpose !== purpose || p.by !== by) throw new PasskeyError(401, "challenge", "Challenge was issued for another request");
     if (p.origin !== this.rp(originHeader).origin) throw new PasskeyError(401, "challenge", "Challenge was issued for another address");
+    if (p.locks !== this.vault.lockCount) throw new PasskeyError(401, "challenge", "The vault was locked meanwhile; try again");
     return p;
   }
 

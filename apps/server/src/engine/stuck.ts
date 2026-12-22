@@ -148,9 +148,9 @@ export function stuckOperations(store: Store, now: number, opts: StuckOptions): 
     if (now - since > NORMAL_AGE_MS.unknown) push(e, "outcome_unknown", "settle_withdrawal", since);
   }
 
-  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts; the others were sent at the start).
-  for (const { buy, certain } of undeliveredBuys(store)) {
-    if (certain || buy.params.simulated === true) continue;
+  // Bought and never sent on: only the owner knows whether the tokens were moved by hand (undelivered.ts).
+  for (const buy of undeliveredBuys(store)) {
+    if (buy.params.simulated === true) continue;
     out.push({
       id: buy.id,
       kind: "transfer",

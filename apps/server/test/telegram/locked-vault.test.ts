@@ -212,6 +212,28 @@ describe("a start with a locked vault", () => {
     expect(lockedNews()).toHaveLength(1);
   });
 
+  it("a message that did not get through is sent again, not one the owner's Telegram refuses", async () => {
+    await strategy();
+    powerCut();
+    h.tg.next.set("sendMessage", [new Error("socket hang up")]);
+    const bot = restart();
+    await settle();
+    const before = lockedNews().length;
+    await bot["watchLock"]();
+    expect(lockedNews()).toHaveLength(before + 1);
+    await bot["watchLock"]();
+    expect(lockedNews()).toHaveLength(before + 1);
+
+    await h.app.vault.unlock(PASSWORD);
+    await bot["watchLock"]();
+    h.tg.next.set("sendMessage", [{ status: 403, body: { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" } }]);
+    powerCut();
+    await bot["watchLock"]();
+    const refused = lockedNews().length;
+    await bot["watchLock"]();
+    expect(lockedNews()).toHaveLength(refused);
+  });
+
   it("a network down for longer than the reminder waits: still said once when it is back", async () => {
     const s = await strategy();
     powerCut();

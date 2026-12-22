@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CASH, CHAINS, formatUnits, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { fundingSources } from "../src/api/funding.ts";
 import { boughtCoinHeld } from "../src/engine/coin-owed.ts";
@@ -12,17 +12,14 @@ import { inMotion, walletClaims } from "../src/engine/wallet-claims.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import { closeDb, openDb, type Db } from "../src/db/db.ts";
-import { publicExecution, Store } from "../src/db/store.ts";
-import { Executor } from "../src/engine/executor.ts";
+import { publicExecution } from "../src/db/store.ts";
 
-// Regression tests for the fund-safety audit: each one fails against the engine before its fix.
+// Coin a strategy bought is owed or held: the gas reserve, fees and "free money" must not swallow it.
 
 const E18 = 10n ** 18n;
 const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
 const PASSWORD = "correct horse battery staple";
 const usd = (n: number) => BigInt(n) * 10n ** 6n;
-const weekly = { schedule: { mode: "interval", every: "week", atUtc: "00:00", weekday: 0 } };
 
 let dir: string;
 let app: App;
@@ -262,8 +259,11 @@ describe("coin kept back by a version that recorded nothing", () => {
 
   it("is owed after the start, and is sent once", async () => {
     const { w, b, first } = await unrecorded();
+    const listed = () => stuckOperations(app.store, Date.now() + 30 * 24 * 3_600_000, { vaultUnlocked: true });
+    expect(listed()).toEqual([]); // its transfer exists: not a buy without one
     app.executor.recover();
     app.executor.recover();
+    expect(listed()).toEqual([]);
     expect(forwards()).toHaveLength(2);
     const rest = forwards()[1]!;
     expect(rest).toMatchObject({ status: "pending", parentId: first.id, toAddress: COLD, amountIn: (b.got - BigInt(first.amountIn)).toString() });

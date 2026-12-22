@@ -245,6 +245,7 @@ export const REFUSALS: ServerTextTable = [
   ["No credential in the attestation", "Пристрій не передав ключ доступу. Спробуйте ще раз.", "The device sent no passkey. Try again."],
   ["Credential id mismatch", "Пристрій передав інший ключ доступу. Спробуйте ще раз.", "The device sent another passkey. Try again."],
   ["This passkey is already registered", "Цей ключ доступу вже додано", "This passkey is already added"],
+  ["The vault was locked meanwhile; try again", "Сховище тим часом заблоковано. Спробуйте ще раз.", "The vault was locked meanwhile. Try again."],
   [
     "The vault was locked during registration",
     "Сховище заблокувалося, поки додавався ключ. Розблокуйте його і повторіть.",

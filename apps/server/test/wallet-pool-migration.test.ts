@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeDb, type Db, openDb } from "../src/db/db.ts";
-import { leasesOf, usedHdIndexes } from "../src/db/lease-store.ts";
+import { leaseCovers, leasesOf, usedHdIndexes } from "../src/db/lease-store.ts";
 import { Store } from "../src/db/store.ts";
 import { freeWallets } from "../src/engine/wallet-pool.ts";
 
@@ -95,12 +95,17 @@ describe("from schema v27", () => {
       ["lanes", "solana-2", 0],
       ["now", "solana-1", 0],
     ]);
-    // From the first block: a deposit on its way during the upgrade is the running strategy's, as before.
+    // Block times decide on a wallet somebody had before: a deposit on its way during the upgrade is the running strategy's, an older one isn't.
     expect(leasesOf(db, "solana-1")).toMatchObject([
       { strategyId: "old-1", releasedAt: "2026-10-20T00:00:00.000Z" },
       { strategyId: "old-2", releasedAt: "2026-11-20T00:00:00.000Z" },
-      { strategyId: "now", releasedAt: null, leasedHeight: 0n, leasedAt: "2026-12-01T00:00:00.000Z" },
+      { strategyId: "now", releasedAt: null, leasedHeight: null, leasedAt: "2026-12-01T00:00:00.000Z" },
     ]);
+    const at = (time: string) => ({ blockNumber: "400", blockTime: Date.parse(time) });
+    expect(leaseCovers(db, "now", "solana-1", at("2026-11-10T00:00:00.000Z"))).toBe(false);
+    expect(leaseCovers(db, "now", "solana-1", at("2026-12-01T00:00:01.000Z"))).toBe(true);
+    // Nobody had this one before.
+    expect(leasesOf(db, "solana-2")).toMatchObject([{ strategyId: "lanes", leasedHeight: 0n }]);
     const store = new Store(db);
     expect((["solana", "bsc", "ethereum"] as const).map((c) => freeWallets(store, c).map((w) => w.id))).toEqual([["solana-3"], [], []]);
     // bsc-1 may have existed once: its account is not given out.
@@ -127,6 +132,20 @@ it("opening it again changes nothing, and what an older version did in between i
     ["second", "solana-2", 1],
   ]);
   expect(leasesOf(db, "solana-1").at(-1)).toMatchObject({ strategyId: "now", releasedAt: "2026-12-21T00:00:00.000Z" });
+});
+
+it("leases an earlier start filled with block 0 are corrected at the next one", () => {
+  production(27);
+  strategy("twin", "solana-1", "solana", "open", "2026-12-03T00:00:00.000Z");
+  reopen();
+  db.exec("UPDATE wallet_leases SET leased_height = 0");
+  reopen();
+  const heights = (id: string) => leasesOf(db, id).map((l) => [l.strategyId, l.leasedHeight]);
+  expect(heights("solana-1").slice(2)).toEqual([
+    ["now", null],
+    ["twin", null],
+  ]);
+  expect(heights("solana-2")).toEqual([["lanes", 0n]]);
 });
 
 it("a wallet several running strategies use becomes a shared one", () => {
