@@ -1651,8 +1651,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
-  /** Tokens whose share waits for their venue's smallest order, and the terms besides their weight it is kept under (engine/replan.ts holdTerms). */
-  venueHolds?: { tokens: string[]; terms: string };
+  /** Tokens whose share waits for their venue's smallest order: their weights in the whole baskets, and the other terms it is kept under (engine/replan.ts). */
+  venueHolds?: { weights: Record<string, number[]>; terms: string };
   /** Legs that bought nothing: their share went back to the pot, reserved for its token. */
   held?: string[];
   /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */

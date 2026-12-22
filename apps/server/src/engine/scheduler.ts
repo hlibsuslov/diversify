@@ -34,7 +34,7 @@ import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
-import { allocationFingerprint, configFingerprint, holdTerms, staleReservations } from "./replan.ts";
+import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 import { venueMinimum } from "./venue-minimum.ts";
 
@@ -57,6 +57,8 @@ export interface BatchPlan {
   basketId: string;
   /** The basket's items as this plan read them: if the basket is edited while the plan waits on prices and fees, the plan is dropped. */
   basketItems: string;
+  /** configFingerprint when planning began, every basket of a rotation included: money kept for a token follows them all. */
+  configuration: string;
   totalUsd: number | null;
   feeEstimateUsd: number | null;
   /** The smallest leg the fee limit and the minimum trade allow, USD; null when it can't be told (no prices) or there is none. */
@@ -114,6 +116,8 @@ export interface BatchPlan {
    */
   feeBudgetUsd?: number;
 }
+
+type PlanDraft = Omit<BatchPlan, "configuration">;
 
 /** What a buy of one token has to be worth right now, from the network fee (see AssetMinimum in @diversify/shared). */
 export interface TokenMinimums {
@@ -694,6 +698,13 @@ export class BatchScheduler {
    * reserved for a token no longer in the basket is free again.
    */
   private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational = false): Promise<BatchPlan | string> {
+    // Read before anything is waited for: commitBatch compares it with what holds by then.
+    const configuration = configFingerprint(this.store, s);
+    const plan = await this.planPot(s, group, force, ownerForced, informational);
+    return typeof plan === "string" ? plan : { ...plan, configuration };
+  }
+
+  private async planPot(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational: boolean): Promise<PlanDraft | string> {
     const keep = s.unavailableFunds !== "redistribute";
     // Money an earlier plan kept for a token is that token's only while the plan's configuration holds (replan.ts): after a change
     // of basket, weights or rules it is free money again, split by the current configuration.
@@ -725,6 +736,7 @@ export class BatchScheduler {
       }
     // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
     const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, items, joins);
+    if (!informational) this.withinAssetLimit(s, typeof base === "string" ? null : base, ready);
     const substitutes = new Map(typeof base === "string" ? [] : (base.substitutes ?? []));
     for (const token of ready.keys()) {
       const item = items.find((i) => i.token === token);
@@ -799,6 +811,21 @@ export class BatchScheduler {
       reserved: ready,
       substitutes,
     };
+  }
+
+  /**
+   * Holds a batch to maxAssetsPerBuy with the kept money it spends counted too: tokens it doesn't buy anyway get the places left, the
+   * rest stay kept. They go in the next tick: a batch of kept money alone doesn't wait for the schedule.
+   */
+  private withinAssetLimit(s: StrategyRow, base: PlanDraft | null, ready: Map<string, CreditRow[]>): void {
+    if (typeof s.maxAssetsPerBuy !== "number") return;
+    const buys = (token: string) => token !== CASH && [...base!.pot.keys()].some((asset) => !staysKept(base!, token, asset));
+    const bought = new Set(base?.legs.map((l) => l.token).filter(buys));
+    for (const token of [...ready.keys()]) {
+      if (bought.has(token)) continue;
+      if (bought.size < s.maxAssetsPerBuy) bought.add(token);
+      else ready.delete(token);
+    }
   }
 
   /** The items of a rotation's other baskets, on this lane's chain, that the active one doesn't list. */
@@ -920,7 +947,7 @@ export class BatchScheduler {
     ownerForced: boolean,
     keep: boolean,
     reserved: CreditRow[] = [],
-  ): Promise<BatchPlan | string> {
+  ): Promise<PlanDraft | string> {
     const usd = group.usd;
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
@@ -1479,7 +1506,8 @@ export class BatchScheduler {
     this.store.transaction(() => {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
-      if (JSON.stringify(laneBasket(this.store, s, plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      // Any basket of a rotation counts: money kept for a token of another one than today's is spent too.
+      if (configFingerprint(this.store, s) !== plan.configuration) throw new Error("Basket changed while planning; will retry");
       // The same for the strategy's own configuration: a batch is never written down for settings that no longer hold. A lane is
       // compared as the lane it is: the strategy's stored row is not what the lane's plan was made on.
       const current = refreshLane(this.store, s);
@@ -1491,6 +1519,8 @@ export class BatchScheduler {
       const open = new Map(this.potCredits(s).map((c) => [c.id, c]));
       for (const c of spent) {
         const whole = open.get(c.id);
+        // Kept for another token, or let go, since the plan was made.
+        if (whole && whole.reservedFor !== c.reservedFor) throw new Error("Pot changed while planning; will retry");
         const rest = whole ? BigInt(whole.amount) - BigInt(c.amount) : 0n;
         if (rest <= 0n) continue;
         this.store.addCredit({
@@ -1540,7 +1570,11 @@ export class BatchScheduler {
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
           configFingerprint: configFingerprint(this.store, s),
           allocationFingerprint: allocationFingerprint(this.store, s),
-          ...(plan.minimums ? { venueHolds: { tokens: [...plan.minimums.keys()], terms: holdTerms(s) } } : {}),
+          // What was gathered for such an order stays the token's while its buy is unsigned, too.
+          venueHolds: venueHoldsOf(this.store, s, [
+            ...(plan.minimums?.keys() ?? []),
+            ...[...plan.reserved.keys()].filter((t) => this.venueNeed(s, t) !== null),
+          ]),
           // The chain of a lane other than the strategy's own: its interval runs apart from the primary lane's.
           ...(isRemoteLane(s) ? { lane: s.chain } : {}),
         },

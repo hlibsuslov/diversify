@@ -100,8 +100,10 @@ swap is built against the state that exists then.
 pot unsigned. Rent is a deposit, not a fee, so it is **not** part of that share: a $15 Solana buy whose recipient needs
 a $0.40 account is not deferred for it.
 
-Rent is still money the operation spends, so it counts against the absolute USD limits, for automatic and manual buys
-alike (max trade, daily cap, global max trade, global daily cap): input plus rent stays within them. A preparation
+Rent is still money the operation spends, so while one buy is sized its own rent is counted, for automatic and manual buys
+alike: input plus rent stays within the max trade and what is left of the daily cap, own and global. The day's total itself is
+money spent on buys and gas top-ups (`usd_value`; the panel says "the most this strategy buys in one day"): rent an earlier buy
+paid is not in it, so a day at its cap can lock up the rent of the accounts it opened on top. A preparation
 transaction is only signed if its rent fits (otherwise an automatic buy goes back to the pot and a manual one is
 refused, unsigned); once the account exists the buy is quoted again with the rent already paid taken out of what the
 limits still allow, so a trade clipped at a limit shrinks by the rent. An unavailable price makes a limited trade wait,

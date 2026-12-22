@@ -325,6 +325,42 @@ describe("the configuration of a strategy with lanes", () => {
 });
 
 describe("a change that retires the plans of a strategy with lanes", () => {
+  it("leaves a share waiting for its venue's smallest order alone while the token's own weight in the whole basket stays", async () => {
+    await withSeed(rig);
+    const [SMALL, OTHER] = [BSC_TOKEN, `0x${"3".repeat(40)}`];
+    seedToken(rig.app, "bsc", OTHER, "BSC2");
+    const eth = await deriveWallet(rig, "ethereum");
+    const items = (ethBps: number, small: number, other: number) => [
+      { token: ETH_TOKEN, weightBps: ethBps },
+      { token: SMALL, weightBps: small, chain: "bsc" as const },
+      { token: OTHER, weightBps: other, chain: "bsc" as const },
+    ];
+    const basket = await makeBasket(rig, "ethereum", items(5_000, 1_000, 4_000));
+    strategy = await makeStrategy(rig, eth.id, basket.id, { maxAssetsPerBuy: "all" });
+    bscWalletId = strategy.lanes[1]?.walletId ?? "";
+    stubLaneChains(rig.app);
+    const stubbed = rig.app.chains.get.bind(rig.app.chains);
+    const minBuy = (t: { address: string }) => (t.address === SMALL ? { usd: 5, venue: "v", reason: "r", source: "s", measuredAt: "2026-12-22" } : null);
+    rig.app.chains.get = (chain) => Object.assign(stubbed(chain), { minBuy });
+    const none = { source: "v2", router: null, executable: true, amountOut: "1", priceImpactBps: 3_000, error: null };
+    rig.app.store.setKv(`tradability:bsc:${SMALL}`, {
+      chain: "bsc",
+      token: SMALL,
+      checkedAt: new Date().toISOString(),
+      sizes: [{ usd: 1, amountIn: "1", status: "EXCESSIVE_PRICE_IMPACT", reason: null, buy: none, sell: none, alternatives: [], roundTripCostPct: 60 }],
+      status: "EXCESSIVE_PRICE_IMPACT",
+    });
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    const kept = () => rig.app.store.openCredits(strategy.id).filter((c) => c.reservedFor === SMALL);
+    expect(kept().map((c) => c.amount)).toEqual([usd(1).toString()]);
+    const edit = (next: ReturnType<typeof items>) => rig.app.store.saveBasket(basket.id, { ...rig.app.store.getBasket(basket.id)!, items: next });
+    edit(items(6_000, 1_000, 3_000));
+    expect(replanStrategy(rig.app.store, row(), { dryRun: false }).staleReservations).toEqual([]);
+    edit(items(6_000, 2_000, 2_000));
+    expect(replanStrategy(rig.app.store, row(), { dryRun: false }).staleReservations).toHaveLength(1);
+  });
+
   it("retires the unsigned buys of every lane and gives each lane's money back on its own wallet", async () => {
     await setup();
     deposit(ethWalletId, "ethereum", "USDC", 10);
