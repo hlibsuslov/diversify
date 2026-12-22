@@ -208,6 +208,18 @@ export class Executor {
     for (const e of this.store.executionsByStatus(["quoted", "simulated"])) {
       this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
     }
+    // Versions before the forward was written with its buy's confirmation could stop between the two.
+    const unsent = this.store.db
+      .prepare(
+        `SELECT e.id FROM executions e WHERE e.status = 'confirmed' AND e.kind IN ('auto_buy', 'manual_buy') AND e.to_address IS NOT NULL
+           AND COALESCE(e.delivery, 'forward') NOT IN ('direct', 'none')
+           AND NOT EXISTS (SELECT 1 FROM executions f WHERE f.parent_id = e.id AND f.kind = 'forward')`,
+      )
+      .all() as { id: string }[];
+    for (const { id } of unsent) {
+      const child = this.createForward(this.store.getExecution(id)!);
+      if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
+    }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
     if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);
   }
@@ -1514,12 +1526,13 @@ export class Executor {
           : "Paper trade: simulated successfully";
     }
     const out = isTransfer(e) || isClose(e) ? e.amountIn : e.expectedOut;
-    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share) and its forward, in one transaction.
     const filled = this.store.transaction(() => {
       const row = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
       if (row) settleUnspent(this.store, row, "left over after a smaller buy");
       // Nothing was swapped: what a conversion would have received comes back as test money, which only buys on paper.
       if (row) creditConversion(this.store, row, { simulated: true });
+      if (row) this.createForward(row);
       return row;
     });
     if (!filled) return; // cancelled while the simulation ran
@@ -1835,7 +1848,7 @@ export class Executor {
         { executionId: e.id, txHash: record.signed.hash },
       );
     }
-    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share) and its forward, in one transaction.
     e = this.store.transaction(() => {
       const row = this.saveWithParams(
         confirmed,
@@ -1854,6 +1867,7 @@ export class Executor {
       );
       this.settle(row, "left over after a smaller buy");
       creditConversion(this.store, row, { simulated: false });
+      this.createForward(row);
       return row;
     });
     await this.recordFeeUsd(e);
@@ -1883,13 +1897,13 @@ export class Executor {
    * Buys that were bought to the wallet for a forward destination get a child transfer of exactly what was received. A buy that
    * paid its recipient directly (or has no one to pay) never does, whatever happened since: the mode is stored with the buy.
    * Executions from before the mode was recorded (delivery null) keep the old rule: a forward whenever there is a destination.
-   * At most one forward per buy is also guaranteed by the unique index executions_parent_kind.
+   * At most one forward per buy is also guaranteed by the unique index executions_parent_kind. Called in the transaction that
+   * confirms the buy: a stop right after it can't leave the bought tokens on the wallet with nobody to send them.
    */
-  private afterConfirmed(e: ExecutionRow): void {
-    if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
-    if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
-    if (e.delivery === "direct" || e.delivery === "none") return;
-    const child = this.store.insertExecution({
+  private createForward(e: ExecutionRow): ExecutionRow | null {
+    if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return null;
+    if (e.delivery === "direct" || e.delivery === "none") return null;
+    return this.store.insertExecution({
       kind: "forward",
       mode: e.mode,
       status: "pending",
@@ -1905,7 +1919,11 @@ export class Executor {
       // The forward of a buy that belongs to an operation (convert and send) is read with it.
       ...(typeof e.params.groupId === "string" ? { params: { groupId: e.params.groupId } } : {}),
     });
-    if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
+  }
+
+  private afterConfirmed(e: ExecutionRow): void {
+    if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
+    for (const child of this.store.childExecutions([e.id])) if (child.kind === "forward") this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
 
   // ------------------------------------------------------------------ errors & persistence
