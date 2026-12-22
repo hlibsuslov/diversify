@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
 import { FUND_TICKERS, type FundInfo, fundOf } from "./funds.ts";
-import { NO_FILL_STATUSES, type SizeAssessment, type Tradability } from "./tradability.ts";
+import { NO_FILL_STATUSES, NO_SHARE_PRICE_STATUSES, quotedBothWays, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
 /**
@@ -277,7 +277,8 @@ export function placementQuote(
   const covering = sizes.find((x) => x.usd >= buyUsd) ?? sizes.at(-1)!;
   const below = sizes.filter((x) => x.usd < buyUsd).at(-1);
   const s = below && sizeFails(covering, maxCostPct) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, maxCostPct) ? below : covering;
-  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: buyCostPct(s), venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+  const costs = quotedBothWays(s) || NO_FILL_STATUSES.has(s.status);
+  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: costs ? buyCostPct(s) : null, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
 }
 
 /** The quote's cost is this buy's: its size covers the buy, and either fits or is close enough to prove that the buy doesn't. */
@@ -290,7 +291,7 @@ export function quotesBuy(q: PlacementCandidate["quote"], buyUsd: number, maxCos
 /** A measured size that doesn't fill, or fills over the cost limit. One that wasn't answered fails nothing. */
 export function sizeFails(s: z.infer<typeof SizeAssessment>, maxCostPct: number): boolean {
   if (NO_FILL_STATUSES.has(s.status)) return true;
-  const cost = s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS" ? buyCostPct(s) : null;
+  const cost = quotedBothWays(s) ? buyCostPct(s) : null;
   return cost !== null && cost > maxCostPct;
 }
 
@@ -428,6 +429,14 @@ export const PlacementWhy = z.object({ code: PlacementWhyCode, usd: z.number().n
 export type PlacementWhy = z.infer<typeof PlacementWhy>;
 
 /** One line of the chain comparison: the ranking, and what the owner needs to see why (docs/ASSET_PLACEMENT.md, "The comparison"). */
+/**
+ * What keeps a token from being measured now, when it is more than its turn in the queue, and when it is tried next (null: not a set
+ * time). budget: today's quotes are used up; cooldown: the venue failed too often; retry: it failed just now; buys: real buys go
+ * first; queue_full: no place in the queue, the next look asks again.
+ */
+export const MeasureWait = z.object({ why: z.enum(["budget", "cooldown", "retry", "buys", "queue_full"]), until: z.string().nullable() });
+export type MeasureWait = z.infer<typeof MeasureWait>;
+
 export const PlacementOption = RankedPlacement.extend({
   state: PlacementState,
   /** Null for best and fine. */
@@ -448,11 +457,14 @@ export const PlacementOption = RankedPlacement.extend({
   premiumPct: z.number().nullable(),
   /** The smallest order of a venue it needs here; null when none is known, that venue is off, or a pool route was measured to fill it. */
   minBuy: MinBuy.nullable(),
+  /** Missing from its issuer's list for two whole reads (StockInfo.unlistedSince). A notice, not a rule. */
+  unlisted: z.boolean().default(false),
   /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
   betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
   /** Waits for a measurement, and its place in the queue (1 is next). */
   queued: z.boolean(),
   position: z.number().int().nullable(),
+  wait: MeasureWait.nullable().default(null),
 });
 export type PlacementOption = z.infer<typeof PlacementOption>;
 
@@ -463,6 +475,12 @@ const round = (n: number) => Math.round(n * 1_000) / 1_000;
 const statusWords = (status: string) => {
   const words = status.toLowerCase().replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** Why a quoted stock is not recommended. */
+const NO_SHARE_TEXT: Record<string, string> = {
+  MARKET_CLOSED: "measured while the market is closed",
+  REFERENCE_PRICE_UNAVAILABLE: "with no current share price",
 };
 
 function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: RankedPlacement["costPct"] } {
@@ -487,10 +505,13 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const q = c.quote;
   const fresh = q !== null && Date.parse(ctx.now) - Date.parse(q.checkedAt) <= r.maxQuoteAgeHours * 3_600_000;
   const tradable = q !== null && (q.status === "TRADABLE" || q.status === "TRADABLE_WITH_LIMITS");
+  // Quoted, without a current share price: what it costs is said, and it is not recommended.
+  const noShare = q !== null && NO_SHARE_PRICE_STATUSES.has(q.status) && q.oneWayCostPct !== null;
   // Too much at a size above one buy: the buy itself is not measured, which is not a failure.
   const above = q !== null && !provesFailure(q.sizeUsd, ctx.buyUsd, false);
   if (!q) checks.push({ code: "assessed", ok: null, text: "Not assessed yet" });
   else if (!fresh) checks.push({ code: "assessed", ok: null, text: "The assessment is old" });
+  else if (noShare) checks.push({ code: "assessed", ok: null, text: `Quoted at ${usd(q.sizeUsd)}, ${NO_SHARE_TEXT[q.status]}` });
   else if (!tradable)
     checks.push({ code: "assessed", ok: NO_FILL_STATUSES.has(q.status) && !above ? false : null, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
@@ -509,7 +530,9 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
         ? { code: "liquidity", ok: null, text: `No fill at ${usd(q.sizeUsd)}; not measured at ${usd(ctx.buyUsd)} yet` }
         : NO_FILL_STATUSES.has(q.status)
           ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
-          : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
+          : noShare
+            ? { code: "liquidity", ok: null, text: `Fills ${usd(q.sizeUsd)}, ${NO_SHARE_TEXT[q.status]}` }
+            : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
     );
   else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
   else if (!trusted)
@@ -520,7 +543,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
     });
   else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
 
-  const quoted = tradable && fresh ? q.oneWayCostPct : null;
+  const quoted = (tradable || noShare) && fresh ? q.oneWayCostPct : null;
   // Another size's cost is no price for this buy: it can fail the buy, never stand for what it costs.
   const sized = quotesBuy(q, ctx.buyUsd, r.maxOneWayCostPct);
   const impact = sized ? quoted : null;
@@ -612,7 +635,10 @@ export function placementReason(options: RankedPlacement[]): string {
     const where = `${best.symbol}${best.issuer ? ` (${best.issuer})` : ""} on ${best.chain}`;
     return `${where}: about ${pct(c.total ?? 0)} per buy (impact ${pct(c.impact ?? 0)}, network ${pct(c.network ?? 0)}, moving money ${pct(c.funding ?? 0)}), and it passes every rule`;
   }
-  if (options.some((o) => o.eligible === null)) return "None can be recommended yet: assess the options marked unknown (get_tradability)";
+  const untold = options.filter((o) => o.eligible === null);
+  const noShare = Object.values(NO_SHARE_TEXT).find((why) => untold.every((o) => o.checks.some((c) => c.code === "assessed" && c.text.endsWith(why))));
+  if (untold.length > 0 && noShare) return `None can be recommended now: ${noShare}`;
+  if (untold.length > 0) return "None can be recommended yet: assess the options marked unknown (get_tradability)";
   return options.length ? "No option passes every rule at this buy size" : "No token of this asset is in the catalog";
 }
 
@@ -638,19 +664,33 @@ export const PlacementRequest = z
   .strictObject({
     /** A ticker (NVDA), a commodity (XAU, gold) or a crypto symbol; or chain and token for one token and its other deployments. */
     query: z.string().min(1).max(40).optional(),
+    /** With `query`: what is meant when a coin and a share have the same letters (SUI). Without it such a query answers 409 `ambiguous`. */
+    kind: AssetKind.optional(),
     chain: ChainKey.optional(),
     token: z.string().min(20).max(100).optional(),
     /** One buy of this asset, USD. */
     buyUsd: z.number().positive().max(1_000_000),
     /** Where the strategy's money lands; without it moving money is not counted. */
     deposit: z.strictObject({ chain: ChainKey, coin: z.enum(["USDT", "USDC"]) }).optional(),
-    /** The strategy's fee limit, %. Default 2 (a new strategy's). */
+    /** The strategy that buys it: its fee level, fee limit, vault and sends to a recipient are then counted, as at the buy itself. */
+    strategyId: z.string().max(64).optional(),
+    /** The strategy's fee limit, %. Default: the strategy's, else 2 (a new strategy's). */
     maxFeePct: z.number().min(0.1).max(50).optional(),
     rules: PlacementRules.partial().optional(),
   })
   .refine((r) => (r.query !== undefined) !== (r.chain !== undefined && r.token !== undefined), { message: "Give either query, or chain and token" })
   .describe("Where to buy an asset: every issuer's token on every chain, checked against the placement rules and ranked by cost. Read-only.");
 export type PlacementRequest = z.infer<typeof PlacementRequest>;
+
+/** One thing an ambiguous symbol may mean (`candidates` of the 409 answer): ask again with its kind, or its chain and token. */
+export const PlacementMatch = z.object({
+  kind: AssetKind,
+  symbol: z.string(),
+  name: z.string().nullable(),
+  chain: ChainKey.optional(),
+  token: z.string().optional(),
+});
+export type PlacementMatch = z.infer<typeof PlacementMatch>;
 
 export const Placement = z.object({
   kind: AssetKind,

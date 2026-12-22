@@ -1,3 +1,4 @@
+import { useBuySize } from "./buy-context";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -113,8 +114,8 @@ export function useTokensByAddress(chain: ChainKey | undefined, addresses: strin
   return results.flatMap((r) => (r.data ? [r.data] : []));
 }
 
-/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache. Unknown or still-loading ones are left out. */
-export function useTokensOnChains(refs: readonly { chain: ChainKey; address: string }[]): Token[] {
+/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache, and the ones that couldn't be read. */
+export function useTokenLookups(refs: readonly { chain: ChainKey; address: string }[]) {
   const results = useQueries({
     queries: refs.map(({ chain, address }) => ({
       queryKey: qk.token(chain, address),
@@ -124,8 +125,17 @@ export function useTokensOnChains(refs: readonly { chain: ChainKey; address: str
       retry: false,
     })),
   });
-  return results.flatMap((r) => (r.data ? [r.data] : []));
+  return {
+    tokens: results.flatMap((r) => (r.data ? [r.data] : [])),
+    failed: refs.filter((_, i) => results[i]?.isError && !results[i].data),
+    retry: () => {
+      for (const r of results) if (r.isError) void r.refetch();
+    },
+  };
 }
+
+/** The same without the failures: unknown or still-loading tokens are left out. */
+export const useTokensOnChains = (refs: readonly { chain: ChainKey; address: string }[]): Token[] => useTokenLookups(refs).tokens;
 
 export interface AssetMeta {
   symbol: string;
@@ -208,7 +218,9 @@ export function useSyncTokens() {
 export const PLACEMENT_KEY = ["placement"] as const;
 
 /** Where to buy an asset: every issuer's token on every chain, by the placement rules. Read-only. */
-export function usePlacement(req: PlacementRequest | null) {
+export function usePlacement(asked: PlacementRequest | null) {
+  const { strategyId } = useBuySize();
+  const req = asked && { ...asked, ...(strategyId && { strategyId }) };
   return useQuery({
     queryKey: [...PLACEMENT_KEY, req],
     queryFn: () => api.post<Placement>("/assets/placement", req),
@@ -218,12 +230,19 @@ export function usePlacement(req: PlacementRequest | null) {
   });
 }
 
+/** While a row waits for a measurement the open list looks again: each look also asks for the next rows (5 at a time, within the budget). */
+export const catalogPollMs = (page: AssetCatalog | undefined): number | false =>
+  page?.rows.some((r) => (r.queued && r.wait?.why !== "budget") || r.wait?.why === "queue_full") ? 30_000 : false;
+
 /** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
-export function useAssetCatalog(req: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+export function useAssetCatalog(asked: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+  const { strategyId } = useBuySize();
+  const req = { ...asked, ...(strategyId && { strategyId }) };
   return useQuery({
     queryKey: [...PLACEMENT_KEY, "catalog", req],
     queryFn: ({ signal }) => api.get<AssetCatalog>("/assets/catalog", req, signal),
     enabled: opts.enabled ?? true,
+    refetchInterval: (q) => catalogPollMs(q.state.data),
     placeholderData: (previous) => (previous?.kind === req.kind && previous.theme === (req.theme ?? null) ? previous : undefined),
     staleTime: 30_000,
     retry: false,

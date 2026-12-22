@@ -177,7 +177,7 @@ describe("logos through the catalog's syncs", () => {
   it("the market-cap sync records CoinGecko's image for the canonical contract", async () => {
     seed(store, "ethereum", USDC, "USDC", "uniswap", null);
     seed(store, "ethereum", FAKE_USDC, "USDC", "uniswap", null);
-    const filler = Array.from({ length: 120 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
+    const filler = Array.from({ length: 245 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
     const markets = [
       { id: "usd-coin", symbol: "usdc", name: "USDC", image: "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png", market_cap_rank: 4 },
       ...filler,

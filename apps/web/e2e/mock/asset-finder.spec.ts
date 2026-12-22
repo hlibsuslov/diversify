@@ -87,6 +87,17 @@ test("the finder browses without typing: themes, metals by issuer and by fund, a
   });
 });
 
+test("coins and a search that didn't answer say so, never that nothing was found", async ({ page }) => {
+  await page.goto("/baskets?mock=lists-error,catalog-error");
+  await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.finder.title") });
+  await dialog.getByRole("radio", { name: t("baskets.finder.kinds.crypto") }).click();
+  await expect(dialog.getByRole("alert")).toContainText(t("common.couldNotLoad"));
+  await dialog.getByRole("textbox", { name: t("baskets.finder.searchLabel") }).fill("NVDA");
+  await expect(dialog.getByRole("alert")).toContainText(t("common.couldNotLoad"));
+  await expect(dialog.getByText(t("baskets.finder.none"))).toHaveCount(0);
+});
+
 test("the finder says when it can't read the catalog, and offers to try again", async ({ page }) => {
   await page.goto("/baskets?mock=catalog-error");
   await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();

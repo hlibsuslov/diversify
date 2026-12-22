@@ -53,6 +53,9 @@ fund holds, and Ondo tokens on Solana could not be proven liquid.
     issuer. An entry without its ticker, ISIN or halt changes none of them, and its list counts as cut. More than 20 tokens newly
     "only taken back" in one read are not believed; the issuer's own halt always is. Words not known halt nothing and lift nothing.
     Each source is read again a day after its own full answer, or 6 hours after a try that failed or was cut.
+    A new symbol for the same address in the issuer's own list renames the token. A token missing from two whole reads an hour or
+    more apart is marked "not on the issuer's list any more" and the owner is told once, with the address the list has now if there
+    is one; it blocks no buy, and the new address is never taken by itself (2026-12-22).
 
 ## Consequences
 

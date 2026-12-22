@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { FundType } from "./funds.ts";
-import { AssetKind, MinBuy, PlacementState, PlacementWhy } from "./placement.ts";
+import { AssetKind, MeasureWait, MinBuy, PlacementState, PlacementWhy } from "./placement.ts";
 
 /**
  * The asset catalog for browsing: `GET /api/assets/catalog?kind&theme&buyUsd`. One row per asset, or per issuer for metal tokens (an
@@ -104,6 +104,7 @@ export const AssetCatalogRow = z.object({
   session: z.enum(["open", "closed"]).nullable(),
   queued: z.boolean(),
   position: z.number().int().nullable(),
+  wait: MeasureWait.nullable().default(null),
   /** The candidate against its share price, %; null without one, and for metal tokens. */
   premiumPct: z.number().nullable(),
 });
@@ -115,6 +116,8 @@ export const AssetCatalogQuery = z.object({
   theme: AssetTheme.optional(),
   /** One buy, USD. */
   buyUsd: z.coerce.number().positive().max(1_000_000).default(5),
+  /** As in a placement: the strategy whose fees are counted. */
+  strategyId: z.string().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   offset: z.coerce.number().int().min(0).max(10_000).default(0),
 });

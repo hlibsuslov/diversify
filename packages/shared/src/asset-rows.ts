@@ -218,6 +218,7 @@ export function catalogRow(asset: CatalogAsset, options: PlacementOption[], buyU
     session: first?.session ?? null,
     queued: first?.queued ?? false,
     position: first?.position ?? null,
+    wait: first?.wait ?? null,
     premiumPct: first?.premiumPct ?? null,
   };
 }

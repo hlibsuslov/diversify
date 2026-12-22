@@ -159,8 +159,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     { schema: { body: z.object({ chain: ChainKey.optional() }).default({}), response: { 200: z.object({ added: z.number() }) } } },
     async (req) => {
       const added = await app.catalog.syncLists(req.body.chain);
-      // Ranks only refresh when a day old; the on-chain reads behind them can take minutes, so they run on.
-      void app.catalog.syncRanks();
+      // Ranks only refresh when a day old, or when the last try failed; the on-chain reads behind them can take minutes, so they run on.
+      void app.catalog.syncRanks({ now: true });
       return { added };
     },
   );

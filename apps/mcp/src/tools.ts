@@ -634,7 +634,7 @@ function readTools(): Tool[] {
       name: "get_provider_status",
       title: "Outside providers",
       description:
-        "Health of the outside services the engine depends on: reference price sources for tokenized stocks (the issuer API, Pyth when configured) and each Solana RPC endpoint (host only). state: healthy, degraded (failing, still used), open (skipped until openUntil after repeated failures), disabled (not configured). For RPC endpoints also condition (healthy, degraded, rate_limited, access_denied, history_unavailable, offline) and what each kind of request does (read, history, transactions, send: ok, rate_limited, access_denied, unavailable, unknown), from recent answers; nothing is sent to check. access_denied means the owner has to fix the endpoint's configuration or key.",
+        "Health of the outside services the engine depends on: reference price sources for tokenized stocks (the issuer API, Pyth when configured) each Solana RPC endpoint (host only), and the lists the asset catalog is built from (kind catalog: CoinGecko, the stock issuers, the fund directory; degraded when a list has not been read whole for twice its normal interval, lastSuccessAt says since when). state: healthy, degraded (failing, still used), open (skipped until openUntil after repeated failures), disabled (not configured). For RPC endpoints also condition (healthy, degraded, rate_limited, access_denied, history_unavailable, offline) and what each kind of request does (read, history, transactions, send: ok, rate_limited, access_denied, unavailable, unknown), from recent answers; nothing is sent to check. access_denied means the owner has to fix the endpoint's configuration or key.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api }) {
@@ -642,7 +642,7 @@ function readTools(): Tool[] {
         const text = rows
           .map(
             (p) =>
-              `- ${p.kind} ${untrusted(p.label, 60)}: ${p.condition ?? p.state}${p.capabilities ? ` (read ${p.capabilities.read}, history ${p.capabilities.history}, transactions ${p.capabilities.transactions}, send ${p.capabilities.send})` : ""}${p.consecutiveFailures ? `, ${p.consecutiveFailures} failure(s) in a row` : ""}${p.openUntil ? `, skipped until ${p.openUntil}` : ""}${p.rateLimitedUntil ? `, rate limited until ${p.rateLimitedUntil}` : ""}${p.deniedMethods?.length ? `, denied: ${p.deniedMethods.join(", ")}` : ""}${p.lastError ? `; last error ${untrusted(p.lastError, 160)}` : ""}`,
+              `- ${p.kind} ${untrusted(p.label, 60)}: ${p.condition ?? p.state}${p.capabilities ? ` (read ${p.capabilities.read}, history ${p.capabilities.history}, transactions ${p.capabilities.transactions}, send ${p.capabilities.send})` : ""}${p.consecutiveFailures ? `, ${p.consecutiveFailures} failure(s) in a row` : ""}${p.openUntil ? `, ${p.kind === "catalog" ? "next try" : "skipped until"} ${p.openUntil}` : ""}${p.kind === "catalog" ? `, last read ${p.lastSuccessAt ?? "never"}` : ""}${p.rateLimitedUntil ? `, rate limited until ${p.rateLimitedUntil}` : ""}${p.deniedMethods?.length ? `, denied: ${p.deniedMethods.join(", ")}` : ""}${p.lastError ? `; last error ${untrusted(p.lastError, 160)}` : ""}`,
           )
           .join("\n");
         return { text: text || "No provider in use yet.", data: { providers: rows } };

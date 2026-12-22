@@ -133,9 +133,9 @@ function pageRows(page: number, size = 250) {
   return Array.from({ length: size }, (_, i) => market(`coin-${page}-${i}`, `c${i}`, (page - 1) * 250 + i + 1));
 }
 
-describe("fetchCoinGeckoTop", () => {
-  const listFor = (id: string, address: string) => [{ id, platforms: { ethereum: address } }];
+const listFor = (id: string, address: string) => [{ id, platforms: { ethereum: address } }];
 
+describe("fetchCoinGeckoTop", () => {
   it("reads four market pages of 250, then the platform list, one request at a time", async () => {
     const fetchMock = mockFetch((url) => {
       if (url.includes("/coins/markets")) return json(pageRows(Number(new URL(url).searchParams.get("page"))));
@@ -162,10 +162,18 @@ describe("fetchCoinGeckoTop", () => {
     expect(headersOf(2)["x-cg-demo-api-key"]).toBe("CG-demo");
   });
 
-  it("stops paging at a short page", async () => {
-    const fetchMock = mockFetch((url) => (url.includes("/coins/markets") ? json(pageRows(1, 120)) : json([])));
-    expect((await fetchCoinGeckoTop(FAST))?.assets).toEqual([]);
-    expect(requestedUrls(fetchMock)).toHaveLength(2);
+  it("a page a few rows short is read on; a page cut short is a failure, not the end of the ranking", async () => {
+    let size = 249;
+    const fetchMock = mockFetch((url) =>
+      url.includes("/coins/markets") ? json(pageRows(Number(new URL(url).searchParams.get("page")), size)) : json(listFor("coin-1-0", USDC_ETH_MIXED)),
+    );
+    expect((await fetchCoinGeckoTop(FAST))?.assets).toHaveLength(1);
+    expect(requestedUrls(fetchMock)).toHaveLength(5);
+
+    size = 120;
+    const { errors, onError } = errorCollector();
+    expect(await fetchCoinGeckoTop({ ...FAST, onError })).toBeNull();
+    expect(errors).toEqual(["coingecko-markets: only 120 rows on page 1"]);
   });
 
   it("retries HTTP 429 with back-off and then succeeds", async () => {
@@ -203,7 +211,7 @@ describe("fetchCoinGeckoTop", () => {
     expect(await fetchCoinGeckoTop({ ...FAST, onError })).toBeNull();
     expect(requestedUrls(fetchMock)).toHaveLength(1);
 
-    expect(errors).toEqual(["coingecko-markets: HTTP 500", "coingecko-list: HTTP 503", "coingecko-markets: only 10 rows returned"]);
+    expect(errors).toEqual(["coingecko-markets: HTTP 500", "coingecko-list: HTTP 503", "coingecko-markets: only 10 rows on page 1"]);
   });
 
   it("rejects a response that is not a JSON array", async () => {
@@ -267,7 +275,9 @@ describe("CoinGecko market figures", () => {
   });
 
   it("the ranking returns the quotes of the same pages", async () => {
-    mockFetch((url) => (url.includes("/coins/markets") ? json(pageRows(1).map((r) => ({ ...r, current_price: 2 }))) : json([])));
+    mockFetch((url) =>
+      url.includes("/coins/markets") ? json(pageRows(1).map((r) => ({ ...r, current_price: 2 }))) : json(listFor("coin-1-0", USDC_ETH_MIXED)),
+    );
     const top = await fetchCoinGeckoTop({ ...FAST, top: 250 });
     expect(top?.quotes.size).toBe(250);
   });
