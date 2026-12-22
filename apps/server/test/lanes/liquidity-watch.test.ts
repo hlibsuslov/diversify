@@ -851,9 +851,35 @@ describe("why a token isn't measured yet", () => {
   });
 
   it("a buy nobody has started for ten minutes (the emergency stop, a held wallet) doesn't hold the measuring", () => {
-    const due = (minutes: number) =>
-      ({ executionsByStatus: () => [{ status: "pending", nextAttemptAt: Date.now() - minutes * 60_000 }] }) as unknown as typeof app.store;
-    expect(buysDue(due(1))).toBe(true);
-    expect(buysDue(due(11))).toBe(false);
+    const { store } = app;
+    store.insertWallet({ id: "w", chain: "mock", address: "0xabc", label: "w", role: "deposit", secret: null });
+    // As the planner stores a fresh buy: no time of a next try yet.
+    const row = store.insertExecution({
+      kind: "auto_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: "w",
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: "0x01",
+      assetOut: "0x02",
+      amountIn: "1",
+      toAddress: null,
+      params: {},
+    })!;
+    const minutesAgo = (m: number) => Date.now() - m * 60_000;
+    const touched = (m: number) => store.db.prepare("UPDATE executions SET updated_at = ? WHERE id = ?").run(new Date(minutesAgo(m)).toISOString(), row.id);
+    expect(row.nextAttemptAt).toBe(0);
+    expect(buysDue(store)).toBe(true);
+    touched(11);
+    expect(buysDue(store)).toBe(false);
+    // A retry that has just come due was last written when it was put off.
+    store.updateExecution(row.id, { nextAttemptAt: minutesAgo(1) });
+    touched(30);
+    expect(buysDue(store)).toBe(true);
+    store.updateExecution(row.id, { nextAttemptAt: Date.now() + 60_000 });
+    expect(buysDue(store)).toBe(false);
   });
 });

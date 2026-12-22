@@ -41,14 +41,15 @@ export class NotInCatalogError extends Error {
  */
 const YIELD_MAX_MS = 120_000;
 const YIELD_STEP_MS = 3_000;
-/** A buy due this long that nobody started is held (the emergency stop, a transaction stuck on its wallet): it asks for no quotes. */
+/** A buy due and untouched this long is held (the emergency stop, a transaction stuck on its wallet): it asks for no quotes. A new buy has no
+ * time of a next try (0), so its wait counts from when it was last written. */
 const HELD_BUY_MS = 10 * 60_000;
 /** A real buy is due: pending and due now, or being quoted or simulated. */
 export function buysDue(store: Store): boolean {
   const now = Date.now();
   return store
     .executionsByStatus(["pending", "quoted", "simulated"])
-    .some((e) => e.status !== "pending" || (e.nextAttemptAt <= now && now - e.nextAttemptAt < HELD_BUY_MS));
+    .some((e) => e.status !== "pending" || (e.nextAttemptAt <= now && now - Math.max(e.nextAttemptAt, Date.parse(e.updatedAt)) < HELD_BUY_MS));
 }
 async function yieldToBuys(store: Store): Promise<void> {
   const until = Date.now() + YIELD_MAX_MS;
