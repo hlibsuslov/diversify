@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
+import { CHAINS, minBuyOf, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey, type MinBuy, type Token } from "@diversify/shared";
 import { programFailure, SwapSimulationError, type ProgramFailure } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
@@ -764,6 +764,10 @@ export class SolanaDriver implements ChainDriver {
 
   directSkipsVenues(): boolean {
     return this.chain === "solana" && this.orderVenue.settings().enabled;
+  }
+
+  minBuy(token: Pick<Token, "chain" | "stock">): MinBuy | null {
+    return this.directSkipsVenues() ? minBuyOf(token) : null;
   }
 
   /** USDC while the owner's order venue is on (mainnet): JupiterZ market makers quote stocks against it, never against USDT. */

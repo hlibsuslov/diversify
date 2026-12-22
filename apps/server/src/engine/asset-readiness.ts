@@ -58,13 +58,15 @@ const usd = (v: number) => `$${v >= 0.1 ? v.toFixed(2) : v.toPrecision(2)}`;
 /** Where a token's kept money stands against the smallest buy its strategy's mode plans, from the network fee as it is now. */
 function minimumOf(token: string, m: TokenMinimums): AssetMinimum {
   const reservedUsd = m.reservedUsd.get(token) ?? 0;
-  const missingUsd = m.economicUsd === null ? null : Math.max(0, m.economicUsd - reservedUsd);
+  const venueUsd = m.venueUsd?.get(token) ?? null;
+  const needUsd = m.economicUsd === null ? null : Math.max(m.economicUsd, venueUsd ?? 0);
+  const missingUsd = needUsd === null ? null : Math.max(0, needUsd - reservedUsd);
   let reason: string | null;
-  if (m.economicUsd === null) reason = m.note ?? "the network fee can't be told right now";
-  else if (missingUsd === 0 && reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it, enough for a buy of ${usd(m.economicUsd)}`;
-  else if (reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it; a buy needs ${usd(m.economicUsd)}, ${usd(missingUsd ?? 0)} more`;
-  else reason = `a buy of it needs ${usd(m.economicUsd)} (network fee within the strategy's limit)`;
-  return { technicalUsd: m.technicalUsd, economicUsd: m.economicUsd, reservedUsd, missingUsd, reason };
+  if (needUsd === null) reason = m.note ?? "the network fee can't be told right now";
+  else if (missingUsd === 0 && reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it, enough for a buy of ${usd(needUsd)}`;
+  else if (reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it; a buy needs ${usd(needUsd)}, ${usd(missingUsd ?? 0)} more`;
+  else reason = `a buy of it needs ${usd(needUsd)} (${needUsd === venueUsd ? "its venue's smallest order" : "network fee within the strategy's limit"})`;
+  return { technicalUsd: m.technicalUsd, economicUsd: needUsd, reservedUsd, missingUsd, reason };
 }
 
 export function strategyReadiness(
@@ -155,6 +157,12 @@ export function strategyReadiness(
     }
     if (planned?.rentWaits.includes(token)) {
       return { ...base, state: "needs_native", reason: "the wallet needs coin for this token's account rent", plannedUsd: null, nextCheckAt: null };
+    }
+    const slice = planned?.minimums?.get(token);
+    if (slice) {
+      const have = slice.haveUsd + (minimums?.reservedUsd.get(token) ?? 0);
+      const reason = `${usd(have)} of the ${usd(slice.needUsd)} its venue's smallest order needs: kept in the pot for it until then`;
+      return { ...base, state: "accumulating", reason, plannedUsd: null, nextCheckAt: null };
     }
     if (planned?.small?.includes(token)) {
       return {

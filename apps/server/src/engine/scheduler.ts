@@ -36,6 +36,7 @@ import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
+import { venueMinimum } from "./venue-minimum.ts";
 
 interface PotGroup {
   simulated: boolean;
@@ -44,6 +45,12 @@ interface PotGroup {
   /** USD of each asset; null when one of them has no price. */
   usdByAsset: Map<string, number> | null;
   usd: number | null;
+}
+
+/** How much of a buy a token's money makes up so far, USD. */
+export interface SliceWait {
+  haveUsd: number;
+  needUsd: number;
 }
 
 export interface BatchPlan {
@@ -89,6 +96,11 @@ export interface BatchPlan {
    * money stays in the pot, kept for the token, until what is kept is worth a buy.
    */
   small?: string[];
+  /**
+   * The legs of `small` that wait for the smallest order of the one venue that fills their token (engine/venue-minimum.ts): what is
+   * there for the token, this batch's share included, and what a buy needs, USD.
+   */
+  minimums?: Map<string, SliceWait>;
   /** Logical baskets: basket item → the alternative bought in its place while the item's own token is set aside. */
   substitutes?: Map<string, string>;
   /**
@@ -106,6 +118,8 @@ export interface TokenMinimums {
   reservedUsd: Map<string, number>;
   /** Why the minimums are not known, when they are not. */
   note: string | null;
+  /** Tokens whose buy has to reach the smallest order of their venue first (engine/venue-minimum.ts), USD. */
+  venueUsd?: Map<string, number>;
   /** The network fee of one buy, USD (the cheapest asset of the pot's); absent when unknown. */
   legFeeUsd?: number;
 }
@@ -454,9 +468,15 @@ export class BatchScheduler {
     const assets = new Set(open.map((c) => c.asset));
     const stable = STABLECOINS[s.chain]?.[0];
     if (assets.size === 0 && stable) assets.add(stable);
-    if (assets.size === 0) return { technicalUsd: null, economicUsd: null, reservedUsd, note: "no asset pays for buys here" };
+    const venueUsd = new Map<string, number>();
+    const active = safeActive(s, new Date());
+    for (const { token } of (active && laneBasket(this.store, s, active.basketId)?.items) || []) {
+      const need = this.venueNeed(s, token);
+      if (need !== null) venueUsd.set(token, need);
+    }
+    if (assets.size === 0) return { technicalUsd: null, economicUsd: null, reservedUsd, venueUsd, note: "no asset pays for buys here" };
     const fees = await this.assetFees(s, new Map([...assets].map((a) => [a, 0])));
-    if (typeof fees === "string") return { technicalUsd: null, economicUsd: null, reservedUsd, note: fees };
+    if (typeof fees === "string") return { technicalUsd: null, economicUsd: null, reservedUsd, venueUsd, note: fees };
     // The smallest buy any of the pot's assets can make: the cheapest network fee sets it.
     const smallest = (pct: number) => Math.max(s.minTradeUsd ?? 0, Math.min(...fees.map((f) => minBuyUsd(f.feeUsd, pct))));
     // A shared fee budget lets one buy pay up to its per-buy cap; the batch's own budget is checked over the basket (basketMinimum).
@@ -465,6 +485,7 @@ export class BatchScheduler {
       technicalUsd: smallest(pooled ? legFeePct(s) : s.maxFeePct),
       economicUsd: smallest(pooled ? legFeePct(s) : planFeePct(s)),
       reservedUsd,
+      venueUsd,
       note: null,
       legFeeUsd: Math.min(...fees.map((f) => f.feeUsd)),
     };
@@ -684,10 +705,11 @@ export class BatchScheduler {
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
     const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
     // A token the batch buys anyway takes its kept money along, in the assets the batch spends: no swap is added, the buy is only larger.
+    // Where legs aren't held for their fee, only a token with a venue's minimum has such money to take along.
+    const joining = typeof base === "string" ? [] : base.legs.filter((l) => !base.held.includes(l.token)).map((l) => l.token);
+    const joinTokens = holdsSmallLegs(s) ? joining : joining.filter((t) => this.venueNeed(s, t) !== null);
     const joins =
-      typeof base === "string" || !holdsSmallLegs(s)
-        ? null
-        : { tokens: new Set(base.legs.filter((l) => !base.held.includes(l.token)).map((l) => l.token)), assets: new Set(base.pot.keys()) };
+      typeof base === "string" || (!holdsSmallLegs(s) && joinTokens.length === 0) ? null : { tokens: new Set(joinTokens), assets: new Set(base.pot.keys()) };
     // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
     const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, basket.items, joins);
     const substitutes = new Map(typeof base === "string" ? [] : (base.substitutes ?? []));
@@ -710,7 +732,19 @@ export class BatchScheduler {
         const reason = `Waiting for the US market session: the pot's money is kept for ${who}; next check ${utcMinute(gate.nextCheckAt!)} UTC`;
         return this.because(s, reason, "market", { haveUsd: group.usd, at: gate.nextCheckAt!.toISOString() });
       }
-      return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
+      // Those whose money doesn't make up the smallest order of their venue yet: how much of it is there.
+      const growing = group.simulated ? [] : await this.growing(s, reservedAll, new Set(holds.map((h) => h.token)));
+      const first = growing[0];
+      if (first && growing.length === waiting.length) {
+        const list = growing.slice(0, 3).map((g) => g.text);
+        const more = growing.length > 3 ? `, and ${growing.length - 3} more` : "";
+        return this.because(s, `Accumulating for the smallest order of their venue: ${list.join(", ")}${more}`, "size", {
+          haveUsd: first.haveUsd,
+          needUsd: first.needUsd,
+        });
+      }
+      const why = [...holds, ...growing].map((h) => h.text);
+      return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${why.length ? ` (${why.join("; ")})` : ""}`;
     }
     const legOf = (token: string): Leg => ({
       token,
@@ -752,6 +786,27 @@ export class BatchScheduler {
       reserved: ready,
       substitutes,
     };
+  }
+
+  /** What a buy of a basket item has to reach first because of its venue's smallest order, USD; null when nothing holds it (engine/venue-minimum.ts). */
+  private venueNeed(s: StrategyRow, item: string, buyUsd = 0, converted = false): number | null {
+    return venueMinimum({ store: this.store, driver: this.chains.get(s.chain), health: this.health }, s, item, buyUsd, converted)?.needUsd ?? null;
+  }
+
+  /** The tokens whose kept money waits for their venue's smallest order, the one nearest to it first. A token set aside waits for its own reason. */
+  private async growing(s: StrategyRow, reserved: CreditRow[], setAside: Set<string>): Promise<(SliceWait & { token: string; text: string })[]> {
+    const out: (SliceWait & { token: string; text: string })[] = [];
+    for (const [token, credits] of this.byToken(reserved)) {
+      if (setAside.has(token)) continue;
+      const needUsd = this.venueNeed(s, token);
+      const pot = needUsd === null ? null : await this.potOf(s, credits, false);
+      if (needUsd === null || !pot?.usdByAsset) continue;
+      // Each asset is a swap of its own: the one nearest to the minimum is the one that gets there.
+      const haveUsd = Math.max(...pot.usdByAsset.values());
+      const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
+      out.push({ token, haveUsd, needUsd, text: `${symbol} ${usdText(haveUsd)} of ${usdText(needUsd)}` });
+    }
+    return out.sort((a, b) => b.haveUsd / b.needUsd - a.haveUsd / a.needUsd);
   }
 
   /** Whether the strategy's pricing policy lets a stock buy start now, from the clock alone (engine/pricing-policy.ts). */
@@ -798,8 +853,22 @@ export class BatchScheduler {
       const pot = await this.potOf(s, list, false);
       if (!pot.usdByAsset) continue;
       // Kept for a token whose buys were too small for the price check: it waits until what is kept reaches the size that passes.
-      const floorUsd = this.sizeFloor(s, bought);
+      const venueNeed = this.venueNeed(s, bought);
+      const floorUsd = venueNeed === null ? this.sizeFloor(s, bought) : null;
       if (floorUsd !== null && !joins?.tokens.has(token) && [...pot.usdByAsset.values()].reduce((a, b) => a + b, 0) < floorUsd) continue;
+      // Each asset is a swap of its own, so each has to make up the venue's smallest order, unless it joins a buy that does.
+      if (venueNeed !== null) {
+        const enough = ([asset, usd]: [string, number]) =>
+          (joins?.tokens.has(token) && joins.assets.has(asset)) ||
+          this.venueNeed(
+            s,
+            bought,
+            usd,
+            list.some((c) => c.asset === asset && c.convertedFrom),
+          ) === null;
+        pot.usdByAsset = new Map([...pot.usdByAsset].filter(enough));
+        if (pot.usdByAsset.size === 0) continue;
+      }
       const fees = await this.assetFees(s, pot.usdByAsset);
       if (typeof fees === "string") continue;
       const along = joins?.tokens.has(token) ? joins.assets : null;
@@ -879,6 +948,13 @@ export class BatchScheduler {
             basket.items.map((i) => i.token),
           )
         : null;
+    // Money kept for a token until its venue takes the order is that token's already: left out, catch-up would send it the same share again.
+    if (holdings && !group.simulated)
+      for (const c of this.potCredits(s)) {
+        if (c.reservedFor === null || c.simulated || this.venueNeed(s, c.reservedFor) === null) continue;
+        const kept = await this.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
+        if (kept !== null) holdings.set(c.reservedFor, (holdings.get(c.reservedFor) ?? 0) + kept);
+      }
 
     // Real money pays network fees, and every swap of the batch has to stay within maxFeePct of what it spends: no leg is
     // planned below the fee of a buy over that limit. A run the owner forces is held to it too. Simulated deposits pay no fees.
@@ -939,10 +1015,33 @@ export class BatchScheduler {
     // until its share reaches the size that check said would pass: asking again sooner only fails again.
     if (hold && batchUsd !== null) {
       legs = legs.map((l) => {
-        const floorUsd = this.sizeFloor(s, l.token);
+        const floorUsd = this.venueNeed(s, l.token) === null ? this.sizeFloor(s, l.token) : null;
         return floorUsd !== null && !l.small && (l.shareBps / 10_000) * batchUsd < floorUsd ? { ...l, small: true as const } : l;
       });
     }
+    // In every mode: a leg only one venue fills, below that venue's smallest order, keeps its share in the pot until it reaches it.
+    // Each asset the batch spends is a swap of its own. Marked again whenever the batch is split again.
+    const holdForVenue = (all: Leg[], spent: AssetFee[] | null): { legs: Leg[]; minimums: Map<string, SliceWait> } => {
+      const minimums = new Map<string, SliceWait>();
+      const marked = all.map((l) => {
+        if (l.small || l.token === CASH || exclude.has(l.token) || !spent) return l;
+        const parts = spent.map((f) => (l.shareBps / 10_000) * f.usd).filter((usd) => usd > 0);
+        const under = parts.flatMap((haveUsd) => {
+          const needUsd = this.venueNeed(s, substitutes.get(l.token) ?? l.token, haveUsd);
+          return needUsd === null ? [] : [{ haveUsd, needUsd }];
+        });
+        if (under.length === 0) return l;
+        minimums.set(
+          l.token,
+          under.reduce((a, b) => (b.haveUsd > a.haveUsd ? b : a)),
+        );
+        return { ...l, small: true as const };
+      });
+      return { legs: marked, minimums };
+    };
+    let spentNow = spendFees;
+    let minimums: Map<string, SliceWait>;
+    ({ legs, minimums } = holdForVenue(legs, spentNow));
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
       const reason = `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
@@ -974,10 +1073,11 @@ export class BatchScheduler {
           minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legPct)) || null,
           ...(budget !== undefined ? { maxLegs: Math.min(budget, input.maxLegs ?? budget) } : {}),
         };
-        const refilledLegs = splitBatch(refilled);
-        if (buyingOf(refilledLegs).length) {
+        const again = holdForVenue(splitBatch(refilled), rest);
+        if (buyingOf(again.legs).length) {
           input = refilled;
-          legs = refilledLegs;
+          spentNow = rest;
+          ({ legs, minimums } = again);
           gasTopUp = { asset: refill.asset, amount: refill.amount };
           refillFeeUsd = refill.feeUsd;
         }
@@ -993,6 +1093,11 @@ export class BatchScheduler {
       if (typeof fitted === "string") return fitted;
       ({ input, legs, rent: rentNative, waits: rentWaits } = fitted);
     }
+    // Legs left out for their rent may have been split again above, to the others.
+    if (rentWaits.length > 0) {
+      const unmarked = legs.map(({ small, ...l }): Leg => (small && !minimums.has(l.token) ? { ...l, small } : l));
+      ({ legs, minimums } = holdForVenue(unmarked, spentNow));
+    }
 
     // Stock legs buy only during the US session (tradingHours "market_hours"); the others buy as usual. Outside it the batch is
     // planned as always, and its stock legs become buys that may not start before the open: their share is spent on them, so the
@@ -1006,6 +1111,13 @@ export class BatchScheduler {
     const buying = legs.filter((l) => !held.includes(l.token));
     if (buying.length === 0) {
       const onlySmall = small.length > 0 && setAside.length === 0 && rentWaits.length === 0;
+      const nearest = [...minimums].sort(([, a], [, b]) => b.haveUsd / b.needUsd - a.haveUsd / a.needUsd)[0];
+      if (onlySmall && nearest && minimums.size === small.length) {
+        const [token, { haveUsd, needUsd }] = nearest;
+        const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
+        const reason = `Accumulating: ${potLabel} in the pot; the largest share, ${symbol}, is ${usdText(haveUsd)} of the ${usdText(needUsd)} its venue's smallest order needs`;
+        return this.because(s, reason, "size", { haveUsd, needUsd });
+      }
       if (onlySmall) {
         const reason = `Accumulating: ${potLabel} in the pot, the share of each token is below the smallest buy (${usdText(input.minLegUsd ?? 0)}, network fee within ${feePct}%); it stays in the pot until the shares are worth a buy`;
         // The pot at which its largest share is worth a buy.
@@ -1065,6 +1177,7 @@ export class BatchScheduler {
       held,
       reserved: new Map(),
       small,
+      ...(minimums.size ? { minimums } : {}),
       substitutes: new Map([...substitutes].filter(([item]) => legs.some((l) => l.token === item))),
       // What the legs bought now may pay together: feePct of what they spend (held legs keep their money and their budget for later).
       ...(pooled && batchUsd !== null
@@ -1451,9 +1564,11 @@ export class BatchScheduler {
           depositId: null,
           asset,
           amount: amount.toString(),
-          note: plan.small?.includes(token)
-            ? `Kept for ${symbol}: its share is below the smallest buy worth its network fee`
-            : `Kept for ${symbol}: it can't be bought right now`,
+          note: plan.minimums?.has(token)
+            ? `Kept for ${symbol}: its share is below the ${usdText(plan.minimums.get(token)!.needUsd)} its venue's smallest order needs`
+            : plan.small?.includes(token)
+              ? `Kept for ${symbol}: its share is below the smallest buy worth its network fee`
+              : `Kept for ${symbol}: it can't be bought right now`,
           simulated: group.simulated,
           reservedFor: token,
           sourceBatchId: batchId,

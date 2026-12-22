@@ -1,4 +1,4 @@
-import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
+import type { ChainKey, ChainKind, DexId, MinBuy, Token } from "@diversify/shared";
 import type { ProgramFailure } from "./solana/program-error.ts";
 
 /**
@@ -74,6 +74,8 @@ export interface ChainDriver {
    * transactions are not proven to pay a third party). A buy that may fall back to forwarding then compares both.
    */
   directSkipsVenues?(): boolean;
+  /** The smallest order the token's own venue takes, while that venue is on (Solana: Ondo at the order venue). Null: none applies. */
+  minBuy?(token: Pick<Token, "chain" | "stock">): MinBuy | null;
   /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
    * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a

@@ -296,6 +296,13 @@ describe("choosing the order venue", () => {
     });
   });
 
+  it("names Ondo's smallest order only while the venue is on, on mainnet", () => {
+    const ondo = { chain: "solana" as const, stock: { provider: "ondo" } as never };
+    expect(venueDriver().minBuy(ondo)).toMatchObject({ usd: 1, venue: "jupiter-order" });
+    expect(venueDriver().minBuy({ ...ondo, stock: null })).toBeNull();
+    expect(driver().minBuy(ondo)).toBeNull();
+  });
+
   it("validates the request before asking either route", async () => {
     at(USDC_SOL);
     network({ c: USDC_SOL });

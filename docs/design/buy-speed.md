@@ -1,7 +1,7 @@
 # Buy speed: the next step (design, awaits the owner)
 
-Status: proposal, 2026-12-18; step 1 (options 0 and 1) built 2026-12-19, see "Reading the measurement". Options 2–4 are not
-built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
+Status: proposal, 2026-12-18; step 1 (options 0 and 1) built 2026-12-19, see "Reading the measurement"; fewer requests and a sooner
+look at a sent transaction built 2026-12-22, see "What one buy asks Jupiter". Options 2–4 are not built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
 
 ## Problem, in numbers
 
@@ -114,6 +114,43 @@ The phases, `tick`, `retry` and `other` add up to `total` for one transaction; m
 
 Limits: in memory, so an execution that ends after a restart is not measured; only Solana's RPC pool and Jupiter report waits
 (EVM RPC waits fall into the phase they happen in); a buy that ends without confirming is not logged.
+
+## What one buy asks Jupiter (built 2026-12-22)
+
+Production medians before (68 buys, 61 forwards): 10.9 s of pacing per buy, about five requests at 2.1 s; 4.5 s between polls per buy and
+again per forward; a forward 8.3 s. Prices come from other sources and cost Jupiter nothing.
+
+| request | before | now |
+|---|---|---|
+| ordinary quote | 1 | 1, always fresh for the buy that is signed |
+| order venue, to compare | 1 for every quote | 0 for a coin whose ordinary quote already pays our own fresh price within the venue's margin; else 1. A stock is always compared, because its pools may be off its share price. A refusal is remembered per pair: 6 h for the asset it takes or its smallest order, 10 min after two answers without a fill. When the ordinary route fails, the venue is asked in spite of missed fills |
+| both again, the quote being over 5 s old after the fee estimate | 1 to 2 | 0: the fee is estimated before the quote |
+| the same ordinary quote again, to compare the venue for a direct delivery or a refused stock | 1 | 0 while it is under 5 s old |
+| swap build | 1 | 1 |
+| network fee estimate (a quote and a build) | 2 per 30 s | the same. The price per compute unit belongs to the route: with a quote 2 minutes old it read 74k where a fresh one read 272k, so a longer reuse would understate the fee |
+| risk analysis over a day old (a search and a sell quote) | 2 to 3, in front of the buy | 0: made after the batch. It never decided a buy |
+| the liquidity measurer, in the background | order venue asked in nobody's name for every quote, always refused | not asked: 15 instead of 25 requests for a coin, 30 instead of 55 for a stock (5 sizes). This was the "Winning quote has no transaction" in the log at night |
+
+Measured with a simulated clock, a fake Jupiter (250 ms) and a fake chain that lands a transaction in 2.6 to 4.2 s: 16 coins and their
+16 forwards (`apps/server/test/solana/buy-speed.test.ts`). "Old analyses" is the state production is in at each day's first batch.
+
+| | batch | Jupiter requests per buy | pacing per buy | buy | forward |
+|---|---|---|---|---|---|
+| no key, before | 273 s | 4.38 | 4.0 s | 9.8 s | 5.4 s |
+| no key, now | 192 s | 2.50 | 1.9 s | 6.8 s | 4.4 s |
+| no key, old analyses, before | 358 s | 6.88 | 9.5 s | 14.1 s | 5.4 s |
+| no key, old analyses, now | 192 s | 2.50 | 1.9 s | 6.8 s | 4.4 s |
+| key, before | 205 s | 3.50 | 1.9 s | 7.8 s | 5.4 s |
+| key, now | 167 s | 2.38 | 0.8 s | 5.8 s | 4.4 s |
+| key, old analyses, before | 244 s | 5.63 | 4.5 s | 10.1 s | 5.4 s |
+| key, old analyses, now | 167 s | 2.38 | 0.8 s | 5.8 s | 4.4 s |
+
+A stock the order venue may fill still costs that request, so a basket of stocks gains less. The requests that are left are the floor: a
+fresh quote, a build and the fee.
+
+A Solana transaction in flight is looked at every 500 ms for its first 15 s, shared by all wallets, then at the normal tick. In the run
+above that is 731 requests instead of 485, at most 70 in 10 s and 32 of one method; a public node allows 100 and 40. The resend interval
+and the expiry checks are unchanged, and a failed look still waits 5 s.
 
 ## Connections hints (built: option 1, without the link from a rate-limited batch)
 

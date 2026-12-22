@@ -52,6 +52,7 @@ import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
+import { venueMinimum } from "./venue-minimum.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
@@ -631,7 +632,9 @@ export class Executor {
       // The live market refused the whole buy although the measurement said it fits (ADR 0008): the next proven size down.
       (e.params.smallerSlice === true ? smallerSliceUsd(measured, usdIn, limitPct) : null);
     if (cap === null) return null;
-    if (strategy.maxFeePct === null) return cap;
+    // A slice under the smallest order of the only venue that fills the token would be refused there.
+    const venueUsd = venueMinimum({ store: this.store, driver, health: this.health }, strategy, assetOut, cap)?.needUsd ?? 0;
+    if (strategy.maxFeePct === null) return Math.max(cap, venueUsd) < usdIn ? Math.max(cap, venueUsd) : null;
     // A buy of a shared fee budget keeps its allowance, up to the most one buy's fee may be of it.
     const feePct = typeof e.params.feeAllowanceUsd === "number" ? legFeePct(strategy) : strategy.maxFeePct;
     const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, {
@@ -643,7 +646,7 @@ export class Executor {
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee + BigInt(e.feeNative ?? "0")).catch(() => null);
     if (feeUsd === null) return null;
     // Up to the next cent: a floor rounded down would put the fee a hair over the limit.
-    const cut = Math.max(cap, Math.ceil((100 * feeUsd * 100) / feePct) / 100);
+    const cut = Math.max(cap, venueUsd, Math.ceil((100 * feeUsd * 100) / feePct) / 100);
     return cut < usdIn ? cut : null;
   }
 
