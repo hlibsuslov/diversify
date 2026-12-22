@@ -37,6 +37,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **A stock's alternative must be the same share**: another company's token is refused, and one saved before is no longer bought in its
+  place; the log says which to remove. Known look-alikes are refused in baskets, new strategies, manual buys and conversions.
+- **One odd answer of an issuer's list changes nothing known**: no mass halt, no renamed shares, no second address without a second source.
 - **Two companies with one ticker are never offered for each other** (Air Liquide and Arteris both read `AIP`): a share is told by its ISIN,
   and one listed outside the US can't be added to a basket until its exchange's hours are known. Baskets that hold one keep buying it.
   Tokens an issuer only takes back count as halted, PAXG on Solana counts as Paxos' own, and decimals are read on chain.
