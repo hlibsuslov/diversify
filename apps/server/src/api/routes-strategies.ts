@@ -163,6 +163,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     }
   };
 
+  const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
+
   /**
    * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
    * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
@@ -197,6 +199,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           "bad_destination",
           `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${names.join(" and ")}`,
           "Add the address in the destination settings, or set the destination to hold.",
+          { missingAddressOn: chain },
         );
       }
       // A lane can outlive its chain being turned off here: its address is checked all the same, without the chain's driver, so
@@ -225,7 +228,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const existing = app.store.getBasket(req.params.id);
     if (!existing) throw new HttpError(404, "not_found", "Basket not found");
     if (existing.chain !== req.body.chain && usedBy(req.params.id).length)
-      throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change");
+      throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change", null, { strategies: namesOf(usedBy(req.params.id)) });
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
     const checked = await validateBasket(req.body);
@@ -237,8 +240,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // and what it owes its lanes goes with its pot.
         if (isClosed(s)) continue;
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
-        assertDeliveryFamilies(s);
-        ensureLanes(s);
+        try {
+          assertDeliveryFamilies(s);
+          ensureLanes(s);
+        } catch (err) {
+          // The basket is being saved, so the refusal says which strategy it comes from.
+          if (err instanceof HttpError) err.about = { ...err.about, strategies: namesOf([s]) };
+          throw err;
+        }
         // A chain the basket no longer touches no longer waits for the money owed to it.
         releaseStrandedReservations(app.store, s);
       }

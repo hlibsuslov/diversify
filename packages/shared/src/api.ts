@@ -1724,8 +1724,16 @@ export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: A
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 
+/** What a refusal is about when that is not what was being saved: a basket is refused because of a strategy that uses it. */
+export const ErrorAbout = z.object({
+  strategies: z.array(z.object({ id: Id, name: z.string() })).optional(),
+  /** The strategy sends on what it buys and has no address for what it would buy on this chain. */
+  missingAddressOn: ChainKey.optional(),
+});
+export type ErrorAbout = z.infer<typeof ErrorAbout>;
+
 /** Every error the API answers: a stable code, a message, and (when there is one) what the caller can do about it. */
-export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional() });
+export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional(), about: ErrorAbout.optional() });
 
 // ---------- Non-custodial vaults (connect a wallet instead of handing over keys) ----------
 

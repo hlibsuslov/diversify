@@ -101,6 +101,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         "lane_wallet",
         "This wallet is a chain of a strategy with a basket on several chains: its money and history are on it",
         "Disable the wallet instead.",
+        { strategies: app.store.strategiesOnWallet(w.id).map(({ id, name }) => ({ id, name })) },
       );
     app.store.deleteWallet(w.id);
     app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);

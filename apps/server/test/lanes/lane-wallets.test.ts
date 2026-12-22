@@ -251,9 +251,10 @@ describe("the wallet of a lane", () => {
     ]);
     const s = await makeStrategy(rig, eth.id, basket.id);
     const bscWallet = s.lanes[1]?.walletId ?? "";
-    const res = await rig.call<{ error: string }>("DELETE", `/api/wallets/${bscWallet}`);
+    const res = await rig.call<{ error: string; about?: unknown }>("DELETE", `/api/wallets/${bscWallet}`);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("lane_wallet");
+    expect(res.body.about).toEqual({ strategies: [{ id: s.id, name: s.name }] });
     expect(rig.app.store.getWallet(bscWallet)).not.toBeNull();
   });
 
