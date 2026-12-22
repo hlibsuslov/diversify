@@ -11,6 +11,7 @@ import { loadConfig } from "../src/config.ts";
 import { leasesOf } from "../src/db/lease-store.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import type { WalletRow } from "../src/db/store.ts";
+import { addScanGap, dismissScanGap, scanGapId, scanGaps } from "../src/engine/scan-gaps.ts";
 import { freeWallets } from "../src/engine/wallet-pool.ts";
 import { ABANDON, PASSWORD } from "./vault/helpers.ts";
 
@@ -239,6 +240,18 @@ describe("when a wallet is free", () => {
   });
 });
 
+it("a wallet with money or blocks no record explains is not free until the owner has settled it", async () => {
+  const a = await open("A");
+  await close(a);
+  const gap = { walletId: a.walletId, from: "1", to: "9", at: 1, above: [{ asset: mUSD, amount: "5" }], unclear: [] };
+  addScanGap(app.store, gap);
+  expect(freeWallets(app.store, "mock")).toEqual([]);
+  expect((await use(a.walletId)).state).toBe("settling");
+  expect((await open("B")).walletId).not.toBe(a.walletId);
+  dismissScanGap(app.store, scanGapId(gap, mUSD));
+  expect(freeWallets(app.store, "mock").map((w) => w.id)).toEqual([a.walletId]);
+});
+
 describe("where money is on its way to", () => {
   it("the recipient of a withdrawal, a forward or a move that has not ended is not free", async () => {
     const [a, b] = [await open("A"), await open("B")];
@@ -424,6 +437,12 @@ describe("whose deposit it is", () => {
     await scan();
     expect(pot(b)).toBe(0n);
     expect(warnings().map((e) => e.message)).toEqual([expect.stringContaining("before 'B' got its address")]);
+    // The owner uses part of the balance, then turns it off and on: what is left of that deposit is not one it missed.
+    expect((await call("POST", `/api/strategies/${b.id}/fund`, { asset: mUSD, amount: "1000000", runNow: false })).status).toBe(200);
+    await call("PATCH", `/api/strategies/${b.id}`, { enabled: false });
+    await call("PATCH", `/api/strategies/${b.id}`, { enabled: true });
+    expect(pot(b)).toBe(usd(1));
+    expect(scanGaps(app.store)).toEqual([]);
   });
 
   it("goes by block times when the chain can't be asked for its head", async () => {

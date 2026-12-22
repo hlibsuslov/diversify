@@ -207,7 +207,7 @@ export function creditMissedDeposits(
       const deposit = store.getDeposit(id);
       if (!deposit) continue;
       if (deposit.detectedAt <= (lastFromBalance(store, wallet.id, deposit.asset) ?? "")) {
-        if (!takesDeposit(store, s, wallet, deposit) || store.depositCredits(id).some((c) => c.strategyId === s.id)) continue;
+        if (!takesDeposit(store, s, wallet, deposit, deposit) || store.depositCredits(id).some((c) => c.strategyId === s.id)) continue;
         const key = `${wallet.id}:${deposit.asset}`;
         const before = left.get(key) ?? { walletId: wallet.id, asset: deposit.asset, amount: 0n, count: 0 };
         left.set(key, { ...before, amount: before.amount + BigInt(deposit.amount), count: before.count + 1 });
