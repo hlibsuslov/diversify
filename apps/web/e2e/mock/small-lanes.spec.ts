@@ -26,6 +26,20 @@ test("a chain without its fee coin says so on its row, with how much to add and 
   await fits(dialog);
 });
 
+test("a pot too small to buy says what to send and where, once its chain can pay the fees", async ({ page }) => {
+  const line = t("strategies.wait.topUp", { amount: "16.17", coin: "USDC", chain: "BNB Chain" });
+  const dialog = await open(page, "small,gas");
+  const bsc = dialog.getByRole("listitem").filter({ has: page.getByText("BNB Chain", { exact: true }) });
+  await expect(bsc.getByText(line)).toBeVisible();
+  await expect(bsc.getByRole("button", { name: t("explorer.copyAddress"), exact: true })).toHaveCount(1);
+  await fits(dialog);
+
+  // Without BNB the deposit would buy nothing: only the fee coin is asked for.
+  const empty = await open(page, "small");
+  await expect(empty.getByText(t("strategies.lanes.gas", { symbol: "BNB", amount: "0.005" }))).toBeVisible();
+  await expect(empty.getByText(line)).toHaveCount(0);
+});
+
 test("some of the coin but not enough is not said to be none", async ({ page }) => {
   const dialog = await open(page, "lowgas");
   const lanes = dialog.getByRole("region", { name: t("strategies.lanes.title") });

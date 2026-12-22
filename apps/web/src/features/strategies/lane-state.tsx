@@ -1,4 +1,4 @@
-import { CHAINS, formatUnits, type Basket, type ChainKey, type LaneWait, type Strategy, type StrategyLane } from "@diversify/shared";
+import { CHAINS, formatUnits, type Basket, type ChainKey, type LaneWait, type Strategy, type StrategyLane, type TopUp } from "@diversify/shared";
 import { CircleAlertIcon } from "lucide-react";
 import { Fragment } from "react";
 import { ChainIcon } from "@/components/common/chain-icon";
@@ -57,26 +57,30 @@ export function OwedLine({ wait, chain, showSource, movesOn }: { wait: LaneWait;
 
 /**
  * A chain short of the coin its fees are paid in, said on its own row: how much to add and where. Nothing while the balance is
- * unread or the read failed, since then nothing is known about it.
+ * unread or the read failed, since then nothing is known about it. A pot that needs a deposit says so here too: not while the chain has
+ * no fee coin at all, since that deposit would buy nothing, and with one address button for both.
  */
-function LaneGas({ lane, tokens, forwarding }: { lane: StrategyLane; tokens: number; forwarding: boolean }) {
+function LaneNeeds({ lane, tokens, forwarding, topUp }: { lane: StrategyLane; tokens: number; forwarding: boolean; topUp: TopUp | null }) {
   const t = useT();
   const gas = useWalletGas(lane.walletId);
-  if (!gas.data) return null;
+  if (!gas.data) return topUp && <TopUpLine topUp={topUp} />;
   const { have, short } = feeNeed(lane.chain, gas.data, tokens, forwarding);
-  if (short === 0n) return null;
+  if (short === 0n) return topUp && <TopUpLine topUp={topUp} />;
   const { nativeSymbol: symbol, nativeDecimals } = CHAINS[lane.chain as ChainKey];
   const amount = formatUnits(short, nativeDecimals, 4);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-      <p className="flex min-w-0 flex-1 basis-48 items-start gap-1.5 text-xs font-medium">
-        <CircleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
-        {t(have === 0n ? "strategies.lanes.gas" : "strategies.lanes.gasLow", { symbol, amount })}
-      </p>
-      <CopyTextButton value={lane.address} size="default" variant="outline">
-        {t("explorer.copyAddress")}
-      </CopyTextButton>
-    </div>
+    <>
+      {topUp && have > 0n && <TopUpLine topUp={topUp} copy={false} />}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <p className="flex min-w-0 flex-1 basis-48 items-start gap-1.5 text-xs font-medium">
+          <CircleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          {t(have === 0n ? "strategies.lanes.gas" : "strategies.lanes.gasLow", { symbol, amount })}
+        </p>
+        <CopyTextButton value={lane.address} size="default" variant="outline">
+          {t("explorer.copyAddress")}
+        </CopyTextButton>
+      </div>
+    </>
   );
 }
 
@@ -124,7 +128,6 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
                 />
               )}
               {held && <p className="text-xs text-muted-foreground tabular-nums">{held.text}</p>}
-              {lane.topUp && <TopUpLine topUp={lane.topUp} />}
               <LaneTransit
                 strategyId={strategy.id}
                 chain={lane.chain}
@@ -134,7 +137,7 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
               {(lane.cashUsd ?? 0) > 0 && (
                 <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.cash", { usd: formatUsd(lane.cashUsd) })}</p>
               )}
-              {wallet && <LaneGas lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} />}
+              {wallet && <LaneNeeds lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} topUp={lane.topUp ?? null} />}
               {lane.owed.map((wait) => (
                 <Fragment key={`${wait.from.chain}:${wait.from.coin}`}>
                   <OwedLine wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
