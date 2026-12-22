@@ -1,10 +1,18 @@
-import type { BridgeState, ChainKey } from "@diversify/shared";
+import { NATIVE, type BridgeState, type ChainKey } from "@diversify/shared";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { conversionFor } from "./conversion.ts";
 import { type BatchUse, type LaneMove, piecesOf, type Share } from "./deposit-split.ts";
 import { ACTIVE, batchCashKept } from "./reconcile.ts";
 import { isPotFunded, potAmount, spendState, unbackedAmount } from "./settlement.ts";
-import { committedFeeOf, committedOf, withdrawChangeKey, withdrawFeeChangeKey, withdrawFeeReturnKey, withdrawReturnKey } from "./withdrawals.ts";
+import {
+  committedFeeOf,
+  committedOf,
+  withdrawChangeKey,
+  withdrawFeeChangeKey,
+  withdrawFeeRefundKey,
+  withdrawFeeReturnKey,
+  withdrawReturnKey,
+} from "./withdrawals.ts";
 
 /**
  * What finally happened to money a deposit brought: a buy that didn't go through gives its money back as a new credit, a transfer arrives
@@ -18,7 +26,7 @@ export interface MoneyTrail {
   /** What a batch did with the money it took in one asset. */
   batch(batchId: string, asset: string): BatchUse;
   transfer(transferId: string): LaneMove | null;
-  /** What became of a credit a withdrawal took only a part of; null for one it took whole. */
+  /** What became of a credit a withdrawal took, where some of it came back; null when all of it went. */
   withdrawn(creditId: string): Share[] | null;
 }
 
@@ -52,7 +60,8 @@ const REACHED = `WITH RECURSIVE seen(id, batch) AS (
     UNION SELECT n.id, n.batch_id FROM seen s JOIN credits n ON n.transferred_from = substr(s.batch, 6) WHERE s.batch LIKE 'lane:%'
     UNION SELECT n.id, n.batch_id FROM seen s JOIN credits n ON n.source_execution_id IN (
       'withdraw-change:' || substr(s.batch, instr(s.batch, ':') + 1), 'withdraw-return:' || substr(s.batch, instr(s.batch, ':') + 1),
-      'withdraw-fee-change:' || substr(s.batch, instr(s.batch, ':') + 1), 'withdraw-fee-return:' || substr(s.batch, instr(s.batch, ':') + 1)
+      'withdraw-fee-change:' || substr(s.batch, instr(s.batch, ':') + 1), 'withdraw-fee-return:' || substr(s.batch, instr(s.batch, ':') + 1),
+      'withdraw-fee-refund:' || substr(s.batch, instr(s.batch, ':') + 1)
     ) WHERE s.batch LIKE 'withdraw%'
   )
   SELECT c.id, c.amount, c.asset, w.chain, c.wallet_id, c.batch_id, c.reserved_for_lane, c.source_execution_id, c.source_batch_id, c.converted_from,
@@ -61,6 +70,7 @@ const REACHED = `WITH RECURSIVE seen(id, batch) AS (
 
 export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTrail {
   const credits = store.db.prepare(REACHED).all(JSON.stringify(depositIds)) as unknown as TrailCredit[];
+  const byId = new Map(credits.map((c) => [c.id, c]));
   const bySource = new Map(credits.flatMap((c) => (c.source_execution_id ? [[c.source_execution_id, c] as const] : [])));
   const byConversion = new Map(credits.flatMap((c) => (c.converted_from ? [[c.converted_from, c] as const] : [])));
   const byTransfer = new Map(credits.flatMap((c) => (c.transferred_from ? [[c.transferred_from, c] as const] : [])));
@@ -89,12 +99,18 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
     ).map((o) => [o.id, o]),
   );
   const partials = new Map<string, { used: bigint; change?: TrailCredit; back?: TrailCredit }>();
-  for (const e of store.executionsByIds(idsOf("withdraw")))
+  /** What a withdrawal didn't need of the coin it kept for its fee, given back as one credit, and all the coin it took. */
+  const refunds = new Map<string, { back: TrailCredit; pool: bigint }>();
+  for (const e of store.executionsByIds(idsOf("withdraw"))) {
+    const back = bySource.get(withdrawFeeRefundKey(e.id));
+    const coin = e.assetIn === NATIVE ? committedOf(e) : committedFeeOf(e);
+    if (back && coin) refunds.set(e.id, { back, pool: BigInt(coin.amount) });
     for (const [take, change, back] of [
       [committedOf(e), withdrawChangeKey(e.id), withdrawReturnKey(e.id)],
       [committedFeeOf(e), withdrawFeeChangeKey(e.id), withdrawFeeReturnKey(e.id)],
     ] as const)
       if (take?.partial) partials.set(take.partial.creditId, { used: BigInt(take.partial.used), change: bySource.get(change), back: bySource.get(back) });
+  }
 
   const lost = (amount: bigint): Share => ({ status: "untraced", amount });
 
@@ -111,9 +127,16 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
     );
     const open = c.batch_id === null;
     const fate = pieces.map((p) => (open && (p.status === "scheduled" || p.status === "held") ? { ...p, status: stillOpen } : p));
-    fates.set(c.id, fate);
-    return fate;
+    const out = merged(fate);
+    fates.set(c.id, out);
+    return out;
   };
+  /** One share per outcome: money that goes round many times would otherwise double its shares each time. */
+  const merged = (shares: readonly Share[]): Share[] =>
+    [...grouped(shares, (s) => `${s.status}:${s.chain ?? ""}:${s.asks ?? ""}:${s.reason ?? ""}`).values()].map((same) => ({
+      ...same[0]!,
+      amount: same.reduce((n, s) => n + s.amount, 0n),
+    }));
   const times = (fate: Share[], amount: bigint): Share[] => fate.map((s) => ({ ...s, amount: s.amount * amount }));
 
   const uses = new Map<string, BatchUse>();
@@ -127,7 +150,7 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
       for (const e of buys.get(key) ?? []) shares.push(...buyShares(e));
       const kept = cash.get(batchId)?.get(asset);
       if (kept) shares.push({ status: "cash", amount: kept * WHOLE });
-      const use = { spent: (spent.get(key) ?? 0n) * WHOLE, returned: 0n, shares };
+      const use = { spent: (spent.get(key) ?? 0n) * WHOLE, returned: 0n, shares: merged(shares) };
       uses.set(key, use);
       return use;
     },
@@ -141,10 +164,18 @@ export function moneyTrail(store: Store, depositIds: readonly string[]): MoneyTr
     },
     withdrawn(creditId) {
       const p = partials.get(creditId);
-      if (!p?.change) return null;
+      const c = byId.get(creditId);
+      const refund = c?.asset === NATIVE && c.batch_id ? refunds.get(c.batch_id.slice(c.batch_id.indexOf(":") + 1)) : undefined;
+      if (!p?.change && !refund) return null;
+      const used = p?.change ? p.used : BigInt(c!.amount);
+      const { pool, back } = refund ?? { pool: 1n, back: undefined };
+      // Every credit that paid shares in the refund, in proportion; all in units of the pool, so nothing is rounded.
+      const over = BigInt(back?.amount ?? "0");
       return [
-        ...(p.back ? times(fateOf(p.back, "returned"), p.used) : [{ status: "withdrawn" as const, amount: p.used * WHOLE }]),
-        ...times(fateOf(p.change, "returned"), BigInt(p.change.amount)),
+        ...(p?.back
+          ? times(fateOf(p.back, "returned"), used * pool)
+          : [{ status: "withdrawn" as const, amount: used * (pool - over) * WHOLE }, ...(back ? times(fateOf(back, "returned"), used * over) : [])]),
+        ...(p?.change ? times(fateOf(p.change, "returned"), BigInt(p.change.amount) * pool) : []),
       ];
     },
   };

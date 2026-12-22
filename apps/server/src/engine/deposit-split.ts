@@ -50,7 +50,7 @@ export interface SplitContext {
   transfer(transferId: string): LaneMove | null;
   /** What a batch did with the money it took, in the deposit's coin. */
   returned(batchId: string): BatchUse;
-  /** What became of a credit a withdrawal took only a part of; null for one it took whole. */
+  /** What became of a credit a withdrawal took, where some of it came back; null when all of it went. */
   withdrawn?(creditId: string): Share[] | null;
   /** Why money owed to `chain` waits where it landed (the lane state's own words). */
   heldReason(chain: ChainKey): string | null;

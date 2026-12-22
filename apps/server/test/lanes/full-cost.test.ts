@@ -104,11 +104,14 @@ describe("a lane transfer", () => {
     expect(store().getKv(`lane-waits:${s.id}`)).toMatchObject({
       [Object.keys(store().getKv<object>(`lane-waits:${s.id}`)!)[0]!]: { wait: { code: "fee", costUsd: expect.closeTo(0.086, 5) } },
     });
-    gasUsd = 0.05;
+    gasUsd = 0.05; // fits, but not with the room a signature needs over a floating base fee: it would never be signed
+    clock += 11 * 60_000;
+    expect(await funder().tick()).toMatchObject([{ outcome: "waiting", reason: expect.stringMatching(/too close/) }]);
+    gasUsd = 0.03;
     clock += 11 * 60_000;
     expect(await funder().tick()).toMatchObject([{ outcome: "started" }]);
-    expect(listBridgeOps(store())[0]?.plan.lane?.quote.networkFeeUsd).toBeCloseTo(0.05, 9);
-    expect(listBridgeOps(store())[0]?.plan.lane?.quote).toMatchObject({ costUsd: expect.closeTo(0.066, 5), costPct: expect.closeTo(0.4125, 3) });
+    expect(listBridgeOps(store())[0]?.plan.lane?.quote.networkFeeUsd).toBeCloseTo(0.03, 9);
+    expect(listBridgeOps(store())[0]?.plan.lane?.quote).toMatchObject({ costUsd: expect.closeTo(0.046, 5), costPct: expect.closeTo(0.2875, 3) });
   });
 
   it("asks for no quote while the network fee can't be read: unknown is not free", async () => {
@@ -118,6 +121,16 @@ describe("a lane transfer", () => {
     vi.mocked(w.rig.app.prices.valueUsd).mockResolvedValue(1);
     const broken = { get: () => ({ estimateSwapFee: () => Promise.reject(new Error("rpc")) }) } as never;
     expect(await originGas({ chains: broken, prices: w.rig.app.prices }, "ethereum", ethUsdc())).toBeNull();
+  });
+
+  it("isn't started when the smallest deposit that counts was raised while the quote was read", async () => {
+    relay.during = () => void store().db.prepare("UPDATE strategies SET config = json_set(config, '$.minDepositUsd', 100) WHERE id = ?").run(w.strategy.id);
+    expect(await funder().tick()).toMatchObject([{ outcome: "waiting", reason: expect.stringMatching(/smallest deposit/) }]);
+    expect(listBridgeOps(store())).toHaveLength(0);
+    relay.during = null;
+    clock += 11 * 60_000;
+    await funder().tick();
+    expect(listBridgeOps(store())).toHaveLength(0); // set aside as too small
   });
 
   it("is never costed at a price that is old or zero", async () => {
@@ -154,9 +167,17 @@ describe("a lane transfer", () => {
     const adapter = new RelayBridgeAdapter({ store: store(), chains: w.rig.app.chains, client: relay, prices: w.rig.app.prices, now: () => clock });
     const tx = await adapter.nextSourceTx(op, { source: w.eth.address, dest: w.bsc.address } as never);
     expect(fresh).toEqual([{ fresh: true }]);
-    // 8 cents less the quote's 1.6 are 3,200 of the stub's units at 3 cents per 1,500; the deposit needs 1,000 of them.
+    // 8 cents less the quote's 1.6 are 3,200 of the stub's units at 3 cents per 1,500; the deposit will need room for twice its 1,000.
     expect(tx).toMatchObject({ label: "approve" });
-    expect(Number(tx?.maxFee)).toBeCloseTo(2_200, -2);
+    expect(Number(tx?.maxFee)).toBeCloseTo(1_200, -2);
+    // A quote without an approval (the allowance is there already) leaves the deposit all of it.
+    const bare = { ...op, plan: { ...op.plan, lane: { ...op.plan.lane!, quote: { ...op.plan.lane!.quote } } } };
+    const q = structuredClone(bare.plan.lane.quote.raw) as RelayQuote;
+    q.steps = q.steps.filter((s) => s.id !== "approve");
+    bare.plan.lane.quote.raw = q;
+    const deposit = await adapter.nextSourceTx(bare, { source: w.eth.address, dest: w.bsc.address } as never);
+    expect(deposit).toMatchObject({ label: "deposit" });
+    expect(Number(deposit?.maxFee)).toBeCloseTo(3_200, -2);
   });
 
   it("can't be approved by the owner over the limit either; a fee that can't be read keeps the proposal", async () => {

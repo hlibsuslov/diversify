@@ -617,6 +617,9 @@ describe("Solana origin: one deposit instruction", () => {
     refused(await run(f, (q) => budget([3, ...u64(50_000_000)])(q)), "priority_fee");
     refused(await run(f, (q) => budget([3, ...u64(60_000_000)])(q), { maxPriorityLamports: 10_000_000 }), "priority_fee", /allowed maximum/);
     expect((await run(f, (q) => budget([3, ...u64(50_000_000)])(q), { maxPriorityLamports: 10_000_000_000, maxFeePct: 99 })).ok).toBe(true);
+    // 100,000.1 lamports are paid as 100,001: over a cap of 100,000.
+    const over = (q: RelayQuote) => (budget([2, ...u32(100_000)])(q), budget([3, ...u64(1_000_001)])(q));
+    refused(await run(f, over, { maxPriorityLamports: 100_000 }), "priority_fee");
     refused(await run(f, budget([1, ...u32(256 * 1024)])), "unexpected_instruction", /only a limit and a price/);
     refused(await run(f, budget([4, ...u32(64_000)])), "unexpected_instruction");
     refused(await run(f, budget([])), "unexpected_instruction");

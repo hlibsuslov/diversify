@@ -183,6 +183,25 @@ describe("a withdrawal cancelled after the netting", () => {
   });
 });
 
+describe("a cancelled withdrawal of a part of free money", () => {
+  it("puts the credit back whole, with its deposit, when it was freed earlier (released:<lane>)", async () => {
+    w = await directWorld({ solBps: 0, bnbBps: 10_000 });
+    w.deposit("sol", 10);
+    store().db.prepare("UPDATE credits SET reserved_for_lane = 'released:bsc' WHERE strategy_id = ?").run(w.strategy.id);
+    const before = store().db.prepare("SELECT * FROM credits").all();
+    const { id } = queueWithdrawal(store(), w.rig.app.bus, w.sol, {
+      asset: stable("solana", "USDT"),
+      amount: "4000000",
+      to: store().getWallet(w.spare[0]!)!.address,
+      mode: "paper",
+      committed: 4_000_000n,
+    });
+    store().db.prepare("UPDATE executions SET status = 'cancelled' WHERE id = ?").run(id);
+    settleUnspent(store(), store().getExecution(id)!, "cancelled");
+    expect(store().db.prepare("SELECT * FROM credits").all()).toEqual(before);
+  });
+});
+
 describe("the funder's round", () => {
   it("nets before it asks for any quote, with moves between chains off for everyone too, but not under the emergency stop", async () => {
     w = await directWorld({ solBps: 5_000, bnbBps: 5_000 });

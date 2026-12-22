@@ -4,7 +4,7 @@ import type { PriceService } from "./prices.ts";
 
 export interface OriginGasDeps {
   chains: { get(chain: ChainKey): ChainDriver };
-  prices: Pick<PriceService, "limitValueUsd">;
+  prices: Pick<PriceService, "limitValueUsd" | "limitGoodUntil">;
 }
 
 /** What a lane transfer's transactions cost on the chain they leave, by our own estimate. */
@@ -12,10 +12,18 @@ export interface OriginGas {
   usd: number;
   /** What one whole coin of the chain is worth, USD: above zero and read lately (limitValueUsd). */
   coinUsd: number;
+  /** For how long that price still counts, ms. */
+  priceLeftMs: number;
   /** The two transactions apart, in the coin's base units; the approval is 0 where the chain has none. */
   approval: bigint;
   deposit: bigint;
 }
+
+/**
+ * How many times the estimate the limit must have room for before anything is signed: where the base fee floats, a transaction carries a
+ * ceiling of about twice it (chains/evm/fees.ts) and is never signed with less.
+ */
+export const signingRoom = (chain: ChainKey): 1 | 2 => (chain === "ethereum" ? 2 : 1);
 
 /**
  * The approval (where the chain has one) and the deposit, at the level they are signed with. A Relay deposit is one token transfer into
@@ -32,7 +40,13 @@ export async function originGas(deps: OriginGasDeps, chain: ChainKey, asset: str
     const coin = 10n ** BigInt(CHAINS[chain].nativeDecimals);
     const coinUsd = await deps.prices.limitValueUsd(chain, NATIVE, coin);
     if (coinUsd === null || !(coinUsd > 0)) return null;
-    return { usd: (Number(deposit + approval) / Number(coin)) * coinUsd, coinUsd, approval, deposit };
+    return {
+      usd: (Number(deposit + approval) / Number(coin)) * coinUsd,
+      coinUsd,
+      priceLeftMs: deps.prices.limitGoodUntil(chain, NATIVE) - Date.now(),
+      approval,
+      deposit,
+    };
   } catch {
     return null;
   }

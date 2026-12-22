@@ -43,7 +43,16 @@ import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
-import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, cappedFees, feesFor, loadFeeSnapshot } from "./fees.ts";
+import {
+  FEE_CACHE_MS,
+  NATIVE_TRANSFER_GAS,
+  TOKEN_TRANSFER_GAS,
+  TYPICAL_APPROVAL_GAS,
+  TYPICAL_SWAP_GAS,
+  assertUnderCeiling,
+  feesFor,
+  loadFeeSnapshot,
+} from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
@@ -703,8 +712,8 @@ export class EvmDriver implements ChainDriver {
       return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
     };
     const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
-    const market = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
-    const fees = opts?.maxFee === undefined ? market : cappedFees(market, opts.maxFee / gas);
+    const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
+    if (opts?.maxFee !== undefined) assertUnderCeiling(fees, opts.maxFee / gas);
     opts?.beforeSign?.();
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };
