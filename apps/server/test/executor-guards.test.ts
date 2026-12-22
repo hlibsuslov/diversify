@@ -1106,6 +1106,43 @@ describe("executor guards on the simulator chain", () => {
       }
     });
 
+    describe("a token whose analysis is over a day old", () => {
+      const stale = (token: string, ageMs = 25 * 3_600_000) =>
+        app.store.setTokenRisk("mock", token, { level: "low", flags: [], checkedAt: new Date(Date.now() - ageMs).toISOString() });
+      const loopOf = () => {
+        const { store, chains, vault, bus, prices, catalog, config } = app;
+        return new Executor({ store, chains, vault, bus, prices, catalog, config });
+      };
+
+      it("is bought first and analysed again once no buy waits: the flags never decide a buy", async () => {
+        const w = await wallet();
+        const e = queue(w);
+        const token = e.assetOut!;
+        stale(token);
+        const analyze = vi.spyOn(app.catalog, "analyze");
+        const loop = loopOf();
+        await loop.tick(); // sent
+        expect(analyze).not.toHaveBeenCalled();
+        await loop.tick(); // confirmed
+        expect(app.store.getExecution(e.id)!.status).toBe("confirmed");
+        for (let i = 0; i < 4; i++) await loop.tick();
+        await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(Date.now() - Date.parse(app.store.getToken("mock", token)!.risk!.checkedAt)).toBeLessThan(60_000));
+        await loop.tick();
+        expect(analyze).toHaveBeenCalledTimes(1);
+      });
+
+      it("gets fresh market data before the buy when the strategy asks for a minimum of liquidity", async () => {
+        const w = await wallet();
+        const s = await strategy(w, { minLiquidityUsd: 1 });
+        const e = queue(w, { strategyId: s.id, kind: "auto_buy" });
+        stale(e.assetOut!);
+        const refresh = vi.spyOn(app.catalog, "refreshMarket");
+        await loopOf().tick();
+        expect(refresh).toHaveBeenCalledWith("mock", [e.assetOut]);
+      });
+    });
+
     describe("on a chain that names its own pace (Solana)", () => {
       const quickLoop = () => {
         Object.defineProperty(app.chains.mock, "pollMs", { value: 500, configurable: true });

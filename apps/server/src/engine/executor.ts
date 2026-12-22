@@ -161,6 +161,9 @@ export class Executor {
   private stopped = true;
   /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
   private hurry = false;
+  /** Tokens bought on an analysis over a day old: analysed again, one at a time, once no buy waits. */
+  private toAnalyze = new Map<string, { chain: ChainKey; asset: string }>();
+  private analyzing = false;
   /** Transactions just sent on a chain with its own pace: looked at between two ticks (execution id → until when, and how often). */
   private watched = new Map<string, { until: number; everyMs: number }>();
   /** Where each execution's time goes (measurement only, step-timing.ts). */
@@ -304,6 +307,7 @@ export class Executor {
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
     }
+    if (due.length === 0 && held.size === 0) this.analyzeNext();
     const jobs: Promise<void>[] = [];
     for (const [walletId, e] of firstPerWallet) {
       if (this.busy.has(walletId)) continue;
@@ -311,6 +315,20 @@ export class Executor {
       jobs.push(this.step(e).finally(() => this.busy.delete(walletId)));
     }
     await Promise.all(jobs);
+  }
+
+  private analyzeNext(): void {
+    const [next] = this.toAnalyze;
+    if (this.analyzing || !next) return;
+    const [key, { chain, asset }] = next;
+    this.toAnalyze.delete(key);
+    this.analyzing = true;
+    // A failure leaves the old analysis; the token's next buy asks for it again.
+    void withRpcPriority(3, () => this.catalog.analyze(chain, asset))
+      .catch(() => undefined)
+      .finally(() => {
+        this.analyzing = false;
+      });
   }
 
   /** Runs one execution until it is terminal or waiting on the chain. For tests and manual actions. */
@@ -811,11 +829,18 @@ export class Executor {
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
 
-    // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
-    // keeps the market data (liquidity, price) the guards below rely on from going stale.
+    // The token's risk flags are stored for the owner to read; they never stop a buy. So an old analysis (two to three requests of
+    // Jupiter's queue on Solana) is made again after the buys; only the market data a guard below relies on is refreshed first.
     const token = assetOut === NATIVE ? null : await this.catalog.ensure(e.chain, assetOut);
-    const analysisAge = token?.risk ? Date.now() - Date.parse(token.risk.checkedAt) : Infinity;
-    const checked = token && analysisAge > ANALYSIS_MAX_AGE_MS ? await this.catalog.analyze(e.chain, assetOut).catch(() => token) : token;
+    let checked = token;
+    if (token && !token.risk) checked = await this.catalog.analyze(e.chain, assetOut).catch(() => token);
+    else if (token?.risk && Date.now() - Date.parse(token.risk.checkedAt) > ANALYSIS_MAX_AGE_MS) {
+      this.toAnalyze.set(`${e.chain}:${assetOut}`, { chain: e.chain, asset: assetOut });
+      if (!isTopUp && strategy && strategy.minLiquidityUsd !== null) {
+        await this.catalog.refreshMarket(e.chain, [assetOut]).catch(() => undefined);
+        checked = this.store.getToken(e.chain, assetOut) ?? token;
+      }
+    }
 
     const slippageBps = strategy?.slippageBps ?? Number(e.params.slippageBps ?? 100);
     const dex = strategy?.dex ?? (e.params.dex as string | undefined) ?? "auto";
