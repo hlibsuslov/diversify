@@ -12,7 +12,8 @@ import { WeightBar } from "@/features/baskets/weight-bar";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
-import { MoveForMe, SendRows } from "./send-amounts";
+import { BasketSameCompany } from "@/features/baskets/same-company";
+import { MoveForMe, SEND_SIZE, SendRows } from "./send-amounts";
 import { RotationNote } from "./rotation-timeline";
 import { CATCH_UP_ORDER, catchUpPreset, minDepositValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Decision, Reveal } from "./step-section";
@@ -109,6 +110,7 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange, sends 
               />
             )}
             {sends && !(creating && draft.laneTransfers) && <SendRows basket={selected} minDepositUsd={minDepositValue(draft)} />}
+            {creating && <BasketSameCompany basket={selected} batchUsd={SEND_SIZE} />}
             {creating && selected && laneShares(selected).length > 1 && (
               <MoveForMe basket={selected} checked={draft.laneTransfers} onChange={(laneTransfers) => onChange({ laneTransfers })} />
             )}

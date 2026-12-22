@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useBasketFacts } from "./facts";
-import { type Actions, BasketActions, Chains, pct, Problem, Symbol, usersText } from "./parts";
+import { type Actions, BasketActions, Chains, pct, Problem, AssetName, usersText } from "./parts";
 
 const TOP = 6;
 
@@ -32,7 +32,7 @@ function Column({ basket, ...actions }: Actions & { basket: Basket }) {
         {shown.map((a) => (
           <li key={a.address} className="grid grid-cols-[7rem_1fr_3rem] items-center gap-3">
             <span className={cn(a.issue === "costly" && "text-warning", a.issue && a.issue !== "costly" && "text-destructive")}>
-              <Symbol a={a} />
+              <AssetName a={a} />
             </span>
             <span aria-hidden="true" className="h-1.5 rounded-full bg-primary/60" style={{ width: `${(a.bps / most) * 100}%` }} />
             <span className="text-right text-muted-foreground tabular-nums">{pct(a.bps)}</span>

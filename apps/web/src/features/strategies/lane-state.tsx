@@ -1,5 +1,6 @@
 import { CHAINS, formatUnits, type Basket, type ChainKey, type LaneWait, type Strategy, type StrategyLane } from "@diversify/shared";
 import { CircleAlertIcon } from "lucide-react";
+import { Fragment } from "react";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { Progress } from "@/components/ui/progress";
@@ -8,6 +9,7 @@ import { useSettings } from "@/hooks/use-settings";
 import { useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { FeeChoices } from "./fee-choices";
 import { laneMoveGate } from "./lane-gate";
 import { LaneTransit } from "./lane-transit";
 import { owedKind, tokensPerChain } from "./lane-model";
@@ -131,7 +133,10 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
               )}
               {wallet && <LaneGas lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} />}
               {lane.owed.map((wait) => (
-                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
+                <Fragment key={`${wait.from.chain}:${wait.from.coin}`}>
+                  <OwedLine wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
+                  {movesOn && <FeeChoices strategy={strategy} chain={lane.chain} wait={wait} />}
+                </Fragment>
               ))}
             </li>
           );

@@ -31,7 +31,7 @@ export function Mix({ assets, className }: { assets: AssetFact[]; className?: st
   );
 }
 
-export function Symbol({ a }: { a: AssetFact }) {
+export function AssetName({ a }: { a: AssetFact }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       {a.address !== CASH && <TokenIcon chain={a.chain} asset={a.address} symbol={a.symbol} size="xs" />}

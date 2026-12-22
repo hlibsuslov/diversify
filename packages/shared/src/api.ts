@@ -1036,7 +1036,8 @@ export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);
 /**
  * A deposit over every strategy that took from it, USD. taken: what they took of it, less than the deposit when their shares are;
  * bought: confirmed buys only; buying: held by buys not confirmed yet; waiting: for the next buy or a move, moving included;
- * kept: the stablecoin share; needsYou: a stopped transfer, or one waiting for approval. What was set aside, withdrawn or closed
+ * kept: the stablecoin share; needsYou: a stopped transfer, one waiting for approval, or a failed buy nobody can
+ * tell the end of; untraced: the books don't say where it went. What was set aside, withdrawn or closed
  * out is in taken alone.
  */
 export const DepositSummary = z.object({
@@ -1046,6 +1047,7 @@ export const DepositSummary = z.object({
   waitingUsd: z.number(),
   keptUsd: z.number(),
   needsYouUsd: z.number(),
+  untracedUsd: z.number(),
 });
 export type DepositSummary = z.infer<typeof DepositSummary>;
 
@@ -1077,7 +1079,9 @@ export type Deposit = z.infer<typeof Deposit>;
  * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
  * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
  * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed; withdrawn: sent off the wallet by a
- * withdrawal the owner confirmed with the master password (ADR 0006).
+ * withdrawal the owner confirmed with the master password (ADR 0006); unsettled: a buy ended and nobody can tell whether its swap landed,
+ * so the owner checks it; untraced: the books don't say where it went on to. Money is followed to its end: what a buy gave back and a later
+ * buy spent is bought, and returned, arrived and refunded are said only of money still where that left it.
  */
 export const DepositPartStatus = z.enum([
   "scheduled",
@@ -1087,12 +1091,14 @@ export const DepositPartStatus = z.enum([
   "held",
   "in_transit",
   "stopped",
+  "unsettled",
   "arrived",
   "refunded",
   "cash",
   "ignored",
   "closed",
   "withdrawn",
+  "untraced",
 ]);
 export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
 

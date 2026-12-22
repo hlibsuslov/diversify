@@ -22,7 +22,7 @@ test("a chain without its fee coin says so on its row, with how much to add and 
   await expect(row("BNB Chain")).toContainText(t("strategies.lanes.gas", { symbol: "BNB", amount: "0.005" }));
   await expect(row("BNB Chain").getByRole("button", { name: t("explorer.copyAddress") })).toBeVisible();
   await expect(row("Solana").getByRole("button", { name: t("explorer.copyAddress") })).toHaveCount(0);
-  await expect(row("BNB Chain")).toContainText(t("strategies.lanes.waitingBelow", { have: "$3.00", need: "$5.80" }));
+  await expect(row("BNB Chain")).toContainText(t("strategies.wait.feeWhy", { usd: "$3.00", cost: "$0.03", costPct: "0.96%", pct: "0.5%" }));
   await fits(dialog);
 });
 
@@ -46,4 +46,19 @@ test("next buy preview: one closed row for each chain, which opens to the whole 
   await page.keyboard.press("Enter");
   await expect(buys).toBeVisible();
   await fits(dialog);
+});
+
+test("a sum the fee limit holds says why and offers the three ways out", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/strategies?mock=small");
+  await page.getByRole("button", { name: "Gold and Visa across chains", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Gold and Visa across chains" });
+  await expect(dialog.getByText(t("strategies.wait.feeWhy", { usd: "$3.00", cost: "$0.03", costPct: "0.96%", pct: "0.5%" }))).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t("strategies.feeWait.send", { chain: "BNB Chain" }) })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t("strategies.feeWait.spend", { chain: "Solana" }) })).toBeVisible();
+  await dialog.getByRole("link", { name: t("strategies.feeWait.raise", { pct: "1.0%" }) }).press("Enter");
+  const field = page.locator("#cc-fee");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("1");
+  await expect(page.getByText(t("settings.crossChain.maxFeeFor", { pct: "1.0%", usd: "$3.00" }))).toBeVisible();
 });

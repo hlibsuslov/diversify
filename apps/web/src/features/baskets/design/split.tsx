@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatPct, formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useBasketFacts } from "./facts";
-import { type Actions, BasketActions, Chains, chainLabel, issueText, Mix, pct, Problem, Symbol } from "./parts";
+import { type Actions, BasketActions, Chains, chainLabel, issueText, Mix, pct, Problem, AssetName } from "./parts";
 
 function Item({ basket, selected, onSelect }: { basket: Basket; selected: boolean; onSelect: () => void }) {
   const f = useBasketFacts(basket);
@@ -83,7 +83,7 @@ function Detail({ basket, ...actions }: Actions & { basket: Basket }) {
             <TableRow key={a.address}>
               <TableCell>
                 <span className="flex flex-col">
-                  <Symbol a={a} />
+                  <AssetName a={a} />
                   {a.issue && <span className={cn("text-xs", a.issue === "costly" ? "text-warning" : "text-destructive")}>{issueText(a)}</span>}
                 </span>
               </TableCell>

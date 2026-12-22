@@ -5,7 +5,7 @@ import type { Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useBasketFacts } from "./facts";
-import { type Actions, BasketActions, Chains, Mix, pct, Problem, Symbol, usersText } from "./parts";
+import { type Actions, BasketActions, Chains, Mix, pct, Problem, AssetName, usersText } from "./parts";
 
 const COLUMNS = "xl:grid-cols-[minmax(13rem,1fr)_minmax(16rem,2fr)_minmax(9rem,0.9fr)_minmax(10rem,1fr)_4.5rem]";
 const TOP = 4;
@@ -33,7 +33,7 @@ function Row({ basket, ...actions }: Actions & { basket: Basket }) {
           <p className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs">
             {f.assets.slice(0, TOP).map((a) => (
               <span key={a.address} className="inline-flex items-center gap-1.5">
-                <Symbol a={a} />
+                <AssetName a={a} />
                 <span className="text-muted-foreground tabular-nums">{pct(a.bps)}</span>
               </span>
             ))}
@@ -62,7 +62,7 @@ function Row({ basket, ...actions }: Actions & { basket: Basket }) {
                 a.issue && a.issue !== "costly" && "text-destructive",
               )}
             >
-              <Symbol a={a} />
+              <AssetName a={a} />
               <span className="tabular-nums">{pct(a.bps)}</span>
             </li>
           ))}
