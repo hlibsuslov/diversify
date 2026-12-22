@@ -1,4 +1,5 @@
 import { destinationOn, NATIVE } from "@diversify/shared";
+import { receivedAsset } from "../chains/solana/balances.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import { sameAddress } from "./delivery.ts";
 import { isClosed } from "./lifecycle.ts";
@@ -26,7 +27,7 @@ export function undeliveredBuys(store: Store): { buy: ExecutionRow; certain: boo
 
 function untouched(store: Store, buy: ExecutionRow): boolean {
   // The coin pays network fees, so some of it always leaves.
-  if (buy.assetOut === NATIVE) return false;
+  if (receivedAsset(buy.assetOut!) === NATIVE) return false;
   const at = { wallet: buy.walletId, asset: buy.assetOut!, since: buy.createdAt };
   const any = (sql: string, more = {}) => store.db.prepare(sql).get({ ...at, ...more }) !== undefined;
   return !(

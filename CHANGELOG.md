@@ -14,6 +14,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - `DIVERSIFY_PARALLEL_LEGS`: up to four buys of one batch run at a time. Each claims its money, fee and rent before it asks for a price.
 - `DIVERSIFY_SWEEP`: up to six bought tokens go to your address in one transaction. A token that can't go with others goes alone.
 
+### Fixed (SOL in a Solana basket)
+
+- A basket's SOL is bought and sent on as SOL. Every such buy was refused before signing ("Simulation returned 0 below the minimum"):
+  the swap pays plain SOL, and the check looked for wrapped SOL.
+
 ### Fixed (money at the edges)
 
 - A buy that is sent on to an address can't lose that transfer any more: it is recorded together with the buy, and a restart creates one

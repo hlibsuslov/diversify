@@ -77,7 +77,7 @@ import {
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, receivedAsset, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
@@ -842,7 +842,8 @@ export class SolanaDriver implements ChainDriver {
    * least `minAdvantageBps` more (or the pinned route has none, as for Ondo tokens) and its transaction passed the order guard. The
    * order is for a buy that stays on the wallet: direct delivery keeps the pinned route, whose transactions are proven for it.
    */
-  async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+  async quote(asked: SwapQuoteRequest): Promise<SwapQuote> {
+    const req = { ...asked, assetOut: receivedAsset(asked.assetOut) };
     const venue = this.orderVenue.settings();
     // Jupiter refuses an order for a wallet nobody holds ("Winning quote has no transaction", every token tried 2026-12-22): not asked.
     const cantOrder = req.directDelivery === true || req.wallet === QUOTE_ONLY_WALLET.solana || req.excludeVenues?.includes(ORDER_VENUE) === true;
@@ -1918,7 +1919,8 @@ export class SolanaDriver implements ChainDriver {
       } else {
         const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
         const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
-        amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
+        const asset = signed.order || shape?.kind === "swap" ? receivedAsset(watch.asset) : watch.asset;
+        amountOut = receivedAmount(tx.meta, watch.owner, asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
         // A token sent to someone else: what the payer lost beyond the fee is the rent of the recipient's token account it opened. It left
         // the wallet like the fee, so it is counted with it (a withdrawal's fee settlement must not give it back as unspent).
         const transferOnly =

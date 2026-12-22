@@ -60,6 +60,8 @@ export interface SpeedOptions {
   landsAfterMs?: (n: number) => number;
   /** How long one Jupiter request takes, in ms. */
   jupiterMs?: number;
+  /** The first token is SOL, held in the basket as wrapped SOL: its swap pays the wallet's lamports, as Jupiter's does (wrapAndUnwrapSol). */
+  sol?: boolean;
   /** Money of an earlier batch too small for a buy, kept for a token: the scheduler looks at it every 5 s. */
   kept?: boolean;
   /** Token accounts of the wallet, with the deposit scan running beside the batch, and what the node takes a second before it answers 429. */
@@ -88,6 +90,7 @@ export interface SpeedResult {
 }
 
 export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
+  const tokenAt = (i: number) => (o.sol && i === 0 ? WSOL : tokenOf(i));
   const dir = mkdtempSync(join(tmpdir(), "diversify-speed-"));
   const turn = setImmediate;
   const realTurns = async (n: number) => {
@@ -210,6 +213,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         return { spend: mint, spent: amount, gain: mint, gained: amount, owner: COLD, swap: false };
       });
   };
+  const lamportsOf = (m: { gain: string; gained: bigint }) => (m.gain === WSOL ? Number(m.gained) : 0);
   const messageOf = (raw: string) => Buffer.from(getTransactionDecoder().decode(getBase64Encoder().encode(raw)).messageBytes).toString("base64");
   const rpc = {
     getBalance: () => rpcContext(LAMPORTS),
@@ -243,7 +247,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     getSlot: () => 10 + Math.floor(Date.now() / 400),
     getTransaction: ([s]: unknown[]) => chain.get(s as string)?.tx ?? null,
   };
-  const mints = new Set(Array.from({ length: o.buys }, (_, i) => tokenOf(i)));
+  const mints = new Set(Array.from({ length: o.buys }, (_, i) => tokenAt(i)));
   const sent: string[] = [];
 
   const net = mockNetwork({
@@ -271,9 +275,9 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         const result = m?.swap
           ? simulation({
               preBalances: [LAMPORTS],
-              postBalances: [LAMPORTS - 5_000],
+              postBalances: [LAMPORTS - 5_000 + lamportsOf(m)],
               preTokenBalances: [tokenEntry(1, m.spend, wallet, held)],
-              postTokenBalances: [tokenEntry(1, m.spend, wallet, held - m.spent), tokenEntry(2, m.gain, wallet, m.gained)],
+              postTokenBalances: [tokenEntry(1, m.spend, wallet, held - m.spent), ...(m.gain === WSOL ? [] : [tokenEntry(2, m.gain, wallet, m.gained)])],
             })
           : simulation();
         return json({ jsonrpc: "2.0", id: body.id, result });
@@ -307,11 +311,11 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
                 err: null,
                 fee: 5_000,
                 preBalances: keys.map((_, i) => (i === 0 ? LAMPORTS : 0)),
-                postBalances: keys.map((_, i) => (i === 0 ? LAMPORTS - 5_000 : 0)),
+                postBalances: keys.map((_, i) => (i === 0 ? LAMPORTS - 5_000 + all.reduce((n, m) => n + lamportsOf(m), 0) : 0)),
                 preTokenBalances: all.map((m, i) => tokenEntry(1 + i * 2, m.spend, wallet, before(m.spend))),
                 postTokenBalances: all.flatMap((m, i) => [
                   tokenEntry(1 + i * 2, m.spend, wallet, before(m.spend) - m.spent),
-                  tokenEntry(2 + i * 2, m.gain, m.owner, m.gained),
+                  ...(m.gain === WSOL ? [] : [tokenEntry(2 + i * 2, m.gain, m.owner, m.gained)]),
                 ]),
                 innerInstructions: [],
                 logMessages: [],
@@ -387,12 +391,12 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     app.store.setTokenRisk("solana", address, { level: "low", flags: [], checkedAt: analysed });
   };
   seed(USDC, "USDC");
-  for (let i = 0; i < o.buys; i++) seed(tokenOf(i), `T${i}`);
+  for (let i = 0; i < o.buys; i++) seed(tokenAt(i), `T${i}`);
   const basket = await post<{ id: string }>("/api/baskets", {
     name: "Speed",
     chain: "solana",
     items: Array.from({ length: o.buys }, (_, i) => ({
-      token: tokenOf(i),
+      token: tokenAt(i),
       weightBps: Math.floor(10_000 / o.buys) + (i === 0 ? 10_000 - o.buys * Math.floor(10_000 / o.buys) : 0),
     })),
   });
