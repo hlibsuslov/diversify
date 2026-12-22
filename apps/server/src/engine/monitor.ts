@@ -451,7 +451,7 @@ export class DepositMonitor {
     const move = result.unchecked && openMoveOn(this.store, wallet.id);
     if (move)
       throw new WaitsForMove(
-        `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. Finish or settle the transfer, or add a node that keeps older blocks.`,
+        `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.`,
       );
     const nextProbe = result.probe ?? null;
     if (result.behind)

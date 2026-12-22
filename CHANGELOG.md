@@ -23,7 +23,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A strategy turned on after its wallet's balance was used by hand no longer credits the deposits that money came from a second time.
   What is left of them is shown in the Books window until you use or dismiss it.
 - While a move between chains is unfinished, the scan of its wallets does not skip blocks nobody can read: the Books window names the
-  wallet and asks you to finish or settle the transfer first.
+  wallet; if the transfer has stopped, mark it as lost, and what did arrive is listed there.
 - A strategy turned on, or money claimed, while a one-time run is being prepared can no longer have the same money counted twice.
 
 ### Fixed (moves between chains, after the last review)

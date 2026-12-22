@@ -401,6 +401,30 @@ describe("nodes that serve logs in different ways", () => {
     expect(credited()).toBe(6n * E18);
   });
 
+  it("a range once cut down is tried in full again after an hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let narrow = true;
+      const [rpc] = await start((p) => logsOf(KEPT, narrow ? 10n : 5_000n)(p));
+      wallet();
+      const costs = async () => {
+        world.head += 40n;
+        const before = asked(rpc!);
+        await tick();
+        return asked(rpc!) - before;
+      };
+      await tick();
+      await costs();
+      narrow = false;
+      expect(await costs()).toBeGreaterThan(1);
+      vi.setSystemTime(Date.now() + 61 * 60_000);
+      expect(await costs()).toBe(1);
+      expect(position()).toBe(world.head - 15n);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a narrow node past its history is read in bounded steps, and every block it has is read", async () => {
     const [rpc] = await start(logsOf(20_000n, 50n));
     wallet();
@@ -564,6 +588,48 @@ describe("the wallet's balance, while deposits are unread", () => {
     const scans = vi.spyOn(app.chains.get("bsc"), "scanDeposits");
     for (let i = 0; i < 3; i++) expect((await fund(s.id, "max")).status).toBe(409);
     expect(scans).not.toHaveBeenCalled();
+  });
+
+  describe("when the node's logs are a block behind its own head", () => {
+    // publicnode, word for word: 10 of 60 reads at the head on 2026-12-22.
+    const behind = () => new RpcError(`block range extends beyond current head block: requested ${world.head}, head ${world.head - 1n}`, -32602);
+    let lags = 0;
+    const lagging =
+      (full: boolean): RpcHandler =>
+      (p) => {
+        if (BigInt((p[0] as { toBlock: Hex }).toBlock) === world.head && lags-- > 0) throw behind();
+        return logsOf(KEPT, 5_000n, full)(p);
+      };
+
+    it.each([false, true])("it is asked again, and a scan still costs one log request (every token: %s)", async (full) => {
+      const [rpc] = await start(lagging(full), refusesLogs);
+      wallet();
+      const s = strategy();
+      arrive(world.head - 100n, 7n);
+      await tick();
+      world.head += 40n;
+      await tick();
+      for (let i = 0; i < 3; i++) {
+        lags = 1;
+        expect((await fund(s.id, "1")).status).toBe(200);
+      }
+      world.head += 44n;
+      const before = asked(rpc!);
+      await tick();
+      expect(asked(rpc!) - before).toBe(1);
+    });
+
+    it("the next one is asked while it stays behind", async () => {
+      const [first] = await start(lagging(false), logsOf(KEPT));
+      wallet();
+      const s = strategy();
+      arrive(world.head - 100n, 7n);
+      await tick();
+      lags = 1_000;
+      expect((await fund(s.id, "1")).status).toBe(200);
+      expect(lags).toBeLessThan(1_000);
+      expect(asked(first!)).toBeGreaterThan(0);
+    });
   });
 
   it("a refusal has the wallet read at once, so an idle wallet's next try goes through", async () => {
@@ -848,6 +914,21 @@ describe("a wallet further behind than the nodes keep logs", () => {
       },
     );
 
+    it("one that stopped can only be marked as lost, and then what arrived is listed", async () => {
+      await begin();
+      const s = strategy();
+      const id = move("RECOVERY_REQUIRED");
+      await outage(20_000n, () => arrive(101_005_000n, 25n));
+      await tick();
+      const paid = { txHash: hash(world.transfers[0]!), amount: (25n * E18).toString() };
+      expect(() => app.bridge.resolveLane(id, { outcome: "arrived", confirm: true, ...paid }, "test")).toThrow(/No deposit held/);
+      app.bridge.resolveLane(id, { outcome: "lost", confirm: true }, "test");
+      await app.bridge.tick();
+      await tick();
+      expect(scanGaps(app.store)).toMatchObject([{ above: [{ asset: USDT, amount: (25n * E18).toString() }] }]);
+      expect(await fund(s.id, "max")).toMatchObject({ status: 200, body: { added: (25n * E18).toString() } });
+    });
+
     it.each([
       ["the source of one", { sourceChain: "bsc", destChain: "ethereum", sourceWalletId: "w1", destWalletId: "e1", sourceAsset: USDT }],
       ["a move the owner made by hand", { kind: "manual" }],
@@ -890,7 +971,7 @@ describe("a wallet further behind than the nodes keep logs", () => {
       expect(await row()).toMatchObject([{ ...listed, detail: expect.stringContaining(id) }]);
       const [event, ...more] = events("monitor.scan");
       expect(more).toEqual([]);
-      expect(event?.message).toMatch(new RegExp(`BNB w1 .*transfer ${id} \\(Ethereum to BNB Smart Chain\\).*Finish or settle`));
+      expect(event?.message).toMatch(new RegExp(`BNB w1 .*transfer ${id} \\(Ethereum to BNB Smart Chain\\).*mark it as lost`));
       wallet("w2", SECOND);
       await tick();
       expect(await row()).toMatchObject([listed]);

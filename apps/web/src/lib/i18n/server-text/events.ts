@@ -241,9 +241,9 @@ export const EVENTS: ServerTextTable = [
   ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
   [
-    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. Finish or settle the transfer, or add a node that keeps older blocks.",
-    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Завершіть або вирішіть переказ, або додайте вузол зі старими блоками.",
-    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. Finish or settle it, or add a node that keeps older blocks.",
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, позначте його втраченим: те, що надійшло, з’явиться у вікні «Облік». Або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, mark it as lost: what did arrive is then listed in Books. Or add a node that keeps older blocks.",
   ],
   [
     "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources",

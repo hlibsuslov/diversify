@@ -239,7 +239,7 @@ const STUCK_TEXT: Record<StuckReason, string> = {
   transfer_needs_owner: "a transfer waits for you",
   transfer_slow: "a transfer takes longer than usual",
   scan_failing: "deposits can't be read",
-  scan_waits_transfer: "deposits wait until a transfer is finished or settled",
+  scan_waits_transfer: "deposits wait until a transfer is over; if it has stopped, mark it as lost",
   deposits_unchecked: "some blocks weren't checked for deposits",
   deposits_left: "deposits not added to a strategy",
 };

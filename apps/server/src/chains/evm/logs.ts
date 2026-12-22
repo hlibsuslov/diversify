@@ -35,6 +35,12 @@ const BUSY = /rate limit|too many requests|per second|daily|quota|capacity|compu
 const GONE =
   /archive requests? requires?|requires? (an? )?archive|archive \w+ (is |are )?(required|not (enabled|supported|included))|prun|missing trie node|histor\w* .*(not available|expired)|older than|too old/;
 const TOO_WIDE = /range|limit exceeded|exceeds? .*limit|limited to|too many (results|logs)|returned more than|response size|more than \d+/;
+/**
+ * The logs of a node can be a block behind its own head: publicnode, 2026-12-22, one read in six at the head, "block range extends beyond
+ * current head block: requested N, head M" with code -32602. The range is fine, the node is asked again.
+ */
+const BEHIND = /beyond .*head/;
+const BEHIND_FOR_MS = 500;
 const NEEDS_TOKENS = /specify an address|address filter/;
 const UNSUPPORTED = /method .*(not (supported|found|available|exist)|does not exist|disabled)/;
 
@@ -48,13 +54,13 @@ function refusalOf(err: unknown): Refusal {
     const status = http.status ?? (http instanceof HttpRequestError ? 500 : 200);
     if (status >= 500 || status === 408 || status === 429) return "outage";
   }
-  if (BUSY.test(said)) return "outage";
+  if (BUSY.test(said) || BEHIND.test(said)) return "outage";
   if (UNSUPPORTED.test(said)) return "unsupported";
   if (GONE.test(said)) return "gone";
   return err instanceof LimitExceededRpcError || TOO_WIDE.test(said) ? "too_wide" : "outage";
 }
 
-/** A node that serves no logs at all is asked again after this long: a plan or a node behind the URL can change. */
+/** A node that serves no logs at all, or only short ranges, is tried in full again after this long: a plan or a node behind the URL can change. */
 const REFUSED_FOR_MS = 60 * 60_000;
 
 type TransferLog = Log<bigint, number, false>;
@@ -67,6 +73,7 @@ interface LogNode {
   full: boolean;
   /** Widest range it is known to accept; null until it refused one. */
   span: bigint | null;
+  spanAt: number;
   refusedAt: number | null;
   /** It answered a log query before: a refusal is then a bad moment of it, never a reason to leave it out. */
   serves: boolean;
@@ -74,6 +81,8 @@ interface LogNode {
   head: bigint;
   getHead(): Promise<bigint>;
 }
+
+const spanOf = (n: LogNode): bigint | null => (Date.now() - n.spanAt < REFUSED_FOR_MS ? n.span : null);
 
 /**
  * Transfer logs to a wallet, asked of each node by itself: nodes differ in what they serve, and viem's fallback reports the last one's
@@ -92,6 +101,7 @@ export class TransferLogs {
         filtered: false,
         full: false,
         span: null,
+        spanAt: 0,
         refusedAt: null,
         serves: false,
         head: 0n,
@@ -121,7 +131,7 @@ export class TransferLogs {
 
   /** The widest range the nodes that serve logs are known to accept, or null if none refused one. */
   get span(): bigint | null {
-    const spans = this.nodes.filter((n) => n.refusedAt === null).map((n) => n.span);
+    const spans = this.nodes.filter((n) => n.refusedAt === null).map(spanOf);
     return spans.length === 0 || spans.includes(null) ? null : spans.reduce((a, b) => (b! > a! ? b : a), 0n);
   }
 
@@ -168,11 +178,16 @@ export class TransferLogs {
 
   private async readFrom(node: LogNode, wallet: Address, from: bigint, to: bigint, token?: Address): Promise<TransferLog[]> {
     const blocks = to - from + 1n;
-    if (node.span !== null && blocks > node.span) throw new LogRangeError(node.span);
+    const span = spanOf(node);
+    if (span !== null && blocks > span) throw new LogRangeError(span);
     try {
       if (node.head < to) node.head = await node.getHead();
       if (node.head < to) throw new Error(`The node is at block ${node.head}, behind ${to}`);
-      const logs = await this.ask(node, wallet, from, to, token);
+      const logs = await this.ask(node, wallet, from, to, token).catch(async (err: unknown) => {
+        if (!BEHIND.test(errorText(err))) throw err;
+        await new Promise((resolve) => setTimeout(resolve, BEHIND_FOR_MS));
+        return this.ask(node, wallet, from, to, token);
+      });
       // Of a block being replaced, or not of what was asked: nothing in such an answer is believed.
       if (logs.some((l) => l.removed || l.blockNumber < from || l.blockNumber > to)) throw new Error("The node's logs are not of the blocks asked for");
       node.refusedAt = null;
@@ -183,8 +198,11 @@ export class TransferLogs {
       // A node that serves no logs says the same of one block: that shows here, before the range is cut down to nothing.
       await this.ask(node, wallet, to, to);
       const half = blocks / 2n;
-      node.span = node.span === null || half < node.span ? half : node.span;
-      throw new LogRangeError(node.span);
+      const known = spanOf(node); // other pages were asked meanwhile
+      if (known !== null && known <= half) throw new LogRangeError(known);
+      node.span = half;
+      node.spanAt = Date.now();
+      throw new LogRangeError(half);
     }
   }
 
@@ -200,7 +218,7 @@ export class TransferLogs {
         return logs;
       } catch (err) {
         const refusal = refusalOf(err);
-        if (refusal === "gone" || refusal === "unsupported") throw err;
+        if (refusal === "gone" || refusal === "unsupported" || BEHIND.test(errorText(err))) throw err;
         if (NEEDS_TOKENS.test(errorText(err))) node.full = false;
         else if (node.full) throw err;
         // Which of the two is wrong, the missing filter or the range, shows when the filtered query answers or not.

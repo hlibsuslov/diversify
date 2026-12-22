@@ -325,7 +325,7 @@ export const en = {
       transfer_needs_owner: "A transfer waits for you",
       transfer_slow: "A transfer takes longer than usual",
       scan_failing: "Deposits can't be read",
-      scan_waits_transfer: "Deposits can't be read until a transfer is over. Finish or settle it",
+      scan_waits_transfer: "Deposits can't be read until a transfer is over. If it has stopped, mark it as lost: what did arrive is then listed here",
       deposits_unchecked: 'Some blocks weren\'t checked for deposits. If you sent money then, add it with "Use wallet balance"',
       deposits_left: 'Not added to the strategy, because the balance was used by hand before. Add it with "Use wallet balance"',
     },

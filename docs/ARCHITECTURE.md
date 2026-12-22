@@ -245,7 +245,7 @@ once; what a node says of its first block counts only at the end of those looks)
 (`monitor.unchecked`).
 
 EVM nodes differ in the logs they serve, so token logs are asked of each node by itself (`chains/evm/logs.ts`): one that serves none is
-left out, one with a range limit is asked in smaller pieces, and a node that is down is never taken for one that lost the blocks (only
+left out, one with a range limit is asked in smaller pieces (in full again after an hour), one whose logs are a block behind its own head is asked once more, and a node that is down is never taken for one that lost the blocks (only
 words that say so count, never a 5xx or 429). The nodes that answer for every token come before those that answer only for named tokens,
 in shorter ranges if they want them, and while all of them are down the scan waits. One scan reads at most 50 ranges, and the cursor never passes a block whose token logs were
 not read. An answer counts only from a node that has the end of the range, and only if every log is of a block in it. When
