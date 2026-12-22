@@ -27,7 +27,11 @@ test("Home: the first move waits for you; the proposal shows what, where, how mu
 test("Not now leaves the money owed and clears the notice", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/?mock=proposal,live");
-  await page.getByRole("button", { name: t("strategies.laneProposal.review") }).click();
+  // The pop-up offers "Review" too: this is the Home notice's.
+  await page
+    .getByRole("region", { name: t("strategies.laneProposal.notice") })
+    .getByRole("button", { name: t("strategies.laneProposal.review") })
+    .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.laneProposal.title") });
   // The rows stack and nothing overflows on a phone.
   expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
