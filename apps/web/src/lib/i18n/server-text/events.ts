@@ -252,6 +252,11 @@ export const EVENTS: ServerTextTable = [
   ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
   [
+    "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.",
+    "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, відкрийте його й перевірте причину. Або додайте вузол зі старими блоками.",
+    "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, open it to see why. Or add a node that keeps older blocks.",
+  ],
+  [
     "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.",
     "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, позначте його втраченим: те, що надійшло, з’явиться у вікні «Облік». Або додайте вузол зі старими блоками.",
     "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, mark it as lost: what did arrive is then listed in Books. Or add a node that keeps older blocks.",
@@ -316,11 +321,21 @@ export const EVENTS: ServerTextTable = [
     "На {wallet} надійшло {n} {coin} без видимого переказу. Їх не інвестовано: додайте їх до стратегії вручну.",
     "{n} {coin} arrived on {wallet} without a visible transfer. It is not invested: add it to the strategy by hand.",
   ],
+  [
+    "{amount:name} on {wallet} was first seen more than {n:num} h after it arrived, so it is not invested by itself: use 'Use wallet balance' to invest it",
+    "{amount} на {wallet}: депозит помічено пізніше ніж за {n} год. Його не інвестовано: натисніть «Використати баланс гаманця» у стратегії.",
+    "{amount} on {wallet} was seen more than {n} h late. It is not invested: press Use wallet balance in the strategy.",
+  ],
   ["{kind:say} on {wallet}: {n:num} {token} (~{usd:usd})", "{kind} на {wallet}: {n} {token} (~{usd})"],
   ["{kind:say} on {wallet}: {n:num} {token}", "{kind} на {wallet}: {n} {token}"],
   ["Deposit", "Депозит"],
 
   // ---- strategies, baskets, runs
+  [
+    "A confirmed buy had no transfer to its recipient; created it now",
+    "Куплене не було надіслано отримувачу після перезапуску: переказ створено",
+    "A bought token was not sent to its recipient after a restart: the transfer is created now",
+  ],
   ["Strategy '{strategy}' archived: its last buys settled", "Стратегію «{strategy}» перенесено до архіву: останні купівлі завершено"],
   ["Strategy '{strategy}' archived", "Стратегію «{strategy}» перенесено до архіву"],
   [
@@ -354,9 +369,11 @@ export const EVENTS: ServerTextTable = [
     "Strategy '{strategy}' picked up {n:num} deposit{_} that arrived while it was off",
     "Стратегія «{strategy}» врахувала депозити, що надійшли, поки вона була вимкнена: {n}",
   ],
+  ["Strategy '{strategy}' enabled", "Стратегію «{strategy}» увімкнено", "Strategy '{strategy}' is on"],
   [
-    "Strategy '{strategy}' did not pick up {n:num} earlier deposit{_}: the wallet's balance was used by hand since. Use 'Use wallet balance' for what is left of it.",
-    "Стратегія «{strategy}» не врахувала попередні депозити ({n}): відтоді баланс гаманця використали вручну. Решту можна додати через «Використати баланс гаманця».",
+    "Strategy '{strategy}' could not pick up {n:num} earlier deposit{_} in full: that money was used since, or can't be read now. Use 'Use wallet balance' for what is left of it.",
+    "Стратегія «{strategy}» не врахувала повністю депозити ({n}): ці гроші відтоді використано або баланс зараз не читається. Решту можна додати через «Використати баланс гаманця».",
+    "Strategy '{strategy}' did not take {n} earlier {n|deposit|deposits} in full: that money was used since, or can't be read now. Use 'Use wallet balance' for what is left of it.",
   ],
   [
     "Moves between chains of '{strategy}' turned {how:say}",
@@ -459,6 +476,7 @@ export const EVENTS: ServerTextTable = [
   ["API key '{key}' revoked ({scope})", "API-ключ «{key}» відкликано ({scope})"],
 
   // ---- signing in, the vault, settings
+  ["Refused to bind Telegram: wrong master password", "Прив’язку Telegram відхилено: неправильний головний пароль"],
   ["Refused to {what:say}: wrong master password", "Неправильний головний пароль, дію відхилено: {what}", "Wrong master password, refused: {what}"],
   ["add a sign-in wallet", "додати гаманець для входу"],
   ["remove a sign-in wallet", "прибрати гаманець для входу"],
@@ -576,12 +594,18 @@ export const EVENTS: ServerTextTable = [
   ["The xStocks API", "Сервіс xStocks"],
   ["{name} did not answer, keeping the last figures: {why:say}", "{name} не відповідає, показуємо останні дані: {why}"],
   ["Polling failed: {why:say}", "Telegram не відповідає: {why}", "Telegram is not answering: {why}"],
+  ["Earlier deposits not picked up: {why:say}", "Попередні депозити не враховано: {why}", "Earlier deposits were not taken: {why}"],
   ["Notification failed: {why:say}", "Не вдалося підготувати сповіщення: {why}", "A notification could not be prepared: {why}"],
   ["Notification not delivered: {why:say}", "Сповіщення не доставлено: {why}"],
   ["Daily summary failed: {why:say}", "Не вдалося надіслати щоденний звіт: {why}", "The daily summary could not be sent: {why}"],
   ["Update {_} failed: {why:say}", "Бот не зміг обробити повідомлення: {why}", "The bot could not handle a message: {why}"],
   ["setMyCommands failed: {why:say}", "Не вдалося оновити меню бота: {why}", "The bot's menu could not be updated: {why}"],
   ["Telegram bot removed", "Бота Telegram відключено", "The Telegram bot was disconnected"],
+  [
+    "The bot token stays in the vault, so the bot is silent while it is locked: {why:say}",
+    "Токен бота лишився у сховищі, тож поки воно заблоковане, бот мовчить: {why}",
+    "The bot token stays in the vault, so the bot is silent while it is locked: {why}",
+  ],
   ["Telegram bind link issued", "Створено посилання для прив’язки Telegram", "A link to connect Telegram was made"],
   ["Telegram re-bound to another account", "Telegram прив’язано до іншого акаунта", "Telegram is linked to another account"],
   ["Telegram bound", "Telegram прив’язано", "Telegram is linked"],

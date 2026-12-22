@@ -331,6 +331,8 @@ export const StuckReason = z.enum([
   "needs_gas",
   /** Not started for another reason, for longer than is normal. */
   "waiting",
+  /** Bought for another address and not sent there; the tokens may have been moved by hand since, so the engine sends nothing by itself. */
+  "not_delivered",
   /** A transfer between chains that waits for the owner, or takes longer than is normal. */
   "transfer_needs_owner",
   "transfer_slow",
@@ -338,6 +340,8 @@ export const StuckReason = z.enum([
   "scan_failing",
   /** Blocks no node keeps may hold what an unfinished transfer paid: the wallet's scan goes on once it is over. */
   "scan_waits_transfer",
+  /** The same for a transfer the owner started: it can't be marked as lost. */
+  "scan_waits_own_transfer",
   /** Blocks no node keeps any more were not read for deposits; `amount` is what the wallet holds beyond the books. */
   "deposits_unchecked",
   /** Deposits a strategy did not pick up when turned on, because the balance was used by hand since; `amount` is what is free of them. */
@@ -351,9 +355,9 @@ export type StuckAction = z.infer<typeof StuckAction>;
 
 /** An operation beyond the age that is normal for its state, and the money it claims. */
 export const StuckOperation = z.object({
-  /** The execution, the bridge operation, or (scan) the chain, the wallet or the recorded gap. */
+  /** The execution, the bridge operation, (scan) the chain, the wallet or the recorded gap, or (pot) the strategy, its wallet and the coin. */
   id: z.string(),
-  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan"]),
+  kind: z.enum(["buy", "withdrawal", "transfer", "bridge", "scan", "pot"]),
   reason: StuckReason,
   action: StuckAction,
   strategyId: z.string().nullable(),

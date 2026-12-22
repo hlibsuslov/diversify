@@ -436,6 +436,44 @@ describe("master password change", () => {
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
   });
 
+  it.each([
+    ["a locked", true],
+    ["an unlocked", false],
+  ])("an unlock of %s vault with the old password that overlaps the change doesn't bring the old key back", async (_name, locked) => {
+    const rig = await fresh({ seed: ABANDON });
+    await derive(rig, "ethereum");
+    const { vault, store } = rig.app;
+    if (locked) vault.lock();
+    // It reads the header while the change is being written, and has its key once the change is done.
+    let unlock: Promise<void> | null = null;
+    const real = store.transaction.bind(store);
+    const spy = vi.spyOn(store, "transaction").mockImplementation((fn) => {
+      unlock ??= vault.unlock(PASSWORD);
+      unlock.catch(() => undefined);
+      return real(fn);
+    });
+    await vault.changePassword(PASSWORD, OTHER_PASSWORD);
+    spy.mockRestore();
+    await expect(unlock).rejects.toThrow("Wrong master password");
+    expect(vault.unlocked).toBe(!locked);
+    if (locked) await vault.unlock(OTHER_PASSWORD);
+    for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
+  });
+
+  it("the old password proves nothing once the change is done", async () => {
+    const { vault, store } = (await fresh({ seed: ABANDON })).app;
+    let check: Promise<void> | null = null;
+    const real = store.transaction.bind(store);
+    const spy = vi.spyOn(store, "transaction").mockImplementation((fn) => {
+      check ??= vault.verifyPassword(PASSWORD);
+      check.catch(() => undefined);
+      return real(fn);
+    });
+    await vault.changePassword(PASSWORD, OTHER_PASSWORD);
+    spy.mockRestore();
+    await expect(check).rejects.toThrow("Wrong master password");
+  });
+
   it("keeps a locked vault locked", async () => {
     const rig = await fresh({ seed: ABANDON });
     await derive(rig, "ethereum");

@@ -5,12 +5,7 @@ export function groupStuck(stuck: readonly StuckOperation[]): StuckOperation[][]
   const groups = new Map<string, StuckOperation[]>();
   for (const s of stuck) {
     // Settling one names its own transaction, and dismissing one its own wallet and coin, so those stay apart.
-    const key =
-      s.reason === "outcome_unknown"
-        ? s.id
-        : s.reason === "deposits_unchecked" || s.reason === "deposits_left"
-          ? s.id
-          : `${s.reason}:${s.strategyId ?? s.chain}:${s.asset ?? ""}`;
+    const key = s.reason === "outcome_unknown" ? s.id : s.action === "dismiss" ? s.id : `${s.reason}:${s.strategyId ?? s.chain}:${s.asset ?? ""}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   return [...groups.values()];

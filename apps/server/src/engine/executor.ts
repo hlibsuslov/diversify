@@ -1,6 +1,7 @@
 import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ChainKey, type ExecutionStatus, type SwapFailure } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { withWaitMeter } from "../lib/wait-meter.ts";
+import { WSOL_MINT } from "../chains/solana/balances.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
@@ -36,6 +37,7 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
+import { undeliveredBuys } from "./undelivered.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
 import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
@@ -231,6 +233,12 @@ export class Executor {
   recover(): void {
     for (const e of this.store.executionsByStatus(["quoted", "simulated"])) {
       this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
+    }
+    // Versions before the forward was written with its buy's confirmation could stop between the two.
+    // One whose tokens may have been moved since is listed for the owner instead (stuck.ts).
+    for (const { buy, certain } of undeliveredBuys(this.store)) {
+      const child = certain ? this.createForward(buy) : null;
+      if (child) this.bus.log("warn", "executor.recover", `A confirmed buy had no transfer to its recipient; created it now`, { executionId: child.id });
     }
     const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
     if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);
@@ -1648,14 +1656,14 @@ export class Executor {
       claim(amount);
       return { amount, balance: native };
     }
-    if (native < reserve / 4n) {
+    if (native < reserve / 4n && !(e.kind === "gas_topup" && (await this.paysForTopUp(e, wallet, driver, native)))) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
       // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
       if (e.strategyId) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
       if (isPotFunded(e)) this.deferToPot(e, reason, { scope: "strategy", cooldownMs: 10 * 60_000 });
       throw new SkipError(reason);
     }
-    if (e.strategyId) clearNoGas(this.store, e.strategyId, e.chain);
+    if (e.strategyId && native >= reserve / 4n) clearNoGas(this.store, e.strategyId, e.chain);
     const balance = held!; // read above for every input but the chain's coin
     if (balance <= 0n) throw new SkipError("Token balance is zero");
     if (amount > balance) amount = balance;
@@ -1672,6 +1680,13 @@ export class Executor {
     ]).catch(() => null);
     // No estimate now: what a single buy has to leave on the wallet anyway.
     return parts === null ? reserve / 4n : parts.reduce((a, b) => a + b, 0n);
+  }
+
+  /** Whether the coin left pays for the refill's own approval and swap (on Solana also the wSOL account it opens and closes). */
+  private async paysForTopUp(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, native: bigint): Promise<boolean> {
+    const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, { vault: false });
+    const rent = driver.kind === "solana" ? ((await driver.accountSetupCost?.(wallet.address, WSOL_MINT)) ?? 0n) : 0n;
+    return native >= fee + rent;
   }
 
   // ------------------------------------------------------------------ paper mode
@@ -1692,12 +1707,13 @@ export class Executor {
           : "Paper trade: simulated successfully";
     }
     const out = isTransfer(e) || isClose(e) ? e.amountIn : e.expectedOut;
-    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share) and its forward, in one transaction.
     const filled = this.store.transaction(() => {
       const row = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
       if (row) settleUnspent(this.store, row, "left over after a smaller buy");
       // Nothing was swapped: what a conversion would have received comes back as test money, which only buys on paper.
       if (row) creditConversion(this.store, row, { simulated: true });
+      if (row) this.createForward(row);
       return row;
     });
     if (!filled) return; // cancelled while the simulation ran
@@ -2044,7 +2060,7 @@ export class Executor {
         { executionId: e.id, txHash: record.signed.hash },
       );
     }
-    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share) and its forward, in one transaction.
     e = this.store.transaction(() => {
       const row = this.saveWithParams(
         confirmed,
@@ -2063,6 +2079,7 @@ export class Executor {
       );
       this.settle(row, "left over after a smaller buy");
       creditConversion(this.store, row, { simulated: false });
+      this.createForward(row);
       return row;
     });
     await this.recordFeeUsd(e);
@@ -2345,13 +2362,13 @@ export class Executor {
    * Buys that were bought to the wallet for a forward destination get a child transfer of exactly what was received. A buy that
    * paid its recipient directly (or has no one to pay) never does, whatever happened since: the mode is stored with the buy.
    * Executions from before the mode was recorded (delivery null) keep the old rule: a forward whenever there is a destination.
-   * At most one forward per buy is also guaranteed by the unique index executions_parent_kind.
+   * At most one forward per buy is also guaranteed by the unique index executions_parent_kind. Called in the transaction that
+   * confirms the buy: a stop right after it can't leave the bought tokens on the wallet with nobody to send them.
    */
-  private afterConfirmed(e: ExecutionRow): void {
-    if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
-    if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
-    if (e.delivery === "direct" || e.delivery === "none") return;
-    const child = this.store.insertExecution({
+  private createForward(e: ExecutionRow): ExecutionRow | null {
+    if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return null;
+    if (e.delivery === "direct" || e.delivery === "none") return null;
+    return this.store.insertExecution({
       kind: "forward",
       mode: e.mode,
       status: "pending",
@@ -2367,7 +2384,12 @@ export class Executor {
       // The forward of a buy that belongs to an operation (convert and send) is read with it.
       ...(typeof e.params.groupId === "string" ? { params: { groupId: e.params.groupId } } : {}),
     });
-    if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
+  }
+
+  private afterConfirmed(e: ExecutionRow): void {
+    if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
+    for (const child of this.store.childExecutions([e.id]))
+      if (child.kind === "forward") this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
 
   // ------------------------------------------------------------------ errors & persistence

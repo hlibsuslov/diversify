@@ -29,7 +29,14 @@ if (["legacy", "both"].includes(dataDirState(config.dataDir))) {
     process.exit(1);
   }
 }
-const store = new Store(openDb(dbPath(config.dataDir)));
+let store: Store;
+try {
+  store = new Store(openDb(dbPath(config.dataDir)));
+} catch (err) {
+  if (!(err instanceof DataDirError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 
 switch (command) {
   case "reset-owner":

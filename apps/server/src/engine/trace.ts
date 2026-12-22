@@ -19,7 +19,7 @@ import {
   type TraceSource,
   TERMINAL_STATUSES,
 } from "@diversify/shared";
-import { HELD_NOTE } from "./lane-holds.ts";
+import { HELD_NOTE, TOO_OLD_NOTE } from "./lane-holds.ts";
 import {
   publicExecution,
   type BatchCreditRow,
@@ -77,7 +77,7 @@ export function toDepositView(store: Store, d: DepositRow): Deposit {
   const meta = d.asset === NATIVE ? { symbol: CHAINS[d.chain].nativeSymbol, decimals: CHAINS[d.chain].nativeDecimals } : store.getToken(d.chain, d.asset);
   // `lane:<id>` is what a transfer's payout is noted with, `lane:held` money that may be one (engine/lane-holds.ts).
   const lane = d.note?.startsWith("lane:") ? { moveId: d.note === HELD_NOTE ? null : d.note.slice(5) } : undefined;
-  return { ...d, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, ...(lane && { lane }) };
+  return { ...d, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, ...(lane && { lane }), ...(d.note === TOO_OLD_NOTE && { tooOld: true }) };
 }
 
 /** Name of a destination: the address-book label, or the label of one of the server's own wallets. */

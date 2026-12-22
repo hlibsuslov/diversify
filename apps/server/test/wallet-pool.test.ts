@@ -421,6 +421,7 @@ describe("whose deposit it is", () => {
     await call("PATCH", `/api/strategies/${b.id}`, { enabled: false });
     await call("PATCH", `/api/strategies/${b.id}`, { enabled: true });
     expect(pot(b)).toBe(0n);
+    expect(app.store.listEvents({ limit: 50 }).filter((e) => e.message.includes("could not pick up"))).toEqual([]);
 
     await arrives(wallet(b), 5);
     expect(pot(b)).toBe(usd(5));
@@ -437,6 +438,11 @@ describe("whose deposit it is", () => {
     await scan();
     expect(pot(b)).toBe(0n);
     expect(warnings().map((e) => e.message)).toEqual([expect.stringContaining("before 'B' got its address")]);
+    // Found after B was created, so only the lease tells that it isn't one B missed.
+    await call("PATCH", `/api/strategies/${b.id}`, { enabled: false });
+    await call("PATCH", `/api/strategies/${b.id}`, { enabled: true });
+    expect(pot(b)).toBe(0n);
+    expect(app.store.listEvents({ limit: 50 }).filter((e) => e.message.includes("could not pick up"))).toEqual([]);
     // The owner uses part of the balance, then turns it off and on: what is left of that deposit is not one it missed.
     expect((await call("POST", `/api/strategies/${b.id}/fund`, { asset: mUSD, amount: "1000000", runNow: false })).status).toBe(200);
     await call("PATCH", `/api/strategies/${b.id}`, { enabled: false });

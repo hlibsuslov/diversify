@@ -4,7 +4,6 @@ import type { z } from "zod";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
-type SetupInput = z.infer<typeof TelegramSetup>;
 type PatchInput = z.infer<typeof TelegramPatch>;
 
 /** While the bot waits for /start (or a re-bind link is pending), poll so the card updates by itself. */
@@ -48,9 +47,10 @@ function useTelegramMutation<V>(fn: (v: V) => Promise<unknown>, silent = false) 
 }
 
 /** Saves the bot token and owner username. The token is write-only: the server never returns it. */
-export const useSetupTelegram = () => useBindMutation((v: SetupInput) => api.put<TelegramSetupResult>("/integrations/telegram", v), true);
-/** A new one-time bind link; the current binding stays until it is used. */
-export const useRebindTelegram = () => useBindMutation(() => api.post<TelegramSetupResult>("/integrations/telegram/rebind", {}));
+export const useSetupTelegram = () => useBindMutation((v: TelegramSetup) => api.put<TelegramSetupResult>("/integrations/telegram", v), true);
+/** A new one-time bind link, for the master password; the current binding stays until it is used. */
+export const useRebindTelegram = () =>
+  useBindMutation((password: string) => api.post<TelegramSetupResult>("/integrations/telegram/rebind", { password }), true);
 /**
  * Not optimistic (Settings apply model 1): a switch or the username moves when the server has saved it, and a refusal leaves
  * it where it was. The answer is the new status, so both Settings pages update from it at once.

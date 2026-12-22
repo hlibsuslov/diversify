@@ -271,6 +271,21 @@ describe("notifications from engine events", () => {
     expect(sent.params.disable_notification).toBe(true);
   });
 
+  it("says that a deposit seen too late is not invested, with its amount and what to do", async () => {
+    const w = await wallet();
+    await strategy(w.id);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() - 25 * 3_600_000);
+    h.app.chains.mock.injectDeposit(w.address, MOCK_TOKENS[0]!.address, 10_000_000n);
+    vi.mocked(Date.now).mockRestore();
+    await h.app.monitor.tick("mock");
+    await h.bot.flushBursts();
+    const sent = h.tg.sent().find((s) => s.text.includes("Late deposit: not invested"))!;
+    expect(sent.text).toContain("<b>10 mUSD</b>");
+    expect(sent.text).toContain("Use wallet balance");
+    expect(sent.params.disable_notification).toBeFalsy();
+    expect(h.tg.sent().some((s) => s.text.includes("Deposit received") && s.text.includes("10 mUSD"))).toBe(false);
+  });
+
   it("toggles a strategy through list → confirm → outcome", async () => {
     const w = await wallet();
     const s = await strategy(w.id);

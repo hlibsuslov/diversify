@@ -300,6 +300,45 @@ describe("a button does its job once", () => {
     expect(events("strategies")[0]).toMatchObject({ message: "Strategy 'Stack' enabled from Telegram", data: { source: "telegram" } });
   });
 
+  it("turning on picks up what arrived meanwhile, like the panel", async () => {
+    const s = await strategy();
+    expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    const asset = MOCK_TOKENS[0]!.address;
+    h.app.chains.mock.injectDeposit(h.app.store.getWallet(s.walletId)!.address, asset, 10_000_000n);
+    await h.app.monitor.tick("mock");
+    expect(h.app.store.openCredits(s.id)).toEqual([]);
+    await h.bot.handleUpdate(callback(OWNER, (await toggleButton(s)).callback_data));
+    await vi.waitFor(() => expect(h.app.store.openCredits(s.id)).toMatchObject([{ asset }]));
+  });
+
+  it("never turns on a closed strategy, and doesn't list it", async () => {
+    const s = await strategy();
+    h.app.store.setStrategyEnabled(s.id, false);
+    const on = await toggleButton(s);
+    h.app.store.setStrategyLifecycle(s.id, "archived");
+    await h.bot.handleUpdate(callback(OWNER, on.callback_data));
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(lastEdit()).toContain("is closed");
+    // Nor is it asked about from an older list.
+    const edits = h.tg.of("editMessageText").length;
+    await h.bot.handleUpdate(callback(OWNER, `st:t:${s.id}`));
+    expect(h.tg.of("editMessageText")).toHaveLength(edits + 1);
+    expect(lastEdit()).toContain("is closed");
+    await h.bot.handleUpdate(message(OWNER, "/strategies"));
+    expect(JSON.stringify(h.tg.of("sendMessage").at(-1))).not.toContain(s.id);
+  });
+
+  it("does not turn on a strategy that would take more than 100% of the same deposits with another", async () => {
+    const s = await strategy("Second");
+    expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    const { id: _id, ...first } = h.app.store.getStrategy(s.id)!;
+    h.app.store.saveStrategy(null, s.chain, { ...first, name: "First", enabled: true, percentBps: 10_000 });
+    const on = await toggleButton(s);
+    await h.bot.handleUpdate(callback(OWNER, on.callback_data));
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(lastEdit()).toContain("<b>Second</b> stays off: with <b>First</b> it would take");
+  });
+
   it("a confirmation sets a value, it doesn't flip one: an old 'turn off' never turns a strategy back on", async () => {
     const s = await strategy();
     const off = await toggleButton(s);
@@ -411,13 +450,14 @@ describe("no further than a control API key", () => {
 
     const live = new TelegramBot(
       {
-        config: { allowLive: true },
+        config: { ...h.app.config, allowLive: true },
         store: h.app.store,
         bus: h.app.bus,
         vault: h.app.vault,
         chains: h.app.chains,
         prices: h.app.prices,
         scheduler: h.app.scheduler,
+        monitor: h.app.monitor,
         analytics: (p) => analytics(h.app, "all", p),
       },
       { fetch: h.tg.fetch, minIntervalMs: 0, sleep: async () => undefined },

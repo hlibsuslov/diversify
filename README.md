@@ -326,9 +326,9 @@ strategy's destination for every key; an `admin` key could still place a manual 
 
 ### Telegram bot
 
-Optional, set up in *Settings*. The bot token is sealed in the vault. The bot binds to one Telegram account through a
-one-time code from the panel (valid 15 minutes, used once) and ignores everyone else. It reports deposits, buys and
-failures, and answers `/status`, `/addresses`, `/strategies` (turn strategies on or off), `/stop` (emergency stop) and
+Optional, set up in *Settings*. The bot token is sealed with a key file in the data directory, outside the vault, so the bot
+can tell you when the vault is locked and buying waits. The bot binds to one Telegram account through a one-time code from
+the panel (valid 15 minutes, used once) and ignores everyone else. It reports deposits, buys and failures, and answers `/status`, `/addresses`, `/strategies` (turn strategies on or off), `/stop` (emergency stop) and
 `/resume`; each change waits for a confirmation button.
 
 ## Compared with alternatives

@@ -527,6 +527,40 @@ describe("what waits", () => {
     expect(events("operation.stuck")).toHaveLength(1);
   });
 
+  it("money of a pot behind a locked vault is listed after a quarter of an hour, with nothing planned for it", async () => {
+    const watch = new BooksWatch({
+      store: app.store,
+      chains: app.chains,
+      executor: app.executor,
+      bridge: app.bridge,
+      bus: app.bus,
+      vault: app.vault,
+      cantSign: () => !app.vault.unlocked,
+      now: () => clock,
+    });
+    app.vault.lock();
+    for (let i = 0; i < 2; i++) {
+      app.chains.mock.injectDeposit(w.address, mUSD, usd(50));
+      await app.monitor.tick("mock");
+      await app.scheduler.tick();
+    }
+    expect(app.store.executionsByStatus(["pending"])).toEqual([]);
+    clock += 14 * MIN;
+    expect((await watch.tick()).stuck).toEqual([]);
+    clock += 2 * MIN;
+    expect((await watch.tick()).stuck).toMatchObject([
+      { kind: "pot", reason: "vault_locked", action: "unlock_vault", strategyId: s.id, asset: mUSD, amount: usd(100).toString() },
+    ]);
+    await watch.tick();
+    expect(events("operation.stuck")).toHaveLength(1);
+    // A strategy that is off buys nothing anyway, and with the vault open nothing waits for it.
+    app.store.setStrategyEnabled(s.id, false);
+    expect((await watch.tick()).stuck).toEqual([]);
+    app.store.setStrategyEnabled(s.id, true);
+    await app.vault.unlock(PASSWORD);
+    expect((await watch.tick()).stuck).toEqual([]);
+  });
+
   it("a failing deposit scan is listed after an hour", () => {
     const scan = { chain: "solana" as const, lastOkAt: clock - NORMAL_AGE_MS.scan - 1, error: "HTTP 429" };
     expect(stuckOperations(app.store, clock, { vaultUnlocked: true, scans: [scan] })).toMatchObject([

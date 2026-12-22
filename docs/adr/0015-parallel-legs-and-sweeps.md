@@ -23,6 +23,9 @@ EVM buy) runs alone and never beside a batch in flight. A leg that turns out to 
   that is really short ends up serial. A read never comes from a node older than the wallet's last confirmed transaction.
 - *Caps.* The daily caps are reserved in the same synchronous block as before, now with the rent of a recipient's account.
 - *A transaction a node may hold* blocks its own leg only, and keeps its claim until it is confirmed, failed, or proven never to have landed.
+- *One transaction per buy.* A claim is checked when the buy is sized, not again when a later, already prepared transaction of the same buy
+  is signed. Solana buys are one transaction, or a preparation step after which the buy is sized again. A route that signs a second prepared
+  transaction must check its claim again before it may run in parallel.
 - *Signing.* Each leg signs, stores, sends, and is never signed again while that transaction can land. Live trading, the emergency stop, the
   vault and a cancel are looked at once more right before the key is used, after the last wait.
 

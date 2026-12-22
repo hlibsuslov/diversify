@@ -15,7 +15,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 | Master password / vault key | Owner's head; optionally `DIVERSIFY_MASTER_PASSWORD_FILE`; derived key in process memory while unlocked | Key decryption |
 | Owner sessions | httpOnly cookie, server-side session table | Full owner powers until expiry |
 | API keys | SHA-256 hash in `api_keys`; plaintext in the MCP client's config | Powers of the key's scope |
-| Telegram bot token | Sealed in the vault | Read the bot's messages (balances, deposit addresses) and impersonate the bot to the owner; commands are only accepted from the bound Telegram account |
+| Telegram bot token | `settings` table, sealed with `telegram.key` beside the database, not with the vault key | Read the bot's messages (balances, deposit addresses) and impersonate the bot to the owner; commands are only accepted from the bound Telegram account |
 | Configuration (strategies, limits, address book, mode) | SQLite | Spending policy changed |
 
 ## Actors
@@ -224,10 +224,14 @@ taxes or freezes transfers, will be bought if the user chose it.
 
 ### Telegram bot (`notify/telegram.ts`)
 
-- The token is sealed in the vault. The bot binds to the Telegram user id that sends a private `/start` with a
+- The token is not in the vault, so that after a restart with a locked vault the bot can say that buying waits. It is sealed with a
+  random key in `<data dir>/telegram.key` (owner-only rights): a copy of the database alone doesn't open it, but **whoever can read
+  the server's disk can write as the bot**. They can't touch wallets, whose keys stay in the vault, and the bot takes commands
+  only from the bound account, unlocks nothing and accepts no password. The bot binds to the Telegram user id that sends a private `/start` with a
   one-time code from the panel (random, valid 15 minutes, single use, stored only as a hash); a configured owner
   username is an extra check, never enough on its own. Wrong codes, groups and strangers get no answer. Setup and
-  re-binding are owner-only.
+  re-binding are owner-only and need the master password, so a stolen session can't take the bot; the bound chat is told of
+  every new link, and the old chat when the bot leaves it.
 - From the bound account it can read status (`/status`, `/strategies`, `/addresses`: deposit addresses with their
   balances), operate the kill switch (`/stop`, `/resume`), and turn individual strategies on or off from the
   `/strategies` buttons. Every change goes through a confirmation button that expires after 10 minutes. It cannot

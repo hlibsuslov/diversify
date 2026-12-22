@@ -2,9 +2,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DataDirError, dataDirState, emptyDataDirWarning, migrateDataFiles } from "../src/db/data-files.ts";
+import { copyBeforeUpdate, DataDirError, dataDirState, dbPath, emptyDataDirWarning, migrateDataFiles } from "../src/db/data-files.ts";
 import { openDb } from "../src/db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "../src/db/lock.ts";
 import { Store } from "../src/db/store.ts";
@@ -167,5 +168,100 @@ describe("data file from before the rename", () => {
     expect(JSON.parse(run.stdout.slice(run.stdout.indexOf("{")))).toMatchObject({ wallets: 1 });
     expect(dataDirState(dir)).toBe("current");
     expect(files().filter((f) => f.endsWith(".lock"))).toEqual([]);
+  });
+});
+
+describe("updating the database", () => {
+  const files = () => readdirSync(dir).filter((f) => f.includes(".before-"));
+  /** A database one schema version behind (the last migration can be run again), with a wallet in it. */
+  function old(): string {
+    const path = dbPath(dir);
+    const db = openDb(path);
+    new Store(db).insertWallet(WALLET);
+    db.exec("PRAGMA user_version = 26");
+    db.close();
+    return path;
+  }
+
+  it("refuses a database newer than the code and changes nothing", () => {
+    const path = old();
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA user_version = 999");
+    db.close();
+    expect(() => openDb(path)).toThrow(DataDirError);
+    expect(() => openDb(path)).toThrow(/newer version of diversify \(schema 999/);
+    const again = new DatabaseSync(path);
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 999 });
+    again.close();
+    // The engine and the maintenance commands say it in one line, not with a stack trace.
+    for (const entry of ["src/main.ts", "src/cli.ts"]) {
+      const run = spawnSync(process.execPath, [join(SERVER, entry), "status"], {
+        env: { ...process.env, DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", PORT: "0" },
+        encoding: "utf8",
+        timeout: 25_000,
+      });
+      expect(run.status, entry).toBe(1);
+      expect(run.stderr, entry).toMatch(/newer version of diversify/);
+      expect(run.stderr, entry).not.toMatch(/\n\s+at /);
+    }
+  }, 60_000);
+
+  it("copies the database, with its data and its version, before the first migration; a new one and a current one are not copied", () => {
+    const path = old();
+    expect(files()).toEqual([]);
+    openDb(path).close();
+    expect(files()).toHaveLength(1);
+    expect(files()[0]).toMatch(/^diversify\.sqlite\.before-v\d+-\d{8}T\d{6}Z$/);
+    const copy = new DatabaseSync(join(dir, files()[0]!));
+    expect(copy.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+    expect(copy.prepare("SELECT label FROM wallets").all()).toEqual([{ label: "Kept" }]);
+    copy.close();
+    openDb(path).close();
+    expect(files()).toHaveLength(1);
+  });
+
+  it("keeps the last three of its own copies and never touches another file", () => {
+    const path = old();
+    const own = ["20260101T000000Z", "20260201T000000Z", "20260301T000000Z"].map((t) => `diversify.sqlite.before-v20-${t}`);
+    const others = ["diversify.sqlite.before-v20-mine", "diversify.sqlite.before-v20-20250101T000000Z.keep", "backup.before-v20-20250101T000000Z"];
+    for (const f of [...own, ...others]) writeFileSync(join(dir, f), "x");
+    openDb(path).close();
+    expect(files()).toEqual(expect.arrayContaining([...others, ...own.slice(1)]));
+    expect(files()).not.toContain(own[0]);
+    expect(files()).toHaveLength(6);
+  });
+
+  it("leaves the database as it was, and no copy, when an update fails", () => {
+    const path = old();
+    const kept = ["20260101T000000Z", "20260201T000000Z", "20260301T000000Z"].map((t) => `diversify.sqlite.before-v20-${t}`);
+    for (const f of kept) writeFileSync(join(dir, f), "x");
+    const db = new DatabaseSync(path);
+    // Its columns are there already, and none can be made twice.
+    db.exec("PRAGMA user_version = 20");
+    db.close();
+    expect(() => openDb(path)).toThrow();
+    const after = new DatabaseSync(path);
+    expect(after.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+    after.close();
+    expect(files().sort()).toEqual(kept);
+  });
+
+  it("clears its own unfinished copy of an interrupted start, before it looks for room", () => {
+    const path = old();
+    const left = "diversify.sqlite.before-v27-20260101T000000Z.partial";
+    const other = "diversify.sqlite.before-v27-mine.partial";
+    for (const f of [left, other]) writeFileSync(join(dir, f), "x");
+    const db = new DatabaseSync(path);
+    expect(() => copyBeforeUpdate(db, path, 27, 1_000_000)).toThrow(/Not enough disk space/);
+    db.close();
+    expect(files()).toEqual([other]);
+  });
+
+  it("doesn't start the update without room for the copy", () => {
+    const path = old();
+    const db = new DatabaseSync(path);
+    expect(() => copyBeforeUpdate(db, path, 27, 1_000_000)).toThrow(/Not enough disk space .* 1 MB free.*Nothing was changed/s);
+    db.close();
+    expect(files()).toEqual([]);
   });
 });

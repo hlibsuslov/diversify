@@ -104,6 +104,23 @@ export function depositMessage(items: DepositItem[], now: Date): OutMessage {
   };
 }
 
+/** Deposits first seen too late to be invested by themselves: the owner has to act, so it is not silent. */
+export function lateDepositMessage(items: DepositItem[], now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("⚠️", items.length === 1 ? "Late deposit: not invested" : `${items.length} late deposits: not invested`),
+      capped(
+        items,
+        (d) =>
+          `• <b>${esc(d.amount)} ${esc(d.symbol)}</b> (${esc(usd(d.usdValue))}) → ${esc(d.walletLabel)} · ${esc(d.chainName)}${d.txUrl ? ` · ${link(d.txUrl, "tx")}` : ""}`,
+      ),
+      "Seen too long after arriving, so nothing is bought with it by itself. To invest it: panel → Strategies → Use wallet balance.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
 export interface BatchLeg {
   symbol: string;
   weightPct: number | null;
@@ -236,10 +253,12 @@ const STUCK_TEXT: Record<StuckReason, string> = {
   vault_locked: "waits for the vault",
   needs_gas: "waits for network fees",
   waiting: "waits longer than usual",
+  not_delivered: "bought, but not sent to its address",
   transfer_needs_owner: "a transfer waits for you",
   transfer_slow: "a transfer takes longer than usual",
   scan_failing: "deposits can't be read",
   scan_waits_transfer: "deposits wait until a transfer is over; if it has stopped, mark it as lost",
+  scan_waits_own_transfer: "deposits wait until your transfer is over; if it has stopped, open it to see why",
   deposits_unchecked: "some blocks weren't checked for deposits",
   deposits_left: "deposits not added to a strategy",
 };
@@ -470,6 +489,14 @@ export function vaultLockedMessage(now: Date): OutMessage {
   };
 }
 
+/** The vault is locked and nobody locked it by hand: the server restarted. */
+export function buyingWaitsMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(header("🔒", "Vault locked"), "Buying waits until you unlock it in the admin panel. Deposits are still counted.", footer(esc(hhmm(now)))),
+  };
+}
+
 /** Security notice: a sign-in wallet was linked to or unlinked from the owner account. */
 export function signInWalletMessage(linked: boolean, kind: string, address: string, now: Date): OutMessage {
   const chain = kind === "solana" ? "Solana" : "Ethereum";
@@ -560,6 +587,30 @@ export function bindWrongAccountMessage(ownerUsername: string): OutMessage {
   return {
     silent: true,
     text: `This link is for @${esc(ownerUsername)}. Open it from that account, or change the owner username in the admin panel → Integrations and get a new link.`,
+  };
+}
+
+/** Security notice to the bound chat: the panel made a link that hands the bot to whoever opens it. */
+export function bindLinkIssuedMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🔑", "New bind link issued"),
+      "Whoever opens it takes over this bot. Not you? Send /stop, then sign out other sessions in the admin panel.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
+/** Security notice to the chat that has just lost the bot. */
+export function chatUnboundMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🔑", "This chat is disconnected"),
+      "Reports no longer come here. Not you? Check the admin panel now: sign out other sessions and change the master password.",
+      footer(esc(hhmm(now))),
+    ),
   };
 }
 
@@ -825,6 +876,9 @@ export const outcome = {
     `${on ? "🛑 <b>Emergency stop is ON</b>" : "▶️ <b>Trading resumed</b>"}${changed ? "" : " (it already was)"}\n<i>${esc(hhmm(now))}</i>`,
   toggled: (name: string, enabled: boolean, changed: boolean, now: Date) =>
     `<b>${esc(name)}</b> is now ${enabled ? "on" : "off"}${changed ? "" : " (it already was)"}\n<i>${esc(hhmm(now))}</i>`,
+  overAllocated: (name: string, others: string[], percent: number) =>
+    `<b>${esc(name)}</b> stays off: with ${others.map((o) => `<b>${esc(o)}</b>`).join(", ")} it would take ${percent}% of the same deposits. Lower the shares in the panel, or turn one off first.`,
+  closed: (name: string) => `<b>${esc(name)}</b> is closed: it can't be turned on again. Create a new strategy in the panel.`,
   cancelled: () => "Cancelled. Nothing changed.",
   expired: () => "This button has expired. Send the command again.",
   gone: () => "This strategy no longer exists.",

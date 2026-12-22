@@ -1,7 +1,8 @@
 import { DEFAULT_CROSS_CHAIN } from "@diversify/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { groupWaits } from "../../src/engine/lane-waits.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { depositOf, stable } from "./rig.ts";
 import { BSC_TOKEN, ETH_TOKEN, FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
@@ -175,6 +176,36 @@ describe("what it waits for", () => {
     expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
     expect(relay.asked).toHaveLength(2);
     expect(store().getSettings().crossChain.maxBridgeFeePct).toBe(DEFAULT_CROSS_CHAIN.maxBridgeFeePct);
+  });
+
+  it.each([
+    ["the source wallet has no coin for the fee", "native", 1_999n, "Waiting for ETH on the source wallet to pay network fees"],
+    ["the source wallet is short", ethUsdc(), usd(15), "Waiting: only 15 USDC of 16 USDC are free on the source wallet"],
+  ])("names why and backs off, without a quote or a transfer, while %s", async (_name, asset, balance, reason) => {
+    const get = vi.mocked(w.rig.app.chains.get);
+    const before = get.getMockImplementation()!;
+    let have: bigint | null = balance;
+    get.mockImplementation((chain) => ({
+      ...before(chain),
+      getBalance: async (_address: string, a: string) => (a === asset && have !== null ? have : 10n ** 20n),
+    }));
+    deposit(40);
+    expect(await funder.tick()).toMatchObject([{ outcome: "blocked", reason }]);
+    const [shown] = await groupWaits({ ...funder["deps"] }, store().getStrategy(w.strategy.id)!, clock.now);
+    expect(shown!.note.reason).toBe(reason);
+    // An hour of rounds, every 30 s: tried a handful of times, further and further apart.
+    const seen = new Set([shown!.note.wait.at]);
+    for (let i = 0; i < 120; i++) {
+      clock.now += 30_000;
+      await funder.tick();
+      seen.add((await groupWaits({ ...funder["deps"] }, store().getStrategy(w.strategy.id)!, clock.now))[0]!.note.wait.at);
+    }
+    expect(seen.size).toBeLessThan(10);
+    expect(relay.asked).toHaveLength(0);
+    expect(ops()).toHaveLength(0);
+    have = null;
+    clock.now += 37 * 60_000; // the longest pause is 30 minutes, give or take a fifth
+    expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
   });
 
   it("waits, and tries again later, when Relay can't be reached", async () => {

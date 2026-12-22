@@ -134,6 +134,7 @@ export const REFUSALS: ServerTextTable = [
 
   // ---- the vault, passwords, the recovery phrase, backups
   ["Wrong master password", "Неправильний головний пароль"],
+  ["The master password was changed meanwhile. Try again with the new one.", "Тим часом головний пароль змінили. Спробуйте ще раз із новим."],
   ["Too many wrong passwords: wait a minute, then try again", "Забагато неправильних паролів. Зачекайте хвилину і спробуйте ще раз."],
   ["Vault is locked: unlock it with the master password first", "Сховище заблоковане. Спершу розблокуйте його.", "The vault is locked. Unlock it first."],
   ["Vault is locked", "Сховище заблоковане", "The vault is locked"],
@@ -498,6 +499,12 @@ export const REFUSALS: ServerTextTable = [
     "Цей гаманець належить стратегії «{strategy}», яка купує в кількох мережах. Виберіть інший гаманець.",
     'This wallet belongs to the strategy "{strategy}", which buys on several chains. Pick another wallet.',
   ],
+  [
+    "Together with {names:list} this strategy would take {pct:num}% of the same deposits on this wallet",
+    "Разом із {names} стратегія братиме {pct}% тих самих депозитів.",
+    "With {names} this strategy would take {pct}% of the same deposits.",
+  ],
+  ["Lower the shares to 100% together, or turn one of the strategies off.", "Зменште частки до 100% разом або вимкніть одну зі стратегій."],
   [
     "Basket '{basket}' is on {chain}, the first one on {other}",
     "Кошик «{basket}» у мережі {chain}, а перший — у {other}. Виберіть кошики в одній мережі.",

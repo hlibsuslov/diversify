@@ -18,6 +18,7 @@ import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { reconcile, repairOrphans } from "../engine/reconcile.ts";
 import { dismissScanGap } from "../engine/scan-gaps.ts";
+import { dismissUndelivered } from "../engine/undelivered.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
 
 /**
@@ -135,7 +136,8 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/diagnostics/scan-gaps/:id/dismiss", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
     requireOwner(req, "dismissing unread blocks");
-    if (!dismissScanGap(app.store, req.params.id))
+    // Or a bought token that was not sent on: both are rows of the same list with nothing left to do.
+    if (!dismissScanGap(app.store, req.params.id) && !dismissUndelivered(app.store, req.params.id))
       throw new HttpError(404, "not_found", "This is already settled, or more blocks were added to it. Look again.");
     await app.books.tick().catch(() => undefined);
     return { ok: true as const };

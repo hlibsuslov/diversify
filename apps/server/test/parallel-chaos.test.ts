@@ -318,9 +318,8 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     const buy = rows.find((e) => e.kind === "auto_buy" && e.assetOut === token && e.status === "confirmed");
     expect(cold! + own!).toBe(BigInt(buy?.actualOut ?? 0));
     const sent = rows.find((e) => e.kind === "forward" && e.assetIn === token);
-    // Killed between a confirmation and its forward's row, the forward is missing: that window is fix/money-edges's.
-    if (buy && lives === 1) expect(sent).toBeDefined();
-    if (sent || !buy) expect(own).toBe(sent?.status === "confirmed" || !buy ? 0n : BigInt(buy.actualOut!));
+    if (buy) expect(sent).toBeDefined();
+    expect(own).toBe(sent?.status === "confirmed" || !buy ? 0n : BigInt(buy.actualOut!));
   }
   return { peak: net.peak, widest: net.widest, lives, spent };
 }
