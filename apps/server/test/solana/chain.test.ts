@@ -1,5 +1,6 @@
 import { getBase58Encoder, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { withRpcPriority } from "../../src/lib/rpc-priority.ts";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
 import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
@@ -74,6 +75,45 @@ describe("getTxStatus", () => {
     expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
     // Without a known lifetime a tx can never be declared expired.
     expect(await d.getTxStatus(signed())).toEqual({ state: "pending" });
+  });
+
+  it("asks for all the wallets' transactions in one request, and for the block height only when one could be over", async () => {
+    let height = 1000;
+    const other = sig(78);
+    const net = mockNetwork({
+      rpc: {
+        getBlockHeight: () => height,
+        getSignatureStatuses: ([list]) =>
+          rpcContext((list as string[]).map((s) => (s === other ? { ...status("finalized"), err: { InsufficientFundsForFee: null } } : null))),
+        getTransaction: () => null,
+        isBlockhashValid: () => rpcContext(false),
+      },
+    });
+    const d = driver();
+    const look = () => Promise.all([d.getTxStatus(signed("1150")), d.getTxStatus({ ...signed("1150"), hash: other })]);
+    expect((await look()).map((s) => s.state)).toEqual(["pending", "failed"]);
+    expect(net.calls("getSignatureStatuses").map((c) => c.params[0])).toEqual([[hash, other]]);
+    const asked = net.calls("getBlockHeight").length;
+    await look();
+    expect(net.calls("getSignatureStatuses")).toHaveLength(2);
+    expect(net.calls("getBlockHeight")).toHaveLength(asked);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    height = 1156;
+    expect((await look())[0]).toEqual({ state: "expired" });
+    now.mockRestore();
+  });
+
+  it("takes its quick pace back while its node is rate limiting", async () => {
+    let limited = false;
+    vi.stubGlobal("fetch", async () =>
+      limited ? new Response("slow down", { status: 429, headers: { "retry-after": "60" } }) : json({ jsonrpc: "2.0", id: "1", result: 5 }),
+    );
+    const d = driver();
+    await d.getSafeHeight();
+    expect(d.pollMs).toBe(500);
+    limited = true;
+    await expect(withRpcPriority(2, () => d.getSafeHeight())).rejects.toThrow();
+    expect(d.pollMs).toBeUndefined();
   });
 
   it("reads the block height before the status, so a tx landing in between is not reported expired", async () => {

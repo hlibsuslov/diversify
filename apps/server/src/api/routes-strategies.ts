@@ -893,7 +893,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         targetWeightBps: b.leg.targetWeightBps,
         currentWeightBps: b.leg.currentWeightBps,
         quote: b.quote,
-        error: b.kept ? (plan.small?.includes(b.leg.token) ? b.check.reason : "Kept in the pot for this token: it can't be bought right now") : b.error,
+        error: b.kept
+          ? plan.small?.includes(b.leg.token) || plan.minimums?.has(b.leg.token)
+            ? b.check.reason
+            : "Kept in the pot for this token: it can't be bought right now"
+          : b.error,
         check: b.check,
         ...(b.quote && planned.mode === "direct"
           ? { directBlocked: await directBlocked(s, w, planned.to, { assetIn: b.assetIn, assetOut: b.token, amountIn: b.amount }) }

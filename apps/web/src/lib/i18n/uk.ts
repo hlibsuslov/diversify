@@ -1821,6 +1821,8 @@ export const uk: typeof en = {
       small_pools: "Малі пули: {usd}",
       costly: "Задорого: {pct}",
       network_fee: "Комісія: від {usd} за покупку",
+      below_minimum: "Замовлення від {usd}",
+      foreign_listing: "Біржа не в США: її години ще не підтримуються",
       no_share_price: "Немає ціни акції",
       venue_down: "Майданчик не відповів",
       pools_unknown: "Розмір пулів невідомий",

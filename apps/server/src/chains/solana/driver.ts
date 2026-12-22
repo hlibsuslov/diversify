@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
+import { CHAINS, minBuyOf, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey, type MinBuy, type Token } from "@diversify/shared";
 import { programFailure, SwapSimulationError, type ProgramFailure } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
@@ -46,6 +46,7 @@ import {
 import { z } from "zod";
 import {
   DirectUnsupportedError,
+  QUOTE_ONLY_WALLET,
   type BroadcastResult,
   type ChainDriver,
   type DetectedDeposit,
@@ -135,7 +136,7 @@ const SWAP_PRIORITY_LEVEL: Record<FeeLevel, JupiterPriorityLevel> = { economy: "
 const TYPICAL_SWAP_COMPUTE_UNITS = 100_000n;
 const ESTIMATE_QUOTE_AMOUNT = 100_000_000n; // 0.1 SOL -> USDC, only to read the fee market
 /** Not a real wallet: Jupiter prices priority fees from the route's accounts, so any valid key works and none of ours is sent. */
-const ESTIMATE_WALLET = "11111111111111111111111111111111";
+const ESTIMATE_WALLET = QUOTE_ONLY_WALLET.solana;
 /**
  * Transfers: economy adds no priority fee. The others set an explicit compute-unit limit (so the fee is
  * price x a small, known limit) and a price in micro-lamports per CU. A plain transfer touches accounts
@@ -346,16 +347,46 @@ interface MintDetails {
   extensions: Map<string, unknown>;
 }
 
+type Signature = ReturnType<typeof signature>;
+type SignatureStatus = Awaited<ReturnType<ReturnType<SolanaRpc["getSignatureStatuses"]>["send"]>>["value"][number];
+
 interface SignatureEntry {
   signature: string;
   slot: bigint;
   failed: boolean;
 }
 
+/**
+ * A transaction confirms in about 1 to 4 s. A look is one signature status (all wallets' in one request, see statusOf), so two looks a
+ * second make at most 20 requests in 10 s; a public endpoint allows 40 of one method and 100 in all (solana.com/docs/references/clusters, 2026-12-22).
+ */
+const POLL_MS = 500;
+/** Looks that start within this time share one getSignatureStatuses request; the RPC takes 256 signatures in one. */
+const STATUS_GATHER_MS = 5;
+const STATUS_MAX = 256;
+/** No chain makes blocks faster than this (a slot is 400 ms today): how long a block height read before proves a blockhash is not over. */
+const FASTEST_BLOCK_MS = 100;
+/** A pinned quote in hand stands for a new one this long: as long as the engine signs on a quote without asking again (FRESH_QUOTE_MS). */
+const PINNED_REUSE_MS = 5_000;
+/** Whether a pinned quote answers this very request, and is still fresh. */
+const samePinned = (q: SwapQuote, req: SwapQuoteRequest): boolean =>
+  q.dex === "jupiter" &&
+  q.venue === undefined &&
+  q.assetIn === req.assetIn &&
+  q.assetOut === req.assetOut &&
+  q.amountIn === req.amountIn &&
+  (q.payload as { slippageBps?: unknown } | null)?.slippageBps === req.slippageBps &&
+  !q.venues?.some((v) => req.excludeVenues?.includes(v)) &&
+  Date.now() - q.quotedAt <= PINNED_REUSE_MS;
+
 export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   readonly rebroadcastMs = REBROADCAST_MS;
+  /** Quick looks only while no endpoint is rate limiting: they are a convenience, a deposit scan or a send is not. */
+  get pollMs(): number | undefined {
+    return this.rpcPool.limitedRecently() ? undefined : POLL_MS;
+  }
   private readonly rpc: SolanaRpc;
   /** The RPC endpoints and their health (see RpcPool). */
   readonly rpcPool: RpcPool;
@@ -381,7 +412,7 @@ export class SolanaDriver implements ChainDriver {
     const priorityFee = options.priorityFeeMaxLamports ?? DEFAULT_PRIORITY_FEE_MAX_LAMPORTS;
     if (!Number.isSafeInteger(priorityFee) || priorityFee < 0) throw new Error("priorityFeeMaxLamports must be a non-negative integer");
     this.chain = options.chain;
-    this.rpcPool = new RpcPool([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])]);
+    this.rpcPool = new RpcPool([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])], { backgroundPaceMs: BACKGROUND_PACE_MS, limitedPaceMs: LIMITED_PACE_MS });
     this.rpc = createSolanaRpcFromTransport(this.rpcPool.transport);
     this.commitment = options.commitment;
     this.priorityFeeMaxLamports = priorityFee;
@@ -729,14 +760,26 @@ export class SolanaDriver implements ChainDriver {
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     const venue = this.orderVenue.settings();
-    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true || req.excludeVenues?.includes(ORDER_VENUE)) return this.pinnedQuote(req);
+    // Jupiter refuses an order for a wallet nobody holds ("Winning quote has no transaction", every token tried 2026-12-22): not asked.
+    const cantOrder = req.directDelivery === true || req.wallet === QUOTE_ONLY_WALLET.solana || req.excludeVenues?.includes(ORDER_VENUE) === true;
+    if (!venue.enabled || this.chain !== "solana" || cantOrder) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
-    const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
+    const inHand = req.pinned && samePinned(req.pinned, req) ? req.pinned : null;
+    const [pinned] = await Promise.allSettled([inHand ?? this.pinnedQuote(req)]);
+    // `venueMarginBps` is only given when the pinned route's quote was refused: whether that route pays well no longer matters then.
+    const compared = pinned.status === "fulfilled" && req.venueMarginBps === undefined;
+    if (compared && req.fairOut !== undefined && pinned.value.expectedOut * 10_000n >= req.fairOut * BigInt(10_000 - venue.minAdvantageBps))
+      return pinned.value;
+    const [order] = await Promise.allSettled([this.orderVenue.quote(req, { onlyChance: !compared })]);
     return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
   }
 
   directSkipsVenues(): boolean {
     return this.chain === "solana" && this.orderVenue.settings().enabled;
+  }
+
+  minBuy(token: Pick<Token, "chain" | "stock">): MinBuy | null {
+    return this.directSkipsVenues() ? minBuyOf(token) : null;
   }
 
   /** USDC while the owner's order venue is on (mainnet): JupiterZ market makers quote stocks against it, never against USDT. */
@@ -1616,9 +1659,8 @@ export class SolanaDriver implements ChainDriver {
     const lastValid = signed.order || signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
     // The block height is read before the status: a tx that lands in between then shows up in the status
     // instead of being reported expired.
-    const height = lastValid === null ? null : await send(this.rpc.getBlockHeight({ commitment: this.commitment }));
-    const { value } = await send(this.rpc.getSignatureStatuses([sig], { searchTransactionHistory: true }));
-    const status = value[0];
+    const height = lastValid === null || this.surelyBefore(lastValid) ? null : await this.readHeight();
+    const status = await this.statusOf(sig);
 
     if (!status) {
       // An order was seen on the chain above: its status is only not known yet. Anything else is over once both the height and the node
@@ -1677,6 +1719,54 @@ export class SolanaDriver implements ChainDriver {
       }
     }
     return { state: "confirmed", fee, height: status.slot, amountOut };
+  }
+
+  private lastHeight: { height: bigint; at: number } | null = null;
+  private heightInflight: Promise<bigint> | null = null;
+  /** The block height, one request at a time: a caller that joins one gets a height at most too low, which only delays "expired". */
+  private readHeight(): Promise<bigint> {
+    this.heightInflight ??= send(this.rpc.getBlockHeight({ commitment: this.commitment }))
+      .then((height) => {
+        this.lastHeight = { height, at: Date.now() };
+        return height;
+      })
+      .finally(() => {
+        this.heightInflight = null;
+      });
+    return this.heightInflight;
+  }
+
+  /** Whether the chain can't have reached `lastValid` since the last height read. No height is then needed: nothing has expired. */
+  private surelyBefore(lastValid: bigint): boolean {
+    if (!this.lastHeight) return false;
+    const elapsed = Date.now() - this.lastHeight.at;
+    return elapsed >= 0 && this.lastHeight.height + BigInt(Math.ceil(elapsed / FASTEST_BLOCK_MS)) <= lastValid;
+  }
+
+  private statusQueue: { sig: Signature; resolve: (s: SignatureStatus) => void; reject: (err: unknown) => void }[] = [];
+  /** One transaction's status, asked together with those of the other wallets being looked at. */
+  private statusOf(sig: Signature): Promise<SignatureStatus> {
+    return new Promise((resolve, reject) => {
+      this.statusQueue.push({ sig, resolve, reject });
+      if (this.statusQueue.length === 1) setTimeout(() => void this.askStatuses(), STATUS_GATHER_MS);
+      else if (this.statusQueue.length >= STATUS_MAX) void this.askStatuses();
+    });
+  }
+
+  private async askStatuses(): Promise<void> {
+    const asked = this.statusQueue.splice(0, STATUS_MAX);
+    if (asked.length === 0) return;
+    try {
+      const { value } = await send(
+        this.rpc.getSignatureStatuses(
+          asked.map((a) => a.sig),
+          { searchTransactionHistory: true },
+        ),
+      );
+      asked.forEach((a, i) => a.resolve(value[i] ?? null));
+    } catch (err) {
+      for (const a of asked) a.reject(err);
+    }
   }
 
   /**
@@ -2083,6 +2173,17 @@ const BACKGROUND_YIELD_MS = 10_000;
  */
 const LIMITED_BACKGROUND_GAP_MS = 200;
 const LIMITED_MEMORY_MS = 5 * 60_000;
+/**
+ * The same gap before any limit, for this driver's endpoints: one deposit scan is a request per token account, and 25 a second (one per
+ * 40 ms) is over what the smallest plan takes (Helius free: 10 a second, helius.dev/docs/billing/rate-limits,
+ * 2026-12-22). An idle engine tripped that limit again each time LIMITED_MEMORY_MS had passed.
+ */
+const BACKGROUND_PACE_MS = 125;
+/**
+ * And the gap between any two requests to an endpoint that rate limited in the last LIMITED_MEMORY_MS: just under those 10 a second. A
+ * tenth of a second a request costs a buy far less than the cooldowns (1 to 30 s) its own bursts would run into.
+ */
+const LIMITED_PACE_MS = 110;
 /** How long a request waits for a rate-limited endpoint when no other one is left, by priority. */
 const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 0, 3: 0 };
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
@@ -2145,6 +2246,8 @@ export class RpcPool {
   /** Least gap between two requests to one endpoint: bursts are what free endpoints answer with 429. */
   private minIntervalMs: number;
   private backgroundGapMs: number;
+  private backgroundPaceMs: number;
+  private limitedPaceMs: number;
 
   constructor(
     urls: string[],
@@ -2155,6 +2258,10 @@ export class RpcPool {
       retryBaseMs?: number;
       minIntervalMs?: number;
       backgroundGapMs?: number;
+      /** The gap between background requests to an endpoint that has not rate limited; default none. */
+      backgroundPaceMs?: number;
+      /** The gap between any two requests to an endpoint that rate limited recently; default the usual one. */
+      limitedPaceMs?: number;
     } = {},
   ) {
     const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
@@ -2163,6 +2270,8 @@ export class RpcPool {
     this.retryBaseMs = opts.retryBaseMs ?? 400;
     this.minIntervalMs = opts.minIntervalMs ?? 40;
     this.backgroundGapMs = opts.backgroundGapMs ?? LIMITED_BACKGROUND_GAP_MS;
+    this.backgroundPaceMs = opts.backgroundPaceMs ?? 0;
+    this.limitedPaceMs = Math.max(this.minIntervalMs, opts.limitedPaceMs ?? 0);
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
@@ -2184,19 +2293,22 @@ export class RpcPool {
    * Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. Background requests (priority 2-3)
    * first let urgent ones waiting for the same endpoint go, for at most BACKGROUND_YIELD_MS.
    */
-  private async pace(endpoint: Endpoint, priority: RpcPriority): Promise<void> {
+  private async pace(endpoint: Endpoint, priority: RpcPriority, backgroundPaceMs = this.backgroundPaceMs): Promise<void> {
     if (priority >= 2 && endpoint.urgentWaiting > 0) {
       const until = Date.now() + BACKGROUND_YIELD_MS;
       while (endpoint.urgentWaiting > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, Math.max(this.minIntervalMs, 25)));
     }
-    if (priority >= 2 && Date.now() - endpoint.limitedAt < LIMITED_MEMORY_MS) await this.spaceBackground(endpoint);
-    if (this.minIntervalMs <= 0) return;
+    const limited = Date.now() - endpoint.limitedAt < LIMITED_MEMORY_MS;
+    const gapMs = limited ? this.backgroundGapMs : backgroundPaceMs;
+    if (priority >= 2 && gapMs > 0) await this.spaceBackground(endpoint, gapMs);
+    const intervalMs = limited ? this.limitedPaceMs : this.minIntervalMs;
+    if (intervalMs <= 0) return;
     const now = Date.now();
     // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
     // would stall every request for that long.
-    if (endpoint.nextFreeAt - now > (endpoint.waiting + 1) * this.minIntervalMs) endpoint.nextFreeAt = now;
+    if (endpoint.nextFreeAt - now > (endpoint.waiting + 1) * intervalMs) endpoint.nextFreeAt = now;
     const wait = endpoint.nextFreeAt - now;
-    endpoint.nextFreeAt = Math.max(now, endpoint.nextFreeAt) + this.minIntervalMs;
+    endpoint.nextFreeAt = Math.max(now, endpoint.nextFreeAt) + intervalMs;
     if (wait <= 0) return;
     endpoint.waiting++;
     if (priority <= 1) endpoint.urgentWaiting++;
@@ -2208,13 +2320,18 @@ export class RpcPool {
     }
   }
 
-  /** Background requests to an endpoint that rate limited recently start `backgroundGapMs` apart (the urgent ones are not in this queue). */
-  private async spaceBackground(endpoint: Endpoint): Promise<void> {
+  /** Whether an endpoint rate limited in the last minutes: what is only quicker, not needed, leaves it alone meanwhile. */
+  limitedRecently(now = Date.now()): boolean {
+    return this.endpoints.some((e) => e.cooldownUntil > now || now - e.limitedAt < LIMITED_MEMORY_MS);
+  }
+
+  /** Background requests to one endpoint start `gapMs` apart (the urgent ones are not in this queue). */
+  private async spaceBackground(endpoint: Endpoint, gapMs: number): Promise<void> {
     const now = Date.now();
     // As in pace(): a slot further ahead than the queue can explain means the clock went back.
-    if (endpoint.nextBackgroundAt - now > (endpoint.backgroundWaiting + 1) * this.backgroundGapMs) endpoint.nextBackgroundAt = now;
+    if (endpoint.nextBackgroundAt - now > (endpoint.backgroundWaiting + 1) * gapMs) endpoint.nextBackgroundAt = now;
     const wait = endpoint.nextBackgroundAt - now;
-    endpoint.nextBackgroundAt = Math.max(now, endpoint.nextBackgroundAt) + this.backgroundGapMs;
+    endpoint.nextBackgroundAt = Math.max(now, endpoint.nextBackgroundAt) + gapMs;
     if (wait <= 0) return;
     endpoint.backgroundWaiting++;
     try {
@@ -2340,7 +2457,8 @@ export class RpcPool {
       const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
       if (endpoint.cooldownUntil > Date.now()) throw new Error(`HTTP error (429): ${endpoint.label} is rate limiting requests`);
       if ((endpoint.denied.get(method) ?? 0) > Date.now()) throw new Error(`${endpoint.label} refuses ${method}`);
-      await this.pace(endpoint, currentRpcPriority());
+      // Its deadline is short and its questions are rare: no pace of the scans' for it.
+      await this.pace(endpoint, currentRpcPriority(), 0);
       const left = deadline - Date.now();
       if (left <= 0) throw new Error(`${endpoint.label} did not answer in time`);
       const timeout = AbortSignal.timeout(left);

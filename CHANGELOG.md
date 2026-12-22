@@ -48,6 +48,25 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **A price for tokens without a DEX pair**, from DefiLlama, with its own time. For show only: no buy is checked against it.
 - **The share's price and the company's market cap for tokenized stocks**, the same for every issuer's token. Market caps come from SEC EDGAR and need `DIVERSIFY_SEC_CONTACT`; without it, and for ETFs or companies without a count, the panel says why there is none. Sources, order and request budget: `docs/MARKET_DATA.md`.
 
+### Changed
+
+- **A token only one venue fills waits for that venue's smallest order** (Ondo on Solana: $1 at Jupiter's order venue) and keeps its own share
+  in the pot, with how much is there of how much is needed, instead of being refused again and again. The other assets are bought as
+  usual; a rotation, an edit of other weights or a second deposit coin doesn't disturb the wait. ADR 0013.
+- **A daily cap that leaves less than such an order for today** makes the buy wait for the next UTC day instead of setting the token aside.
+- **Deposit scans no longer trip a small Solana node's rate limit**: background requests start 125 ms apart, and after a 429 the engine asks
+  less often for 5 minutes.
+- **Measuring liquidity on Solana takes about 40% fewer Jupiter requests.** The order venue was asked for an order in nobody's name and always
+  refused ("Winning quote has no transaction"); it is no longer asked.
+- **Jupiter's order venue is asked only where it can win**: not when the ordinary route of a coin already pays our own fresh price within
+  the venue's margin, and not again for a while after it refused the pair (its smallest order, the asset it takes, no fill twice). Where
+  the ordinary route is refused it is still asked.
+- **A token's daily risk analysis no longer holds up its buy**: it is made again once the batch is done. The flags are for reading and
+  never decided a buy; a strategy with a minimum of liquidity still gets fresh market data first.
+- **A Solana transaction in flight is looked at every half second** for its first 15 seconds instead of every 1.5 s, shared between
+  wallets so a public RPC's limits hold: a buy and its forward each end about a second sooner.
+- **A buy's network fee is estimated before its quote**, so on a slow Jupiter the quote no longer ages past 5 s and is not asked for twice.
+
 ### Fixed
 
 - A stock token counts as the shares its issuer says (Ondo on Solana, bStocks), so its premium is no longer overstated. ADR 0010.

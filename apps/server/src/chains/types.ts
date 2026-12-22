@@ -1,4 +1,4 @@
-import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
+import type { ChainKey, ChainKind, DexId, MinBuy, Token } from "@diversify/shared";
 import type { ProgramFailure } from "./solana/program-error.ts";
 
 /**
@@ -74,6 +74,8 @@ export interface ChainDriver {
    * transactions are not proven to pay a third party). A buy that may fall back to forwarding then compares both.
    */
   directSkipsVenues?(): boolean;
+  /** The smallest order the token's own venue takes, while that venue is on (Solana: Ondo at the order venue). Null: none applies. */
+  minBuy?(token: Pick<Token, "chain" | "stock">): MinBuy | null;
   /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
    * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a
@@ -160,6 +162,12 @@ export interface ChainDriver {
    * keeps it in the race until its blockhash is gone. Not used for a transaction a venue lands itself (see `SignedTx.order`).
    */
   readonly rebroadcastMs?: number;
+  /**
+   * How soon to look again at a transaction in flight, in ms, on a chain that confirms faster than the engine's idle tick. Shared by all
+   * the chain's transactions in flight together, so it also bounds the requests. Absent: the idle tick; the driver may
+   * withdraw it for a while (its node is rate limiting), so it is read at every look.
+   */
+  readonly pollMs?: number;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
@@ -370,6 +378,12 @@ export interface BroadcastOptions {
   resend?: boolean;
 }
 
+/**
+ * The takers of a quote that only measures (engine/tradability.ts): nobody's wallets, so none of ours is sent. A venue that builds its
+ * transaction for the taker (Jupiter's /order) can never answer them.
+ */
+export const QUOTE_ONLY_WALLET = { solana: "11111111111111111111111111111111", evm: "0x0000000000000000000000000000000000000001" } as const;
+
 export interface SwapQuoteRequest {
   assetIn: string;
   assetOut: string;
@@ -390,6 +404,13 @@ export interface SwapQuoteRequest {
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
    */
   venueMarginBps?: number;
+  /**
+   * The output `amountIn` is worth at our own prices (Solana). A pinned route that pays it within the venue's margin can't be beaten by
+   * that margin, so the venue is not asked. Absent: no usable price, or one that can't tell (a stock's pools may be off its share price).
+   */
+  fairOut?: bigint;
+  /** The pinned route's quote for this very swap, just taken (Solana): compared with the venue instead of being asked for again. */
+  pinned?: SwapQuote;
   /** Venues to leave out (as SwapQuote.venues names them): what just failed for this token. The caller asks again without it when nothing is left. */
   excludeVenues?: readonly string[];
   /**

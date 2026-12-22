@@ -1627,7 +1627,7 @@ export interface CreditRow {
 
 /** What the scheduler stored when it planned a batch (see BatchScheduler.commit). */
 export interface StoredPlan {
-  legs?: { token: string; shareBps: number; targetWeightBps: number }[];
+  legs?: { token: string; shareBps: number; targetWeightBps: number; basketToken?: string }[];
   feeEstimateUsd?: number | null;
   simulated?: boolean;
   cashKeptUsd?: number;
@@ -1636,6 +1636,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
+  /** Tokens whose share waits for their venue's smallest order, and the terms besides their weight it is kept under (engine/replan.ts holdTerms). */
+  venueHolds?: { tokens: string[]; terms: string };
   /** Legs that bought nothing: their share went back to the pot, reserved for its token. */
   held?: string[];
   /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */
@@ -2005,8 +2007,12 @@ export interface AssetStatusRow {
   /** The numbers behind the hold, where it has some (see AssetHoldDetail). */
   detail?: AssetHoldDetail | null;
 }
-/** premium: the premium found over the share price, %. independent_price: about the smallest buy that would pass, USD. */
+/**
+ * premium: the premium found over the share price, %. independent_price: about the smallest buy that would pass, USD. buyUsd: what the
+ * refused buy was worth.
+ */
 export interface AssetHoldDetail {
+  buyUsd?: number;
   premiumPct?: number;
   minUsd?: number;
   limitHit?: LimitHit;
@@ -2018,6 +2024,7 @@ function holdDetail(v: unknown): AssetHoldDetail | null {
     const out: AssetHoldDetail = {};
     if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
     if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    if (typeof o.buyUsd === "number" && Number.isFinite(o.buyUsd)) out.buyUsd = o.buyUsd;
     const hit = LimitHit.safeParse(o.limitHit);
     if (hit.success) out.limitHit = hit.data;
     return out;
