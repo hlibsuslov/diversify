@@ -178,7 +178,7 @@ about 10 s, each group with its own budget:
 So quotes are free and swap builds are the limit: five at once, then one per 2 s on average, the documented 0.5 a second. The engine follows
 the headers (`chains/solana/jupiter-pace.ts`) in place of one request per 2.1 s. Background work leaves 40% of each window to buys and goes
 after them; a 429 pauses its group until the window ends (2 s doubling to 30 s when it names none) and is asked again once; answers without
-the headers return to the fixed gap. The limits with a key were not measured: they are read from the answers too.
+the headers return to the fixed gap, one per group; a swap build goes before the searches it shares a budget with. The limits with a key were not measured: they are read from the answers too.
 
 16 buys and 16 forwards, no key, Jupiter holding to these limits: no request refused, pacing per buy 1.9 s before, 0 now, a buy 6.6 s
 before, 4.6 s now.

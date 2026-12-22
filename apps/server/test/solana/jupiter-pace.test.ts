@@ -28,7 +28,12 @@ function jupiterServer(o: { headers?: boolean; skewMs?: number; refuse?: (n: num
     }
     const refused = o.refuse?.(seen.length) ?? w.used >= max;
     if (!refused) w.used++;
-    seen.push({ at: Date.now() - T0, path: group, id: url.searchParams.get("query") ?? "", status: refused ? 429 : 200 });
+    seen.push({
+      at: Date.now() - T0,
+      path: group,
+      id: url.pathname.endsWith("/swap") ? "build" : (url.searchParams.get("query") ?? ""),
+      status: refused ? 429 : 200,
+    });
     await new Promise((r) => setTimeout(r, 50));
     const headers: Record<string, string> = { date: new Date(now).toUTCString() };
     if (o.headers !== false)
@@ -110,6 +115,40 @@ describe("Jupiter's own limits", () => {
     await measuring;
     expect(seen.every((s) => s.status === 200)).toBe(true);
   });
+
+  for (const headers of [true, false])
+    it(`gives a search its turn while quotes keep coming (${headers ? "limits named" : "a host without the headers"})`, async () => {
+      jupiterServer({ headers });
+      const j = new JupiterClient();
+      const asked: Promise<unknown>[] = [];
+      const pump = setInterval(() => asked.push(quote(j)), 500);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const from = Date.now() - T0;
+      asked.push(
+        j.findToken("s"),
+        withRpcPriority(3, () => j.findToken("m")),
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      clearInterval(pump);
+      const at = (id: string) => (seen.find((s) => s.id === id)?.at ?? Infinity) - from;
+      expect(at("s")).toBeLessThanOrEqual(2_100);
+      expect(at("m")).toBeLessThanOrEqual(4_200);
+      await vi.advanceTimersByTimeAsync(120_000);
+      await Promise.all(asked);
+    });
+
+  for (const headers of [true, false])
+    it(`builds a trade's swap before searches that came first (${headers ? "limits named" : "a host without the headers"})`, async () => {
+      jupiterServer({ headers });
+      const j = new JupiterClient();
+      const searches = Array.from({ length: 9 }, (_, i) => j.findToken(`t${i}`));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const before = seen.length;
+      const built = j.swap({ quoteResponse: JSON.parse(QUOTE), userPublicKey: "w", priority: { maxLamports: 1, level: "medium" } }).catch(() => null); // only its turn matters: the answer is a search's
+      await vi.advanceTimersByTimeAsync(60_000);
+      await Promise.all([...searches, built]);
+      expect(seen[before]!.id).toBe("build");
+    });
 
   it("keeps today's fixed gap when the answers name no limit", async () => {
     jupiterServer({ headers: false });

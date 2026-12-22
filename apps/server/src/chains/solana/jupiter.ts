@@ -325,7 +325,7 @@ export class JupiterClient {
     let res: Response;
     for (let tries = 1; ; tries++) {
       const queued = Date.now();
-      await this.pace.turn(group);
+      await this.pace.turn(group, what === "swap");
       noteWait("pacing", Date.now() - queued);
       try {
         res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });

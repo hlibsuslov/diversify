@@ -24,6 +24,8 @@ interface Budget {
   limit: number | null;
   left: number;
   resetAt: number;
+  /** When its last request started: each group keeps its own gap, or frequent quotes would never let the others start. */
+  lastStart: number;
   /** Sent and not answered yet: the last answer may not have counted them. */
   out: number;
   /** Refused with 429: nothing starts before this. */
@@ -34,6 +36,8 @@ interface Budget {
 interface Waiter {
   group: JupiterGroup;
   background: boolean;
+  /** 0: a trade's swap build, 1: anything else a buy or a person waits for, 2: background work. */
+  rank: 0 | 1 | 2;
   go: () => void;
 }
 
@@ -45,23 +49,24 @@ export class JupiterPace {
   private readonly budgets: Record<JupiterGroup, Budget>;
   /** Requests waiting for their turn, in the order they came. */
   private readonly waiters: Waiter[] = [];
-  private lastStart = 0;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(gapMs: number) {
     this.gapMs = gapMs;
-    const budget = (): Budget => ({ limit: null, left: 0, resetAt: 0, out: 0, pausedUntil: 0, refusals: 0 });
+    const budget = (): Budget => ({ limit: null, left: 0, resetAt: 0, lastStart: 0, out: 0, pausedUntil: 0, refusals: 0 });
     this.budgets = { quote: budget(), order: budget(), other: budget() };
   }
 
   /**
-   * Resolves when a request of this group may start; each one ends with `answered`. First come, first served, except that background work
-   * (RPC priority 3) waits for every other request that can go: a buy never waits behind measuring (ADR 0007).
+   * Resolves when a request of this group may start; each one ends with `answered`. First come, first served, except that a swap build (`build`)
+   * goes before the searches and labels it shares a budget with, and background work (RPC priority 3) after every other request that can
+   * go: a buy never waits behind measuring (ADR 0007).
    */
-  turn(group: JupiterGroup): Promise<void> {
+  turn(group: JupiterGroup, build = false): Promise<void> {
     if (this.gapMs <= 0) return Promise.resolve();
     return new Promise<void>((go) => {
-      this.waiters.push({ group, background: currentRpcPriority() >= 3, go });
+      const background = currentRpcPriority() >= 3;
+      this.waiters.push({ group, background, rank: background ? 2 : build ? 0 : 1, go });
       this.pump();
     });
   }
@@ -97,7 +102,7 @@ export class JupiterPace {
   private readyAt(w: Waiter, now: number): number {
     const b = this.budgets[w.group];
     if (b.pausedUntil > now) return b.pausedUntil;
-    if (b.limit === null) return this.lastStart + this.gapMs;
+    if (b.limit === null) return b.lastStart + this.gapMs;
     if (now >= b.resetAt) {
       b.left = Math.max(0, b.limit - b.out);
       // Until an answer names the new window's end, it is taken to be as long as the fixed gap makes of the limit.
@@ -114,7 +119,7 @@ export class JupiterPace {
       const now = Date.now();
       let soonest = Infinity;
       let next: Waiter | undefined;
-      for (const w of [...this.waiters.filter((x) => !x.background), ...this.waiters.filter((x) => x.background)]) {
+      for (const w of [...this.waiters].sort((a, b) => a.rank - b.rank)) {
         const at = this.readyAt(w, now);
         if (at <= now) {
           next = w;
@@ -130,7 +135,7 @@ export class JupiterPace {
       const b = this.budgets[next.group];
       b.left--;
       b.out++;
-      this.lastStart = now;
+      b.lastStart = now;
       next.go();
     }
   }
