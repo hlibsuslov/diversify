@@ -5,7 +5,7 @@ import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/api/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
-import { BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
+import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
@@ -36,7 +36,7 @@ const vault = { unlocked: true, withSecret: vi.fn(async (_s: Uint8Array, _a: str
 const store = () => w.rig.app.store;
 const config = { allowLive: true };
 
-function makeEngine(): BridgeEngine {
+function makeEngine(hooks: Pick<BridgeDeps, "onCredited" | "onAwaited"> = {}): BridgeEngine {
   const drivers = new Map<ChainKey, ChainDriver>([
     ["ethereum", eth.driver()],
     ["bsc", bsc.driver()],
@@ -53,6 +53,7 @@ function makeEngine(): BridgeEngine {
     freeBalance: async () => 10n ** 30n,
     executor: { exclusive: async (_id: string, fn: () => Promise<unknown>) => fn(), inFlight: () => false, tick: async () => undefined } as never,
     now: () => clock.now,
+    ...hooks,
   });
 }
 
@@ -212,6 +213,75 @@ describe("a lane transfer that arrives", () => {
     await toPending(id);
     clock.now += 7 * 3_600_000;
     expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+  });
+});
+
+describe("how soon a lane transfer goes on", () => {
+  const credited = vi.fn();
+  const awaited = vi.fn();
+  /** The engine's own loop on a simulated clock; a transaction is mined a second after it was signed. */
+  async function running(): Promise<string> {
+    const { id } = await started();
+    credited.mockReset();
+    awaited.mockReset();
+    engine = makeEngine({ onCredited: credited, onAwaited: awaited });
+    vi.useFakeTimers({ now: T0, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    engine.start();
+    return id;
+  }
+  /** Moves the clock on until `done`, at most `maxMs`; returns how long it took. */
+  async function until(maxMs: number, done: () => boolean): Promise<number> {
+    const from = clock.now;
+    const mined = new Map<string, number>();
+    while (!done() && clock.now - from < maxMs) {
+      clock.now += 100;
+      await vi.advanceTimersByTimeAsync(100);
+      for (const s of eth.signed) {
+        if (!mined.has(s.signed.hash)) mined.set(s.signed.hash, clock.now);
+        else if (clock.now - mined.get(s.signed.hash)! === 1_000) eth.confirm(s.signed.hash);
+      }
+    }
+    return clock.now - from;
+  }
+  afterEach(() => {
+    engine.stop();
+    vi.useRealTimers();
+  });
+
+  it("signs, sees the deposit mined and credits a fill that came 2 s later, all within 15 s, and wakes who spends it", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    expect(awaited).toHaveBeenCalledExactlyOnceWith("bsc");
+    await until(2_000, () => false);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    expect(await until(30_000, () => op(id).state === "DELIVERED")).toBeLessThanOrEqual(3_000);
+    expect(clock.now - T0).toBeLessThanOrEqual(15_000);
+    expect(credited).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks Relay every 2 s for a minute, then every 15 s, and once a minute after five", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    const asked = vi.spyOn(relay, "status");
+    const during = async (ms: number) => {
+      asked.mockClear();
+      await until(ms, () => false);
+      return asked.mock.calls.length;
+    };
+    const first = await during(60_000);
+    expect(first).toBeGreaterThanOrEqual(25);
+    expect(first).toBeLessThanOrEqual(31);
+    expect(await during(240_000)).toBeLessThanOrEqual(18);
+    expect(await during(600_000)).toBeLessThanOrEqual(12);
+  });
+
+  it("does not spin on an operation whose step changes nothing", async () => {
+    const id = await running();
+    const steps = vi.spyOn(engine, "step").mockResolvedValue(undefined);
+    await until(20_000, () => false);
+    expect(op(id).state).toBe("APPROVED");
+    expect(steps.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });
 

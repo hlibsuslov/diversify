@@ -78,6 +78,18 @@ scanned within 3 s. The scan position is written when a deposit is found, at the
 otherwise (and on shutdown). Losing it only re-scans a few blocks, and deposits are deduplicated on insert, so nothing
 can be processed twice.
 
+**Solana deposits (2026-12-22).** Every 2 s one `getMultipleAccounts` request looks at all deposit wallets of the chain that
+are not buying: their SOL, the token accounts the last scan saw, and the accounts where a first deposit of a deposit coin (USDT,
+USDC, the strategies' trigger tokens) would land. A change starts the usual scan, at most one per 5 s; the scan and its cursor
+decide what arrived. Measured on a simulated node, one idle wallet with 3 token accounts: 50 requests a minute instead of 20, and
+a deposit found after 2.1 s instead of 19.7 s at the worst moment. The look stops for 5 minutes when the node answers 429. A coin
+that is no deposit coin, on a wallet that never held it, is found by the timer's scan as before.
+
+**Loops (2026-12-22).** What one loop produces wakes the next (`engine/loop.ts`): a deposit the scheduler and the lane funder, a
+batch the executor, a finished step the wallet's next one, a filled transfer the scheduler. The timers stay as the safety net. 8 buys and
+8 forwards on the simulator: over 45 s before, 3 s now. `GET /api/diagnostics/books` lists each loop with the seconds since its
+last round and how long its oldest step is open.
+
 **Database.**
 * Migration 6 (applied automatically, 0.6 s and +9 MB on the 164 MB history): `executions_strategy`,
   `executions_unbatched`, `executions_kind`, `executions_acquired` (covering), `executions_cash`, `credits_batch`,
@@ -138,8 +150,7 @@ Solana's per-token-account calls are what they dislike most.
 ## Left (ranked)
 
 1. **Solana deposit scan**: `getTokenAccountsByOwner` x2 and one `getSignaturesForAddress` per token account on every
-   poll. A cheaper design needs one subscription or a balance/`getSignaturesForAddress` check on the wallet only, which
-   is a deposit-detection change for Solana; not done here.
+   poll. A cheap look now starts it sooner (see "Solana deposits"), but the timer's scans still cost the same.
 2. **Wallet-level coin probe is EVM-only and needs a plain account.** A vault wallet (contract) and a deposit that
    *did* happen in a long gap still read blocks (300 per scan); a provider with archive state could bisect instead.
 3. **Executions rows are ~4 KB** (quote + raw transaction kept forever). Shrinking them in place does not shrink the

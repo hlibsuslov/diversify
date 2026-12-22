@@ -3229,8 +3229,8 @@ export const en = {
           label: "Jupiter API key",
           purpose: "Solana swap quotes.",
           removed: "Solana quotes fall back to the keyless limit at once.",
-          speedKeyless: "Without a key: one quote per {keyless} s, ~{perBuy} s per buy. A free key: one per {keyed} s.",
-          speedKeyed: "With the key: one quote per {keyed} s (without it, {keyless} s).",
+          speedKeyless: "Without a key: 5 swaps at once, then about one per {keyless} s.",
+          speedKeyed: "With the key: as fast as Jupiter allows it.",
         },
         uniswap: {
           label: "Uniswap Trading API key",

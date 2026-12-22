@@ -13,7 +13,7 @@ export const StepTiming = z.object({
   handoff: z.number().int().nonnegative(),
   /** Getting ready to sign: quotes, the swap build, balance and fee checks. */
   quote: z.number().int().nonnegative(),
-  /** Of all phases: waiting for a turn at the DEX's rate limit (Jupiter: one request per 2.1 s keyless, 1.1 s with a key). */
+  /** Of all phases: waiting for a turn at the DEX's rate limit (apps/server/src/chains/solana/jupiter-pace.ts). */
   pacing: z.number().int().nonnegative(),
   /**
    * Waiting at the Solana RPC pool (an endpoint cooling after HTTP 429, a retry round, the queue to an endpoint), mostly inside the
@@ -52,8 +52,8 @@ export const BatchTiming = z.object({
 export type BatchTiming = z.infer<typeof BatchTiming>;
 
 /**
- * Least gap between two Jupiter requests (used by apps/server/src/chains/solana/jupiter.ts). Keyless access is 0.5 RPS and was seen to
- * answer 429 at 1.2 s spacing; the free key tier is 1 RPS (https://developers.jup.ag/docs/portal/migration).
+ * The gap between two Jupiter requests while its answers name no limit (apps/server/src/chains/solana/jupiter-pace.ts; they do name one,
+ * 2026-12-22). Keyless access is 0.5 RPS and was seen to answer 429 at 1.2 s spacing; the free key tier is 1 RPS (https://developers.jup.ag/docs/portal/migration).
  */
 export const JUPITER_MIN_INTERVAL_MS = { keyless: 2_100, keyed: 1_100 } as const;
 

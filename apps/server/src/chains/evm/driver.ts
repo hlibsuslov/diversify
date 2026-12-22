@@ -221,9 +221,14 @@ function viemScanSource(client: EvmClient, watched: () => Address[]): ScanSource
   };
 }
 
+/** BNB Chain makes a block every 0.45 s (2026-12): a transaction is mined a block or two after it was sent. */
+const BSC_POLL_MS = 750;
+
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
+  /** Set on the chains whose blocks are faster than the engine's own tick (1.5 s); a look at one not mined yet is three requests. */
+  readonly pollMs?: number;
   /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
   readonly vault: VaultSupport;
   /** Reads for a CCTP bridge leg (allowance, nonce use, the message a burn emitted). */
@@ -252,6 +257,7 @@ export class EvmDriver implements ChainDriver {
     }
 
     this.chain = options.chain;
+    if (options.chain === "bsc" || options.chain === "bsc-testnet") this.pollMs = BSC_POLL_MS;
     this.meta = CHAINS[options.chain];
     this.cfg = evmChainConfig(options.chain);
     this.client = createEvmClient(options.chain, options.rpcUrls);

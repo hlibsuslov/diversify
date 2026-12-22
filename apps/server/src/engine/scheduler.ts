@@ -22,6 +22,7 @@ import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount
 import { setAsideDust } from "./dust.ts";
 import { holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
+import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import type { WaitNote } from "./lane-waits.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
@@ -188,9 +189,12 @@ export class BatchScheduler {
   private waiting = new Map<string, string | null>();
   /** The code and figures of the last reason named per lane (because); used only while the lane waits for exactly that reason. */
   private coded = new Map<string, WaitNote>();
-  private timer: NodeJS.Timeout | null = null;
-  private stopped = true;
+  private loop: Loop | null = null;
   private running = false;
+  private readonly steps = new Steps();
+  /** Asked for while a round was running: its strategies may have been passed already, so another round follows. */
+  private again = false;
+  private onPlanned: () => void;
 
   constructor(deps: {
     store: Store;
@@ -201,7 +205,10 @@ export class BatchScheduler {
     health?: AssetHealth;
     /** Whether buys on this chain would have to be signed now and the vault is locked (see app.ts). */
     cantSign?: (chain: ChainKey) => boolean;
+    /** A batch with buys was stored: they can start now. */
+    onPlanned?: () => void;
   }) {
+    this.onPlanned = deps.onPlanned ?? (() => undefined);
     this.health = deps.health ?? null;
     this.cantSign = deps.cantSign ?? (() => false);
     this.store = deps.store;
@@ -212,16 +219,22 @@ export class BatchScheduler {
   }
 
   start(intervalMs = 5000): void {
-    this.stopped = false;
-    const loop = () => {
-      if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
-    };
-    loop();
+    this.loop = new Loop({ every: intervalMs, run: () => this.tick(), onError: loopFailed(this.bus, "scheduler") });
+    this.loop.start();
   }
   stop(): void {
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
+    this.loop?.stop();
+  }
+
+  /** Its last finished round and its oldest open step, epoch ms. */
+  pulse(): Pulse {
+    return { lastTickAt: this.loop?.endedAt || null, openSince: this.steps.oldest() };
+  }
+
+  /** A pot got money: it is looked at now instead of at the next tick. */
+  wake(): void {
+    if (this.running) this.again = true;
+    else this.loop?.wake();
   }
 
   /** Waits (up to timeoutMs) for a batch being planned; the credits and executions of a batch are committed in one transaction. */
@@ -243,15 +256,19 @@ export class BatchScheduler {
           this.forget(s.id);
           continue;
         }
-        await this.run(s, false).catch((err) => {
-          // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
-          if (this.store.lanesOf(s).length > 0) return;
-          this.waiting.set(s.id, errorMessage(err));
-          this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
-        });
+        await this.steps.take(s.id, () =>
+          this.run(s, false).catch((err) => {
+            // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
+            if (this.store.lanesOf(s).length > 0) return;
+            this.waiting.set(s.id, errorMessage(err));
+            this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
+          }),
+        );
       }
     } finally {
       this.running = false;
+      if (this.again) this.loop?.wake();
+      this.again = false;
     }
   }
 
@@ -1740,6 +1757,7 @@ export class BatchScheduler {
         legs: plan.legs.map((l) => l.token),
       },
     );
+    if (ids.length > 0) this.onPlanned();
     return { batchId, ids };
   }
 }

@@ -325,6 +325,5 @@ test("connections: the Solana endpoint and the Jupiter key say what they change 
   await expect(solana).toContainText(t("settings.connections.items.rpc.speedSolana"));
   // The other chains' endpoints carry no such line.
   await expect(row(page, ETHEREUM)).not.toContainText(t("settings.connections.items.rpc.speedSolana"));
-  // The engine's own spacing of Jupiter requests: 2.1 s without a key, 1.1 s with one; a buy is a quote and a swap build.
-  await expect(row(page, JUPITER)).toContainText(t("settings.connections.items.jupiter.speedKeyless", { keyless: "2.1", keyed: "1.1", perBuy: "4.2" }));
+  await expect(row(page, JUPITER)).toContainText(t("settings.connections.items.jupiter.speedKeyless", { keyless: "2.1" }));
 });

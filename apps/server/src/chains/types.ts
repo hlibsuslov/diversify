@@ -45,6 +45,11 @@ export interface ChainDriver {
    * every token (EVM on public RPCs that reject unfiltered log queries) watch at least these.
    */
   setWatchedTokens?(assets: string[]): void;
+  /**
+   * One cheap request: did anything change on these wallets since the last look? Only a reason to scan sooner (engine/deposit-watch.ts),
+   * never proof of a deposit. False while the node is rate limiting.
+   */
+  depositsTouched?(wallets: string[]): Promise<boolean>;
   /** Present when the chain supports the non-custodial vault mode. */
   readonly vault?: VaultSupport;
   /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */

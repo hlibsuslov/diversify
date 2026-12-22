@@ -3239,8 +3239,8 @@ export const uk: typeof en = {
           label: "API-ключ Jupiter",
           purpose: "Котирування обмінів у Solana.",
           removed: "Котирування в Solana одразу повертаються до ліміту без ключа.",
-          speedKeyless: "Без ключа: одне котирування на {keyless} с, ~{perBuy} с на обмін. Безкоштовний ключ: одне на {keyed} с.",
-          speedKeyed: "З ключем: одне котирування на {keyed} с (без нього {keyless} с).",
+          speedKeyless: "Без ключа: 5 обмінів одразу, далі приблизно один на {keyless} с.",
+          speedKeyed: "З ключем: так швидко, як дозволяє Jupiter.",
         },
         uniswap: {
           label: "API-ключ Uniswap Trading API",

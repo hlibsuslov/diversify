@@ -2,6 +2,7 @@ import { z } from "zod";
 import { JUPITER_MIN_INTERVAL_MS } from "@diversify/shared";
 import { noteWait } from "../../lib/wait-meter.ts";
 import { currentRpcPriority } from "../../lib/rpc-priority.ts";
+import { type JupiterGroup, JupiterPace } from "./jupiter-pace.ts";
 
 /**
  * Jupiter Metis Swap API v1 (GET /quote, POST /swap) and Token API v2 (search).
@@ -9,7 +10,7 @@ import { currentRpcPriority } from "../../lib/rpc-priority.ts";
  * Only public keys and quote data are sent. Jupiter returns an unsigned transaction and the driver
  * signs it locally, so no secret ever leaves the process.
  *
- * lite-api.jup.ag is being retired in favour of api.jup.ag, which is keyless at 0.5 RPS and takes an
+ * lite-api.jup.ag is being retired in favour of api.jup.ag, which answers without a key and takes an
  * optional `x-api-key` for higher limits (https://developers.jup.ag/docs/portal/migration).
  */
 export const DEFAULT_JUPITER_BASE_URL = "https://api.jup.ag/swap/v1";
@@ -17,6 +18,8 @@ export const JUPITER_TOKEN_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** /execute lands the transaction and polls its confirmation before it answers. */
 const EXECUTE_TIMEOUT_MS = 45_000;
+/** A 429 whose pause is at most this long is waited out by the request itself. */
+const RETRY_WITHIN_MS = 12_000;
 const LABELS_TTL_MS = 24 * 3_600_000;
 const NO_ROUTE_CODES = new Set(["NO_ROUTES_FOUND", "COULD_NOT_FIND_ANY_ROUTE", "TOKEN_NOT_TRADABLE"]);
 
@@ -165,24 +168,20 @@ export interface SwapParams {
 export interface JupiterOptions {
   baseUrl?: string;
   apiKey?: string;
-  /** Minimum gap between requests (default 2100 ms keyless, 1100 ms with a key; 0 = none). */
+  /** Gap between requests while Jupiter's answers name no limit (default 2100 ms keyless, 1100 ms with a key); 0: no pacing at all. */
   minIntervalMs?: number;
 }
 
 export class JupiterClient {
   private readonly baseUrl: string;
   private readonly apiKey: string | undefined;
-  private readonly minIntervalMs: number;
-  /** Requests waiting for their turn, in the order they came. */
-  private readonly waiters: { background: boolean; go: () => void }[] = [];
-  private pumping = false;
+  private readonly pace: JupiterPace;
   private labels: { at: number; byProgram: Record<string, string> } | null = null;
-  private lastStart = 0;
 
   constructor(options: JupiterOptions = {}) {
     this.baseUrl = (options.baseUrl ?? DEFAULT_JUPITER_BASE_URL).replace(/\/+$/, "");
     this.apiKey = options.apiKey || undefined;
-    this.minIntervalMs = options.minIntervalMs ?? JUPITER_MIN_INTERVAL_MS[this.apiKey ? "keyed" : "keyless"];
+    this.pace = new JupiterPace(options.minIntervalMs ?? JUPITER_MIN_INTERVAL_MS[this.apiKey ? "keyed" : "keyless"]);
   }
 
   async quote(params: QuoteParams): Promise<{ raw: unknown; data: JupiterQuote }> {
@@ -317,49 +316,28 @@ export class JupiterClient {
     };
   }
 
-  /**
-   * Requests start at least `minIntervalMs` apart, first come first served, except that background work (catalog, the liquidity
-   * measurer: RPC priority 3) waits for every other request queued meanwhile: a buy never waits behind measuring (ADR 0007).
-   */
-  private waitForTurn(): Promise<void> {
-    if (this.minIntervalMs <= 0) return Promise.resolve();
-    const background = currentRpcPriority() >= 3;
-    return new Promise<void>((go) => {
-      this.waiters.push({ background, go });
-      void this.pump();
-    });
-  }
-
-  private async pump(): Promise<void> {
-    if (this.pumping) return;
-    this.pumping = true;
-    try {
-      while (this.waiters.length > 0) {
-        const wait = this.lastStart + this.minIntervalMs - Date.now();
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-        const first = this.waiters.findIndex((w) => !w.background);
-        const [next] = this.waiters.splice(first === -1 ? 0 : first, 1);
-        this.lastStart = Date.now();
-        next?.go();
-      }
-    } finally {
-      this.pumping = false;
-    }
-  }
-
   private async request(url: string, init: RequestInit, what: string): Promise<unknown> {
-    const queued = Date.now();
-    await this.waitForTurn();
-    noteWait("pacing", Date.now() - queued);
+    const group: JupiterGroup = what === "quote" ? "quote" : what.startsWith("order") ? "order" : "other";
     const headers = new Headers(init.headers);
     headers.set("accept", "application/json");
     if (this.apiKey) headers.set("x-api-key", this.apiKey);
 
     let res: Response;
-    try {
-      res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    } catch (err) {
-      throw new JupiterError(`Jupiter ${what} request failed: ${err instanceof Error ? err.message : String(err)}`, null, null);
+    for (let tries = 1; ; tries++) {
+      const queued = Date.now();
+      await this.pace.turn(group, what === "swap");
+      noteWait("pacing", Date.now() - queued);
+      try {
+        res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      } catch (err) {
+        this.pace.answered(group, null);
+        throw new JupiterError(`Jupiter ${what} request failed: ${err instanceof Error ? err.message : String(err)}`, null, null);
+      }
+      const pause = this.pace.answered(group, res);
+      // Nothing was done for a refused request, so it is asked again when its window is over. Once, and not for background work: that
+      // has its own schedule. A longer pause is the caller's to wait out: a buy goes back to the queue with its wallet free.
+      if (pause === null || pause > RETRY_WITHIN_MS || tries > 1 || currentRpcPriority() >= 3) break;
+      await res.body?.cancel();
     }
     if (!res.ok) throw await httpError(res, what);
     try {
