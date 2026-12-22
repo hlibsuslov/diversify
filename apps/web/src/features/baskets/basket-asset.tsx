@@ -3,12 +3,12 @@ import { CASH } from "@diversify/shared";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { AssetFact, AssetIssue } from "./basket-facts";
+import { type AssetFact, type AssetIssue, isWarning } from "./basket-facts";
 
-export const issueColor = (issue: AssetIssue) => (issue === "costly" ? "text-warning" : "text-destructive");
+export const issueColor = (issue: AssetIssue) => (isWarning(issue) ? "text-warning" : "text-destructive");
 
 export function IssueIcon({ issue }: { issue: AssetIssue }) {
-  const Icon = issue === "costly" ? TriangleAlertIcon : CircleAlertIcon;
+  const Icon = isWarning(issue) ? TriangleAlertIcon : CircleAlertIcon;
   return <Icon className="size-3.5 shrink-0" aria-hidden="true" />;
 }
 

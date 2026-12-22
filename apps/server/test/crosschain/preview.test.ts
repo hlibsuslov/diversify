@@ -130,6 +130,21 @@ describe("which tokens a comparison covers", () => {
     expect(p.target.representations).toHaveLength(1);
   });
 
+  it("a coin's symbol is not the company whose name contains it", async () => {
+    seed();
+    const add = (address: string, symbol: string, name: string) =>
+      store.upsertTokenSeed({ chain: "ethereum", address, symbol, name, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
+    const [uni, oled] = ["0x4000000000000000000000000000000000000004", "0x5000000000000000000000000000000000000005"];
+    add(uni, "UNI", "Uniswap");
+    add(oled, "OLEDx", "Universal Display xStock");
+    const stock = { provider: "xstocks" as const, ticker: "OLED", isin: null, halted: false, multiplier: 1, referencePriceUsd: null, referenceAt: null };
+    store.setTokenStock("ethereum", oled, stock);
+    const ask = (underlying: string) => previewCrossChain(deps(), { sourceChain: "ethereum", amountUsd: 5, target: { underlying } });
+    expect((await ask("Uni")).target.underlying).toBe("OLED");
+    store.setTokenRanks([{ chain: "ethereum", address: uni, rank: 29, coingeckoId: "uniswap" }]);
+    await expect(ask("Uni")).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("names what's wrong: an unknown token, an unknown share, a wallet on another chain", async () => {
     seed();
     await expect(

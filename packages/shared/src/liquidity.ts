@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
-import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, provesFailure, sizeFails } from "./placement.ts";
-import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
+import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, MeasureWait, provesFailure, sizeFails } from "./placement.ts";
+import { NO_FILL_STATUSES, quotedBothWays, type Tradability } from "./tradability.ts";
 
 /**
  * A token's liquidity in one look: what a buy costs at a few sizes, up to which size it stays comfortable, and one grade. Built
@@ -74,8 +74,6 @@ export interface LiquidityProfileOptions {
   stock?: boolean;
 }
 
-const FILLS = new Set(["TRADABLE", "TRADABLE_WITH_LIMITS"]);
-
 const stepFails = (s: LiquidityStep, limitPct: number) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
 /** The measured size just below the buy already fails: so does the buy. */
 function smallerStepFails(steps: readonly LiquidityStep[], buyUsd: number, limitPct: number): boolean {
@@ -120,7 +118,7 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
     };
 
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
-  const steps: LiquidityStep[] = sizes.map((s) => ({ usd: s.usd, costPct: FILLS.has(s.status) ? buyCostPct(s) : null, status: s.status }));
+  const steps: LiquidityStep[] = sizes.map((s) => ({ usd: s.usd, costPct: quotedBothWays(s) ? buyCostPct(s) : null, status: s.status }));
   const stale = Date.parse(opts.now) - Date.parse(t.checkedAt) > maxAge;
   // Capacity counts from the buy upward: a size below the buy (a $1 quote eaten by fixed costs) says nothing about it.
   const start = steps.findIndex((x) => x.usd >= buyUsd);
@@ -129,7 +127,7 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
   const limitUsd = capacity(fromBuy, limit);
   const filled = steps.filter((s) => s.costPct !== null);
   const testedUpToUsd = sizes[sizes.length - 1]?.usd ?? null;
-  const marketMaker = sizes.some((s) => FILLS.has(s.status) && isMarketMakerVenue(s.buy?.source ?? null));
+  const marketMaker = sizes.some((s) => quotedBothWays(s) && isMarketMakerVenue(s.buy?.source ?? null));
 
   // The cost at the buy: the smallest measured size that covers it. Above the largest measured size nothing is claimed.
   const at = steps.find((s) => s.usd >= buyUsd) ?? null;
@@ -226,7 +224,7 @@ export function liquidityCapUsd(t: Tradability | null, buyUsd: number, limitPct:
   if (!t || t.sizes.length === 0 || !(buyUsd > 0)) return null;
   if (Date.parse(now) - Date.parse(t.checkedAt) > LIQUIDITY_CAP_MAX_AGE_MS) return null;
   // A size over the assessment's own impact threshold still carries its cost: the strategy's limit, not that one, decides here.
-  const priced = (s: (typeof t.sizes)[number]) => FILLS.has(s.status) || s.status === "EXCESSIVE_PRICE_IMPACT";
+  const priced = (s: (typeof t.sizes)[number]) => quotedBothWays(s) || s.status === "EXCESSIVE_PRICE_IMPACT";
   const steps = [...t.sizes].sort((a, b) => a.usd - b.usd).map((s) => ({ usd: s.usd, status: s.status, costPct: priced(s) ? buyCostPct(s) : null }));
   const fails = (s: (typeof steps)[number]) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
   // The size covering the buy; above the largest measured size, the largest only when it already fails.
@@ -329,8 +327,11 @@ export const LiquidityAnswer = z.object({
       queued: z.boolean(),
       /** Its place in the measuring queue (1 is next); null when it doesn't wait. */
       position: z.number().int().nullable().optional(),
+      wait: MeasureWait.nullable().default(null),
     }),
   ),
+  /** Asked about, and not in the catalog: they have no profile here. */
+  unknown: z.array(z.object({ chain: ChainKey, address: z.string() })).optional(),
   /** Measurements waiting in the queue, all tokens. */
   pending: z.number().int(),
 });

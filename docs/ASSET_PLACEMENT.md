@@ -196,6 +196,18 @@ Asset-first picker in the basket editor; the network picker goes away for multi-
 Readiness: before saving, every row is checked at the basket's batch size; a row that no option can buy within the rules says
 so and suggests the size from which it can.
 
+## When a source is down (2026-12-22)
+
+- Each list (CoinGecko, xStocks, Ondo, bStocks, the fund directory) keeps its last whole copy; a short or empty answer is a failed read.
+  An issuer's list that lacks over a tenth of the known tokens is believed after three reads a day apart that lack the same ones.
+  `GET /api/diagnostics/providers` (kind `catalog`), the Tokens page and the finder show its age, and one warning is written when it is
+  older than twice its interval.
+- A symbol that is a coin and a share answers 409 `ambiguous` with both; `kind` decides.
+- A token that isn't measured says why and when it is tried next (`wait`, `docs/LIQUIDITY.md`).
+- Costs are for the row's share of the strategy's batch ($5 without one), with the fees of the strategy named in `strategyId`, by the
+  executor's own rule (`engine/fees.ts`).
+- One known asset of every kind is searched, placed and quoted by itself (`engine/self-check.ts`); one warning when one stops answering.
+
 ## Not done yet
 
 - The picker itself (needs multi-chain baskets, `CHAIN_LANES.md` phase 2). Today the API, the MCP tool and the rules exist.

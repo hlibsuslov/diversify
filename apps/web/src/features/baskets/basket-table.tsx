@@ -4,13 +4,14 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { CASH, type Basket } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { RetryLine } from "@/components/common/states";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BasketActions, type BasketActionHandlers } from "./basket-actions";
 import { AssetName, IssueIcon, issueColor } from "./basket-asset";
-import type { AssetFact } from "./basket-facts";
+import { type AssetFact, isWarning } from "./basket-facts";
 import { BasketRowDetails } from "./basket-row-details";
 import { useBasketFacts } from "./use-basket-facts";
 import { segmentColor } from "./weight-bar";
@@ -39,7 +40,7 @@ function Bar({ assets, label }: { assets: AssetFact[]; label: string }) {
       {bySize.map((a, i) => (
         <span
           key={`${a.chain}:${a.address}`}
-          className={cn(a.issue === "costly" ? "bg-warning" : a.issue && "bg-destructive")}
+          className={cn(a.issue && isWarning(a.issue) ? "bg-warning" : a.issue && "bg-destructive")}
           style={{ width: `${a.bps / 100}%`, ...(!a.issue && { background: a.address === CASH ? "var(--muted)" : segmentColor(i, bySize.length) }) }}
         />
       ))}
@@ -58,7 +59,9 @@ function Problem({ assets, batchUsd, assumed }: { assets: AssetFact[]; batchUsd:
       ? t("baskets.table.halted", { symbol })
       : worst.issue === "no_market"
         ? t("baskets.table.noMarket", { symbol, usd: formatUsd(worst.buyUsd) })
-        : t("baskets.table.costly", { symbol, cost: formatPct(worst.costPct ?? 0, { digits: 1 }), usd: formatUsd(worst.buyUsd) });
+        : worst.issue === "unlisted"
+          ? t("baskets.table.unlisted", { symbol })
+          : t("baskets.table.costly", { symbol, cost: formatPct(worst.costPct ?? 0, { digits: 1 }), usd: formatUsd(worst.buyUsd) });
   return (
     <p className={cn("flex min-w-0 items-center gap-1.5 text-xs", issueColor(worst.issue))}>
       <IssueIcon issue={worst.issue} />
@@ -67,7 +70,7 @@ function Problem({ assets, batchUsd, assumed }: { assets: AssetFact[]; batchUsd:
         {text}
         {rest.length > 0 && ` · ${t("baskets.table.more", { count: rest.length })}`}
         {/* No strategy buys it: the size the check was made for is an assumption, so it is said. */}
-        {assumed && worst.issue !== "halted" && ` · ${t("baskets.table.checkedFor", { usd: formatUsd(batchUsd) })}`}
+        {assumed && worst.issue !== "halted" && worst.issue !== "unlisted" && ` · ${t("baskets.table.checkedFor", { usd: formatUsd(batchUsd) })}`}
       </span>
     </p>
   );
@@ -137,6 +140,7 @@ function Row({ basket, draft, buyColumn, ...actions }: RowProps) {
             )}
           </p>
           <Problem assets={f.assets} batchUsd={f.batchUsd} assumed={f.usersKnown && !used} />
+          {f.failed && <RetryLine className="relative z-10 self-start" text={t("baskets.table.failed")} onRetry={f.retry} />}
         </div>
         <ul className="col-span-2 flex flex-wrap gap-x-4 gap-y-1 text-sm xl:col-span-1 xl:flex-col" aria-label={t("baskets.table.chains")}>
           {f.shares.map((s) => (
@@ -180,6 +184,7 @@ function Row({ basket, draft, buyColumn, ...actions }: RowProps) {
           <BasketRowDetails
             assets={f.assets}
             chains={f.shares.length > 1}
+            failed={f.costsFailed}
             buyHead={used ? t("baskets.table.perBuy") : t("baskets.table.atBuy", { usd: formatUsd(f.batchUsd) })}
           />
         )}

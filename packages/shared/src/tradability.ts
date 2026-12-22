@@ -39,6 +39,18 @@ export const NO_FILL_STATUSES: ReadonlySet<string> = new Set<TradabilityStatus>(
   "HALTED",
 ]);
 
+/** Quoted, but nothing says what the share costs now: a strategy with a premium limit waits. What the quotes cost still stands. */
+export const NO_SHARE_PRICE_STATUSES: ReadonlySet<string> = new Set<TradabilityStatus>(["MARKET_CLOSED", "REFERENCE_PRICE_UNAVAILABLE"]);
+
+/**
+ * The size was quoted both ways, whatever is known of the share's price. A venue that is shut itself has the same MARKET_CLOSED and no
+ * way back: that is no quote.
+ */
+export function quotedBothWays(s: Pick<z.infer<typeof SizeAssessment>, "status" | "buy" | "roundTripCostPct">): boolean {
+  if (s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS") return true;
+  return NO_SHARE_PRICE_STATUSES.has(s.status) && s.buy?.executable === true && s.roundTripCostPct !== null;
+}
+
 export const VenueQuote = z.object({
   /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),

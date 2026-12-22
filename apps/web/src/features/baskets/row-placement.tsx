@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
+import { RetryLine } from "@/components/common/states";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
@@ -15,9 +16,21 @@ import { cn } from "@/lib/utils";
 
 type Line = { tone: "muted" | "warning"; text: string };
 
+/** Why the engine wouldn't choose this token now, for one it doesn't recommend: the rule it fails, or what isn't known yet. */
+export function notRecommendedText(o: PlacementOption, t: Translate): string {
+  const why = o.state === "unmeasured" && o.why && o.why.code !== "not_measured" && o.why.code !== "outdated" ? o.why.code : null;
+  const reason =
+    why === "market_closed"
+      ? t(o.costPct.total === null ? "baskets.finder.marketClosed" : "compare.measuredClosed")
+      : why
+        ? t(`compare.why.${why}`, { usd: "—", pct: "—" })
+        : t("baskets.finder.notMeasured");
+  return t("baskets.lanes.notRecommended", { why: reason });
+}
+
 /**
  * Why this chain, in one line: the best chain for this token (and what a buy costs there), the rule it fails, or a chain where the
- * same buy costs less. Nothing when the placement can't tell yet: the chip alone says where it is.
+ * same buy costs less. One the rules can't judge yet says it isn't recommended, and why.
  */
 export function placementLine(placement: Placement | undefined, chain: ChainKey, token: string, t: Translate): Line | null {
   if (!placement) return null;
@@ -30,6 +43,7 @@ export function placementLine(placement: Placement | undefined, chain: ChainKey,
     const failed = stateText(mine, best, t, placement.buyUsd);
     return failed ? { tone: "warning", text: failed } : null;
   }
+  if (mine.eligible === null) return { tone: "muted", text: notRecommendedText(mine, t) };
   // Cheaper only when both costs are known and differ in the two digits shown.
   if (mine.eligible !== true || !best || mine.costPct.total === null || best.costPct.total === null) return null;
   if (mine.costPct.total - best.costPct.total < 0.005) return null;
@@ -61,7 +75,7 @@ export function RowPlacement({ named, ...placed }: PlacedToken & { named: boolea
       <PlacementReason {...placed} />
     </>
   ) : (
-    <CompareChains {...placed} line={null} />
+    <PlacementReason {...placed} markOnly />
   );
 }
 
@@ -71,11 +85,14 @@ function useRowPlacement({ chain, token, buyUsd, deposit }: PlacedToken) {
   return usePlacement(token.length >= 20 ? compareRequest({ chain, address: token }, buy, deposit) : null);
 }
 
-/** The engine's reason for a token's chain, in one line that opens the comparison. */
-export function PlacementReason(placed: PlacedToken) {
+/** The engine's reason for a token's chain, in one line that opens the comparison. `markOnly`: said only for one it doesn't recommend. */
+export function PlacementReason({ markOnly = false, ...placed }: PlacedToken & { markOnly?: boolean }) {
   const t = useT();
   const placement = useRowPlacement(placed);
-  return placed.token.length >= 20 ? <CompareChains {...placed} line={placementLine(placement.data, placed.chain, placed.token, t)} /> : null;
+  if (placed.token.length < 20) return null;
+  const mine = placement.data?.options.find((o) => sameToken(o, { chain: placed.chain, address: placed.token }));
+  const line = markOnly && mine?.eligible === true ? null : placementLine(placement.data, placed.chain, placed.token, t);
+  return <CompareChains {...placed} line={line} />;
 }
 
 function CompareChains({ line, ...placed }: PlacedToken & { line: Line | null }) {
@@ -114,8 +131,10 @@ function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone: () => 
   const t = useT();
   const placement = useRowPlacement(placed);
   const current = { chain: placed.chain, address: placed.token };
-  if (placement.isError)
-    return <p className="text-xs text-warning">{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</p>;
+  if (placement.isError && !placement.data)
+    return (
+      <RetryLine text={placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")} onRetry={() => void placement.refetch()} />
+    );
   if (!placement.data) return <Skeleton className="h-20 w-full" />;
   return (
     <ChainComparison

@@ -46,6 +46,19 @@ export function ErrorState({ error, onRetry, title, className }: { error: unknow
   );
 }
 
+/** A request that failed beside content that stays: what couldn't be read, and "Try again". */
+export function RetryLine({ text, onRetry, className }: { text: string; onRetry: () => void; className?: string }) {
+  const t = useT();
+  return (
+    <p role="alert" className={cn("flex flex-wrap items-center gap-x-2 text-xs text-warning", className)}>
+      {text}
+      <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={onRetry}>
+        {t("common.tryAgain")}
+      </Button>
+    </p>
+  );
+}
+
 /** Skeleton rows for tables and lists while data loads. */
 export function LoadingRows({ rows = 6, className }: { rows?: number; className?: string }) {
   const t = useT();

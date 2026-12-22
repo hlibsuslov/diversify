@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CASH, itemChain, type Basket, type LiquidityAnswer } from "@diversify/shared";
 import { liquidityTokens } from "@/hooks/use-liquidity";
 import { useStrategies } from "@/hooks/use-strategies";
-import { useTokensOnChains } from "@/hooks/use-tokens";
+import { useTokenLookups } from "@/hooks/use-tokens";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { basketFacts } from "./basket-facts";
@@ -19,7 +19,8 @@ export function useBasketFacts(basket: Basket) {
   const refs = basket.items
     .filter((i) => i.token !== CASH)
     .map((i) => ({ chain: itemChain(i, basket), address: i.token, buyUsd: (batchUsd * i.weightBps) / 10_000 }));
-  const tokens = useTokensOnChains(refs);
+  const lookups = useTokenLookups(refs);
+  const { tokens } = lookups;
   const asked = liquidityTokens(refs);
   const liquidity = useQuery({
     queryKey: [...qk.liquidity(asked), "lookup"],
@@ -32,6 +33,13 @@ export function useBasketFacts(basket: Basket) {
     ...basketFacts(basket, tokens, liquidity.data?.profiles ?? [], strategies.data ?? [], batchUsd),
     mix: tokens.length > 0 ? classMix(tokens) : null,
     batchUsd,
+    /** Some of it couldn't be read: the row says so instead of looking healthy. */
+    failed: lookups.failed.length > 0 || liquidity.isError,
+    retry: () => {
+      lookups.retry();
+      if (liquidity.isError) void liquidity.refetch();
+    },
+    costsFailed: liquidity.isError && !liquidity.data,
     /** Until the strategies are in, "no strategy" would be a guess. */
     usersKnown: strategies.data !== undefined,
   };

@@ -60,6 +60,8 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
 5. **Stocks at any hour.** Tokenized stocks are measured whenever a DEX venue quotes them. The profile says whether the US regular
    session was open at the time (`session: open | closed`), and the chip's table shows "Measured outside US market hours". While
    the session runs, a stock last measured outside it is measured again.
+   *2026-12-22:* outside the session a stock is measured again only after a day, whatever its class. A quote without a current share
+   price keeps its cost for the profile and the slice cap, and a venue that is shut doesn't replace what it quoted less than a day ago.
 6. **Placement measures its two best options.** Of the ranked options that break no rule, the first two are queued when their
    class says it is time. *2026-12-21:* two at a time; one still fresh gives its turn to the next, so every option is measured in the
    end. They only take free places among the 10 looks and never push one out, and the chain comparison itself only reads. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,

@@ -132,10 +132,13 @@ export const RepairRequest = z.strictObject({
 });
 export type RepairRequest = z.infer<typeof RepairRequest>;
 
-/** A source of reference prices and how it is doing. */
+/**
+ * An outside source and how it is doing. kind "catalog": a list the asset catalog is built from; "degraded" when it has not been read
+ * whole for twice as long as it should, `openUntil` when a failed one is asked again.
+ */
 export const ProviderStatus = z.object({
   id: z.string(),
-  kind: z.enum(["reference_price", "rpc", "aggregator"]),
+  kind: z.enum(["reference_price", "rpc", "aggregator", "catalog"]),
   label: z.string(),
   configured: z.boolean(),
   state: z.enum(["healthy", "degraded", "open", "disabled"]),

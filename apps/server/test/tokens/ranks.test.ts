@@ -107,7 +107,7 @@ describe("token ranks in the store", () => {
 });
 
 describe("TokenCatalog.syncRanks", () => {
-  const filler = Array.from({ length: 120 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
+  const filler = Array.from({ length: 245 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
   const markets = [
     {
       id: "usd-coin",
@@ -199,7 +199,7 @@ describe("TokenCatalog.syncRanks", () => {
     expect(await catalog.syncRanks()).toBe(0);
     expect(requestedUrls(fetchMock)).toHaveLength(requests);
 
-    expect(await catalog.syncRanks(true)).toBe(3);
+    expect(await catalog.syncRanks({ force: true })).toBe(3);
     expect(requestedUrls(fetchMock)).toHaveLength(requests * 2);
   });
 
@@ -207,9 +207,29 @@ describe("TokenCatalog.syncRanks", () => {
     await catalog.syncRanks();
     ranksOk = false;
 
-    expect(await catalog.syncRanks(true)).toBe(0);
+    expect(await catalog.syncRanks({ force: true })).toBe(0);
     expect(store.getToken("ethereum", USDC)?.rank).toBe(4);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("Market-cap ranks not updated"));
+  });
+
+  it("a short market page or a coin list without contracts is a failed read: the ranks stay and the sync counts as not done", async () => {
+    await catalog.syncRanks();
+    const syncedAt = store.getKv("tokens.ranksSyncedAt");
+    const answers: [unknown, unknown][] = [
+      [markets.slice(0, 125), coinList],
+      [markets, coinList.map(({ id }) => ({ id }))],
+      // One chain's platform key gone: the other chain alone is not the ranking.
+      [markets, coinList.filter((c) => !("solana" in c.platforms))],
+    ];
+    for (const [page, list] of answers) {
+      vi.unstubAllGlobals();
+      mockFetch((url) => (url.includes("/coins/markets") ? json(page) : json(list)));
+      expect(await catalog.syncRanks({ force: true })).toBe(0);
+      expect(store.getToken("ethereum", USDC)).toMatchObject({ rank: 4, coingeckoId: "usd-coin" });
+      expect(store.getToken("solana", SOL_MINT)?.rank).toBe(13);
+      expect(store.getKv("tokens.ranksSyncedAt")).toBe(syncedAt);
+      expect(store.getKv("tokens.ranksTop")).toBeNull(); // not kept for the next run either
+    }
   });
 
   it("makes no request when no ranked chain is enabled", async () => {

@@ -16,7 +16,7 @@ import {
   THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { explainRanked, networkFees, type PlacementDeps, type PlacementToken, placementToken, rankTokens } from "./placement.ts";
+import { type BuyTerms, buyTerms, explainRanked, networkFees, type PlacementDeps, type PlacementToken, placementToken, rankTokens } from "./placement.ts";
 
 /**
  * The asset catalog's pages (GET /api/assets/catalog, docs/adr/0012-asset-catalog.md): the assets of a kind, each with the option the
@@ -33,8 +33,6 @@ const READ_AT_ONCE = 250;
 const MAX_PAGES = 100;
 /** Measurements one page asks for (ADR 0007: a look has 10 places for everyone). */
 export const MEASURED_PER_PAGE = 5;
-/** A new strategy's fee limit, %, as in a placement asked for without one. */
-const MAX_FEE_PCT = 2;
 
 export interface AssetCatalogDeps extends PlacementDeps {
   funds: Pick<TokenCatalog["funds"], "asOf">;
@@ -44,7 +42,7 @@ export class AssetCatalogPages {
   private readonly deps: AssetCatalogDeps;
   private readonly groups = new Map<AssetKind, { at: number; assets: Promise<CatalogAsset[]> }>();
   private readonly pages = new Map<string, { at: number; page: Promise<AssetCatalog> }>();
-  private fees: { at: number; usd: Promise<PlacementContext["networkFeeUsd"]> } | null = null;
+  private readonly fees = new Map<string, { at: number; usd: Promise<PlacementContext["networkFeeUsd"]> }>();
 
   constructor(deps: AssetCatalogDeps) {
     this.deps = deps;
@@ -73,18 +71,21 @@ export class AssetCatalogPages {
     }
   }
 
-  private networkFees(now: number): Promise<PlacementContext["networkFeeUsd"]> {
-    if (!this.fees || now - this.fees.at >= KEPT_MS) {
-      const chains = (Object.keys(CHAINS) as ChainKey[]).filter((c) => this.deps.chains.enabled(c));
-      this.fees = { at: now, usd: networkFees(this.deps, chains) };
-    }
-    return this.fees.usd;
+  private networkFees(terms: BuyTerms, now: number): Promise<PlacementContext["networkFeeUsd"]> {
+    for (const [k, kept] of this.fees) if (now - kept.at >= KEPT_MS) this.fees.delete(k);
+    const key = JSON.stringify([terms.level, terms.transfers, terms.vaultOn]);
+    const kept = this.fees.get(key);
+    if (kept) return kept.usd;
+    const chains = (Object.keys(CHAINS) as ChainKey[]).filter((c) => this.deps.chains.enabled(c));
+    const usd = networkFees(this.deps, chains, terms);
+    this.fees.set(key, { at: now, usd });
+    return usd;
   }
 
   /** A page as ranked at most KEPT_MS ago; asked for twice at once, it is ranked once. */
   page(q: AssetCatalogQuery): Promise<AssetCatalog> {
     const now = this.deps.now?.() ?? new Date();
-    const key = JSON.stringify([q.kind, q.theme, q.buyUsd, q.offset, q.limit]);
+    const key = JSON.stringify([q.kind, q.theme, q.buyUsd, q.offset, q.limit, q.strategyId]);
     for (const [k, kept] of this.pages) if (now.getTime() - kept.at >= KEPT_MS || this.pages.size > MAX_PAGES) this.pages.delete(k);
     const kept = this.pages.get(key);
     if (kept) return kept.page;
@@ -97,12 +98,13 @@ export class AssetCatalogPages {
   private async rank(q: AssetCatalogQuery, now: Date): Promise<AssetCatalog> {
     const all = await this.assets(q.kind, now.getTime());
     const shown = all.filter((a) => inTheme(a, q.theme));
-    const networkFeeUsd = await this.networkFees(now.getTime());
+    const terms = buyTerms(this.deps.store, q.strategyId);
+    const networkFeeUsd = await this.networkFees(terms, now.getTime());
     // Where the money lands isn't asked: moving it between chains is not counted, as in a placement without a deposit.
     const fundingPct = Object.fromEntries(Object.keys(CHAINS).map((c) => [c, 0]));
     const ctx: PlacementContext = {
       buyUsd: q.buyUsd,
-      maxFeePct: MAX_FEE_PCT,
+      maxFeePct: terms.maxFeePct,
       now: now.toISOString(),
       rules: DEFAULT_PLACEMENT_RULES,
       networkFeeUsd,

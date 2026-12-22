@@ -23,6 +23,7 @@ let server: FastifyInstance;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-kicks-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  vi.spyOn(app.catalog, "bootstrap").mockResolvedValue(undefined); // start() would download the token lists, past the end of the test
   server = await buildServer(app);
 });
 afterEach(async () => {

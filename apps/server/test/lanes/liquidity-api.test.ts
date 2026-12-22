@@ -133,13 +133,15 @@ describe("POST /api/liquidity", () => {
     expect((await liquidity({ tokens: [{ chain: "mock", address: mBTC }] })).body.pending).toBe(0);
   });
 
-  it("refuses a request with a token outside the catalog (404) and queues nothing from it", async () => {
-    const res = await post({
-      tokens: [
-        { chain: "mock", address: mBTC },
-        { chain: "mock", address: "0x00000000000000000000000000000000000000ff" },
-      ],
-    });
+  it("answers the tokens it knows and names the one outside the catalog", async () => {
+    const stranger = { chain: "mock", address: "0x00000000000000000000000000000000000000ff" };
+    const { body } = await liquidity({ tokens: [{ chain: "mock", address: mBTC }, stranger] });
+    expect(body.profiles.map((p) => p.token)).toEqual([mBTC.toLowerCase()]);
+    expect(body.unknown).toEqual([stranger]);
+  });
+
+  it("refuses a request that names only tokens outside the catalog (404) and queues nothing from it", async () => {
+    const res = await post({ tokens: [{ chain: "mock", address: "0x00000000000000000000000000000000000000ff" }] });
     expect(res.status).toBe(404);
     expect((res.body as { error: string }).error).toBe("not_in_catalog");
     expect(app.liquidity.pending()).toBe(0);
