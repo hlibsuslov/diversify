@@ -15,7 +15,7 @@ A Solana basket of 20 tokens, one $10 deposit, on the Pi with public RPC and no 
 
 Where a token's time goes, from the code (not measured per step yet):
 
-- **Quotes.** Jupiter without a key: one request per 2.1 s (`KEYLESS_MIN_INTERVAL_MS`, `chains/solana/jupiter.ts`); with the
+- **Quotes** (until 2026-12-22, see "Jupiter's own limits"). Jupiter without a key: one request per 2.1 s (`KEYLESS_MIN_INTERVAL_MS`, `chains/solana/jupiter.ts`); with the
   free key, one per 1.1 s. A buy needs a quote and a swap build: ~4.2 s keyless, ~2.2 s keyed. Floor for 20 buys: 84 s / 44 s.
 - **Confirmation.** Simulation plus inclusion of a signed transaction: a few seconds on a healthy RPC; public endpoints
   rate-limit (HTTP 429) and the pool then backs off (`RpcPool`).
@@ -164,11 +164,39 @@ node that takes 10 a second:
 | before | 121 of 1313 | 66 s | 261 s |
 | now | 1 of 1031 | 10 s | 215 s |
 
+## Jupiter's own limits (built 2026-12-22)
+
+Jupiter names its limits in every answer (`x-ratelimit-current`, `-remaining`, `-reset`). Without a key, on 2026-12-22, per window of
+about 10 s, each group with its own budget:
+
+| endpoints | requests per window |
+|---|---|
+| `/swap/v1/quote` | 100 |
+| `/swap/v2/order` | 20 |
+| `/swap/v1/swap`, `/tokens/v2/search`, `/swap/v1/program-id-to-label` together | 5 |
+
+So quotes are free and swap builds are the limit: five at once, then one per 2 s on average, the documented 0.5 a second. The engine follows
+the headers (`chains/solana/jupiter-pace.ts`) in place of one request per 2.1 s. Background work leaves 40% of each window to buys and goes
+after them; a 429 pauses its group until the window ends (2 s doubling to 30 s when it names none) and is asked again once; answers without
+the headers return to the fixed gap. The limits with a key were not measured: they are read from the answers too.
+
+16 buys and 16 forwards, no key, Jupiter holding to these limits: no request refused, pacing per buy 1.9 s before, 0 now, a buy 6.6 s
+before, 4.6 s now.
+
+**The fee estimate stays Jupiter's.** `getRecentPrioritizationFees` for the pools of four routes said 0 at the median (at most ~2M) where
+Jupiter's medium was 1.6k to 225k and high 6.6k to 321k micro-lamports per CU (2026-12-22). A fee read as 0 would pass every fee limit.
+
+## Lane transfers (built 2026-12-22)
+
+The fill is looked for every 2 s in the first minute, every 15 s until five minutes, then every minute; the destination chain is scanned
+at the fast rate from the moment the transfer is paid for. A transfer whose fill lands 2 s after the payment: 50 s from start to credit
+before, 14.3 s now (simulated clock). 30 status requests a minute per transfer; Relay allows 200 a minute for endpoints other than quotes
+([limits](https://docs.relay.link/references/api/api-keys), 2026-12-22), and requests are at least 0.5 s apart.
+
 ## Connections hints (built: option 1, without the link from a rate-limited batch)
 
 Settings › Connections says, one line each: on the Solana RPC row while it runs on the public default, that public nodes rate-limit
-and an own endpoint removes those waits; on the Jupiter key row, the engine's spacing (2.1 s keyless, ~4.2 s per buy; 1.1 s with a
-key), read from `JUPITER_MIN_INTERVAL_MS`. Not built: the link from a batch's `rate_limit` progress line to Settings › Connections.
+and an own endpoint removes those waits; on the Jupiter key row, how many swaps Jupiter takes without one. Not built: the link from a batch's `rate_limit` progress line to Settings › Connections.
 
 ## Recommendation
 
