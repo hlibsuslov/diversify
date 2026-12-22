@@ -188,7 +188,17 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
     operations: new Operations(store),
     liquidity,
-    telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
+    telegram: new TelegramBot({
+      config,
+      store,
+      bus,
+      vault,
+      chains,
+      prices,
+      scheduler,
+      cantSign,
+      analytics: (includePaper) => analytics(app, "all", includePaper),
+    }),
     async start() {
       const startedAt = Date.now();
       const syncTokens = () => void catalog.bootstrap().catch((err) => bus.log("warn", "tokens", `Token bootstrap failed: ${(err as Error).message}`));

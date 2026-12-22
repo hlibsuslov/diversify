@@ -2,7 +2,6 @@ import { coinText } from "./coin-text.ts";
 import {
   BRIDGE_TRANSITIONS,
   CHAINS,
-  NATIVE,
   normalizeAsset,
   type BridgeCapabilities,
   type BridgeOpCreate,

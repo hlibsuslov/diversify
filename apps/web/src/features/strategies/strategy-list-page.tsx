@@ -71,7 +71,8 @@ export default function StrategyListPage() {
 
   const overbooked = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const o of (strategies.data ?? []).flatMap((s) => s.overAllocated ?? [])) totals.set(o.walletId, Math.max(totals.get(o.walletId) ?? 0, o.percentBps / 100));
+    for (const o of (strategies.data ?? []).flatMap((s) => s.overAllocated ?? []))
+      totals.set(o.walletId, Math.max(totals.get(o.walletId) ?? 0, o.percentBps / 100));
     return [...totals];
   }, [strategies.data]);
 

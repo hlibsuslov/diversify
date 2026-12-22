@@ -422,7 +422,7 @@ describe("no further than a control API key", () => {
 
     const live = new TelegramBot(
       {
-        config: { allowLive: true },
+        config: { ...h.app.config, allowLive: true },
         store: h.app.store,
         bus: h.app.bus,
         vault: h.app.vault,

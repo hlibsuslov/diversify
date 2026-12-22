@@ -660,7 +660,11 @@ describe("deposits while a transfer is under way", () => {
     expect(stored(USER)).toEqual({ status: "ignored", note: "Older than the max deposit age when first seen" });
     expect(credits()).toHaveLength(before);
     await scan("bsc", []);
-    expect(store().listEvents({ limit: 200 }).filter((e) => e.type === "deposit.too_old")).toHaveLength(2);
+    expect(
+      store()
+        .listEvents({ limit: 200 })
+        .filter((e) => e.type === "deposit.too_old"),
+    ).toHaveLength(2);
   });
 
   it("hold on the source wallet too, where a refund may land, until the transfer ends", async () => {

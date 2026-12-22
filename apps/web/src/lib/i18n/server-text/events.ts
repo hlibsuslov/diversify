@@ -548,6 +548,11 @@ export const EVENTS: ServerTextTable = [
   ["Update {_} failed: {why:say}", "Бот не зміг обробити повідомлення: {why}", "The bot could not handle a message: {why}"],
   ["setMyCommands failed: {why:say}", "Не вдалося оновити меню бота: {why}", "The bot's menu could not be updated: {why}"],
   ["Telegram bot removed", "Бота Telegram відключено", "The Telegram bot was disconnected"],
+  [
+    "The bot token stays in the vault, so the bot is silent while it is locked: {why:say}",
+    "Токен бота лишився у сховищі, тож поки воно заблоковане, бот мовчить: {why}",
+    "The bot token stays in the vault, so the bot is silent while it is locked: {why}",
+  ],
   ["Telegram bind link issued", "Створено посилання для прив’язки Telegram", "A link to connect Telegram was made"],
   ["Telegram re-bound to another account", "Telegram прив’язано до іншого акаунта", "Telegram is linked to another account"],
   ["Telegram bound", "Telegram прив’язано", "Telegram is linked"],

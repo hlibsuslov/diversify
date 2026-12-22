@@ -534,7 +534,7 @@ async function deriveKey(password: string, salt: Buffer, p: { n: number; r: numb
 }
 
 /** Layout: version(1) | iv(12) | tag(16) | ciphertext */
-function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
+export function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(aad));
@@ -542,7 +542,7 @@ function seal(key: Buffer, plaintext: Uint8Array, aad: string): Buffer {
   return Buffer.concat([Buffer.from([VERSION]), iv, cipher.getAuthTag(), ct]);
 }
 
-function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
+export function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
   if (sealed[0] !== VERSION || sealed.length < 29) throw new Error("Unsupported or corrupt ciphertext");
   const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(1, 13));
   decipher.setAAD(Buffer.from(aad));

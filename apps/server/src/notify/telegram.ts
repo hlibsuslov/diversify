@@ -33,9 +33,11 @@ import { overAllocations } from "../engine/planner.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
 import { VaultLockedError, type Vault } from "../vault/vault.ts";
+import { forgetBotKey, openBotToken, sealBotToken } from "./bot-token.ts";
 import {
   addressesMessages,
   batchMessage,
+  buyingWaitsMessage,
   booksAgreeMessage,
   booksMismatchMessage,
   bridgeRecoveryMessage,
@@ -85,8 +87,8 @@ import {
 /**
  * Reporting and control bot for exactly one person, over Bot API long polling (no webhook, no SDK).
  *
- * Trust model: the token lives only sealed in the vault (kv "telegram") and in this process's memory
- * once decrypted. Binding needs a one-time code the owner gets in the admin panel (random, 15 min, single
+ * Trust model: the token lives sealed in the database (kv "telegram") under a key file of its own (bot-token.ts), not in the vault, so the
+ * bot can say that the vault is locked; decrypted, only in this process's memory. Binding needs a one-time code the owner gets in the admin panel (random, 15 min, single
  * use, stored only as a hash): a private-chat /start carrying it binds that user id. @ownerUsername is an
  * extra check, never enough on its own. From then on only updates from the bound id are handled (plus a
  * fresh code during a re-bind) and everything else is dropped without a reply, so the bot can't be probed. The bot never moves funds, shows keys or enables live mode: its only writes are the
@@ -96,6 +98,9 @@ import {
 export const TELEGRAM_KV = "telegram";
 export const OFFSET_KV = "telegram.offset";
 const SUMMARY_KV = "telegram.summaryDay";
+/** Whether the owner knows of the locked vault, and was reminded: one of each while it stays locked, over restarts too. */
+const LOCK_KV = "telegram.vaultLock";
+/** Of a token still sealed in the vault, as versions before the key file kept it. */
 const TOKEN_AAD = "telegram:bot-token";
 const API_BASE = "https://api.telegram.org";
 const POLL_TIMEOUT_S = 50;
@@ -105,11 +110,14 @@ const MAX_429_RETRIES = 3;
 const BIND_TTL_MS = 15 * 60_000;
 /** 144 bits, base64url: 24 chars, inside Telegram's 64-char [A-Za-z0-9_-] start parameter. */
 const BIND_CODE_BYTES = 18;
+const LOCKED = "Vault is locked";
 const TELL_TIMEOUT_MS = 10_000;
 const LANE_STARTS = "lanes:started";
 
 export interface TelegramConfig {
   sealedToken: string;
+  /** What `sealedToken` is sealed with; absent: the vault, until it is next unlocked. */
+  sealedBy?: "file";
   ownerUsername: string;
   boundUserId: string | null;
   botUsername: string | null;
@@ -131,13 +139,15 @@ export const DEFAULT_NOTIFICATIONS: TelegramNotifications = {
 };
 
 export interface TelegramDeps {
-  config: Pick<Config, "allowLive">;
+  config: Pick<Config, "allowLive" | "dataDir">;
   store: Store;
   bus: EventBus;
   vault: Vault;
   chains: ChainRegistry;
   prices: PriceService;
   scheduler: BatchScheduler;
+  /** Whether the locked vault holds back buys on this chain (app.ts). */
+  cantSign?: (chain: ChainKey) => boolean;
   /** All-time analytics, for the PnL line of the daily summary. */
   analytics: (includePaper: boolean) => Promise<Analytics>;
 }
@@ -244,6 +254,7 @@ export class TelegramBot {
   private lastSendAt = 0;
   private bursts = new Map<string, Burst>();
   private lowGasAt = new Map<string, number>();
+  private tellingLock = false;
 
   constructor(deps: TelegramDeps, opts: TelegramOptions = {}) {
     this.deps = deps;
@@ -287,7 +298,7 @@ export class TelegramBot {
     };
   }
 
-  /** Checks the token with getMe, seals it in the vault (throws VaultLockedError if locked) and restarts polling. */
+  /** Checks the token with getMe, seals it (throws VaultLockedError while the vault is locked) and restarts polling. */
   async setup(input: {
     botToken: string;
     ownerUsername: string;
@@ -295,7 +306,6 @@ export class TelegramBot {
   }): Promise<TelegramStatus & { bind: TelegramBind | null }> {
     if (!this.deps.vault.unlocked) throw new VaultLockedError();
     const me = await this.request<{ username?: string; is_bot: boolean }>(input.botToken, "getMe", {});
-    const sealed = this.deps.vault.encrypt(Buffer.from(input.botToken, "utf8"), TOKEN_AAD).toString("base64");
     const prev = this.config();
     const owner = normalizeUsername(input.ownerUsername);
     const botUsername = me.username ?? null;
@@ -306,9 +316,10 @@ export class TelegramBot {
     // Told by the bot that chat knows, before its token is replaced.
     if (!keepBinding) await this.tellUnbound(prev?.boundUserId ?? null);
     await this.halt();
+    const sealed = this.sealToken(input.botToken);
     this.deps.store.transaction(() => {
       this.deps.store.setKv(TELEGRAM_KV, {
-        sealedToken: sealed,
+        ...sealed,
         ownerUsername: owner,
         botUsername,
         boundUserId: keepBinding ? prev.boundUserId : null,
@@ -385,8 +396,9 @@ export class TelegramBot {
     for (const b of this.bursts.values()) if (b.timer) clearTimeout(b.timer);
     this.bursts.clear();
     this.deps.store.transaction(() => {
-      this.deps.store.db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?)").run(TELEGRAM_KV, OFFSET_KV, SUMMARY_KV);
+      this.deps.store.db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?, ?)").run(TELEGRAM_KV, OFFSET_KV, SUMMARY_KV, LOCK_KV);
     });
+    forgetBotKey(this.deps.config.dataDir);
     this.deps.bus.log("warn", "telegram", "Telegram bot removed");
     return this.status();
   }
@@ -406,10 +418,16 @@ export class TelegramBot {
     this.started = true;
     this.unsubscribe = this.deps.bus.subscribe((e) => void this.onStream(e).catch((err) => this.warn(`Notification failed: ${this.clean(err)}`)));
     // Retries a locked vault or a failed start, checks the daily summary time, watches gas.
-    this.timers.push(setInterval(() => this.ensurePolling(), 15_000));
+    this.timers.push(
+      setInterval(() => {
+        this.ensurePolling();
+        void this.watchLock();
+      }, 15_000),
+    );
     this.timers.push(setInterval(() => void this.maybeDailySummary().catch((err) => this.warn(`Daily summary failed: ${this.clean(err)}`)), 60_000));
     this.timers.push(setInterval(() => void this.checkGasAll().catch(() => undefined), 3600_000));
     this.ensurePolling();
+    void this.watchLock();
   }
 
   stop(): void {
@@ -441,23 +459,81 @@ export class TelegramBot {
     });
   }
 
-  /** Decrypts the sealed token once per process; needs the vault unlocked. */
+  /** Decrypts the token once per process. One still sealed in the vault needs it unlocked, and moves out of it then. */
   private async loadToken(): Promise<boolean> {
     if (this.token) return true;
     const cfg = this.config();
     if (!cfg) return false;
-    if (!this.deps.vault.unlocked) {
-      this.lastError = "Vault is locked";
+    if (cfg.sealedBy !== "file" && !this.deps.vault.unlocked) {
+      this.lastError = LOCKED;
       return false;
     }
     try {
-      this.token = await this.deps.vault.withSecret(Buffer.from(cfg.sealedToken, "base64"), TOKEN_AAD, (s) => Buffer.from(s).toString("utf8"));
-      if (this.lastError === "Vault is locked") this.lastError = null;
+      const token =
+        cfg.sealedBy === "file"
+          ? openBotToken(this.deps.config.dataDir, cfg.sealedToken)
+          : await this.deps.vault.withSecret(Buffer.from(cfg.sealedToken, "base64"), TOKEN_AAD, (s) => Buffer.from(s).toString("utf8"));
+      // Another token was saved, or this one removed, while it was decrypted.
+      if (this.config()?.sealedToken !== cfg.sealedToken) return await this.loadToken();
+      this.token = token;
+      this.moveToken();
+      if (this.lastError === LOCKED) this.lastError = null;
       return true;
     } catch {
       this.lastError = "The saved bot token can't be decrypted. Enter it again.";
       return false;
     }
+  }
+
+  /** Under the key file; where that can't be written, in the vault as before. */
+  private sealToken(token: string): Pick<TelegramConfig, "sealedToken" | "sealedBy"> {
+    const { config, vault, bus } = this.deps;
+    try {
+      return { sealedToken: sealBotToken(config.dataDir, token), sealedBy: "file" };
+    } catch (err) {
+      const why = this.clean(err, token);
+      bus.logThrottled("telegram.key", 24 * 3600_000, "warn", "telegram", `The bot token stays in the vault, so the bot is silent while it is locked: ${why}`);
+      return { sealedToken: vault.encrypt(Buffer.from(token, "utf8"), TOKEN_AAD).toString("base64") };
+    }
+  }
+
+  /** Takes the token in use out of the vault. While it can't leave, this re-seals it there: a new master password doesn't. */
+  private moveToken(): void {
+    const cfg = this.config();
+    if (!cfg || !this.token || cfg.sealedBy === "file" || !this.deps.vault.unlocked) return;
+    const { sealedBy: _, ...rest } = cfg;
+    this.deps.store.setKv(TELEGRAM_KV, { ...rest, ...this.sealToken(this.token) } satisfies TelegramConfig);
+  }
+
+  /**
+   * Says once that the vault is locked while a strategy buys: after a restart nobody pressed "Lock". Tried again until Telegram answers
+   * (after a power cut the network comes back later than the server), then sent once whatever comes of it.
+   */
+  private async watchLock(): Promise<void> {
+    const { store, vault } = this.deps;
+    if (vault.unlocked) {
+      if (store.getKv(LOCK_KV) !== null) store.setKv(LOCK_KV, null);
+      return;
+    }
+    const chat = this.config()?.boundUserId;
+    if (!chat || !vault.initialized || this.tellingLock || store.getKv(LOCK_KV) !== null || !this.buysWait()) return;
+    this.tellingLock = true;
+    try {
+      await this.call("getMe", {}, AbortSignal.timeout(TELL_TIMEOUT_MS));
+      if (vault.unlocked || !this.started || store.getKv(LOCK_KV) !== null) return;
+      store.setKv(LOCK_KV, { reminded: false });
+      await this.send(chat, buyingWaitsMessage(this.now()));
+    } catch (err) {
+      if (this.lastError !== LOCKED)
+        this.deps.bus.logThrottled("telegram.lock", 3600_000, "warn", "telegram", `Notification not delivered: ${this.clean(err)}`);
+    } finally {
+      this.tellingLock = false;
+    }
+  }
+
+  private buysWait(): boolean {
+    const { store, cantSign } = this.deps;
+    return store.listStrategies().some((s) => s.enabled && (!cantSign || [s.chain, ...store.lanesOf(s).map((l) => l.chain)].some(cantSign)));
   }
 
   private async runLoop(): Promise<void> {
@@ -656,7 +732,13 @@ export class TelegramBot {
       const over = enabled && changed ? overAllocations(this.deps.store, s)[0] : undefined;
       if (over) {
         await ack("Not turned on");
-        return void (await settle(outcome.overAllocated(s.name, over.others.map((o) => o.name), over.percentBps / 100)));
+        return void (await settle(
+          outcome.overAllocated(
+            s.name,
+            over.others.map((o) => o.name),
+            over.percentBps / 100,
+          ),
+        ));
       }
       if (changed) {
         this.deps.store.setStrategyEnabled(s.id, enabled);
@@ -847,8 +929,11 @@ export class TelegramBot {
     const ev = e.event;
     const data = ev.data ?? {};
     if (ev.type === "vault" || ev.type === "vault.audit") {
-      await this.resealIfNeeded(cfg);
+      this.moveToken();
       this.ensurePolling();
+      // Locked by hand is told below, so not again as a restart's lock.
+      if (cfg.boundUserId && ev.message.startsWith("Vault locked")) this.deps.store.setKv(LOCK_KV, { reminded: false });
+      else void this.watchLock();
     }
     if (!cfg.boundUserId) return;
     const on = { ...DEFAULT_NOTIFICATIONS, ...cfg.notifications };
@@ -981,7 +1066,11 @@ export class TelegramBot {
         const items = z.array(StuckOperation).safeParse(data.stuck);
         // A bridge that stopped was told the moment it did (bridge.state).
         const news = (items.data ?? []).filter((s) => s.kind !== "bridge" || getBridgeOp(this.deps.store, s.id)?.state !== "RECOVERY_REQUIRED");
-        if (on.failures && news.length > 0) await this.notify(stuckMessage(news, this.now()));
+        // Money behind the locked vault: one reminder until it is unlocked, whatever the setting, like the lock itself.
+        const lock = this.deps.store.getKv<{ reminded: boolean }>(LOCK_KV);
+        const told = news.filter((s) => (s.reason === "vault_locked" ? !lock?.reminded : on.failures));
+        if (told.some((s) => s.reason === "vault_locked")) this.deps.store.setKv(LOCK_KV, { reminded: true });
+        if (told.length > 0) await this.notify(stuckMessage(told, this.now()));
         return;
       }
       case "monitor.unchecked": {
@@ -995,15 +1084,6 @@ export class TelegramBot {
         await this.notify({ silent: true, text: `<b>⚠️ Unexplained arrival</b>\n${esc(ev.message)}\n\n<i>${esc(hhmm(this.now()))}</i>` });
         return;
     }
-  }
-
-  /** A password change re-seals wallets but not this token: re-seal it from memory under the new key. */
-  private async resealIfNeeded(cfg: TelegramConfig): Promise<void> {
-    if (!this.token || !this.deps.vault.unlocked) return;
-    const ok = await this.deps.vault.withSecret(Buffer.from(cfg.sealedToken, "base64"), TOKEN_AAD, () => true).catch(() => false);
-    if (ok) return;
-    const sealedToken = this.deps.vault.encrypt(Buffer.from(this.token, "utf8"), TOKEN_AAD).toString("base64");
-    this.deps.store.setKv(TELEGRAM_KV, { ...cfg, sealedToken });
   }
 
   private execution(id: string | null): ExecutionRow | null {
@@ -1297,14 +1377,18 @@ export class TelegramBot {
    */
   private send(chatId: string, msg: OutMessage, signal?: AbortSignal): Promise<unknown> {
     return this.enqueue(() =>
-      this.call("sendMessage", {
-        chat_id: Number(chatId),
-        text: msg.text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        disable_notification: msg.silent,
-        ...(msg.keyboard ? { reply_markup: msg.keyboard } : {}),
-      }, signal),
+      this.call(
+        "sendMessage",
+        {
+          chat_id: Number(chatId),
+          text: msg.text,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          disable_notification: msg.silent,
+          ...(msg.keyboard ? { reply_markup: msg.keyboard } : {}),
+        },
+        signal,
+      ),
     );
   }
 

@@ -3,13 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CASH, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import { closeDb, openDb, type Db } from "../src/db/db.ts";
-import { Store } from "../src/db/store.ts";
 import { walletTurn } from "../src/lib/wallet-turn.ts";
 import { Executor } from "../src/engine/executor.ts";
 

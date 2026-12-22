@@ -6,7 +6,7 @@ import { buildServer } from "../../src/api/http.ts";
 import { analytics } from "../../src/api/routes-strategies.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { TelegramBot, type TelegramOptions, type TgUpdate } from "../../src/notify/telegram.ts";
+import { TELEGRAM_KV, TelegramBot, type TelegramConfig, type TelegramOptions, type TgUpdate } from "../../src/notify/telegram.ts";
 
 export const TOKEN = "123456789:AAH-test_token_value_abcdefghijklmnop";
 export const PASSWORD = "correct horse battery staple";
@@ -147,4 +147,12 @@ export async function configure(h: Harness, ownerUsername = "@owner_name"): Prom
 export async function configureAndBind(h: Harness): Promise<void> {
   const code = await configure(h);
   await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+}
+
+/** Puts the saved token back into the vault, as versions before the key file kept it. */
+export function sealInVault(h: Harness): void {
+  const { sealedBy: _, ...cfg } = h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
+  const sealedToken = h.app.vault.encrypt(Buffer.from(TOKEN, "utf8"), "telegram:bot-token").toString("base64");
+  h.app.store.setKv(TELEGRAM_KV, { ...cfg, sealedToken });
+  rmSync(join(h.app.config.dataDir, "telegram.key"), { force: true });
 }

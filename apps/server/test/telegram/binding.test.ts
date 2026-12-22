@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import { apiKeyAllowed } from "../../src/api/http.ts";
 import { OFFSET_KV, TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, STRANGER, TOKEN, type Harness } from "./helpers.ts";
+import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, sealInVault, STRANGER, TOKEN, type Harness } from "./helpers.ts";
 
 let h: Harness;
 beforeEach(async () => {
@@ -64,8 +64,9 @@ describe("telegram setup routes", () => {
     expect(h.app.store.getKv(OFFSET_KV)).toBeNull();
   });
 
-  it("shows a locked vault as an error and needs it unlocked to save a token", async () => {
+  it("shows a locked vault that still holds the token as an error and needs it unlocked to save a token", async () => {
     await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
+    sealInVault(h);
     await h.call("POST", "/api/vault/lock");
     const fresh = h.newBot();
     await expect(fresh.pollOnce()).rejects.toThrow("Vault is locked");
@@ -199,7 +200,11 @@ describe("binding and authorization", () => {
 
   it("the bound chat is told of a new link, and the old chat when the bot leaves it", async () => {
     await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
-    const told = () => h.tg.sent().filter((m) => m.params.chat_id === OWNER.id).at(-1)!;
+    const told = () =>
+      h.tg
+        .sent()
+        .filter((m) => m.params.chat_id === OWNER.id)
+        .at(-1)!;
     const res = await h.call<TelegramSetupResult>("POST", "/api/integrations/telegram/rebind", { password: PASSWORD });
     await vi.waitFor(() => expect(told().text).toContain("New bind link issued"));
     expect(told().params.disable_notification).toBe(false);
@@ -210,7 +215,11 @@ describe("binding and authorization", () => {
     expect(told().text).toContain("This chat is disconnected");
 
     // Set up again for another account, and removed: the chat that had the bot hears of both.
-    const chats = () => h.tg.sent().filter((m) => m.text.includes("This chat is disconnected")).map((m) => m.params.chat_id);
+    const chats = () =>
+      h.tg
+        .sent()
+        .filter((m) => m.text.includes("This chat is disconnected"))
+        .map((m) => m.params.chat_id);
     const again = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_two", password: PASSWORD });
     expect(chats()).toEqual([OWNER.id, 777]);
     await h.bot.handleUpdate(message({ id: 888, username: "owner_two" }, `/start ${again.body.bind!.code}`));

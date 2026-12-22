@@ -1931,7 +1931,8 @@ export class Executor {
 
   private afterConfirmed(e: ExecutionRow): void {
     if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
-    for (const child of this.store.childExecutions([e.id])) if (child.kind === "forward") this.bus.publish({ type: "execution", execution: publicExecution(child) });
+    for (const child of this.store.childExecutions([e.id]))
+      if (child.kind === "forward") this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
 
   // ------------------------------------------------------------------ errors & persistence

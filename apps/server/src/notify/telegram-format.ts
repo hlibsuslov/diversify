@@ -481,6 +481,14 @@ export function vaultLockedMessage(now: Date): OutMessage {
   };
 }
 
+/** The vault is locked and nobody locked it by hand: the server restarted. */
+export function buyingWaitsMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(header("🔒", "Vault locked"), "Buying waits until you unlock it in the admin panel. Deposits are still counted.", footer(esc(hhmm(now)))),
+  };
+}
+
 /** Security notice: a sign-in wallet was linked to or unlinked from the owner account. */
 export function signInWalletMessage(linked: boolean, kind: string, address: string, now: Date): OutMessage {
   const chain = kind === "solana" ? "Solana" : "Ethereum";
