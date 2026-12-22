@@ -802,6 +802,7 @@ export class Executor {
       wallet: wallet.address,
       ...(avoid.length > 0 ? { excludeVenues: avoid } : {}),
       ...(outPerNative !== null ? { outPerNative } : {}),
+      ...(await this.fairOut(e.chain, driver, e.assetIn, amountIn, assetOut)),
     };
     // The request behind the quote in hand: what a fresh one asks again.
     let ask: SwapQuoteRequest = {
@@ -878,7 +879,7 @@ export class Executor {
     // A stock that only a venue left out of direct delivery fills well (Solana: JupiterZ) is bought to the wallet and sent on, where the
     // strategy allows forwarding: the venue's quote already had to beat the direct route by its margin, or the direct one is refused.
     if (choice.mode === "direct" && choice.policy === "direct_or_forward" && checked?.assetClass === "stock" && driver.directSkipsVenues?.()) {
-      const walletAsk = { ...base, directDelivery: false };
+      const walletAsk = { ...base, directDelivery: false, pinned: quote };
       const toWallet = await driver.quote(walletAsk).catch(() => null);
       if (toWallet && (venueOf(toWallet) !== venueOf(quote) || !verdict.ok)) {
         const walletVerdict = await check(toWallet);
@@ -901,7 +902,7 @@ export class Executor {
     // A stock whose pinned route was refused by a check may still be filled by a venue that pays less than the owner's margin more:
     // with no buy as the alternative, any better quote of the venue will do. Bought to the wallet (the venue can't pay a third party).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode !== "direct" && driver.directSkipsVenues?.()) {
-      const anyAsk = { ...base, directDelivery: false, venueMarginBps: 0 };
+      const anyAsk = { ...base, directDelivery: false, venueMarginBps: 0, pinned: quote };
       const anyBetter = await driver.quote(anyAsk).catch(() => null);
       if (anyBetter && venueOf(anyBetter) !== venueOf(quote)) {
         const venueVerdict = await check(anyBetter);
@@ -915,7 +916,7 @@ export class Executor {
     // A strategy that never forwards (direct_or_defer) can't use a venue that can't pay its recipient. When only that venue fills the
     // stock fairly, the refusal says so and what would buy it; the hold applies to such strategies only (asset-health.ts venue_only).
     if (!verdict.ok && checked?.assetClass === "stock" && choice.mode === "direct" && choice.policy === "direct_or_defer" && driver.directSkipsVenues?.()) {
-      const toWallet = await driver.quote({ ...base, directDelivery: false, venueMarginBps: 0 }).catch(() => null);
+      const toWallet = await driver.quote({ ...base, directDelivery: false, venueMarginBps: 0, pinned: quote }).catch(() => null);
       if (toWallet && venueOf(toWallet) !== venueOf(quote) && (await check(toWallet)).ok) {
         const reason = `only ${toWallet.route ?? toWallet.dex} fills ${checked.symbol} within the limits, and it can't pay ${shortAddress(e.toAddress ?? "")} directly; this strategy never forwards (delivery direct_or_defer): switch its delivery to "direct, else forward" to buy it now`;
         verdict = {
@@ -1168,6 +1169,7 @@ export class Executor {
         slippageBps: c.slippageBps,
         wallet: c.wallet,
         directDelivery: false,
+        ...(await this.fairOut(e.chain, driver, e.assetIn, c.amountIn, hub.asset)),
       });
       const fromHub = await driver.quote({
         assetIn: hub.asset,
@@ -1883,6 +1885,21 @@ export class Executor {
       this.prices.valueUsd(chain, assetOut, unit).catch(() => null),
     ]);
     return coin !== null && out !== null && coin > 0 && out > 0 ? coin / out : null;
+  }
+
+  /**
+   * What `amountIn` is worth of `assetOut` at prices of ours fresh enough for a limit, for the venues beside the pinned route (see
+   * SwapQuoteRequest.fairOut). Not for a stock: its pools can be off its share price, where a market maker pays more than our own price.
+   */
+  private async fairOut(chain: ChainKey, driver: ChainDriver, assetIn: string, amountIn: bigint, assetOut: string): Promise<{ fairOut?: bigint }> {
+    if (driver.directSkipsVenues?.() !== true || this.store.getToken(chain, assetOut)?.assetClass === "stock") return {};
+    const unit = 10n ** 9n;
+    const [inUsd, unitUsd] = await Promise.all([this.prices.limitValueUsd(chain, assetIn, amountIn), this.prices.limitValueUsd(chain, assetOut, unit)]).catch(
+      () => [null, null],
+    );
+    if (inUsd === null || unitUsd === null || !(unitUsd > 0)) return {};
+    const out = (inUsd / unitUsd) * 1e9;
+    return Number.isFinite(out) && out >= 1 ? { fairOut: BigInt(Math.floor(out)) } : {};
   }
 
   private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {

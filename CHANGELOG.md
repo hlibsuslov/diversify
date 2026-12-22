@@ -35,6 +35,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - **Measuring liquidity on Solana takes half the Jupiter requests.** The order venue was asked for an order in nobody's name and always
   refused ("Winning quote has no transaction"); it is no longer asked.
+- **Jupiter's order venue is asked only where it can win**: not when the ordinary route of a coin already pays our own fresh price within
+  the venue's margin, and not again for a while after it refused the pair (its smallest order, the asset it takes, no fill twice). Where
+  the ordinary route is refused it is still asked.
 
 ### Fixed
 

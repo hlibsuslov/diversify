@@ -72,6 +72,8 @@ function network(w: World) {
   const tables = new Map(Object.entries(recorded.tables).map(([k, v]) => [k, v.addresses]));
   return mockNetwork({
     http: (url) => {
+      if (url.includes("/swap/v2/order") && typeof w.order === "function") return w.order();
+      if (url.includes("/swap/v1/quote") && typeof w.metis === "function") return w.metis();
       if (url.includes("/swap/v2/order")) return w.order instanceof Response ? w.order : json(w.order ?? w.c.order);
       if (url.includes("/swap/v1/quote")) return w.metis instanceof Response ? w.metis : json(w.metis ?? metisQuote(w.c, BigInt(w.c.order.outAmount) / 2n));
       return undefined;
@@ -208,6 +210,90 @@ describe("choosing the order venue", () => {
     expect(q.venue).toBeUndefined();
     expect(net.httpCalls.map((c) => new URL(c.url).pathname)).toEqual(["/swap/v1/quote"]);
     expect(logs).toEqual([]);
+  });
+
+  describe("is not asked when it cannot win or keeps refusing", () => {
+    const orders = (net: ReturnType<typeof network>) => net.httpCalls.filter((c) => c.url.includes("/swap/v2/order")).length;
+    const quotes = (net: ReturnType<typeof network>) => net.httpCalls.filter((c) => c.url.includes("/swap/v1/quote")).length;
+    const REFUSED = (error: string) => json({ error }, 400);
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+    it("skips it when the pinned route already pays our own price within its margin, and asks when it pays less or no price is given", async () => {
+      at(USDC_SOL);
+      const fair = 174_600_000n;
+      let net = network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_000_000n) });
+      expect((await venueDriver().quote(requestFor(USDC_SOL, { fairOut: fair }))).venue).toBeUndefined();
+      expect(orders(net)).toBe(0);
+      net = network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 173_700_000n) });
+      expect((await venueDriver().quote(requestFor(USDC_SOL, { fairOut: fair }))).venue).toBe("jupiter-order");
+      expect(orders(net)).toBe(1);
+      net = network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_000_000n) });
+      await venueDriver().quote(requestFor(USDC_SOL));
+      expect(orders(net)).toBe(1);
+      // The pinned route's quote was refused by a check: any better one will do, whatever our price says.
+      net = network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_000_000n) });
+      expect((await venueDriver().quote(requestFor(USDC_SOL, { fairOut: fair, venueMarginBps: 0 }))).venue).toBe("jupiter-order");
+      expect(orders(net)).toBe(1);
+    });
+
+    it("compares with the pinned quote in hand instead of asking for it again, while it is fresh and for the same swap", async () => {
+      at(USDC_SOL);
+      const net = network({ c: USDC_SOL });
+      const d = venueDriver();
+      const pinned = await d.quote(requestFor(USDC_SOL, { directDelivery: true }));
+      expect((await d.quote(requestFor(USDC_SOL, { pinned }))).venue).toBe("jupiter-order");
+      expect(quotes(net)).toBe(1);
+      await d.quote(requestFor(USDC_SOL, { pinned: { ...pinned, amountIn: 1n } }));
+      expect(quotes(net)).toBe(2);
+      later(5_001);
+      await d.quote(requestFor(USDC_SOL, { pinned }));
+      expect(quotes(net)).toBe(3);
+    });
+
+    it("remembers a refusal that no retry changes: the asset it takes, its smallest order", async () => {
+      at(USDC_SOL);
+      const net = network({ c: USDC_SOL, order: () => REFUSED("Only USDC is available for swapping with Ondo tokens") });
+      const d = venueDriver();
+      for (let i = 0; i < 3; i++) await d.quote(requestFor(USDC_SOL, { venueMarginBps: 0 }));
+      expect(orders(net)).toBe(1);
+      later(6 * 3_600_000 + 1);
+      await d.quote(requestFor(USDC_SOL));
+      expect(orders(net)).toBe(2);
+
+      const small = network({ c: USDC_SOL, order: () => REFUSED("Ondo swaps have a minimum size of $1 USD") });
+      const e = venueDriver();
+      await e.quote(requestFor(USDC_SOL));
+      await e.quote(requestFor(USDC_SOL));
+      expect(orders(small)).toBe(1);
+      // A larger order may be above it.
+      await e.quote(requestFor(USDC_SOL, { amountIn: 10_000_001n })).catch(() => null);
+      expect(orders(small)).toBe(2);
+    });
+
+    it("leaves out for ten minutes a venue that found no fill twice in a row, but still asks when the pinned route has no answer of its own", async () => {
+      at(USDC_SOL);
+      const net = network({ c: USDC_SOL, order: () => REFUSED("Failed to get quotes") });
+      const d = venueDriver();
+      for (let i = 0; i < 4; i++) await d.quote(requestFor(USDC_SOL));
+      expect(orders(net)).toBe(2);
+      await d.quote(requestFor(USDC_SOL, { venueMarginBps: 0 }));
+      expect(orders(net)).toBe(3);
+      const none = network({ c: USDC_SOL, metis: () => json({ error: "x", errorCode: "NO_ROUTES_FOUND" }, 400), order: () => REFUSED("Failed to get quotes") });
+      await expect(d.quote(requestFor(USDC_SOL))).rejects.toThrow();
+      expect(orders(none)).toBe(1);
+      later(10 * 60_000 + 1);
+      const again = network({ c: USDC_SOL });
+      await d.quote(requestFor(USDC_SOL));
+      expect(orders(again)).toBe(1);
+    });
+
+    it("asks again at once after an outage or a rate limit: those say nothing about the token", async () => {
+      at(USDC_SOL);
+      const net = network({ c: USDC_SOL, order: () => json({ error: "slow down" }, 429) });
+      const d = venueDriver();
+      for (let i = 0; i < 3; i++) await d.quote(requestFor(USDC_SOL));
+      expect(orders(net)).toBe(3);
+    });
   });
 
   it("validates the request before asking either route", async () => {

@@ -352,6 +352,19 @@ interface SignatureEntry {
   failed: boolean;
 }
 
+/** A pinned quote in hand stands for a new one this long: as long as the engine signs on a quote without asking again (FRESH_QUOTE_MS). */
+const PINNED_REUSE_MS = 5_000;
+/** Whether a pinned quote answers this very request, and is still fresh. */
+const samePinned = (q: SwapQuote, req: SwapQuoteRequest): boolean =>
+  q.dex === "jupiter" &&
+  q.venue === undefined &&
+  q.assetIn === req.assetIn &&
+  q.assetOut === req.assetOut &&
+  q.amountIn === req.amountIn &&
+  (q.payload as { slippageBps?: unknown } | null)?.slippageBps === req.slippageBps &&
+  !q.venues?.some((v) => req.excludeVenues?.includes(v)) &&
+  Date.now() - q.quotedAt <= PINNED_REUSE_MS;
+
 export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
@@ -733,7 +746,13 @@ export class SolanaDriver implements ChainDriver {
     const cantOrder = req.directDelivery === true || req.wallet === QUOTE_ONLY_WALLET.solana || req.excludeVenues?.includes(ORDER_VENUE) === true;
     if (!venue.enabled || this.chain !== "solana" || cantOrder) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
-    const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
+    const inHand = req.pinned && samePinned(req.pinned, req) ? req.pinned : null;
+    const [pinned] = await Promise.allSettled([inHand ?? this.pinnedQuote(req)]);
+    // `venueMarginBps` is only given when the pinned route's quote was refused: whether that route pays well no longer matters then.
+    const compared = pinned.status === "fulfilled" && req.venueMarginBps === undefined;
+    if (compared && req.fairOut !== undefined && pinned.value.expectedOut * 10_000n >= req.fairOut * BigInt(10_000 - venue.minAdvantageBps))
+      return pinned.value;
+    const [order] = await Promise.allSettled([this.orderVenue.quote(req, { onlyChance: !compared })]);
     return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
   }
 

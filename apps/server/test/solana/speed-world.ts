@@ -10,7 +10,21 @@ import { loadConfig } from "../../src/config.ts";
 import { BOOK_KEY } from "../../src/engine/address-book.ts";
 import { StepClock } from "../../src/engine/step-timing.ts";
 import { pda } from "./direct-world.ts";
-import { addr, json, jupiterLikeTx, mockNetwork, parsedMint, parsedTokenAccount, RPC_URL, rpcContext, RpcError, simulation, tokenEntry, USDC, WSOL } from "./helpers.ts";
+import {
+  addr,
+  json,
+  jupiterLikeTx,
+  mockNetwork,
+  parsedMint,
+  parsedTokenAccount,
+  RPC_URL,
+  rpcContext,
+  RpcError,
+  simulation,
+  tokenEntry,
+  USDC,
+  WSOL,
+} from "./helpers.ts";
 
 /**
  * The whole engine (scheduler, executor, the real Solana driver) on a simulated clock, against a fake Jupiter and a fake chain: how many
@@ -136,7 +150,11 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     getFeeForMessage: () => rpcContext(5_000),
     sendTransaction: () => "sent",
     getSignatureStatuses: ([list]: unknown[]) =>
-      rpcContext((list as string[]).map((s) => ((chain.get(s)?.at ?? Infinity) <= Date.now() ? { slot: 10, confirmations: 1, err: null, confirmationStatus: "confirmed" } : null))),
+      rpcContext(
+        (list as string[]).map((s) =>
+          (chain.get(s)?.at ?? Infinity) <= Date.now() ? { slot: 10, confirmations: 1, err: null, confirmationStatus: "confirmed" } : null,
+        ),
+      ),
     getTransaction: ([s]: unknown[]) => chain.get(s as string)?.tx ?? null,
   };
   const mints = new Set(Array.from({ length: o.buys }, (_, i) => tokenOf(i)));
@@ -251,7 +269,9 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   app.store.updateSettings({ tradingMode: "live", venues: { ...app.store.getSettings().venues, jupiterOrder: { enabled: true, minAdvantageBps: 50 } } });
   const w = await post<Wallet>("/api/wallets", { mode: "generate", chain: "solana", label: "W" });
   wallet = w.address;
-  app.store.setKv(BOOK_KEY, [{ id: "00000000-0000-4000-8000-000000000001", chain: "solana", address: COLD, label: "Cold", createdAt: new Date().toISOString() }]);
+  app.store.setKv(BOOK_KEY, [
+    { id: "00000000-0000-4000-8000-000000000001", chain: "solana", address: COLD, label: "Cold", createdAt: new Date().toISOString() },
+  ]);
   const analysed = new Date(Date.now() - (o.analysedHoursAgo ?? 1) * 3_600_000).toISOString();
   const seed = (address: string, symbol: string) => {
     app.store.upsertTokenSeed({ chain: "solana", address, symbol, name: symbol, decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });

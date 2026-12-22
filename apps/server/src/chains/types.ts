@@ -388,6 +388,13 @@ export interface SwapQuoteRequest {
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
    */
   venueMarginBps?: number;
+  /**
+   * The output `amountIn` is worth at our own prices (Solana). A pinned route that pays it within the venue's margin can't be beaten by
+   * that margin, so the venue is not asked. Absent: no usable price, or one that can't tell (a stock's pools may be off its share price).
+   */
+  fairOut?: bigint;
+  /** The pinned route's quote for this very swap, just taken (Solana): compared with the venue instead of being asked for again. */
+  pinned?: SwapQuote;
   /** Venues to leave out (as SwapQuote.venues names them): what just failed for this token. The caller asks again without it when nothing is left. */
   excludeVenues?: readonly string[];
   /**
