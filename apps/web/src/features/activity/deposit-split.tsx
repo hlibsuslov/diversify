@@ -5,6 +5,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { owedKind } from "@/features/strategies/lane-model";
 import { useMovesOn } from "@/features/strategies/lane-state";
+import { waitText } from "@/features/strategies/wait-text";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useDepositSplit } from "@/hooks/use-activity";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -18,10 +19,15 @@ function WaitingProgress({ strategy, from, line }: { strategy: Strategy; from: C
   const movesOn = useMovesOn(strategy);
   const chain = line.chains[0]!;
   const found = waitingFor(strategy, from, chain, line.usd);
-  if (!found) return line.reason ? <p>{line.reason}</p> : null;
+  const own = waitText(t, line.wait, { of: "owed", chain });
+  if (!found) return (own?.text ?? line.reason) ? <p>{own?.text ?? line.reason}</p> : null;
   const { wait, moreDeposits } = found;
   const kind = owedKind(wait, movesOn);
   const have = formatUsd(wait.usd);
+  // Everything owed waits together, so its record speaks over the part's own.
+  const said = waitText(t, wait.wait, { of: "owed", chain });
+  if (said && !(wait.wait?.code === "size" && kind === "below"))
+    return <p>{said.saysAmount ? said.text : `${t("strategies.lanes.waiting", { have })} · ${said.text}`}</p>;
   if (kind === "off") return <p>{t("strategies.lanes.waitingOff", { have })}</p>;
   if (kind === "never") return <p>{t("strategies.lanes.never", { have })}</p>;
   if (kind === "waiting") return <p>{line.reason ?? t("strategies.lanes.waiting", { have })}</p>;
@@ -60,7 +66,7 @@ function Line({ line, from, strategy, min }: { line: SplitLine; from: ChainKey; 
           {line.nextAt ? (
             <span>· {t("activity.split.nextAt", { at: formatDateTime(line.nextAt) })}</span>
           ) : (
-            !waits && line.reason && <span>· {line.reason}</span>
+            !waits && line.reason && <span>· {waitText(t, line.wait, { of: "pot", chain: line.chains[0]! })?.text ?? line.reason}</span>
           )}
         </p>
         {waits && (strategy ? <WaitingProgress strategy={strategy} from={from} line={line} /> : line.reason && <p>{line.reason}</p>)}

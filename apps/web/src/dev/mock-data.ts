@@ -33,6 +33,7 @@ import {
   type Tradability,
   type TradabilityStatus,
   type Wallet,
+  waitRecord,
 } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
@@ -2539,13 +2540,23 @@ export function applySmallLanes(strategies: Strategy[], baskets: Basket[]): void
   s.state.potUsd = 3.9;
   s.state.waitingReason = null;
   s.state.lanes = [
-    { chain: "solana", potUsd: 3.5, cashUsd: 0, inTransitUsd: 0, owed: [] },
+    { chain: "solana", potUsd: 3.5, cashUsd: 0, inTransitUsd: 0, owed: [], potWait: waitRecord("size", { haveUsd: 3.5, needUsd: 5 }) },
     {
       chain: "bsc",
       potUsd: 0.4,
       cashUsd: 0,
       inTransitUsd: 0,
-      owed: [{ from: { chain: "solana", coin: "USDC" }, toChain: "bsc", usd: 3, minTransferUsd: 5.8, reason: "Waits until $5.80" }],
+      potWait: waitRecord("size", { haveUsd: 0.4, needUsd: 5 }),
+      owed: [
+        {
+          from: { chain: "solana", coin: "USDC" },
+          toChain: "bsc",
+          usd: 3,
+          minTransferUsd: 5.8,
+          reason: "Waits until $5.80",
+          wait: waitRecord("size", { haveUsd: 3, needUsd: 5.8, costUsd: 0.03, costPct: 0.96, limitPct: 0.5 }),
+        },
+      ],
     },
   ];
 }

@@ -15,6 +15,7 @@ import { potProgress } from "./overview-model";
 import { draftFromStrategy } from "./strategy-draft";
 import { laneTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
+import { waitText } from "./wait-text";
 
 /** Whether owed money may move at all, as the switches stand. Until the settings are read, only the strategy's own switch says no. */
 export function useMovesOn(strategy: Strategy): boolean {
@@ -25,19 +26,25 @@ export function useMovesOn(strategy: Strategy): boolean {
 }
 
 /** One sum waiting to move to a chain; `showSource` adds where it sits (a chain owed from several places, each moving on its own). */
-export function OwedLine({ wait, showSource, movesOn }: { wait: LaneWait; showSource: boolean; movesOn: boolean }) {
+export function OwedLine({ wait, chain, showSource, movesOn }: { wait: LaneWait; chain: ChainKey; showSource: boolean; movesOn: boolean }) {
   const t = useT();
   const kind = owedKind(wait, movesOn);
   const have = formatUsd(wait.usd);
+  // The engine's record says why; a server that sends none leaves the panel its own reading of the two sums.
+  const said = waitText(t, wait.wait, { of: "owed", chain });
   return (
     <p className="text-xs text-muted-foreground tabular-nums">
-      {kind === "below"
-        ? t("strategies.lanes.waitingBelow", { have, need: formatUsd(wait.minTransferUsd) })
-        : kind === "never"
-          ? t("strategies.lanes.never", { have })
-          : kind === "off"
-            ? t("strategies.lanes.waitingOff", { have })
-            : [t("strategies.lanes.waiting", { have }), wait.reason].filter(Boolean).join(" · ")}
+      {said
+        ? said.saysAmount
+          ? said.text
+          : `${t("strategies.lanes.waiting", { have })} · ${said.text}`
+        : kind === "below"
+          ? t("strategies.lanes.waitingBelow", { have, need: formatUsd(wait.minTransferUsd) })
+          : kind === "never"
+            ? t("strategies.lanes.never", { have })
+            : kind === "off"
+              ? t("strategies.lanes.waitingOff", { have })
+              : [t("strategies.lanes.waiting", { have }), wait.reason].filter(Boolean).join(" · ")}
       {showSource && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
     </p>
   );
@@ -90,6 +97,8 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
           const pot = lane.potUsd ?? 0;
           const progress = potProgress(pot, target);
           const wallet = strategy.lanes.find((l) => l.chain === lane.chain);
+          // Too small to buy is what the row and its bar already show.
+          const held = lane.potWait?.code === "size" && target !== null ? null : waitText(t, lane.potWait, { of: "pot", chain: lane.chain });
           return (
             <li key={lane.chain} className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0">
               <div className="flex min-w-0 items-center justify-between gap-3">
@@ -109,6 +118,7 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
                   aria-label={`${name}: ${t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}`}
                 />
               )}
+              {held && <p className="text-xs text-muted-foreground tabular-nums">{held.text}</p>}
               {(lane.inTransitUsd ?? 0) > 0 && (
                 <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) })}</p>
               )}
@@ -117,7 +127,7 @@ export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Ba
               )}
               {wallet && <LaneGas lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} />}
               {lane.owed.map((wait) => (
-                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} showSource={lane.owed.length > 1} movesOn={movesOn} />
+                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} movesOn={movesOn} />
               ))}
             </li>
           );

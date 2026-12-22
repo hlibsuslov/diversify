@@ -2,7 +2,7 @@
  * Pure rules of "Where it went": the server's parts (one per chain and status) as the few lines the owner reads, and what a
  * waiting share still needs, from the strategy's own state.
  */
-import type { ChainKey, DepositPart, DepositPartStatus, LaneWait, Strategy } from "@diversify/shared";
+import type { ChainKey, DepositPart, DepositPartStatus, LaneWait, Strategy, WaitRecord } from "@diversify/shared";
 
 export interface SplitLine {
   status: DepositPartStatus;
@@ -12,6 +12,7 @@ export interface SplitLine {
   usd: number | null;
   reason: string | null;
   nextAt: string | null;
+  wait?: WaitRecord | undefined;
 }
 
 /** Needs the owner, then spent, then what still waits or moves, then what stays. */
@@ -38,12 +39,15 @@ export function splitLines(parts: readonly DepositPart[]): SplitLine[] {
     const key = MERGED.has(p.status) ? p.status : `${p.status}:${p.chain}`;
     const line = lines.get(key);
     if (!line) {
-      lines.set(key, { status: p.status, chains: [p.chain], usd: p.usd, reason: p.reason, nextAt: p.nextAt });
+      lines.set(key, { status: p.status, chains: [p.chain], usd: p.usd, reason: p.reason, nextAt: p.nextAt, wait: p.wait });
       continue;
     }
     if (!line.chains.includes(p.chain)) line.chains.push(p.chain);
     line.usd = line.usd === null || p.usd === null ? null : Math.round((line.usd + p.usd) * 100) / 100;
-    if (line.reason !== p.reason) line.reason = null;
+    if (line.reason !== p.reason) {
+      line.reason = null;
+      line.wait = undefined;
+    }
   }
   return [...lines.values()].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
 }

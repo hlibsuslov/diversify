@@ -195,6 +195,11 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     await page.keyboard.press("Escape");
 
     await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();
+    // The strategies on this basket had one chain: the save asks who carries money to the new one.
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t("strategies.send.own") })
+      .click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
     await expect(page.getByText(tPlural("baskets.card.chains", 2), { exact: true })).toBeVisible();

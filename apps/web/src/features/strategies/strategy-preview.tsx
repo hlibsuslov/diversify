@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import { CHAINS, type LaneWait, type Strategy } from "@diversify/shared";
+import { CHAINS, type LaneWait, type Strategy, type WaitRecord } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { laneRow, previewSections, type PlanData } from "./lane-model";
 import { OwedLine, useMovesOn } from "./lane-state";
 import { laneTarget } from "./strategy-state";
+import { waitText } from "./wait-text";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
@@ -258,12 +259,23 @@ function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strate
 }
 
 /** The closed row's words: what this chain's next buy is, or why there is none yet. */
-function LaneGist({ strategy, chain, plan }: { strategy: Strategy; chain: Strategy["chain"]; plan: PlanData }) {
+function LaneGist({
+  strategy,
+  chain,
+  plan,
+  wait: preview,
+}: {
+  strategy: Strategy;
+  chain: Strategy["chain"];
+  plan: PlanData;
+  wait: WaitRecord | null | undefined;
+}) {
   const t = useT();
   const potUsd = strategy.state.lanes.find((l) => l.chain === chain)?.potUsd ?? 0;
   const row = laneRow(plan, potUsd, laneTarget(strategy));
   if (row.kind === "short") return t("strategies.preview.rowShort", { usd: formatFeeUsd(row.usd) });
-  if (row.kind === "waiting") return t("financialStatus.waiting");
+  const said = waitText(t, preview, { of: "pot", chain });
+  if (row.kind === "waiting") return said?.text ?? t("financialStatus.waiting");
   if (row.kind === "nothing") return t("strategies.preview.nothing");
   const pct = row.feeUsd !== null && row.usd ? formatPct((row.feeUsd / row.usd) * 100, { digits: 1 }) : null;
   const fee = formatFeeUsd(row.feeUsd);
@@ -285,6 +297,7 @@ function LaneSection({
   chain,
   owed,
   plan,
+  wait,
   movesOn,
   defaultOpen,
 }: {
@@ -292,6 +305,8 @@ function LaneSection({
   chain: Strategy["chain"];
   owed: LaneWait[];
   plan: PlanData;
+  /** The lane's own wait, from the preview or else the strategy's state. */
+  wait: WaitRecord | null | undefined;
   movesOn: boolean;
   defaultOpen: boolean;
 }) {
@@ -305,7 +320,7 @@ function LaneSection({
           <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <ChainBadge chain={chain} />
             <span className="text-foreground tabular-nums">
-              <LaneGist strategy={strategy} chain={chain} plan={plan} />
+              <LaneGist strategy={strategy} chain={chain} plan={plan} wait={wait} />
             </span>
           </span>
         }
@@ -314,7 +329,7 @@ function LaneSection({
           {owed.length > 0 && (
             <div className="flex flex-col gap-1">
               {owed.map((wait) => (
-                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} showSource={owed.length > 1} movesOn={movesOn} />
+                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} movesOn={movesOn} />
               ))}
             </div>
           )}
@@ -370,6 +385,7 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
                 chain={section.chain}
                 owed={section.owed}
                 plan={section.plan}
+                wait={data.lanes?.find((l) => l.chain === section.chain)?.wait ?? strategy.state.lanes.find((l) => l.chain === section.chain)?.potWait}
                 movesOn={movesOn}
                 defaultOpen={wide && section.chain === strategy.chain}
               />
