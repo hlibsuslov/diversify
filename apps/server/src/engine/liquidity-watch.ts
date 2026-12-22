@@ -373,7 +373,7 @@ export class LiquidityWatch {
   }
 
   private cost(row: Row, sizes = this.sizesToMeasure(row).length): number {
-    return measureCost(row.chain, row.stock === 1, sizes);
+    return measureCost(row.stock === 1, sizes);
   }
 
   /** One unit of work; returns how long to wait before the next. Public so tests drive it without timers. */

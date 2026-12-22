@@ -1,3 +1,4 @@
+import { coinText } from "../engine/coin-text.ts";
 import {
   CHAINS,
   CLOSE_CONFIRMATION,
@@ -266,7 +267,7 @@ async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<M
     throw new HttpError(
       409,
       "fee_not_free",
-      `Sending the pot needs ${need} of the chain's coin (base units) for network fees; only ${free} of it is free on the wallet`,
+      `Sending the pot needs ${coinText(app.store, w.chain, NATIVE, need)} for network fees; only ${coinText(app.store, w.chain, NATIVE, free)} of it is free on the wallet`,
       "Top up the wallet's coin, or keep the pot on the wallet.",
     );
   }

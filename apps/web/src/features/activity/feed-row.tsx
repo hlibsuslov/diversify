@@ -17,6 +17,7 @@ export function FeedRow({
   line,
   details,
   testId,
+  action,
 }: {
   open: boolean;
   instantClose?: boolean;
@@ -24,12 +25,14 @@ export function FeedRow({
   line: ReactNode;
   details: ReactNode;
   testId?: string;
+  /** A control of the row's own (approve): beside the disclosure, never inside it. */
+  action?: ReactNode;
 }) {
   const buttonId = useId();
   const panelId = useId();
   return (
     <li data-feed-row={testId}>
-      <div className="-mx-2 rounded-lg px-2 transition-colors has-[>button:hover]:bg-muted/50">
+      <div className="-mx-2 flex items-center gap-2 rounded-lg px-2 transition-colors has-[>button:hover]:bg-muted/50">
         <button
           id={buttonId}
           type="button"
@@ -43,6 +46,7 @@ export function FeedRow({
             <ChevronDownIcon className={cn("size-4 transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} />
           </span>
         </button>
+        {action}
       </div>
       <Fold id={panelId} labelledBy={buttonId} open={open} instant={instantClose}>
         {details}

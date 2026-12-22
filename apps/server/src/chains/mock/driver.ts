@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { NATIVE, type ChainKey } from "@diversify/shared";
+import { NATIVE, type ChainKey, type MinBuy, type Token } from "@diversify/shared";
 import { NoRouteError, slippageRevert } from "../evm/errors.ts";
 import {
   DirectUnsupportedError,
@@ -152,7 +152,9 @@ export class MockDriver implements ChainDriver {
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     if (req.excludeVenues?.includes("mock") && this.venueDepthUsd === null) throw new NoRouteError("No route: every venue is left out of this quote");
     // The test venue: deep, but only for a buy that stays on the wallet.
-    if (this.venueDepthUsd !== null && req.directDelivery !== true && !req.excludeVenues?.includes("mock-venue")) {
+    const inUsd = (Number(req.amountIn) / 10 ** this.decimalsOf(req.assetIn)) * this.priceOf(req.assetIn);
+    const tooSmall = this.venueMinBuyUsd !== null && inUsd < this.venueMinBuyUsd;
+    if (this.venueDepthUsd !== null && !tooSmall && req.directDelivery !== true && !req.excludeVenues?.includes("mock-venue")) {
       const viaVenue = this.amountOut(req.assetIn, req.assetOut, req.amountIn, this.venueDepthUsd);
       const pool = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
       const margin = BigInt(req.venueMarginBps ?? this.venueAdvantageBps);
@@ -211,6 +213,12 @@ export class MockDriver implements ChainDriver {
   venueAdvantageBps = 0;
   directSkipsVenues(): boolean {
     return this.venueDepthUsd !== null;
+  }
+  /** Test hook: the smallest order the test venue takes, USD (see ChainDriver.minBuy); it applies to tokenized stocks. */
+  venueMinBuyUsd: number | null = null;
+  minBuy(token: Pick<Token, "stock">): MinBuy | null {
+    if (this.venueDepthUsd === null || this.venueMinBuyUsd === null || !token.stock) return null;
+    return { usd: this.venueMinBuyUsd, venue: "mock-venue", reason: "the test venue takes no smaller order", source: "test", measuredAt: "2026-12-22" };
   }
   /** Test hook: the depth of one pair's pool, USD, by `${assetIn}>${assetOut}` (lowercase): a venue deep for one input only. */
   readonly pairDepthUsd = new Map<string, number>();

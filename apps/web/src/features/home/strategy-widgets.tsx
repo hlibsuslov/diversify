@@ -9,22 +9,18 @@ import { ErrorState } from "@/components/common/states";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDateTime, formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
+import { potTarget } from "@/features/strategies/strategy-state";
 import { cn } from "@/lib/utils";
 import { Widget, WidgetEmpty, WidgetLink, WidgetLoading } from "./widget-parts";
 
 const SHOWN = 6;
 
-/** What the pot must reach before it is spent, when the strategy has such a floor. */
-function floorOf(s: Strategy): number | null {
-  const floor = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : s.minBatchUsd;
-  return floor && floor > 0 ? floor : null;
-}
-
 function PotRow({ strategy: s }: { strategy: Strategy }) {
   const t = useT();
   const pot = s.state.potUsd ?? 0;
-  const floor = floorOf(s);
-  const reason = s.enabled ? s.state.waitingReason : null;
+  const floor = potTarget(s);
+  const reason = s.enabled ? serverText(s.state.waitingReason) : null;
   const note = !s.enabled
     ? t("home.pots.paused")
     : (reason ??

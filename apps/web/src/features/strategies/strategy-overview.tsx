@@ -19,6 +19,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
@@ -27,9 +28,10 @@ import { deliveryTargets } from "./lane-model";
 import { LaneMap } from "./lane-map";
 import { LaneMoves } from "./lane-moves";
 import { LaneProposalNotice } from "./lane-proposal";
+import { LaneStuckNotice } from "./lane-transit";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
-import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
+import { nextBuyLabel, nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StockPolicyLine } from "./stock-policy-line";
 import { StrategyHealth } from "./strategy-health";
 import { StrategyTransfers } from "./strategy-transfers";
@@ -112,17 +114,17 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
   };
   const total = assets?.length ?? null;
   const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
-  const next = !strategy.enabled
-    ? null
-    : state.nextRunAt
-      ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}`
-      : scheduleWords(strategy.schedule);
+  // Without a date the schedule is all there is to say, and "Buys" above has said it.
+  const next = strategy.enabled && state.nextRunAt ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}` : null;
   return (
     <section aria-label={t("strategies.overview.summary")} className="flex min-w-0 flex-col gap-3.5">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pb-2 @min-[44rem]/strategy:grid-cols-[1.2fr_0.9fr_1fr_1.25fr] @min-[44rem]/strategy:gap-x-6">
         <Metric label={<Hint term="pot">{t("strategies.status.pot")}</Hint>}>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-3xl font-semibold tracking-tight">{formatUsd(pot)}</span>
+            {strategy.lanes.length > 0 && (
+              <span className="text-sm font-medium tracking-normal text-muted-foreground">{t("strategies.lanes.acrossChains")}</span>
+            )}
             {target !== null && (
               <span className="text-sm font-medium tracking-normal text-muted-foreground">
                 {t("strategies.status.ofTarget", { target: formatUsd(target) })}
@@ -166,7 +168,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
           )}
         </Metric>
         <Metric label={t("strategies.overview.mode")}>
-          <span className="block text-base leading-snug font-semibold tracking-normal">{scheduleWords(strategy.schedule)}</span>
+          <span className="block text-base leading-snug font-semibold tracking-normal">{scheduleWords(strategy.schedule, strategy.lanes.length > 0)}</span>
         </Metric>
       </dl>
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
@@ -193,7 +195,8 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
         </dl>
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
-      <LaneState strategy={strategy} />
+      <LaneState strategy={strategy} basket={basket} />
+      <LaneStuckNotice strategyId={strategy.id} />
       <LaneProposalNotice strategyId={strategy.id} />
       <LaneMoves strategy={strategy} />
       <StrategyTransfers strategy={strategy} />
@@ -215,7 +218,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
               className="ms-auto min-w-0 max-w-full open:basis-full"
               summaryClassName="ml-auto w-fit max-w-full"
             >
-              <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{state.waitingReason}</p>
+              <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{serverText(state.waitingReason)}</p>
             </ExpandableDetails>
           )}
         </div>
@@ -280,7 +283,8 @@ function NextBuy({
               <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
                 {bought.slice(0, 3).map((r) => (
                   <span key={r.token}>
-                    <span className="font-medium text-foreground">{r.symbol ?? shortMiddle(r.token)}</span> {formatPct(r.nextShareBps / 100, { digits: 0 })}
+                    <span className="font-medium text-foreground">{nextBuyLabel(r, t("baskets.bar.stablecoins"))}</span>{" "}
+                    {formatPct(r.nextShareBps / 100, { digits: 0 })}
                   </span>
                 ))}
                 {bought.length > 3 && <span>{t("strategies.cards.more", { count: bought.length - 3 })}</span>}

@@ -7,13 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ExpandableDetails } from "@/components/common/expandable-details";
-import type { FeedItem } from "@/hooks/use-activity-feed";
 import { useActivityTrace } from "@/hooks/use-activity";
 import { chainName } from "@/lib/chains";
 import { formatDateTime, formatUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
-import { useSingleLine } from "./activity-row";
+import { useSingleLine, type Single } from "./activity-row";
 import { DepositSplitView } from "./deposit-split";
 import { availableActions, type RowAction } from "./execution-actions";
 import { healthLook, PartyMark, PartyName, StatusTag, useSymbol } from "./feed-parts";
@@ -231,7 +230,7 @@ export function BatchDetails({ batch, lookups, onAction }: { batch: BatchSummary
 
 // ---------------------------------------------------------------- deposit or one transaction
 
-export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedItem, { kind: "batch" }>; lookups: Lookups; onAction: OnAction }) {
+export function EntryDetails({ item, lookups, onAction }: { item: Single; lookups: Lookups; onAction: OnAction }) {
   const t = useT();
   const line = useSingleLine(item, lookups, true);
 
@@ -253,7 +252,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
             ...(d.simulated ? [[t("activity.details.kind"), t("status.test")] as [string, ReactNode]] : []),
           ]}
         />
-        {d.status === "confirmed" && <DepositSplitView depositId={d.id} />}
+        {d.status === "confirmed" && <DepositSplitView depositId={d.id} chain={d.chain} />}
         <Technical txs={tx} />
       </div>
     );

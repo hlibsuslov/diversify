@@ -5,10 +5,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDebounced } from "@/hooks/use-debounced";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { ChainComparison } from "./chain-comparison";
-import { compareRequest, optionWho, type TokenRef } from "./chain-comparison-model";
+import { compareRequest, costWithPct, optionWho, type TokenRef } from "./chain-comparison-model";
 import { sizeText } from "./liquidity-chip-model";
 
 /** The picker doesn't know the weight yet: the size the list's own grades are read at. */
@@ -60,7 +59,7 @@ export function PickerPlaces({
             ? t("compare.bestOn", {
                 name,
                 chain: `${chainShortName(best.chain)}${best.issuer ? ` (${optionWho(best)})` : ""}`,
-                pct: formatPct(best.costPct.total),
+                cost: best.costPct.total === null ? "—" : costWithPct(best.costPct.total, placement.data.buyUsd),
                 usd,
               })
             : t(options.some((o) => o.state === "unmeasured") ? "compare.noneYet" : "compare.noneFits", { name, usd })}

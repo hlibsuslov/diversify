@@ -33,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { useUpdateSources } from "@/hooks/use-settings";
 import { chainName } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { HelpLink } from "@/features/help/help-link";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 import { ChainName } from "./settings-form";
@@ -183,7 +184,7 @@ export function SourcesForm({ settings, chains }: Props) {
       return void toast.error(t("settings.form.notSaved"), { description: t("settings.sources.fixFields") });
     }
     const parsed = SourcesPatch.safeParse(out);
-    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
+    if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: serverText(parsed.error.issues[0]?.message) });
     // mutateAsync, not mutate's callbacks: a save remounts this form (new server state), and an unmounted observer drops them.
     update.mutateAsync(parsed.data).then(
       () => toast.success(t("settings.form.saved")),

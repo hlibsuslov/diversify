@@ -1,11 +1,11 @@
 import { CASH, itemChain, type Basket, type ChainKey, type Settings, type StrategyLane } from "@diversify/shared";
 
 /**
- * Whether money owed between a strategy's chains may start moving, and if not, what holds it: off (bridging), lanesOff (the global
- * `autoLanes`), stopped (the emergency stop), strategyOff (the strategy's own switch, ADR 0005), inactive (the strategy is paused or closed: the funder funds active strategies only). The
- * server's order (`startBlocker`, then the strategy's lifecycle, engine/lane-funder.ts), without the vault, which the panel reports on its
- * own. `paper`: every move is simulated (paper trading, or live trading not allowed by the server). `live`: real moves may start; the
- * server still decides per transfer (money of a simulated deposit moves on paper).
+ * Whether money owed between a strategy's chains may start moving, and if not, what holds it: strategyOff (the strategy's own
+ * switch, ADR 0005, 0011: nothing is owed then), off (bridging), lanesOff (the global `autoLanes`), stopped (the emergency stop),
+ * inactive (the strategy is paused or closed: the funder funds active strategies only), without the vault, which the panel reports
+ * on its own. `paper`: every move is simulated (paper trading, or live trading not allowed by the server). `live`: real moves may
+ * start; the server still decides per transfer (money of a simulated deposit moves on paper).
  */
 export type LaneMoveGate = "off" | "lanesOff" | "stopped" | "strategyOff" | "inactive" | "paper" | "live";
 
@@ -14,10 +14,11 @@ export function laneMoveGate(
   active: boolean,
   strategyOn = true,
 ): LaneMoveGate {
+  // Off for this strategy, nothing is owed, whatever else holds moves.
+  if (!strategyOn) return "strategyOff";
   if (!s.crossChain.enabled) return "off";
   if (!s.crossChain.autoLanes) return "lanesOff";
   if (s.killSwitch) return "stopped";
-  if (!strategyOn) return "strategyOff";
   if (!active) return "inactive";
   return s.tradingMode === "live" && s.liveAllowedByEnv ? "live" : "paper";
 }

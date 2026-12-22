@@ -1,3 +1,5 @@
+import type { Store } from "../db/store.ts";
+import { coinText } from "../engine/coin-text.ts";
 import {
   laneCoinAddress,
   StableCoin,
@@ -45,8 +47,9 @@ import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { settleUnspent } from "../engine/settlement.ts";
+import { depositSummaries } from "../engine/deposit-summary.ts";
 import { toDepositView } from "../engine/trace.ts";
-import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { registerErrorRoutes } from "./routes-errors.ts";
@@ -101,6 +104,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         "lane_wallet",
         "This wallet is a chain of a strategy with a basket on several chains: its money and history are on it",
         "Disable the wallet instead.",
+        { strategies: app.store.strategiesOnWallet(w.id).map(({ id, name }) => ({ id, name })) },
       );
     app.store.deleteWallet(w.id);
     app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
@@ -115,15 +119,23 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   // ---------------- tokens ----------------
 
+  /** What the owner looks at is refreshed ahead of the rest of the catalog; what an agent pages through is not. */
+  const noteSeen = (req: FastifyRequest, tokens: readonly Token[]) => {
+    if (isOwner(req)) app.market.noteVisible(tokens);
+  };
+
   r.get("/api/tokens", { schema: { querystring: TokenQuery, response: { 200: TokenPage } } }, async (req) => {
     const page = app.store.queryTokens(req.query);
+    noteSeen(req, page.items);
     // What each listed token's last assessment says; a token without one is simply absent (never assessed, not "unavailable").
     return { ...page, availability: app.store.tradabilitySummaries(page.items) };
   });
 
-  r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
-    app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address)),
-  );
+  r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) => {
+    const token = await app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address));
+    noteSeen(req, [token]);
+    return token;
+  });
 
   r.post("/api/tokens/import", { schema: { body: TokenImport, response: { 200: Token } } }, async (req) => {
     const t = await app.catalog.analyze(req.body.chain, asset(req.body.chain, req.body.address));
@@ -159,7 +171,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/deposits", { schema: { querystring: DepositQuery, response: { 200: Page(Deposit) } } }, async (req) => {
     const page = app.store.listDeposits(req.query);
-    return { items: page.items.map(depositView), total: page.total };
+    const summaries = depositSummaries(app.store, page.items);
+    return { items: page.items.map((d) => ({ ...depositView(d), summary: summaries.get(d.id) })), total: page.total };
   });
 
   r.post("/api/deposits/simulate", { schema: { body: SimulateDeposit, response: { 200: Deposit } } }, async (req) => {
@@ -277,8 +290,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
-      if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
-      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
+      if (BigInt(target.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, target.assetIn);
+      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
       return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     });
   });
@@ -342,7 +355,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const e = await walletTurn(w.id, async () => {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
       const room = await roomOf(app, w, assetIn);
-      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, assetIn);
       const key = keyBuyer(app, req);
       const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
       assertSameMode(app, mode);
@@ -450,19 +463,19 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           throw new HttpError(
             409,
             "not_available",
-            `Only ${room.free + room.credited} of ${a} (base units) is on the wallet outside open buys and transfers; ${room.free} of it is free`,
+            `Only ${coinText(app.store, w.chain, a, room.free + room.credited)} is on the wallet outside open buys and transfers; ${coinText(app.store, w.chain, a, room.free)} of it is free`,
             "Wait for the open operations to settle, or send less.",
           );
         }
-        if (!spendCommitted) throw committedFunds(room.free, a);
+        if (!spendCommitted) throw committedFunds(app.store, w.chain, room.free, a);
       }
       if (committedFee > 0n) {
-        if (!spendCommitted) throw feeNotFree(room);
+        if (!spendCommitted) throw feeNotFree(app.store, w.chain, room);
         if (committedFee > room.feeCredited) {
           throw new HttpError(
             409,
             "not_available",
-            `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free, and only ${room.feeCredited} is on the wallet outside open operations`,
+            `The network fee needs ${coinText(app.store, w.chain, NATIVE, room.feeShort)} more than is free, and only ${coinText(app.store, w.chain, NATIVE, room.feeCredited)} is on the wallet outside open operations`,
             "Top up the wallet's coin, or wait for the open operations to settle.",
           );
         }
@@ -473,7 +486,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
             409,
             "paper_mode",
             "A paper withdrawal can't take money credited to strategies: it would leave the books without money the wallet still holds",
-            `Send at most the free ${room.free} (base units).`,
+            `Send at most the free ${coinText(app.store, w.chain, a, room.free)}.`,
           );
         }
       }
@@ -599,19 +612,19 @@ export async function roomOf(
   return { free, credited: own.credited, feeShort, feeCredited: coin.credited, feeReserve: reserve };
 }
 
-const feeNotFree = (room: { feeShort: bigint }): HttpError =>
+const feeNotFree = (store: Store, chain: ChainKey, room: { feeShort: bigint }): HttpError =>
   new HttpError(
     409,
     "fee_not_free",
-    `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free on this wallet; the rest of the coin is credited to strategies`,
+    `The network fee needs ${coinText(store, chain, NATIVE, room.feeShort)} more than is free on this wallet; the rest of the coin is credited to strategies`,
     "Top up the wallet's coin, or (owner, live mode) confirm paying the fee from strategies' coin with the master password (spendCommitted).",
   );
 
-const committedFunds = (free: bigint, asset: string): HttpError =>
+const committedFunds = (store: Store, chain: ChainKey, free: bigint, asset: string): HttpError =>
   new HttpError(
     409,
     "committed_funds",
-    `Only ${free} of ${asset} (base units) is free on this wallet; the rest is credited to strategies or owed to their lanes`,
+    `Only ${coinText(store, chain, asset, free)} is free on this wallet; the rest is credited to strategies or owed to their lanes`,
     "Send at most the free amount, or (owner, live mode) confirm taking the rest with the master password (spendCommitted).",
   );
 

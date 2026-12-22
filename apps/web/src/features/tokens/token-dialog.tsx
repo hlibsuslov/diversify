@@ -23,6 +23,7 @@ import { useRefreshToken, useToggleFavorite, useToken } from "@/hooks/use-tokens
 import { dexscreenerUrl } from "@/lib/chains";
 import { formatAge, formatCompactUsd, formatDate, formatPct, formatPriceUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 
@@ -30,8 +31,8 @@ function Metric({ label, value, hint }: { label: string; value: React.ReactNode;
   return (
     <div className="flex min-w-0 flex-col gap-1 bg-card p-3.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="truncate text-lg leading-tight font-semibold tabular-nums">{value}</dd>
-      {hint && <p className="truncate text-xs text-muted-foreground">{hint}</p>}
+      <dd className="text-lg break-words leading-tight font-semibold tabular-nums">{value}</dd>
+      {hint && <p className="text-xs text-pretty break-words text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -67,7 +68,7 @@ function NotesSection({ token }: { token: Token }) {
                 <InfoIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="font-medium">{title}</span>
-                  {title !== f.message && <span className="block text-muted-foreground">{f.message}</span>}
+                  {title !== serverText(f.message) && <span className="block text-muted-foreground">{serverText(f.message)}</span>}
                 </span>
               </li>
             );
@@ -172,11 +173,12 @@ function Body({ token }: { token: Token }) {
             label={t("tokens.table.price")}
             value={<MarketValue figure={f.price} chain={token.chain} format={formatPriceUsd} />}
             hint={
-              change !== null ? (
-                <span className={cn("font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
-              ) : (
-                note(f.price, token.chain)
-              )
+              <>
+                {change !== null && (
+                  <span className={cn("block font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
+                )}
+                {note(f.price, token.chain)}
+              </>
             }
           />
           <Metric label={t("tokens.dialog.liquidity")} value={formatCompactUsd(m?.liquidityUsd)} />

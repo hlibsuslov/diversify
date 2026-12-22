@@ -25,7 +25,7 @@ import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
-import { MarketDataService } from "./market/service.ts";
+import { MARKET_TICK_MS, MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
@@ -96,7 +96,16 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
   const prices = new PriceService(catalog);
-  const market = new MarketDataService({ store, bus, chainEnabled: (c) => chains.enabled(c), coingecko: { apiKey: config.coingeckoApiKey } });
+  const market = new MarketDataService({
+    store,
+    bus,
+    chainEnabled: (c) => chains.enabled(c),
+    refreshDex: (chain, addresses, onError) => catalog.refreshMarket(chain, addresses, { background: true, onError }),
+    coingecko: { apiKey: config.coingeckoApiKey },
+    secContact: config.secContact,
+    // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
+    sweepCatalog: config.mode === "always",
+  });
   const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
@@ -115,7 +124,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bus,
     config,
     adapter: bridgeAdapter,
-    adapters: [new RelayBridgeAdapter({ store, chains, client: relay })],
+    adapters: [new RelayBridgeAdapter({ store, chains, client: relay, prices })],
     // `app` is assigned below; the callback only runs once a bridge is planned.
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
@@ -150,7 +159,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...opts.liquidity,
   });
 
-  const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+  const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
   const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, scans: () => monitor.scanHealth() });
 
@@ -207,7 +216,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         if (reported) clearInterval(watchReady);
       }, 1000);
       timers.push(watchReady);
-      timers.push(setInterval(() => void catalog.refreshTracked(), 10 * 60_000));
+      timers.push(setInterval(() => void market.tick(), MARKET_TICK_MS));
       // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
       timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
       timers.push(setInterval(() => void catalog.refreshStocks(), 3600_000));
@@ -235,6 +244,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     async drain(timeoutMs = config.shutdownGraceSec * 1000) {
       app.telegram.stop();
       liquidity.stop();
+      market.stop();
       monitor.stop();
       executor.stop();
       scheduler.stop();
@@ -254,6 +264,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     stop() {
       app.telegram.stop();
       liquidity.stop();
+      market.stop();
       monitor.stop();
       executor.stop();
       scheduler.stop();

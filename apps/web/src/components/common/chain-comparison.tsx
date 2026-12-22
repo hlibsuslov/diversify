@@ -5,7 +5,18 @@ import { chainShortName } from "@/features/wallets/chain-names";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ChainIcon } from "./chain-icon";
-import { costText, legendText, noteText, optionWho, sameToken, splitOptions, stateText, type TokenRef } from "./chain-comparison-model";
+import {
+  costText,
+  costUsdText,
+  costWithPct,
+  legendText,
+  noteText,
+  optionWho,
+  sameToken,
+  splitOptions,
+  stateText,
+  type TokenRef,
+} from "./chain-comparison-model";
 import { LiquidityChip } from "./liquidity-chip";
 
 /**
@@ -38,6 +49,7 @@ export function ChainComparison({
       key={`${o.chain}:${o.address}`}
       option={o}
       best={best}
+      buyUsd={placement.buyUsd}
       current={sameToken(o, current)}
       liquidity={liquidity.profileOf(o.chain, o.address)}
       loading={liquidity.loading}
@@ -61,6 +73,7 @@ export function ChainComparison({
 function Line({
   option: o,
   best,
+  buyUsd,
   current,
   liquidity,
   loading,
@@ -68,6 +81,7 @@ function Line({
 }: {
   option: PlacementOption;
   best: PlacementOption | undefined;
+  buyUsd: number;
   current: boolean;
   liquidity: LiquidityView | undefined;
   loading: boolean;
@@ -75,7 +89,7 @@ function Line({
 }) {
   const t = useT();
   const note = noteText(o, t);
-  const state = [stateText(o, best, t), current ? t("compare.current") : null].filter(Boolean).join(" · ");
+  const state = [stateText(o, best, t, buyUsd), current ? t("compare.current") : null].filter(Boolean).join(" · ");
   return (
     <li data-state={o.state} className="flex min-w-0 items-center gap-3 py-2 text-xs">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 @lg:grid @lg:grid-cols-[minmax(0,1.1fr)_3.5rem_9.5rem_minmax(0,1fr)]">
@@ -87,8 +101,17 @@ function Line({
           </span>
         </span>
         <span className={cn("text-right text-sm tabular-nums", o.eligible === true ? "font-medium" : "text-muted-foreground")}>
-          <span aria-hidden="true">{costText(o.costPct.total)}</span>
-          <span className="sr-only">{o.costPct.total === null ? t("compare.costUnknown") : t("compare.cost", { pct: costText(o.costPct.total) })}</span>
+          <span aria-hidden="true" className="block">
+            {costUsdText(o.costPct.total, buyUsd)}
+          </span>
+          {o.costPct.total !== null && (
+            <span aria-hidden="true" className="block text-xs font-normal text-muted-foreground">
+              {costText(o.costPct.total)}
+            </span>
+          )}
+          <span className="sr-only">
+            {o.costPct.total === null ? t("compare.costUnknown") : t("compare.cost", { cost: costWithPct(o.costPct.total, buyUsd) })}
+          </span>
         </span>
         {/* A second line where the container is narrow (the chip whole, the state beside or under it); two more columns where it is wide. */}
         <span className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 @lg:contents">

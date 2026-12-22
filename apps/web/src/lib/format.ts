@@ -54,6 +54,12 @@ export function formatFeeUsd(value: number | null | undefined): string {
   return formatUsd(value);
 }
 
+/** A move's cost, often a few cents: under ten cents to a tenth of a cent ("$0.025"), so it is not rounded away. */
+export function formatMoveCost(value: number): string {
+  if (value >= 0.1 || value === 0) return formatUsd(value);
+  return value < 0.001 ? `< ${usdText("0.001")}` : usdText(value.toFixed(3));
+}
+
 export function formatUsdWhole(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return EM_DASH;
   return usdWhole().format(value);

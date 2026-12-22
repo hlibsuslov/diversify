@@ -3,6 +3,7 @@ import { ChainKey, normalizeAsset } from "./chains.ts";
 import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
 import { BatchProgress } from "./batch-progress.ts";
 import { BatchTiming } from "./buy-timing.ts";
+import { BridgeOp } from "./crosschain.ts";
 
 /**
  * The path of money through diversify: what funded a batch, what the batch bought, and where each
@@ -18,7 +19,7 @@ const Usd = z.number().nonnegative().nullable();
 // ---------- Feed ----------
 
 /** What the timeline shows: everything grouped by batch, or one kind of event. */
-export const ActivityFeedType = z.enum(["all", "deposit", "buy", "forward", "withdraw", "failed"]);
+export const ActivityFeedType = z.enum(["all", "deposit", "buy", "move", "forward", "withdraw", "failed"]);
 export type ActivityFeedType = z.infer<typeof ActivityFeedType>;
 
 export const ActivityFeedQuery = z.object({
@@ -46,6 +47,8 @@ export const TraceSource = z.object({
   amount: BaseUnits,
   usdValue: Usd,
   deposit: Deposit.nullable(),
+  /** Money a move between chains brought here. */
+  moveId: Id.optional(),
   /** Returned money: the buy it came back from, and why it was held back. */
   returnedFrom: Id.nullable(),
   reason: z.string().nullable(),
@@ -163,7 +166,22 @@ export const BatchSummary = z.object({
 });
 export type BatchSummary = z.infer<typeof BatchSummary>;
 
+export const MoveStep = z.object({ key: z.enum(["approved", "signed", "sent", "arrived", "settled", "stopped", "failed"]), at: Iso });
+export type MoveStep = z.infer<typeof MoveStep>;
+
+/** A move between chains as the feed lists it: the operation, when each step happened, and what it came from and paid for. */
+export const ActivityMove = z.object({
+  op: BridgeOp,
+  /** Where the money was credited once it was over: on the destination, or back on the source. Null before that. */
+  outcome: z.enum(["arrived", "returned", "lost"]).nullable(),
+  steps: z.array(MoveStep),
+  depositIds: z.array(Id),
+  batchIds: z.array(Id),
+});
+export type ActivityMove = z.infer<typeof ActivityMove>;
+
 export const ActivityFeedItem = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("move"), at: Iso, move: ActivityMove }),
   z.object({ kind: z.literal("batch"), at: Iso, batch: BatchSummary }),
   z.object({ kind: z.literal("deposit"), at: Iso, deposit: Deposit }),
   z.object({ kind: z.literal("execution"), at: Iso, execution: Execution }),

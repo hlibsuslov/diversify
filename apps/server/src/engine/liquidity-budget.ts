@@ -29,13 +29,12 @@ export function providerOf(chain: ChainKey): MeasureProvider | null {
 
 /**
  * Requests one measurement of `sizes` sizes costs (measured 2026-12-19 with a counting driver, ANALYSIS in ADR 0007): per size a
- * buy, a sale back and one read-only venue quote; a stock adds its stablecoin paths (three quotes). On Solana every quote is two
- * requests when the order venue is on (Metis and /order), which is counted always: the budget errs on the safe side.
+ * buy, a sale back and one read-only venue quote; a stock adds its stablecoin paths (three quotes). A quote is one request on Solana
+ * too: a measurement names no wallet of ours, so the order venue is asked by the read-only quote alone (2026-12-22).
  */
-export function measureCost(chain: ChainKey, stock: boolean, sizes: number): number {
+export function measureCost(stock: boolean, sizes: number): number {
   const quotes = stock ? 5 : 2;
-  const perSize = providerOf(chain) === "jupiter" ? quotes * 2 + 1 : quotes + 1;
-  return perSize * sizes;
+  return (quotes + 1) * sizes;
 }
 
 /**

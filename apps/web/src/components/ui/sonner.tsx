@@ -19,6 +19,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
+          // Wide enough for a title and a line of facts beside its buttons (phones take the screen's width anyway).
+          "--width": "540px",
           "--normal-bg": "var(--popover)",
           "--normal-bg-hover": "var(--muted)",
           "--normal-text": "var(--popover-foreground)",
@@ -31,7 +33,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           description: "text-muted-foreground!",
           closeButton:
             "static! order-last size-8! shrink-0 translate-none! transform-none! rounded-md! border-0! bg-transparent! text-muted-foreground! shadow-none! hover:bg-muted!",
-          cancelButton: "bg-transparent! text-muted-foreground! hover:bg-muted!",
+          cancelButton: "border! border-border! bg-transparent! text-foreground! hover:bg-muted!",
           actionButton: "bg-primary! text-primary-foreground!",
         },
       }}

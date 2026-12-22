@@ -16,9 +16,10 @@ export function intervalPhrase(every: "hour" | "day" | "week", atUtc: string, we
 }
 
 /** The schedule as a short phrase. */
-export function scheduleWords(s: Schedule): string {
+export function scheduleWords(s: Schedule, perChain = false): string {
   if (s.mode === "per_deposit") return tNow("strategies.schedule.perDeposit");
-  if (s.mode === "threshold") return tNow("strategies.schedule.threshold", { amount: formatUsd(s.minBatchUsd) });
+  if (s.mode === "threshold")
+    return tNow(perChain ? "strategies.schedule.thresholdPerChain" : "strategies.schedule.threshold", { amount: formatUsd(s.minBatchUsd) });
   return intervalPhrase(s.every, s.atUtc, s.weekday);
 }
 

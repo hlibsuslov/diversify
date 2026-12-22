@@ -2,7 +2,7 @@ import { decodeFunctionData, encodeErrorResult, pad, parseTransaction, toHex } f
 import type { Abi, Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
-import type { PreparedTx, SignedTx, SwapQuote } from "../../src/chains/types.ts";
+import { FeeOverCeiling, type PreparedTx, type SignedTx, type SwapQuote } from "../../src/chains/types.ts";
 import { erc20Abi, swapRouter02Abi } from "../../src/chains/evm/abis.ts";
 import { createEvmClient } from "../../src/chains/evm/client.ts";
 import { errorText, isExecutionFailure, revertReason } from "../../src/chains/evm/errors.ts";
@@ -163,6 +163,40 @@ describe("a swap that would pay less than its floor is never signed", () => {
     const err = await driver.sign(transfer(OTHER, 1n), driver.parseSecret(KEY_HEX)).catch((e: unknown) => e);
     expect(errorText(err)).toContain("header not found");
     expect(errorText(err)).not.toContain("would fail");
+  });
+});
+
+describe("a fee ceiling (bridge transactions)", () => {
+  const market: Record<string, RpcHandler> = { ...gasHandlers, eth_getTransactionCount: () => "0x0" };
+
+  it("signs with the room an ordinary transaction has, or not at all: one overtaken by the base fee would hold the wallet", async () => {
+    const { driver } = await driverWith(market);
+    const key = driver.parseSecret(KEY_HEX);
+    const free = await driver.sign(transfer(OTHER, 1n), key);
+    const { gas, maxFeePerGas } = parseTransaction(free.raw as Hex);
+    const most = gas! * maxFeePerGas!;
+    expect((await driver.sign(transfer(OTHER, 1n), key, { maxFee: most })).raw).toBe(free.raw);
+    for (const maxFee of [most - 1n, 0n]) await expect(driver.sign(transfer(OTHER, 1n), key, { maxFee })).rejects.toThrow(FeeOverCeiling);
+  });
+
+  it("a last check runs after every read and stops the key; a fresh estimate reads the market again", async () => {
+    const { driver, rpc } = await driverWith(market);
+    let reads = 0;
+    const refuse = () => {
+      reads = rpc.calls.length;
+      throw new Error("switched off");
+    };
+    await expect(driver.sign(transfer(OTHER, 1n), driver.parseSecret(KEY_HEX), { beforeSign: refuse })).rejects.toThrow("switched off");
+    expect(rpc.calls.map((c) => c.method)).toEqual(expect.arrayContaining(["eth_getTransactionCount", "eth_estimateGas", "eth_feeHistory"]));
+    expect(rpc.calls).toHaveLength(reads);
+    const markets = () => rpc.calls.filter((c) => c.method === "eth_feeHistory").length;
+    const before = markets();
+    await driver.estimateDeliveryFee(USDC, "standard");
+    expect(markets()).toBe(before);
+    await driver.estimateDeliveryFee(USDC, "standard", { fresh: true });
+    expect(markets()).toBe(before + 1);
+    await driver.estimateApprovalFee("standard");
+    expect(markets()).toBe(before + 1);
   });
 });
 

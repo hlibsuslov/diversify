@@ -20,6 +20,7 @@ import {
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { familyLabel, type DeliveryFamily } from "./lane-model";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
@@ -38,6 +39,8 @@ export interface StrategyDraft {
   triggerNative: boolean;
   triggerTokens: string[];
   percent: string;
+  /** "Move it for me" of a new strategy on several chains; a saved one has its own switch, saved apart from the form. */
+  laneTransfers: boolean;
   allocMode: "basket" | "rotation";
   basketId: string;
   rotationPeriod: "day" | "week" | "month";
@@ -96,6 +99,8 @@ export interface StrategyDraft {
   delivery: DeliveryPolicy;
   /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
   legacyForward: boolean;
+  /** What the close dialog proposes for the pot. The form has no control for it: a duplicate carries the original's. */
+  onClose: StrategyInput["onClose"];
 }
 
 export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
@@ -133,6 +138,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   walletId,
   ...defaultTriggers(START_CHAIN),
   percent: "25",
+  laneTransfers: false,
   allocMode: "basket",
   basketId: "",
   rotationPeriod: "week",
@@ -176,6 +182,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
   delivery: "direct_or_forward",
   legacyForward: false,
+  onClose: "ask",
   // The default speed decides schedule, fee level, minimum batch, fee cap and slippage.
   ...timingPatch(DEFAULT_TIMING),
   ...feePatch(DEFAULT_FEE),
@@ -250,6 +257,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
 
 const parseNum = (v: string): number | null => (v.trim() === "" ? null : Number(normalizeDecimal(v)));
 
+/** The typed minimum deposit, null while empty or no number. */
+export const minDepositValue = (draft: StrategyDraft): number | null => (draft.minDepositUsd.trim() === "" ? null : Number(draft.minDepositUsd) || null);
 export const percentValue = (draft: StrategyDraft): number => (draft.percent.trim() === "" ? Number.NaN : Number(draft.percent));
 
 export function triggerAssets(d: StrategyDraft): string[] {
@@ -337,7 +346,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   }
   if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
   if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
-  const others = families.filter((f) => !f.own);
+  // An address given in advance is sent once there is one; the others are needed.
+  const others = families.filter((f) => !f.own && !(f.later && !d[familyField(f)].trim()));
   if (d.destMode === "forward") {
     if (!d.forwardTo.trim()) errors.forwardTo = tNow("strategies.errors.forward");
     for (const f of others) if (!d[familyField(f)].trim()) errors[familyField(f)] = tNow("strategies.errors.forwardFamily", { chains: familyLabel(f) });
@@ -378,6 +388,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     retryMinutes,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
+    onClose: d.onClose,
     destination:
       d.destMode === "hold"
         ? { mode: "hold" }
@@ -390,6 +401,6 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   });
   if (parsed.success) return { input: parsed.data, errors };
   // Defensive: surface anything the shared schema rejects that the checks above did not catch.
-  errors.name = errors.name ?? parsed.error.issues[0]?.message ?? tNow("strategies.errors.checkForm");
+  errors.name = errors.name ?? serverText(parsed.error.issues[0]?.message) ?? tNow("strategies.errors.checkForm");
   return { input: null, errors };
 }

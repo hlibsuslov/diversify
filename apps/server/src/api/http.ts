@@ -2,6 +2,7 @@ import { type ChainKey, isLookalike } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { ErrorAbout } from "@diversify/shared";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -27,6 +28,7 @@ import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
 import { registerReadyRoute } from "./routes-ready.ts";
 import { registerBookRoutes } from "./routes-book.ts";
+import { registerWatchlistRoutes } from "./routes-watchlist.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
 import { registerTokenAccountRoutes } from "./routes-token-accounts.ts";
@@ -53,11 +55,13 @@ export class HttpError extends Error {
   code: string;
   /** What the caller (a person or an agent) can do about it, when there is something to do. */
   nextAction: string | null;
-  constructor(status: number, code: string, message: string, nextAction: string | null = null) {
+  about: ErrorAbout | null;
+  constructor(status: number, code: string, message: string, nextAction: string | null = null, about: ErrorAbout | null = null) {
     super(message);
     this.status = status;
     this.code = code;
     this.nextAction = nextAction;
+    this.about = about;
   }
 }
 
@@ -102,6 +106,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   // Reading the token accounts is open to every key; closing them is not.
   [/.*/, /^\/api\/wallets\/[^/]+\/close-token-accounts$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
+  // The owner's watchlist: every key may read it.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/watchlist(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
@@ -249,7 +255,12 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
   server.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError)
-      return reply.code(err.status).send({ error: err.code, message: err.message, ...(err.nextAction ? { nextAction: err.nextAction } : {}) });
+      return reply.code(err.status).send({
+        error: err.code,
+        message: err.message,
+        ...(err.nextAction ? { nextAction: err.nextAction } : {}),
+        ...(err.about ? { about: err.about } : {}),
+      });
     if (err instanceof KeyBuyLimitError) return reply.code(409).send({ error: err.code, message: err.message, nextAction: err.nextAction });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
     if (err instanceof TooManyPasswordsError) return reply.code(429).send({ error: "too_many_attempts", message: err.message });
@@ -287,6 +298,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerBookRoutes(api, app);
   registerIconRoutes(api, app);
   registerVaultRoutes(api, app);
+  registerWatchlistRoutes(api, app);
 
   const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");
   if (existsSync(join(webDir, "index.html"))) {

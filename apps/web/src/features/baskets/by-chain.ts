@@ -10,6 +10,7 @@ import {
   type ChainKey,
   type LanePreview,
   type LanePreviewRequest,
+  type LaneAsset,
 } from "@diversify/shared";
 import { TOTAL, type WeightRow } from "./weight-math";
 
@@ -94,15 +95,36 @@ export function laneCost(preview: LanePreview, chain: ChainKey, usd: number): La
   if (preview.plan.lanes.some((l) => l.chain === chain && l.local)) return { kind: "home" };
   const owed = preview.plan.transfers.find((x) => x.to.chain === chain) ?? preview.plan.waits.find((w) => w.toChain === chain);
   if (!owed) return null;
+  const move = transferFor(preview, owed, chain);
+  if (!move) return { kind: "never" };
+  return { kind: "moves", pct: (100 * owed.usd * move.feeUsd) / move.sizeUsd / usd, live: move.live };
+}
+
+/** The one transfer that would carry `owed`: at the smallest size within the limit, or all of it when that is more. Null: none ever is. */
+function transferFor(preview: LanePreview, owed: { from: LaneAsset; usd: number }, chain: ChainKey): { sizeUsd: number; feeUsd: number; live: boolean } | null {
   const all = lanePaths(preview.routes, owed.from, chain);
   const runnable = all.filter((p) => p.executable);
   const paths = runnable.length > 0 ? runnable : all;
   const min = smallestTransferUsd(paths, preview.maxFeePct);
-  if (min === null) return { kind: "never" };
-  const size = Math.max(owed.usd, min);
-  const best = cheapestPath(paths, size);
-  if (!best) return { kind: "never" };
-  return { kind: "moves", pct: (100 * owed.usd * routeCostUsd(best, size)) / size / usd, live: runnable.length > 0 };
+  if (min === null) return null;
+  const sizeUsd = Math.max(owed.usd, min);
+  const best = cheapestPath(paths, sizeUsd);
+  return best && { sizeUsd, feeUsd: routeCostUsd(best, sizeUsd), live: runnable.length > 0 };
+}
+
+/**
+ * What one deposit's share for `chain` means if it is moved for the owner: how many such deposits make a transfer and what that
+ * transfer costs. Null when nothing is owed to the chain.
+ */
+export function moveEstimate(
+  preview: LanePreview,
+  chain: ChainKey,
+): { kind: "moves"; shareUsd: number; deposits: number; feeUsd: number } | { kind: "never"; shareUsd: number } | null {
+  const owed = preview.plan.transfers.find((x) => x.to.chain === chain) ?? preview.plan.waits.find((w) => w.toChain === chain);
+  if (!owed || !(owed.usd > 0)) return null;
+  const move = transferFor(preview, owed, chain);
+  if (!move) return { kind: "never", shareUsd: owed.usd };
+  return { kind: "moves", shareUsd: owed.usd, deposits: Math.ceil(move.sizeUsd / owed.usd - 1e-9), feeUsd: move.feeUsd };
 }
 
 /** One amount in two parts: what stays on the chain it landed on (its chain's share and the cash), and what is owed to other chains. */

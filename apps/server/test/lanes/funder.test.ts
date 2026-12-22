@@ -42,6 +42,7 @@ beforeEach(async () => {
   vault = { unlocked: true };
   funder = new LaneFunder({
     store: store(),
+    prices: w.rig.app.prices,
     chains: w.rig.app.chains,
     scheduler: w.rig.app.scheduler,
     vault,
@@ -82,6 +83,7 @@ describe("when a lane transfer may start", () => {
     deposit(40, { simulated: true });
     const offline = new LaneFunder({
       store: store(),
+      prices: w.rig.app.prices,
       chains: w.rig.app.chains,
       scheduler: w.rig.app.scheduler,
       vault,
@@ -105,6 +107,7 @@ describe("the stablecoin share of a deposit", () => {
     ]);
     funder = new LaneFunder({
       store: store(),
+      prices: w.rig.app.prices,
       chains: w.rig.app.chains,
       scheduler: w.rig.app.scheduler,
       vault,

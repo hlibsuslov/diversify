@@ -14,6 +14,7 @@ import { useCreateAddress } from "@/hooks/use-address-book";
 import { checkAddress } from "@/lib/address-check";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { DestinationIconEditor } from "./destination-icon-picker";
 
@@ -59,7 +60,7 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
     e.preventDefault();
     if (!confirmed) return;
     const parsed = AddressBookCreate.safeParse({ chain, label: label.trim(), address: value, password, ...(icon ? { icon } : {}) });
-    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
+    if (!parsed.success) return setError(serverText(parsed.error.issues[0]?.message) ?? t("strategies.errors.checkForm"));
     setError(null);
     try {
       const entry = await create.mutateAsync(parsed.data);

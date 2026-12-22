@@ -6,6 +6,7 @@ import type { CctpSupport } from "../chains/cctp/config.ts";
 import type { ChainDriver, PreparedTx } from "../chains/types.ts";
 import { laneBatchId, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
+import { originGas, signingRoom, type OriginGas, type OriginGasDeps } from "./lane-gas.ts";
 import { HELD_NOTE } from "./lane-holds.ts";
 import {
   BridgeRefusal,
@@ -77,6 +78,7 @@ export interface RelayAdapterDeps {
   store: Store;
   chains: { get(chain: ChainKey): ChainDriver };
   client: Pick<RelayClient, "status">;
+  prices: OriginGasDeps["prices"];
   now?: () => number;
 }
 
@@ -86,9 +88,11 @@ export class RelayBridgeAdapter implements BridgeAdapter {
   private store: Store;
   private chains: RelayAdapterDeps["chains"];
   private client: RelayAdapterDeps["client"];
+  private prices: RelayAdapterDeps["prices"];
   private clock: () => number;
 
   constructor(deps: RelayAdapterDeps) {
+    this.prices = deps.prices;
     this.store = deps.store;
     this.chains = deps.chains;
     this.client = deps.client;
@@ -120,24 +124,29 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const approve = live("approve");
     if (approve && approve.state !== "confirmed") return null;
 
-    const verdict = await this.verify(op, w);
+    const { verdict, gas, readAt } = await this.verify(op, w);
     const step = approve ? verdict.steps.find((s) => s.id === "deposit") : verdict.steps[0];
     if (!step) throw new SourceRefusal("The verified quote has no deposit step");
+    const signBy = Math.min(op.plan.lane!.quote.quotedAt + LANE_QUOTE_MAX_AGE_MS, readAt + gas.priceLeftMs);
     if (step.family === "evm") {
       const payload = { to: step.to, data: step.data, value: "0" };
-      return approve && step.id === "deposit" ? { label: step.id, payload, dependsOnPrevious: true } : { label: step.id, payload };
+      // The two transactions share what the limit leaves for the network fee: this one may take what the other doesn't need. The approval
+      // leaves the deposit the room it will need to be signed, or its own fee would be spent for nothing.
+      const room = BigInt(Math.floor((verdict.networkFeeRoomUsd / gas.coinUsd) * 10 ** CHAINS[op.sourceChain].nativeDecimals));
+      const other = step.id === "deposit" ? BigInt(approve?.fee ?? 0) : gas.deposit * BigInt(signingRoom(op.sourceChain));
+      const maxFee = room > other ? room - other : 0n;
+      return { label: step.id, payload, maxFee, signBy, ...(approve && step.id === "deposit" ? { dependsOnPrevious: true } : {}) };
     }
     const build = this.chains.get(op.sourceChain).buildInstructions;
     if (!build) throw new SourceRefusal(`${CHAINS[op.sourceChain].name} can't build a program call`);
-    return build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
+    const tx = await build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
+    return { ...tx, signBy };
   }
 
   /** Verifies the stored quote against the operation alone. Throws SourceRefusal (nothing was signed) with the reason. */
-  private async verify(op: BridgeOpRow, w: BridgeWallets): Promise<Extract<RelayVerdict, { ok: true }>> {
+  private async verify(op: BridgeOpRow, w: BridgeWallets): Promise<{ verdict: Extract<RelayVerdict, { ok: true }>; gas: OriginGas; readAt: number }> {
     const lane = op.plan.lane;
     if (op.kind !== "lane" || !op.strategyId || !lane || lane.provider !== "relay") throw new SourceRefusal("This operation is not a Relay lane transfer");
-    if (this.clock() - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS) throw new SourceRefusal("The quote is too old to sign");
-
     // The recipient is the strategy's own wallet on the destination chain, and the sender its own wallet on the source chain: from the
     // strategy's lanes, not from anything the quote or the operation row names.
     const strategy = this.store.getStrategy(op.strategyId);
@@ -156,6 +165,12 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const sum = credits.reduce((total, c) => total + BigInt(c.amount), 0n);
     if (credits.length === 0 || sum !== BigInt(op.amount)) throw new SourceRefusal("The transfer's amount is not the sum of the credits it consumed");
 
+    // Fees may have risen since the quote was taken, so they are read now. One that can't be read now is not a refusal: the step is tried again.
+    const gas = await originGas({ chains: this.chains, prices: this.prices }, op.sourceChain, op.sourceAsset, { fresh: true });
+    const readAt = this.clock();
+    // After the last read that can take its time: a quote goes stale meanwhile.
+    if (this.clock() - lane.quote.quotedAt > LANE_QUOTE_MAX_AGE_MS) throw new SourceRefusal("The quote is too old to sign");
+    if (gas === null) throw new Error(`The network fee on ${CHAINS[op.sourceChain].name} can't be read, so the transfer's cost is unknown`);
     const verdict = await verifyRelayQuote(lane.quote.raw, {
       ...relayMoveOf({
         sourceChain: op.sourceChain,
@@ -167,11 +182,13 @@ export class RelayBridgeAdapter implements BridgeAdapter {
         destAddress: w.dest,
       }),
       maxFeePct: this.store.getSettings().crossChain.maxBridgeFeePct,
+      ownGasUsd: gas.usd,
+      coinUsd: gas.coinUsd,
       now: Math.floor(this.clock() / 1000),
     });
     if (!verdict.ok) throw new SourceRefusal(`Relay's quote no longer passes (${verdict.code}): ${verdict.reason}`);
     if (verdict.requestId !== lane.quote.requestId) throw new SourceRefusal("The quote's request id is not the one the operation was made with");
-    return verdict;
+    return { verdict, gas, readAt };
   }
 
   /** The deposit is mined: the request id is its identity from here (kept unique in message_hash, one operation per request). */

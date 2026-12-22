@@ -1,5 +1,6 @@
 import { CheckCircle2Icon, CircleDashedIcon, XCircleIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { testOutcome } from "./connections-model";
 
 /** One check of one endpoint or key, as the server answered it. Never holds the tested value. */
@@ -31,7 +32,7 @@ export function CheckLine({ result, chainName }: { result: CheckResult | null; c
       : outcome === "wrongNetwork"
         ? t("settings.connections.outcome.wrongNetwork", { chain: chainName ?? "" })
         : outcome === "failed"
-          ? t("settings.connections.outcome.failed", { message: result.message ?? "" })
+          ? t("settings.connections.outcome.failed", { message: serverText(result.message ?? "") })
           : t(`settings.connections.outcome.${outcome}`);
   return (
     <span className="flex min-w-0 items-start gap-1.5 text-sm">

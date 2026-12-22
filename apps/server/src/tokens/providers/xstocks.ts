@@ -6,6 +6,8 @@ import type { StockSeed } from "./tokenLists.ts";
 export interface XStocksOptions extends ProviderOptions {
   /** Minimum gap between request starts, shared by all callers in the process. Default 100 ms. */
   minIntervalMs?: number;
+  /** The caller keeps to a budget of its own (market/service.ts): a buy's reference price never waits behind it. */
+  ownPace?: boolean;
 }
 
 export type XStockChain = Extract<ChainKey, "ethereum" | "bsc" | "solana">;
@@ -262,7 +264,7 @@ export async function fetchXStockReferencePrice(symbol: string, opts: XStocksOpt
  */
 export async function readXStockPrice(symbol: string, opts: XStocksOptions = {}): Promise<{ ok: true; quote: number | null } | { ok: false; error: string }> {
   if (!SYMBOL.test(symbol)) return { ok: true, quote: null };
-  await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
+  if (!opts.ownPace) await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
   const res = await getJson(
     `${BASE_URL}/api/v2/public/assets/${encodeURIComponent(symbol)}/price-data`,
     PriceResponse,

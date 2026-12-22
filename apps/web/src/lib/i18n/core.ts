@@ -43,7 +43,7 @@ const PLURAL_FORMS: Record<Locale, readonly Intl.LDMLPluralRule[]> = {
 };
 
 const pluralRules = new Map<Locale, Intl.PluralRules>();
-function pluralForm(locale: Locale, message: string, count: number): string {
+export function pluralForm(locale: Locale, message: string, count: number): string {
   let rules = pluralRules.get(locale);
   if (!rules) pluralRules.set(locale, (rules = new Intl.PluralRules(INTL_TAG[locale])));
   const forms = message.split("|").map((f) => f.trim());

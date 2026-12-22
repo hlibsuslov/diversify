@@ -21,6 +21,15 @@ test("a ranked coin's market cap is CoinGecko's for the asset, and its volume th
   await expect(row.locator('[title*="DexScreener"]').filter({ hasText: "$" }).first()).toBeVisible();
 });
 
+test("a stock shows the share's price and the company's market cap, or why there is none", async ({ page }) => {
+  await page.goto("/strategies/tokens?q=TSLA");
+  const table = page.getByRole("table");
+  await expect(table.locator(`[title*="${t("market.sharePrice")}"]`).first()).toHaveText("$341.20");
+  await expect(table.locator('[title^="SEC EDGAR"]').first()).toHaveText(/^\$[\d.]+B/);
+  await page.goto("/strategies/tokens?q=Visa");
+  await expect(table.locator('[data-figure="cap_unreported"]').first()).toHaveAttribute("title", t("market.cap_unreported"));
+});
+
 test("a wallet total says how many balances it leaves out for having no price", async ({ page }) => {
   await page.goto("/wallets");
   const unpriced = page.getByTestId("unpriced");

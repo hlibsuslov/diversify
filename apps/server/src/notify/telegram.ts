@@ -811,7 +811,8 @@ export class TelegramBot {
   }
   private amount(chain: ChainKey, asset: string, value: string): string {
     const decimals = asset === NATIVE ? CHAINS[chain].nativeDecimals : this.deps.store.getToken(chain, asset)?.decimals;
-    return decimals === undefined ? value : formatUnits(value, decimals);
+    // Base units are never shown: without the decimals the amount is not known.
+    return decimals === undefined ? "unknown amount" : formatUnits(value, decimals);
   }
 
   // ================================================================== notifications
@@ -1211,7 +1212,11 @@ export class TelegramBot {
     const since = new Date(this.now().getTime() - 86_400_000).toISOString();
     const db = this.deps.store.db;
     const modeFilter = paper ? "" : "AND mode = 'live'";
-    const dep = db.prepare("SELECT COUNT(*) n, COALESCE(SUM(usd_value), 0) usd FROM deposits WHERE detected_at >= ? AND status != 'ignored'").get(since) as {
+    const dep = db
+      .prepare(
+        "SELECT COUNT(*) n, COALESCE(SUM(usd_value), 0) usd FROM deposits WHERE detected_at >= ? AND status != 'ignored' AND (note IS NULL OR note != 'lane:held')",
+      )
+      .get(since) as {
       n: number;
       usd: number;
     };

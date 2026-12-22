@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { useFundStrategy, useFunding } from "@/hooks/use-strategies";
 import { formatUsd, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { describedBy, Heading, SettingRow } from "./strategy-ui";
 
@@ -66,7 +67,7 @@ export function FundDialog({ strategy, live, onClose }: Props) {
     try {
       const res = await fund.mutateAsync({ id: strategy.id, asset: selected.asset, amount: max ? "max" : base, runNow });
       toast.success(t(res.executions ? "strategies.fund.buying" : "strategies.fund.added"), {
-        description: res.executions ? t("strategies.list.followInActivity") : (res.waitingReason ?? undefined),
+        description: res.executions ? t("strategies.list.followInActivity") : (serverText(res.waitingReason) ?? undefined),
       });
       onClose();
     } catch (err) {

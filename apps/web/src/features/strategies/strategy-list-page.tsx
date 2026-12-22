@@ -12,19 +12,21 @@ import { PageHead, PageTitle } from "@/components/layout/sub-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useSettings } from "@/hooks/use-settings";
-import { useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
+import { useArchivedStrategies, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
 import { useVault } from "@/hooks/use-vault";
 import { useWallets } from "@/hooks/use-wallets";
+import { copyName } from "@/lib/copy-name";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { WithdrawDialog } from "@/features/wallets/withdraw-dialog";
 import { ArchivedStrategies } from "./archived-strategies";
 import { DeleteStrategyDialog } from "./delete-strategy-dialog";
+import { copyStrategyDraft } from "./duplicate";
 import { StrategiesNav } from "./strategies-nav";
 import { StrategyCard } from "./strategy-card";
 import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dialog";
-import { suggestedSetting } from "./suggested-setting";
+import { deliverySetting, suggestedSetting } from "./suggested-setting";
 import { FundDialog } from "./fund-dialog";
 
 /** Up to this many strategies the page shows the large cards. */
@@ -34,6 +36,7 @@ export default function StrategyListPage() {
   const t = useT();
   const rich = useRich();
   const strategies = useStrategies();
+  const archived = useArchivedStrategies();
   const wallets = useWallets();
   const baskets = useBaskets();
   const settings = useSettings();
@@ -55,12 +58,13 @@ export default function StrategyListPage() {
     setParams({}, { replace: true });
   }, [params, wallets.data, setParams]);
 
-  // ?edit=<id> opens a strategy; with &set=<setting>&value=<n> its settings, on that field with the suggestion filled in, unsaved.
+  // ?edit=<id> opens a strategy; with &set=<setting>&value=<n> its settings, on that field with the suggestion filled in, unsaved;
+  // with &deliver=<chain> on the address it sends to there.
   useEffect(() => {
     const id = params.get("edit");
     if (!id || !strategies.data || !wallets.data || !baskets.data) return;
     const strategy = strategies.data.find((s) => s.id === id);
-    const suggested = strategy && suggestedSetting(params, strategy);
+    const suggested = strategy && (suggestedSetting(params, strategy) ?? deliverySetting(params));
     if (strategy) setTarget({ strategy, ...(suggested && { suggested }) });
     setParams({}, { replace: true });
   }, [params, strategies.data, wallets.data, baskets.data, setParams]);
@@ -90,6 +94,11 @@ export default function StrategyListPage() {
     if (el) requestAnimationFrame(() => el.isConnected && el.focus());
   };
   const open = (strategy: Strategy, tab?: SheetTab) => show({ strategy, ...(tab && { tab }) });
+  const duplicate = (of: Strategy) => {
+    const taken = [...list, ...(archived.data ?? [])].map((s) => s.name);
+    const name = copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 80);
+    show({ copy: { of, draft: copyStrategyDraft(of, name) } });
+  };
   const toggleStrategy = (strategy: Strategy, enabled: boolean) =>
     toggle.mutate(
       { id: strategy.id, enabled },
@@ -193,11 +202,12 @@ export default function StrategyListPage() {
               onRunNow={setSpending}
               onFund={setFunding}
               onDelete={setDeleting}
+              onDuplicate={duplicate}
             />
           ))}
         </div>
       )}
-      {!loading && !error && <ArchivedStrategies walletLabel={walletLabel} />}
+      {!loading && !error && <ArchivedStrategies walletLabel={walletLabel} onDuplicate={duplicate} />}
       <StrategyDialog
         target={target}
         wallets={wallets.data ?? []}

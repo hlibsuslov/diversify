@@ -3,6 +3,7 @@ import type { App } from "../app.ts";
 import type { SwapQuote } from "../chains/types.ts";
 import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { checkFee, checkQuote } from "../engine/buy-checks.ts";
+import { usdText } from "../engine/fees.ts";
 import { stockLegWaits } from "../engine/market-hours.ts";
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -43,9 +44,11 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
         held?.reason ??
         (plan.rentWaits.includes(buy.item)
           ? "the wallet needs coin for this token's account"
-          : plan.small?.includes(buy.item)
-            ? "its share is below the smallest buy worth its network fee"
-            : "it can't be bought right now");
+          : plan.minimums?.has(buy.item)
+            ? `its share is below the ${usdText(plan.minimums.get(buy.item)!.needUsd)} its venue's smallest order needs`
+            : plan.small?.includes(buy.item)
+              ? "its share is below the smallest buy worth its network fee"
+              : "it can't be bought right now");
       out.push({ ...base, quote: null, error: null, check: { ok: false, code: "kept", reason: `kept in the pot for this token: ${reason}` } });
       continue;
     }

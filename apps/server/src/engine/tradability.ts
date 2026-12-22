@@ -13,7 +13,7 @@ import {
   type TradabilityStatus,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
-import type { ChainDriver, ReadOnlyQuote, SwapQuote } from "../chains/types.ts";
+import { QUOTE_ONLY_WALLET, type ChainDriver, type ReadOnlyQuote, type SwapQuote } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { errorMessage } from "../chains/registry.ts";
@@ -58,7 +58,7 @@ const LIMITS_ROUND_TRIP_PCT = 3;
 
 /** A placeholder taker for quotes: quoters don't need a funded wallet, and none of ours is sent. */
 function quoteWallet(chain: ChainKey): string {
-  return CHAINS[chain].kind === "solana" ? "11111111111111111111111111111111" : "0x0000000000000000000000000000000000000001";
+  return CHAINS[chain].kind === "solana" ? QUOTE_ONLY_WALLET.solana : QUOTE_ONLY_WALLET.evm;
 }
 
 type Size = Tradability["sizes"][number];

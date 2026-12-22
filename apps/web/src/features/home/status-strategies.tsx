@@ -3,15 +3,10 @@ import { ArrowRightIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { potTarget } from "@/features/strategies/strategy-state";
 import { cn } from "@/lib/utils";
 
 const SHOWN = 3;
-
-/** The pot floor a strategy waits for before it buys, when it has one. */
-function floorOf(s: Strategy): number | null {
-  const floor = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : s.minBatchUsd;
-  return floor && floor > 0 ? floor : null;
-}
 
 /** One muted value per strategy: when it buys next, or how full its pot is against the floor it waits for. */
 function useNext() {
@@ -19,7 +14,7 @@ function useNext() {
   return (s: Strategy): string => {
     if (!s.enabled) return t("home.brief.paused");
     if (s.state.nextRunAt) return timeUntil(s.state.nextRunAt);
-    const floor = floorOf(s);
+    const floor = potTarget(s);
     if (floor) return t("home.stats.potOf", { pot: formatUsd(s.state.potUsd ?? 0), floor: formatUsd(floor) });
     return s.schedule.mode === "per_deposit" ? t("home.brief.onDeposit") : formatUsd(s.state.potUsd ?? 0);
   };

@@ -29,11 +29,11 @@ describe("providers and cost", () => {
     expect(providerOf("mock")).toBeNull();
   });
 
-  it("costs a stock more than a coin per size, and Solana's quotes twice (Metis and the order venue)", () => {
-    expect(measureCost("solana", false, 5)).toBe(25);
-    expect(measureCost("solana", true, 5)).toBe(55);
-    expect(measureCost("ethereum", false, 4)).toBe(12);
-    expect(measureCost("ethereum", true, 4)).toBe(24);
+  it("costs a stock more than a coin per size, on Solana as elsewhere: a measuring quote asks Metis alone, the order venue once per size", () => {
+    expect(measureCost(false, 5)).toBe(15);
+    expect(measureCost(true, 5)).toBe(30);
+    expect(measureCost(false, 4)).toBe(12);
+    expect(measureCost(true, 4)).toBe(24);
   });
 });
 

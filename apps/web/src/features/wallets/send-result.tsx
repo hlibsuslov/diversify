@@ -10,6 +10,7 @@ import { useExecutionAction } from "@/hooks/use-activity";
 import { useTrackedWithdrawals } from "@/hooks/use-wallets";
 import { formatFeeUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { Notice } from "@/components/common/notice";
 import type { Destination } from "./send-recipient";
 import { canRetry, feeText, transferOutcome, transferPhase, type Planned, type TransferOutcome, type TransferPhase } from "./send-model";
@@ -180,7 +181,7 @@ export function SendResult({
                     <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="w-full text-xs" summaryClassName="text-xs">
                       <p className="font-mono text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">
                         {ex.errorCode ? `${ex.errorCode}: ` : ""}
-                        {ex.error}
+                        {serverText(ex.error)}
                         {ex.errorDetail ? ` (${ex.errorDetail})` : ""}
                       </p>
                     </ExpandableDetails>

@@ -119,6 +119,16 @@ describe("delivery per chain family", () => {
     expect(deliveryFamilies(undefined, [across])).toEqual([]);
   });
 
+  it("an address asked for or kept ahead gets a place of its own, last, unless the baskets buy on its family already", () => {
+    const eth = basket("ethereum", [{ token: "0xaaa", weightBps: 10_000 }]);
+    expect(deliveryFamilies("ethereum", [eth], ["solana"])).toEqual([
+      { family: "evm", chains: ["ethereum"], own: true },
+      { family: "solana", chains: ["solana"], own: false, later: true },
+    ]);
+    expect(deliveryFamilies("ethereum", [across], ["solana"])).toEqual(deliveryFamilies("ethereum", [across]));
+    expect(deliveryFamilies("solana", [], ["ethereum", "bsc"])[1]).toEqual({ family: "evm", chains: ["ethereum", "bsc"], own: false, later: true });
+  });
+
   it("the baskets of a rotation add up, each chain once", () => {
     const sol = basket("solana", [{ token: "SoLmInT", weightBps: 10_000 }]);
     expect(deliveryFamilies("ethereum", [across, sol]).map((f) => f.family)).toEqual(["evm", "solana"]);

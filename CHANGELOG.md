@@ -9,6 +9,30 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (notifications)
+
+- **One pop-up per operation.** A deposit (several at once share one), a finished batch (what was bought, not each buy), money that
+  arrived on the other chain or came back, and failures in the error catalog's words with where to fix them. A move waiting for your
+  approval keeps its pop-up until handled and opens from it. "View" opens that very item. Nothing is repeated by a reload or a second
+  tab, and what you just did on screen is not announced back.
+- Closing a strategy and converting never print raw base units for a coin whose decimals are unknown; the server's refusals and
+  a move's notes give amounts with the coin too.
+- "View" is a quiet button (only "Review" and a fix are filled); on a wide screen pop-ups are wider and sit at the bottom right,
+  clear of page actions.
+- The chain filter of Activity finds a buy under the chain it was bought on.
+
+### Added (moves in Activity)
+
+- **A move between chains is its own row in Activity**, where it happened: from and to, sent and received, what it cost, its state and
+  how long it took; opened, its steps with times, both transactions and links to the deposit and the buy (and back). A waiting one is
+  approved from the row. A "Moves between chains" filter. Money arriving from your own other chain is no longer listed, announced or
+  counted as a deposit (panel, Home, Telegram, MCP).
+
+### Fixed (notifications)
+
+- **A deposit is never announced in raw base units** ("5000000000000000000"): the pop-up gets the coin and its decimals, and a token
+  that cannot be read is "a deposit of an unknown token", in the panel, the log and Telegram.
+
 ### Security
 
 - **A swap's facts come from our own node, not from Jupiter.** Expiry is judged by our node's block height and blockhash; an order id
@@ -18,6 +42,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   sensitive actions, goes through one shared attempt limiter.
 
 ### Added
+
+- **Every error in the panel's language**: refusals, waits, notes, connection tests and the system log read in Ukrainian and plainer
+  English; the API and MCP keep the server's text. A basket refused because of a strategy names it and leads to its missing address,
+  which can now be saved before the basket buys on that network. Error bodies may carry `about`.
+- **Duplicate a basket or a strategy** from its menu (also an archived strategy). The copy is a new one, saved only when you say so; a
+  strategy's copy gets its own address and starts switched off, with moves between chains off.
 
 - **Protection modes and retries** (Careful, Balanced, Persistent, Custom): a refused swap is tried again within `retryMinutes` with a
   fresh quote, other venues and then a fixed smaller slice, never with a higher slippage. ADR 0008.
@@ -34,6 +64,31 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **A daily limit on what API keys buy and put into strategies**: $500 per rolling 24 hours for all keys together, apart from the send
   limit; raising it needs the master password. Existing keys fall under it too.
 - **Sign-in**: a shorter first run, the list of sessions and their revocation.
+- **The watchlist lives on the server**: the same on every device, moved there once from the browser. API keys can read it, only the
+  owner changes it (`/api/watchlist`).
+- **Market figures for the whole catalog**: DexScreener is asked for what you hold first, then baskets, the watchlist, the page on screen
+  and the rest, within a budget of its own that no buy waits behind.
+- **A price for tokens without a DEX pair**, from DefiLlama, with its own time. For show only: no buy is checked against it.
+- **The share's price and the company's market cap for tokenized stocks**, the same for every issuer's token. Market caps come from SEC EDGAR and need `DIVERSIFY_SEC_CONTACT`; without it, and for ETFs or companies without a count, the panel says why there is none. Sources, order and request budget: `docs/MARKET_DATA.md`.
+
+### Changed
+
+- **A token only one venue fills waits for that venue's smallest order** (Ondo on Solana: $1 at Jupiter's order venue) and keeps its own share
+  in the pot, with how much is there of how much is needed, instead of being refused again and again. The other assets are bought as
+  usual; a rotation, an edit of other weights or a second deposit coin doesn't disturb the wait. ADR 0013.
+- **A daily cap that leaves less than such an order for today** makes the buy wait for the next UTC day instead of setting the token aside.
+- **Deposit scans no longer trip a small Solana node's rate limit**: background requests start 125 ms apart, and after a 429 the engine asks
+  less often for 5 minutes.
+- **Measuring liquidity on Solana takes about 40% fewer Jupiter requests.** The order venue was asked for an order in nobody's name and always
+  refused ("Winning quote has no transaction"); it is no longer asked.
+- **Jupiter's order venue is asked only where it can win**: not when the ordinary route of a coin already pays our own fresh price within
+  the venue's margin, and not again for a while after it refused the pair (its smallest order, the asset it takes, no fill twice). Where
+  the ordinary route is refused it is still asked.
+- **A token's daily risk analysis no longer holds up its buy**: it is made again once the batch is done. The flags are for reading and
+  never decided a buy; a strategy with a minimum of liquidity still gets fresh market data first.
+- **A Solana transaction in flight is looked at every half second** for its first 15 seconds instead of every 1.5 s, shared between
+  wallets so a public RPC's limits hold: a buy and its forward each end about a second sooner.
+- **A buy's network fee is estimated before its quote**, so on a slow Jupiter the quote no longer ages past 5 s and is not asked for twice.
 
 ### Fixed
 
@@ -133,6 +188,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **The baskets page is a table.** One row per basket with its contents, chains and strategies in columns that line up; what is wrong with
+  an asset is marked on it and said under the bar, and a row opens to every asset with its share, money per buy and measured cost.
+
+- **A deposit buys on the chain it lands on while "Moves between chains" is off**, and a new strategy starts with it off. Money set aside
+  for another chain by a strategy that is off is freed. Existing strategies keep their settings. ADR 0011.
+- **A second chain starts with moves off.** An edit of a basket or strategy that takes a strategy from one chain to several turns its
+  "Moves between chains" off; the answer names it in `movesTurnedOff`, and the owner turns it on afterwards. ADR 0011.
+- **Moves between chains, review fixes.** The switch is checked again right before the key signs, and a signed transaction never sent is
+  dropped when it goes off. A move's cost uses a price at most 15 minutes old and the fee that will be signed (`costUsd`, `costPct` in
+  the quote). A cancelled withdrawal no longer brings back a settled debt.
+  Two engines on one database can't send and drop the same transaction, and nothing is signed without the fee room an ordinary
+  transaction has. A deposit's summary follows a withdrawal's fee refund and stays fast however often money went round.
+- **Why money for another chain waits is the engine's own last answer** (a quote over the limit, no answer from the provider, a cap, the
+  vault), with a code, figures and a time, in the panel's data, the API and MCP; it survives a restart.
+- **The bridge fee limit covers the network fee too**: a transfer between a strategy's chains moves only when everything it costs fits.
+- **Chains that owe each other settle it in the books**: only the difference is ever moved, the same coin only.
+- **"Bought" means confirmed**: a deposit's split says "Buying" until then; the API's deposit lists carry a summary of each deposit.
 - **New strategies use the sectioned settings** of a saved strategy: one group at a time with the same list on the left (a
   menu on a phone), opening on the name; "Next" walks name, deposits, what to buy, when and where purchases go; Save opens the
   first group with a problem. The single long form with its summary rail and details list is gone.

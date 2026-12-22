@@ -7,6 +7,7 @@ import { useLanePreviewOf } from "@/hooks/use-crosschain";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { costWithPct } from "@/components/common/chain-comparison-model";
 import { depositSplit, groupByChain, laneCost, lanePreviewRequest, type LaneCost } from "./by-chain";
 import { PlacementReason } from "./row-placement";
 import { useBasketDeposit } from "./use-basket-deposit";
@@ -52,7 +53,7 @@ export function BasketByChain({
               <ChainIcon chain={g.chain} size={16} />
               <span className="font-medium">{chainShortName(g.chain)}</span>
               <span className="tabular-nums text-muted-foreground">{pct(g.bps)}</span>
-              <CostNote cost={g.chain === chain ? { kind: "home" } : data ? laneCost(data, g.chain, asked) : null} />
+              <CostNote cost={g.chain === chain ? { kind: "home" } : data ? laneCost(data, g.chain, asked) : null} usd={asked} />
             </div>
             <ul className="flex flex-col gap-1 pl-6">
               {g.rows.map(({ row, i }) => (
@@ -93,7 +94,7 @@ export function BasketByChain({
   );
 }
 
-function CostNote({ cost }: { cost: LaneCost | null }) {
+function CostNote({ cost, usd }: { cost: LaneCost | null; usd: number }) {
   const t = useT();
   if (!cost) return null;
   const text =
@@ -102,8 +103,8 @@ function CostNote({ cost }: { cost: LaneCost | null }) {
       : cost.kind === "never"
         ? t("baskets.byChain.never")
         : cost.live
-          ? t("baskets.byChain.moves", { pct: formatPct(cost.pct, { digits: cost.pct < 0.1 ? 2 : 1 }) })
-          : `${t("baskets.byChain.moves", { pct: formatPct(cost.pct, { digits: cost.pct < 0.1 ? 2 : 1 }) })} · ${t("baskets.byChain.planOnly")}`;
+          ? t("baskets.byChain.moves", { cost: costWithPct(cost.pct, usd) })
+          : `${t("baskets.byChain.moves", { cost: costWithPct(cost.pct, usd) })} · ${t("baskets.byChain.planOnly")}`;
   return (
     <span
       className={

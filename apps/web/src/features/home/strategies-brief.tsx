@@ -13,6 +13,7 @@ import { TokenStack } from "@/components/common/token-stack";
 import { useToggleStrategy } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { tNow, useT } from "@/lib/i18n";
+import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 
 const SHOWN = 5;
@@ -32,7 +33,7 @@ function StrategyRow({ strategy: s, baskets }: { strategy: Strategy; baskets: Ba
   const basket = baskets.find((b) => b.id === basketId);
   const tokens = basket?.items.map((i) => i.token) ?? [];
   const next = s.enabled ? nextBuy(s) : null;
-  const reason = s.enabled ? s.state.waitingReason : null;
+  const reason = s.enabled ? serverText(s.state.waitingReason) : null;
 
   return (
     // Stretched link: the whole row opens Strategies, the switch stays its own control above it.

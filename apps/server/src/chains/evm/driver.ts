@@ -43,7 +43,16 @@ import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
-import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
+import {
+  FEE_CACHE_MS,
+  NATIVE_TRANSFER_GAS,
+  TOKEN_TRANSFER_GAS,
+  TYPICAL_APPROVAL_GAS,
+  TYPICAL_SWAP_GAS,
+  assertUnderCeiling,
+  feesFor,
+  loadFeeSnapshot,
+} from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
@@ -642,7 +651,7 @@ export class EvmDriver implements ChainDriver {
   /** One read of the fee market; `maxAgeMs` 0 forces a fresh read (signing), FEE_CACHE_MS allows reuse (estimates). */
   private async feeSnapshot(maxAgeMs: number): Promise<FeeSnapshot> {
     const cached = this.feeCache;
-    if (cached && Date.now() - cached.at <= maxAgeMs) return cached.snapshot;
+    if (cached && Date.now() - cached.at < maxAgeMs) return cached.snapshot;
     const snapshot = await loadFeeSnapshot(this.client, this.cfg.feeModel);
     this.feeCache = { at: Date.now(), snapshot };
     return snapshot;
@@ -659,9 +668,9 @@ export class EvmDriver implements ChainDriver {
   }
 
   /** A send of `asset` at the typical gas of a native or ERC-20 transfer (not a swap's). */
-  async estimateDeliveryFee(asset: string | null, level: FeeLevel): Promise<bigint> {
+  async estimateDeliveryFee(asset: string | null, level: FeeLevel, opts?: { fresh?: boolean }): Promise<bigint> {
     const gas = asset === NATIVE ? NATIVE_TRANSFER_GAS : TOKEN_TRANSFER_GAS;
-    return gas * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+    return gas * feesFor(await this.feeSnapshot(opts?.fresh ? 0 : FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
   /** maxFee mirrors sign(): the node only accepts a tx whose sender holds value + gas limit × max fee per gas. */
@@ -718,6 +727,8 @@ export class EvmDriver implements ChainDriver {
     };
     const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
     const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
+    if (opts?.maxFee !== undefined) assertUnderCeiling(fees, opts.maxFee / gas);
+    opts?.beforeSign?.();
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };
     const raw =

@@ -382,6 +382,8 @@ describe("what is asked: chains, coins, exact amount", () => {
 
 describe("cost, floor and expiry", () => {
   it("compares dollars, not base units: 18-decimal USDT on BNB Smart Chain against 6-decimal USDT on Ethereum", async () => {
+    // The coins alone: the network fee has its own test (test/lanes/full-cost.test.ts).
+    const noGas = (q: RelayQuote) => void delete q.fees;
     const f = fixture(BSC_TO_ETH);
     const out = BigInt(orderOf(cloneQuote(f)).output.payments[0]!.expectedAmount);
     const inScaled = moveOf(f).amount; // 10 USDT in 18 decimals
@@ -389,15 +391,15 @@ describe("cost, floor and expiry", () => {
     const costPpm = Number(((inScaled - outScaled) * 1_000_000n) / inScaled);
     expect(costPpm).toBeGreaterThan(0);
     expect(costPpm).toBeLessThan(20_000); // under 2%: the recorded quote is a normal one
-    expect((await run(f, undefined, { maxFeePct: (costPpm + 1) / 10_000 })).ok).toBe(true);
-    refused(await run(f, undefined, { maxFeePct: (costPpm - 1) / 10_000 }), "fee_over_limit", /over the/);
+    expect((await run(f, noGas, { maxFeePct: (costPpm + 1) / 10_000 })).ok).toBe(true);
+    refused(await run(f, noGas, { maxFeePct: (costPpm - 1) / 10_000 }), "fee_over_limit", /over the/);
     // The same in the other direction: 6 decimals in, 18 out.
     const g = fixture("ethereum-usdt-to-bsc-usdc-10");
     const gOut = BigInt(orderOf(cloneQuote(g)).output.payments[0]!.expectedAmount);
     const gIn = moveOf(g).amount * 10n ** 12n;
     const gCost = Number(((gIn - gOut) * 1_000_000n) / gIn);
-    expect((await run(g, undefined, { maxFeePct: (gCost + 1) / 10_000 })).ok).toBe(true);
-    refused(await run(g, undefined, { maxFeePct: (gCost - 1) / 10_000 }), "fee_over_limit");
+    expect((await run(g, noGas, { maxFeePct: (gCost + 1) / 10_000 })).ok).toBe(true);
+    refused(await run(g, noGas, { maxFeePct: (gCost - 1) / 10_000 }), "fee_over_limit");
   });
 
   it("refuses a quote whose output has been cut, even when everything else is consistent", async () => {
@@ -614,7 +616,10 @@ describe("Solana origin: one deposit instruction", () => {
     if (ok.ok) expect(ok.steps[0]!.family === "svm" && ok.steps[0]!.instructions).toHaveLength(3);
     refused(await run(f, (q) => budget([3, ...u64(50_000_000)])(q)), "priority_fee");
     refused(await run(f, (q) => budget([3, ...u64(60_000_000)])(q), { maxPriorityLamports: 10_000_000 }), "priority_fee", /allowed maximum/);
-    expect((await run(f, (q) => budget([3, ...u64(50_000_000)])(q), { maxPriorityLamports: 10_000_000_000 })).ok).toBe(true);
+    expect((await run(f, (q) => budget([3, ...u64(50_000_000)])(q), { maxPriorityLamports: 10_000_000_000, maxFeePct: 99 })).ok).toBe(true);
+    // 100,000.1 lamports are paid as 100,001: over a cap of 100,000.
+    const over = (q: RelayQuote) => (budget([2, ...u32(100_000)])(q), budget([3, ...u64(1_000_001)])(q));
+    refused(await run(f, over, { maxPriorityLamports: 100_000 }), "priority_fee");
     refused(await run(f, budget([1, ...u32(256 * 1024)])), "unexpected_instruction", /only a limit and a price/);
     refused(await run(f, budget([4, ...u32(64_000)])), "unexpected_instruction");
     refused(await run(f, budget([])), "unexpected_instruction");
