@@ -14,6 +14,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A token taken out of a basket that a rotation doesn't use today can no longer be bought from money kept for it when the edit lands
   while the batch is being planned; that money is free again at once.
 - "Most tokens per batch" counts the tokens bought from kept money too; those over it are bought in the next batches.
+- Money waiting for a venue's smallest order stays with its token when other weights change in a basket over several chains, and when
+  the buy it made up isn't signed yet.
 
 ### Changed (notifications)
 

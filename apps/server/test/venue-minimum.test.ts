@@ -159,6 +159,13 @@ const spentOn = (s: Strategy) => {
   return out;
 };
 
+/** What each coin still holds, kept for a token or free. */
+const idle = (s: Strategy, asset: string, token: string | null) =>
+  app.store
+    .openCredits(s.id)
+    .filter((c) => c.asset === asset && c.reservedFor === token)
+    .reduce((sum, c) => sum + Number(c.amount) / 1e6, 0);
+
 /** Runs the engine until it has nothing left to do: the batch, its buys, then what the kept money makes up. */
 async function settle(s: Strategy): Promise<void> {
   for (let round = 0; round < 4; round++) {
@@ -251,12 +258,6 @@ describe("a token whose only venue takes no order under $1", () => {
       { token: GOLD, weightBps: 6_000 },
       { token: OIL, weightBps: 4_000 },
     ];
-    /** What each coin still holds, kept for a token or free. */
-    const idle = (s: Strategy, asset: string, token: string | null) =>
-      app.store
-        .openCredits(s.id)
-        .filter((c) => c.asset === asset && c.reservedFor === token)
-        .reduce((sum, c) => sum + Number(c.amount) / 1e6, 0);
 
     it("a coin's small part keeps only itself back, not the other coin's money", async () => {
       const { w, s } = await setup({ triggerAssets: [mUSD, EUR] }, TWO);
@@ -340,6 +341,26 @@ describe("a token whose only venue takes no order under $1", () => {
         vi.useRealTimers();
       }
     });
+  });
+
+  it("a change of other weights leaves what was gathered with its token while the buy it made up is unsigned", async () => {
+    const { w, s } = await setup();
+    for (const amount of [5, 5]) await deposit(w, s, amount);
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(5));
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    expect(
+      executions(s)
+        .filter((e) => e.assetOut === GOLD)
+        .map((e) => [e.status, inUsd(e)]),
+    ).toEqual([["pending", 1.05]]);
+    const { basketId } = app.store.getStrategy(s.id)!.allocation as { basketId: string };
+    const items = WEIGHTS.map((i) => (i.token === A ? { ...i, weightBps: 4_500 } : i.token === B ? { ...i, weightBps: 2_300 } : i));
+    const res = await server.inject({ method: "PUT", url: `/api/baskets/${basketId}`, payload: { name: "Edited", chain: "mock", items } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(keptFor(s, GOLD)).toBeCloseTo(1.05, 6);
+    await settle(s);
+    expect(spentOn(s).get(GOLD)).toBeGreaterThanOrEqual(1.05);
   });
 
   it("a change of other weights leaves a hold alone; a change of its own frees it", async () => {

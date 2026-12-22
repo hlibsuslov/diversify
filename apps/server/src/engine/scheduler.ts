@@ -34,7 +34,7 @@ import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
-import { allocationFingerprint, configFingerprint, holdTerms, staleReservations } from "./replan.ts";
+import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 import { venueMinimum } from "./venue-minimum.ts";
 
@@ -1570,7 +1570,11 @@ export class BatchScheduler {
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
           configFingerprint: configFingerprint(this.store, s),
           allocationFingerprint: allocationFingerprint(this.store, s),
-          ...(plan.minimums ? { venueHolds: { tokens: [...plan.minimums.keys()], terms: holdTerms(s) } } : {}),
+          // What was gathered for such an order stays the token's while its buy is unsigned, too.
+          venueHolds: venueHoldsOf(this.store, s, [
+            ...(plan.minimums?.keys() ?? []),
+            ...[...plan.reserved.keys()].filter((t) => this.venueNeed(s, t) !== null),
+          ]),
           // The chain of a lane other than the strategy's own: its interval runs apart from the primary lane's.
           ...(isRemoteLane(s) ? { lane: s.chain } : {}),
         },
