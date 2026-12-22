@@ -2512,3 +2512,40 @@ export function buildBooks(s: Strategy | undefined): BooksReport {
     unbacked: [{ strategyId: s.id, strategyName: s.name, chain: "ethereum", asset: NATIVE, amount: "6094439000000000" }],
   };
 }
+
+/**
+ * ?mock=small: the lanes strategy as the owner is likely to run it, 70% on Solana and 30% on BNB Chain with buys of a few dollars:
+ * both pots under the $5 target, $3.00 owed to BNB Chain against a $5.80 smallest transfer, and no BNB for fees (buildGas).
+ */
+export function applySmallLanes(strategies: Strategy[], baskets: Basket[]): void {
+  const s = strategies.find((x) => x.id === "s_lanes");
+  const basket = baskets.find((b) => b.id === "b_lanes");
+  if (!s || !basket) return;
+  basket.chain = "solana";
+  basket.items = [
+    { token: T.vx, weightBps: 7000 },
+    { token: T.cake, weightBps: 3000, chain: "bsc" },
+  ];
+  s.chain = "solana";
+  s.walletId = "w_lane_sol";
+  s.triggerAssets = defaultTriggerAssets("solana");
+  s.schedule = { mode: "threshold", minBatchUsd: 5 };
+  s.minDepositUsd = 2;
+  s.lanes = [
+    { chain: "solana", walletId: "w_lane_sol", address: LANE_SOL_ADDRESS },
+    { chain: "bsc", walletId: "w_lane_bsc", address: LANE_EVM_ADDRESS },
+  ];
+  s.state.pot = [{ asset: T.solUsdc, symbol: "USDC", decimals: 6, amount: "3900000", usdValue: 3.9, chain: "solana" }];
+  s.state.potUsd = 3.9;
+  s.state.waitingReason = null;
+  s.state.lanes = [
+    { chain: "solana", potUsd: 3.5, cashUsd: 0, inTransitUsd: 0, owed: [] },
+    {
+      chain: "bsc",
+      potUsd: 0.4,
+      cashUsd: 0,
+      inTransitUsd: 0,
+      owed: [{ from: { chain: "solana", coin: "USDC" }, toChain: "bsc", usd: 3, minTransferUsd: 5.8, reason: "Waits until $5.80" }],
+    },
+  ];
+}

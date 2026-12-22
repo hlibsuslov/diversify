@@ -1144,6 +1144,8 @@ export const uk: typeof en = {
       waitingOff: "{have} чекають: перекази вимкнено",
       never: "{have} не переїде в межах ліміту комісії",
       acrossChains: "у всіх мережах",
+      gas: "Немає {symbol} на комісії: купівлі тут чекають. Додайте приблизно {amount} {symbol}",
+      gasLow: "Мало {symbol} на комісії: додайте приблизно {amount} {symbol}",
     },
     laneMoves: {
       off: "Перекази між мережами вимкнені: належні гроші чекають.",
@@ -1525,6 +1527,9 @@ export const uk: typeof en = {
       refresh: "Оновити",
       asking: "Запитуємо ціни на DEX",
       buildError: "Не вдалося побудувати перегляд",
+      rowShort: "чекає: ще {usd}",
+      rowFee: "комісія {fee}",
+      rowFeePct: "комісія {fee} ({pct})",
       size: "Розмір купівлі",
       fee: "Орієнтовна комісія мережі",
       feeShare: "{pct} від купівлі",

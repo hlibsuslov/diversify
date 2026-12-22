@@ -1145,6 +1145,8 @@ export const en = {
       waitingOff: "{have} waiting: moves are off",
       never: "{have} can't move within the fee limit",
       acrossChains: "across chains",
+      gas: "No {symbol} for fees: buys here wait. Add about {amount} {symbol}",
+      gasLow: "Low on {symbol} for fees: add about {amount} {symbol}",
     },
     laneMoves: {
       off: "Moves between chains are off: owed money waits.",
@@ -1523,6 +1525,9 @@ export const en = {
       refresh: "Refresh",
       asking: "Asking the DEXes for prices",
       buildError: "Could not build the preview",
+      rowShort: "waits: {usd} more",
+      rowFee: "fee {fee}",
+      rowFeePct: "fee {fee} ({pct})",
       size: "Batch size",
       fee: "Estimated network fee",
       feeShare: "{pct} of batch",

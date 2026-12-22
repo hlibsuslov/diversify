@@ -1,13 +1,18 @@
-import type { LaneWait, Strategy } from "@diversify/shared";
+import { CHAINS, formatUnits, type Basket, type ChainKey, type LaneWait, type Strategy, type StrategyLane } from "@diversify/shared";
+import { CircleAlertIcon } from "lucide-react";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { CopyTextButton } from "@/components/common/copy-button";
 import { Progress } from "@/components/ui/progress";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useSettings } from "@/hooks/use-settings";
+import { useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { laneMoveGate } from "./lane-gate";
-import { owedKind } from "./lane-model";
+import { owedKind, tokensPerChain } from "./lane-model";
+import { feeNeed } from "./network-fees";
 import { potProgress } from "./overview-model";
+import { draftFromStrategy } from "./strategy-draft";
 import { laneTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 
@@ -39,15 +44,43 @@ export function OwedLine({ wait, showSource, movesOn }: { wait: LaneWait; showSo
 }
 
 /**
+ * A chain short of the coin its fees are paid in, said on its own row: how much to add and where. Nothing while the balance is
+ * unread or the read failed, since then nothing is known about it.
+ */
+function LaneGas({ lane, tokens, forwarding }: { lane: StrategyLane; tokens: number; forwarding: boolean }) {
+  const t = useT();
+  const gas = useWalletGas(lane.walletId);
+  if (!gas.data) return null;
+  const { have, short } = feeNeed(lane.chain, gas.data, tokens, forwarding);
+  if (short === 0n) return null;
+  const { nativeSymbol: symbol, nativeDecimals } = CHAINS[lane.chain as ChainKey];
+  const amount = formatUnits(short, nativeDecimals, 4);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <p className="flex min-w-0 flex-1 basis-48 items-start gap-1.5 text-xs font-medium">
+        <CircleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+        {t(have === 0n ? "strategies.lanes.gas" : "strategies.lanes.gasLow", { symbol, amount })}
+      </p>
+      <CopyTextButton value={lane.address} size="default" variant="outline">
+        {t("explorer.copyAddress")}
+      </CopyTextButton>
+    </div>
+  );
+}
+
+/**
  * A strategy with lanes, chain by chain: what each chain's pot holds against what it must reach (a chain buys on its own, so
  * the sum of the pots fills nothing), and what waits to move there. Nothing for a single-chain strategy.
  */
-export function LaneState({ strategy }: { strategy: Strategy }) {
+export function LaneState({ strategy, basket }: { strategy: Strategy; basket: Basket | undefined }) {
   const t = useT();
   const movesOn = useMovesOn(strategy);
   const lanes = strategy.state.lanes;
   if (lanes.length === 0) return null;
   const target = laneTarget(strategy);
+  const tokens = tokensPerChain(basket ? [basket] : []);
+  const draft = draftFromStrategy(strategy);
+  const forwarding = draft.destMode === "forward" && draft.delivery !== "direct_or_defer";
   return (
     <section aria-label={t("strategies.lanes.title")} className="flex min-w-0 flex-col gap-2">
       <Heading>{t("strategies.lanes.title")}</Heading>
@@ -56,6 +89,7 @@ export function LaneState({ strategy }: { strategy: Strategy }) {
           const name = chainShortName(lane.chain);
           const pot = lane.potUsd ?? 0;
           const progress = potProgress(pot, target);
+          const wallet = strategy.lanes.find((l) => l.chain === lane.chain);
           return (
             <li key={lane.chain} className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0">
               <div className="flex min-w-0 items-center justify-between gap-3">
@@ -81,6 +115,7 @@ export function LaneState({ strategy }: { strategy: Strategy }) {
               {(lane.cashUsd ?? 0) > 0 && (
                 <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.cash", { usd: formatUsd(lane.cashUsd) })}</p>
               )}
+              {wallet && <LaneGas lane={wallet} tokens={tokens.get(lane.chain) ?? 0} forwarding={forwarding} />}
               {lane.owed.map((wait) => (
                 <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} showSource={lane.owed.length > 1} movesOn={movesOn} />
               ))}

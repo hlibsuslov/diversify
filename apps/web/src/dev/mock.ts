@@ -165,6 +165,7 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+if (flags.has("small")) seed.applySmallLanes(db.strategies, db.baskets);
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
@@ -2582,6 +2583,8 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   const gas = seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
+  // ?mock=small: the BNB Chain lane has no BNB at all.
+  if (flags.has("small") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
   return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.

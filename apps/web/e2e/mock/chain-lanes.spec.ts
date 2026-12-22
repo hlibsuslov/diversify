@@ -80,6 +80,13 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   await dialog.getByRole("button", { name: t("strategies.overview.previewNext") }).click();
   const preview = dialog.getByRole("region", { name: t("strategies.overview.previewTitle") });
   const section = (chain: string) => preview.getByRole("region", { name: t("strategies.preview.lane", { chain }), exact: true });
+  // The strategy's own chain may start open (a wide window); the others are closed.
+  const openRows = async () => {
+    for (const chain of ["Ethereum", "Solana", "BNB Chain"]) {
+      const details = section(chain).locator("details").first();
+      if ((await details.getAttribute("open")) === null) await details.locator("> summary").click();
+    }
+  };
 
   await test.step("one section per chain of the basket, the strategy's own chain on top", async () => {
     const sections = preview.getByRole("region", { name: LANE_REGION });
@@ -89,6 +96,7 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   });
 
   await test.step("a lane with money shows its size, fee, buys and where they go, on its own chain", async () => {
+    await openRows();
     const ethereum = section("Ethereum");
     await expect(ethereum.getByText(t("strategies.preview.feeShare", { pct: "3.4%" }), { exact: true })).toBeVisible();
     await expect(ethereum.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "XAUt", exact: true })).toBeVisible();

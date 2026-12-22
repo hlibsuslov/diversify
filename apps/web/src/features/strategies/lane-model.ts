@@ -59,6 +59,18 @@ export function owedKind(wait: Pick<LaneWait, "usd" | "minTransferUsd">, movesOn
   return status === "never" ? "never" : status === "waits" ? "below" : "waiting";
 }
 
+/** What a chain's closed preview row says: how much is missing before it buys, else its batch, else whether it waits at all. */
+export function laneRow(
+  plan: Pick<BatchPreview, "legs" | "totalUsd" | "feeEstimateUsd" | "status">,
+  potUsd: number,
+  targetUsd: number | null,
+): { kind: "short"; usd: number } | { kind: "batch"; usd: number | null; feeUsd: number | null; waiting: boolean } | { kind: "waiting" } | { kind: "nothing" } {
+  if (targetUsd !== null && potUsd < targetUsd) return { kind: "short", usd: Math.round((targetUsd - potUsd) * 100) / 100 };
+  const waiting = plan.status === "waiting";
+  if (plan.legs.length > 0) return { kind: "batch", usd: plan.totalUsd, feeUsd: plan.feeEstimateUsd, waiting };
+  return { kind: waiting ? "waiting" : "nothing" };
+}
+
 /** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */
 export type PlanData = Pick<BatchPreview, "status" | "waitingReason" | "blockingReasons" | "nextCheckAt" | "totalUsd" | "feeEstimateUsd" | "legs" | "delivery">;
 

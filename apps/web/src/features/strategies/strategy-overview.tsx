@@ -196,7 +196,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
         </dl>
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
-      <LaneState strategy={strategy} />
+      <LaneState strategy={strategy} basket={basket} />
       <LaneProposalNotice strategyId={strategy.id} />
       <LaneMoves strategy={strategy} />
       <StrategyTransfers strategy={strategy} />
