@@ -436,6 +436,44 @@ describe("master password change", () => {
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
   });
 
+  it("a lock that comes while an unlock derives its key wins", async () => {
+    const rig = await fresh();
+    rig.app.vault.lock();
+    const unlocking = rig.app.vault.unlock(PASSWORD);
+    rig.app.vault.lock();
+    await expect(unlocking).rejects.toThrow("locked");
+    expect(rig.app.vault.unlocked).toBe(false);
+    await rig.app.vault.unlock(PASSWORD);
+    expect(rig.app.vault.unlocked).toBe(true);
+  });
+
+  it("created twice at once: one of them counts, and its password opens it", async () => {
+    const { vault } = (await fresh({ vault: false })).app;
+    const first = vault.init(PASSWORD).then(() => PASSWORD);
+    vault.lock();
+    const second = vault.init(OTHER_PASSWORD).then(() => OTHER_PASSWORD);
+    const done = (await Promise.allSettled([first, second])).flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    expect(done).toHaveLength(1);
+    vault.lock();
+    await vault.unlock(done[0]!);
+    expect(vault.unlocked).toBe(true);
+  });
+
+  it("a lock that comes while the vault is created or restored wins too", async () => {
+    const [rig, other] = [await fresh({ vault: false }), await fresh({ seed: ABANDON })];
+    const creating = rig.app.vault.init(PASSWORD);
+    rig.app.vault.lock();
+    await creating;
+    expect(rig.app.vault).toMatchObject({ initialized: true, unlocked: false });
+    const target = await fresh({ vault: false });
+    const restoring = target.app.vault.restoreBackup(await other.app.vault.exportBackup(PASSWORD), PASSWORD);
+    target.app.vault.lock();
+    await restoring;
+    expect(target.app.vault).toMatchObject({ initialized: true, unlocked: false });
+    await target.app.vault.unlock(PASSWORD);
+    expect(target.app.vault.unlocked).toBe(true);
+  });
+
   it.each([
     ["a locked", true],
     ["an unlocked", false],

@@ -367,7 +367,8 @@ export class DepositMonitor {
     // One under way may have passed this wallet already.
     while (this.running.has(wallet.chain)) await Promise.race(this.inflight);
     const { ok, behind } = await this.tick(wallet.chain);
-    return ok && !behind && !this.failing.has(wallet.id);
+    // One that is disabled or takes no deposits is in no scan.
+    return ok && !behind && !this.failing.has(wallet.id) && this.depositWallets(wallet.chain).some((w) => w.id === wallet.id);
   }
 
   /** Every wallet a strategy takes deposits on: its own, and each lane's. */
