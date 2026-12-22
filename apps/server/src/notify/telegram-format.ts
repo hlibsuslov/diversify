@@ -871,6 +871,7 @@ export const outcome = {
     `<b>${esc(name)}</b> is now ${enabled ? "on" : "off"}${changed ? "" : " (it already was)"}\n<i>${esc(hhmm(now))}</i>`,
   overAllocated: (name: string, others: string[], percent: number) =>
     `<b>${esc(name)}</b> stays off: with ${others.map((o) => `<b>${esc(o)}</b>`).join(", ")} it would take ${percent}% of the same deposits. Lower the shares in the panel, or turn one off first.`,
+  closed: (name: string) => `<b>${esc(name)}</b> is closed: it can't be turned on again. Create a new strategy in the panel.`,
   cancelled: () => "Cancelled. Nothing changed.",
   expired: () => "This button has expired. Send the command again.",
   gone: () => "This strategy no longer exists.",

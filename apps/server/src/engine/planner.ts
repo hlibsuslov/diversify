@@ -227,10 +227,40 @@ export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, 
 }
 
 /**
+ * Whether the wallet's free money of a deposit's coin was used by hand since it arrived: put into a pot, sent, converted or bridged.
+ * That may have been the deposit's money, and no record says which part. The balance alone can't tell: it may already hold a newer
+ * deposit that the scan has not reached, and that will be credited by itself.
+ */
+export function usedByHandSince(store: Store, deposit: DepositRow): boolean {
+  const seen = Date.parse(deposit.detectedAt);
+  const at = {
+    wallet: deposit.walletId,
+    asset: deposit.asset,
+    since: new Date(deposit.blockTime === null ? seen : Math.min(seen, deposit.blockTime)).toISOString(),
+  };
+  const any = (sql: string) => store.db.prepare(sql).get(at) !== undefined;
+  return (
+    any(`SELECT 1 FROM credits WHERE wallet_id = :wallet AND asset = :asset AND created_at >= :since AND deposit_id IS NULL AND simulated = 0
+           AND (note = 'From wallet balance' OR note LIKE 'One-time run %')`) ||
+    any(`SELECT 1 FROM executions WHERE wallet_id = :wallet AND asset_in = :asset AND created_at >= :since AND kind IN ('withdraw', 'manual_buy')
+           AND (status NOT IN ('failed', 'skipped', 'cancelled') OR txs <> '[]')`) ||
+    any(`SELECT 1 FROM bridge_ops WHERE source_wallet_id = :wallet AND source_asset = :asset AND approved_at >= :since AND kind = 'manual'`)
+  );
+}
+
+interface LeftDeposits {
+  walletId: string;
+  asset: string;
+  amount: bigint;
+  count: number;
+}
+
+/**
  * Credits missed deposits when their strategy is turned on, oldest first and only up to what is still free (`free`, base units per
  * wallet and asset, read in the wallet's turn): their money may have been withdrawn, bridged or spent meanwhile, and a credit without
- * money behind it spends the next deposit. `short`: how many got less than their share. The unique (deposit, strategy) credit makes
- * this safe to repeat.
+ * money behind it spends the next deposit. For the same reason a deposit whose coin was used by hand since, or that other strategies
+ * took a share of, gives no more than what surely remains of it. `left`: what was not credited, per wallet and asset. The unique
+ * (deposit, strategy) credit makes this safe to repeat.
  */
 export function creditMissedDeposits(
   store: Store,
@@ -238,20 +268,25 @@ export function creditMissedDeposits(
   createdAt: string,
   maxAgeSec: number,
   free: (walletId: string, asset: string) => bigint,
-): { credited: number; short: number } {
-  const left = new Map<string, bigint>();
+): { credited: number; left: Map<string, LeftDeposits> } {
+  const available = new Map<string, bigint>();
+  const left = new Map<string, LeftDeposits>();
   let credited = 0;
-  let short = 0;
   for (const { wallet, deposit } of missedDeposits(store, s, createdAt, maxAgeSec)) {
     const key = `${wallet.id}:${deposit.asset}`;
-    const available = left.get(key) ?? free(wallet.id, deposit.asset);
     const share = applyBps(BigInt(deposit.amount), s.percentBps);
-    const amount = share < available ? share : available;
-    if (amount < share) short++;
-    if (amount > 0n && creditStrategy(store, s, wallet, deposit, amount)) credited++;
-    left.set(key, amount > 0n ? available - amount : available);
+    const taken = store.depositCredits(deposit.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+    const there = available.get(key) ?? free(wallet.id, deposit.asset);
+    const most = usedByHandSince(store, deposit) ? 0n : [share, there, BigInt(deposit.amount) - taken].reduce((a, b) => (a < b ? a : b));
+    const amount = most > 0n && creditStrategy(store, s, wallet, deposit, most) ? most : 0n;
+    if (amount > 0n) credited++;
+    available.set(key, there - amount);
+    if (amount < share) {
+      const before = left.get(key);
+      left.set(key, { walletId: wallet.id, asset: deposit.asset, amount: (before?.amount ?? 0n) + share - amount, count: (before?.count ?? 0) + 1 });
+    }
   }
-  return { credited, short };
+  return { credited, left };
 }
 
 /**

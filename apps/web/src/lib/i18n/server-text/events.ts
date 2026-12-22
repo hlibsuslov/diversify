@@ -325,9 +325,9 @@ export const EVENTS: ServerTextTable = [
   ],
   ["Strategy '{strategy}' enabled", "Стратегію «{strategy}» увімкнено", "Strategy '{strategy}' is on"],
   [
-    "Strategy '{strategy}' could not pick up {n:num} earlier deposit{_} in full: that money is no longer free on the wallet",
-    "Стратегія «{strategy}» не врахувала повністю депозити ({n}): цих грошей уже немає вільними на гаманці",
-    "Strategy '{strategy}' did not take {n} earlier {n|deposit|deposits} in full: that money is no longer free on the wallet",
+    "Strategy '{strategy}' could not pick up {n:num} earlier deposit{_} in full: that money was used since, or can't be read now. Use 'Use wallet balance' for what is left of it.",
+    "Стратегія «{strategy}» не врахувала повністю депозити ({n}): ці гроші відтоді використано або баланс зараз не читається. Решту можна додати через «Використати баланс гаманця».",
+    "Strategy '{strategy}' did not take {n} earlier {n|deposit|deposits} in full: that money was used since, or can't be read now. Use 'Use wallet balance' for what is left of it.",
   ],
   [
     "Moves between chains of '{strategy}' turned {how:say}",
@@ -542,6 +542,7 @@ export const EVENTS: ServerTextTable = [
   ["The xStocks API", "Сервіс xStocks"],
   ["{name} did not answer, keeping the last figures: {why:say}", "{name} не відповідає, показуємо останні дані: {why}"],
   ["Polling failed: {why:say}", "Telegram не відповідає: {why}", "Telegram is not answering: {why}"],
+  ["Earlier deposits not picked up: {why:say}", "Попередні депозити не враховано: {why}", "Earlier deposits were not taken: {why}"],
   ["Notification failed: {why:say}", "Не вдалося підготувати сповіщення: {why}", "A notification could not be prepared: {why}"],
   ["Notification not delivered: {why:say}", "Сповіщення не доставлено: {why}"],
   ["Daily summary failed: {why:say}", "Не вдалося надіслати щоденний звіт: {why}", "The daily summary could not be sent: {why}"],

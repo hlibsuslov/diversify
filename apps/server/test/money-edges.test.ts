@@ -223,6 +223,23 @@ describe("strategies on one wallet never promise more than a deposit", () => {
     expect((await call("POST", "/api/strategies", await body(w.id, { percentBps: 1, triggerAssets: ["*"] }))).status).toBe(409);
   });
 
+  it("refuses a basket edit that makes two strategies take the same coin", async () => {
+    const w = await setupWallet();
+    const items = [
+      { token: mBTC, weightBps: 5000 },
+      { token: mUSD, weightBps: 5000 },
+    ];
+    // It holds mUSD, so it takes none of the deposits in it.
+    const first = await strategy(w.id, { name: "First", percentBps: 10_000, triggerAssets: ["*"], items });
+    await strategy(w.id, { name: "Second", percentBps: 10_000, triggerAssets: [mUSD] });
+    const { basketId } = first.allocation as { basketId: string };
+    const edit = { name: "Test basket", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] };
+    expect(await call("PUT", `/api/baskets/${basketId}`, edit)).toMatchObject({ status: 409, body: { error: "over_allocated" } });
+    expect(app.store.getBasket(basketId)!.items).toHaveLength(2);
+    expect((await call("PATCH", `/api/strategies/${first.id}`, { enabled: false })).status).toBe(200);
+    expect((await call("PUT", `/api/baskets/${basketId}`, edit)).status).toBe(200);
+  });
+
   it("leaves stored ones running, says so, and takes an edit that doesn't make it worse", async () => {
     const w = await setupWallet();
     const a = await strategy(w.id, { percentBps: 10_000, triggerAssets: ["*"] });
@@ -282,6 +299,9 @@ describe("turning a strategy on", () => {
   }
   const turnOn = async (id: string) => expect((await call("PATCH", `/api/strategies/${id}`, { enabled: true })).status).toBe(200);
 
+  const toldShort = () =>
+    app.store.listEvents({ limit: 50 }).some((e) => e.level === "warn" && e.message.includes("could not pick up 1 earlier deposit in full"));
+
   it("credits missed deposits while their money is there", async () => {
     const { s } = await offWith(10, 5);
     await turnOn(s.id);
@@ -293,7 +313,7 @@ describe("turning a strategy on", () => {
     drain(w.address, usd(10));
     await turnOn(s.id);
     expect(pot(s.id)).toBe(0n);
-    expect(app.store.listEvents({ limit: 50 }).some((e) => e.level === "warn" && e.message.includes("could not pick up 1 earlier deposit in full"))).toBe(true);
+    expect(toldShort()).toBe(true);
   });
 
   it("credits up to what is free, oldest first, and not what another pot claims", async () => {
@@ -303,6 +323,84 @@ describe("turning a strategy on", () => {
     app.store.addCredit({ strategyId: other.id, walletId: w.id, depositId: null, asset: mUSD, amount: usd(1).toString() });
     await turnOn(s.id);
     expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([usd(10).toString(), usd(2).toString()]);
+  });
+
+  describe("a new deposit is on the balance, not scanned yet", () => {
+    /** Turned on now, then scanned: the new 10 are credited once, and the old deposit's money is not taken from them. */
+    async function onThenScanned(w: Wallet, s: Strategy) {
+      app.chains.mock.injectDeposit(w.address, mUSD, usd(10));
+      await turnOn(s.id);
+      expect(pot(s.id)).toBe(0n);
+      expect(toldShort()).toBe(true);
+      await app.monitor.tick("mock");
+      expect(pot(s.id)).toBe(usd(10));
+    }
+
+    it.each(["withdraw", "manual_buy"] as const)("and the old one left with a %s", async (kind) => {
+      const { w, s } = await offWith(10);
+      drain(w.address, usd(10));
+      app.store.insertExecution({
+        ...{ kind, mode: "live", status: "confirmed", chain: "mock", walletId: w.id, depositId: null, strategyId: null, parentId: null },
+        ...{ assetIn: mUSD, assetOut: null, amountIn: usd(10).toString(), toAddress: null },
+      });
+      await onThenScanned(w, s);
+    });
+
+    it("and the old one was put into a pot by hand and spent", async () => {
+      const { w, s } = await offWith(10);
+      const other = await strategy(w.id, { name: "Other", enabled: false, schedule: weekly });
+      app.store.addCredit({ strategyId: other.id, walletId: w.id, depositId: null, asset: mUSD, amount: usd(10).toString(), note: "From wallet balance" });
+      drain(w.address, usd(10));
+      app.store.db.prepare("UPDATE credits SET amount = '0' WHERE strategy_id = ?").run(other.id);
+      await onThenScanned(w, s);
+    });
+
+    it("and another strategy, off by now, took the old one", async () => {
+      const w = await setupWallet();
+      const s = await strategy(w.id, { enabled: false, percentBps: 10_000, triggerAssets: [mUSD], schedule: weekly });
+      const other = await strategy(w.id, { name: "Other", percentBps: 10_000, triggerAssets: [mUSD], schedule: weekly });
+      app.chains.mock.injectDeposit(w.address, mUSD, usd(10));
+      await app.monitor.tick("mock");
+      expect(pot(other.id)).toBe(usd(10));
+      expect((await call("PATCH", `/api/strategies/${other.id}`, { enabled: false })).status).toBe(200);
+      await onThenScanned(w, s);
+    });
+  });
+
+  it("picks up the same when it is turned on by an edit", async () => {
+    const { s } = await offWith(10);
+    const { id: _, ...input } = app.store.getStrategy(s.id)!;
+    expect((await call("PUT", `/api/strategies/${s.id}`, { ...input, enabled: true })).status).toBe(200);
+    expect(pot(s.id)).toBe(usd(10));
+  });
+
+  it("a later 'off' wins over an 'on' still reading the balance", async () => {
+    const { s } = await offWith(10);
+    let answer = () => {};
+    const real = app.chains.mock.getBalance.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "getBalance").mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return real(...args);
+    });
+    const on = turnOn(s.id);
+    await vi.waitFor(() => expect(app.chains.mock.getBalance).toHaveBeenCalled());
+    expect((await call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    answer();
+    await on;
+    expect(app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(pot(s.id)).toBe(0n);
+  });
+
+  it("a token whose balance can't be read keeps nothing else back", async () => {
+    const { w, s } = await offWith(10);
+    app.chains.mock.injectDeposit(w.address, mBTC, 1n);
+    await app.monitor.tick("mock");
+    const real = app.chains.mock.getBalance.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "getBalance").mockImplementation((address, asset) =>
+      asset === mBTC ? Promise.reject(new Error("reverted")) : real(address, asset),
+    );
+    await turnOn(s.id);
+    expect(pot(s.id)).toBe(usd(10));
   });
 
   it("waits for the wallet's turn: a claim made in it counts", async () => {

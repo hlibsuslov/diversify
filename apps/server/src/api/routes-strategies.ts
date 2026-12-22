@@ -65,12 +65,12 @@ import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, creditMissedDeposits, missedDeposits, type OverAllocation, overAllocations, takesDeposit } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, type OverAllocation, overAllocations, takesDeposit, usedByHandSince } from "../engine/planner.ts";
 import { depositParts } from "../engine/deposit-split.ts";
 import { moneyTrail } from "../engine/money-trail.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
-import { walletResiduals } from "./residuals.ts";
+import { pickUpMissed, switchOn } from "../engine/switch-on.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
 import {
   isRemoteLane,
@@ -274,6 +274,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
     const { saved, movesOff } = app.store.transaction(() => {
       const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
+      const promised = new Map(usedBy(req.params.id).map((s) => [s.id, s.enabled ? overAllocations(app.store, s) : []]));
       const movesOff: StrategyRow[] = [];
       const b = app.store.saveBasket(req.params.id, checked);
       for (const s of usedBy(b.id)) {
@@ -284,6 +285,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         try {
           assertDeliveryFamilies(s);
           ensureLanes(s);
+          // A strategy takes no token of its own basket: one that left the basket is a coin it takes from now on.
+          assertNotOverAllocated(s, promised.get(s.id));
         } catch (err) {
           // The basket is being saved, so the refusal says which strategy it comes from.
           if (err instanceof HttpError) err.about = { ...err.about, strategies: namesOf([s]) };
@@ -457,41 +460,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const worse = overAllocations(app.store, s).find(
       (o) => !before.some((b) => b.walletId === o.walletId && b.asset === o.asset && b.percentBps >= o.percentBps),
     );
-    if (worse)
-      throw new HttpError(
-        409,
-        "over_allocated",
-        `Together with ${worse.others.map((o) => o.name).join(", ")} this strategy would take ${worse.percentBps / 100}% of the same deposits on this wallet`,
-        "Lower the shares to 100% together, or turn one of the strategies off.",
-      );
+    if (worse) throw overAllocated(worse);
   };
-
-  /** Turns a strategy on and credits what it missed while it was off, in the turn of its wallets: nobody else claims that money meanwhile. */
-  const turnOn = async (s: StrategyRow): Promise<{ credited: number; short: number }> => {
-    const { created_at: created } = app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string };
-    const missed = () => missedDeposits(app.store, app.store.getStrategy(s.id) ?? s, created, app.store.getSettings().maxDepositAgeSec);
-    const enable = async () => {
-      let free = new Map<string, bigint>();
-      // Read again when a deposit was stored while the balances were read: they may not hold it yet.
-      for (let seen = "", now = missed(); now.length > 0 && now.map((m) => m.deposit.id).join() !== seen; now = missed()) {
-        seen = now.map((m) => m.deposit.id).join();
-        free = new Map();
-        for (const w of new Map(now.map((m) => [m.wallet.id, m.wallet])).values())
-          for (const a of (await walletResiduals(app, w)).assets) free.set(`${w.id}:${a.asset}`, BigInt(a.free));
-      }
-      const row = strategyOr404(s.id);
-      if (isClosed(row)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
-      assertNotOverAllocated({ ...row, enabled: true });
-      return app.store.transaction(() => {
-        app.store.setStrategyEnabled(row.id, true);
-        const maxAge = app.store.getSettings().maxDepositAgeSec;
-        return creditMissedDeposits(app.store, app.store.getStrategy(row.id)!, created, maxAge, (walletId, asset) => free.get(`${walletId}:${asset}`) ?? 0n);
-      });
-    };
-    // Always in the same order, so two strategies that share wallets never wait for each other.
-    const wallets = [...new Set([s.walletId, ...app.store.lanesOf(s).map((l) => l.walletId)])].sort();
-    return wallets.reduceRight<() => Promise<{ credited: number; short: number }>>((next, id) => () => walletTurn(id, next), enable)();
-  };
+  const overAllocated = (o: OverAllocation) =>
+    new HttpError(
+      409,
+      "over_allocated",
+      `Together with ${o.others.map((x) => x.name).join(", ")} this strategy would take ${o.percentBps / 100}% of the same deposits on this wallet`,
+      "Lower the shares to 100% together, or turn one of the strategies off.",
+    );
 
   const chainOf = (walletId: string, s: StrategyRow): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
 
@@ -654,7 +631,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A strategy made after the deposit came was never that deposit's.
         if (s.enabled || isClosed(s) || Date.parse(s.createdAt) > Date.parse(d.detectedAt) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
         const since = Math.max(Date.parse(s.createdAt), Date.now() - app.store.getSettings().maxDepositAgeSec * 1000);
-        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since;
+        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since && !usedByHandSince(app.store, d);
         out.push({ strategyId: s.id, name: s.name, state: "paused", usd: share, parts: [], pickup, minDepositUsd: s.minDepositUsd });
         continue;
       }
@@ -809,6 +786,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
     // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
     releaseStaleHolds(app, existing, s);
+    if (s.enabled && !existing.enabled) await pickUpMissed(app, s.id);
     return { ...(await view(app.store.getStrategy(s.id)!)), ...(movesOff ? { movesTurnedOff: [{ strategyId: s.id, name: s.name }] } : {}) };
   });
 
@@ -832,25 +810,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.strictObject({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
     const s = strategyOr404(req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
-    if (!req.body.enabled || s.enabled) {
-      app.store.setStrategyEnabled(s.id, req.body.enabled);
-      app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
-      return view(app.store.getStrategy(s.id)!);
-    }
-    assertNotOverAllocated({ ...s, enabled: true });
-    const { credited, short } = await turnOn(s);
-    app.bus.log("info", "strategies", `Strategy '${s.name}' enabled`);
-    if (credited) {
-      app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${credited} deposit${credited > 1 ? "s" : ""} that arrived while it was off`);
-      void app.scheduler.tick();
-    }
-    if (short)
-      app.bus.log(
-        "warn",
-        "strategies",
-        `Strategy '${s.name}' could not pick up ${short} earlier deposit${short > 1 ? "s" : ""} in full: that money is no longer free on the wallet`,
-        { strategyId: s.id },
-      );
+    const turnsOn = req.body.enabled && !s.enabled;
+    const refused = turnsOn ? switchOn(app.store, s) : null;
+    if (refused?.refused === "over_allocated") throw overAllocated(refused.over);
+    if (!turnsOn) app.store.setStrategyEnabled(s.id, req.body.enabled);
+    app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
+    if (turnsOn) await pickUpMissed(app, s.id);
     return view(app.store.getStrategy(s.id)!);
   });
 

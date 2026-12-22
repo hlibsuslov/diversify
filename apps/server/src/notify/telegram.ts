@@ -29,7 +29,8 @@ import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
-import { overAllocations } from "../engine/planner.ts";
+import { isClosed } from "../engine/lifecycle.ts";
+import { pickUpMissed, switchOn } from "../engine/switch-on.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
 import { VaultLockedError, type Vault } from "../vault/vault.ts";
@@ -729,23 +730,27 @@ export class TelegramBot {
       }
       const enabled = m[2] === "1";
       const changed = s.enabled !== enabled;
-      const over = enabled && changed ? overAllocations(this.deps.store, s)[0] : undefined;
-      if (over) {
+      const refused = enabled && changed ? switchOn(this.deps.store, s) : null;
+      if (refused) {
         await ack("Not turned on");
         return void (await settle(
-          outcome.overAllocated(
-            s.name,
-            over.others.map((o) => o.name),
-            over.percentBps / 100,
-          ),
+          refused.refused === "closed"
+            ? outcome.closed(s.name)
+            : outcome.overAllocated(
+                s.name,
+                refused.over.others.map((o) => o.name),
+                refused.over.percentBps / 100,
+              ),
         ));
       }
       if (changed) {
-        this.deps.store.setStrategyEnabled(s.id, enabled);
+        if (!enabled) this.deps.store.setStrategyEnabled(s.id, false);
         this.deps.bus.log("info", "strategies", `Strategy '${s.name}' ${enabled ? "enabled" : "disabled"} from Telegram`, {
           strategyId: s.id,
           source: "telegram",
         });
+        // Not waited for: a balance that is slow to read must not hold back the owner's next command.
+        if (enabled) void pickUpMissed(this.deps, s.id).catch((err) => this.warn(`Earlier deposits not picked up: ${this.clean(err)}`));
       }
       await ack(enabled ? "Turned on" : "Turned off");
       return void (await settle(outcome.toggled(s.name, enabled, changed, now)));
@@ -788,7 +793,8 @@ export class TelegramBot {
   }
 
   private strategiesView(): OutMessage {
-    const list = this.deps.store.listStrategies().map((s) => ({ id: s.id, name: s.name, enabled: s.enabled, chainName: CHAINS[s.chain].name }));
+    const open = this.deps.store.listStrategies().filter((s) => !isClosed(s));
+    const list = open.map((s) => ({ id: s.id, name: s.name, enabled: s.enabled, chainName: CHAINS[s.chain].name }));
     return strategiesMessage(list, this.now());
   }
 

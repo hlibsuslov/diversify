@@ -300,6 +300,29 @@ describe("a button does its job once", () => {
     expect(events("strategies")[0]).toMatchObject({ message: "Strategy 'Stack' enabled from Telegram", data: { source: "telegram" } });
   });
 
+  it("turning on picks up what arrived meanwhile, like the panel", async () => {
+    const s = await strategy();
+    expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    const asset = MOCK_TOKENS[0]!.address;
+    h.app.chains.mock.injectDeposit(h.app.store.getWallet(s.walletId)!.address, asset, 10_000_000n);
+    await h.app.monitor.tick("mock");
+    expect(h.app.store.openCredits(s.id)).toEqual([]);
+    await h.bot.handleUpdate(callback(OWNER, (await toggleButton(s)).callback_data));
+    await vi.waitFor(() => expect(h.app.store.openCredits(s.id)).toMatchObject([{ asset }]));
+  });
+
+  it("never turns on a closed strategy, and doesn't list it", async () => {
+    const s = await strategy();
+    h.app.store.setStrategyEnabled(s.id, false);
+    const on = await toggleButton(s);
+    h.app.store.setStrategyLifecycle(s.id, "archived");
+    await h.bot.handleUpdate(callback(OWNER, on.callback_data));
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(lastEdit()).toContain("is closed");
+    await h.bot.handleUpdate(message(OWNER, "/strategies"));
+    expect(JSON.stringify(h.tg.of("sendMessage").at(-1))).not.toContain(s.id);
+  });
+
   it("does not turn on a strategy that would take more than 100% of the same deposits with another", async () => {
     const s = await strategy("Second");
     expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
