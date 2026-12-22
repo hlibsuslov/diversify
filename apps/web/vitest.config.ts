@@ -7,5 +7,6 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
+    setupFiles: ["test/support/server-texts.ts"],
   },
 });

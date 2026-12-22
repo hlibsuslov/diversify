@@ -75,3 +75,40 @@ describe("a refused request", () => {
     expect((await failure()).message).toBe("Сервер diversify недоступний.");
   });
 });
+
+describe("the wordings, which load apart from the page", () => {
+  const TABLES = "@/lib/i18n/server-text/tables";
+  const refused = { error: "not_found", message: "Basket not found" };
+  afterEach(() => {
+    vi.doUnmock(TABLES);
+    vi.resetModules();
+  });
+
+  it("are there before the first answer is handed over, so it is never told in English", async () => {
+    let arrive = () => {};
+    const late = new Promise<void>((resolve) => (arrive = resolve));
+    vi.resetModules();
+    vi.doMock(TABLES, async (actual) => (await late, await actual()));
+    const fresh = await import("@/lib/api");
+    (await import("@/lib/i18n")).setLocale("uk");
+    answer(404, refused);
+    let told: string | null = null;
+    const asked = fresh.api.get("/x").catch((err: Error) => (told = err.message));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(told).toBeNull();
+    arrive();
+    await asked;
+    expect(told).toBe("Цього кошика вже немає. Оновіть сторінку.");
+  });
+
+  it("don't stop the panel when they can't be fetched: the server's words are introduced as its own", async () => {
+    vi.resetModules();
+    vi.doMock(TABLES, () => {
+      throw new Error("offline");
+    });
+    const fresh = await import("@/lib/api");
+    (await import("@/lib/i18n")).setLocale("uk");
+    answer(404, refused);
+    await expect(fresh.api.get("/x")).rejects.toThrow("Сервер не виконав запит. Його повідомлення: Basket not found");
+  });
+});

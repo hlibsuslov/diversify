@@ -1,1 +1,1 @@
-export { serverText } from "./read";
+export { loadServerTexts, serverText } from "./read";

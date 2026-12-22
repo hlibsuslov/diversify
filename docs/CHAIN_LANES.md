@@ -39,13 +39,17 @@ These hold in every phase. A change that breaks one is a bug.
    unwrapped. A position on one chain stays there.
 4. **Local first.** A lane's share that is already on its chain never moves. A deposit's own chain buys at once, as today.
 5. **Bounded cost, never raised.** A transfer moves only when a quote read right before signing costs at most
-   `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The model in this document decides only *when to ask*; the
+   `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The cost is what the quote keeps plus the origin network fee: the
+   quote's figure, our own estimate (`engine/lane-gas.ts`) or, on Solana, what the quoted transaction itself pays, whichever is the
+   largest, in the funder, when the owner approves and before every signature. A fee that can't be read, or a coin price older than 15
+   minutes, is never taken as zero: the money waits. An EVM transaction is signed under a ceiling: what the limit leaves after the quote
+   and the other transaction (`SignOptions.maxFee`); a market above it signs nothing and the cost is checked again. The model in this document decides only *when to ask*; the
    fresh quote decides. Nothing raises a limit on its own.
 6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
    re-sent, never re-signed; money in transit is counted in the strategy's books until it is credited on arrival or refunded.
 7. **Switches.** Automatic lane transfers need: `crossChain.enabled` and the owner-only `crossChain.autoLanes` (both on by
-   default, ADR 0005), the strategy's own switch "Moves between chains" (on by default), live trading, the kill switch off and an
+   default, ADR 0005), the strategy's own switch "Moves between chains" (off for a new strategy, ADR 0011), live trading, the kill switch off and an
    unlocked vault. A strategy's first live transfer, and the first after a policy change or a new lane, waits for one owner approval
    of its exact quote. Finishing a transfer already started needs the last three only, so turning the feature off never strands
    money in transit. Caps: `maxInTransitUsd` (all lanes, all strategies) and `dailyTransferUsd`.
@@ -53,6 +57,14 @@ These hold in every phase. A change that breaks one is a bug.
    signing (below, "Checks before signing"), like the Jupiter and Uniswap guards do today.
 
 ## How a deposit flows
+
+This is a strategy with "Moves between chains" on. With it off (where a new strategy starts, ADR 0011) nothing is split: a deposit,
+less the basket's stablecoin share, belongs to the lane it lands on and nothing is owed to another. Turning it off frees what was owed
+in the same transaction (`switchLaneTransfers`) and ends a waiting proposal; a transfer already started finishes, and what it gives
+back is free too. The funder's tick frees what an older version left owed by a strategy that is off, paused ones included. A deposit
+held for an open transfer is planned by the switch as it is when the transfer ends. Turning it on changes only later deposits.
+An edit that takes a strategy from one chain to several turns the switch off in the same transaction (`movesOffOnNewChain`); the answer
+names the strategies in `movesTurnedOff`.
 
 ```mermaid
 flowchart LR
@@ -408,6 +420,17 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
   `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
   4... minutes, up to 30.
+- **Opposite debts are netted first** (`engine/lane-netting.ts`), before any quote and in one transaction: what two lanes owe each other
+  is given back to the lane it sits on, and only the difference stays owed. Nothing moves on a chain, so it runs with the switches
+  for moves off too (the strategy's own must be on, the emergency stop off). Only the same coin (USDT and USDC are not worth exactly the
+  same), real and test money apart, rounded down to the coarser of the two decimals with the rest still owed. A credit is split in two
+  where the sums meet; one the books find by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is taken
+  whole or not at all. Pairs only, no circles over three chains.
+- **Why it waits** is told in one place (`engine/lane-waits.ts`): `gateOf` reads what can be read again (switches, the strategy's state,
+  an open proposal, the schedule, the sum, the caps) and nothing of it is stored; what an attempt found out (a quote over the limit, no
+  answer) is kept per group under `lane-waits:<strategy>`, with the sum and the policy it was found under, and stops counting when either
+  changes or the money is gone. The funder decides by it and the strategy, preview, deposit split and MCP show it, as `reason` and as
+  `wait` (`WaitRecord`: a code, figures, a time). A lane's pot has the same record from its scheduler (`potWait`).
 - **Start, in one database transaction:** the gates are read again (`crossChain.enabled`, `autoLanes`, live trading, the emergency
   stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
   settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the
@@ -426,7 +449,9 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   `quote_expired`), and the next round proposes afresh. An unanswered proposal ends after 24 hours; open proposals count against
   no cap. A strategy keeps one approval, and a settings change drops those of another policy (no revival). The stepper never makes a
   new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
-  switch is off; a signed transaction is always sent and re-sent.
+  switch is off; the switch is read once more after `sign()` has read the nonce and the gas, right before the key signs. A signed
+  transaction a node may hold is always sent again. One never sent is dropped when the strategy's switch goes off (the transfer ends
+  FAILED, its money free): its bytes never leave, so its nonce is simply the next transaction's.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,

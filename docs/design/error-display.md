@@ -108,6 +108,10 @@ The server writes English for every client (API, MCP, the log). The panel words 
 - `ApiError.message` is already worded; `original` keeps the server's words. Any other field of the server that holds a sentence
   (`error`, `waitingReason`, `note`, an event) goes through `serverText()`.
 - A text the table doesn't hold is named by its DVF code; without one it follows "The server says: …", with secrets removed.
+- The tables are a chunk of their own (`tables.ts`). Every request waits for it before it hands over an answer (`lib/api.ts`), so a
+  server's text is never on screen before it can be worded.
+- Where the server sends a code with figures (`WaitRecord`), `wait-text.ts` words it; the table is the fallback for the rest.
+- An unknown text loses its secrets, keyed addresses, file paths and stack trace (`clean` in `read.ts`) before it is shown.
 - `about` in an error body names the strategies a refusal comes from, for a screen that saves something else (a basket), and the
   chain whose delivery address is missing.
 

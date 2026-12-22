@@ -2,14 +2,29 @@ import { errorCodeOf, redactSecrets, UNKNOWN_ERROR_CODE } from "@diversify/share
 import { errorCodeText } from "@/features/help/error-code-text";
 import { formatDateTime, shortMiddle, withDollar } from "@/lib/format";
 import { getLocale, INTL_TAG, pluralForm, tNow, type Locale, type MessageKey } from "../core";
-import { ENGINE } from "./engine";
-import { EVENTS } from "./events";
-import { FORMS } from "./forms";
-import { REFUSALS } from "./refusals";
 import type { ServerTextEntry, ServerTextTable } from "./types";
 
-/** Every table, the first match of equal weight wins. */
-export const SERVER_TEXTS: ServerTextTable = [...REFUSALS, ...ENGINE, ...FORMS, ...EVENTS];
+let texts: ServerTextTable = [];
+let loading: Promise<void> | null = null;
+
+/**
+ * Fetches the tables, which are large and not needed to paint the page. Every request waits for them before it hands over an answer
+ * (lib/api.ts), so no text of the server is on screen before it can be worded. When they can't be fetched the answer goes through, its
+ * texts are introduced as the server's, and the next request tries again.
+ */
+export function loadServerTexts(): Promise<void> {
+  loading ??= import("./tables").then(
+    (m) => {
+      texts = m.SERVER_TEXTS;
+      compiled = null;
+      memo.clear();
+    },
+    () => {
+      loading = null;
+    },
+  );
+  return loading;
+}
 
 const KINDS = ["name", "num", "usd", "money", "time", "short", "list", "say"] as const;
 export type SlotKind = (typeof KINDS)[number] | "plain" | "skip";
@@ -17,6 +32,16 @@ export interface Slot {
   name: string;
   kind: SlotKind;
 }
+
+/**
+ * What must not be on screen even in a text nobody knows: secrets, a key in an address without a scheme, the server's own files and a
+ * stack trace. The server redacts before it stores and sends; this is the panel's own check, for old records too.
+ */
+const clean = (text: string): string =>
+  redactSecrets(text.split(/\n\s+at /)[0] ?? "")
+    .replace(/\b((?:[\w-]+\.)+[a-z]{2,})(?::\d+)?\/[^\s"'<>)]*[\w-]{20,}[^\s"'<>)]*/gi, "$1")
+    .replace(/(?:file:\/\/\/?)?\b[a-z]:[\\/][^\s"'<>)]+/gi, "[file]")
+    .replace(/(?<![\w.:/])\/(?:app|data|etc|home|mnt|opt|proc|root|run|srv|tmp|usr|var|Users)\/[^\s"'<>),;]*/g, "[file]");
 
 const SLOT = /\{(\w+)(?::(\w+))?\}/g;
 
@@ -64,17 +89,19 @@ interface Compiled {
 
 let compiled: Compiled[] | null = null;
 function table(): Compiled[] {
-  compiled ??= SERVER_TEXTS.map((entry) => {
-    const { parts, slots } = parseTemplate(entry[0]);
-    const source = parts.map((p, i) => escapeRegExp(p) + (slots[i] ? VALUE[slots[i].kind] : "")).join("");
-    return {
-      entry,
-      re: new RegExp(`^${source}$`),
-      slots,
-      hint: parts.reduce((a, b) => (b.length > a.length ? b : a), ""),
-      weight: parts.join("").replace(/[^\p{L}]/gu, "").length,
-    };
-  }).sort((a, b) => b.weight - a.weight);
+  compiled ??= texts
+    .map((entry) => {
+      const { parts, slots } = parseTemplate(entry[0]);
+      const source = parts.map((p, i) => escapeRegExp(p) + (slots[i] ? VALUE[slots[i].kind] : "")).join("");
+      return {
+        entry,
+        re: new RegExp(`^${source}$`),
+        slots,
+        hint: parts.reduce((a, b) => (b.length > a.length ? b : a), ""),
+        weight: parts.join("").replace(/[^\p{L}]/gu, "").length,
+      };
+    })
+    .sort((a, b) => b.weight - a.weight);
   return compiled;
 }
 
@@ -110,7 +137,7 @@ function names(raw: string): string {
 }
 
 function slotValue(slot: Slot, raw: string): Said {
-  const text = redactSecrets(raw);
+  const text = clean(raw);
   switch (slot.kind) {
     case "num":
       return { text: amount(raw, false), sure: WORDED };
@@ -214,13 +241,13 @@ function joined(text: string): Said | null {
   const colon = text.indexOf(": ");
   if (colon > 0 && colon <= 40) {
     const rest = part(text.slice(colon + 2));
-    if (rest.sure > RAW) return { text: `${redactSecrets(text.slice(0, colon))}: ${place(": ", rest.text, "")}`, sure: rest.sure };
+    if (rest.sure > RAW) return { text: `${clean(text.slice(0, colon))}: ${place(": ", rest.text, "")}`, sure: rest.sure };
   }
   return null;
 }
 
 /** Words of another program, cleaned of secrets; in Ukrainian the marks say that they are its own. */
-const quoted = (text: string) => (getLocale() === "uk" && /[a-z]{3}/.test(text) ? `«${redactSecrets(text)}»` : redactSecrets(text));
+const quoted = (text: string) => (getLocale() === "uk" && /[a-z]{3}/.test(text) ? `«${clean(text)}»` : clean(text));
 
 /** A text inside another one. What nobody knows is quoted. */
 function part(text: string): Said {
@@ -256,7 +283,7 @@ export function serverText(text: string | null | undefined, unknown: MessageKey 
   if (cached !== undefined) return cached;
   const trimmed = firstFault(text.trim());
   const said = match(trimmed) ?? joined(trimmed);
-  const result = said ? said.text : (codeTitle(trimmed) ?? (locale === "en" ? redactSecrets(trimmed) : tNow(unknown, { text: redactSecrets(trimmed) })));
+  const result = said ? said.text : (codeTitle(trimmed) ?? (locale === "en" ? clean(trimmed) : tNow(unknown, { text: clean(trimmed) })));
   if (memo.size > 2000) memo.clear();
   memo.set(key, result);
   return result;

@@ -1,6 +1,6 @@
 import { CHAINS, ErrorAbout } from "@diversify/shared";
 import { tNow } from "./i18n";
-import { serverText } from "./i18n/server-text";
+import { loadServerTexts, serverText } from "./i18n/server-text";
 
 /** Small typed fetch client for the diversify server. All routes live under /api. */
 
@@ -76,6 +76,7 @@ async function parseError(res: Response): Promise<ApiError> {
 
 async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   let res: Response;
+  const wordings = loadServerTexts();
   try {
     res = await fetch(buildUrl(path, opts.query), {
       method,
@@ -88,6 +89,7 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ApiError(0, "network", tNow("api.cannotReach"));
   }
+  await wordings;
   if (!res.ok) throw await parseError(res);
   if (res.status === 204) return undefined as T;
   const text = await res.text();

@@ -3,7 +3,8 @@ import { BRIDGE_STATES, ExecutionKind, ExecutionStatus, RunStatus } from "@diver
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
-import { parseTemplate, SERVER_TEXTS, type SlotKind } from "@/lib/i18n/server-text/read";
+import { parseTemplate, type SlotKind } from "@/lib/i18n/server-text/read";
+import { SERVER_TEXTS } from "@/lib/i18n/server-text/tables";
 import { sameShape, sentencesOf, SLOT, sourceFiles, type Sentence } from "./support/server-source";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -126,7 +127,13 @@ const read = (): Sentence[] =>
       const silent = Object.keys(SILENT).some((s) => name.startsWith(s));
       return sentencesOf(file, name).filter((s) => !silent || SHOWN_WHERE.test(s.where));
     })
-    .filter((s) => !QUIET_WHERE.some((re) => re.test(s.where)) && !LEFT_OUT.has(sameShape(s.shape)) && !s.shape.startsWith("<svg "));
+    .filter(
+      (s) =>
+        !QUIET_WHERE.some((re) => re.test(s.where)) &&
+        !LEFT_OUT.has(sameShape(s.shape)) &&
+        !s.shape.startsWith("<svg ") &&
+        !s.shape.startsWith("WITH RECURSIVE "),
+    );
 
 describe("the server's texts", () => {
   it("each has its wording in the panel's languages", async () => {
@@ -213,6 +220,23 @@ describe("serverText", () => {
 
   it("names a fault it doesn't know by its error code", () => {
     expect(uk("Attempt 2 failed: custom program error: 0x1771")).toMatch(/^Спроба 2 не вдалася: [а-яіїєґ]/);
+  });
+
+  it("never shows a secret, a keyed address, a file of the server or a stack trace, whatever the text", () => {
+    const key = "Zk9_abcdef0123456789ABCDEF";
+    for (const leak of [
+      `Flux failed at https://rpc.example.com/v2/${key}?apikey=${key}`,
+      `Flux failed at wss://user:${key}@rpc.example.com/ws`,
+      `Flux failed at rpc.example.com/v2/${key}`,
+      `Flux failed: Authorization: Bearer ${key}`,
+      `Flux failed: {"apiKey":"${key}"}`,
+      `Flux failed: 1234567890:${key}${key}`,
+      `Polling failed: request to https://api.telegram.org/bot1234567890:${key}${key}/getUpdates failed`,
+      "ENOENT: no such file or directory, open '/data/vault/zk9/seed.json'",
+      "EPERM: C:\\srv\\zk9\\data.sqlite is locked",
+      "Flux failed\n    at run (file:///app/src/zk9.ts:10:2)\n    at zk9",
+    ])
+      for (const said of [uk(leak), en(leak), uk(`Waiting: ${leak}`)]) expect(said, leak).not.toMatch(/zk9|user:/i);
   });
 
   it("introduces an unknown text instead of showing it bare, without its secrets", () => {
