@@ -46,7 +46,7 @@ import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { settleUnspent } from "../engine/settlement.ts";
 import { toDepositView } from "../engine/trace.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { registerErrorRoutes } from "./routes-errors.ts";
@@ -115,15 +115,23 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   // ---------------- tokens ----------------
 
+  /** What the owner looks at is refreshed ahead of the rest of the catalog; what an agent pages through is not. */
+  const noteSeen = (req: FastifyRequest, tokens: readonly Token[]) => {
+    if (isOwner(req)) app.market.noteVisible(tokens);
+  };
+
   r.get("/api/tokens", { schema: { querystring: TokenQuery, response: { 200: TokenPage } } }, async (req) => {
     const page = app.store.queryTokens(req.query);
+    noteSeen(req, page.items);
     // What each listed token's last assessment says; a token without one is simply absent (never assessed, not "unavailable").
     return { ...page, availability: app.store.tradabilitySummaries(page.items) };
   });
 
-  r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
-    app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address)),
-  );
+  r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) => {
+    const token = await app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address));
+    noteSeen(req, [token]);
+    return token;
+  });
 
   r.post("/api/tokens/import", { schema: { body: TokenImport, response: { 200: Token } } }, async (req) => {
     const t = await app.catalog.analyze(req.body.chain, asset(req.body.chain, req.body.address));

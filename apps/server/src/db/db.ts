@@ -552,6 +552,7 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (chain, address)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS market_checks_dex ON market_checks (dex_at);
+  CREATE INDEX IF NOT EXISTS tokens_favorite ON tokens (chain, address) WHERE favorite = 1;
   CREATE TABLE IF NOT EXISTS company_shares (
     ticker TEXT PRIMARY KEY,
     shares REAL,

@@ -324,11 +324,14 @@ export class Store {
       return written;
     });
   }
-  /** Records that the market sources were asked for these tokens now, found or not ("no source" vs "not asked yet"). */
+  /** Records that DexScreener was asked for these tokens now, found or not ("no source" vs "not asked yet"). */
   markMarketChecked(chain: ChainKey, addresses: readonly string[]): void {
     this.transaction(() => {
       const mark = this.db.prepare("UPDATE tokens SET market_checked_at = ? WHERE chain = ? AND address = ?");
-      for (const a of addresses) mark.run(now(), chain, a);
+      const dex = this.db.prepare(
+        "INSERT INTO market_checks (chain, address, dex_at) VALUES (?, ?, ?) ON CONFLICT (chain, address) DO UPDATE SET dex_at = excluded.dex_at",
+      );
+      for (const a of addresses) if (mark.run(now(), chain, a).changes > 0) dex.run(chain, a, Date.now());
     });
   }
   /** The sort columns hold what the panel shows (marketFigures), so a list sorts by the numbers it displays. */
@@ -536,25 +539,6 @@ export class Store {
         (!wantsStatus || s.status === q.tradingStatus),
     );
     return { sql: `${key} IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(matching.map(([k]) => k))] };
-  }
-
-  /**
-   * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
-   * group matters after a token leaves its basket: the holding is still valued, so its price must not go stale.
-   */
-  tokensToRefresh(limit: number): { chain: ChainKey; address: string }[] {
-    return this.db
-      .prepare(
-        `SELECT chain, address FROM tokens
-         WHERE favorite = 1
-           OR address IN (SELECT json_extract(j.value, '$.token') FROM baskets, json_each(json_extract(baskets.config, '$.items')) j)
-           OR address IN (
-             SELECT a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a
-           )
-           OR address IN (SELECT DISTINCT asset_out FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL)
-         ORDER BY updated_at ASC LIMIT ?`,
-      )
-      .all(limit) as { chain: ChainKey; address: string }[];
   }
 
   // ---------------- strategies ----------------

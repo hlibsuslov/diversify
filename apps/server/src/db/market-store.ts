@@ -1,9 +1,16 @@
 import { MAX_WATCHED_KEPT, normalizeAsset, type ChainKey, type WatchToken } from "@diversify/shared";
 import type { Store } from "./store.ts";
 
-/** What the market data service keeps besides the tokens' own figures: the owner's watchlist (more follows with the refresh). */
+export type TokenRef = Pick<WatchToken, "chain" | "address">;
+
+/** Tokens new to the catalog are looked for this often once every other was asked for (a page showing one comes first anyway). */
+const ALL_ASKED_MS = 10 * 60_000;
+
+/** What the market data service keeps besides the tokens' own figures: the owner's watchlist, and which tokens are due. */
 export class MarketStore {
   private readonly store: Store;
+  /** Until then no search for tokens never asked for: the last one found the end of them, and it reads the whole catalog. */
+  private allAskedUntil = 0;
 
   constructor(store: Store) {
     this.store = store;
@@ -37,5 +44,65 @@ export class MarketStore {
 
   unwatch(chain: ChainKey, address: string): void {
     this.db.prepare("DELETE FROM watchlist WHERE chain = ? AND address = ?").run(chain, normalizeAsset(chain, address));
+  }
+
+  // ---------- what to refresh first ----------
+
+  /**
+   * The catalog's tokens the owner has a stake in: held (bought by a strategy), in a basket (items and their alternatives), followed
+   * (the watchlist and favorites). A token may be in several.
+   */
+  inUse(chains: readonly ChainKey[]): { held: TokenRef[]; baskets: TokenRef[]; followed: TokenRef[] } {
+    // From the few wanted addresses to the catalog, never a walk through the whole of it: this runs twice a minute on small machines.
+    const of = (wanted: string) =>
+      this.db
+        .prepare(
+          `WITH w AS (${wanted}) SELECT t.chain, t.address FROM w CROSS JOIN json_each(?) c CROSS JOIN tokens t
+           ON t.chain = c.value AND t.address = w.address AND (w.chain IS NULL OR w.chain = t.chain) ORDER BY t.chain, t.address`,
+        )
+        .all(JSON.stringify(chains))
+        .map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
+    return {
+      held: of(
+        "SELECT DISTINCT NULL AS chain, asset_out AS address FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL",
+      ),
+      baskets: of(
+        `SELECT NULL AS chain, json_extract(j.value, '$.token') AS address FROM baskets, json_each(json_extract(baskets.config, '$.items')) j
+         UNION SELECT NULL, a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a`,
+      ),
+      followed: of("SELECT chain, address FROM watchlist UNION SELECT chain, address FROM tokens WHERE favorite = 1"),
+    };
+  }
+
+  /** When DexScreener last answered for a token (ms); 0: never. */
+  dexCheckedAt(t: TokenRef): number {
+    return Number(this.db.prepare("SELECT dex_at FROM market_checks WHERE chain = ? AND address = ?").get(t.chain, t.address)?.dex_at ?? 0);
+  }
+
+  /** Tokens DexScreener was not asked for since `before` (ms): the never asked first, then the oldest. */
+  dexDue(chains: readonly ChainKey[], before: number, limit: number): TokenRef[] {
+    const refs = (sql: string, ...args: (string | number)[]) =>
+      this.db
+        .prepare(sql)
+        .all(JSON.stringify(chains), ...args)
+        .map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
+    const never =
+      Date.now() < this.allAskedUntil
+        ? []
+        : refs(
+            `SELECT chain, address FROM tokens WHERE chain IN (SELECT value FROM json_each(?))
+         AND NOT EXISTS (SELECT 1 FROM market_checks m WHERE m.chain = tokens.chain AND m.address = tokens.address) LIMIT ?`,
+            limit,
+          );
+    if (never.length === limit) return never;
+    if (never.length === 0 && Date.now() >= this.allAskedUntil) this.allAskedUntil = Date.now() + ALL_ASKED_MS;
+    return [
+      ...never,
+      ...refs(
+        "SELECT chain, address FROM market_checks WHERE chain IN (SELECT value FROM json_each(?)) AND dex_at <= ? ORDER BY dex_at LIMIT ?",
+        before,
+        limit - never.length,
+      ),
+    ];
   }
 }
