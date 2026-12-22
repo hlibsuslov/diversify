@@ -76,22 +76,32 @@ export function allocationFingerprint(store: Store, s: StrategyRow): string {
 }
 
 /** What a share waiting for its venue's smallest order depends on besides its token's weight. */
-export const holdTerms = (s: StrategyRow): string => `${s.primary?.walletId ?? s.walletId}:${s.unavailableFunds}`;
+const holdTerms = (s: StrategyRow): string => `${s.primary?.walletId ?? s.walletId}:${s.unavailableFunds}`;
+
+/** The weights the strategy's baskets give a token, each in its whole basket: a lane's plan has them scaled to its own chain. */
+const basketWeights = (store: Store, s: StrategyRow, key: string): number[] =>
+  basketIds(s).flatMap((id) => {
+    const basket = store.getBasket(id);
+    return basket?.items.filter((i) => tokenKey(itemChain(i, basket), i.token) === key).map((i) => i.weightBps) ?? [];
+  });
+
+/** What a batch writes down about the tokens whose money waits for their venue's smallest order (or waited, and is spent by it). */
+export function venueHoldsOf(store: Store, s: StrategyRow, tokens: string[]): StoredPlan["venueHolds"] {
+  if (tokens.length === 0) return undefined;
+  const weights = tokens.map((t): [string, number[]] => [tokenKey(s.chain, t), basketWeights(store, s, tokenKey(s.chain, t))]);
+  return { weights: Object.fromEntries(weights), terms: holdTerms(s) };
+}
 
 /**
- * Whether the batch kept the token's share for its venue's smallest order (ADR 0013) at the weight one of the strategy's baskets still
- * gives it. Such a share is gathered over many deposits and with catch-up off nothing would restore it, so an edit of the other weights
- * leaves it alone.
+ * Whether the batch kept the token's share for its venue's smallest order (ADR 0013) and the strategy's baskets still give the token
+ * the same weight. Such a share is gathered over many deposits and with catch-up off nothing would restore it, so an edit of the other
+ * weights leaves it alone.
  */
 function venueHoldStands(store: Store, s: StrategyRow, chain: ChainKey, token: string, plan: StoredPlan): boolean {
   if (plan.venueHolds?.terms !== holdTerms(s)) return false;
   const key = tokenKey(chain, token);
-  const leg = plan.legs?.find((l) => tokenKey(chain, l.basketToken ?? l.token) === key);
-  if (!leg || !plan.venueHolds.tokens.some((t) => tokenKey(chain, t) === key)) return false;
-  return basketIds(s).some((id) => {
-    const basket = store.getBasket(id);
-    return basket?.items.some((i) => tokenKey(itemChain(i, basket), i.token) === key && i.weightBps === leg.targetWeightBps) === true;
-  });
+  const planned = plan.venueHolds.weights?.[key];
+  return planned !== undefined && planned.length > 0 && planned.join() === basketWeights(store, s, key).join();
 }
 
 /** A token as one set holds it: its chain and its address, since an address means a token only on its chain. */

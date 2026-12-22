@@ -33,11 +33,13 @@ How the engine applies it:
 - **Known** means a measurement, or a refused buy of about this size or smaller under at least this strategy's limit, up to 24 h old. With
   neither, the slice is tried. A refusal for the share-price premium says nothing about the route.
 - **Kept while owed.** Through a rotation, as long as any of its baskets lists the token, and through an edit of the basket, as long as the
-  token's own weight stays. Another wallet or policy for unavailable funds frees it.
+  token's own weight in the whole basket stays, also while the buy it made up is unsigned. A token no basket lists any more frees its
+  money at once, an edit that lands while a batch is planned included. Another wallet or policy for unavailable funds frees it.
 - **It ends** when the money is enough, another route fills it, the venue is turned off, the strategy can't use the venue (it forwards only
   directly) or a cap of the owner's is under the minimum. When what is left of today's cap is under it, the buy waits for the next UTC day.
 - **Margin.** Planned from $1.05: the venue values the order by its own price, and other stablecoins are converted first. What a conversion
   gave back is bought from $1.02. A slice cut for a thin token (ADR 0004, 0008) is not cut below it.
+- Kept money counts towards the most tokens per batch: tokens over it wait for the next tick.
 - A buy still needs a fresh quote that passes every check.
 
 ## Consequences

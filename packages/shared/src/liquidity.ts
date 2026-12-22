@@ -191,7 +191,9 @@ export function ordinaryRouteFills(t: Tradability | null, buyUsd: number, limitP
     if (s.buy?.source === venue) {
       // A pool the venue only beat (tradability.ts keeps its answer) costs what it pays less than the venue does, for the same money.
       const pool = Math.max(0, ...s.alternatives.map((o) => (o.source !== venue && o.executable ? Number(o.amountOut ?? 0) : 0)));
-      return pool > 0 && (buyCostPct(s) ?? 0) + (1 - pool / Number(s.buy.amountOut)) * 100 <= limitPct;
+      const lessPct = pool > 0 ? (1 - pool / Number(s.buy.amountOut)) * 100 : Infinity;
+      if (lessPct > limitPct) return false;
+      return s.roundTripCostPct === null ? null : (buyCostPct(s) ?? 0) + lessPct <= limitPct;
     }
     const impactPct = s.buy?.priceImpactBps != null ? s.buy.priceImpactBps / 100 : null;
     if (impactPct !== null && impactPct > limitPct) return false;

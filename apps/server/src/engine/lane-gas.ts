@@ -9,7 +9,8 @@ export interface OriginGasDeps {
 
 /** What a lane transfer's transactions cost on the chain they leave, by our own estimate. */
 export interface OriginGas {
-  usd: number;
+  approvalUsd: number;
+  depositUsd: number;
   /** What one whole coin of the chain is worth, USD: above zero and read lately (limitValueUsd). */
   coinUsd: number;
   /** For how long that price still counts, ms. */
@@ -17,6 +18,16 @@ export interface OriginGas {
   /** The two transactions apart, in the coin's base units; the approval is 0 where the chain has none. */
   approval: bigint;
   deposit: bigint;
+}
+
+/**
+ * What the transactions of this quote cost. Relay leaves the approval out where the allowance is already there; the checks accept only
+ * a deposit, alone or after an approval, so anything else is counted with one and refused there.
+ */
+export function gasUsdOf(gas: OriginGas, quote: unknown): number {
+  const steps = (quote as { steps?: unknown } | null)?.steps;
+  const alone = Array.isArray(steps) && steps.length === 1 && (steps[0] as { id?: unknown } | null)?.id === "deposit";
+  return gas.depositUsd + (alone ? 0 : gas.approvalUsd);
 }
 
 /**
@@ -41,7 +52,8 @@ export async function originGas(deps: OriginGasDeps, chain: ChainKey, asset: str
     const coinUsd = await deps.prices.limitValueUsd(chain, NATIVE, coin);
     if (coinUsd === null || !(coinUsd > 0)) return null;
     return {
-      usd: (Number(deposit + approval) / Number(coin)) * coinUsd,
+      approvalUsd: (Number(approval) / Number(coin)) * coinUsd,
+      depositUsd: (Number(deposit) / Number(coin)) * coinUsd,
       coinUsd,
       priceLeftMs: deps.prices.limitGoodUntil(chain, NATIVE) - Date.now(),
       approval,

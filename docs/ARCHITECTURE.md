@@ -320,7 +320,7 @@ counts against the limit, and it never shrinks a leg below the smallest. With `m
 or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every
 token's weighted share, buys the legs worth their fee and leaves the others' money in the pot reserved for their token
 (`held`, like a token set aside under policy "keep"); a token the batch buys anyway takes its reserve along, and a reserve alone
-worth a buy is spent on the next tick. A pot in which no share is worth a buy waits whole. Economy asks for half of `maxFeePct`.
+worth a buy is spent on the next tick. A numeric `maxAssetsPerBuy` counts the tokens bought from reserves too. A pot in which no share is worth a buy waits whole. Economy asks for half of `maxFeePct`.
 A basket item's `alternatives` stand in for its token while that is set aside (the plan keeps the item, the buy is of the first
 alternative that isn't set aside; `params.basketToken` records the item). Outside the US session a strategy's stock legs
 are planned with the rest of the batch but may not start before the next open; a batch of stock legs only keeps

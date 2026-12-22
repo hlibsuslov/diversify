@@ -9,6 +9,24 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (moves between chains, after the last review)
+
+- A step working from an old reading of a move can't end it and give its money back once the deposit is signed or sent; a deposit that
+  reverted is never signed again after a crash; an approval whose order expired is no longer sent.
+- A payment Relay names counts only if the chain shows it came from Relay, after the move's deposit and in the right amount. Otherwise it
+  stays visible and the move asks you, so your own deposit is never taken for a refund.
+- A move whose transaction the network doesn't take within 30 minutes says so, and how to end it.
+- A quote without an approval is no longer refused for the approval's fee; the deposit list no longer fails on money that came back
+  thousands of times.
+
+### Fixed (money kept for a token)
+
+- A token taken out of a basket that a rotation doesn't use today can no longer be bought from money kept for it when the edit lands
+  while the batch is being planned; that money is free again at once.
+- "Most tokens per batch" counts the tokens bought from kept money too; those over it are bought in the next batches.
+- Money waiting for a venue's smallest order stays with its token when other weights change in a basket over several chains, and when
+  the buy it made up isn't signed yet.
+
 ### Changed (notifications)
 
 - **One pop-up per operation.** A deposit (several at once share one), a finished batch (what was bought, not each buy), money that

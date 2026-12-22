@@ -114,6 +114,25 @@ describe("a lane transfer", () => {
     expect(listBridgeOps(store())[0]?.plan.lane?.quote).toMatchObject({ costUsd: expect.closeTo(0.046, 5), costPct: expect.closeTo(0.2875, 3) });
   });
 
+  it("counts no approval when the quote has none: the allowance is there already", async () => {
+    gasUsd = 0.047; // with an approval too close to the limit (above); the deposit alone leaves room for twice its fee
+    const quote = relay.quote.bind(relay);
+    relay.quote = async (move) => {
+      const r = await quote(move);
+      return { ...r, quote: { ...r.quote, steps: r.quote.steps.filter((s) => s.id !== "approve") } };
+    };
+    store().db.prepare("DELETE FROM lane_approvals").run();
+    expect(await funder().tick()).toMatchObject([{ outcome: "proposed" }]);
+    const op = listBridgeOps(store())[0]!;
+    expect(op.plan.lane?.quote.networkFeeUsd).toBeLessThan(0.047);
+    // The owner's approval and the signature count the same: at a price where only the approval's gas would take it over, both pass.
+    gasUsd = 0.07;
+    const { chains, prices, bus } = w.rig.app;
+    await approveLaneProposal({ store: store(), config: { allowLive: true }, bus, chains, prices, now: () => clock }, op.id, op.planHash, "o", null);
+    const adapter = new RelayBridgeAdapter({ store: store(), chains, client: relay, prices, now: () => clock });
+    expect(await adapter.nextSourceTx(op, { source: w.eth.address, dest: w.bsc.address } as never)).toMatchObject({ label: "deposit" });
+  });
+
   it("asks for no quote while the network fee can't be read: unknown is not free", async () => {
     gasUsd = null;
     expect(await funder().tick()).toMatchObject([{ outcome: "waiting", reason: expect.stringMatching(/network fee.*can't be read/) }]);

@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
-import { getBridgeOp, listBridgeOps, type BridgeOpRow } from "../../src/db/bridge-store.ts";
+import { getBridgeOp, listBridgeOps, transitionBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { BridgeEngine } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
@@ -354,6 +354,65 @@ describe("the strategy's switch turned off at the last moment", () => {
     await engine.step(op(id));
     expect(op(id).sourceTxs.map((t) => t.signed.hash)).toEqual([eth.signed[0]!.signed.hash, "0xother"]);
     expect(eth.sent).not.toContain(eth.last().hash);
+  });
+
+  it("two engines on one database: one that read the row before the other signed and sent the deposit doesn't free its money", async () => {
+    const other = new Store(openDb(store().db.location()!));
+    try {
+      const id = await transfer();
+      await engine.step(op(id));
+      eth.confirm(eth.last().hash);
+      await engine.step(op(id)); // the approval is mined; nothing in flight
+      const stale = op(id);
+      await engine.step(stale); // the deposit is signed and sent
+      expect(op(id).sourceTxs.at(-1)).toMatchObject({ label: "deposit", state: "submitted" });
+      clock.now = stale.plan.lane!.quote.expiresAt * 1000;
+      await makeEngine(other).step(stale);
+      expect(op(id).state).toBe("SOURCE_SUBMITTED");
+      expect(held(id)).toBeGreaterThan(0);
+      expect(eth.labels()).toEqual(["approve", "deposit"]);
+    } finally {
+      closeDb(other.db);
+    }
+  });
+
+  it("a row that changed since it was read isn't moved on what it said, and money a transaction may take is never freed", async () => {
+    const stale = await heldDeposit();
+    const { id } = stale;
+    // The money may leave: whoever asks, and whatever row they saw.
+    expect(transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { state: "FAILED" })).toBeNull();
+    expect(transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { state: "FAILED" }, stale)).toBeNull();
+    transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { note: "waiting", nextCheckAt: 5 }); // no fact changed
+    expect(transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { note: "again" }, stale)).not.toBeNull();
+    const sourceTxs = stale.sourceTxs.map((t) => (t.label === "deposit" ? { ...t, state: "confirmed" as const } : t));
+    transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { sourceTxs });
+    expect(transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { state: "SOURCE_CONFIRMED" }, stale)).toBeNull();
+    expect(transitionBridgeOp(store(), id, ["SOURCE_SUBMITTED"], { state: "FAILED" }, op(id))).toBeNull();
+    expect(held(id)).toBeGreaterThan(0);
+  });
+
+  it("an approval signed and never sent is dropped, not sent, once its order has expired", async () => {
+    const id = await transfer();
+    eth.afterSign = () => store().updateSettings({ killSwitch: true });
+    await engine.step(op(id));
+    eth.afterSign = null;
+    store().updateSettings({ killSwitch: false });
+    expect(op(id).sourceTxs).toMatchObject([{ label: "approve", state: "signed" }]);
+    clock.now = op(id).plan.lane!.quote.expiresAt * 1000 + 10_000;
+    await engine.step(op(id));
+    expect(eth.sent).toEqual([]);
+    expect(op(id)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/^The approve was signed but never sent/) });
+    expect(held(id)).toBe(0);
+  });
+
+  it("nothing is signed when its order comes within a minute of its end while the chain answers", async () => {
+    relay.options = { ttlSec: 200 };
+    const id = await transfer();
+    eth.whileReading = () => {
+      clock.now += 150_000;
+    };
+    await engine.step(op(id));
+    expect(eth.signed).toEqual([]);
   });
 
   it("a crash while dropping leaves all of it or nothing, and a row half dropped by an older version ends, its money free", async () => {

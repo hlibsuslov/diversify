@@ -14,7 +14,7 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
-import { originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
+import { gasUsdOf, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
 import {
@@ -529,10 +529,11 @@ export class LaneFunder {
       // On paper the route model stands in for a quote that couldn't be read.
     }
     if (received) {
+      const gasUsd = gasUsdOf(gas, received.quote);
       const verdict = await verifyRelayQuote(received.quote, {
         ...move,
         maxFeePct: cc.maxBridgeFeePct,
-        ownGasUsd: gas.usd,
+        ownGasUsd: gasUsd,
         coinUsd: gas.coinUsd,
         now: Math.floor(this.now() / 1000),
       });
@@ -554,7 +555,7 @@ export class LaneFunder {
         return this.later(s, g, { reason: verdict.reason, wait }, "waiting", over ? OVER_LIMIT_WAIT_MS : undefined);
       }
       // It fits, but nothing would be signed: not started, or it would only wait for its quote to grow old, over and over.
-      if (move.originChain !== "solana" && verdict.networkFeeRoomUsd < gas.usd * signingRoom(source.chain)) {
+      if (move.originChain !== "solana" && verdict.networkFeeRoomUsd < gasUsd * signingRoom(source.chain)) {
         const figures = { haveUsd: usd, costUsd: verdict.costUsd, costPct: verdict.costPct, limitPct: cc.maxBridgeFeePct };
         const reason = "The network fee is too close to the bridge fee limit (Settings › Cross-chain) to be signed safely";
         return this.later(s, g, { reason, wait: waitRecord("fee", figures) }, "waiting", OVER_LIMIT_WAIT_MS);

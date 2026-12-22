@@ -68,9 +68,12 @@ export function releaseHeldDeposits(store: Store): number {
   });
 }
 
-/** The deposit rows of the transaction that paid a lane transfer are not deposits: they are marked ignored and name the transfer. */
-export function ignoreLanePayout(store: Store, walletId: string, asset: string, txHash: string, opId: string): void {
+/** The payment that ended a lane transfer is not a deposit: it is marked ignored and names the transfer. Another in the same transaction is one. */
+export function ignoreLanePayout(store: Store, walletId: string, asset: string, txHash: string, amount: bigint, opId: string): void {
   store.db
-    .prepare("UPDATE deposits SET status = 'ignored', note = ? WHERE wallet_id = ? AND asset = ? AND LOWER(tx_hash) = LOWER(?) AND status = 'pending'")
-    .run(`lane:${opId}`, walletId, asset, txHash);
+    .prepare(
+      `UPDATE deposits SET status = 'ignored', note = ? WHERE id =
+        (SELECT id FROM deposits WHERE wallet_id = ? AND asset = ? AND LOWER(tx_hash) = LOWER(?) AND amount = ? AND status = 'pending' ORDER BY log_index LIMIT 1)`,
+    )
+    .run(`lane:${opId}`, walletId, asset, txHash, amount.toString());
 }

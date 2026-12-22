@@ -1,5 +1,7 @@
 /** How a catalog row reads, as plain data (test/asset-catalog-model.test.ts). The ranking and its reasons come from the server. */
-import { type AssetCatalogRow, ownSizeUsd, type PlacementWhy } from "@diversify/shared";
+import { type AssetCatalogRow, ownSizeUsd, type PlacementWhy, type UnderlyingKey } from "@diversify/shared";
+import type { Locale } from "@/lib/i18n";
+import { UNDERLYINGS_UK } from "@/lib/i18n/underlyings";
 
 const DEFAULT_BUY_USD = 5;
 
@@ -36,7 +38,11 @@ export function minBuyShown(r: AssetCatalogRow, buyUsd: number): number | null {
   return min !== undefined && buyUsd < min ? min : null;
 }
 
-export function matchesSearch(r: AssetCatalogRow, search: string): boolean {
+/** What the row follows, in the panel's language; a company or a coin keeps the name it came with. */
+export const followsName = (r: Pick<AssetCatalogRow, "underlying" | "underlyingName">, locale: Locale): string =>
+  locale === "uk" && Object.hasOwn(UNDERLYINGS_UK, r.underlying) ? UNDERLYINGS_UK[r.underlying as UnderlyingKey] : r.underlyingName;
+
+export function matchesSearch(r: AssetCatalogRow, search: string, locale: Locale = "en"): boolean {
   const q = search.trim().toLowerCase();
-  return [r.ticker, r.name, r.underlyingName, rowOption(r)?.symbol ?? ""].some((s) => s.toLowerCase().includes(q));
+  return [r.ticker, r.name, r.underlyingName, followsName(r, locale), rowOption(r)?.symbol ?? ""].some((s) => s.toLowerCase().includes(q));
 }

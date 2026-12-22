@@ -34,10 +34,10 @@ import { sizeText } from "@/components/common/liquidity-chip-model";
 import { useAssetCatalog, usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatFeeUsd, formatPct, normalizeDecimal } from "@/lib/format";
-import { type Translate, useT } from "@/lib/i18n";
+import { type Locale, type Translate, useLocale, useT } from "@/lib/i18n";
 import { cn } from "cn";
 import { issuerName } from "@/lib/stocks";
-import { catalogCost, catalogStatus, defaultBuyUsd, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
+import { catalogCost, catalogStatus, defaultBuyUsd, followsName, matchesSearch, minBuyShown, rowOption } from "./asset-catalog-model";
 
 const ANYWHERE = "any";
 const PAGE = 20;
@@ -266,12 +266,12 @@ function Group({ title, hint, children }: { title: string; hint: string; childre
 const LINE =
   "flex w-full items-center gap-3 px-1 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary";
 
-const assetRowOf = (r: AssetCatalogRow): AssetRow => ({
+const assetRowOf = (r: AssetCatalogRow, locale: Locale): AssetRow => ({
   id: r.id,
   kind: r.kind,
   ...("query" in r.open ? { query: r.open.query } : { query: r.ticker, token: { chain: r.open.chain, address: r.open.token } }),
   ticker: r.ticker,
-  name: r.underlyingName,
+  name: followsName(r, locale),
   issuers: [],
   chains: [],
 });
@@ -279,6 +279,7 @@ const assetRowOf = (r: AssetCatalogRow): AssetRow => ({
 /** What it is, the engine's way to buy it, one buy's cost, and in one line whether this buy can happen. */
 function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow; buyUsd: number; onPick: (a: AssetRow) => void; kindLabel?: string }) {
   const t = useT();
+  const { locale } = useLocale();
   const option = rowOption(row);
   const cost = catalogCost(row);
   const status = catalogStatus(row);
@@ -286,7 +287,7 @@ function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow;
   const usd = sizeText(buyUsd);
   // A token is its own name; a fund or a share is what it follows.
   const named = row.instrument === "token" || row.kind === "stock";
-  const title = named ? row.ticker : row.underlyingName;
+  const title = named ? row.ticker : followsName(row, locale);
   const who = [named ? null : row.ticker, option && (issuerName(option.issuer) ?? option.symbol), option && chainName(option.chain)];
   const words =
     min !== null
@@ -312,7 +313,7 @@ function CatalogLine({ row, buyUsd, onPick, kindLabel }: { row: AssetCatalogRow;
 
   return (
     <li className="border-t border-border/70 first:border-t-0">
-      <button type="button" onClick={() => onPick(assetRowOf(row))} className={LINE}>
+      <button type="button" onClick={() => onPick(assetRowOf(row, locale))} className={LINE}>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
             {title}
@@ -424,12 +425,13 @@ function CryptoList({ onPick }: { onPick: (a: AssetRow) => void }) {
 /** Every kind at once: the catalog's funds and commodities with their prices, then shares and coins the lists have. */
 function SearchResults({ q, buyUsd, onPick }: { q: string; buyUsd: number; onPick: (a: AssetRow) => void }) {
   const t = useT();
+  const { locale } = useLocale();
   const commodities = useAssetCatalog({ kind: "commodity", buyUsd, limit: 50 });
   const funds = useAssetCatalog({ kind: "etf", buyUsd, limit: 50 });
   const leveraged = useAssetCatalog({ kind: "etf", theme: "leveraged", buyUsd, limit: 50 });
   const groups = useRepresentations(q);
   const coins = useCoins(q);
-  const priced = [commodities, funds, leveraged].flatMap((c) => c.data?.rows ?? []).filter((r) => matchesSearch(r, q));
+  const priced = [commodities, funds, leveraged].flatMap((c) => c.data?.rows ?? []).filter((r) => matchesSearch(r, q, locale));
   const known = new Set(priced.map((r) => r.ticker.toUpperCase()));
   const shares: AssetRow[] = (groups.data ?? [])
     .filter((g) => !known.has(g.underlying.toUpperCase()))

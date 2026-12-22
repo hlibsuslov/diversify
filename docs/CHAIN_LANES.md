@@ -460,16 +460,28 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
   cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
   is signed: FAILED, and its credits are open again in the same write. Signed transactions are stored before they are sent and re-sent,
-  never re-signed. A deposit that was signed and held back (a switch was off) is not sent for the first time within a minute of its
+  never re-signed. A transaction (the approval too) that was signed and held back (a switch was off) is not sent for the first time within a minute of its
   order's deadline: when no send was ever tried and the chain shows its nonce unused (or taken by another transaction) the transfer
   ends FAILED instead; one a send was tried for is followed as before. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning
   the feature off never strands money.
+  Every step that ends, frees or credits a transfer is written only if the row is still the one it was decided on (all but the note,
+  the error and the retry times), and FAILED, which opens the credits again, is refused while a signed, sent or mined transaction may
+  hold the money. A revert is stored in the write that ends the transfer, so it is never signed a second time.
+- **An EVM transaction nobody mines.** Signed with a fee ceiling, it can wait for ever if the network's price stays above it, and it
+  holds the wallet's nonce, its money and the deposits that land meanwhile. Nothing replaces it: a replacement is a second signature of
+  the same step, which money rule 1 forbids. After 30 minutes the transfer says so, is listed among the stuck operations and names the
+  way out: a transaction of the owner's own from that wallet with the same nonce and a higher fee, after which the stored one can never
+  land and the transfer ends with its money free. **Open, the owner's decision:** whether the engine may do that itself.
 - **Arrive.** Relay's status says what happened; it is believed when the monitor has recorded the money: a fill on the destination
   wallet (at least the order's floor) is credited there, a refund on the source wallet is credited back as owed to the same lane.
   One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. The order Relay builds also
   names a refund on the destination chain (to the destination wallet, in its coin: every recorded quote has it, so quotes with it are
   not refused); money that lands there is credited as an arrival, without the fill's floor. A payout is never more than the transfer
-  could pay (a fill: the quote and 1%; a refund: what was sent), and one transaction pays one transfer. Status `failure` without a
+  could pay (a fill: the quote and 1%; a refund: what was sent) nor, for a refund, less than 90% of it (Relay keeps only the refund's gas;
+  the 90% is a guess on the safe side), and one transaction pays one transfer. The payment itself has to be Relay's by our own scan: sent
+  by one of its pinned solvers, routers, depository or vault (`RELAY_PAYERS`, from `/chains`, read 2026-12-22) and no earlier than the
+  transfer's deposit. Anything else may be the owner's own deposit: it stays held and listed, and the owner says which it is. A solver
+  address Relay adds later stops transfers the same way until it is pinned. Status `failure` without a
   refund, a fill below the floor, or a payout above its ceiling, and no fill or refund by the deadline (6 h) stop the transfer for
   the owner (`RECOVERY_REQUIRED`).
 - **The owner settles a stopped transfer** (`POST /api/crosschain/bridges/:id/resolve`, owner session only, never a key): `arrived` or
