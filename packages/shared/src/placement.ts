@@ -449,6 +449,8 @@ export const PlacementOption = RankedPlacement.extend({
   premiumPct: z.number().nullable(),
   /** The smallest order of a venue it needs here; null when none is known, that venue is off, or a pool route was measured to fill it. */
   minBuy: MinBuy.nullable(),
+  /** Missing from its issuer's list for two whole reads (StockInfo.unlistedSince). A notice, not a rule. */
+  unlisted: z.boolean().default(false),
   /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
   betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
   /** Waits for a measurement, and its place in the queue (1 is next). */

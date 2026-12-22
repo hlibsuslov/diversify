@@ -308,6 +308,10 @@ export const StockInfo = z.object({
    * stays in raw units; displays may apply it.
    */
   multiplier: z.number().nullable(),
+  /** Missing from two whole reads of its issuer's list, since the first of them. A notice only: it is bought as before. */
+  unlistedSince: Iso.optional(),
+  /** With it: the address the issuer's list has for the same share now. Never taken by itself: a tampered list looks the same. */
+  movedTo: z.string().optional(),
   /** Last reference price of the underlying share, USD (provider API). */
   referencePriceUsd: z.number().nullable(),
   referenceAt: Iso.nullable(),

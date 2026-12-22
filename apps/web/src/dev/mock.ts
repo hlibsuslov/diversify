@@ -80,6 +80,9 @@ import {
   LiquidityRequest,
   liquidityProfile,
   PlacementRequest,
+  CATALOG_SOURCE_NAME,
+  CatalogSource,
+  type ProviderStatus,
   AssetCatalogQuery,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
@@ -477,6 +480,28 @@ route("GET", "/overview", () => {
 // ?mock=books: a mismatch and operations that need the owner.
 const books = seed.buildBooks(flags.has("books") ? db.strategies[0] : undefined);
 route("GET", "/diagnostics/books", () => books);
+// ?mock=old-sources: xStocks' list stopped answering three days ago, and a token of Ondo's left its list.
+const oldSources = flags.has("old-sources");
+if (oldSources) {
+  const gone = db.tokens.find((x) => x.stock?.provider === "ondo");
+  if (gone?.stock) Object.assign(gone.stock, { unlistedSince: new Date(Date.now() - 2 * 86_400_000).toISOString(), movedTo: `0x${"7a".repeat(20)}` });
+}
+route("GET", "/diagnostics/providers", (): ProviderStatus[] =>
+  CatalogSource.options.map((id) => {
+    const old = oldSources && id === "xstocks";
+    return {
+      id,
+      kind: "catalog",
+      label: CATALOG_SOURCE_NAME[id],
+      configured: true,
+      state: old ? "degraded" : "healthy",
+      consecutiveFailures: old ? 9 : 0,
+      lastError: old ? "the list has only 512 of 4694 known tokens" : null,
+      lastSuccessAt: new Date(Date.now() - (old ? 76 : 5) * 3_600_000).toISOString(),
+      openUntil: old ? new Date(Date.now() + 2 * 3_600_000).toISOString() : null,
+    };
+  }),
+);
 route("POST", "/diagnostics/reconciliation/repair", ({ body }) => {
   const ids = new Set(body.executionIds as string[]);
   books.stuck = books.stuck.filter((s) => !ids.has(s.id));

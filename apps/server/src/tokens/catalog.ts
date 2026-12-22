@@ -1,4 +1,6 @@
 import {
+  type CatalogSource,
+  CATALOG_SOURCE_NAME,
   isLookalike,
   CHAINS,
   COMMODITY_TOKENS,
@@ -8,6 +10,7 @@ import {
   type ChainKey,
   type MarketQuote,
   type PricingPolicy,
+  type ProviderStatus,
   type StockProvider,
   type Token,
   type TokenMarket,
@@ -20,7 +23,7 @@ import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
-import { FundDirectory } from "./funds.ts";
+import { FUNDS_RETRY_MS, FUNDS_TTL_MS, FundDirectory } from "./funds.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
@@ -48,6 +51,13 @@ const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
 const STOCKS_TRIED_KEY = "tokens.stocksTriedAt";
 const STOCK_SOURCES = ["xstocks", "ondo", "bstocks"] as const satisfies readonly StockProvider[];
 type StockSource = (typeof STOCK_SOURCES)[number];
+/** A list with less than this part of the issuer's known tokens is a cut one: what it lacks says nothing. */
+const MIN_LISTED = 0.9;
+/** Tokens one whole read lacked, and since when. Missing again this much later, a token is told to be off the list. */
+const MISSED_KEY = "tokens.stocksMissed";
+const MISSED_AGAIN_MS = 3_600_000;
+/** A source is old when its last good read is this many times its own pace ago. */
+const OLD_AFTER = 2;
 /** xStocks symbols one sync may newly read as "only taken back": 10 were in all on 2026-12-22, and they come a few at a time. */
 const MAX_NEWLY_CLOSED = 20;
 /** How CoinGecko's id names each issuer's tokens: all 4,068 stock tokens it lists have it, and no list of an issuer writes it (read 2026-12-22). */
@@ -126,6 +136,55 @@ export class TokenCatalog {
     await this.addPinnedCommodities();
     await this.refreshFunds();
     await this.syncRanks({ now: true });
+    this.checkSources();
+  }
+
+  /** The lists the catalog is built from: when each was last read whole, what failed since, and when it is asked again. */
+  sources(): ProviderStatus[] {
+    if (!RANKED_CHAINS.some((c) => this.chains.enabled(c))) return [];
+    const configured = this.store.getSettings().marketData.tokenLists;
+    const synced = this.stocksSynced();
+    const stocksTried = this.store.getKv<string>(STOCKS_TRIED_KEY);
+    const stocks = STOCK_SOURCES.filter((s) => s !== "bstocks" || (this.chains.enabled("bsc") && BSTOCKS_LIST_URL));
+    const list: { id: CatalogSource; good: string | null; ttl: number; retryAt: number | null }[] = [
+      { id: "coingecko", good: this.store.getKv<string>(RANKS_SYNCED_KEY), ttl: this.ranksTtlMs, retryAt: this.tries.retryAt("coingecko") },
+      ...stocks.map((id) => ({
+        id,
+        good: synced[id] ?? null,
+        ttl: this.ranksTtlMs,
+        retryAt: stocksTried ? Date.parse(stocksTried) + STOCKS_RETRY_MS : null,
+      })),
+      { id: "funds", good: this.funds.readAt(), ttl: FUNDS_TTL_MS, retryAt: Date.parse(this.tries.get("funds").triedAt ?? "") + FUNDS_RETRY_MS },
+    ];
+    return list.map(({ id, good, ttl, retryAt }) => {
+      const t = this.tries.get(id);
+      const old = good === null || Date.now() - Date.parse(good) > OLD_AFTER * ttl;
+      return {
+        id,
+        kind: "catalog" as const,
+        label: CATALOG_SOURCE_NAME[id],
+        configured,
+        state: !configured ? ("disabled" as const) : old ? ("degraded" as const) : ("healthy" as const),
+        consecutiveFailures: t.failures,
+        lastError: t.error,
+        lastSuccessAt: good,
+        openUntil: t.failures > 0 && retryAt ? new Date(retryAt).toISOString() : null,
+      };
+    });
+  }
+
+  /** One warning when a list gets old, however often it fails after that. */
+  checkSources(): void {
+    for (const s of this.sources()) {
+      const old = s.state === "degraded" && s.consecutiveFailures > 0;
+      // A list never read yet: its first failure is a normal start, tried again soon.
+      const state = !old ? null : (s.lastSuccessAt ?? (s.consecutiveFailures > 1 ? "never" : null));
+      if (!this.tries.tell(`old:${s.id}`, state)) continue;
+      const text = s.lastSuccessAt
+        ? `The list of ${s.label} was not read whole since ${s.lastSuccessAt.slice(0, 16).replace("T", " ")} UTC, the last copy stays in use: ${s.lastError}`
+        : `The list of ${s.label} was not read yet: ${s.lastError}`;
+      this.bus.log("warn", "tokens.sources", text, { source: s.id });
+    }
   }
 
   async syncLists(chain?: ChainKey): Promise<number> {
@@ -215,11 +274,12 @@ export class TokenCatalog {
    * is corrected.
    */
   async syncStocks(sources: readonly StockSource[] = STOCK_SOURCES): Promise<number> {
-    const failed = new Set<StockSource>();
-    const read = async (source: StockSource, fetch: (o: { onError: () => void }) => Promise<StockSeed[]>): Promise<StockSeed[]> => {
+    const failed = new Map<StockSource, string>();
+    const fail = (source: StockSource, why: string) => void failed.set(source, failed.get(source) ?? why);
+    const read = async (source: StockSource, fetch: (o: { onError: (why: string) => void }) => Promise<StockSeed[]>): Promise<StockSeed[]> => {
       if (!sources.includes(source)) return [];
-      const seeds = await fetch({ onError: () => failed.add(source) }).catch(() => []);
-      if (seeds.length === 0) failed.add(source);
+      const seeds = await fetch({ onError: (why) => fail(source, why) }).catch(() => []);
+      if (seeds.length === 0) fail(source, "the list came empty");
       return seeds;
     };
     // bStocks are on BNB Chain only: no request to Binance's list when it is off.
@@ -241,18 +301,22 @@ export class TokenCatalog {
     }
     for (const s of listed) note(symbolKey(s), s.address);
     const refused: string[] = [];
+    const refusedSeeds: StockSeed[] = [];
     const seeds = listed.filter((s) => {
       const why = this.refusal(s, addresses, shares);
-      if (why) refused.push(`${s.symbol} at ${s.address} on ${CHAINS[s.chain].name} (${why})`);
+      if (why) {
+        refused.push(`${s.symbol} at ${s.address} on ${CHAINS[s.chain].name} (${why})`);
+        refusedSeeds.push(s);
+      }
       return why === null;
     });
-    if (refused.length > 0)
+    if (this.tries.tell(`refused:${sources.join()}`, refused.join(";") || null))
       this.bus.log("warn", "tokens.stocks", `${refused.length} entries of the issuers' lists not taken: ${refused.slice(0, 10).join("; ")}`, { refused });
     const newlyClosed = new Set(
       seeds.filter((s) => s.stock.haltDoubt === "redeem_only" && !this.store.getToken(s.chain, s.address)?.stock?.halted).map((s) => s.symbol),
     );
     const believed = newlyClosed.size <= MAX_NEWLY_CLOSED;
-    if (!believed)
+    if (this.tries.tell("closed", believed ? null : [...newlyClosed].sort().join()))
       this.bus.log("warn", "tokens.stocks", `xStocks' list says ${newlyClosed.size} tokens more are only taken back: not believed, they stay as they were`);
     const { decimals: onChain, unread } = await this.readDecimals(seeds);
     this.store.transaction(() => {
@@ -262,7 +326,7 @@ export class TokenCatalog {
         const known = this.store.getToken(s.chain, address);
         const decimals = read ?? s.decimals ?? known?.decimals;
         if (decimals === undefined) {
-          failed.add(s.stock.provider as StockSource);
+          fail(s.stock.provider as StockSource, `the decimals of ${s.symbol} on ${CHAINS[s.chain].name} could not be read`);
           continue;
         }
         if (s.stock.shareUnread && !known?.stock) continue;
@@ -273,6 +337,13 @@ export class TokenCatalog {
             "tokens.stocks",
             `${s.symbol} on ${CHAINS[s.chain].name}: decimals corrected from ${known.decimals} to ${read}, as the chain says`,
           );
+        }
+        // Its own issuer renamed it (same address): the share price and multiplier are asked by this symbol. A symbol another token has stays its.
+        const own = known?.stock?.provider === s.stock.provider && s.source === s.stock.provider;
+        if (known && own && (known.symbol !== s.symbol || known.name !== s.name) && addresses.get(symbolKey(s))!.size === 1) {
+          this.store.renameToken(s.chain, address, s.symbol, s.name);
+          if (known.symbol !== s.symbol)
+            this.bus.log("info", "tokens.stocks", `${known.symbol} on ${CHAINS[s.chain].name} is called ${s.symbol} by its issuer now`, { address });
         }
         if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...new Set([...s.tags, "stock", s.stock.provider])] })) added++;
         const prev = this.store.getToken(s.chain, address)?.stock;
@@ -294,11 +365,59 @@ export class TokenCatalog {
       }
     });
     this.funds.classify();
-    const whole = unread.length === 0 ? sources.filter((s) => !failed.has(s)) : [];
+    const stored = this.store.stockTokens().filter((t) => this.chains.enabled(t.chain) && !t.stock!.unlistedSince);
+    const inLists = new Set(listed.map((s) => `${s.chain}:${s.address}`));
+    for (const source of sources) {
+      const known = stored.filter((t) => t.stock!.provider === source);
+      const still = known.filter((t) => inLists.has(`${t.chain}:${t.address}`)).length;
+      if (still < known.length * MIN_LISTED) fail(source, `the list has only ${still} of ${known.length} known tokens`);
+    }
+    for (const chain of unread) for (const s of sources) fail(s, `decimals on ${CHAINS[chain].name} could not be read`);
+    const whole = sources.filter((s) => !failed.has(s));
+    for (const s of sources) {
+      const why = failed.get(s);
+      if (why === undefined) this.tries.good(s);
+      else this.tries.failed(s, why);
+    }
+    this.noteUnlisted(whole, inLists, refusedSeeds);
     const at = new Date().toISOString();
     if (whole.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, { ...this.stocksSynced(), ...Object.fromEntries(whole.map((s) => [s, at])) });
     this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });
     return added;
+  }
+
+  /**
+   * Marks the tokens two whole reads of their issuer's list lacked, and says so once. Nothing about buying changes: whether that is a
+   * reason to stop is the owner's to say. Back on the list, syncStocks writes the token without the mark.
+   */
+  private noteUnlisted(whole: readonly StockSource[], inLists: ReadonlySet<string>, refused: readonly StockSeed[]): void {
+    const missed = this.store.getKv<Record<string, string>>(MISSED_KEY) ?? {};
+    const now = new Date().toISOString();
+    const gone: string[] = [];
+    for (const t of this.store.stockTokens()) {
+      const stock = t.stock!;
+      const key = `${t.chain}:${t.address}`;
+      if (!whole.includes(stock.provider as StockSource) || !this.chains.enabled(t.chain)) continue;
+      if (inLists.has(key)) {
+        delete missed[key];
+        continue;
+      }
+      const since = missed[key] ?? now;
+      missed[key] = since;
+      if (Date.now() - Date.parse(since) < MISSED_AGAIN_MS) continue;
+      const share = shareKey({ ...t, stock });
+      const movedTo = refused.find(
+        (s) => s.chain === t.chain && s.stock.provider === stock.provider && (s.symbol === t.symbol || (share !== null && shareKey(s) === share)),
+      )?.address;
+      if (stock.unlistedSince && stock.movedTo === movedTo) continue;
+      const { movedTo: _, ...rest } = stock;
+      this.store.setTokenStock(t.chain, t.address, { ...rest, unlistedSince: since, ...(movedTo ? { movedTo } : {}) });
+      const where = `${t.symbol} on ${CHAINS[t.chain].name}`;
+      gone.push(movedTo ? `${where}: the list has ${movedTo} now` : where);
+    }
+    this.store.setKv(MISSED_KEY, missed);
+    if (gone.length > 0)
+      this.bus.log("warn", "tokens.stocks", `Not on the issuer's list any more, still bought where a basket has it: ${gone.slice(0, 10).join("; ")}`, { gone });
   }
 
   /**
@@ -333,8 +452,9 @@ export class TokenCatalog {
           return d?.rows ?? null;
         }));
       if (!top) {
+        const again = this.tries.get("coingecko").failures > 0;
         this.tries.failed("coingecko", errors.join("; ") || "no data");
-        this.bus.log("warn", "tokens.ranks", `Market-cap ranks not updated, keeping the previous ones: ${errors.join("; ") || "no data"}`);
+        this.bus.log(again ? "info" : "warn", "tokens.ranks", `Market-cap ranks not updated, keeping the previous ones: ${errors.join("; ") || "no data"}`);
         return 0;
       }
       const wanted = top.filter((r) => r.address !== NATIVE && chains.includes(r.chain));
@@ -350,8 +470,9 @@ export class TokenCatalog {
       this.bus.log("info", "tokens.ranks", `Market-cap ranks: ${ranked} tokens ranked, ${added} added from on-chain data`, { ranked, added });
       return ranked;
     } catch (err) {
+      const again = this.tries.get("coingecko").failures > 0;
       this.tries.failed("coingecko", errorMessage(err));
-      this.bus.log("warn", "tokens.ranks", `Market-cap ranks failed, keeping the previous ones: ${errorMessage(err)}`);
+      this.bus.log(again ? "info" : "warn", "tokens.ranks", `Market-cap ranks failed, keeping the previous ones: ${errorMessage(err)}`);
       return 0;
     }
   }

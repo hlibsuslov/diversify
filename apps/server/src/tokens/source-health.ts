@@ -9,6 +9,7 @@ export interface SourceTry {
 }
 
 const KEY = "tokens.sourceTries";
+const TOLD_KEY = "tokens.told";
 
 /** The failed tries of each catalog source, kept across restarts. When it was last read whole is each source's own date. */
 export class SourceTries {
@@ -33,6 +34,15 @@ export class SourceTries {
   failed(id: CatalogSource, error: string): void {
     const t: SourceTry = { triedAt: new Date().toISOString(), failures: this.get(id).failures + 1, error: error.slice(0, 300) };
     this.store.setKv(KEY, { ...this.all(), [id]: t });
+  }
+
+  /** True once per state of `key`: a list read every day must not repeat the same warning every day. Null: nothing to tell now. */
+  tell(key: string, state: string | null): boolean {
+    const told = this.store.getKv<Record<string, string>>(TOLD_KEY) ?? {};
+    if ((told[key] ?? null) === state) return false;
+    const { [key]: _, ...rest } = told;
+    this.store.setKv(TOLD_KEY, state === null ? rest : { ...rest, [key]: state });
+    return state !== null;
   }
 
   /** When a source that failed may be asked again (ms); null after a good read. `now`: a person asked, or the server just started. */

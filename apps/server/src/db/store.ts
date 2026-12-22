@@ -255,6 +255,10 @@ export class Store {
       .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
     return false;
   }
+  /** Only for a token's own issuer, at its own address. */
+  renameToken(chain: ChainKey, address: string, symbol: string, name: string): void {
+    this.db.prepare("UPDATE tokens SET symbol = ?, name = ?, updated_at = ? WHERE chain = ? AND address = ?").run(symbol, name, now(), chain, address);
+  }
   /** Only for decimals read on chain: amounts are stored raw, so this changes how they are counted, not what is held. */
   setTokenDecimals(chain: ChainKey, address: string, decimals: number): void {
     this.db.prepare("UPDATE tokens SET decimals = ?, updated_at = ? WHERE chain = ? AND address = ?").run(decimals, now(), chain, address);

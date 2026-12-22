@@ -38,6 +38,7 @@ const option = (over: Partial<PlacementOption> = {}): PlacementOption => ({
   premiumPct: null,
   minBuy: null,
   betterVenue: null,
+  unlisted: false,
   queued: false,
   position: null,
   ...over,
@@ -84,6 +85,7 @@ describe("state", () => {
 describe("note", () => {
   it("says a premium past the noise and a venue that is off, else nothing", () => {
     expect(noteText(option({ premiumPct: 0.1 }), t)).toBeNull();
+    expect(noteText(option({ unlisted: true }), t)).toBe("Not on the issuer's list any more");
     expect(noteText(option({ premiumPct: 1.24 }), t)).toBe("+1.2% vs the share price");
     expect(noteText(option({ betterVenue: { venue: "kyberswap", gainPct: 1.5 } }), t)).toBe("KyberSwap, off here, pays 1.5% more");
     expect(noteText(option({ betterVenue: { venue: "jupiter-order", gainPct: null } }), t)).toBe("Only JupiterZ quotes it, and it is off here");

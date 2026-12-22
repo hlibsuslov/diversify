@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ChainComparison } from "@/components/common/chain-comparison";
+import { OldSources } from "@/components/common/catalog-sources";
 import { ErrorState, LoadingRows } from "@/components/common/states";
 import { costWithPct, noneText, optionWho, PREMIUM_SHOWN_PCT } from "@/components/common/chain-comparison-model";
 import { sizeText } from "@/components/common/liquidity-chip-model";
@@ -167,6 +168,7 @@ function AssetList({ kind, search, onSearch, buy, onBuy, onPick }: ListProps) {
           <Input id="finder-list-buy" inputMode="decimal" value={buy} onChange={(e) => onBuy(e.target.value)} className="tabular-nums" />
         </Field>
       </div>
+      <OldSources {...(q.length < 2 && { kind })} />
       {q.length >= 2 ? (
         <SearchResults q={q} buyUsd={buyUsd} onPick={onPick} />
       ) : kind === "crypto" ? (

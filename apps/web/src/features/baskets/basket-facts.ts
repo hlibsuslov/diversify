@@ -3,8 +3,9 @@ import { usesBasket } from "./basket-liquidity";
 
 export type ProfileView = Pick<LiquidityAnswer["profiles"][number], "chain" | "token" | "grade" | "buyCostPct">;
 
-/** halted and no_market: it can't be bought. costly: it can, at a price worth knowing. */
-export type AssetIssue = "halted" | "no_market" | "costly";
+/** halted and no_market: it can't be bought. unlisted (gone from its issuer's list) and costly: it can, and it is worth knowing. */
+export type AssetIssue = "halted" | "no_market" | "unlisted" | "costly";
+export const isWarning = (issue: AssetIssue) => issue === "costly" || issue === "unlisted";
 
 export interface AssetFact {
   chain: ChainKey;
@@ -19,8 +20,8 @@ export interface AssetFact {
   issue: AssetIssue | null;
 }
 
-const WORST_FIRST: Record<AssetIssue, number> = { halted: 0, no_market: 1, costly: 2 };
-const rank = (a: AssetFact) => (a.issue ? WORST_FIRST[a.issue] : 3);
+const WORST_FIRST: Record<AssetIssue, number> = { halted: 0, no_market: 1, unlisted: 2, costly: 3 };
+const rank = (a: AssetFact) => (a.issue ? WORST_FIRST[a.issue] : 4);
 const key = (chain: ChainKey, address: string) => `${chain}:${address.toLowerCase()}`;
 
 /** What the table says about a basket: its assets (what is wrong first, then by share) and the chains they are on. */
@@ -32,7 +33,15 @@ export function basketFacts(basket: Basket, tokens: readonly Token[], profiles: 
       const chain = itemChain(item, basket);
       const token = meta.get(key(chain, item.token));
       const profile = measured.get(key(chain, item.token));
-      const issue: AssetIssue | null = token?.stock?.halted ? "halted" : profile?.grade === "none" ? "no_market" : profile?.grade === "thin" ? "costly" : null;
+      const issue: AssetIssue | null = token?.stock?.halted
+        ? "halted"
+        : profile?.grade === "none"
+          ? "no_market"
+          : token?.stock?.unlistedSince
+            ? "unlisted"
+            : profile?.grade === "thin"
+              ? "costly"
+              : null;
       return {
         chain,
         address: item.token,

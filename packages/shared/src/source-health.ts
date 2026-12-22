@@ -4,6 +4,14 @@ import { z } from "zod";
 export const CatalogSource = z.enum(["coingecko", "xstocks", "ondo", "bstocks", "funds"]);
 export type CatalogSource = z.infer<typeof CatalogSource>;
 
+export const CATALOG_SOURCE_NAME: Record<CatalogSource, string> = {
+  coingecko: "CoinGecko",
+  xstocks: "xStocks",
+  ondo: "Ondo",
+  bstocks: "bStocks",
+  funds: "Nasdaq Trader",
+};
+
 /**
  * How long a source that failed is left alone: 5 minutes, doubling to 6 hours. Soon after the first failure (a 429, a timeout), and
  * rarely while it stays down: one CoinGecko try is five requests and 4 MB.

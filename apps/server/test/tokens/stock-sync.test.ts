@@ -71,7 +71,7 @@ afterEach(() => {
 const at = (n: number) => store.getToken("ethereum", addr(n));
 const halted = () => store.stockTokens().filter((t) => t.stock!.halted).length;
 const warnings = () =>
-  (store.db.prepare("SELECT message FROM events WHERE level = 'warn' AND type = 'tokens.stocks'").all() as { message: string }[]).map((r) => r.message);
+  (store.db.prepare("SELECT message FROM events WHERE level = 'warn' AND type LIKE 'tokens.%'").all() as { message: string }[]).map((r) => r.message);
 const coin = (n: number, symbol: string, source = "test", verified = true) =>
   store.upsertTokenSeed({ chain: "ethereum", address: addr(n), symbol, name: symbol, decimals: 18, logoUrl: null, source, verified, tags: [] });
 
@@ -262,5 +262,89 @@ describe("a list that is missing or cut", () => {
     lists.v2 = whole.slice(50);
     await catalog.syncStocks();
     expect(stocks()).toEqual(before);
+  });
+});
+
+describe("each list's health", () => {
+  const hours = (n: number) => vi.setSystemTime(Date.now() + n * HOUR);
+  const of = (id: string) => catalog.sources().find((s) => s.id === id)!;
+  const read = async (n: number) => {
+    hours(n);
+    await catalog.refreshStocks();
+    catalog.checkSources();
+  };
+
+  it("says when each was last read whole, what failed and when it is asked again; warns once when it is old, and once more only after it recovered", async () => {
+    await catalog.refreshStocks(true);
+    const good = new Date().toISOString();
+    expect(of("xstocks")).toMatchObject({ kind: "catalog", state: "healthy", lastSuccessAt: good, consecutiveFailures: 0, lastError: null });
+    const nodes = lists.v1;
+    lists.v1 = null;
+    await read(25);
+    expect(of("xstocks")).toMatchObject({ state: "healthy", lastSuccessAt: good, consecutiveFailures: 1, lastError: expect.stringMatching(/xstocks.*503/) });
+    expect(of("xstocks").openUntil).toBe(new Date(Date.now() + 6 * HOUR).toISOString());
+    expect(warnings()).toEqual([]);
+    for (let i = 0; i < 6; i++) await read(7);
+    expect(of("xstocks").state).toBe("degraded");
+    expect(of("ondo").state).toBe("healthy");
+    expect(warnings().filter((w) => /xStocks/.test(w))).toHaveLength(1);
+    lists.v1 = nodes;
+    await read(7);
+    expect(of("xstocks")).toMatchObject({ state: "healthy", consecutiveFailures: 0, lastError: null, openUntil: null });
+    lists.v1 = null;
+    for (let i = 0; i < 10; i++) await read(7);
+    expect(warnings().filter((w) => /xStocks/.test(w))).toHaveLength(2);
+  });
+
+  it("is not whole when it lost more than a tenth of the issuer's tokens", async () => {
+    await catalog.refreshStocks(true);
+    lists.v1 = many().slice(10);
+    await read(25);
+    expect(of("xstocks")).toMatchObject({ consecutiveFailures: 1, lastError: expect.stringMatching(/only 50 of 60/) });
+    await read(25);
+    expect(at(100)?.stock?.unlistedSince).toBeUndefined();
+  });
+});
+
+describe("a token its issuer changed", () => {
+  const next = async (nodes: Node[], hours = 25) => {
+    vi.setSystemTime(Date.now() + hours * HOUR);
+    lists.v1 = nodes;
+    lists.v2 = nodes.map((n) => listing(n.symbol));
+    await catalog.syncStocks();
+  };
+
+  it("renamed at the same address: the new symbol and name are taken, from its own issuer only", async () => {
+    coin(103, "T3x", "jupiter");
+    await catalog.syncStocks();
+    await next([share("T0rx", 100, { name: "Renamed" }), ...many().slice(1)]);
+    expect(at(100)).toMatchObject({ symbol: "T0rx", name: "Renamed" });
+    // Another token's name is not taken: two tokens would read as one.
+    await next([share("T1x", 100), ...many().slice(1)]);
+    expect(at(100)?.symbol).toBe("T0rx");
+  });
+
+  it("gone from two whole lists: marked, and told once; back on the list it is unmarked", async () => {
+    await catalog.syncStocks();
+    await next(many().slice(1));
+    expect(at(100)?.stock?.unlistedSince).toBeUndefined();
+    await next(many().slice(1), 0.1); // the same list read again at once is not a second answer
+    expect(at(100)?.stock?.unlistedSince).toBeUndefined();
+    await next(many().slice(1));
+    expect(at(100)?.stock).toMatchObject({ unlistedSince: expect.stringMatching(/^2026-12-23T11:00/), halted: false });
+    await next(many().slice(1));
+    expect(warnings().filter((w) => /T0x on Ethereum/.test(w))).toHaveLength(1);
+    await next(many());
+    expect(at(100)?.stock?.unlistedSince).toBeUndefined();
+  });
+
+  it("moved to another address: the new one is not taken, and the notice names it", async () => {
+    await catalog.syncStocks();
+    const moved = [share("T0x", 700, { underlyingIsin: at(100)!.stock!.underlyingIsin }), ...many().slice(1)];
+    for (let i = 0; i < 3; i++) await next(moved);
+    expect(at(700)).toBeNull();
+    expect(at(100)?.stock).toMatchObject({ movedTo: addr(700) });
+    expect(warnings().filter((w) => new RegExp(`T0x on Ethereum.*${addr(700)}`).test(w))).toHaveLength(1);
+    expect(warnings().filter((w) => /entries of the issuers' lists/.test(w))).toHaveLength(1);
   });
 });

@@ -58,7 +58,7 @@ export function stateText(o: PlacementOption, best: PlacementOption | undefined,
 
 /** What a stock's price or a venue that is off adds, only when it can change the choice; null for most options. */
 export function noteText(o: PlacementOption, t: Translate): string | null {
-  const parts: string[] = [];
+  const parts: string[] = o.unlisted ? [t("compare.unlisted")] : [];
   if (o.premiumPct !== null && Math.abs(o.premiumPct) >= PREMIUM_SHOWN_PCT)
     parts.push(t("compare.premium", { pct: formatPct(o.premiumPct, { sign: true, digits: 1 }) }));
   if (o.betterVenue) {
