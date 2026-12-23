@@ -1,14 +1,21 @@
 import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 
-const DEFAULT_URL = "http://127.0.0.1:8787";
+export const DEFAULT_URL = "http://127.0.0.1:8787";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface ClientConfig {
   baseUrl: string;
-  apiKey: string;
+  /** An API key; or `session`, the owner's own sign-in (the CLI after `diversify login`); or neither, for an engine without sign-in. */
+  apiKey?: string;
+  session?: string;
+  userAgent?: string;
   timeoutMs?: number;
 }
+
+/** What a request is sent with: it decides what a refusal means and what to do about it. */
+type Credential = "key" | "session" | "none";
 
 export class ConfigError extends Error {
   /** The key is missing, or another setting is wrong. */
@@ -31,7 +38,7 @@ const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
 export function loadConfig(
   env: Record<string, string | undefined>,
   keyHint = "Pass it in the MCP server's environment.",
-): ClientConfig & { deprecatedEnv: string[] } {
+): ClientConfig & { apiKey: string; deprecatedEnv: string[] } {
   let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
   try {
     resolved = resolveEnv(ENV_NAMES, env);
@@ -48,18 +55,24 @@ export function loadConfig(
   if (!/^[\x21-\x7e]+$/.test(apiKey)) {
     throw new ConfigError("DIVERSIFY_API_KEY has a line break, a space or another character no key has. Copy the key again, in one piece.", "key");
   }
-  const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
+  return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey, deprecatedEnv: deprecated };
+}
+
+const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", win32: "Windows", linux: "Linux" };
+/** How the panel's list of sign-ins names a terminal. */
+export const cliUserAgent = (): string => `diversify-cli/${pkg.version} (${SYSTEMS[process.platform] ?? process.platform})`;
+
+/** The engine's address as given, checked and without a trailing slash. */
+export function parseBaseUrl(raw: string, name = "DIVERSIFY_URL"): string {
   let url: URL;
   try {
-    url = new URL(rawUrl);
+    url = new URL(raw.trim());
   } catch {
     // Not repeated: with the two variables swapped it would be the key.
-    throw new ConfigError("DIVERSIFY_URL is not a valid URL. It looks like http://127.0.0.1:8787.");
+    throw new ConfigError(`${name} is not a valid URL. It looks like http://127.0.0.1:8787.`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ConfigError(`DIVERSIFY_URL must start with http:// or https://, got ${url.protocol}//`);
-  }
-  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, deprecatedEnv: deprecated };
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ConfigError(`${name} must start with http:// or https://, got ${url.protocol}//`);
+  return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
 /** True when sending the API key to this URL would expose it on the network in clear text. */
@@ -115,11 +128,34 @@ export class DiversifyApiError extends Error {
   }
 }
 
+/** The same refusal in the words of whoever is signed in: an owner has no key to check and no scope to widen. */
+function forCredential(err: DiversifyApiError, credential: Credential, raw: string, baseUrl: string): DiversifyApiError {
+  const body = serverBody(raw);
+  // A wrong master password answers 401 too, and says nothing about the sign-in.
+  if (err.status === 401 && body.code === "wrong_password")
+    return new DiversifyApiError("rejected", "Wrong master password.", 401, {
+      code: body.code,
+      nextAction: "Type it again; five wrong ones pause it for a minute.",
+    });
+  if (credential === "key") return err;
+  const { host } = new URL(baseUrl);
+  if (err.status === 401)
+    return new DiversifyApiError("auth", credential === "session" ? `Your sign-in to ${host} has ended.` : `Not signed in to ${host}.`, 401, {
+      code: body.code,
+      nextAction: credential === "session" ? "Run diversify login." : "Run diversify login, or set DIVERSIFY_API_KEY.",
+    });
+  if (err.status === 403)
+    return new DiversifyApiError("forbidden", `Refused (403)${body.message ? `: ${body.message}` : ""}`, 403, { code: body.code, nextAction: body.nextAction });
+  return err;
+}
+
 export type Query = Record<string, string | number | boolean | undefined>;
 
 export interface RequestOptions {
   query?: Query;
   timeoutMs?: number;
+  /** A DELETE that needs one (the master password). */
+  body?: unknown;
 }
 
 export interface DiversifyClient {
@@ -208,6 +244,13 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
 }
 
 export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (...args) => fetch(...args)): DiversifyClient {
+  const credential: Credential = config.apiKey ? "key" : config.session ? "session" : "none";
+  const signedAs: Record<string, string> = config.apiKey
+    ? { authorization: `Bearer ${config.apiKey}` }
+    : config.session
+      ? { cookie: `diversify_session=${config.session}` }
+      : {};
+
   async function request<S extends z.ZodType>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
@@ -221,9 +264,9 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     }
     const timeoutMs = opts.timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const label = `${method} ${path}`;
-    const headers: Record<string, string> = { accept: "application/json", authorization: `Bearer ${config.apiKey}` };
+    const headers: Record<string, string> = { accept: "application/json", ...signedAs, ...(config.userAgent && { "user-agent": config.userAgent }) };
     // Fastify rejects a JSON content type with an empty body, so writes always send an object.
-    const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
+    const hasBody = method === "POST" || method === "PATCH" || method === "PUT" || body !== undefined;
     if (hasBody) headers["content-type"] = "application/json";
 
     let res: Response;
@@ -253,7 +296,7 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       );
     }
 
-    if (!res.ok) throw mapHttpError(res.status, text, res.headers.get("retry-after"));
+    if (!res.ok) throw forCredential(mapHttpError(res.status, text, res.headers.get("retry-after")), credential, text, config.baseUrl);
 
     let json: unknown;
     try {
@@ -279,6 +322,6 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     post: (path, body, schema, opts) => request("POST", path, body, schema, opts),
     patch: (path, body, schema, opts) => request("PATCH", path, body, schema, opts),
     put: (path, body, schema, opts) => request("PUT", path, body, schema, opts),
-    delete: (path, schema, opts) => request("DELETE", path, undefined, schema, opts),
+    delete: (path, schema, opts) => request("DELETE", path, opts?.body, schema, opts),
   };
 }

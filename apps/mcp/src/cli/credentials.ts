@@ -1,0 +1,90 @@
+import { EnvConflictError, resolveEnv } from "@diversify/shared";
+import { z } from "zod";
+import { cliUserAgent, ConfigError, DEFAULT_URL, isInsecureRemote, loadConfig, parseBaseUrl, type ClientConfig } from "../client.ts";
+
+/** The CLI's own files (credentials, history): a folder only this user reads. Injected, so tests touch no home folder. */
+export interface ConfigFiles {
+  read(name: string): string | null;
+  /** Replaces the file whole, readable by its owner only. */
+  write(name: string, text: string): void;
+}
+
+const Saved = z.object({
+  version: z.literal(1),
+  /** The engine used when DIVERSIFY_URL is not set: the last one signed in to. */
+  current: z.string().nullable(),
+  engines: z.record(
+    z.string(),
+    z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("session"), token: z.string(), address: z.string(), expiresAt: z.string() }),
+      z.object({ kind: z.literal("key"), key: z.string() }),
+    ]),
+  ),
+});
+type Saved = z.infer<typeof Saved>;
+export type SavedCredential = Saved["engines"][string];
+
+const FILE = "credentials.json";
+const nothing = (): Saved => ({ version: 1, current: null, engines: {} });
+
+function load(files: ConfigFiles): Saved {
+  const text = files.read(FILE);
+  if (text === null) return nothing();
+  try {
+    return Saved.parse(JSON.parse(text));
+  } catch {
+    // Its content is never quoted: it holds a key or a session.
+    throw new ConfigError("The saved sign-in can't be read. Run diversify login again.");
+  }
+}
+
+export interface Credentials extends ClientConfig {
+  /** Where it comes from, for `status` and for what a refusal advises. */
+  source: "env" | "session" | "key" | "none";
+  address: string | null;
+  warnings: string[];
+}
+
+/**
+ * Which engine, and as whom. DIVERSIFY_API_KEY wins over a saved sign-in, and then the address is the environment's too: a narrow key
+ * given to a script never turns into the owner's session, and is never sent to the engine somebody last signed in to.
+ */
+export function resolveCredentials(env: Record<string, string | undefined>, files: ConfigFiles): Credentials {
+  let values: Record<string, string | undefined>;
+  try {
+    values = resolveEnv(["DIVERSIFY_URL", "DIVERSIFY_API_KEY"], env).values;
+  } catch (error) {
+    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    throw error;
+  }
+  const userAgent = cliUserAgent();
+  const insecure = (baseUrl: string, what: string) =>
+    isInsecureRemote(baseUrl) ? [`${baseUrl} is plain http on a non-local host, so ${what} travels unencrypted. Use https.`] : [];
+  if (values.DIVERSIFY_API_KEY?.trim()) {
+    const { deprecatedEnv, ...config } = loadConfig(env, "Set it in this shell's environment.");
+    return { ...config, userAgent, source: "env", address: null, warnings: [...deprecatedEnv, ...insecure(config.baseUrl, "the API key")] };
+  }
+  const saved = load(files);
+  const baseUrl = parseBaseUrl(values.DIVERSIFY_URL?.trim() || saved.current || DEFAULT_URL);
+  const mine = Object.hasOwn(saved.engines, baseUrl) ? saved.engines[baseUrl] : undefined;
+  if (mine?.kind === "session")
+    return { baseUrl, userAgent, session: mine.token, source: "session", address: mine.address, warnings: insecure(baseUrl, "your sign-in") };
+  if (mine?.kind === "key") return { baseUrl, userAgent, apiKey: mine.key, source: "key", address: null, warnings: insecure(baseUrl, "the API key") };
+  return { baseUrl, userAgent, source: "none", address: null, warnings: [] };
+}
+
+export function saveCredential(files: ConfigFiles, baseUrl: string, credential: SavedCredential): void {
+  let saved: Saved;
+  try {
+    saved = load(files);
+  } catch {
+    saved = nothing();
+  }
+  files.write(FILE, `${JSON.stringify({ ...saved, current: baseUrl, engines: { ...saved.engines, [baseUrl]: credential } }, null, 2)}\n`);
+}
+
+export function forgetCredential(files: ConfigFiles, baseUrl: string): void {
+  const saved = load(files);
+  const { [baseUrl]: _gone, ...engines } = saved.engines;
+  files.write(FILE, `${JSON.stringify({ ...saved, engines }, null, 2)}\n`);
+}

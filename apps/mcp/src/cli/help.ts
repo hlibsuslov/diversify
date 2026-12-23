@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "../toolkit.ts";
+import type { Command } from "./owner-commands.ts";
 import { fieldsOf, type Field } from "./args.ts";
 import { consentLevels } from "./consent.ts";
 import { commandOf } from "./names.ts";
@@ -18,47 +19,58 @@ function placeholder(f: Field): string {
   return f.types.has("number") ? " <number>" : " <text>";
 }
 
-export const mainHelp = (count: number): string => `diversify: the engine's API as commands
+export const mainHelp = (count: number): string => `diversify: your engine from the terminal
 
-Usage: diversify <command> [--option value ...]
+  diversify                                  interactive: type / for commands
+  diversify login                            sign in, in the panel or with an API key
+  diversify <command> [--option value ...]   one command, for scripts and agents
 
-  diversify get-overview                     mode, emergency stop, vault, networks
+  diversify status                           who you are, the trading mode, the vault
+  diversify get-portfolio                    what you hold
   diversify emergency-stop --reason "..."    stop buying now
+  diversify api GET /api/overview            any request to the engine's API
   diversify commands                         all ${count} commands
   diversify help <command>                   one command and its options
 
 Options for every command:
   --json        the full result as JSON on stdout
+  --out FILE    save the result as JSON to a new file only you can read
   --args JSON   all arguments as one JSON object (or @file, or - for stdin)
   --dry-run     show the request and what would change; send nothing
   --yes, -y     consent to a change without being asked
   --no-input    never ask, even in a terminal
 
-DIVERSIFY_URL and DIVERSIFY_API_KEY say which engine and with which key.
-Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 key missing or too narrow, 75 try later.
+DIVERSIFY_API_KEY, when set, is used instead of the sign-in, with DIVERSIFY_URL for the engine's address.
+Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 75 try later.
 `;
 
-export function commandHelp(tool: Tool, full: boolean): string {
+export function commandHelp(tool: Command, full: boolean): string {
   const levels = consentLevels(tool);
+  const secrets = tool.owner?.secrets ?? [];
   // The CLI answers a tool's "confirm: true" itself, from --yes or the question.
   const fields = fieldsOf(tool.inputSchema).filter((f) => !isAutoConfirm(f));
   const rows = fields.map(
-    (f) => [`  ${f.option}${placeholder(f)}`, `${f.required ? "(required) " : ""}${full ? f.description : short(f.description, 90)}`] as const,
+    (f) =>
+      [
+        `  ${f.option}${secrets.includes(f.name) ? " <-|@file>" : placeholder(f)}`,
+        `${secrets.includes(f.name) ? "(secret, asked for) " : f.required ? "(required) " : ""}${full ? f.description : short(f.description, 90)}`,
+      ] as const,
   );
   const width = Math.min(34, Math.max(0, ...rows.map(([left]) => left.length)));
+  const asks = levels.includes("none") ? "May ask" : "Asks";
   const consent = levels.includes("spend")
-    ? levels.length > 1
-      ? "\nCan spend money, depending on the options: then the CLI refuses; use the panel or MCP."
-      : "\nSpends money: the CLI refuses it; use the panel or MCP."
+    ? `\nMoves money, or lets it move. ${asks} for consent: type yes, or pass --yes.`
     : levels.includes("confirm")
-      ? `\n${levels.length > 1 ? "May ask" : "Asks"} for consent: type yes, or pass --yes.`
+      ? `\n${asks} for consent: type yes, or pass --yes.`
       : "";
   const example = [
     `diversify ${commandOf(tool.name)}`,
-    ...fields.filter((f) => f.required).map((f) => `${f.option}${f.types.size === 1 && f.types.has("boolean") ? "" : ` ${f.words[0] ?? "…"}`}`),
+    ...fields
+      .filter((f) => f.required && !secrets.includes(f.name))
+      .map((f) => `${f.option}${f.types.size === 1 && f.types.has("boolean") ? "" : ` ${f.words[0] ?? "…"}`}`),
   ].join(" ");
   return [
-    `${commandOf(tool.name)}: ${tool.title} (${tool.scope} key)`,
+    `${commandOf(tool.name)}: ${tool.title} (${who(tool)})`,
     "",
     full ? tool.description : short(tool.description, 240),
     consent,
@@ -72,25 +84,28 @@ export function commandHelp(tool: Tool, full: boolean): string {
     .concat("\n");
 }
 
+const who = (t: Command): string => (t.owner?.ownerOnly ? "owner only: diversify login" : `${t.scope} key`);
+
 /** `confirm: true` that a tool only accepts as true: the CLI's own consent stands for it. */
 export const isAutoConfirm = (f: Field): boolean => f.name === "confirm" && f.types.size === 1 && f.types.has("boolean");
 
-export function commandList(tools: readonly Tool[]): string {
+export function commandList(tools: readonly Command[]): string {
   const width = Math.max(...tools.map((t) => t.name.length));
-  return tools.map((t) => `${commandOf(t.name).padEnd(width)}  ${t.scope.padEnd(7)}  ${t.title}`).join("\n") + "\n";
+  return tools.map((t) => `${commandOf(t.name).padEnd(width)}  ${(t.owner?.ownerOnly ? "owner" : t.scope).padEnd(7)}  ${t.title}`).join("\n") + "\n";
 }
 
 const schemaOf = (shape: Tool["inputSchema"], io: "input" | "output") =>
   z.toJSONSchema(io === "input" ? z.strictObject(shape) : z.object(shape), { io, unrepresentable: "any" });
 
 /** The registry for a program: what to call, with what, which key it takes and whether it asks. */
-export function commandsJson(tools: readonly Tool[]): Record<string, unknown> {
+export function commandsJson(tools: readonly Command[]): Record<string, unknown> {
   return {
     commands: tools.map((t) => ({
       name: commandOf(t.name),
       tool: t.name,
       title: t.title,
-      scope: t.scope,
+      scope: t.owner?.ownerOnly ? "owner" : t.scope,
+      secrets: t.owner?.secrets ?? [],
       readOnly: t.annotations.readOnlyHint === true,
       consent: consentLevels(t),
       inputSchema: schemaOf(t.inputSchema, "input"),

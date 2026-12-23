@@ -11,8 +11,10 @@ export interface GlobalFlags {
   dryRun: boolean;
   help: boolean;
   full: boolean;
+  /** Where to save the result as JSON instead of printing it. */
+  out: string | null;
 }
-const GLOBALS: Record<string, keyof GlobalFlags> = {
+const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out">> = {
   "--json": "json",
   "--yes": "yes",
   "-y": "yes",
@@ -22,9 +24,9 @@ const GLOBALS: Record<string, keyof GlobalFlags> = {
   "-h": "help",
   "--full": "full",
 };
-export const GLOBAL_OPTIONS = Object.keys(GLOBALS);
+export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out"];
 
-export const noFlags = (): GlobalFlags => ({ json: false, yes: false, noInput: false, dryRun: false, help: false, full: false });
+export const noFlags = (): GlobalFlags => ({ json: false, yes: false, noInput: false, dryRun: false, help: false, full: false, out: null });
 
 /** Where a value may come from besides the command line. */
 export interface ArgSources {
@@ -112,8 +114,14 @@ export interface ParsedArgs {
   args: Record<string, unknown>;
 }
 
+const secretTyped = (option: string) =>
+  usageError(
+    `${option} is a secret, so it is not taken from the command line: it would stay in the shell's history.`,
+    `Leave it out and type it when asked. In a script: ${option} - (stdin) or ${option} @file.`,
+  );
+
 /** The words after a command, read by the tool's own input schema. Values are checked by the schema afterwards (checkArgs). */
-export async function parseArgs(words: readonly string[], shape: Shape, sources: ArgSources): Promise<ParsedArgs> {
+export async function parseArgs(words: readonly string[], shape: Shape, sources: ArgSources, secrets: readonly string[] = []): Promise<ParsedArgs> {
   const fields = fieldsOf(shape);
   const byOption = new Map<string, Field>();
   for (const f of fields) {
@@ -165,7 +173,12 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
       const list = field.entries !== null;
       if (given.has(field.name) && !list) throw usageError(`${field.option} is given twice.`);
       given.add(field.name);
-      if (field.types.size === 1 && field.types.has("boolean")) {
+      if (secrets.includes(field.name)) {
+        const typed = value();
+        // On the command line it would stay in the shell's history and in the list of processes.
+        if (typed !== "-" && !typed.startsWith("@")) throw secretTyped(field.option);
+        args[field.name] = (await load(typed, field.option)).replace(/\r?\n$/, "");
+      } else if (field.types.size === 1 && field.types.has("boolean")) {
         const next = words[i + 1];
         if (inline !== undefined) args[field.name] = plain(inline, field.types);
         else if (next === "true" || next === "false") {
@@ -209,9 +222,16 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
       }
     }
     if (option === "--args") {
-      const parsed = parseJson(await load(value(), "--args"), "--args");
+      const typed = value();
+      const parsed = parseJson(await load(typed, "--args"), "--args");
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw usageError("--args takes a JSON object.");
+      const shown = typed !== "-" && !typed.startsWith("@") && secrets.find((s) => Object.hasOwn(parsed, s));
+      if (shown) throw secretTyped(`--${optionOf(shown)}`);
       base = { ...base, ...parsed };
+      continue;
+    }
+    if (option === "--out") {
+      flags.out = value();
       continue;
     }
     if (Object.hasOwn(GLOBALS, option)) {

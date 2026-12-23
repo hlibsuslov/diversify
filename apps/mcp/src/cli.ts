@@ -1,10 +1,53 @@
 #!/usr/bin/env node
 // `diversify`: the same tools as the MCP server, as shell commands (docs/design/cli.md).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import { configFiles } from "./cli/config-files.ts";
 import { EXIT } from "./cli/exit.ts";
 import { runCli } from "./cli/run.ts";
+
+function deviceName(): string {
+  try {
+    return `${userInfo().username}@${hostname()}`;
+  } catch {
+    return hostname();
+  }
+}
+
+/** A line typed without showing it. Ctrl+C leaves the program, Ctrl+D gives up. */
+function readHidden(question: string): Promise<string | null> {
+  const { stdin, stderr } = process;
+  stderr.write(question);
+  return new Promise((done) => {
+    let typed = "";
+    const finish = (value: string | null) => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      stderr.write("\n");
+      done(value);
+    };
+    const onData = (chunk: Buffer) => {
+      for (const c of chunk.toString("utf8")) {
+        if (c === "\r" || c === "\n") return finish(typed);
+        if (c === "\u0003") {
+          stdin.setRawMode(false);
+          stderr.write("\n");
+          process.exit(EXIT.interrupted);
+        }
+        if (c === "\u0004") return finish(null);
+        if (c === "\u007f" || c === "\b") typed = [...typed].slice(0, -1).join("");
+        else if (c >= " ") typed += c;
+      }
+    };
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on("data", onData);
+  });
+}
 
 // `diversify ... | head -1` closes the pipe early: that is the reader's choice, not a failure.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
@@ -21,6 +64,11 @@ process.exitCode = await runCli(process.argv.slice(2), {
   err: (s) => process.stderr.write(s),
   outIsTerminal: process.stdout.isTTY === true,
   canAsk: process.stdin.isTTY === true && process.stderr.isTTY === true,
+  askSecret: readHidden,
+  files: configFiles(process.env),
+  saveFile: (path, content) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }),
+  deviceName: deviceName(),
+  wait: (ms) => sleep(ms),
   readFile: (path) => readFileSync(path, "utf8"),
   readStdin: () => text(process.stdin),
   // Closing the input (Ctrl+D) is not a yes.

@@ -10,7 +10,7 @@ import { fieldsOf, GLOBAL_OPTIONS, parseArgs } from "../src/cli/args.ts";
 import { consentFor, consentLevels, hasExplicitConsent } from "../src/cli/consent.ts";
 import { exitCodeOf } from "../src/cli/exit.ts";
 import { commandOf, similar } from "../src/cli/names.ts";
-import { runCli, type CliIo } from "../src/cli/run.ts";
+import { allCommands, runCli, type CliIo } from "../src/cli/run.ts";
 import { createTools } from "../src/tools.ts";
 import { defineTool, READ_ONLY, type Shape } from "../src/toolkit.ts";
 import { basketFixture, fakeApi, overviewFixture, strategyFixture, tool } from "./helpers.ts";
@@ -53,6 +53,11 @@ async function cli(argv: string[], routes: Routes = {}, over: Partial<CliIo> = {
       throw new Error("no such file");
     },
     readStdin: async () => "",
+    askSecret: async () => null,
+    files: { read: () => null, write: () => {} },
+    saveFile: () => {},
+    deviceName: "test",
+    wait: async () => {},
     fetch: fetchMock as unknown as typeof fetch,
     ...over,
   });
@@ -124,10 +129,10 @@ describe("what the prototype got wrong (docs/design/cli.md)", () => {
     expect(await read("--include-paper=true")).toEqual({ includePaper: true });
   });
 
-  it("6: a missing key is explained for a shell, and MCP keeps its own words", async () => {
-    const r = await cli(["get-overview"], {}, { env: {} });
+  it("6: a missing sign-in is explained for a shell, and MCP keeps its own words", async () => {
+    const r = await cli(["get-overview"], { "GET /api/overview": { status: 401, body: { error: "unauthorized", message: "Sign in required" } } }, { env: {} });
     expect(r.code).toBe(4);
-    expect(r.err).toMatch(/DIVERSIFY_API_KEY is not set/);
+    expect(r.err).toMatch(/Not signed in to 127.0.0.1:8787.*\nNext: Run diversify login/);
     expect(r.err).not.toContain("MCP");
     expect((await cli(["get-overview"], {}, { env: { DIVERSIFY_API_KEY: "x", DIVERSIFY_URL: "nonsense" } })).code).toBe(2);
   });
@@ -145,8 +150,7 @@ describe("what the prototype got wrong (docs/design/cli.md)", () => {
   });
 
   it("8: one consent is enough: the CLI fills in the tool's confirm", async () => {
-    // The only tool with confirm: true spends, so the CLI refuses it for that, not for a missing --confirm.
-    const r = await cli(["run-strategy-now", "--strategy-id", "s1", "--yes"]);
+    const r = await cli(["run-strategy-now", "--strategy-id", "s1"]);
     expect(r).toMatchObject({ code: 3, calls: [] });
     expect(r.err).not.toContain("--confirm");
     const confirming = defineTool({
@@ -218,13 +222,13 @@ describe("reading the command line", () => {
     expect((await cli(["list-events", "--limit", "soon"])).err).toContain("--limit: ");
     expect((await cli(["get-strategy"])).err).toContain("--strategy-id is required");
   });
-  it("no tool argument hides an option of the CLI, except replan-strategy's own dry run", () => {
-    const clashes = createTools().flatMap((t) =>
+  it("no argument hides an option of the CLI, except two dry runs of the engine's own", () => {
+    const clashes = allCommands().flatMap((t) =>
       fieldsOf(t.inputSchema)
         .filter((f) => [...GLOBAL_OPTIONS, "--args"].includes(f.option))
         .map((f) => `${t.name} ${f.option}`),
     );
-    expect(clashes).toEqual(["replan_strategy --dry-run"]);
+    expect(clashes).toEqual(["replan_strategy --dry-run", "apply_pricing_policy --dry-run"]);
   });
   it("every tool's simple arguments go through the command line and back", async () => {
     for (const t of createTools()) {
@@ -251,7 +255,7 @@ describe("consent", () => {
     expect(consentLevels(tool("emergency_stop"))).toEqual(["none"]);
     expect(consentFor(tool("set_strategy_enabled"), { enabled: false })).toBe("none");
   });
-  it.each(writing.filter((t) => consentLevels(t).includes("spend")).map((t) => t.name))("%s spends nothing, even with --yes in a terminal", async (name) => {
+  it.each(writing.filter((t) => consentLevels(t).includes("spend")).map((t) => t.name))("%s asks before it spends; --yes is the consent", async (name) => {
     // Values the schema takes, so that only the consent stands between the command and the engine.
     const samples: Record<string, unknown> = {
       run_strategy_now: { strategyId: "s1" },
@@ -262,9 +266,17 @@ describe("consent", () => {
     };
     const args = samples[name];
     if (!args) return expect(consentFor(tool(name), {})).toBe("spend");
-    const r = await cli([commandOf(name), "--args", JSON.stringify(args), "--yes"], {}, { canAsk: true });
-    expect(r).toMatchObject({ code: 3, out: "", calls: [], asked: [] });
-    expect(r.err).toContain("spends money");
+    const command = [commandOf(name), "--args", JSON.stringify(args)];
+    const script = await cli(command);
+    expect(script).toMatchObject({ code: 3, out: "", calls: [] });
+    expect(script.err).toContain("moves money");
+    const live = { ...whoami("full").body, tradingMode: "live" };
+    const no = await cli(command, { "GET /api/whoami": { body: live }, "GET /api/strategies/s1": { body: strategyFixture() } }, { canAsk: true });
+    expect(no).toMatchObject({ code: 3, writes: [] });
+    expect(no.err).toContain("REAL MONEY");
+    expect(
+      (await cli([...command, "--yes"], { "GET /api/whoami": whoami("full"), "GET /api/strategies/s1": { body: strategyFixture() } })).writes,
+    ).toHaveLength(1);
   });
 
   const edit = {
@@ -299,7 +311,7 @@ describe("consent", () => {
   });
   it("a strategy is closed by its phrase alone, and by nothing else", async () => {
     const close = ["close-strategy", "--strategy-id", "s1"];
-    expect((await cli([...close, "--yes"])).code).toBe(2);
+    expect((await cli([...close, "--yes"])).code).toBe(3);
     expect((await cli([...close, "--confirm", "close"])).code).toBe(3);
     const r = await cli([...close, "--confirm", CLOSE_CONFIRMATION], { "GET /api/whoami": whoami("admin") });
     expect(r.writes).toEqual(["POST /api/strategies/s1/close"]);
@@ -385,7 +397,7 @@ describe("answers", () => {
   it("commands --json describes every tool, offline", async () => {
     const r = await cli(["commands", "--json"], {}, { env: {} });
     const { commands } = JSON.parse(r.out) as { commands: { name: string; scope: string; consent: string[]; inputSchema: { type: string } }[] };
-    expect(commands.map((c) => c.name)).toEqual(createTools().map((t) => commandOf(t.name)));
+    expect(commands.map((c) => c.name)).toEqual(allCommands().map((t) => commandOf(t.name)));
     expect(commands.find((c) => c.name === "manage-execution")).toMatchObject({
       scope: "admin",
       consent: ["confirm", "spend"],
@@ -431,9 +443,12 @@ describe("the command itself", () => {
     expect({ code, posts }).toEqual({ code: 0, posts: ["/api/settings/kill-switch"] });
   });
   it("keeps stdout for data and stderr for errors", () => {
-    const run = spawnSync(process.execPath, [entry, "get-overview"], { encoding: "utf8", env: { PATH: process.env.PATH } });
-    expect(run).toMatchObject({ status: 4, stdout: "" });
-    expect(run.stderr).toMatch(/^diversify: DIVERSIFY_API_KEY is not set/);
+    const run = spawnSync(process.execPath, [entry, "get-overview"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, DIVERSIFY_URL: "http://127.0.0.1:1", DIVERSIFY_CONFIG_DIR: "/nonexistent" },
+    });
+    expect(run).toMatchObject({ status: 75, stdout: "" });
+    expect(run.stderr).toMatch(/^diversify: Cannot reach diversify at/);
   });
   it("loads no MCP SDK", () => {
     for (const file of ["cli.ts", "cli/run.ts", "tools.ts", "toolkit.ts"]) {

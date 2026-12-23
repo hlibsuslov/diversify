@@ -1,8 +1,9 @@
 import { CLOSE_CONFIRMATION } from "@diversify/shared";
-import type { Tool } from "../toolkit.ts";
+import type { Command } from "./owner-commands.ts";
 
 /**
- * none: runs at once. confirm: a "yes" in the terminal, or --yes. spend: closed in the CLI (docs/design/cli.md, decision 1).
+ * none: runs at once. confirm: a "yes" in the terminal, or --yes. spend: the same, asked as what it is, with the trading mode: it moves
+ * or frees money, or lets the engine do it (docs/design/cli.md, decision 1).
  * This guards against accidents. What a key may do is decided by the server: an agent with a shell can call the API directly.
  */
 export type Consent = "none" | "confirm" | "spend";
@@ -49,10 +50,14 @@ const RULES: Record<string, Rule> = {
   execute_convert: "spend",
 };
 
-type Known = Pick<Tool, "name" | "annotations">;
+type Known = Pick<Command, "name" | "annotations" | "owner">;
 
 /** The table's rule; a write it does not know yet asks. */
 function ruleFor(tool: Known): Rule {
+  if (tool.owner) {
+    const { consent, levels } = tool.owner;
+    return typeof consent === "string" ? consent : { levels, of: consent };
+  }
   if (Object.hasOwn(RULES, tool.name)) return RULES[tool.name]!;
   return tool.annotations.readOnlyHint ? "none" : "confirm";
 }
@@ -70,5 +75,9 @@ export function consentLevels(tool: Known): readonly Consent[] {
   return typeof rule === "string" ? [rule] : rule.levels;
 }
 
-/** Closing a strategy asks for a phrase of its own: typing it is the consent, a second --yes would add nothing. */
-export const phraseGiven = (tool: Known, args: Args): boolean => tool.name === "close_strategy" && args.confirm === CLOSE_CONFIRMATION;
+/** The words some changes ask for instead of a yes, and the argument they go in: typing them is the consent, a --yes is not enough. */
+export function phraseFor(tool: Known, args: Args): { field: string; words: string } | null {
+  if (tool.name === "close_strategy") return { field: "confirm", words: CLOSE_CONFIRMATION };
+  const words = tool.owner?.phrase?.(args);
+  return words ? { field: "confirmPhrase", words } : null;
+}
