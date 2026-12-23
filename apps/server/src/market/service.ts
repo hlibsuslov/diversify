@@ -26,13 +26,16 @@ export const MARKET_TICK_MS = 30_000;
  * Requests a tick may spend on each provider, so twice this a minute (docs/MARKET_DATA.md has the whole table). None of them is
  * Jupiter or a chain's RPC: real buys and the liquidity measurer need those.
  *
- * - dexscreener: 30 tokens a request; 8 a minute beside the 240 the shared pace allows, under the provider's 300.
+ * - dexscreener: 30 tokens a request; 8 a minute beside the 240 the shared pace allows, under the
+ *   provider's 300. Each may bring one request to DefiLlama, whose price the pairs' are compared with.
+ * - pools: DexScreener too, one token a request: the pools of tokens whose pair of the batch answer is not believed. With the above 48 a
+ *   minute at most beside the shared 240.
  * - defillama: 50 tokens a request, for those DexScreener has no pair for (about 60% of the lists).
  * - history: DefiLlama too, daily closes of what was bought; a few requests after a first buy, then one or two a day.
  * - xstocks: one share a request, about 1,600 shares; 30 a minute of the 1,000 its answers allow (x-ratelimit-limit, 2026-12-22).
  * - edgar: 8 a minute of the 600 the SEC allows; about 1,000 companies, once a week.
  */
-export const MARKET_BUDGET = { dexscreener: 4, defillama: 2, history: 2, xstocks: 15, edgar: 4 } as const;
+export const MARKET_BUDGET = { dexscreener: 4, pools: 20, defillama: 2, history: 2, xstocks: 15, edgar: 4 } as const;
 
 const MIN = 60_000;
 /** A token's DEX figures are asked for again once they are this old. */
@@ -50,7 +53,7 @@ export interface MarketDataDeps {
   bus: EventBus;
   chainEnabled: (chain: ChainKey) => boolean;
   /** DexScreener's figures for up to 30 tokens of one chain, stored (TokenCatalog.refreshMarket in the background). */
-  refreshDex?: (chain: ChainKey, addresses: string[], onError: (message: string) => void) => Promise<ReadonlyMap<string, TokenMarket>>;
+  refreshDex?: (chain: ChainKey, addresses: string[], onError: (message: string) => void, lists: { left: number }) => Promise<ReadonlyMap<string, TokenMarket>>;
   /** Whether the rest of the catalog is refreshed too; off: only what is in use or looked at. Default on. */
   sweepCatalog?: boolean;
   coingecko?: Omit<CoinGeckoOptions, "onError">;
@@ -217,6 +220,7 @@ export class MarketDataService {
     if (!refreshDex || !store.getSettings().marketData.dexscreener) return;
     const now = Date.now();
     for (const [key, until] of this.resting) if (until < now) this.resting.delete(key);
+    const lists = { left: MARKET_BUDGET.pools };
     const batches: { chain: ChainKey; addresses: string[] }[] = [];
     const taken = new Set<string>();
     const take = (ref: TokenRef) => {
@@ -238,10 +242,11 @@ export class MarketDataService {
     for (const { chain, addresses } of batches) {
       if (this.stopped) return;
       let failed = false;
-      const found = await refreshDex(chain, addresses, (message) => {
+      const onError = (message: string) => {
         failed = true;
         fail(message);
-      });
+      };
+      const found = await refreshDex(chain, addresses, onError, lists);
       if (!failed) {
         for (const address of addresses) if (!found.has(address)) this.askLlama({ chain, address });
         continue;

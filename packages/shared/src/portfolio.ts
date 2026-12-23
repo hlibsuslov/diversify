@@ -27,6 +27,8 @@ export const PortfolioAsset = z.object({
   tokens: z.array(z.object({ chain: ChainKey, address: z.string(), symbol: z.string() })),
   /** No price is known now: the value rests on the last one that was. */
   stale: z.boolean(),
+  /** Some of it has no DEX price that can be trusted: valued by the share's price, the asset's, or quotes. */
+  indirect: z.boolean().optional(),
   /** No daily prices for a token of it: the chart uses what its own buys paid. */
   estimated: z.boolean(),
 });
@@ -120,6 +122,8 @@ export interface TokenPrices {
   now: number | null;
   /** `now` could not be renewed lately: the last one known, not today's. */
   old?: boolean;
+  /** `now` is not the token's own DEX price but what an independent source says it is worth. */
+  indirect?: boolean;
   /** Closing price by UTC day. */
   days: ReadonlyMap<string, number>;
   /** Pinned at $1: needs no history. */
@@ -302,6 +306,7 @@ export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = 
     const prices = input.prices.get(key);
     if (key === CASH || prices?.stable || p.quantity === 0) continue;
     if (prices?.now == null || prices.old) asset.stale = true;
+    else if (prices.indirect) asset.indirect = true;
     // Fewer than half of the days since the first buy have a price of their own; a buy of today needs none yet.
     const since = p.firstBuyAt.slice(0, 10);
     const known = [...(prices?.days.keys() ?? [])].filter((day) => day >= since && day < today).length;

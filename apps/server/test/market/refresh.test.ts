@@ -34,9 +34,15 @@ afterEach(() => {
 function seed(chain: ChainKey, address: string, symbol = "TKN") {
   app.store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
 }
+const USD: Record<string, string> = {
+  ethereum: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+  bsc: "0x55d398326f99059fF775485246999027B3197955",
+  solana: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+};
 const pair = (chainId: string, address: string, over: Record<string, unknown> = {}) => ({
   chainId,
   baseToken: { address, name: "T", symbol: "T" },
+  quoteToken: { address: USD[chainId], name: "Dollar", symbol: "USD" },
   priceUsd: "2.5",
   volume: { h24: 1000 },
   liquidity: { usd: 50_000 },
@@ -48,13 +54,15 @@ const dex = (over: Record<string, unknown> = {}) =>
     const [chain, list] = new URL(url).pathname.split("/").slice(3) as [string, string];
     return json(list.split(",").map((a) => pair(chain, a, over)));
   });
-const asked = (fn: ReturnType<typeof mockFetch>) => requestedUrls(fn).map((u) => new URL(u).pathname.split("/").slice(3) as [string, string]);
+/** DexScreener's batch requests; what checks their prices (DefiLlama, a token's own pools) is another matter. */
+const batches = (fn: ReturnType<typeof mockFetch>) => requestedUrls(fn).filter((u) => u.includes("/tokens/v1/"));
+const asked = (fn: ReturnType<typeof mockFetch>) => batches(fn).map((u) => new URL(u).pathname.split("/").slice(3) as [string, string]);
 const service = (over: Partial<MarketDataDeps> = {}) =>
   new MarketDataService({
     store: app.store,
     bus: app.bus,
     chainEnabled: () => true,
-    refreshDex: (chain, addresses, onError) => app.catalog.refreshMarket(chain, addresses, { background: true, onError }),
+    refreshDex: (chain, addresses, onError, lists) => app.catalog.refreshMarket(chain, addresses, { background: true, onError, lists }),
     ...over,
   });
 

@@ -108,7 +108,8 @@ flowchart LR
   allowance only when it covers them all, so no buy spends what another one's swap relies on. The swap after its
   approval is simulated at the approval's block and signed above the approval's nonce.
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
-  minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
+  minutes, and only a price that an independent source or deep pools bear out
+  ([ADR 0017](adr/0017-trusted-prices.md)). These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.
 - **Market figures on screen** (`packages/shared/src/market-data.ts`, `market/service.ts`). Price, 24h change, 24h volume and
   market cap shown in the panel and MCP come from `marketFigures`: the token's DEX pair (`tokens.market`) and a quote from

@@ -122,6 +122,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   // ---------------- tokens ----------------
 
+  const detail = (token: Token): Token => ({ ...token, pricing: app.catalog.pricing(token) });
+
   /** What the owner looks at is refreshed ahead of the rest of the catalog; what an agent pages through is not. */
   const noteSeen = (req: FastifyRequest, tokens: readonly Token[]) => {
     if (isOwner(req)) app.market.noteVisible(tokens);
@@ -137,7 +139,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) => {
     const token = await app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address));
     noteSeen(req, [token]);
-    return token;
+    return detail(token);
   });
 
   r.post("/api/tokens/import", { schema: { body: TokenImport, response: { 200: Token } } }, async (req) => {
@@ -154,7 +156,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   });
 
   r.post("/api/tokens/:chain/:address/refresh", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
-    app.catalog.analyze(req.params.chain, asset(req.params.chain, req.params.address)),
+    detail(await app.catalog.analyze(req.params.chain, asset(req.params.chain, req.params.address))),
   );
 
   r.post(

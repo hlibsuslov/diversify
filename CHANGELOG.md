@@ -9,6 +9,25 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (prices)
+
+- A false DEX price no longer reaches the portfolio, profit, weights, the split of the next batch, limits, routes or charts. $0.82 of TSLAB was
+  shown as $5,663.67 after someone opened a pool of 0.0000006 TSLAB against an unknown coin and DexScreener listed it first; dozens of tokens
+  were affected. A DEX price now counts only when a pool and an independent source agree (the share's price times the shares per token,
+  CoinGecko, DefiLlama), or when pools against known coins hold real money and nobody else prices the token
+  ([ADR 0017](docs/adr/0017-trusted-prices.md)).
+- A buy waits while a token's pools and the independent sources contradict each other.
+- A strategy's value no longer disappears because one token has no DEX price: such a holding counts at the share's or the asset's price, and
+  the page says so.
+- Liquidity figures count what a pool holds at the believed price, not what it claims.
+- Migration v30 empties the prices stored before and today's closes made from them; they are read again within minutes. Buys, money and settings
+  are not touched.
+
+### Added (prices)
+
+- A token's page shows apart: the share's price, the DEX price and whether it is trusted, what a buy and a sale were last quoted at, and
+  what holdings count it at. API: `market.priceCheck`, `pricing` on `GET /api/tokens/:chain/:address`, `priceBasis` in the analytics.
+
 ### Added (portfolio)
 
 - A Portfolio page: everything bought across strategies and chains, what it is worth against the money put in, its value and profit over

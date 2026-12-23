@@ -44,4 +44,5 @@ export * from "./error-fixes.ts";
 export * from "./error-report.ts";
 export * from "./failure-facts.ts";
 export * from "./market-data.ts";
+export * from "./price-trust.ts";
 export * from "./portfolio.ts";

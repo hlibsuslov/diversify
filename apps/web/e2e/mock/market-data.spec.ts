@@ -36,3 +36,21 @@ test("a wallet total says how many balances it leaves out for having no price", 
   await expect(unpriced).toHaveText(tPlural("market.unpriced", 1));
   await expect(unpriced).toHaveAttribute("title", t("market.unpricedHint"));
 });
+
+test("a token's DEX price that isn't trusted is not shown as one: the page says why, and what holdings count it at", async ({ page }) => {
+  await page.goto("/strategies/tokens?q=TSLA&mock=false-price");
+  await page.getByRole("table").getByText("TSLAx").first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert").filter({ hasText: t("prices.warning.unproven") })).toContainText("$2,725,688");
+  await expect(dialog.getByText(t("prices.status.unproven"))).toBeVisible();
+  await expect(dialog.getByText(t("prices.basis.share"))).toBeVisible();
+  await expect(dialog.getByText(t("prices.quotes"))).toBeVisible();
+});
+
+test("a trusted price carries no warning", async ({ page }) => {
+  await page.goto("/strategies/tokens?q=TSLA");
+  await page.getByRole("table").getByText("TSLAx").first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(t("prices.basis.market"))).toBeVisible();
+  await expect(dialog.getByText(t("prices.warning.unproven"))).toHaveCount(0);
+});

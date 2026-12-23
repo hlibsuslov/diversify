@@ -1,10 +1,11 @@
-import { NATIVE, toFloat, type ChainKey } from "@diversify/shared";
+import { NATIVE, type PriceBasis, toFloat, type ChainKey } from "@diversify/shared";
 import { findMockToken, MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 
 /**
  * Approximate USD prices for limits and reporting. Never used to size on-chain minimum outputs —
- * those come from DEX quotes. Stablecoins are pinned at $1; everything else uses market data.
+ * those come from DEX quotes. Stablecoins are pinned at $1; everything else uses
+ * market data that passed the check of TokenCatalog.refreshMarket: a price that is not believed is null here.
  */
 export const WRAPPED_NATIVE: Partial<Record<ChainKey, string>> = {
   ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
@@ -58,14 +59,40 @@ export class PriceService {
   }
 
   /** The price as it is stored now, without a request: for reads that show many assets at once (the market service keeps held ones fresh). */
-  storedPrice(chain: ChainKey, asset: string): { usd: number; old: boolean } | null {
+  storedPrice(chain: ChainKey, asset: string): { usd: number; old: boolean; basis: PriceBasis } | null {
     if (chain === "mock") {
       const usd = asset === NATIVE ? MOCK_NATIVE_PRICE_USD : findMockToken(asset)?.priceUsd;
-      return usd === undefined ? null : { usd, old: false };
+      return usd === undefined ? null : { usd, old: false, basis: "market" };
     }
-    if (isStable(chain, asset)) return { usd: 1, old: false };
+    if (isStable(chain, asset)) return { usd: 1, old: false, basis: "market" };
     const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
     return lookup ? this.catalog.storedPrice(chain, lookup) : null;
+  }
+
+  /**
+   * What a holding counts as (weights, the split of the next batch): its believed market price, asked for when due, else the stored value
+   * from independent sources or the last believed price. Null when nothing can be trusted.
+   */
+  async worthUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
+    await this.priceUsd(chain, asset).catch(() => null);
+    const price = this.storedPrice(chain, asset);
+    return price && toFloat(amount, await this.catalog.decimals(chain, asset)) * price.usd;
+  }
+
+  /** The asset's pools and the independent sources contradict each other: what it costs can't be told now. */
+  inConflict(chain: ChainKey, asset: string): boolean {
+    if (chain === "mock" || isStable(chain, asset)) return false;
+    const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
+    return lookup !== undefined && this.catalog.priceStatus(chain, lookup) === "conflict";
+  }
+
+  /** What an amount was worth at the last price that was believed, however old: only for a check that can but hold a buy back. */
+  async lastValueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
+    const now = await this.valueUsd(chain, asset, amount);
+    if (now !== null) return now;
+    const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
+    const price = lookup ? this.catalog.lastBelievedPrice(chain, lookup) : null;
+    return price === null ? null : toFloat(amount, await this.catalog.decimals(chain, asset)) * price;
   }
 
   async valueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {

@@ -232,7 +232,34 @@ export const TokenRisk = z.object({
 });
 export type TokenRisk = z.infer<typeof TokenRisk>;
 
+/**
+ * Whether a token's DEX price is believed (packages/shared/src/price-trust.ts). `confirmed`: an independent source agrees; `pool_only`: no other source
+ * prices the token (or DefiLlama alone contradicts a busy market), its pools against known coins do. The other two are no price: `conflict`: its pools and the independent sources
+ * contradict each other; `unproven`: only pools against unknown coins, or next to empty ones.
+ */
+export const PriceStatus = z.enum(["confirmed", "pool_only", "conflict", "unproven"]);
+export type PriceStatus = z.infer<typeof PriceStatus>;
+/** Who else says what a token is worth: its share's price, CoinGecko, DefiLlama, or quotes a buy and a sale could be sent with. */
+export const PriceWitness = z.enum(["share", "coingecko", "defillama", "executable"]);
+export type PriceWitness = z.infer<typeof PriceWitness>;
+/**
+ * What a holding's value rests on: its token's believed DEX price, what an independent source says one token is worth, or (`last`) the last
+ * price that was believed.
+ */
+export const PriceBasis = z.enum(["market", ...PriceWitness.options, "last"]);
+export type PriceBasis = z.infer<typeof PriceBasis>;
+export const PriceCheck = z.object({
+  status: PriceStatus,
+  by: z.array(PriceWitness),
+  /** What the pools said, when it is not believed. */
+  seenUsd: z.number().nullable(),
+  /** The last price that was believed, kept while there is none. */
+  lastGood: z.object({ priceUsd: z.number(), at: Iso }).optional(),
+});
+export type PriceCheck = z.infer<typeof PriceCheck>;
+
 export const TokenMarket = z.object({
+  /** Only ever a believed price (see PriceCheck); null while there is none. */
   priceUsd: z.number().nullable(),
   liquidityUsd: z.number().nullable(),
   volume24hUsd: z.number().nullable(),
@@ -252,6 +279,8 @@ export const TokenMarket = z.object({
   poolCount: z.number().int().nullable().optional(),
   /** When poolsUsd was read: a refresh of prices alone keeps the pool sums and this time. */
   poolsAt: Iso.optional(),
+  /** Absent: the price was not looked at yet. */
+  priceCheck: PriceCheck.optional(),
 });
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
@@ -334,6 +363,20 @@ export const StockInfo = z.object({
 export type StockInfo = z.infer<typeof StockInfo>;
 export const AssetClass = z.enum(["crypto", "stock"]);
 
+/**
+ * What one token is worth and costs, apart from its market figures: `valueUsd` is what holdings are counted at (null: no price can be
+ * trusted), the rest what a buy and a sale of `sizeUsd` were last quoted at. The share's own price is StockInfo's, the pools' TokenMarket's.
+ */
+export const TokenPricing = z.object({
+  valueUsd: z.number().nullable(),
+  basis: PriceBasis.nullable(),
+  buyUsd: z.number().nullable(),
+  sellUsd: z.number().nullable(),
+  sizeUsd: z.number().nullable(),
+  quotedAt: Iso.nullable(),
+});
+export type TokenPricing = z.infer<typeof TokenPricing>;
+
 export const Token = z.object({
   chain: ChainKey,
   assetClass: AssetClass,
@@ -358,6 +401,8 @@ export const Token = z.object({
   quote: MarketQuote.nullable().optional(),
   /** When the market sources were last asked for this token, found or not: "no source" is told from "not asked yet" by it. */
   marketCheckedAt: Iso.nullable().optional(),
+  /** Only when one token is asked for by its address. */
+  pricing: TokenPricing.optional(),
   updatedAt: Iso,
 });
 export type Token = z.infer<typeof Token>;
@@ -1692,6 +1737,8 @@ export const StrategyPerformance = z.object({
       acquired: BaseUnits,
       investedUsd: z.number(),
       valueUsd: z.number().nullable(),
+      /** What the value rests on; null: no price can be trusted, so there is none. Absent for cash. */
+      priceBasis: PriceBasis.nullable().optional(),
       weightBps: z.number().nullable(),
       targetWeightBps: z.number().nullable(),
       /** In one of the strategy's baskets now (any rotation slot). False = removed from the basket but still held. */

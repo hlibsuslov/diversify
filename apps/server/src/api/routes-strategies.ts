@@ -41,6 +41,7 @@ import {
   StrategyInput,
   StableCoin,
   toFloat,
+  type PriceBasis,
   type TopUp,
   type BasketDiff,
   type BasketItem,
@@ -1455,8 +1456,10 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           const legs = bought.filter((r) => keyOf(r.chain, r.asset_out) === key);
           const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
           const meta = app.store.getToken(chain, token);
-          const price = await app.prices.priceUsd(chain, token).catch(() => null);
-          const valueUsd = meta && price !== null ? toFloat(acquired, meta.decimals) * price : null;
+          // Asked for when it is due, then valued as the portfolio values it.
+          await app.prices.priceUsd(chain, token).catch(() => null);
+          const price = app.prices.storedPrice(chain, token);
+          const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
           return {
             token,
             symbol: meta?.symbol ?? null,
@@ -1464,6 +1467,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
             acquired: acquired.toString(),
             investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
             valueUsd,
+            priceBasis: (price ? (price.old ? "last" : price.basis) : null) as PriceBasis | null | undefined,
             weightBps: null as number | null,
             targetWeightBps: targetOf(key),
             inBasket: isListed(chain, token),
@@ -1478,6 +1482,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           acquired: "0",
           investedUsd: cashUsd,
           valueUsd: cashUsd,
+          priceBasis: undefined,
           weightBps: null,
           targetWeightBps: targetOf(keyOf(s.chain, CASH)),
           inBasket: keepsCash,

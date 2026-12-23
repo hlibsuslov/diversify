@@ -1,0 +1,996 @@
+{
+  "recorded": "2026-12-23",
+  "source": "api.dexscreener.com tokens/v1 and token-pairs/v1",
+  "batch": [
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0x06b28b172d61618b3addb23af77c80ed78b7d54780a86fd843caed1a499c9dd2",
+      "pairAddress": "0x06b28b172d61618b3addb23af77c80ed78b7d54780a86fd843caed1a499c9dd2",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+        "name": "DDD",
+        "symbol": "DDD"
+      },
+      "priceUsd": "2725687.54",
+      "priceNative": "2728255.9678",
+      "volume": {
+        "h24": 0.01
+      },
+      "liquidity": {
+        "base": 6.449e-7,
+        "quote": 29999,
+        "usd": 29973.5
+      },
+      "fdv": 116853361861,
+      "marketCap": 116853361861,
+      "pairCreatedAt": 1798022552000,
+      "priceChange": {}
+    }
+  ],
+  "pools": [
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0x06b28b172d61618b3addb23af77c80ed78b7d54780a86fd843caed1a499c9dd2",
+      "pairAddress": "0x06b28b172d61618b3addb23af77c80ed78b7d54780a86fd843caed1a499c9dd2",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+        "name": "DDD",
+        "symbol": "DDD"
+      },
+      "priceUsd": "2725687.54",
+      "priceNative": "2728255.9678",
+      "volume": {
+        "h24": 0.01
+      },
+      "liquidity": {
+        "base": 6.449e-7,
+        "quote": 29999,
+        "usd": 29973.5
+      },
+      "fdv": 116853361861,
+      "marketCap": 116853361861,
+      "pairCreatedAt": 1798022552000,
+      "priceChange": {}
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xb0f5e5400e8f0f7c242f2b7740c004f020579c41",
+      "pairAddress": "0xB0f5E5400E8F0F7C242F2b7740C004f020579c41",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Tether USD",
+        "symbol": "USDT"
+      },
+      "priceUsd": "393.81",
+      "priceNative": "393.8160",
+      "volume": {
+        "h24": 659978.55
+      },
+      "liquidity": {
+        "base": 1062.9328,
+        "quote": 1652646,
+        "usd": 2071246.91
+      },
+      "fdv": 16883356,
+      "marketCap": 16883356,
+      "pairCreatedAt": 1785482576000,
+      "priceChange": {
+        "h1": -0.03,
+        "h6": 0.81,
+        "h24": 0.49
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "metric",
+      "url": "https://dexscreener.com/bsc/0xf449d597cef44fcb9fdba861427d066c585c450d",
+      "pairAddress": "0xf449D597cef44FCb9fDbA861427d066C585C450d",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Bridged USDT",
+        "symbol": "USDT"
+      },
+      "priceUsd": "393.21",
+      "priceNative": "393.2142",
+      "volume": {
+        "h24": 171254.66
+      },
+      "liquidity": {
+        "base": 138.5624,
+        "quote": 39182,
+        "usd": 93666.91
+      },
+      "fdv": 16857547,
+      "marketCap": 16857547,
+      "pairCreatedAt": 1791487802000,
+      "priceChange": {
+        "h1": -0.12,
+        "h6": 0.47,
+        "h24": 0.24
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x162d64349c57ff06ad69551870f0414f694e6491",
+      "pairAddress": "0x162d64349c57ff06ad69551870F0414F694e6491",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "name": "Wrapped BNB",
+        "symbol": "WBNB"
+      },
+      "priceUsd": "393.50",
+      "priceNative": "0.8688",
+      "volume": {
+        "h24": 2977.47
+      },
+      "liquidity": {
+        "base": 55.3418,
+        "quote": 48.08292,
+        "usd": 43554.47
+      },
+      "fdv": 16869968,
+      "marketCap": 16869968,
+      "pairCreatedAt": 1785460309000,
+      "priceChange": {
+        "h1": -0.07,
+        "h6": 0.79,
+        "h24": 1.06
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0x53c6291d0a5a02c76cedfa1b8f57a8ac3762f7a9",
+      "pairAddress": "0x53C6291d0A5A02C76CedfA1b8F57A8ac3762F7a9",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Tether USD",
+        "symbol": "USDT"
+      },
+      "priceUsd": "393.24",
+      "priceNative": "393.2438",
+      "volume": {
+        "h24": 43189.3
+      },
+      "liquidity": {
+        "base": 29.7366,
+        "quote": 18021,
+        "usd": 29715.33
+      },
+      "fdv": 16858827,
+      "marketCap": 16858827,
+      "pairCreatedAt": 1787299445000,
+      "priceChange": {
+        "m5": 0.04,
+        "h1": -0.08,
+        "h6": 0.59,
+        "h24": 0.19
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x613ebcfcf41749571d659a0bf3e2c0032fd4859e",
+      "pairAddress": "0x613eBCfCf41749571d659A0BF3E2C0032Fd4859E",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Tether USD",
+        "symbol": "USDT"
+      },
+      "priceUsd": "391.019",
+      "priceNative": "391.01969",
+      "volume": {
+        "h24": 367.2
+      },
+      "liquidity": {
+        "base": 26.7345,
+        "quote": 17538,
+        "usd": 27991.93
+      },
+      "fdv": 16763475,
+      "marketCap": 16763475,
+      "pairCreatedAt": 1785418647000,
+      "priceChange": {
+        "h6": 0.13,
+        "h24": 0.13
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "metric",
+      "url": "https://dexscreener.com/bsc/0x98a9dae3b71ca248b60c703fbe4cfc282fef47f0",
+      "pairAddress": "0x98a9DaE3B71Ca248B60C703FbE4cFC282fEF47f0",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Bridged USDT",
+        "symbol": "USDT"
+      },
+      "priceUsd": "394.31",
+      "priceNative": "394.3153",
+      "volume": {
+        "h24": 68189.34
+      },
+      "liquidity": {
+        "base": 17.4159,
+        "quote": 8392.5765,
+        "usd": 15259.95
+      },
+      "fdv": 16904754,
+      "marketCap": 16904754,
+      "pairCreatedAt": 1797412025000,
+      "priceChange": {
+        "h1": 0.21,
+        "h6": 0.97,
+        "h24": 0.42
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x787f3ebb965a7c5484d08b143809d8c4b043cd45",
+      "pairAddress": "0x787F3EbB965a7c5484D08B143809d8c4B043cD45",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "name": "Wrapped BNB",
+        "symbol": "WBNB"
+      },
+      "priceUsd": "394.15",
+      "priceNative": "0.8700",
+      "volume": {
+        "h24": 2.98
+      },
+      "liquidity": {
+        "base": 0.04609,
+        "quote": 13.003478,
+        "usd": 5908.74
+      },
+      "fdv": 16897719,
+      "marketCap": 16897719,
+      "pairCreatedAt": 1785595947000,
+      "priceChange": {
+        "h6": 1.05,
+        "h24": 0.43
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0xde47ebf13103e234112fea22d29ab25ea912eb8fafac99e78391c6a9bc0c8fa6",
+      "pairAddress": "0xde47ebf13103e234112fea22d29ab25ea912eb8fafac99e78391c6a9bc0c8fa6",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+        "name": "DDD",
+        "symbol": "DDD"
+      },
+      "priceUsd": "352.22",
+      "priceNative": "352.5550",
+      "volume": {
+        "h24": null
+      },
+      "fdv": 15100211,
+      "marketCap": 15100211,
+      "pairCreatedAt": 1797088528000,
+      "priceChange": {}
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0x62c5daed7d1d0cff0af74f6de4d19a61f6172927d39833875dab0b8dc4af83b9",
+      "pairAddress": "0x62c5daed7d1d0cff0af74f6de4d19a61f6172927d39833875dab0b8dc4af83b9",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+        "name": "DDD",
+        "symbol": "DDD"
+      },
+      "priceUsd": "352.22",
+      "priceNative": "352.5550",
+      "volume": {
+        "h24": null
+      },
+      "fdv": 15100211,
+      "marketCap": 15100211,
+      "pairCreatedAt": 1797088528000,
+      "priceChange": {}
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0xd0d9dfc0b6b434003b5fa1e65892bdf845e751fc09dabfb089591e52674a4f73",
+      "pairAddress": "0xd0d9dfc0b6b434003b5fa1e65892bdf845e751fc09dabfb089591e52674a4f73",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+        "name": "DDD",
+        "symbol": "DDD"
+      },
+      "priceUsd": "352.22",
+      "priceNative": "352.5550",
+      "volume": {
+        "h24": null
+      },
+      "fdv": 15100211,
+      "marketCap": 15100211,
+      "pairCreatedAt": 1797088528000,
+      "priceChange": {}
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xac5cb50d90a7a2bc5def56194be8d93c905bcd5f",
+      "pairAddress": "0xAc5cb50d90A7a2Bc5DEF56194bE8D93C905bCD5F",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "name": "Tether USD",
+        "symbol": "USDT"
+      },
+      "priceUsd": "393.32",
+      "priceNative": "393.3241",
+      "volume": {
+        "h24": 0.32
+      },
+      "liquidity": {
+        "base": 0.03623,
+        "quote": 14.2523,
+        "usd": 28.5
+      },
+      "fdv": 16862271,
+      "marketCap": 16862271,
+      "pairCreatedAt": 1783107980000,
+      "priceChange": {
+        "h6": 0.53,
+        "h24": -0.31
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0x6d8a481b4ffe4ac302f002747b4e51b48fa0672644013958ea70235e308ede28",
+      "pairAddress": "0x6d8a481b4ffe4ac302f002747b4e51b48fa0672644013958ea70235e308ede28",
+      "baseToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla (bStocks Tokenized Stock)",
+        "symbol": "TSLAB"
+      },
+      "quoteToken": {
+        "address": "0xa6546faF3Ea3e7F10DcB7DaB6b30b9005248265e",
+        "name": "flying tesla roadster",
+        "symbol": "FTR"
+      },
+      "priceNative": "83706063.4470",
+      "volume": {
+        "h24": null
+      },
+      "pairCreatedAt": 1792082744000,
+      "priceChange": {}
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xb842d65131f21d86141431df2d406ec05dfda97a",
+      "pairAddress": "0xb842d65131F21D86141431df2D406eC05dFDA97a",
+      "baseToken": {
+        "address": "0xa17Df9706F3BE0AE1bd3c90003f279d124577777",
+        "name": "\u7d27\u8ddf\u9a6c\u65af\u514b\u53d9\u4e8b\uff0cTeslaSI\u542f\u822a",
+        "symbol": "TeslaSI"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.01097",
+      "priceNative": "0.00002784",
+      "volume": {
+        "h24": 57300.88
+      },
+      "liquidity": {
+        "base": 18565862,
+        "quote": 517.04623,
+        "usd": 407700.97
+      },
+      "fdv": 7710130,
+      "marketCap": 10979856,
+      "pairCreatedAt": 1791653190000,
+      "priceChange": {
+        "h1": -0.08,
+        "h6": 2.3,
+        "h24": -1.18
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x0e16dfdfb13f7a921417f932b5fc36d3b530620a",
+      "pairAddress": "0x0e16DfdFb13F7a921417F932b5Fc36d3b530620a",
+      "baseToken": {
+        "address": "0xb3163a3f5875e6988CaC64eA6E3c537594417777",
+        "name": "Anime Bitcoin",
+        "symbol": "ABTC"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00002195",
+      "priceNative": "0.00000005609",
+      "volume": {
+        "h24": 307.32
+      },
+      "liquidity": {
+        "base": 418811405,
+        "quote": 23.4944,
+        "usd": 18391.26
+      },
+      "fdv": 21956,
+      "marketCap": 21956,
+      "pairCreatedAt": 1785627410000,
+      "priceChange": {
+        "h6": -6.57,
+        "h24": -6.33
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xf03cebfe30d87872df5aaae50b49adcac80e20c6",
+      "pairAddress": "0xf03CeBfe30d87872Df5aaAE50b49aDCac80E20C6",
+      "baseToken": {
+        "address": "0x567B2117d0DAEcD293b21BacF23A77EDEc107777",
+        "name": "\u7279\u65af\u62c9\u80a1\u7968 QQ679148436 24\u5c0f\u65f6\u4f1a\u8bae",
+        "symbol": "\u7279\u65af\u62c9\u80a1\u7968"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00008214",
+      "priceNative": "0.0000002101",
+      "volume": {
+        "h24": 53.95
+      },
+      "liquidity": {
+        "base": 187320696,
+        "quote": 39.3596,
+        "usd": 30774.94
+      },
+      "fdv": 77217,
+      "marketCap": 77217,
+      "pairCreatedAt": 1787957824000,
+      "priceChange": {
+        "h24": 0.22
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x9cbcd19c524200f012c1d5af97ab1043aede253a",
+      "pairAddress": "0x9CBcd19c524200f012C1d5Af97AB1043aEDE253A",
+      "baseToken": {
+        "address": "0xaA0e8E1C91c8667eA94a48353CD28B1227Be7777",
+        "name": "\u98de\u884c\u6c7d\u8f66Q:1094495740",
+        "symbol": "\u98de\u884c\u6c7d\u8f66"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00007434",
+      "priceNative": "0.0000001900",
+      "volume": {
+        "h24": 903.85
+      },
+      "liquidity": {
+        "base": 191898994,
+        "quote": 36.473,
+        "usd": 28533.5
+      },
+      "fdv": 71386,
+      "marketCap": 71386,
+      "pairCreatedAt": 1792209224000,
+      "priceChange": {
+        "h6": -1.13,
+        "h24": -10.09
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x13ad4db8094cebdef6f9e4913e372e0358f2dd2c",
+      "pairAddress": "0x13ad4dB8094CebdEF6F9e4913E372e0358f2dd2C",
+      "baseToken": {
+        "address": "0xC31DA60f29F40D2D03025A3E47A9E5D625F17777",
+        "name": "Optimus",
+        "symbol": "OPTIMUS"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00003856",
+      "priceNative": "0.00000009781",
+      "volume": {
+        "h24": 2015.23
+      },
+      "liquidity": {
+        "base": 295894911,
+        "quote": 28.9433,
+        "usd": 22822.36
+      },
+      "fdv": 38565,
+      "marketCap": 38565,
+      "pairCreatedAt": 1785487625000,
+      "priceChange": {
+        "h1": 0.05,
+        "h6": 2.18,
+        "h24": 4.09
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x387b34757ab0542934cc07b7734990df65cacadf",
+      "pairAddress": "0x387B34757aB0542934cc07b7734990Df65cAcaDF",
+      "baseToken": {
+        "address": "0x32fA5412Ecef32Fa5C7f3FAE3e357d2Baea77777",
+        "name": "Roadster",
+        "symbol": "Roadster"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00003252",
+      "priceNative": "0.00000008306",
+      "volume": {
+        "h24": 0.4
+      },
+      "liquidity": {
+        "base": 300491464,
+        "quote": 24.9616,
+        "usd": 19545.76
+      },
+      "fdv": 28324,
+      "marketCap": 28324,
+      "pairCreatedAt": 1792038538000,
+      "priceChange": {
+        "h6": 0.35,
+        "h24": 0.17
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x9f4f3d63529fc910358833c6ceba0afa1c99a11b",
+      "pairAddress": "0x9f4F3D63529Fc910358833c6cEba0aFA1C99a11b",
+      "baseToken": {
+        "address": "0x0E4234f6D2b94A9ae5c1548A8c61bc0508709999",
+        "name": "GOAT",
+        "symbol": "GOAT"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00003473",
+      "priceNative": "0.00000008883",
+      "volume": {
+        "h24": 7.71
+      },
+      "liquidity": {
+        "base": 754750,
+        "quote": 0.06704,
+        "usd": 52.42
+      },
+      "fdv": 32590,
+      "marketCap": 32590,
+      "pairCreatedAt": 1797608485000,
+      "priceChange": {
+        "h6": 0.02,
+        "h24": -27.8
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x89ac810eb13338587b560945ed8ad7712b0617c0",
+      "pairAddress": "0x89aC810Eb13338587b560945ed8AD7712b0617C0",
+      "baseToken": {
+        "address": "0x7997A69C22FB4e0E76bFfe0e809c172c32e87777",
+        "name": "Taraxacum",
+        "symbol": "Taraxacum"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00002867",
+      "priceNative": "0.00000007335",
+      "volume": {
+        "h24": 17.68
+      },
+      "liquidity": {
+        "base": 35365806,
+        "quote": 2.5943,
+        "usd": 2028.55
+      },
+      "fdv": 28680,
+      "marketCap": 28680,
+      "pairCreatedAt": 1788797933000,
+      "priceChange": {
+        "h6": -0.21,
+        "h24": 1.68
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xab8c0dc74d44736b7cbc36a644fe4f799e3a28ef",
+      "pairAddress": "0xab8C0dc74D44736b7CBc36a644fe4F799e3a28EF",
+      "baseToken": {
+        "address": "0xE895398d9814354CA30EF5b35b9B8E13E8416666",
+        "name": "Flying Tesla Roadster",
+        "symbol": "FTR"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.000008265",
+      "priceNative": "0.00000002132",
+      "volume": {
+        "h24": 33.12
+      },
+      "liquidity": {
+        "base": 403507063,
+        "quote": 1.6966,
+        "usd": 3992.75
+      },
+      "fdv": 7708,
+      "marketCap": 7708,
+      "pairCreatedAt": 1792081844000,
+      "priceChange": {
+        "h6": 1.59,
+        "h24": 1.59
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x2a4c0c4568568bb2fb071af76f295b2c7db8ae37",
+      "pairAddress": "0x2A4c0c4568568bB2Fb071af76F295b2c7Db8aE37",
+      "baseToken": {
+        "address": "0x1d7E2453B52152c2892886a07881155f93a97777",
+        "name": "bStocks\u4eba\u751f",
+        "symbol": "bStocks\u4eba\u751f"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00003273",
+      "priceNative": "0.00000008302",
+      "volume": {
+        "h24": 620.82
+      },
+      "liquidity": {
+        "base": 286936887,
+        "quote": 23.8222,
+        "usd": 18784.29
+      },
+      "fdv": 18330,
+      "marketCap": 18330,
+      "pairCreatedAt": 1791944733000,
+      "priceChange": {
+        "h1": 0.86,
+        "h6": 0.86,
+        "h24": -11.44
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xdef0aa273a659e4eadcfe899c809b6e4a94a23da",
+      "pairAddress": "0xdEf0aa273A659E4EadcFE899c809B6E4A94a23dA",
+      "baseToken": {
+        "address": "0x610A36F996650bE0561f5d74D36B7E73520a7777",
+        "name": "flying tesla roadster",
+        "symbol": "\u7279\u65af\u62c9\u80fd\u98de"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.00001050",
+      "priceNative": "0.00000002689",
+      "volume": {
+        "h24": 371.81
+      },
+      "liquidity": {
+        "base": 587146532,
+        "quote": 15.7932,
+        "usd": 12339.66
+      },
+      "fdv": 10508,
+      "marketCap": 10508,
+      "pairCreatedAt": 1792114100000,
+      "priceChange": {
+        "h24": -9.2
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0xd389b1e12786db2024979d3214ee9f75e50e6120",
+      "pairAddress": "0xD389b1e12786DB2024979d3214EE9f75e50E6120",
+      "baseToken": {
+        "address": "0x205812CdBed920aFf76C6580abD681a46D11efc7",
+        "name": "Invesqo QQQ",
+        "symbol": "QQQB"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "677.45",
+      "priceNative": "1.7195",
+      "volume": {
+        "h24": 28.51
+      },
+      "liquidity": {
+        "base": 0.2662,
+        "quote": 0.172,
+        "usd": 248.11
+      },
+      "fdv": 86861565,
+      "marketCap": 86861565,
+      "pairCreatedAt": 1788774227000,
+      "priceChange": {
+        "h1": 0.21,
+        "h6": 0.98,
+        "h24": 1.22
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x1b4fe62c41f8b639e11a8f28c8f9440bfa2b3cab",
+      "pairAddress": "0x1b4fE62C41f8b639e11a8f28C8F9440bFa2b3CaB",
+      "baseToken": {
+        "address": "0x3518D7aEE5248b9307b8A82B7c3Fa49e073c4444",
+        "name": "AIBT",
+        "symbol": "AIBT"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.002483",
+      "priceNative": "0.000006337",
+      "volume": {
+        "h24": 11.1
+      },
+      "liquidity": {
+        "base": 128425,
+        "quote": 0.8138,
+        "usd": 638.01
+      },
+      "fdv": 2483976,
+      "marketCap": 2483976,
+      "pairCreatedAt": 1789525428000,
+      "priceChange": {
+        "h6": -0.18,
+        "h24": -0.03
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "0x98d1268597C5E54518C3EFD1Eb7849C39228A3E7",
+      "url": "https://dexscreener.com/bsc/0x6f242d955ab5c398d3f114f2d1a7719fb18a1b3f",
+      "pairAddress": "0x6f242D955Ab5c398D3F114F2D1A7719FB18a1B3f",
+      "baseToken": {
+        "address": "0x9BAFC8d4b487cEBff201721702507a3E2C67ad79",
+        "name": "Kava",
+        "symbol": "KAVA"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.02746",
+      "priceNative": "0.00007003",
+      "volume": {
+        "h24": 7.75
+      },
+      "liquidity": {
+        "base": 867.6172,
+        "quote": 0.09912,
+        "usd": 62.7
+      },
+      "fdv": 2980269,
+      "marketCap": 29742242,
+      "pairCreatedAt": 1796722191000,
+      "priceChange": {
+        "h6": 0.12,
+        "h24": 1.33
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "flapsh",
+      "url": "https://dexscreener.com/bsc/0x2b1e242b62eb9ad062785cc63f9d58a65def859b",
+      "pairAddress": "0x2b1E242b62Eb9aD062785cc63F9D58A65DEF859B",
+      "baseToken": {
+        "address": "0xB5ebbA56a206CAddD22e794B388E8A7f2DC77777",
+        "name": "\u6240\u6709\u4eba\u4fdd\u6301q\u5f39",
+        "symbol": "q\u5f39\u5c0f\u8f66"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.000004752",
+      "priceNative": "0.00000001216",
+      "volume": {
+        "h24": 7.65
+      },
+      "liquidity": {
+        "base": 1078842548,
+        "quote": 13.1242,
+        "usd": 10254.31
+      },
+      "fdv": 4752,
+      "marketCap": 4752,
+      "pairCreatedAt": 1786801673000,
+      "priceChange": {
+        "h24": -0.88
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "uniswap",
+      "url": "https://dexscreener.com/bsc/0xc72cfa458b358caf6e2807feba5d1fdb5cf17858",
+      "pairAddress": "0xC72CfA458b358CaF6E2807feba5D1FDB5Cf17858",
+      "baseToken": {
+        "address": "0x18B80D7d280A2d7A93Dc1978115D1bAc101E4b50",
+        "name": "VITTORIA",
+        "symbol": "VITT"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.0006421",
+      "priceNative": "0.000001628",
+      "volume": {
+        "h24": 5.04
+      },
+      "liquidity": {
+        "base": 479081,
+        "quote": 0.1759,
+        "usd": 376.98
+      },
+      "fdv": 7706,
+      "marketCap": 7706,
+      "pairCreatedAt": 1797121719000,
+      "priceChange": {
+        "h6": 0.89,
+        "h24": 1.47
+      }
+    },
+    {
+      "chainId": "bsc",
+      "dexId": "pancakeswap",
+      "url": "https://dexscreener.com/bsc/0x242f28410c8979f05193ca2161702e064eb35a05",
+      "pairAddress": "0x242f28410C8979F05193cA2161702e064eB35a05",
+      "baseToken": {
+        "address": "0x5958C14C4013a2c87B32fCd629508eeFb83F7777",
+        "name": "TeslaSI",
+        "symbol": "\u30c6\u30b9\u30e9SI"
+      },
+      "quoteToken": {
+        "address": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
+        "name": "Tesla, Inc. ",
+        "symbol": "TSLAB"
+      },
+      "priceUsd": "0.000006131",
+      "priceNative": "0.00000001563",
+      "volume": {
+        "h24": 9.49
+      },
+      "liquidity": {
+        "base": 676696254,
+        "quote": 10.5822,
+        "usd": 8298.77
+      },
+      "fdv": 5351,
+      "marketCap": 5351,
+      "pairCreatedAt": 1792377263000,
+      "priceChange": {
+        "h24": -0.3
+      }
+    }
+  ]
+}

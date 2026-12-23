@@ -30,6 +30,7 @@ const prices = (tokenPrice: number | null) =>
       if (asset === USDC) return Number(amount) / 1e6;
       return tokenPrice === null ? null : (Number(amount) / 1e18) * tokenPrice;
     },
+    inConflict: () => false,
   }) as unknown as PriceService;
 
 const run = (quote: SwapQuote, tokenPrice: number | null, over: { maxImpactBps?: number; venuesExcluded?: boolean } = {}, service = prices(tokenPrice)) =>
@@ -74,6 +75,7 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
       const catalog = {
         marketPrice: async () => market.priceUsd,
         marketReadAt: () => Date.parse(market.updatedAt),
+        priceStatus: () => "confirmed",
         decimals: async (_c: string, a: string) => (a === USDC_LOWER ? 6 : 18),
       };
       return new PriceService(catalog as unknown as TokenCatalog);
@@ -99,7 +101,7 @@ describe("an off-chain venue's quote is checked against our own prices", () => {
   });
 
   it("Jupiter is still held to an old price of ours: nothing else vouches for its quote", async () => {
-    const old = { limitValueUsd: async () => null, valueUsd: prices(1).limitValueUsd } as unknown as PriceService;
+    const old = { limitValueUsd: async () => null, lastValueUsd: prices(1).limitValueUsd, inConflict: () => false } as unknown as PriceService;
     const jupiter = (out: bigint) => ({ ...quoteOf(undefined, out), dex: "jupiter" }) as SwapQuote;
     expect(await run(jupiter(fair / 2n), null, {}, old)).toMatchObject({ ok: false, code: "independent_price", limitHit: { limit: 3 } });
     expect(await run(jupiter(fair), null, {}, old)).toMatchObject({ ok: true });

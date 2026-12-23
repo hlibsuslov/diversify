@@ -1,5 +1,17 @@
 import { z } from "zod";
-import { CHAIN_STABLES, normalizeAsset, type ChainKey, type TokenMarket } from "@diversify/shared";
+import {
+  accepted,
+  CHAIN_STABLES,
+  judgePrice,
+  normalizeAsset,
+  type ChainKey,
+  type PoolPrice,
+  poolWorthUsd,
+  type PriceVerdict,
+  SAME_PRICE_RATIO,
+  type TokenMarket,
+  type Witness,
+} from "@diversify/shared";
 import { STABLECOINS } from "../../engine/prices.ts";
 import { chunk, cleanText, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
 import type { TokenSeed } from "./tokenLists.ts";
@@ -27,6 +39,14 @@ export interface MarketDataOptions extends DexScreenerOptions {
    * default: the batch answer holds only one pair per token, so the sum needs the token's own pair list.
    */
   pools?: boolean;
+  /** What independent sources say of a token now (shared price-trust.ts). Left out: nothing, so only deep pools against known coins count. */
+  witnesses?: (address: string) => { share: boolean; witnesses: readonly Witness[] };
+  /** Asks the independent sources about the tokens found, by the verdict so far; `witnesses` is read again after it. Must not throw. */
+  ask?: (tokens: { address: string; verdict: PriceVerdict }[]) => Promise<void>;
+  /** How many more tokens' own pool lists may be read because their pair is not believed; counted down here. Default: all of them. */
+  lists?: { left: number };
+  /** A token whose pair is not believed and whose own pools were not read (the budget, a failure): nothing is known of it now. */
+  onUndecided?: (address: string) => void;
 }
 
 /** What a token's pools against stablecoins and majors add up to: the depth the placement rules' trust floor reads. */
@@ -86,11 +106,13 @@ const Pair = z.object({
   url: z.string().nullish(),
   baseToken: z.object({ address: z.string(), name: z.string().nullish(), symbol: z.string().nullish() }),
   priceUsd: z.union([z.string(), z.number()]).nullish(),
+  /** The base token's price in the quote token. */
+  priceNative: z.union([z.string(), z.number()]).nullish(),
   pairAddress: z.string().nullish(),
   quoteToken: z.object({ address: z.string() }).nullish(),
   priceChange: z.object({ h24: num }).nullish(),
   volume: z.object({ h24: num }).nullish(),
-  liquidity: z.object({ usd: num }).nullish(),
+  liquidity: z.object({ usd: num, base: num, quote: num }).nullish(),
   fdv: num,
   marketCap: num,
   pairCreatedAt: num,
@@ -122,43 +144,6 @@ function parsePairs(raw: readonly unknown[]): Pair[] {
   return pairs;
 }
 
-/** Deeper liquidity wins; 24h volume breaks ties. A pair without liquidity data ranks last. */
-function isBetterPair(candidate: Pair, current: Pair): boolean {
-  const liquidity = (p: Pair) => finiteOrNull(p.liquidity?.usd) ?? -1;
-  const volume = (p: Pair) => finiteOrNull(p.volume?.h24) ?? -1;
-  return liquidity(candidate) !== liquidity(current) ? liquidity(candidate) > liquidity(current) : volume(candidate) > volume(current);
-}
-
-function toMarket(pair: Pair, now: Date): TokenMarket {
-  const created = finiteOrNull(pair.pairCreatedAt);
-  return {
-    priceUsd: finiteOrNull(pair.priceUsd),
-    liquidityUsd: finiteOrNull(pair.liquidity?.usd),
-    volume24hUsd: finiteOrNull(pair.volume?.h24),
-    fdvUsd: finiteOrNull(pair.fdv),
-    marketCapUsd: finiteOrNull(pair.marketCap),
-    priceChange24hPct: finiteOrNull(pair.priceChange?.h24),
-    pairCreatedAt: created !== null && created > 0 ? new Date(created).toISOString() : null,
-    topPairUrl: httpsUrlOrNull(pair.url),
-    updatedAt: now.toISOString(),
-  };
-}
-
-/** Best pair per token where the token is the base asset, keyed by `chain:normalizedAddress`. */
-function bestPairs(pairs: readonly Pair[], chainOf: (pair: Pair) => ChainKey | undefined): Map<string, { chain: ChainKey; address: string; pair: Pair }> {
-  const best = new Map<string, { chain: ChainKey; address: string; pair: Pair }>();
-  for (const pair of pairs) {
-    const chain = chainOf(pair);
-    if (!chain) continue;
-    const address = normalizeAsset(chain, pair.baseToken.address);
-    if (!isValidAddress(chain, address)) continue;
-    const key = `${chain}:${address}`;
-    const current = best.get(key);
-    if (!current || isBetterPair(pair, current.pair)) best.set(key, { chain, address, pair });
-  }
-  return best;
-}
-
 /** The addresses (normalized) a pool may be paired with and still count: the chain's stablecoins and its majors. */
 const countedSides = (() => {
   const cache = new Map<ChainKey, ReadonlySet<string>>();
@@ -173,59 +158,120 @@ const countedSides = (() => {
   };
 })();
 
-/**
- * The sum of a token's pools whose other side is a stablecoin of the chain or a major, and how many. Pools against anything else
- * are left out (NVDAon on BNB, 2026-12-17: $161k of pools, 98% against one meme coin, and it fills nothing). Pure: `raw` is
- * DexScreener's pair list of the token (token-pairs endpoint).
- */
-export function poolDepth(chain: ChainKey, token: string, raw: readonly unknown[]): PoolDepth {
-  const dexChain = DEXSCREENER_CHAIN[chain];
+/** A pool of the token, with the pair it was read from. */
+interface Pool extends PoolPrice {
+  pair: Pair;
+  /** The token is the pair's base: the pair's market cap and 24h change are the token's. */
+  isBase: boolean;
+}
+
+/** A pair as a pool of `self`, whichever side of it the token is on; null when it is not one of its pools. */
+function toPool(chain: ChainKey, self: string, pair: Pair): Pool | null {
+  const base = normalizeAsset(chain, pair.baseToken.address);
+  const quote = pair.quoteToken ? normalizeAsset(chain, pair.quoteToken.address) : null;
+  const isBase = base === self;
+  if (!isBase && quote !== self) return null;
+  const baseUsd = finiteOrNull(pair.priceUsd) ?? 0;
+  const native = finiteOrNull(pair.priceNative);
+  const quoteUsd = native !== null && native > 0 ? baseUsd / native : null;
+  const other = isBase ? quote : base;
+  const [mine, theirs] = isBase ? [pair.liquidity?.base, pair.liquidity?.quote] : [pair.liquidity?.quote, pair.liquidity?.base];
+  const theirUsd = isBase ? quoteUsd : baseUsd;
+  const theirAmount = finiteOrNull(theirs);
+  return {
+    id: pair.pairAddress ? normalizeAsset(chain, pair.pairAddress) : null,
+    url: httpsUrlOrNull(pair.url),
+    priceUsd: isBase ? baseUsd : (quoteUsd ?? 0),
+    tokenAmount: finiteOrNull(mine),
+    otherUsd: theirAmount === null || theirUsd === null ? null : theirAmount * theirUsd,
+    claimedUsd: finiteOrNull(pair.liquidity?.usd),
+    trusted: other !== null && other !== self && countedSides(chain).has(other),
+    volume24hUsd: finiteOrNull(pair.volume?.h24),
+    pair,
+    isBase,
+  };
+}
+
+/** The token's pools in a pair list, each once. */
+function poolsOf(chain: ChainKey, token: string, pairs: readonly Pair[]): Pool[] {
   const self = normalizeAsset(chain, token);
-  const counted = countedSides(chain);
   const seen = new Set<string>();
+  return pairs.flatMap((pair) => {
+    const pool = pair.chainId === DEXSCREENER_CHAIN[chain] ? toPool(chain, self, pair) : null;
+    if (!pool || (pool.id !== null && seen.has(pool.id))) return [];
+    if (pool.id !== null) seen.add(pool.id);
+    return [pool];
+  });
+}
+
+function sumPools(pools: readonly Pool[], priceUsd: number | null): PoolDepth {
   let poolsUsd = 0;
   let poolCount = 0;
-  for (const pair of parsePairs(raw)) {
-    if (pair.chainId !== dexChain || !pair.quoteToken) continue;
-    const base = normalizeAsset(chain, pair.baseToken.address);
-    const quote = normalizeAsset(chain, pair.quoteToken.address);
-    const other = base === self ? quote : quote === self ? base : null;
-    const usd = finiteOrNull(pair.liquidity?.usd);
-    if (other === null || !counted.has(other) || usd === null || usd <= 0) continue;
-    const id = pair.pairAddress ? normalizeAsset(chain, pair.pairAddress) : null;
-    if (id !== null) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-    }
-    poolsUsd += usd;
+  for (const p of pools) {
+    if (!p.trusted || p.claimedUsd === null || p.claimedUsd <= 0) continue;
+    // A pool at another price is no place to buy at this one.
+    if (priceUsd !== null && p.priceUsd > 0 && Math.abs(Math.log(p.priceUsd / priceUsd)) > Math.log(SAME_PRICE_RATIO)) continue;
+    // Without a believed price the token's side may be valued at anything: the known coins alone count, twice.
+    poolsUsd += priceUsd !== null || p.otherUsd === null ? poolWorthUsd(p, priceUsd ?? p.priceUsd) : Math.min(p.claimedUsd, 2 * p.otherUsd);
     poolCount++;
   }
   return { poolsUsd: Math.round(poolsUsd * 100) / 100, poolCount };
 }
 
-type PoolsResult = { ok: true; depth: PoolDepth } | { ok: false; status: number | null };
+/**
+ * The sum of a token's pools whose other side is a stablecoin of the chain or a major, and how many. Pools against anything else
+ * are left out (NVDAon on BNB, 2026-12-17: $161k of pools, 98% against one meme coin, and it fills nothing), and so are pools away from
+ * `priceUsd`, the token's believed price. What a pool holds is valued at that price, not at the pool's own. Pure: `raw` is DexScreener's
+ * pair list of the token (token-pairs endpoint).
+ */
+export function poolDepth(chain: ChainKey, token: string, raw: readonly unknown[], priceUsd: number | null = null): PoolDepth {
+  return sumPools(poolsOf(chain, token, parsePairs(raw)), priceUsd);
+}
+
+/** What is stored and shown of a verdict. A pool that is not believed gives no figure at all: its liquidity and volume are as false as its price. */
+function toMarket(verdict: PriceVerdict<Pool>, now: Date): TokenMarket {
+  const { pool, priceUsd } = verdict;
+  const own = pool?.isBase ? pool.pair : null;
+  const created = finiteOrNull(pool?.pair.pairCreatedAt);
+  return {
+    priceUsd,
+    liquidityUsd: pool && priceUsd !== null && pool.claimedUsd !== null ? Math.round(poolWorthUsd(pool, priceUsd) * 100) / 100 : null,
+    volume24hUsd: pool?.volume24hUsd ?? null,
+    fdvUsd: finiteOrNull(own?.fdv),
+    marketCapUsd: finiteOrNull(own?.marketCap),
+    priceChange24hPct: finiteOrNull(own?.priceChange?.h24),
+    pairCreatedAt: created !== null && created > 0 ? new Date(created).toISOString() : null,
+    topPairUrl: pool?.url ?? null,
+    updatedAt: now.toISOString(),
+    priceCheck: { status: verdict.status, by: verdict.by, seenUsd: verdict.seenUsd },
+  };
+}
+
+type PoolsResult = { ok: true; pools: Pool[] } | { ok: false; status: number | null };
 
 /**
- * One token's pools from DexScreener's token-pairs endpoint (up to 30, deepest first: a token with more pools is counted by its 30
- * deepest, a floor and never an overstatement). Paced like every request here; never throws.
+ * One token's pools from DexScreener's token-pairs endpoint (up to 30: a token with more pools is counted by those, a floor
+ * and never an overstatement). Paced like every request here; never throws.
  */
-async function fetchPoolDepth(chain: ChainKey, dexChain: string, address: string, opts: DexScreenerOptions): Promise<PoolsResult> {
-  await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
+async function fetchPools(chain: ChainKey, dexChain: string, address: string, opts: DexScreenerOptions): Promise<PoolsResult> {
+  if (!opts.ownPace) await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
   const res = await getJson(`${BASE_URL}/token-pairs/v1/${dexChain}/${address}`, PairArray, "dexscreener", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   if (!res.ok) {
     opts.onError?.(res.error);
     return { ok: false, status: res.status };
   }
-  return { ok: true, depth: poolDepth(chain, address, res.data) };
+  return { ok: true, pools: poolsOf(chain, address, parsePairs(res.data)) };
 }
 
 /**
  * Market data for token addresses (public data only; wallet addresses must never be passed here).
- * Batches of 30 are requested one after another, paced to stay under the rate limit. For each token
- * the pair with the most liquidity where the token is the base asset is used. Tokens with no such
- * pair are absent from the result. With `pools`, each found token's pool list is read too (one paced request
- * each) and its stablecoin and major pools are summed into `poolsUsd` and `poolCount`; a token whose list could
- * not be read keeps those fields unset. Never throws; problems go to `opts.onError`. A 429 stops the
+ * Batches of 30 are requested one after another, paced to stay under the rate limit.
+ *
+ * The batch answer holds one pair per token, and not its deepest (3,531 tokens, 2026-12-23): it is taken only when `judgePrice` believes
+ * it. Otherwise the independent sources are asked (`ask`), then the token's own pool list is read, and the verdict on all of its pools
+ * stands, "no price" included. A token whose list could not be read is absent and reported through `onUndecided`; one without
+ * a pair is absent. With `pools` every found token's list is read and its stablecoin and major pools are summed into `poolsUsd` and
+ * `poolCount`; a list that could not be read leaves them unset. Never throws; problems go to `opts.onError`. A 429 stops the
  * remaining requests. Chains DexScreener does not cover (testnets, mock) return an empty map.
  */
 export async function fetchMarketData(chain: ChainKey, addresses: readonly string[], opts: MarketDataOptions = {}): Promise<Map<string, TokenMarket>> {
@@ -236,7 +282,13 @@ export async function fetchMarketData(chain: ChainKey, addresses: readonly strin
   const wanted = [...new Set(addresses.map((a) => normalizeAsset(chain, a)))].filter((a) => isValidAddress(chain, a));
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let limited = false;
+  const lists = opts.lists ?? { left: Number.POSITIVE_INFINITY };
+  const judge = (address: string, pools: readonly Pool[]) => {
+    const { share, witnesses } = opts.witnesses?.(address) ?? { share: false, witnesses: [] };
+    return judgePrice(pools, witnesses, { share, now: Date.now() });
+  };
 
+  const found = new Map<string, Pool[]>();
   for (const batch of chunk(wanted, BATCH_SIZE)) {
     if (!opts.ownPace) await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
     const res = await getJson(`${BASE_URL}/tokens/v1/${dexChain}/${batch.join(",")}`, PairArray, "dexscreener", timeoutMs);
@@ -248,28 +300,42 @@ export async function fetchMarketData(chain: ChainKey, addresses: readonly strin
       }
       continue;
     }
-    const inBatch = new Set(batch);
-    const now = new Date();
-    const pairs = parsePairs(res.data).filter((p) => p.chainId === dexChain);
-    for (const { address, pair } of bestPairs(pairs, () => chain).values()) {
-      if (inBatch.has(address)) result.set(address, toMarket(pair, now));
+    const pairs = parsePairs(res.data);
+    for (const address of batch) {
+      const pools = poolsOf(chain, address, pairs).filter((p) => p.isBase);
+      if (pools.length > 0) found.set(address, pools);
     }
   }
-  if (opts.pools) {
-    for (const [address, market] of result) {
-      if (limited) break;
-      const pools = await fetchPoolDepth(chain, dexChain, address, opts);
-      if (pools.ok) result.set(address, { ...market, ...pools.depth, poolsAt: market.updatedAt });
-      else if (pools.status === 429) limited = true;
+  if (opts.ask && found.size > 0) await opts.ask([...found].map(([address, pools]) => ({ address, verdict: judge(address, pools) })));
+  for (const [address, pools] of found) {
+    let verdict = judge(address, pools);
+    let depth: PoolDepth | null = null;
+    const believed = accepted(verdict.status);
+    if (opts.pools || !believed) {
+      const list: PoolsResult = limited || (!believed && lists.left-- <= 0) ? { ok: false, status: null } : await fetchPools(chain, dexChain, address, opts);
+      if (list.ok) {
+        // The pair of the batch answer counts too: the list may leave it out.
+        const all = [...list.pools, ...pools.filter((p) => !list.pools.some((q) => q.id !== null && q.id === p.id))];
+        verdict = judge(address, all);
+        depth = sumPools(list.pools, verdict.priceUsd);
+      } else {
+        if (list.status === 429) limited = true;
+        if (!believed) {
+          opts.onUndecided?.(address);
+          continue;
+        }
+      }
     }
+    const market = toMarket(verdict, new Date());
+    result.set(address, depth ? { ...market, ...depth, poolsAt: market.updatedAt } : market);
   }
   return result;
 }
 
 /**
  * Finds tokens that are not in any list (by symbol, name or address). Results are grouped per token
- * using its deepest-liquidity pair and sorted by liquidity. Unverified by definition; decimals are
- * unknown. Never throws; returns [] on failure and reports through `opts.onError`.
+ * and sorted by liquidity. Unverified by definition: no other source is asked, so a price needs a deep pool against a known coin.
+ * Decimals are unknown. Never throws; returns [] on failure and reports through `opts.onError`.
  */
 export async function searchTokens(query: string, opts: SearchOptions = {}): Promise<DiscoveredToken[]> {
   const q = query.trim();
@@ -285,8 +351,14 @@ export async function searchTokens(query: string, opts: SearchOptions = {}): Pro
   const now = new Date();
   const pairs = parsePairs(res.data.pairs ?? []);
   const found: DiscoveredToken[] = [];
-  for (const { chain, address, pair } of bestPairs(pairs, (p) => CHAIN_BY_DEXSCREENER_ID[p.chainId]).values()) {
-    if (opts.chain && chain !== opts.chain) continue;
+  const tokens = new Map<string, { chain: ChainKey; address: string; pair: Pair }>();
+  for (const pair of pairs) {
+    const chain = CHAIN_BY_DEXSCREENER_ID[pair.chainId];
+    if (!chain || (opts.chain && chain !== opts.chain)) continue;
+    const address = normalizeAsset(chain, pair.baseToken.address);
+    if (isValidAddress(chain, address) && !tokens.has(`${chain}:${address}`)) tokens.set(`${chain}:${address}`, { chain, address, pair });
+  }
+  for (const { chain, address, pair } of tokens.values()) {
     const symbol = cleanText(pair.baseToken.symbol ?? "", 32);
     if (!symbol) continue;
     found.push({
@@ -299,7 +371,7 @@ export async function searchTokens(query: string, opts: SearchOptions = {}): Pro
       source: "dexscreener",
       verified: false,
       tags: [],
-      market: toMarket(pair, now),
+      market: toMarket(judgePrice(poolsOf(chain, address, pairs), [], { share: false, now: now.getTime() }), now),
     });
   }
   found.sort((a, b) => (b.market.liquidityUsd ?? -1) - (a.market.liquidityUsd ?? -1));

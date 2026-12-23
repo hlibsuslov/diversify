@@ -156,9 +156,15 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   // Nothing else vouches for a Jupiter quote, so an old price of ours still holds it: that can only keep a buy back.
   const ourUsd = async (asset: string, amount: bigint): Promise<number | null> =>
     (await deps.prices.limitValueUsd(i.chain, asset, amount).catch(() => null)) ??
-    (quote.dex === "jupiter" ? await deps.prices.valueUsd(i.chain, asset, amount).catch(() => null) : null);
+    (quote.dex === "jupiter" ? await deps.prices.lastValueUsd(i.chain, asset, amount).catch(() => null) : null);
   const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
     const [inUsd, outUsd] = await Promise.all([ourUsd(quote.assetIn, quote.amountIn), ourUsd(quote.assetOut, quote.expectedOut)]);
+    // Our sources contradict each other: whatever the quote pays, nothing says that it is fair.
+    const unclear = [quote.assetOut, quote.assetIn].find((a) => deps.prices.inConflict(i.chain, a));
+    if (unclear !== undefined) {
+      const reason = `the price of ${unclear === quote.assetOut ? "what it buys" : "what it pays with"} can't be told: its pools and independent sources contradict each other`;
+      return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+    }
     if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0)) {
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
