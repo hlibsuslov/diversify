@@ -5,7 +5,7 @@ import { REFERENCE_HOLDS } from "../engine/asset-health.ts";
 import { representations } from "../engine/execution-mode.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { configFingerprint } from "../engine/replan.ts";
-import { requireAdmin, type ZodApi } from "./http.ts";
+import { requireAdmin, type ZodApi } from "./request.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 
 /**

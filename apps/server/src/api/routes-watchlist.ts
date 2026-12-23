@@ -2,7 +2,7 @@ import { ChainKey, MAX_WATCHED_KEPT, Watchlist } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { MarketStore } from "../db/market-store.ts";
-import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 
 /**
  * The tokens the owner follows on Home.

@@ -22,7 +22,7 @@ import type { ChainDriver } from "../chains/types.ts";
 import { publicWallet, type WalletRow } from "../db/store.ts";
 import { VaultError, walletAad, type VaultErrorCode } from "../vault/vault.ts";
 import { deriveNext, WALLET_POOL_STATUS, WalletPoolError } from "../engine/wallet-pool.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { registerPasskeyRoutes } from "./routes-passkeys.ts";
 
 const Ok = z.object({ ok: z.literal(true) });

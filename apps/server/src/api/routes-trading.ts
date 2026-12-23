@@ -50,7 +50,7 @@ import { settleUnspent } from "../engine/settlement.ts";
 import { walletUse } from "../engine/wallet-pool.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
 import { toDepositView } from "../engine/trace.ts";
-import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { registerErrorRoutes } from "./routes-errors.ts";

@@ -7,7 +7,7 @@ import type { WalletRow } from "../db/store.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { assertSameMode, walletTurn } from "./funding.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 
 /** How long the owner has to decide: past it the request lapses and the agent asks again with fresh balances. */

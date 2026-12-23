@@ -5,7 +5,7 @@ import { publicExecution } from "../db/store.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
 import { moveView } from "../engine/move-view.ts";
 import { batchIdFor, buildTrace, summarizeBatch, summaryContext, toDepositView } from "../engine/trace.ts";
-import { HttpError, type ZodApi } from "./http.ts";
+import { HttpError, type ZodApi } from "./request.ts";
 
 /** Read-only views of the money's path. Same access as every other read: any signed-in owner or API key. */
 export function registerActivityRoutes(r: ZodApi, app: App): void {

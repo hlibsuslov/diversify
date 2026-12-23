@@ -2,7 +2,7 @@ import { ChainKey, normalizeAsset } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { IconService } from "../tokens/icons.ts";
-import type { ZodApi } from "./http.ts";
+import type { ZodApi } from "./request.ts";
 
 /** A real logo changes at most when its 7-day cache entry is refreshed; the drawn fallback may be replaced by a logo any day. */
 const LOGO_CACHE = "public, max-age=604800";

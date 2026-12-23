@@ -14,7 +14,7 @@ import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
 import { assertSameMode, keyBuyer } from "./funding.ts";
-import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";

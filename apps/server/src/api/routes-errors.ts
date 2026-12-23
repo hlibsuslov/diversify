@@ -1,7 +1,7 @@
 import { ErrorReport, ErrorReportQuery } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { errorReport } from "../engine/error-report.ts";
-import type { ZodApi } from "./http.ts";
+import type { ZodApi } from "./request.ts";
 
 /** The report runs in the engine's process and changes slowly: a burst of requests is answered from one reading. */
 const KEEP_MS = 10_000;

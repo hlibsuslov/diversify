@@ -4,7 +4,7 @@ import { loadConfig } from "../config.ts";
 import { KEY_PROVIDERS, type KeyField, keyProvider } from "../engine/key-providers.ts";
 import { RPC_CHAINS, applyProviderSettings, maskKey, maskUrl, providerSettings, saveProviderSettings, validRpcUrl } from "../engine/providers.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 
 /**
  * The provider settings of this installation (engine/providers.ts), for the owner to enter and check in the panel:

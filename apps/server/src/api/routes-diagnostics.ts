@@ -19,7 +19,7 @@ import { redactSecrets } from "../lib/redact.ts";
 import { reconcile, repairOrphans } from "../engine/reconcile.ts";
 import { dismissScanGap } from "../engine/scan-gaps.ts";
 import { dismissUndelivered } from "../engine/undelivered.ts";
-import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 
 /**
  * What each token of a strategy waits for. A strategy with lanes is read lane by lane (each on its own chain, with its own pot, fees

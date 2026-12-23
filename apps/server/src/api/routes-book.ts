@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { Store } from "../db/store.ts";
 import { addressBook, BOOK_KEY, inAddressBook } from "../engine/address-book.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { toHttp } from "./routes-keys.ts";
 
 /** Funds may only leave a wallet towards an address the owner put in the book. */

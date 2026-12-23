@@ -17,7 +17,7 @@ import { publicExecution, type ExecutionRow, type WalletRow } from "../db/store.
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { assessTokenAccounts, supportsClosingAccounts, type TokenAccountDriver } from "../engine/token-accounts.ts";
 import { assertSameMode } from "./funding.ts";
-import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 
 const IdParam = z.object({ id: z.string() });
 const KIND = "close_accounts";

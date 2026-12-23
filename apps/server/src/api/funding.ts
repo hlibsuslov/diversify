@@ -10,7 +10,7 @@ import { scanGaps } from "../engine/scan-gaps.ts";
 import { walletClaims } from "../engine/wallet-claims.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { modeOf } from "./convert-preview.ts";
-import { HttpError } from "./http.ts";
+import { HttpError } from "./request.ts";
 import { walletResiduals } from "./residuals.ts";
 
 /** The trading mode a request started in (read before its first await) still holds when it queues: a switch in between was not confirmed. */

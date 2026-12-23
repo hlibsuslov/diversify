@@ -5,7 +5,7 @@ import type { WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { flyingOn } from "../engine/wallet-claims.ts";
-import { HttpError } from "./http.ts";
+import { HttpError } from "./request.ts";
 import { walletBalances } from "./routes-trading.ts";
 
 /**

@@ -1,7 +1,7 @@
 import { Portfolio, PortfolioAssetHistory, PortfolioAssetQuery, PortfolioQuery } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { portfolio, portfolioAsset } from "../engine/portfolio.ts";
-import type { ZodApi } from "./http.ts";
+import type { ZodApi } from "./request.ts";
 
 /**
  * Everything bought, over time (docs/PORTFOLIO.md). Reads only what is stored: no request to a provider or a chain.

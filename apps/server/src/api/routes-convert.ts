@@ -8,7 +8,7 @@ import { convertResult, groupExecutions, planHashHolds, queueConvert, resolveRec
 import { asHttp, planConvert } from "./convert-preview.ts";
 import { assertKeySendLimit, keyOperationId, keySendLimit, keySendOf, KeySendLimitError, limitProblem, requestPrint } from "../engine/key-sends.ts";
 import { assertKeyBuyLimit, buyLimitProblem, fundsStrategy, type KeyBuy, type KeyBuyer, keyBuyLimit, KeyBuyLimitError } from "../engine/key-buys.ts";
-import { HttpError, isOwner, requireSender, type ZodApi } from "./http.ts";
+import { HttpError, isOwner, requireSender, type ZodApi } from "./request.ts";
 import { keyBuyUsd, walletTurn } from "./funding.ts";
 import { auditKeySend, keyRecipient, keySource, limitAsHttp } from "./routes-send.ts";
 

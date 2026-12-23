@@ -8,7 +8,7 @@ import { inAddressBook } from "../engine/address-book.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { STABLECOINS } from "../engine/prices.ts";
 import { walletAad } from "../vault/vault.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 
 /** Stored with the vault: the owner's spending caps, converted to token units on each policy sync. */
 interface VaultCaps {
