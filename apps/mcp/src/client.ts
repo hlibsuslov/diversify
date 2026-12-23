@@ -171,7 +171,7 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
   if (status === 403) {
     return new DiversifyApiError(
       "forbidden",
-      `Forbidden (403)${detail}. This API key's scope does not allow the action: set_strategy_enabled and emergency_stop need the "control" scope, and the create, update, delete, import, settings, wallet and run tools need the "admin" scope, and the sending tools (preview_send, send_assets, execute_convert) need the "full" scope. Some actions are reserved for the owner and no key can do them.`,
+      `Forbidden (403)${detail}. This API key's scope does not allow the action: set_strategy_enabled, emergency_stop and ask_owner need the "control" scope, and the create, update, delete, import, settings, wallet and run tools need the "admin" scope, and the sending tools (preview_send, send_assets, execute_convert) need the "full" scope. Some actions are reserved for the owner and no key can do them.`,
       status,
     );
   }

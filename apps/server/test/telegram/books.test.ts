@@ -73,18 +73,29 @@ describe("notifications", () => {
     return h.tg.sent().slice(from);
   };
 
-  it("each event becomes one message", async () => {
+  it("each problem becomes one message, and one that is over closes its own", async () => {
     const w = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Main" })).body;
+    const { bus, store } = h.app;
+    const texts = () => [...h.tg.chat().values()].map((m) => m.text);
     let n = h.tg.sent().length;
-    const { bus } = h.app;
-    for (const log of [
-      () => bus.log("error", "books.mismatch", "x", { mismatches: [mismatch] }),
-      () => bus.log("info", "books.agree", "x", null),
-      () => bus.log("warn", "operation.stuck", "x", { stuck: [stuck()] }),
-      () => bus.log("warn", "monitor.unchecked", "x", { walletId: w.id, address: w.address, chain: "mock", from: "1", to: "2" }),
-    ]) {
+    const one = async (log: () => void) => {
       expect(await since(n, log)).toHaveLength(1);
       n = h.tg.sent().length;
-    }
+    };
+    await one(() => bus.log("error", "books.mismatch", "x", { mismatches: [mismatch] }));
+    expect(await since(n, () => bus.log("info", "books.agree", "x", null))).toEqual([]);
+    expect(texts()).toContain("✅ Books agree again.");
+    expect(texts().some((t) => t.includes("left out of the pot"))).toBe(false);
+
+    store.setKv("test.books", { stuck: [stuck()] });
+    await one(() => bus.log("warn", "operation.stuck", "x", { stuck: [stuck()] }));
+    await h.bot.settle();
+    expect(texts()).not.toContain("✅ Nothing is stuck any more.");
+    store.setKv("test.books", { stuck: [] });
+    await h.bot.settle();
+    expect(texts()).toContain("✅ Nothing is stuck any more.");
+    expect(h.tg.sent()).toHaveLength(n);
+
+    await one(() => bus.log("warn", "monitor.unchecked", "x", { walletId: w.id, address: w.address, chain: "mock", from: "1", to: "2" }));
   });
 });

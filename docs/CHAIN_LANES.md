@@ -529,9 +529,9 @@ picked from the wallet's pending deposits), and Settings > Cross-chain shows wha
 bridge list the way the funder counts them (the server sends no total).
 
 Telegram reports them (`notify/telegram.ts`), every figure read from the transfer's row: a bridge that stopped (`RECOVERY_REQUIRED`,
-a lane transfer or the owner's) pings, with its strategy, chains, coin, amount and why, under "Buy failed or skipped"; a live lane
-transfer's start (one message for those started together) and its end (delivered, refunded or failed) are silent, under "Buy
-confirmed". Paper transfers, and one the owner settled as lost, are not reported.
+a lane transfer or the owner's) and a proposal ping, with strategy, chains, coin, amount and why, under "Buy failed or skipped", and
+the alert closes itself once the transfer goes on; every live lane transfer is one line on the day's card, on its way, then arrived,
+returned or failed, under "Buy confirmed". Paper transfers are left out, and one the owner settled as lost says so, not that it arrived.
 
 Not built: Solana-origin transfers have the transaction builder and its test but no live run yet.
 

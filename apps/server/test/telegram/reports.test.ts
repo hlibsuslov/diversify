@@ -3,7 +3,7 @@ import { NATIVE, type Execution, type Strategy, type TelegramSetupResult, type W
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { CB } from "../../src/notify/telegram-format.ts";
 import { TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, TOKEN, type Harness, sealInVault } from "./helpers.ts";
+import { configure, configureAndBind, dayCard, harness, message, OWNER, panelId, PASSWORD, tap, TOKEN, type Harness, sealInVault } from "./helpers.ts";
 
 // What the owner is told, and what happens when Telegram or the vault gets in the way: reports reach the bound chat
 // only, alerts don't repeat, the bot token never leaks into an error, and failures are visible in the panel.
@@ -139,7 +139,7 @@ describe("the connection to Telegram", () => {
   it("retries a rate-limited send at most three times", async () => {
     await configureAndBind(h);
     const tooMany = { status: 429, body: { ok: false, error_code: 429, description: "Too Many Requests: retry after 2", parameters: { retry_after: 2 } } };
-    h.tg.next.set("sendMessage", [tooMany, tooMany, tooMany, tooMany]);
+    h.tg.next.set("sendPhoto", [tooMany, tooMany, tooMany, tooMany]);
     const sent = h.tg.sent().length;
     await expect(h.bot.handleUpdate(message(OWNER, "/help"))).rejects.toMatchObject({ code: 429, retryAfter: 2 });
     expect(h.tg.sent().length - sent).toBe(4);
@@ -199,7 +199,7 @@ describe("the connection to Telegram", () => {
     await h.call("DELETE", "/api/integrations/telegram");
     expect(h.tg.of("deleteMyCommands")).toEqual([{ scope: { type: "chat", chat_id: OWNER.id } }]);
     await h.bot.flushBursts();
-    expect(h.tg.sent().some((s) => s.text.includes("Deposit received"))).toBe(false);
+    expect(dayCard(h)).toBe("");
   });
 });
 
@@ -227,7 +227,7 @@ describe("reports", () => {
     expect(textsSince(sent)).toHaveLength(1);
   });
 
-  it("a failed trade pings, a skipped one stays silent, and the failures switch mutes both", async () => {
+  it("a failed trade pings, a skipped one is a line on the card, and the failures switch mutes both", async () => {
     await configureAndBind(h);
     h.bot.start();
     const w = await wallet();
@@ -249,16 +249,16 @@ describe("reports", () => {
     h.app.store.updateExecution(b!.id, { status: "skipped", error: "liquidity below the minimum" });
     h.app.bus.log("info", "executor.skipped", "liquidity below the minimum", { executionId: b!.id, strategyId: b!.strategyId });
     await h.bot.flushBursts();
-    expect(lastSent().text).toContain("Buy skipped");
-    expect(lastSent().text).toContain("(skipped): Not enough liquidity (DVF-BUY-009): liquidity below the minimum");
-    expect(lastSent().params.disable_notification).toBe(true);
-    expect(textsSince(sent)).toHaveLength(2);
+    expect(dayCard(h)).toContain("skipped (paper): Not enough liquidity (DVF-BUY-009): liquidity below the minimum");
+    expect(dayCard(h)).toContain("Failed: <b>1</b>");
+    expect(textsSince(sent)).toHaveLength(1);
 
     await h.call("PATCH", "/api/integrations/telegram", { notifications: { failures: false } });
     h.app.bus.log("error", "executor.failed", "again", { executionId: a!.id });
     h.app.bus.log("info", "executor.skipped", "again", { executionId: b!.id });
     await h.bot.flushBursts();
-    expect(textsSince(sent)).toHaveLength(2);
+    expect(textsSince(sent)).toHaveLength(1);
+    expect(dayCard(h)).not.toMatch(/failed|skipped/i);
     expect(h.tg.sent().every((s) => s.params.chat_id === OWNER.id)).toBe(true);
   });
 
@@ -343,17 +343,16 @@ describe("reports", () => {
     await h.bot.flushBursts();
     await vi.waitFor(() => expect(textsSince(sent).some((t) => t.includes("Low gas on Hot"))).toBe(true));
 
-    const [paidCold, paidElsewhere] = textsSince(sent).filter((t) => t.includes("Buy confirmed"));
-    expect(paidCold).toContain("Manual buy · Simulator");
-    expect(paidCold).not.toContain("PAPER");
-    expect(paidCold).toContain("0.1 MOCK → <b>at least 0.015 mBTC</b>");
-    expect(paidCold).toContain("mock · paid straight to Cold &lt;ledger&gt; · fee $0.12");
-    expect(paidElsewhere).toContain("0.1 MOCK → <b>0.015 mBTC</b>");
-    expect(paidElsewhere).toContain(`paid straight to 0xdede…dede`);
+    const lines = dayCard(h).split("\n");
+    const paidCold = lines.find((l) => l.includes("Cold"));
+    const paidElsewhere = lines.find((l) => l.includes("0xdede…dede"));
+    expect(paidCold).toContain("<b>at least 0.015 mBTC</b> for 0.1 MOCK, paid to Cold &lt;ledger&gt; · manual buy");
+    expect(paidCold).not.toContain("(paper)");
+    expect(paidElsewhere).toContain("<b>0.015 mBTC</b> for 0.1 MOCK, paid to 0xdede…dede");
 
-    // /status says the same: the unmeasured buy is shown as a minimum.
-    await h.bot.handleUpdate(message(OWNER, "/status"));
-    expect(lastSent().text).toContain("0.1 MOCK → ≥ 0.015 mBTC");
+    // The activity screen says the same: the unmeasured buy is shown as a minimum.
+    await h.bot.handleUpdate(message(OWNER, "/activity"));
+    expect(lastSent().text).toContain("at least 0.015 mBTC");
   });
 
   it("low gas: one alert per crossing, quiet for twelve hours, re-armed once the balance recovers", async () => {
@@ -435,7 +434,7 @@ describe("reports", () => {
     expect(restarted.status().lastError).toBeNull();
   });
 
-  it("/status shows each pot and the last buys; its buttons edit the message in place", async () => {
+  it("the home screen adds up the pots, activity lists the buys, and buttons edit the message in place", async () => {
     await configureAndBind(h);
     const w = await wallet();
     await strategy(w.id);
@@ -444,25 +443,37 @@ describe("reports", () => {
     await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() });
 
     await h.bot.handleUpdate(message(OWNER, "/status"));
-    const status = lastSent().text;
-    expect(status).toMatch(/• Stack &amp; hold \(on\): pot \$[\d,.]+/);
-    expect(status.match(/MOCK → [\d.]+ m(BTC|ETH) \(paper\)/g)).toHaveLength(2);
+    expect(lastSent().text).toMatch(/<b>1 of 1 on<\/b> · in pots \$[1-9][\d,.]*/);
+    const panel = panelId(h);
+    const sent = h.tg.sent().length;
 
-    await h.bot.handleUpdate(callback(OWNER, CB.statusRefresh, 77));
+    await tap(h, CB.activity(0));
+    expect(
+      h.tg
+        .shown()
+        .at(-1)!
+        .text.match(/m(BTC|ETH)<\/b> for [\d.]+ MOCK \(paper\)/g),
+    ).toHaveLength(2);
+    await tap(h, CB.refresh);
     expect(h.tg.of("answerCallbackQuery").at(-1)).toMatchObject({ text: "Updated" });
-    expect(h.tg.of("editMessageText").at(-1)).toMatchObject({ message_id: 77, chat_id: OWNER.id });
-    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("Status · PAPER");
+    expect(h.tg.shown().at(-1)!.text).toContain("diversify · PAPER");
+    await tap(h, CB.strategies);
+    expect(h.tg.shown().at(-1)).toMatchObject({ id: panel, edited: true, text: expect.stringContaining("Stack &amp; hold") });
+    expect(h.tg.sent()).toHaveLength(sent);
 
-    await h.bot.handleUpdate(callback(OWNER, CB.strategies, 77));
-    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("Stack &amp; hold");
-
-    // Refresh on an unchanged message is not an error; any other failed edit is.
-    h.tg.next.set("editMessageText", [
-      { status: 400, body: { ok: false, error_code: 400, description: "Bad Request: message is not modified: specified new message content is the same" } },
-      { status: 400, body: { ok: false, error_code: 400, description: "Bad Request: message to edit not found" } },
+    // The same text again is not an error, a panel the owner deleted is opened anew, and any other failed edit is an error.
+    const bad = (description: string) => ({ status: 400, body: { ok: false, error_code: 400, description: `Bad Request: ${description}` } });
+    h.tg.next.set("editMessageCaption", [
+      bad("message is not modified: specified new message content is the same"),
+      bad("message to edit not found"),
+      bad("can't parse entities"),
     ]);
-    await expect(h.bot.handleUpdate(callback(OWNER, CB.statusRefresh, 77))).resolves.toBeUndefined();
-    await expect(h.bot.handleUpdate(callback(OWNER, CB.statusRefresh, 77))).rejects.toThrow("message to edit not found");
+    await tap(h, CB.strategies);
+    expect(h.tg.sent()).toHaveLength(sent);
+    await tap(h, CB.strategies);
+    expect(h.tg.sent()).toHaveLength(sent + 1);
+    expect(panelId(h)).not.toBe(panel);
+    await expect(tap(h, CB.strategies)).rejects.toThrow("can't parse entities");
   });
 
   it("the daily summary goes only to a bound owner who wants it, once a day, inside its ten minutes", async () => {
@@ -486,6 +497,9 @@ describe("reports", () => {
     expect(await h.bot.maybeDailySummary()).toBe(true);
     const summaries = textsSince(sent);
     expect(summaries).toHaveLength(2);
-    expect(summaries[1]).toContain("Last 24 hours, as of 2026-12-12");
+    expect(summaries[1]).toContain("12 Dec");
+    expect(summaries[1]).toContain("<b>Day before</b>\nQuiet");
+    // The day on which nothing happened left the chat.
+    expect([...h.tg.chat().values()].filter((m) => m.text.startsWith("<b>📅"))).toHaveLength(1);
   });
 });

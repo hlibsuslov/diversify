@@ -83,7 +83,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
-- **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and turning the kill
+- **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off, questions to the owner in Telegram and turning the kill
   switch on; turning it off lets money move again, so it is the owner's session only), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
   generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and
   cancelling executions, manual buys into the wallet itself), `full` (plus sending free balances within the bounds below; ADR 0009). Watch-only and imported wallets and every
@@ -232,10 +232,19 @@ taxes or freezes transfers, will be bought if the user chose it.
   username is an extra check, never enough on its own. Wrong codes, groups and strangers get no answer. Setup and
   re-binding are owner-only and need the master password, so a stolen session can't take the bot; the bound chat is told of
   every new link, and the old chat when the bot leaves it.
-- From the bound account it can read status (`/status`, `/strategies`, `/addresses`: deposit addresses with their
-  balances), operate the kill switch (`/stop`, `/resume`), and turn individual strategies on or off from the
-  `/strategies` buttons. Every change goes through a confirmation button that expires after 10 minutes. It cannot
-  change limits or settings, edit the address book, withdraw, switch to live, or touch keys and the vault.
+- From the bound account it can read (state, portfolio, activity, strategies, deposit addresses with their balances, API keys' names
+  and what they changed last), operate the kill switch, turn individual strategies on or off, and choose which reports it sends.
+  The kill switch and strategies go through a confirmation button that expires after 10 minutes; the report switches act at once and
+  are audited, and security notices can't be switched off. It cannot change limits or other settings, edit the address book,
+  withdraw, switch to live, or touch keys and the vault.
+- The picture of the portfolio is drawn by the server itself and goes to Telegram like the text: Telegram can read both.
+- Security notices (sends and funding by API keys, sign-in wallets, bind links) are messages of their own that the bot never edits,
+  merges or deletes. Ids of its other messages are in the database (`telegram.chat`), without their secrets: there are none in them.
+- **Questions of agents** (`POST /api/owner-questions`, `notify/owner-questions.ts`). A `control` key can put a question with 1 to 4
+  buttons before the owner. The text is the agent's, so it could try to pass for the bot or to phish: it stands in a quote under a
+  header with the key's name and a line saying who wrote it, is one line of plain text without links, and links, mentions and
+  commands in it are broken up. At most 3 are open and 20 asked a day per key. The answer is stored for the key that asked and read by no route:
+  it authorizes nothing, so a misleading question gives the key no right it did not have.
 
 ### Host
 
@@ -257,7 +266,7 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Compromised RPC | Fake deposits, fake quotes, fake balances | Deposit dedupe; balance clamp; simulation; pinned routers; `minOut` enforced on-chain | A lying RPC can invent a deposit (the pot then spends real balance) and return a low quote that sets a low `minOut`; one RPC is trusted at a time (fallbacks are for availability, not cross-checking) |
 | Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; its expiry comes from our own node, and an order id from /execute counts only with the wallet's signature in that transaction; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
-| Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
+| Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced); can send the owner misleading questions in Telegram, marked as its own words |
 | Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates; the daily limit for buying and funding by keys, which no key can raise | Value loss through bad trades: up to the daily limit by the purchases it starts, all keys together. Past it by what the engine buys on its schedule with a basket, limits or schedule the agent changed, or a strategy it enabled: pots and new deposits, within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
 | Prompt-injected agent or stolen key (`full`) | Send funds to an attacker, or drain a wallet in many small sends | Recipients are the owner's wallets and address book only, and no key can add one; free balances only; the daily limit, counted atomically; preview hash and idempotency key; audit row and Telegram message per send; emergency stop | By sending: up to the daily limit, between the owner's own addresses, plus fees. Past it, and with an `admin` key too, up to the daily limit for buying: free money into a strategy that forwards to an address the owner chose (`/fund`, a one-time run), or into a worthless token. What the engine buys on its schedule after a key changed a strategy has neither limit, as for `admin`. Closing a strategy makes its pot free. The human's yes is a prompt convention |
 | Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change, new address-book entries, new sign-in wallets, `full` API keys and a higher limit for what keys send or buy; the owner can end it from another browser | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
@@ -272,7 +281,8 @@ taxes or freezes transfers, will be bought if the user chose it.
    price-impact limits. Recommendation: make loosening global caps owner-only, or give each API key its own hard
    ceilings that configuration cannot exceed.
 3. **Strategy enabling is not approval-gated.** A `control` key can enable any strategy. Recommendation: an optional
-   owner confirmation (panel or Telegram button) before a strategy created or changed by an API key starts spending.
+   owner confirmation (panel or Telegram button) before a strategy created or changed by an API key starts spending. An
+   agent can now ask with `ask_owner`, but the server doesn't tie the answer to the change, so this stays a convention.
 4. ~~Jupiter transactions are not inspected.~~ **Fixed:** `chains/solana/swap-guard.ts` decodes every returned swap
    and accepts only the instruction shapes a Jupiter swap uses (compute budget within the requested priority cap,
    token accounts created for the wallet, SOL wrapped only into the wallet's own wSOL account, unwraps back to the

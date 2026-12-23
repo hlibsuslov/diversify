@@ -71,8 +71,9 @@ const READ_TOOLS = [
   "preview_next_split",
   "get_activity_trace",
   "list_basket_changes",
+  "get_owner_answer",
 ];
-const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop"];
+const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "ask_owner"];
 /** ADR 0009: what only a full key may call. */
 const FULL_TOOLS = ["preview_send", "send_assets", "execute_convert"];
 const ADMIN_TOOLS = [

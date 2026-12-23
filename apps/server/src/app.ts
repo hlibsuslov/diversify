@@ -233,6 +233,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       monitor,
       cantSign,
       analytics: (includePaper) => analytics(app, "all", includePaper),
+      books: () => books.last(),
     }),
     async start() {
       const startedAt = Date.now();

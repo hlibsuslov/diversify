@@ -1853,6 +1853,40 @@ export const TelegramPatch = z.object({
   ownerUsername: TelegramSetup.shape.ownerUsername.optional(),
   notifications: TelegramNotifications.partial().optional(),
 });
+
+/** Words an agent puts before the owner in Telegram: one line of plain text, with nothing in it to follow. */
+const AgentText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((t) => !/[\p{C}\p{Zl}\p{Zp}]/u.test(t), "One line of plain text, without control characters")
+    .refine((t) => !/:\/\/|\bwww\.|\bt\.me\b/i.test(t), "No links");
+export const OwnerQuestionCreate = z.object({
+  question: AgentText(500),
+  options: z
+    .array(AgentText(40))
+    .min(1)
+    .max(4)
+    .refine((o) => new Set(o).size === o.length, "The options must differ"),
+  expiresInMin: z.number().int().min(5).max(1440).default(60),
+});
+export type OwnerQuestionCreate = z.infer<typeof OwnerQuestionCreate>;
+/** A question an API key asked the owner through the Telegram bot. The answer is information for the agent: it allows nothing by itself. */
+export const OwnerQuestion = z.object({
+  id: z.string(),
+  question: z.string(),
+  options: z.array(z.string()),
+  status: z.enum(["open", "answered", "expired"]),
+  /** The option the owner pressed. */
+  answer: z.string().nullable(),
+  askedAt: Iso,
+  expiresAt: Iso,
+  answeredAt: Iso.nullable(),
+});
+export type OwnerQuestion = z.infer<typeof OwnerQuestion>;
+
 export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
 /** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
 export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope, password: z.string().min(1).max(1024).optional() });
