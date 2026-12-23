@@ -18,13 +18,14 @@ Code: `packages/shared/src/portfolio.ts` (the model, pure), `apps/server/src/eng
 | Which strategy works? | Split by strategy; picking one narrows the whole page | done |
 | How concentrated is it? | Split by kind of asset and by network | done |
 | Did I buy well? | An asset's price, its average price paid, and a dot for each day it was bought | done |
-| What is the yearly return? | Money-weighted return (XIRR) | next, 1 |
+| What is the yearly return? | Money-weighted return (XIRR) | for agents, from 180 days; the page next, 1 |
 | Was buying in parts worth it? | The same money put in on the first day, against what happened | next, 2 |
 | Do I keep to the plan? | Money put in by month | next, 3 |
 | Can I see it in Telegram? | The bot: worth, put in and profit, and a table of every asset | done |
-| Can an agent see it? | An MCP tool on the same model | next, 4 |
+| Can an agent see it? | `get_portfolio`, `get_portfolio_history` on the same model | done |
 
-XIRR waits until there are some months of buys: over a few weeks a yearly rate is noise.
+XIRR is given from 180 days of history on: over a few weeks a yearly rate is noise. `GET /api/portfolio?groupBy=asset&days=30` adds `groups`: what
+the period did to each asset, strategy, kind or chain. Their gains add up to the whole.
 
 ## Definitions
 

@@ -15,6 +15,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   codes for scripts. Changes ask for consent, stopping never does, and commands that spend money are refused
   ([design](docs/design/cli.md)).
 
+### Added (MCP)
+
+- `get_portfolio_history`: how the portfolio did over a period and because of what, by asset, strategy, kind or chain, apart from money added;
+  the yearly return from 180 days on. `GET /api/portfolio` takes `groupBy` and `days`.
+
 ### Changed (MCP)
 
 - The MCP server speaks protocol 2026-07-28 as well as 2025-11-25 and older (SDK v2). Client configuration stays the same.

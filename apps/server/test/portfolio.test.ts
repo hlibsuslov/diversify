@@ -248,6 +248,16 @@ it("the stablecoin share is one row at its dollar value", async () => {
   expect(rollup(p.positions)).toMatchObject({ valueUsd: 5, costUsd: 5, pnlUsd: 0 });
 });
 
+it("groups by period come with groupBy only, and a bad period is refused", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 40 });
+  buy({ strategy: "s2", out: NVDA_SOL, amount: "10000000", usd: 12, daysAgo: 2 });
+  expect(await get<Portfolio>("/api/portfolio")).not.toHaveProperty("groups");
+  const p = await get<Portfolio>("/api/portfolio?groupBy=strategy&days=30");
+  // SOL stood at what was paid (no history) and is worth $20 now; the share came in the period: $15 for $12.
+  expect(Object.fromEntries(p.groups!.map((g) => [g.key, [Math.round(g.gainUsd), Math.round(g.addedUsd)]]))).toEqual({ s1: [4, 0], s2: [3, 12] });
+  expect((await server.inject({ url: "/api/portfolio?groupBy=strategy&days=0" })).statusCode).toBe(400);
+});
+
 it("an asset's history: the stored closes, today's price, and its buys", async () => {
   buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 2 });
   const day = (n: number) => at(n).slice(0, 10);

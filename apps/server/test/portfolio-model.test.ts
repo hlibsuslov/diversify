@@ -3,6 +3,10 @@ import {
   type AssetIdentity,
   assetHistory,
   buildPortfolio,
+  type PortfolioGroupBy,
+  type PortfolioPoint,
+  thinSeries,
+  yearlyReturn,
   CASH,
   periodResult,
   type PortfolioInput,
@@ -145,5 +149,74 @@ describe("splits", () => {
     const h = assetHistory(input(trades, prices), "b");
     expect(h.series[0]!.day).toBe("2026-12-02");
     expect(h.buys).toEqual([{ at: trades[2]!.at, strategyId: "s2", chain: "bsc", usd: 30, quantity: 1, priceUsd: 30 }]);
+  });
+});
+
+describe("what a period did to each group", () => {
+  const trades = [
+    trade(1),
+    trade(2, { strategyId: "s2", address: B, usd: 30, chain: "bsc" }),
+    trade(3, { strategyId: null, usd: 12 }),
+    // A is turned into B by hand: money moves between groups, none is added.
+    trade(4, { strategyId: null, address: B, quantity: 0.5, usd: 14, sold: { address: A, quantity: 1 } }),
+  ];
+  const prices = { [A]: priced(18, days(1, 10, 11, 12, 14)), [B]: priced(26, days(2, 30, 27, 28)) };
+
+  it.each<PortfolioGroupBy>(["asset", "strategy", "kind", "chain"])("by %s the gains add up to the whole, whatever the period", (groupBy) => {
+    for (const period of [1, 2, 3, 4, 90, null]) {
+      const { groups, series } = buildPortfolio(input(trades, prices), {}, { groupBy, days: period });
+      const all = periodResult(series, period);
+      expect(groups!.reduce((n, g) => n + g.gainUsd, 0)).toBeCloseTo(all.gainUsd, 8);
+      expect(groups!.reduce((n, g) => n + g.addedUsd, 0)).toBeCloseTo(all.addedUsd, 8);
+    }
+  });
+
+  it("a day's gain by asset, by hand: 1 A at 14 to 18, 1.5 B at 28 to 26", () => {
+    const { groups } = buildPortfolio(input(trades, prices), {}, { groupBy: "asset", days: 1 });
+    expect(Object.fromEntries(groups!.map((g) => [g.key, g.gainUsd]))).toEqual({ a: 4, b: -3 });
+  });
+
+  it("is left out unless asked for", () => {
+    expect(buildPortfolio(input(trades, prices))).not.toHaveProperty("groups");
+  });
+});
+
+describe("the yearly return", () => {
+  const line = (length: number, invested: (i: number) => number, end: number): PortfolioPoint[] =>
+    Array.from({ length }, (_, i) => ({ day: String(i), valueUsd: i === length - 1 ? end : invested(i), investedUsd: invested(i), costUsd: 0, quantity: 0 }));
+
+  it("one payment: $100 that is $121 two years later is 10% a year", () => {
+    expect(yearlyReturn(line(731, () => 100, 121)).pct).toBeCloseTo(10, 6);
+  });
+  it("each payment counts from its own day", () => {
+    const { pct } = yearlyReturn(line(366, (i) => (i < 182 ? 100 : 200), 215));
+    const r = pct! / 100;
+    expect(100 * (1 + r) + 100 * (1 + r) ** (183 / 365)).toBeCloseTo(215, 6);
+  });
+  it("money taken out is counted out on its day", () => {
+    const r = yearlyReturn(line(366, (i) => (i < 100 ? 100 : 40), 50)).pct! / 100;
+    expect(100 * (1 + r) - 60 * (1 + r) ** (265 / 365)).toBeCloseTo(50, 6);
+  });
+  it("under 180 days, or with everything lost, there is none, and it says why", () => {
+    expect(yearlyReturn(line(180, () => 100, 121))).toEqual({ pct: null, missing: "short_history" });
+    expect(yearlyReturn(line(181, () => 100, 121)).pct).not.toBeNull();
+    expect(yearlyReturn([])).toEqual({ pct: null, missing: "short_history" });
+    expect(yearlyReturn(line(366, () => 100, 0))).toEqual({ pct: null, missing: "no_single_rate" });
+  });
+});
+
+describe("a thinned series", () => {
+  const series = Array.from({ length: 200 }, (_, i) => ({ i, valueUsd: i === 77 ? 999 : i === 133 ? -5 : 10 }));
+  it("keeps the first and the last day, the top and the bottom, in order", () => {
+    const thin = thinSeries(series, 30);
+    expect(thin).toHaveLength(30);
+    expect(thin.map((p) => p.i)).toEqual(thin.map((p) => p.i).sort((a, b) => a - b));
+    for (const i of [0, 77, 133, 199]) expect(thin.some((p) => p.i === i)).toBe(true);
+  });
+  it("short ones stay whole, and few points keep the ends", () => {
+    expect(thinSeries(series.slice(0, 5), 30)).toHaveLength(5);
+    expect(thinSeries(series, 2).map((p) => p.i)).toEqual([0, 199]);
+    expect(thinSeries(series, 0)).toEqual([]);
+    expect(thinSeries([], 5)).toEqual([]);
   });
 });

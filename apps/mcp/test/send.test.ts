@@ -160,6 +160,55 @@ const book = (over: object) => ({
   ...over,
 });
 
+describe("get_portfolio_history", () => {
+  const day = (i: number, valueUsd: number, investedUsd: number) => ({
+    day: new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10),
+    valueUsd,
+    investedUsd,
+    costUsd: 0,
+    quantity: 1,
+  });
+  const series = Array.from({ length: 41 }, (_, i) => day(i, 100 + i, i < 30 ? 90 : 95));
+  const answer = book({
+    buys: { live: 3, paper: 2 },
+    strategies: [{ id: "s1", name: "Stack", archived: false }],
+    assets: [{ id: "crypto:tkn", kind: "crypto", symbol: "TKN", name: "Token", tokens: [], stale: false, estimated: true }],
+    positions: [position({ strategyId: "s1", costUsd: 95, valueUsd: 140, boughtUsd: 95, feesUsd: 1 })],
+    series,
+    groups: [{ key: "s1", gainUsd: 2, addedUsd: 5, gainPct: 1.5 }],
+  });
+
+  it("gives the period's gain apart from money added, by group, a short series and what is uncertain", async () => {
+    const { client, calls } = await connectServer({ "GET /api/portfolio": { body: answer } });
+    const res = await client.callTool({ name: "get_portfolio_history", arguments: { period: "7d", groupBy: "strategy", points: 4 } });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect(calls[0]?.query).toEqual({ groupBy: "strategy", days: "7" });
+    expect(res.structuredContent).toMatchObject({
+      mode: "live",
+      from: series[33]!.day,
+      now: { valueUsd: 140, investedUsd: 95, pnlUsd: 45, yearly: { pct: null, missing: "short_history" } },
+      change: { gainUsd: 7, addedUsd: 0 },
+      groups: [{ key: "s1", label: "Stack", sharePct: 100, pnlUsd: 45, gainUsd: 2 }],
+      quality: { estimatedAssets: ["TKN"], staleAssets: [], otherModeBuys: 2 },
+    });
+    const points = (res.structuredContent as { series: { day: string }[] }).series;
+    expect([points.length, points[0]?.day, points.at(-1)?.day]).toEqual([4, series[33]!.day, series[40]!.day]);
+    expect(textOf(res)).toContain("Few daily prices, so the period is rough: «TKN»");
+  });
+
+  it("answers for an empty portfolio, and says unknown where an older server gives no groups", async () => {
+    const empty = await connectServer({ "GET /api/portfolio": { body: book({ mode: "paper", buys: { live: 0, paper: 0 }, groups: [] }) } });
+    const none = await empty.client.callTool({ name: "get_portfolio_history", arguments: {} });
+    expect(none.isError, textOf(none)).toBeFalsy();
+    expect(textOf(none)).toContain("Nothing bought yet");
+    const old = await connectServer({ "GET /api/portfolio": { body: { ...answer, groups: undefined } } });
+    const res = await old.client.callTool({ name: "get_portfolio_history", arguments: { period: "all", points: 60 } });
+    const data = res.structuredContent as { groups: { gainUsd: number | null }[]; series: object[] };
+    expect(data.groups[0]?.gainUsd).toBeNull();
+    expect(data.series).toEqual(series.map(({ day, valueUsd, investedUsd }) => ({ day, valueUsd, investedUsd })));
+  });
+});
+
 describe("get_portfolio", () => {
   const wallet2 = { ...walletFixture, id: "w2", label: "Broken" };
   const performance = {
