@@ -1181,8 +1181,8 @@ export class BridgeEngine {
     const key = side === "source" ? "sourceTxs" : "destTxs";
     return this.store.transaction(() => {
       const txs = getBridgeOp(this.store, op.id)?.[key] ?? [];
-      const mine = txs.find((t) => t.signed.hash === record.signed.hash);
-      if (mine?.state !== "signed" || mine.sentAt !== undefined) return null;
+      const mine = txs.find((t) => t.signed.hash === record.signed.hash && t.state === "signed" && t.sentAt === undefined);
+      if (!mine) return null;
       return transitionBridgeOp(this.store, op.id, [op.state], { ...patch, [key]: txs.map((t) => (t === mine ? { ...t, ...change } : t)) });
     });
   }
@@ -1254,7 +1254,8 @@ export class BridgeEngine {
     // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
     const strategy = op.kind === "lane" && op.strategyId ? this.store.getStrategy(op.strategyId) : null;
     if (op.kind === "lane" && strategy?.lifecycle !== "active") return "the strategy is not active";
-    if (!this.wallet(op.sourceWalletId).enabled) return "the source wallet is disabled";
+    // Asked for a signature only: one never sent is dropped (dropUnsent), and one whose send was tried goes out again.
+    if (signing && !this.wallet(op.sourceWalletId).enabled) return "the source wallet is disabled";
     const blocked = this.signingBlocker();
     if (blocked) return blocked;
     if (strategy && signing) {

@@ -227,3 +227,11 @@ or 2.6 to 4.2 s (as measured in production). Nothing here was measured with real
   one such batch fits and a second within the same minute waits.
 - **The node** gets up to about 155 requests in 10 s, where one public endpoint takes 100: the pool passes the rest to its next node. An own
   RPC endpoint is what makes these times real.
+
+## An own Solana RPC beside the public ones (built 2026-12-23)
+
+With both in the list, requests of priority 0-1 (what a buy or a person waits for) go to the own endpoint first, 2-3 (scans, looks,
+timers) to the public ones first, each with the other as fallback; the own one takes a send at most every 1.1 s, the other sends go to a
+public node. Sized for Helius free (1M requests a month, 10 a second, 1 send a second; helius.dev/docs/billing/rate-limits, 2026-12-23).
+On a simulated clock: an idle engine with three wallets sends the own one 0 requests an hour (about 3,600 go to the public ones,
+`test/solana/own-rpc.test.ts`); a 20-token buy with forwarding makes about 340 urgent requests, about 300 of them to the own one.

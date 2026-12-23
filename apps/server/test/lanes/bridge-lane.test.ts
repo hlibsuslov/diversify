@@ -611,6 +611,23 @@ describe("a deposit that was signed but held back", () => {
     expect(eth.sent).toEqual([]);
   });
 
+  it("one whose first send failed is sent again though its wallet was disabled since: a node may hold it", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.broadcastError = new Error("node unreachable");
+    await step(id);
+    eth.broadcastError = null;
+    const { hash } = eth.last();
+    expect(op(id).sourceTxs.at(-1)).toMatchObject({ label: "deposit", state: "signed", sentAt: expect.any(Number) });
+    store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    const sends = eth.sent.filter((h) => h === hash).length;
+    clock.now += 60_000;
+    expect((await step(id)).sourceTxs.at(-1)).toMatchObject({ state: "submitted", signed: { hash } });
+    expect(eth.sent.filter((h) => h === hash).length).toBe(sends + 1);
+  });
+
   it("one whose send was tried is followed and sent again though its wallet was disabled since", async () => {
     const { id } = await started();
     await step(id);

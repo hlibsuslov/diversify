@@ -18,6 +18,7 @@ import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, DepositRow, Store, StrategyRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
+import { withRpcPriority } from "../lib/rpc-priority.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
@@ -195,6 +196,8 @@ export class BatchScheduler {
   private coded = new Map<string, WaitNote>();
   /** The views only asked about (shortOnArrival) and the reason named for each: never mixed with why a lane really waits. */
   private asked = new WeakMap<StrategyRow, WaitNote | null>();
+  /** The pot (its credits) each lane's last look found: see runLane. */
+  private looked = new Map<string, string>();
   private loop: Loop | null = null;
   private running = false;
   private readonly steps = new Steps();
@@ -372,6 +375,13 @@ export class BatchScheduler {
     const credits = await this.filterDust(s, this.potCredits(s));
     if (credits.length === 0) return this.wait(s, null);
 
+    // The timer looking at the same money again: nobody waits for what it reads, so the own RPC endpoint is left alone (RpcPool). New
+    // money, a changed strategy or a forced run is read as what a buy waits for.
+    const money = credits.map((c) => c.id).join();
+    const repeat = force === false && this.looked.get(laneKey(s)) === money;
+    const read = <T>(fn: () => Promise<T>) => (repeat ? withRpcPriority(2, fn) : fn());
+    this.looked.set(laneKey(s), money);
+
     const created: string[] = [];
     for (const group of await this.groups(s, credits)) {
       // Buys that would wait unsigned behind a locked vault are not planned: the money stays in the pot, nothing queues up.
@@ -379,14 +389,14 @@ export class BatchScheduler {
         this.wait(s, this.because(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot", "locked"));
         continue;
       }
-      const plan = await this.planSpendable(s, group, force !== false, force === "owner");
+      const plan = await read(() => this.planSpendable(s, group, force !== false, force === "owner"));
       if (typeof plan === "string") {
         this.wait(s, plan);
         continue;
       }
       // A batch of kept money alone brings no refill with it, so a wallet that can't pay its fees would refuse every buy and plan it again
       // after the pause for as long as the coin is missing (seen 2026-12: 37 refused buys of one token). It waits instead.
-      const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await this.outOfGas(s) : null;
+      const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await read(() => this.outOfGas(s)) : null;
       if (noGas) {
         const until = Date.now() + NO_GAS_PAUSE_MS;
         this.store.setKv(cooldownKey(s.id, s.lane), { until, reason: noGas });
@@ -470,6 +480,7 @@ export class BatchScheduler {
   /** Forgets why a strategy waited: its configuration changed, or it was switched off (the next tick says it again). */
   forget(strategyId: string): void {
     this.waiting.delete(strategyId);
+    for (const key of [...this.looked.keys()]) if (key === strategyId || key.startsWith(`${strategyId}:`)) this.looked.delete(key);
     for (const key of [...this.waiting.keys()]) if (key.startsWith(`${strategyId}:`)) this.waiting.delete(key);
   }
 

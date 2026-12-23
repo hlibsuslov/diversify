@@ -1932,7 +1932,7 @@ export class Executor {
         rows.map((r) =>
           this.store.updateExecution(r.id, {
             ...patch,
-            ...(tx ? { txs: r.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...tx } : t)) } : {}),
+            ...(tx ? { txs: r.txs.map((t) => (isOpen(t, record.signed.hash) ? { ...t, ...tx } : t)) } : {}),
           }),
         ),
       );
@@ -2368,7 +2368,7 @@ export class Executor {
     ) => {
       const next = this.store.transaction(() =>
         rows.map((e, i) => {
-          const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
+          const txs = e.txs.map((t) => (isOpen(t, record.signed.hash) ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
           const own = patch(e, i);
           const row = this.store.updateExecution(e.id, { txs, ...own });
           if (alone) this.setParams(row, { runAlone: true });
@@ -2860,6 +2860,14 @@ export class Executor {
  */
 export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
+}
+
+/**
+ * Whether this record is the open transaction with that hash. The hash alone doesn't tell: a dropped transaction's nonce goes to the next
+ * signature, and with the same fee and contents that one is the same byte for byte.
+ */
+function isOpen(t: TxRecord, hash: string): boolean {
+  return t.signed.hash === hash && (t.state === "signed" || t.state === "submitted");
 }
 
 function openTx(e: ExecutionRow): TxRecord | undefined {

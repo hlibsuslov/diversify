@@ -168,6 +168,73 @@ describe.each([
     for (const e of rows("auto_buy")) expect(e.txs.filter((t) => t.label === "swap" && t.state === "confirmed")).toHaveLength(1);
   });
 
+  /** The next signature takes the nonce of the dropped one, as on an EVM chain; the simulator counts signatures instead. */
+  const nonceFree = (wallet: Wallet, dropped: number) => {
+    const { nonces } = app.chains.mock as unknown as { nonces: Map<string, number> };
+    nonces.set(wallet.address, nonces.get(wallet.address)! - dropped);
+  };
+
+  it("signed anew byte for byte, with the nonce and the hash of the dropped one: only the new one is followed, and the buy ends with its swap", async () => {
+    await start(on);
+    const wallet = await batch();
+    const parked = whileSigning(
+      () => true,
+      () => app.store.updateSettings({ killSwitch: true }),
+    );
+    await app.executor.tick();
+    await app.executor.drain(2_000);
+    parked.stop();
+    app.store.updateWallet(wallet.id, { enabled: false });
+    await go(2);
+    nonceFree(wallet, parked.hashes.length);
+    app.store.updateWallet(wallet.id, { enabled: true });
+    app.store.updateSettings({ killSwitch: false });
+    await go(30);
+    const again = rows("auto_buy").filter((e) => e.txs[0]?.state === "expired");
+    expect(again).toHaveLength(parked.hashes.length);
+    expect(again.map((e) => e.txs[1]!.signed.hash).sort()).toEqual([...parked.hashes].sort());
+    for (const e of again) {
+      expect(e.txs.map((t) => [t.label, t.state])).toEqual([
+        ["approve", "expired"],
+        ["approve", "confirmed"],
+        ["swap", "confirmed"],
+      ]);
+      expect(e.status).toBe("confirmed");
+      expect(BigInt(e.actualOut!)).toBeGreaterThan(0n);
+    }
+  });
+
+  it("forwards signed anew: the dropped transaction stays dropped, also when the new one is the same byte for byte", async () => {
+    await start(on);
+    const wallet = await batch("forward");
+    const signing = whileSigning(
+      (label) => label === "transfer",
+      () => app.store.updateWallet(wallet.id, { enabled: false }),
+    );
+    // The buys first, so that the forwards are the same ones, together, both times.
+    for (let i = 0; i < 40 && rows("forward").length < 4; i++) {
+      vi.setSystemTime(Date.now() + 15_000);
+      await app.executor.tick(new Set(rows("auto_buy").map((e) => e.id)));
+      await app.executor.drain(2_000);
+    }
+    await app.executor.tick();
+    await app.executor.drain(2_000);
+    signing.stop();
+    const dropped = rows("forward").filter((e) => e.txs.length > 0);
+    expect(dropped.length).toBeGreaterThan(on ? 1 : 0);
+    nonceFree(wallet, 1);
+    app.store.updateWallet(wallet.id, { enabled: true });
+    await go(20);
+    for (const { id } of dropped) {
+      const e = row(id);
+      // What was dropped from a shared transaction goes alone, so only a single forward can be signed the same again.
+      expect(e.txs[0]!.signed.hash).toBe(signing.hashes[0]);
+      expect(e.txs[1]!.signed.hash === signing.hashes[0]).toBe(!on);
+      expect(e.txs.map((t) => t.state)).toEqual(["expired", "confirmed"]);
+      expect(e).toMatchObject({ status: "confirmed", actualOut: e.amountIn });
+    }
+  });
+
   it("forwards, their recipient taken out of the book: none goes out, and the tokens stay on the wallet", async () => {
     await start(on);
     const wallet = await batch("forward");

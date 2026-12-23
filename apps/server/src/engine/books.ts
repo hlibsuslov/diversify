@@ -1,5 +1,6 @@
 import { formatUnits, type BooksMismatch, type BooksReport, type StuckOperation, CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
+import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import { publicExecution, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { BridgeEngine } from "./bridge.ts";
@@ -133,7 +134,7 @@ export class BooksWatch {
     const before = this.stored();
     const walletsDue =
       !before?.report.walletsCheckedAt || before.suspected.length > 0 || this.now() - Date.parse(before.report.walletsCheckedAt) >= WALLETS_EVERY_MS;
-    const ledger = await reconcile(this.deps.store, walletsDue ? this.deps.chains : undefined);
+    const ledger = await withRpcPriority(2, () => reconcile(this.deps.store, walletsDue ? this.deps.chains : undefined));
     return this.publish(ledger, walletsDue, before);
   }
 

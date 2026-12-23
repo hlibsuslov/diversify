@@ -14,7 +14,16 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A transaction that was signed but never sent (the emergency stop or a restart came between) no longer goes out after its wallet was
   disabled or its recipient was removed from the address book. It is dropped, and the buy, forward or withdrawal ends as if it had never
   been signed: a buy's money goes back to the pot. A move between chains whose source wallet is disabled ends the same way, and none is
-  signed from a disabled wallet. What was already sent once is still followed and sent again.
+  signed or started from a disabled wallet. What was already sent once is still followed and sent again.
+
+### Changed (an own Solana RPC beside the public ones)
+
+- With both in the list, buys ask your endpoint first and scans, looks and timers the public ones, each falling back to the other: a free key's monthly quota is left for buys.
+
+### Fixed (parked buys)
+
+- A buy or shared transfer that was signed but not sent (the emergency stop, a restart) no longer freezes its wallet when an older buy
+  needs the money it holds: it is sent first, as signed.
 
 ### Changed (small pots buy)
 

@@ -27,6 +27,7 @@ import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
 import { getBridgeOp, moveRetry, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
+import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
 import { isClosed } from "../engine/lifecycle.ts";
@@ -450,7 +451,7 @@ export class TelegramBot {
       }, 15_000),
     );
     this.timers.push(setInterval(() => void this.maybeDailySummary().catch((err) => this.warn(`Daily summary failed: ${this.clean(err)}`)), 60_000));
-    this.timers.push(setInterval(() => void this.checkGasAll().catch(() => undefined), 3600_000));
+    this.timers.push(setInterval(() => void withRpcPriority(2, () => this.checkGasAll()).catch(() => undefined), 3600_000));
     this.ensurePolling();
     void this.watchLock();
   }
