@@ -219,7 +219,7 @@ describe("strategies", () => {
     const { error } = result.structuredContent as { error: { code: string; message: string; nextAction: string } };
     expect(error.code).toBe("invalid_arguments");
     expect(error.message).toContain("enabled");
-    expect(error.nextAction).toMatch(/^Nothing was done\. .*it takes: .*percentBps/);
+    expect(error.nextAction).toMatch(/^Nothing was done\. .*this tool takes: .*percentBps/);
     expect(calls).toEqual([]);
   });
 
@@ -227,6 +227,7 @@ describe("strategies", () => {
     const { api, calls } = fakeApi({});
     const result = await tool("update_settings").call({ gasTopUp: { enbled: true } }, createToolContext(api));
     expect(textOf(result)).toContain("unknown field gasTopUp.enbled");
+    expect(textOf(result)).toContain("gasTopUp takes: enabled, refillMultiple");
     expect(calls).toEqual([]);
   });
 

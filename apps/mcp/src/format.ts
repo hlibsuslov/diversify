@@ -617,7 +617,7 @@ export function analyticsText(a: Analytics): string {
     const holdings = s.holdings
       .map(
         (h) =>
-          `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : " (removed from basket, still held)"}${h.priceBasis === undefined || h.priceBasis === "market" ? "" : ` (${h.priceBasis === null ? "no trusted price" : `valued by ${h.priceBasis}`})`}`,
+          `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : h.valueUsd === 0 ? " (removed from basket, sold)" : " (removed from basket, still held)"}${h.priceBasis === undefined || h.priceBasis === "market" ? "" : ` (${h.priceBasis === null ? "no trusted price" : `valued by ${h.priceBasis}`})`}`,
       )
       .join(", ");
     return `${untrusted(s.name, 60)} [${s.chain}]: ${s.buys} buys, invested ${usd(s.investedUsd)}, value ${usd(s.currentValueUsd)}, PnL ${usd(s.pnlUsd)} (${pct(s.pnlPct)}), fees ${usd(s.feesUsd)}${holdings ? `; holdings (actual/target): ${holdings}` : ""}`;

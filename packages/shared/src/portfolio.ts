@@ -144,6 +144,8 @@ export interface PortfolioInput {
 export interface PortfolioFilter {
   strategyId?: string | undefined;
   assetId?: string | undefined;
+  /** Only what was bought from this moment on. Sales are still shared with what the wallet held from before. */
+  since?: string | undefined;
 }
 
 const DAY_MS = 86_400_000;
@@ -175,10 +177,12 @@ export function identifyAssets(tokens: readonly Token[]): Map<string, AssetIdent
 interface Lot extends PortfolioPosition {
   key: string;
   walletId: string;
+  /** Bought before `PortfolioFilter.since`. */
+  before: boolean;
 }
 
-const matches = (lot: Pick<Lot, "strategyId" | "assetId">, f: PortfolioFilter) =>
-  (f.strategyId === undefined || (lot.strategyId ?? BY_HAND) === f.strategyId) && (f.assetId === undefined || lot.assetId === f.assetId);
+const matches = (lot: Pick<Lot, "strategyId" | "assetId" | "before">, f: PortfolioFilter) =>
+  !lot.before && (f.strategyId === undefined || (lot.strategyId ?? BY_HAND) === f.strategyId) && (f.assetId === undefined || lot.assetId === f.assetId);
 
 /**
  * Replays the trades day by day. A sale takes its share of the average cost (the same method the average buy price uses). A day
@@ -216,19 +220,21 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
 
   const buy = (t: PortfolioTrade, day: string) => {
     if (t.address === null) return;
+    const before = filter.since !== undefined && t.at < filter.since;
     const key = tokenKey(t.chain, t.address);
     const known = priceOf(key, day);
     const usd = t.usd ?? (known === undefined ? null : known * t.quantity);
     if (usd === null || !(t.quantity > 0)) {
-      skipped++;
+      if (!before) skipped++;
       return;
     }
     price.set(key, usd / t.quantity);
     const asset = key === CASH ? CASH_ASSET : input.assets.get(key);
     const assetId = asset?.id ?? `token:${key}`;
-    const id = `${t.strategyId ?? BY_HAND}|${t.walletId}|${key}`;
+    const id = `${t.strategyId ?? BY_HAND}|${t.walletId}|${key}|${before}`;
     const lot: Lot = lots.get(id) ?? {
       key,
+      before,
       walletId: t.walletId,
       assetId,
       strategyId: t.strategyId,
@@ -282,7 +288,7 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
 export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = {}): Pick<Portfolio, "assets" | "positions" | "series" | "skipped"> {
   const { lots, series, skipped } = replay(input, filter);
   const merged = new Map<string, PortfolioPosition>();
-  for (const { key, walletId: _, ...lot } of lots) {
+  for (const { key, walletId: _, before: __, ...lot } of lots) {
     const id = `${lot.strategyId ?? BY_HAND}|${lot.chain}|${key}`;
     const had = merged.get(id);
     if (!had) {

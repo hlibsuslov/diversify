@@ -93,6 +93,7 @@ import {
   idField,
   limitField,
   pageOf,
+  strictJson,
   toBaseUnits,
   tokenPath,
   type Tool,
@@ -782,7 +783,11 @@ export function allowedFor(scope: Scope, tool: Pick<Tool, "scope">): boolean {
  */
 function listedSchema(tool: Tool): StandardSchemaWithJSON<Record<string, unknown>> {
   const { jsonSchema } = z.strictObject(tool.inputSchema)["~standard"];
-  return { "~standard": { version: 1, vendor: "diversify", jsonSchema, validate: (value) => ({ value: value as Record<string, unknown> }) } };
+  const strict: typeof jsonSchema = {
+    input: (o) => strictJson(jsonSchema.input(o)) as Record<string, unknown>,
+    output: (o) => strictJson(jsonSchema.output(o)) as Record<string, unknown>,
+  };
+  return { "~standard": { version: 1, vendor: "diversify", jsonSchema: strict, validate: (value) => ({ value: value as Record<string, unknown> }) } };
 }
 
 /**

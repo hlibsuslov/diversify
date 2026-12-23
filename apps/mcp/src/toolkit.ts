@@ -163,6 +163,34 @@ export function droppedFields(given: unknown, parsed: unknown, at = ""): string[
   });
 }
 
+type JsonNode = { [k: string]: unknown; properties?: Record<string, JsonNode>; items?: JsonNode; anyOf?: JsonNode[]; oneOf?: JsonNode[] };
+
+/** An input's JSON schema with no unknown field at any depth: what the tool accepts. Free-key records keep their keys. */
+export function strictJson(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(strictJson);
+  if (typeof node !== "object" || node === null) return node;
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, strictJson(v)]));
+  if (out.type === "object" && typeof out.properties === "object" && out.additionalProperties === undefined) out.additionalProperties = false;
+  return out;
+}
+
+/** The fields an input takes at a path ("gasTopUp", "items.0"); of every variant where there are several. */
+export function fieldsAt(shape: Shape, path: readonly PropertyKey[]): string[] {
+  const variants = (n: JsonNode): JsonNode[] => [n, ...[...(n.anyOf ?? []), ...(n.oneOf ?? [])].flatMap(variants)];
+  let nodes = variants(z.toJSONSchema(z.object(shape), { io: "input", unrepresentable: "any", reused: "inline" }) as JsonNode);
+  for (const step of path)
+    nodes = nodes
+      .flatMap((n) => [n.properties?.[String(step)], typeof step === "number" || /^\d+$/.test(String(step)) ? n.items : undefined])
+      .flatMap((n) => (n ? variants(n) : []));
+  return [...new Set(nodes.flatMap((n) => Object.keys(n.properties ?? {})))];
+}
+
+/** "gasTopUp takes: enabled, refillMultiple", per place that has an unknown field. */
+function taken(shape: Shape, places: readonly (readonly PropertyKey[])[]): string {
+  const unique = new Map(places.map((p) => [p.join("."), p]));
+  return [...unique].map(([name, path]) => `${name || "this tool"} takes: ${fieldsAt(shape, path).join(", ") || "none"}`).join("; ");
+}
+
 /** Whether a tool's text carries third-party values («…» or an <untrusted-data> block). */
 const carriesUntrusted = (text: string) => text.includes(UNTRUSTED_OPEN) || text.includes("<untrusted-data>");
 
@@ -190,10 +218,11 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
     async call(rawArgs, ctx) {
       const parsed = schema.safeParse(rawArgs ?? {});
       if (!parsed.success) {
+        const unknown = parsed.error.issues.filter((i) => i.code === "unrecognized_keys").map((i) => i.path);
         return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`, {
           code: "invalid_arguments",
-          nextAction: parsed.error.issues.some((i) => i.code === "unrecognized_keys")
-            ? `Nothing was done. Leave out the arguments this tool does not have; it takes: ${Object.keys(def.inputSchema).join(", ") || "none"}.`
+          nextAction: unknown.length
+            ? `Nothing was done. Leave out the unknown fields; ${taken(def.inputSchema, unknown)}.`
             : "Fix the arguments as listed and call again.",
         });
       }
@@ -201,7 +230,10 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
       if (dropped.length > 0) {
         return errorResult(`Invalid arguments: unknown field ${dropped.join(", ")}`, {
           code: "invalid_arguments",
-          nextAction: "Nothing was done. Fix or leave out the fields named and call again.",
+          nextAction: `Nothing was done. Fix or leave out the fields named; ${taken(
+            def.inputSchema,
+            dropped.map((d) => d.split(".").slice(0, -1)),
+          )}.`,
         });
       }
       try {
