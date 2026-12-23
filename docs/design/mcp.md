@@ -7,8 +7,12 @@ Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older
 - **Protocol and SDK, checked 2026-12-21.** The current specification is still `2026-07-28`
   ([changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog)). SDK v1 (`@modelcontextprotocol/sdk`, installed
   1.32.2, latest 1.32.3) implements up to `2025-11-25` and will not get the newer version; v2 (`@modelcontextprotocol/server` 2.6.0)
-  does, and v1 receives only bug and security fixes. This server stays on v1: clients negotiate down, and nothing below needs v2.
-  Migration is a task of its own (`npx @modelcontextprotocol/codemod@latest v1-to-v2 .`).
+  does, and v1 receives only bug and security fixes. **Since 2026-12-23 this server runs on v2** and serves both versions over stdio
+  (`serveStdio`: the client's first message picks one). `test/protocol.test.ts` starts the real process and speaks each.
+- **An unknown argument is refused, never dropped.** An agent that passed `enabled: true` to `create_strategy` used to be told the
+  strategy was created and could believe it was on. The tool checks its own arguments (`defineTool`), not the SDK: the answer then has
+  a code and the next step. `tools/list` says `additionalProperties: false`. Unknown fields inside a nested object are still dropped.
+- v2 answers a call of a hidden or unknown tool with a JSON-RPC error (`-32602`), where v1 gave a result with `isError`.
 - The newer version keeps no session state and has servers hand out handles that the client passes back as arguments. The
   preview's confirmation and the idempotency key work that way already, so sending does not depend on the protocol version.
 - **Compared with the panel and the HTTP API**, these gaps are closed:

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { ConfigError, createClient, isInsecureRemote, loadConfig } from "./client.ts";
 import { GUIDE_URI } from "./guide.ts";
 import { registerPrompts } from "./prompts.ts";
@@ -36,17 +36,22 @@ if (isInsecureRemote(config.baseUrl)) {
   process.stderr.write(`diversify-mcp: warning: ${config.baseUrl} is plain http on a non-local host, so the API key travels unencrypted. Use https.\n`);
 }
 
-const server = new McpServer({ name: "diversify", version: pkg.version }, { instructions: INSTRUCTIONS });
-const ctx = createToolContext(createClient(config));
-const applyScope = registerTools(server, ctx);
-registerResources(server, ctx);
-registerPrompts(server);
-
+const api = createClient(config);
 // Read tools only until the key's scope is known; get_permissions reads it again later if the server was not up yet.
-const scope = await readScope(ctx.api);
-applyScope(scope ?? "read");
+const scope = await readScope(api);
 if (scope === null)
   process.stderr.write("diversify-mcp: warning: could not read this key's scope yet; only read tools are listed until get_permissions succeeds.\n");
 
-await server.connect(new StdioServerTransport());
+// The client's first message picks the protocol: 2026-07-28, or 2025-11-25 and older (docs/design/mcp.md).
+serveStdio(
+  () => {
+    const server = new McpServer({ name: "diversify", version: pkg.version }, { instructions: INSTRUCTIONS });
+    const ctx = createToolContext(api);
+    registerTools(server, ctx)(scope ?? "read");
+    registerResources(server, ctx);
+    registerPrompts(server);
+    return server;
+  },
+  { onerror: (error) => process.stderr.write(`diversify-mcp: ${error.message}\n`) },
+);
 process.stderr.write(`diversify-mcp: ready, talking to ${config.baseUrl}${scope ? ` with a ${scope} key` : ""}\n`);

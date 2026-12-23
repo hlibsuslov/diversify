@@ -1,9 +1,9 @@
 import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { vi } from "vitest";
 import { createClient, type DiversifyClient } from "../src/client.ts";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import { createToolContext, createTools, registerTools } from "../src/tools.ts";
 import { registerPrompts } from "../src/prompts.ts";
 import { registerResources } from "../src/resources.ts";

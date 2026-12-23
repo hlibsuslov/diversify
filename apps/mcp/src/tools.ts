@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import {
   Analytics,
   AddressBookEntry,
@@ -777,6 +777,15 @@ export function allowedFor(scope: Scope, tool: Pick<Tool, "scope">): boolean {
 }
 
 /**
+ * The input schema as clients see it (no unknown arguments), without the SDK's own check: the tool checks the arguments itself and
+ * answers with a code and the next step, where the SDK would send its bare message.
+ */
+function listedSchema(tool: Tool): StandardSchemaWithJSON<Record<string, unknown>> {
+  const { jsonSchema } = z.strictObject(tool.inputSchema)["~standard"];
+  return { "~standard": { version: 1, vendor: "diversify", jsonSchema, validate: (value) => ({ value: value as Record<string, unknown> }) } };
+}
+
+/**
  * Registers every tool on an MCP server and returns a switch that shows only the tools a key's scope may use (tools/list may
  * differ by authorization); get_permissions applies the scope it reads. The server decides every call whatever is shown: hiding only spares the agent a refused call.
  */
@@ -788,8 +797,8 @@ export function registerTools(server: McpServer, ctx: ToolContext, tools: Tool[]
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.inputSchema,
-        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+        inputSchema: listedSchema(tool),
+        ...(tool.outputSchema ? { outputSchema: z.object(tool.outputSchema) } : {}),
         annotations: tool.annotations,
       },
       async (args) => tool.call(args, ctx),

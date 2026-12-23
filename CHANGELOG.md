@@ -17,6 +17,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed (MCP)
 
+- The MCP server speaks protocol 2026-07-28 as well as 2025-11-25 and older (SDK v2). Client configuration stays the same.
+- A tool refuses an argument it does not have instead of ignoring it, and says which ones it takes ([UPGRADING](UPGRADING.md)).
 - A write that could not even connect to the engine is now `retryable: true`: nothing was sent. One whose answer was lost still is not.
 
 ### Fixed (prices)

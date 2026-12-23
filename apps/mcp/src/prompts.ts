@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
 import {
   GUIDE,
   GUIDE_URI,
@@ -39,11 +39,11 @@ export function registerPrompts(server: McpServer): void {
       title: "Design a strategy",
       description:
         "Step-by-step plan to design a new auto-buy strategy: vet wallets, gas and tokens, build baskets, create the strategy disabled, verify it and ask for approval before enabling.",
-      argsSchema: {
+      argsSchema: z.object({
         budgetPerDeposit: z.string().optional().describe('Amount to put to work per deposit, e.g. "10 USD".'),
         chains: z.string().optional().describe('Chains to use, e.g. "solana, bsc".'),
         goals: z.string().optional().describe('What the strategy should achieve, e.g. "slow accumulation of blue-chip crypto plus some US tech stocks".'),
-      },
+      }),
     },
     (args) => ({
       description: "Design a new diversify strategy",
@@ -57,7 +57,7 @@ export function registerPrompts(server: McpServer): void {
       title: "Review the portfolio",
       description:
         "Read-only review of wallets, gas, baskets, strategies, results, failures and token risk, ending with a prioritised list of fixes for the owner to approve.",
-      argsSchema: { focus: z.string().optional().describe('Optional focus, e.g. "fees" or "the Solana strategy".') },
+      argsSchema: z.object({ focus: z.string().optional().describe('Optional focus, e.g. "fees" or "the Solana strategy".') }),
     },
     (args) => ({
       description: "Review the diversify setup",
@@ -70,10 +70,10 @@ export function registerPrompts(server: McpServer): void {
     {
       title: "Diagnose a failure",
       description: "Read-only: find a failed buy, batch or transfer, explain its error code and say what the owner should do.",
-      argsSchema: {
+      argsSchema: z.object({
         code: z.string().optional().describe("An error code, e.g. DVF-BUY-001."),
         executionId: z.string().optional().describe("The execution, batch or transfer id that failed."),
-      },
+      }),
     },
     (args) => ({
       description: "Diagnose a diversify failure",
@@ -86,7 +86,7 @@ export function registerPrompts(server: McpServer): void {
     {
       title: "Rebalance a strategy",
       description: "Find how far a strategy's holdings are from their targets and propose the cheapest way back, for the owner to approve.",
-      argsSchema: { strategyId: z.string().optional().describe("The strategy to rebalance.") },
+      argsSchema: z.object({ strategyId: z.string().optional().describe("The strategy to rebalance.") }),
     },
     (args) => ({
       description: "Rebalance a diversify strategy",
@@ -99,10 +99,10 @@ export function registerPrompts(server: McpServer): void {
     {
       title: "Send an asset",
       description: "Send a free balance to one of the owner's wallets or an address-book address: preview, the owner's yes, send, follow. Needs a full key.",
-      argsSchema: {
+      argsSchema: z.object({
         what: z.string().optional().describe('Asset and amount, e.g. "50 USDC on Solana".'),
         to: z.string().optional().describe('The recipient by its label, e.g. "Cold wallet".'),
-      },
+      }),
     },
     (args) => ({
       description: "Send an asset with diversify",
@@ -115,7 +115,7 @@ export function registerPrompts(server: McpServer): void {
     {
       title: "Review a strategy's lanes",
       description: "Read-only review of a strategy spread over several chains: money waiting per lane, transfers, their cost and what is stuck.",
-      argsSchema: { strategyId: z.string().optional().describe("The strategy to review.") },
+      argsSchema: z.object({ strategyId: z.string().optional().describe("The strategy to review.") }),
     },
     (args) => ({
       description: "Review a strategy's lanes",

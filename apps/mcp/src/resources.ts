@@ -1,5 +1,5 @@
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { Basket, ERROR_CODES, Strategy } from "@diversify/shared";
 import { z } from "zod";
 import { untrusted } from "./format.ts";
@@ -51,7 +51,7 @@ export function registerResources(server: McpServer, { api }: Pick<ToolContext, 
     { title: "One error code", description: "What one DVF code means and what to do about it.", mimeType: "application/json" },
     async (uri, { code }) => {
       const info = ERROR_CODES.find((c) => c.code === code);
-      if (!info) throw new McpError(ErrorCode.InvalidParams, `Unknown error code: ${String(code).slice(0, 20)}`);
+      if (!info) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown error code: ${String(code).slice(0, 20)}`);
       return json(uri, info);
     },
   );

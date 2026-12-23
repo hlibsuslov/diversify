@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
 import {
   BaseUnits,
   NATIVE,
@@ -48,7 +48,7 @@ export interface Tool {
   annotations: ToolAnnotations;
   /** The least API key scope the server accepts for this tool. */
   scope: Scope;
-  /** Validates the arguments, runs the tool and maps every failure to an `isError` result. */
+  /** Validates the arguments (an unknown one is refused, never dropped), runs the tool and maps every failure to an `isError` result. */
   call(rawArgs: unknown, ctx: ToolContext): Promise<CallToolResult>;
 }
 
@@ -163,7 +163,7 @@ export function withUntrustedNote(text: string): string {
 }
 
 export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
-  const schema = z.object(def.inputSchema);
+  const schema = z.strictObject(def.inputSchema);
   return {
     name: def.name,
     title: def.title,
@@ -177,7 +177,9 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
       if (!parsed.success) {
         return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`, {
           code: "invalid_arguments",
-          nextAction: "Fix the arguments as listed and call again.",
+          nextAction: parsed.error.issues.some((i) => i.code === "unrecognized_keys")
+            ? `Nothing was done. Leave out the arguments this tool does not have; it takes: ${Object.keys(def.inputSchema).join(", ") || "none"}.`
+            : "Fix the arguments as listed and call again.",
         });
       }
       try {
