@@ -1,4 +1,5 @@
 import { nextPolicyBuy, type PricingPolicy, type ReferenceCoverage, type StockBuyWindow } from "@diversify/shared";
+import { NO_EXTENDED_SOURCE } from "../tokens/pricing-check.ts";
 import { nextUsExtendedOpen, nextUsMarketOpen, usSessionAt, type UsSession } from "./market-hours.ts";
 
 /**
@@ -6,9 +7,6 @@ import { nextUsExtendedOpen, nextUsMarketOpen, usSessionAt, type UsSession } fro
  * calendar alone? The price side (a current reference, two that agree) is decided by the reference service when the buy is
  * quoted; this gate only stops the buys that can't go ahead whatever the prices say, before anything is quoted.
  */
-
-/** Which of a stock buy's checks said no, for the verdict, the preview and the held token. */
-export type PricingCheck = "market_session" | "reference_price" | "reference_agreement" | "corporate_action" | "premium" | "issuer_halt";
 
 export interface StockWindow {
   /** A stock buy may start now (the price checks still apply). */
@@ -21,9 +19,6 @@ export interface StockWindow {
   /** Said to the owner when the policy isn't doing what its name says. */
   note: string | null;
 }
-
-export const NO_EXTENDED_SOURCE =
-  "no reference price source covers pre-market and after-hours, so this policy waits for the regular session like STRICT_MARKET_HOURS";
 
 /**
  * STRICT_MARKET_HOURS waits for the regular session; EXTENDED_HOURS for any session (pre-market, regular, after-hours), but only

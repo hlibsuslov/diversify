@@ -6,7 +6,7 @@ import type { ChainDriver, UnsignedTxRequest, VaultSupport, VaultTokenPolicy } f
 import { publicWallet, setVaultMeta, vaultMeta, type VaultMeta, type WalletRow } from "../db/store.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { basketTokens } from "../engine/planner.ts";
-import { STABLECOINS } from "../engine/prices.ts";
+import { STABLECOINS } from "../chains/coins.ts";
 import { walletAad } from "../vault/vault.ts";
 import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 

@@ -15,7 +15,7 @@ import {
   WORD_SEPARATORS,
   WRAPPED_NATIVE,
 } from "@diversify/shared";
-import { STABLECOINS } from "../engine/prices.ts";
+import { STABLECOINS } from "../chains/coins.ts";
 
 /** A piece of SQL with its `?` arguments in order. The text is fixed or built from placeholders only, never from request input. */
 export interface SqlPart {

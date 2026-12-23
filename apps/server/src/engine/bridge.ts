@@ -33,7 +33,7 @@ import { backoffMs } from "../lib/backoff.ts";
 import { TurnTimeoutError, walletTurn } from "../lib/wallet-turn.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";

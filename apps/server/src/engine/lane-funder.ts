@@ -13,7 +13,7 @@ import { relayMoveOf } from "./bridge-relay.ts";
 import { coinText } from "./coin-text.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { netOppositeDebts } from "./lane-netting.ts";
 import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";

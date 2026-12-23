@@ -1,5 +1,5 @@
 import { errorMessage } from "../chains/registry.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 
 /** The least time between the end of one run and the next, however often the loop is woken: a wake can never turn it into a busy loop. */
 const MIN_GAP_MS = 50;

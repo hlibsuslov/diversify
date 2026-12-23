@@ -11,7 +11,7 @@ import { dbPath } from "./db/data-files.ts";
 import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
-import { EventBus } from "./engine/events.ts";
+import { EventBus } from "./db/events.ts";
 import { MeasureBudget } from "./engine/liquidity-budget.ts";
 import { BASKETS_EVERY_MS, LiquidityWatch, type LiquidityWatchDeps } from "./engine/liquidity-watch.ts";
 import { BridgeEngine } from "./engine/bridge.ts";

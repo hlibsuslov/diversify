@@ -1,9 +1,9 @@
 import { CASH, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { BatchRow, ExecutionRow, Store } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { releaseClosedPot } from "./lifecycle.ts";
-import { isStable } from "./prices.ts";
+import { isStable } from "../chains/coins.ts";
 import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount, unsettledBuys } from "./settlement.ts";
 import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";

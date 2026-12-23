@@ -12,7 +12,7 @@ import {
 import type { ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import { addressBook, inAddressBook, isAllowedTransferDestination, isOwnWallet } from "./address-book.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
 import { getPrimary, isBlockedAddress } from "./primary-wallet.ts";

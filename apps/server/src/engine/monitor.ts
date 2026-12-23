@@ -7,7 +7,7 @@ import type { ScanResult } from "../chains/types.ts";
 import { leaseCovers, openLeases } from "../db/lease-store.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { addScanGap, openMoveOn, scanGaps, type ScanGap } from "./scan-gaps.ts";
 import { waitsForReserve } from "./coin-owed.ts";
 import { flyingOn, inMotion, walletClaims } from "./wallet-claims.ts";

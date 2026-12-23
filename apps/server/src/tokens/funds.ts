@@ -1,6 +1,6 @@
 import { classifyListing, FUNDS_AS_OF, fundOf, type FundInfo, listingHold, type Token } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
-import type { EventBus } from "../engine/events.ts";
+import type { EventBus } from "../db/events.ts";
 import { cleanText, getText } from "./providers/http.ts";
 import { SourceTries } from "./source-health.ts";
 

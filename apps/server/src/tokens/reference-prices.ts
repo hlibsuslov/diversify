@@ -1,4 +1,5 @@
 import {
+  isUsMarketOpen,
   listingHold,
   marketPhaseAt,
   nextPolicyBuy,
@@ -7,12 +8,12 @@ import {
   type ReferenceCoverage,
   type StockInfo,
   type Token,
+  usSessionAt,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { Store } from "../db/store.ts";
 import { Breaker } from "../lib/backoff.ts";
-import { isUsMarketOpen, usSessionAt } from "../engine/market-hours.ts";
-import { NO_EXTENDED_SOURCE, type PricingCheck } from "../engine/pricing-policy.ts";
+import { NO_EXTENDED_SOURCE, type PricingCheck } from "./pricing-check.ts";
 import { createPacer, getJson } from "./providers/http.ts";
 import { readXStockPrice } from "./providers/xstocks.ts";
 

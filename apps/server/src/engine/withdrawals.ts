@@ -1,6 +1,6 @@
 import { type Execution, NATIVE } from "@diversify/shared";
 import type { CreditRow, Store, WalletRow } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
 

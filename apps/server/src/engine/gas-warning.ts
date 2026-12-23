@@ -1,6 +1,6 @@
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 
 /** One warning per strategy (and chain it buys on) while its wallet has no coin for fees; the coin coming back arms the next one. */
 const keyOf = (strategyId: string, chain: ChainKey) => `no-gas-warned:${strategyId}:${chain}`;

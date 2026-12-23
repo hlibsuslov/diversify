@@ -2,7 +2,7 @@ import { assetKindOf, classifyListing, fundOf, type StockInfo } from "@diversify
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
-import { EventBus } from "../../src/engine/events.ts";
+import { EventBus } from "../../src/db/events.ts";
 import { FundDirectory, parseDirectory } from "../../src/tokens/funds.ts";
 import { mockFetch } from "./mockFetch.ts";
 

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { envValue, type EventEntry, type StreamEvent } from "@diversify/shared";
-import type { Store } from "../db/store.ts";
+import type { Store } from "./store.ts";
 
 /** Persistent audit log + in-process fan-out to SSE clients. */
 export class EventBus {

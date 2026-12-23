@@ -2,7 +2,7 @@ import { addDays, type ChainKey, cleanCloses, daysBetween, knownSharesPerToken, 
 import type { TokenRef } from "../db/market-store.ts";
 import { type BoughtToken, type DayPrice, PriceDaysStore } from "../db/price-days-store.ts";
 import type { Store } from "../db/store.ts";
-import { isStable, WRAPPED_NATIVE } from "../engine/prices.ts";
+import { isStable, WRAPPED_NATIVE } from "../chains/coins.ts";
 import { fetchLlamaCloses, LLAMA_BATCH, LLAMA_CHART_POINTS } from "../tokens/providers/defillama.ts";
 
 /** With nothing missing it looks again this often. */

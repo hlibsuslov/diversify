@@ -3,7 +3,7 @@ import type { ChainDriver, TokenAccountInfo } from "../chains/types.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import { isClosed } from "./lifecycle.ts";
 import { basketKeepsCash, basketTokens } from "./planner.ts";
-import { STABLECOINS } from "./prices.ts";
+import { STABLECOINS } from "../chains/coins.ts";
 
 /** What the executor and the API call: a driver that can list and close token accounts. */
 export type TokenAccountDriver = ChainDriver &

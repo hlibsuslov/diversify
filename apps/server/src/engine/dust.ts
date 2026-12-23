@@ -1,5 +1,5 @@
 import type { Store, StrategyRow } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 
 /**
  * A deposit worth less than the strategy's minDepositUsd (dust, spam transfers) is set aside for good, every part of it: what the lane
