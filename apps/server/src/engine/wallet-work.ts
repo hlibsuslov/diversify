@@ -71,7 +71,11 @@ export function nextSteps(v: WalletView): WalletStep[] {
     if (shared) follow(e, shared);
   }
 
-  const waiting = v.due.filter((e) => !active.has(e.id));
+  // Shared work that is signed and was never sent goes first: what it claims is taken until it is sent or its time is over, so older work
+  // short of that money would wait for it for ever. One a switch still holds is not due for a while after each look: others run meanwhile.
+  const parked = (e: ExecutionRow) => IN_FLIGHT.includes(e.status) && v.sharedWork(e) !== null;
+  const queued = v.due.filter((e) => !active.has(e.id));
+  const waiting = [...queued.filter(parked), ...queued.filter((e) => !parked(e))];
   // A transaction that has the wallet to itself, sent or signed and not sent: before anything new, once the batch in flight is over.
   const alone = waiting.find((e) => IN_FLIGHT.includes(e.status) && v.sharedWork(e) === null);
   if (alone) return active.size > 0 ? steps : [{ rows: [alone], shared: null }];
