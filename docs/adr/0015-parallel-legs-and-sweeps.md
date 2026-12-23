@@ -42,6 +42,10 @@ EVM buy) runs alone and never beside a batch in flight. A leg that turns out to 
 - *Before the signature* the transaction is decoded and must hold exactly the planned transfers: own source accounts, the recipient's own
   accounts, exact amounts.
 
+**A transaction that is signed and was never sent goes first** (the emergency stop or live trading off came between the signature and
+the send, or the process died there): until it is sent or expires, what it claims is taken, and older work short of that money would
+wait for it for ever. While a switch holds it, it is looked at every 10 s and the wallet does other work between the looks.
+
 **3. Two settings,** `DIVERSIFY_PARALLEL_LEGS` and `DIVERSIFY_SWEEP`, read at start: a line in the server's
 `.env`, then `docker compose up -d --no-build`. Off by default, on in the tests. Turning one off starts nothing new that way; what is in flight is still followed to its end.
 
