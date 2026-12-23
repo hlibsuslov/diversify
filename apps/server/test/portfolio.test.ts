@@ -258,6 +258,27 @@ it("groups by period come with groupBy only, and a bad period is refused", async
   expect((await server.inject({ url: "/api/portfolio?groupBy=strategy&days=0" })).statusCode).toBe(400);
 });
 
+it("a strategy asked for alone is shown in its own mode, with its own skipped buys", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 5 });
+  buy({ strategy: "s2", mode: "paper", out: WSOL, amount: "50000000", usd: 8 });
+  token("solana", ODD, "ODD", 6, 1);
+  app.store.db.prepare("UPDATE tokens SET market = NULL WHERE address = ?").run(ODD);
+  buy({ strategy: null, kind: "manual_buy", out: ODD, amount: "10000000", usd: null });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s2")).toMatchObject({ mode: "paper", positions: [{ costUsd: 8 }] });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s2&mode=live")).toMatchObject({ mode: "live", positions: [] });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s1")).toMatchObject({ mode: "live", skipped: 0 });
+  expect((await get<Portfolio>("/api/portfolio")).skipped).toBe(1);
+});
+
+it("a sold asset without daily prices still says its days are estimated, and leaves no dust", async () => {
+  buy({ out: WSOL, amount: "1000000000", usd: 100, daysAgo: 100 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: WSOL, amountIn: "1000000000", out: SOL_USDC, amount: "200000000", usd: 200, daysAgo: 5 });
+  const p = await get<Portfolio>("/api/portfolio?groupBy=asset&days=30");
+  expect(p.assets[0]).toMatchObject({ estimated: true, stale: false });
+  expect(p.groups![0]).toMatchObject({ gainUsd: 100, addedUsd: -200 });
+  expect((await get<Portfolio>("/api/portfolio?groupBy=asset&days=3")).groups![0]).toMatchObject({ gainUsd: 0, addedUsd: 0, gainPct: null });
+});
+
 it("an asset's history: the stored closes, today's price, and its buys", async () => {
   buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 2 });
   const day = (n: number) => at(n).slice(0, 10);

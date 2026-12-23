@@ -244,13 +244,13 @@ function replay(input: PortfolioInput, filter: PortfolioFilter, days: number | n
     const key = tokenKey(t.chain, t.address);
     const known = priceOf(key, day);
     const usd = t.usd ?? (known === undefined ? null : known * t.quantity);
+    const asset = key === CASH ? CASH_ASSET : input.assets.get(key);
+    const assetId = asset?.id ?? `token:${key}`;
     if (usd === null || !(t.quantity > 0)) {
-      if (!before) skipped++;
+      if (matches({ strategyId: t.strategyId, assetId, before }, filter)) skipped++;
       return;
     }
     price.set(key, usd / t.quantity);
-    const asset = key === CASH ? CASH_ASSET : input.assets.get(key);
-    const assetId = asset?.id ?? `token:${key}`;
     const id = `${t.strategyId ?? BY_HAND}|${t.walletId}|${key}|${before}`;
     const lot: Lot = lots.get(id) ?? {
       key,
@@ -338,9 +338,12 @@ export function buildPortfolio(
     assets.set(p.assetId, asset);
     if (!asset.tokens.some((t) => tokenKey(t.chain, t.address) === key)) asset.tokens.push({ chain: p.chain, address: p.address, symbol });
     const prices = input.prices.get(key);
-    if (key === CASH || prices?.stable || p.quantity === 0) continue;
-    if (prices?.now == null || prices.old) asset.stale = true;
-    else if (prices.indirect) asset.indirect = true;
+    if (key === CASH || prices?.stable) continue;
+    // What is sold needs no price now; the days it was held still do.
+    if (p.quantity > 0) {
+      if (prices?.now == null || prices.old) asset.stale = true;
+      else if (prices.indirect) asset.indirect = true;
+    }
     // Fewer than half of the days since the first buy have a price of their own; a buy of today needs none yet.
     const since = p.firstBuyAt.slice(0, 10);
     const known = [...(prices?.days.keys() ?? [])].filter((day) => day >= since && day < today).length;
@@ -434,10 +437,13 @@ export interface PeriodResult {
 
 type Standing = Pick<PortfolioPoint, "valueUsd" | "investedUsd">;
 
+/** What adding and taking away leaves of nothing. */
+const noDust = (usd: number) => (Math.abs(usd) < 1e-9 ? 0 : usd);
+
 function between(from: Standing, to: Standing): PeriodResult {
-  const addedUsd = to.investedUsd - from.investedUsd;
-  const gainUsd = to.valueUsd - from.valueUsd - addedUsd;
-  const atWork = from.valueUsd + Math.max(0, addedUsd);
+  const addedUsd = noDust(to.investedUsd - from.investedUsd);
+  const gainUsd = noDust(to.valueUsd - from.valueUsd - addedUsd);
+  const atWork = noDust(from.valueUsd + Math.max(0, addedUsd));
   return { gainUsd, addedUsd, gainPct: atWork > 0 ? (gainUsd / atWork) * 100 : null };
 }
 

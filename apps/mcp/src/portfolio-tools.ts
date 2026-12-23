@@ -52,7 +52,7 @@ const WalletView = z.object({
 
 const PERIODS = { "7d": 7, "30d": 30, "90d": 90, "365d": 365, all: null } as const;
 const MAX_GROUPS = 50;
-/** Groups named in the text; the data has them all. */
+/** Groups named in the text; the data has up to MAX_GROUPS. */
 const TEXT_GROUPS = 12;
 
 const signed = (n: number) => (n > 0 ? `+${usd(n)}` : usd(n));
@@ -63,7 +63,7 @@ export function portfolioTools(): Tool[] {
       name: "get_portfolio_history",
       title: "Portfolio over time, and what made the result",
       description:
-        "How the portfolio did over a period and because of what, by the panel's Portfolio page: worth now, put in, profit; for the period what prices did (gainUsd) apart from money added (addedUsd); the same per asset, strategy, kind or chain, adding up to the whole; and value against money put in by day. A deposit is never a gain. Real and test trades are never added up (mode). Name what quality lists with the figures: they are less certain. The past says nothing certain about the future. Read-only.",
+        "How the portfolio did over a period and because of what, by the panel's Portfolio page: worth now, put in, profit; for the period what prices did (gainUsd) apart from money added (addedUsd); the same per asset, strategy, kind or chain, the largest effect first, adding up to the whole; and value against money put in by day. A deposit is never a gain. Real and test trades are never added up (mode). Name what quality lists with the figures: they are less certain. The past says nothing certain about the future. Read-only.",
       inputSchema: {
         mode: Portfolio.shape.mode.optional().describe("live: real trades, paper: test trades. Left out: live once there are any."),
         period: z.enum(["7d", "30d", "90d", "365d", "all"]).default("30d").describe("Longer than the history: counted from the first buy."),
@@ -100,7 +100,7 @@ export function portfolioTools(): Tool[] {
           }),
         ),
         otherGroups: z
-          .object({ count: z.number().int(), valueUsd: z.number(), gainUsd: z.number() })
+          .object({ count: z.number().int(), valueUsd: z.number(), gainUsd: z.number().nullable() })
           .nullable()
           .describe(`Groups beyond the first ${MAX_GROUPS}, summed.`),
         series: z.array(z.object({ day: z.string(), valueUsd: z.number(), investedUsd: z.number() })),
@@ -109,7 +109,7 @@ export function portfolioTools(): Tool[] {
           staleAssets: z.array(z.string()).describe("No price now: counted at the last one known."),
           indirectAssets: z.array(z.string()).describe("Valued by what an independent source says they are worth, not by their own market."),
           estimatedAssets: z.array(z.string()).describe("Fewer than half of their days have a price of their own: gains by period are rough."),
-          otherModeBuys: z.number().int().describe("Buys of the other mode, not counted."),
+          otherModeBuys: z.number().int().nullable().describe("Buys of the other mode, not counted. Null with strategyId: not known for one strategy."),
         }),
       },
       annotations: READ_ONLY,
@@ -138,6 +138,8 @@ export function portfolioTools(): Tool[] {
           pnlUsd: g.pnlUsd,
           gainUsd: gains ? (gains.get(g.key) ?? 0) : null,
         }));
+        // What made the result comes first, gain or loss, also when it is sold and worth nothing now.
+        if (gains) all.sort((a, b) => Math.abs(b.gainUsd ?? 0) - Math.abs(a.gainUsd ?? 0) || b.valueUsd - a.valueUsd);
         const rest = all.slice(MAX_GROUPS);
         const symbols = (flag: "stale" | "indirect" | "estimated") => book.assets.filter((a) => a[flag]).map((a) => a.symbol);
         const data = {
@@ -156,7 +158,7 @@ export function portfolioTools(): Tool[] {
           change,
           groups: all.slice(0, MAX_GROUPS),
           otherGroups: rest.length
-            ? { count: rest.length, valueUsd: rest.reduce((n, g) => n + g.valueUsd, 0), gainUsd: rest.reduce((n, g) => n + (g.gainUsd ?? 0), 0) }
+            ? { count: rest.length, valueUsd: rest.reduce((n, g) => n + g.valueUsd, 0), gainUsd: gains ? rest.reduce((n, g) => n + (g.gainUsd ?? 0), 0) : null }
             : null,
           series: thinSeries(inPeriod, points).map(({ day, valueUsd, investedUsd }) => ({ day, valueUsd, investedUsd })),
           quality: {
@@ -164,17 +166,26 @@ export function portfolioTools(): Tool[] {
             staleAssets: symbols("stale"),
             indirectAssets: symbols("indirect"),
             estimatedAssets: symbols("estimated"),
-            otherModeBuys: book.mode === "live" ? book.buys.paper : book.buys.live,
+            otherModeBuys: strategyId ? null : book.mode === "live" ? book.buys.paper : book.buys.live,
           },
         };
         const { quality: q, now } = data;
+        const hidden = q.otherModeBuys ? [`Not counted: ${q.otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s).`] : [];
         const named = (list: string[]) => list.map((s) => untrusted(s, 24)).join(", ");
         const text =
           data.from === null
-            ? `Nothing bought yet (${TRADES[book.mode]})${q.otherModeBuys ? `; ${q.otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s) not counted` : ""}.`
+            ? [
+                q.skippedBuys
+                  ? `Nothing that can be valued (${TRADES[book.mode]}).`
+                  : strategyId
+                    ? `This strategy has bought nothing (${TRADES[book.mode]}), or there is no such strategy: list_strategies.`
+                    : `Nothing bought yet (${TRADES[book.mode]}).`,
+                ...hidden,
+                ...modeNote({ skippedBuys: q.skippedBuys }),
+              ].join("\n")
             : [
-                `As of ${data.asOf} (${TRADES[book.mode]}): worth ${usd(now.valueUsd)}, put in ${usd(now.investedUsd)}, profit ${signed(now.pnlUsd)} (${pct(now.pnlPct)}), network fees ${usd(now.feesUsd)}.`,
-                `Period ${period}, from ${data.from}: prices ${signed(change.gainUsd)} (${pct(change.gainPct)}), money added ${usd(change.addedUsd)}.`,
+                `As of ${data.asOf} (${TRADES[book.mode]}): worth ${usd(now.valueUsd)}, put in ${usd(now.investedUsd)}, profit ${signed(now.pnlUsd)} (${pct(now.pnlPct)} of everything paid), network fees ${usd(now.feesUsd)}.`,
+                `Period ${period}, from ${data.from}: prices ${signed(change.gainUsd)} (${pct(change.gainPct)} of the value at the start plus what was added), money added ${usd(change.addedUsd)}.`,
                 `Yearly return: ${now.yearly.pct !== null ? pct(now.yearly.pct) : now.yearly.missing === "short_history" ? "not given, under 180 days of history" : "no single rate"}.`,
                 `By ${groupBy} (worth, share, in the period, since the first buy):`,
                 ...data.groups
@@ -183,8 +194,10 @@ export function portfolioTools(): Tool[] {
                     (g) =>
                       `- ${untrusted(g.label, 40)}: ${usd(g.valueUsd)}, ${g.sharePct.toFixed(1)}%, ${g.gainUsd === null ? "n/a" : signed(g.gainUsd)}, ${signed(g.pnlUsd)}`,
                   ),
-                ...(all.length > TEXT_GROUPS ? [`- ${all.length - TEXT_GROUPS} more in structuredContent`] : []),
-                ...(q.otherModeBuys ? [`Not counted: ${q.otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s).`] : []),
+                ...(all.length > TEXT_GROUPS
+                  ? [`- ${all.length - TEXT_GROUPS} more${rest.length ? `, ${rest.length} of them only summed (otherGroups)` : " in structuredContent"}`]
+                  : []),
+                ...hidden,
                 ...modeNote({ stale: q.staleAssets, skippedBuys: q.skippedBuys }),
                 ...(q.indirectAssets.length ? [`Valued by an independent source, not their own market: ${named(q.indirectAssets)}.`] : []),
                 ...(q.estimatedAssets.length ? [`Few daily prices, so the period is rough: ${named(q.estimatedAssets)}.`] : []),

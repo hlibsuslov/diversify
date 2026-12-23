@@ -196,11 +196,32 @@ describe("get_portfolio_history", () => {
     expect(textOf(res)).toContain("Few daily prices, so the period is rough: «TKN»");
   });
 
+  it("names first what made the result, sold or not, and sums what is beyond 50 groups", async () => {
+    const ids = Array.from({ length: 55 }, (_, i) => `a${i}`);
+    const positions = ids.map((id, i) =>
+      position({ assetId: id, costUsd: i === 54 ? 0 : 10, valueUsd: i === 54 ? 0 : 10, boughtUsd: 10, quantity: i === 54 ? 0 : 1 }),
+    );
+    const groups = ids.map((key, i) => ({ key, gainUsd: i === 54 ? 5000 : 0, addedUsd: 0, gainPct: 0 }));
+    const { client } = await connectServer({ "GET /api/portfolio": { body: { ...answer, positions, groups } } });
+    const res = await client.callTool({ name: "get_portfolio_history", arguments: {} });
+    expect(res.structuredContent).toMatchObject({ otherGroups: { count: 5, valueUsd: 50, gainUsd: 0 } });
+    expect((res.structuredContent as { groups: { key: string }[] }).groups[0]?.key).toBe("a54");
+    expect(textOf(res)).toContain("43 more, 5 of them only summed");
+    const old = await connectServer({ "GET /api/portfolio": { body: { ...answer, positions, groups: undefined } } });
+    expect((await old.client.callTool({ name: "get_portfolio_history", arguments: {} })).structuredContent).toMatchObject({
+      otherGroups: { count: 5, gainUsd: null },
+    });
+  });
+
   it("answers for an empty portfolio, and says unknown where an older server gives no groups", async () => {
     const empty = await connectServer({ "GET /api/portfolio": { body: book({ mode: "paper", buys: { live: 0, paper: 0 }, groups: [] }) } });
     const none = await empty.client.callTool({ name: "get_portfolio_history", arguments: {} });
     expect(none.isError, textOf(none)).toBeFalsy();
     expect(textOf(none)).toContain("Nothing bought yet");
+    const unpriced = await connectServer({ "GET /api/portfolio": { body: book({ buys: { live: 3, paper: 0 }, skipped: 3, groups: [] }) } });
+    const text = textOf(await unpriced.client.callTool({ name: "get_portfolio_history", arguments: {} }));
+    expect(text).toContain("3 buy(s) left out");
+    expect(text).not.toContain("Nothing bought yet");
     const old = await connectServer({ "GET /api/portfolio": { body: { ...answer, groups: undefined } } });
     const res = await old.client.callTool({ name: "get_portfolio_history", arguments: { period: "all", points: 60 } });
     const data = res.structuredContent as { groups: { gainUsd: number | null }[]; series: object[] };

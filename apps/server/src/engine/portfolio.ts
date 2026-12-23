@@ -191,7 +191,8 @@ export function portfolio(
   opts: { mode?: PortfolioMode | undefined; strategyId?: string | undefined; groupBy?: PortfolioGroupBy | undefined; days?: number | undefined },
 ): Portfolio {
   const buys = countBuys(app.store);
-  const mode = modeOf(buys, opts.mode);
+  // A strategy asked for without a mode is shown in its own: it may have made only test trades beside others' real ones.
+  const mode = opts.mode ?? (opts.strategyId ? strategyModes(app.store).get(opts.strategyId) : undefined) ?? modeOf(buys, undefined);
   const input = gather(app, mode);
   const used = new Set(input.trades.map((t) => t.strategyId));
   return {
