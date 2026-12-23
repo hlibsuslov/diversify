@@ -1861,13 +1861,13 @@ const AgentText = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .refine((t) => !/[\p{C}\p{Zl}\p{Zp}]/u.test(t), "One line of plain text, without control characters")
+    .refine((t) => !/[\p{C}\u115f\u1160\u2800\u3164\uffa0]|\u034f|(?! )\p{Z}| {2}/u.test(t), "One line of plain text, without control or blank characters")
     .refine((t) => !/:\/\/|\bwww\.|\bt\.me\b/i.test(t), "No links");
 export const OwnerQuestionCreate = z.object({
   question: AgentText(500),
   options: z
     .array(AgentText(40))
-    .min(1)
+    .min(2) // a question with one answer is no question
     .max(4)
     .refine((o) => new Set(o).size === o.length, "The options must differ"),
   expiresInMin: z.number().int().min(5).max(1440).default(60),

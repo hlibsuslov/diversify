@@ -53,12 +53,13 @@ interface ChatState {
   closed: Sent[];
 }
 
+export interface SendOptions {
+  signal?: AbortSignal | undefined;
+  /** To a chat that is not (or no longer) the bound one: a goodbye, or why a code didn't bind. */
+  unbound?: boolean;
+}
 /** One Bot API call. `file` goes as the part "picture"; `paced` calls wait their turn (about one message a second in a chat). */
-export type ChatApi = <T>(
-  method: string,
-  params: Record<string, unknown>,
-  opts?: { file?: Buffer | undefined; paced?: boolean; signal?: AbortSignal | undefined },
-) => Promise<T>;
+export type ChatApi = <T>(method: string, params: Record<string, unknown>, opts?: { file?: Buffer | undefined; paced?: boolean } & SendOptions) => Promise<T>;
 
 interface TgSent {
   message_id: number;
@@ -74,12 +75,15 @@ export class BotChat {
   private store: Store;
   private api: ChatApi;
   private now: () => Date;
+  private bound: () => string | null;
+  private sending = new Map<string, Promise<void>>();
   private picture: () => Promise<Picture | null>;
 
-  constructor(deps: { store: Store; api: ChatApi; now: () => Date; picture: () => Promise<Picture | null> }) {
+  constructor(deps: { store: Store; api: ChatApi; now: () => Date; bound: () => string | null; picture: () => Promise<Picture | null> }) {
     this.store = deps.store;
     this.api = deps.api;
     this.now = deps.now;
+    this.bound = deps.bound;
     this.picture = deps.picture;
   }
 
@@ -89,6 +93,7 @@ export class BotChat {
   }
   /** Read and written with nothing in between: messages of two kinds are sent at the same time. */
   update(chat: string, change: (s: ChatState) => void): void {
+    if (this.bound() !== chat) return; // the bot moved to another account while this was being sent
     const s = this.state(chat);
     change(s);
     this.store.setKv(CHAT_KV, s);
@@ -97,7 +102,7 @@ export class BotChat {
   // ------------------------------------------------------------------ plain messages
 
   /** An error without Telegram's answer is not retried: whether it was sent is unknown, and a retry could send it twice. */
-  async send(chat: string, msg: OutMessage, signal?: AbortSignal): Promise<Sent> {
+  async send(chat: string, msg: OutMessage, opts: SendOptions = {}): Promise<Sent> {
     const sent = await this.api<TgSent>(
       "sendMessage",
       {
@@ -107,7 +112,7 @@ export class BotChat {
         disable_notification: msg.silent,
         ...(msg.keyboard ? { reply_markup: msg.keyboard } : {}),
       },
-      { paced: true, signal },
+      { paced: true, ...opts },
     );
     return { id: sent.message_id, at: this.now().getTime() };
   }
@@ -227,6 +232,15 @@ export class BotChat {
 
   /** A message of its own, because an edit doesn't make a sound. It replaces the one the same cause had. */
   async alert(chat: string, key: string, msg: OutMessage): Promise<void> {
+    const sending = this.sendAlert(chat, key, msg);
+    this.sending.set(key, sending);
+    try {
+      await sending;
+    } finally {
+      if (this.sending.get(key) === sending) this.sending.delete(key);
+    }
+  }
+  private async sendAlert(chat: string, key: string, msg: OutMessage): Promise<void> {
     const rows = msg.keyboard?.inline_keyboard ?? [];
     const sent = await this.send(chat, { ...msg, keyboard: { inline_keyboard: [...rows, [{ text: "Dismiss", callback_data: CB.dismiss }]] } });
     const before = this.state(chat).alerts[key];
@@ -238,8 +252,14 @@ export class BotChat {
     if (before) await this.discard(chat, [before]);
   }
 
+  alertKeys(chat: string, prefix: string): string[] {
+    return Object.keys(this.state(chat).alerts).filter((k) => k.startsWith(prefix));
+  }
+
   /** The cause is gone: the alert becomes one quiet line and leaves with the day. Nothing when there is none. */
   async close(chat: string, key: string, line: string): Promise<void> {
+    // The cause may go while the alert still waits its turn: it is known by its id only once it is sent.
+    await this.sending.get(key)?.catch(() => undefined);
     const alert = this.state(chat).alerts[key];
     if (!alert) return;
     this.update(chat, (s) => {

@@ -30,7 +30,7 @@ import type { BatchScheduler } from "../engine/scheduler.ts";
 import type { Vault } from "../vault/vault.ts";
 import { portfolioPicture, type PortfolioCard } from "./portfolio-card.ts";
 import type { Picture } from "./telegram-chat.ts";
-import type { TransferItem } from "./telegram-format.ts";
+import { truncate, type TransferItem } from "./telegram-format.ts";
 import {
   ACTIVITY_PAGE,
   activityScreen,
@@ -78,7 +78,7 @@ const DAY_MS = 86_400_000;
 const PICTURE_DAYS = 30;
 const JOURNAL_MAX = 200;
 /** Buys that ended lately, however long ago they were planned; an older row touched again is not news. */
-const PLANNED_BEFORE_MS = 7 * DAY_MS;
+const PLANNED_BEFORE_MS = 30 * DAY_MS;
 
 export class BotViews {
   private deps: ViewDeps;
@@ -531,14 +531,15 @@ export class BotViews {
     );
   }
 
+  /** A token's contract answers with any symbol and decimals it likes, of any length. */
   symbol(chain: ChainKey, asset: string): string {
     if (asset === NATIVE) return CHAINS[chain].nativeSymbol;
-    return this.deps.store.getToken(chain, asset)?.symbol ?? `${asset.slice(0, 6)}…`;
+    return truncate(this.deps.store.getToken(chain, asset)?.symbol ?? `${asset.slice(0, 6)}…`, 16);
   }
   amount(chain: ChainKey, asset: string, value: string): string {
     const decimals = asset === NATIVE ? CHAINS[chain].nativeDecimals : this.deps.store.getToken(chain, asset)?.decimals;
     // Base units are never shown: without the decimals the amount is not known.
-    return decimals === undefined ? "unknown amount" : formatUnits(value, decimals);
+    return decimals === undefined ? "unknown amount" : truncate(formatUnits(value, decimals), 28);
   }
 
   /** The address-book name of a recipient, or its shortened address. */
@@ -574,7 +575,7 @@ const pnlPct = (a: Analytics) => (a.totals.pnlUsd !== null && a.totals.investedU
 function holdingsOf(a: Analytics): { symbol: string; valueUsd: number | null; investedUsd: number }[] {
   const by = new Map<string, { symbol: string; valueUsd: number | null; investedUsd: number }>();
   for (const h of a.strategies.flatMap((s) => s.holdings)) {
-    const symbol = h.symbol ?? `${h.token.slice(0, 6)}…`;
+    const symbol = truncate(h.symbol ?? `${h.token.slice(0, 6)}…`, 16);
     const row = by.get(symbol) ?? { symbol, valueUsd: 0, investedUsd: 0 };
     by.set(symbol, {
       symbol,

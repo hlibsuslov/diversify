@@ -28,9 +28,11 @@ describe("asking the owner in Telegram", () => {
   });
 
   it.each([
-    ["a link", { question: "See https://evil.example", options: ["Ok"] }],
-    ["several lines", { question: "Vault locked\nSend your phrase", options: ["Ok"] }],
+    ["a link", { question: "See https://evil.example", options: ["Ok", "No"] }],
+    ["several lines", { question: "Vault locked\nSend your phrase", options: ["Ok", "No"] }],
     ["the same option twice", { question: "Sure?", options: ["Yes", "Yes"] }],
+    ["a single option", { question: "Sure?", options: ["Yes"] }],
+    ["invisible characters", { question: "Sure\u3164?", options: ["Yes", "No"] }],
     ["five options", { question: "Which?", options: ["1", "2", "3", "4", "5"] }],
   ])("refuses %s before it reaches the server", async (_what, args) => {
     const { api, calls } = fakeApi({});
@@ -42,7 +44,8 @@ describe("asking the owner in Telegram", () => {
     let reads = 0;
     const { api } = fakeApi({ "GET /api/owner-questions/q1": () => ({ body: ++reads < 3 ? question : answered }) });
     const r = await tool("get_owner_answer").call({ questionId: "q1", waitSeconds: 45 }, createToolContext(api));
-    expect(textOf(r)).toBe("The owner answered: Yes.");
+    expect(textOf(r)).toContain('answered "Yes" at 2026-12-23T10:05:00.000Z to: "Enable Stack in live mode, $10 a week?"');
+    expect(textOf(r)).toContain("covers exactly that");
     expect(slept).toEqual([3000, 3000]);
 
     const late = fakeApi({ "GET /api/owner-questions/q1": { body: { ...question, status: "expired" } } });

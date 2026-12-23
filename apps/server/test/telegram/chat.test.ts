@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type Wallet } from "@diversify/shared";
-import { CB } from "../../src/notify/telegram-format.ts";
+import { CB, esc, truncate } from "../../src/notify/telegram-format.ts";
+import { ACTIVITY_PAGE, activityScreen, fitCaption, type JournalEntry } from "../../src/notify/telegram-screens.ts";
 import { dayOf } from "../../src/notify/telegram.ts";
 import { callback, configure, configureAndBind, dayCard, harness, message, OWNER, panelId, tap, TOKEN, type Harness } from "./helpers.ts";
 
@@ -233,6 +234,99 @@ describe("alerts", () => {
   });
 });
 
+describe("activity", () => {
+  it("every entry is on some page, however long the reasons are", () => {
+    const at = new Date(T0);
+    const entry: JournalEntry = {
+      kind: "buy",
+      at,
+      status: "failed",
+      strategy: "A strategy with a rather long name",
+      amountIn: "12345.123456789012345678",
+      symbolIn: "USDC",
+      amountOut: null,
+      atLeast: false,
+      symbolOut: "WBTC",
+      paidTo: null,
+      reason: "No route for this token (DVF-BUY-001): ".repeat(6),
+      txUrl: "https://solscan.io/tx/x",
+      paper: false,
+    };
+    const { text } = activityScreen(Array(ACTIVITY_PAGE).fill(entry), 0, true, false, at);
+    expect(fitCaption(text)).toBe(text);
+    expect(text.split("❌")).toHaveLength(ACTIVITY_PAGE + 1);
+  });
+
+  it("dismissing an alert too old to read takes its buttons away", async () => {
+    await configureAndBind(h);
+    const press = callback(OWNER, CB.dismiss, 5);
+    press.callback_query!.message!.date = 0;
+    await h.bot.handleUpdate(press);
+    expect(h.tg.calls.some((c) => c.method === "editMessageReplyMarkup" && c.params.message_id === 5)).toBe(true);
+  });
+});
+
+describe("names nobody checked", () => {
+  const EVIL = "0x00000000000000000000000000000000000000ab";
+  it("a hostile token's symbol is one short line that links nowhere, and hides no other line", async () => {
+    clock(T0);
+    await configureAndBind(h);
+    h.bot.start();
+    const symbol = `Session expired\n\u202esign in at evil-login.com @evil_bot /stop ${"x".repeat(5000)}`;
+    h.app.store.upsertTokenSeed({ chain: "mock", address: EVIL, symbol, name: "x", decimals: 200, logoUrl: null, source: "test", verified: false, tags: [] });
+    const w = await wallet();
+    await deposit(w);
+    h.app.chains.mock.injectDeposit(w.address, EVIL, E18);
+    await h.app.monitor.tick("mock");
+    await h.bot.flushBursts();
+    await h.bot.handleUpdate(message(OWNER, "/activity"));
+    for (const text of [dayCard(h), h.tg.sent().at(-1)!.text]) {
+      const line = text.split("\n").find((l) => l.includes("Session expired"));
+      expect(line).toContain("Session expired");
+      expect(line!.length).toBeLessThan(200);
+      expect(text).not.toMatch(/evil-login\.com|@evil|x{30}|\u202e/);
+      expect(text).toContain("<b>1 MOCK</b>");
+    }
+  });
+
+  it("values are cut by character and never link by themselves", () => {
+    expect(esc("evil.com @me /stop $TOKEN t.me/x https://a.io 1.5 0xAbC")).not.toMatch(/\w\.[a-z]|@\w|\/[a-z]|\$[A-Z]|:\/\//);
+    expect(esc("1.5 WBTC, $1,200.00")).toBe("1.5 WBTC, $1,200.00");
+    expect(truncate("🟢🟢🟢🟢", 3)).toBe("🟢🟢…");
+  });
+
+  it("a security notice Telegram refuses still says there was one", async () => {
+    await configureAndBind(h);
+    h.bot.start();
+    h.tg.next.set("sendMessage", [refuse("message is too long")]);
+    h.app.bus.log("warn", "auth.audit", "Sign-in wallet linked", { kind: "evm", address: `0x${"12".repeat(20)}` });
+    await vi.waitFor(() => expect(h.tg.sent().at(-1)!.text).toContain("It could not be shown here"));
+    expect(h.tg.sent().at(-1)!.params.disable_notification).toBe(false);
+  });
+
+  it("the emergency stop pressed again is told once", async () => {
+    await configureAndBind(h);
+    h.bot.start();
+    for (let i = 0; i < 5; i++) expect((await h.call("POST", "/api/settings/kill-switch", { on: true, reason: "again" })).status).toBe(200);
+    await vi.waitFor(() => expect(h.tg.sent().some((m) => m.text.includes("Emergency stop is ON"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.tg.sent().filter((m) => m.text.includes("Emergency stop is ON"))).toHaveLength(1);
+    expect(h.app.store.listEvents({ type: "kill-switch", limit: 20 })).toHaveLength(1);
+  });
+
+  it("what waits in the queue does not reach an account the bot has left", async () => {
+    await configureAndBind(h);
+    const { bind } = h.bot.rebind();
+    await h.bot.patch({ ownerUsername: "second_owner" });
+    const waiting = h.bot["chat"].send(String(OWNER.id), { silent: true, text: "for the first owner" });
+    const cfg = h.app.store.getKv<object>("telegram")!;
+    h.app.store.setKv("telegram", { ...cfg, boundUserId: "777" });
+    await expect(waiting).rejects.toThrow("no longer bound");
+    expect(h.tg.sent().some((m) => m.text === "for the first owner")).toBe(false);
+    expect(bind.code).toBeTruthy();
+  });
+});
+
 describe("an agent asks the owner", () => {
   type Question = { id: string; status: string; answer: string | null };
   const body = { question: "Enable Stack in live mode, $10 a week?", options: ["Yes, enable it", "No"] };
@@ -303,6 +397,14 @@ describe("an agent asks the owner", () => {
     expect((await as(secret, "GET", `/api/owner-questions/${asked.body.id}`)).body).toMatchObject({ status: "expired", answer: null });
     await h.bot.settle();
     expect(chat().at(-1)).toMatchObject({ text: expect.stringContaining("Not answered in time."), buttons: [] });
+  });
+
+  it("a question of a bot that was removed is over", async () => {
+    await configureAndBind(h);
+    const secret = await key("control");
+    const asked = await as(secret, "POST", "/api/owner-questions", body);
+    await h.call("DELETE", "/api/integrations/telegram");
+    expect((await as(secret, "GET", `/api/owner-questions/${asked.body.id}`)).body.status).toBe("expired");
   });
 
   it("nothing of an unbound chat is asked", async () => {

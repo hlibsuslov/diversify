@@ -147,7 +147,9 @@ export function portfolioScreen(v: PortfolioView | null, now: Date): Screen {
     freshPicture: true,
     text: join(
       header("💼", "Portfolio", paper(v.paper)),
-      `Worth <b>${esc(usd(v.valueUsd))}</b> for ${esc(usd(v.investedUsd))} paid\nPnL, all time: <b>${esc(pnlText(v.pnlUsd, v.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`,
+      v.holdings.length
+        ? `Worth <b>${esc(usd(v.valueUsd))}</b> for ${esc(usd(v.investedUsd))} paid\nPnL, all time: <b>${esc(pnlText(v.pnlUsd, v.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`
+        : null,
       v.holdings.length
         ? [
             ...v.holdings.slice(0, MAX_HOLDINGS).map((h) => {
@@ -197,28 +199,37 @@ const TRANSFER_END: Record<TransferEnd, string> = {
   settled: "settled by you",
 };
 
-export function journalLine(e: JournalEntry): string {
+export function journalLine(e: JournalEntry, reasonMax = 120): string {
   const time = esc(e.at.toISOString().slice(11, 16));
   const tx = (url: string | null) => (link(url, "tx") ? ` · ${link(url, "tx")}` : "");
   if (e.kind === "deposit")
     return `${time} 💰 <b>${esc(e.amount)} ${esc(e.symbol)}</b>${e.usdValue === null ? "" : ` (${esc(usd(e.usdValue))})`} → ${esc(truncate(e.wallet, 30))}${e.simulated ? " (simulated)" : ""}${e.pending ? ", confirming" : ""}${tx(e.txUrl)}`;
   if (e.kind === "transfer") {
-    const end = `${TRANSFER_END[e.end]}${e.received ? ` as ${esc(e.received)}` : ""}${e.reason ? `: ${esc(truncate(e.reason, 120))}` : ""}`;
+    const end = `${TRANSFER_END[e.end]}${e.received ? ` as ${esc(e.received)}` : ""}${e.reason && reasonMax ? `: ${esc(truncate(e.reason, reasonMax))}` : ""}`;
     return `${time} 🔀 ${transferRoute(e.item)} ${end}`;
   }
   const who = e.strategy ? ` · ${esc(truncate(e.strategy, 24))}` : "";
   const mark = e.paper ? " (paper)" : "";
   if (e.status !== "confirmed")
-    return `${time} ${e.status === "failed" ? "❌" : "⏭"} ${esc(e.symbolIn)} → ${esc(e.symbolOut)} ${e.status}${mark}${e.reason ? `: ${esc(truncate(e.reason, 120))}` : ""}${who}${tx(e.txUrl)}`;
+    return `${time} ${e.status === "failed" ? "❌" : "⏭"} ${esc(e.symbolIn)} → ${esc(e.symbolOut)} ${e.status}${mark}${e.reason && reasonMax ? `: ${esc(truncate(e.reason, reasonMax))}` : ""}${who}${tx(e.txUrl)}`;
   const got = e.amountOut === null ? esc(e.symbolOut) : `${e.atLeast ? "at least " : ""}${esc(e.amountOut)} ${esc(e.symbolOut)}`;
   return `${time} ✅ <b>${got}</b> for ${esc(e.amountIn)} ${esc(e.symbolIn)}${mark}${e.paidTo ? `, paid to ${esc(e.paidTo)}` : ""}${who}${tx(e.txUrl)}`;
 }
 
 const dayName = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
-export const ACTIVITY_PAGE = 8;
+/** As many as fit under the picture whatever they say: a line cut away would be on no page. */
+export const ACTIVITY_PAGE = 6;
 
 export function activityScreen(entries: JournalEntry[], page: number, more: boolean, isPaper: boolean, now: Date): Screen {
+  const texts = [120, 60, 30, 0].map((reasonMax) => activityText(entries, reasonMax, isPaper, now));
+  return {
+    text: texts.find((t) => visibleLength(t) <= CAPTION_MAX) ?? texts.at(-1) ?? "",
+    keyboard: keyboard(pager(page, more ? page + 2 : page + 1, CB.activity), [back()]),
+  };
+}
+
+function activityText(entries: JournalEntry[], reasonMax: number, isPaper: boolean, now: Date): string {
   const lines: string[] = [];
   let day = "";
   for (const e of entries) {
@@ -226,16 +237,13 @@ export function activityScreen(entries: JournalEntry[], page: number, more: bool
       day = dayName(e.at);
       lines.push(`${lines.length ? "\n" : ""}<b>${esc(day)}</b>`);
     }
-    lines.push(journalLine(e));
+    lines.push(journalLine(e, reasonMax));
   }
-  return {
-    text: join(
-      header("🧾", "Activity", paper(isPaper)),
-      lines.length ? lines.join("\n") : "Nothing yet. Deposits, buys and transfers show up here.",
-      footer(`UTC, as of ${esc(hhmm(now))}`),
-    ),
-    keyboard: keyboard(pager(page, more ? page + 2 : page + 1, CB.activity), [back()]),
-  };
+  return join(
+    header("🧾", "Activity", paper(isPaper)),
+    lines.length ? lines.join("\n") : "Nothing yet. Deposits, buys and transfers show up here.",
+    footer(`Times in UTC · ${esc(hhmm(now))}`),
+  );
 }
 
 export interface DayView {
@@ -279,7 +287,7 @@ export function dayCard(v: DayView): string {
   const top = join(header("📅", dayName(v.day), paper(v.paper)), isQuiet(v) ? "Nothing yet today." : facts.join("\n"));
   const lines: string[] = [];
   let room = DAY_MAX - visibleLength(top) - visibleLength(before ?? "");
-  for (const [i, line] of v.entries.map(journalLine).entries()) {
+  for (const [i, line] of v.entries.map((e) => journalLine(e)).entries()) {
     room -= visibleLength(line) + 1;
     if (room < 0) {
       lines.push(`… and ${v.entries.length - i} earlier`);
@@ -427,12 +435,14 @@ export interface AddressBlock {
 }
 
 const MAX_STRATEGIES_PER_ADDRESS = 4;
-const addressTitle = (b: AddressBlock) => (b.strategies.length === 1 ? b.strategies[0]!.name : b.walletLabel);
 
 function addressLines(b: AddressBlock): string {
   const alone = b.strategies.length === 1 ? b.strategies[0]! : null;
   const running = b.strategies.some((s) => s.enabled);
-  const lines = [`<b>${esc(truncate(addressTitle(b), 60))}</b> · ${esc(b.chainName)}`, `<code>${esc(b.address)}</code>`];
+  const lines = [
+    `${alone ? "Strategy" : "Wallet"}: <b>${esc(truncate(alone?.name ?? b.walletLabel, 60))}</b> · ${esc(b.chainName)}`,
+    `<code>${esc(b.address)}</code>`,
+  ];
   if (alone) lines.push(`Buys: ${esc(truncate(alone.basket, 60))} · ${plural(alone.tokens, "token")}`);
   else if (b.strategies.length > 1) {
     lines.push(`Shared by ${b.strategies.length} strategies, each takes its share:`);
@@ -511,7 +521,7 @@ export function needsScreen(v: NeedsView, now: Date): Screen {
     text: join(
       header("🟡", "Needs you"),
       lines.length ? capped(lines, (l) => l) : "Nothing. Everything runs by itself.",
-      footer(`${lines.length ? "Settle it in the admin panel → Home" : "as of"} · ${esc(hhmm(now))}`),
+      footer(`${lines.length ? "Settle it in the admin panel → Home · " : "as of "}${esc(hhmm(now))}`),
     ),
     keyboard: keyboard([button("Refresh", CB.again(CB.needs)), back()]),
   };
@@ -559,8 +569,7 @@ export function reportsScreen(n: TelegramNotifications): Screen {
   return {
     text: join(
       header("🔔", "Reports"),
-      keys.map((k) => `${REPORT_SWITCHES[k]}: <b>${n[k] ? "on" : "off"}</b>`).join("\n"),
-      `A new day starts at ${esc(n.dailySummaryAtUtc)} UTC.`,
+      `Tap to switch. A new day starts at ${esc(n.dailySummaryAtUtc)} UTC.`,
       footer("Security notices, emergency stop and what agents send always come."),
     ),
     keyboard: keyboard(...[0, 2, 4].map((i) => keys.slice(i, i + 2).map(one)), [back()]),
@@ -608,11 +617,8 @@ export const outcome = {
 
 // ------------------------------------------------------------------ an agent's question
 
-/**
- * An agent's words can't pass for the bot's: they stand in a quote under a header that names the key, and an invisible joiner after
- * every sign Telegram would make a link, a mention or a command of keeps them plain text.
- */
-const agentText = (text: string) => esc(text.replace(/[@/.:#$]/g, "$&\u2060"));
+/** An agent's words can't pass for the bot's: they stand in a quote under a header that names the key, and no number in them is one to call. */
+const agentText = (text: string) => esc(text).replace(/(\+|\d{4})(?=\d)/g, "$1\u2060");
 
 export function questionMessage(q: OwnerQuestion, key: string, now: Date): OutMessage {
   const minutes = Math.max(1, Math.round((Date.parse(q.expiresAt) - now.getTime()) / 60_000));
@@ -623,7 +629,7 @@ export function questionMessage(q: OwnerQuestion, key: string, now: Date): OutMe
       `<blockquote>${agentText(q.question)}</blockquote>`,
       footer(`Written by the agent, not by diversify. Your answer only goes back to it; never send it keys or passwords. Open for ${minutes} min`),
     ),
-    keyboard: keyboard(...q.options.map((o, i) => [button(o, CB.answer(q.id, i))])),
+    keyboard: keyboard(...q.options.map((o, i) => [button(`💬 ${o}`, CB.answer(q.id, i))])),
   };
 }
 

@@ -139,6 +139,24 @@ describe("notifications from lane transfers and bridges", () => {
   const texts = () => sentNow().map((s) => s.text);
   const settle = () => new Promise((r) => setTimeout(r, 30));
 
+  it("a proposal's alert closes when it ends without an event, also while the alert is still on its way", async () => {
+    const shown = () => [...h.tg.chat().values()].map((m) => m.text).filter((t) => t.includes("Lane transfer waits for you"));
+    const quiet = op();
+    h.app.bus.log("info", "lanes.proposal", "x", { operationId: quiet.id });
+    await vi.waitFor(() => expect(shown()).toHaveLength(1));
+    await h.bot.settle();
+    expect(shown()).toHaveLength(1);
+    h.app.store.db.prepare("UPDATE bridge_ops SET state = 'FAILED' WHERE id = ?").run(quiet.id);
+    await h.bot.settle();
+    expect(shown()).toHaveLength(0);
+
+    const raced = op();
+    h.app.bus.log("info", "lanes.proposal", "x", { operationId: raced.id });
+    moveTo(raced, "APPROVED");
+    await vi.waitFor(() => expect([...h.tg.chat().values()].filter((m) => m.text.includes("no longer waits for you"))).toHaveLength(2));
+    expect(shown()).toHaveLength(0);
+  });
+
   it("tells the owner at once, loudly, when any bridge needs them", async () => {
     const lane = op();
     moveTo(lane, "RECOVERY_REQUIRED", {

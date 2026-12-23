@@ -74,6 +74,14 @@ export class OwnerQuestions {
     return { question: { ...q, status: "answered", answer, answeredAt: now.toISOString() }, changed: true };
   }
 
+  /** The chat they are in is no longer the owner's: nobody can answer those, and their messages are not touched again. */
+  abandon(): void {
+    this.store.setKv(
+      KV,
+      this.stored().map((q) => ({ ...q, messageId: null, status: q.status === "open" ? ("expired" as const) : q.status })),
+    );
+  }
+
   /** Those whose time has just run out, each returned once. */
   expire(now: Date): StoredQuestion[] {
     const late = this.stored().filter((q) => q.status === "open" && isLate(q, now));

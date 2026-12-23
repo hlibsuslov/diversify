@@ -90,6 +90,12 @@ const LEFT_OUT = new Set(
     "Pick a smaller amount, or another wallet (list_wallet_residuals shows what is free).",
     "Buy less, wait until earlier buys are more than 24 hours old, or ask the owner: only they can raise the limit, in Settings.",
     "Try again in a few minutes, or the owner does it in the panel.",
+    "Ask the owner in this conversation instead.",
+    "Wait for an answer, or until one expires.",
+    // What is wrong with an agent's question to the owner.
+    "One line of plain text, without control or blank characters",
+    "No links",
+    "The options must differ",
     "Send less, wait until earlier sends are more than 24 hours old, or ask the owner to raise the limit in Settings.",
     // Facts of GET /api/capabilities and /api/providers, which the panel words by id or doesn't show.
     "on-chain quoter, router pinned in code",

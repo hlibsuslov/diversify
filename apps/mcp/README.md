@@ -130,7 +130,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | --- | --- |
 | `set_strategy_enabled` | Enable or disable one strategy. Enabling can spend real funds in live mode. |
 | `emergency_stop` | Kill switch on: no new batches; pending buys and gas top-ups wait, and nothing is signed or sent for them. Transactions already sent are tracked; forwards and withdrawals go on. Safe to call at any time. |
-| `ask_owner` | Ask the owner one question with 1 to 4 answer buttons in their Telegram chat. At most 3 open and 20 a day per key. The answer is for the agent to read: it unlocks nothing on the server. |
+| `ask_owner` | Ask the owner one question with 2 to 4 answer buttons in their Telegram chat. At most 3 open and 20 a day per key. The answer is for the agent to read: it unlocks nothing on the server. |
 
 ### Scope `admin`
 

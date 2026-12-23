@@ -96,6 +96,22 @@ describe("notifications", () => {
     expect(texts()).toContain("✅ Nothing is stuck any more.");
     expect(h.tg.sent()).toHaveLength(n);
 
+    // A new one replaces the message, not the news of the one still open; what is told elsewhere keeps nothing open.
+    const other = stuck({ id: "e2", strategyId: "s2", strategyName: "Metals" });
+    store.setKv("test.books", { stuck: [stuck(), other, stuck({ id: "d1", reason: "deposits_left" })] });
+    await one(() => bus.log("warn", "operation.stuck", "x", { stuck: [other] }));
+    const open = texts().filter((t) => t.includes("operations need you"));
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatch(/2 operations[\s\S]*Metals[\s\S]*Tech/);
+    store.setKv("test.books", { stuck: [stuck({ id: "d1", reason: "deposits_left" })] });
+    await h.bot.settle();
+    expect(texts().some((t) => t.includes("operations need you"))).toBe(false);
+
+    const second: BooksMismatch = { ...mismatch, strategyId: "s2", strategyName: "Metals" };
+    store.setKv("test.books", { mismatches: [mismatch, second] });
+    await one(() => bus.log("error", "books.mismatch", "x", { mismatches: [second] }));
+    expect(texts().find((t) => t.includes("Books don't agree"))).toMatch(/Metals[\s\S]*Stack/);
+
     await one(() => bus.log("warn", "monitor.unchecked", "x", { walletId: w.id, address: w.address, chain: "mock", from: "1", to: "2" }));
   });
 });

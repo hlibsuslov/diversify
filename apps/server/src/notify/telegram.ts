@@ -18,6 +18,7 @@ import { getBridgeOp } from "../db/bridge-store.ts";
 import type { ExecutionRow } from "../db/store.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import type { EventBus } from "../engine/events.ts";
+import { mismatchKey, stuckKey, TOLD_BY_ITSELF } from "../engine/books.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { pickUpMissed, switchOn } from "../engine/switch-on.ts";
 import type { DepositMonitor } from "../engine/monitor.ts";
@@ -40,6 +41,7 @@ import {
   laneProposalMessage,
   lateDepositMessage,
   lowGasMessage,
+  noticeLostMessage,
   resolved,
   shortAddress,
   signInWalletMessage,
@@ -237,9 +239,14 @@ export class TelegramBot {
     this.chat = new BotChat({
       store: deps.store,
       now: () => this.now(),
+      bound: () => this.config()?.boundUserId ?? null,
       picture: () => this.views.picture(),
       api: (method, params, o = {}) => {
-        const run = () => this.call<never>(method, params, o.signal, o.file);
+        // Looked at again when its turn comes: what waited in the queue must not reach an account the bot has left.
+        const run = async () => {
+          if (!o.unbound && String(params.chat_id) !== this.config()?.boundUserId) throw new Error("This chat is no longer bound");
+          return this.call<never>(method, params, o.signal, o.file);
+        };
         return o.paced ? this.enqueue(run) : run();
       },
     });
@@ -332,6 +339,7 @@ export class TelegramBot {
       if (!sameBot) this.deps.store.setKv(OFFSET_KV, 0);
       // So do message ids.
       if (!sameBot) this.deps.store.setKv(CHAT_KV, null);
+      if (!keepBinding) this.questions.abandon();
     });
     this.token = input.botToken;
     this.lastError = null;
@@ -357,7 +365,7 @@ export class TelegramBot {
   /** The chat that loses the bot is told so. Best effort: a blocked bot or no network must not keep the binding. */
   private async tellUnbound(chat: string | null): Promise<void> {
     if (!chat || !(await this.loadToken())) return;
-    await this.chat.send(chat, chatUnboundMessage(this.now()), AbortSignal.timeout(TELL_TIMEOUT_MS)).catch(() => undefined);
+    await this.chat.send(chat, chatUnboundMessage(this.now()), { signal: AbortSignal.timeout(TELL_TIMEOUT_MS), unbound: true }).catch(() => undefined);
   }
 
   private newBindCode(): { code: string; hash: string; expiresAt: number } {
@@ -400,6 +408,7 @@ export class TelegramBot {
     this.bursts.clear();
     this.deps.store.transaction(() => {
       this.deps.store.db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?)").run(TELEGRAM_KV, OFFSET_KV, SUMMARY_KV, LOCK_KV, CHAT_KV);
+      this.questions.abandon();
     });
     forgetBotKey(this.deps.config.dataDir);
     this.deps.bus.log("warn", "telegram", "Telegram bot removed");
@@ -623,7 +632,7 @@ export class TelegramBot {
     if (!timingSafeEqual(hashBindCode(payload), pending.hash)) return false;
     // Whoever holds the code is the owner in the panel; a different username is a typo to fix, not a stranger.
     if (cfg.ownerUsername && (!from.username || normalizeUsername(from.username) !== cfg.ownerUsername)) {
-      await this.chat.send(String(from.id), bindWrongAccountMessage(cfg.ownerUsername));
+      await this.chat.send(String(from.id), bindWrongAccountMessage(cfg.ownerUsername), { unbound: true });
       return true;
     }
     const boundUserId = String(from.id);
@@ -637,6 +646,7 @@ export class TelegramBot {
       previousUserId: previous,
     });
     if (previous && previous !== boundUserId) {
+      this.questions.abandon();
       await this.tellUnbound(previous);
       await this.call("deleteMyCommands", { scope: { type: "chat", chat_id: Number(previous) } }).catch(() => undefined);
     }
@@ -646,7 +656,7 @@ export class TelegramBot {
   }
 
   private sentAt(m: TgMessage): Sent {
-    return { id: m.message_id, at: m.date ? m.date * 1000 : this.now().getTime() };
+    return { id: m.message_id, at: m.date === undefined ? this.now().getTime() : m.date * 1000 };
   }
 
   /** Every command opens its screen in a new panel at the bottom of the chat, and takes the old panel and itself away. */
@@ -804,7 +814,7 @@ export class TelegramBot {
       return async () => {
         if (this.reports()[key] !== on) {
           await this.patch({ notifications: { [key]: on } });
-          this.deps.bus.log("info", "telegram.audit", `Report '${REPORT_SWITCHES[key]}' turned ${on ? "on" : "off"} from Telegram`, { source: "telegram" });
+          this.deps.bus.log("info", "telegram.audit", `Report '${REPORT_SWITCHES[key]}' ${on ? "enabled" : "disabled"} from Telegram`, { source: "telegram" });
         }
         return { said: on ? "Turned on" : "Turned off", screen: async () => reportsScreen(this.reports()) };
       };
@@ -837,6 +847,7 @@ export class TelegramBot {
       };
     if (changed) {
       if (!enabled) store.setStrategyEnabled(s.id, false);
+      this.views.forget();
       bus.log("info", "strategies", `Strategy '${s.name}' ${enabled ? "enabled" : "disabled"} from Telegram`, { strategyId: s.id, source: "telegram" });
       // Not waited for: a balance that is slow to read must not hold back the owner's next command.
       if (enabled) void pickUpMissed(this.deps, s.id).catch((err) => this.warn(`Earlier deposits not picked up: ${this.clean(err)}`));
@@ -927,19 +938,26 @@ export class TelegramBot {
       case "executor.confirmed":
       case "executor.paper": {
         this.touchDay();
+        views.forget(); // what it bought is in the portfolio at once
         const ex = this.execution(id("executionId"));
         if (ex && isBuy(ex) && on.lowGas && ex.mode === "live") void this.checkGas(ex.walletId).catch(() => undefined);
         return;
       }
       case "executor.skipped":
+      case "executor.superseded":
+      case "executions": // cancelled or released by hand
         return this.touchDay();
       case "executor.failed": {
         this.touchDay();
         const ex = this.execution(id("executionId"));
-        if (on.failures && ex)
-          this.burst(`fail:${ex.batchId ?? ex.id}`, ex.id, async (ids) => {
-            await this.alert(`fail:${ex.strategyId ?? ex.id}`, this.renderFailures(ids));
+        if (on.failures && ex) {
+          const batch = ex.batchId ?? ex.id;
+          // A buy that failed is on the day's card too, so the strategy's next one may replace it. A send or a forward is told only here.
+          const key = isBuy(ex) ? `fail:${ex.strategyId ?? ex.id}` : `fail:${ex.kind}:${batch}`;
+          this.burst(`${key}:${batch}`, ex.id, async (ids) => {
+            await this.alert(key, this.renderFailures(ids));
           });
+        }
         return;
       }
       case "lanes.proposal": {
@@ -1025,7 +1043,9 @@ export class TelegramBot {
         return;
       case "books.mismatch": {
         const items = z.array(BooksMismatch).safeParse(data.mismatches);
-        if (on.failures && items.success) await this.alert("books", booksMismatchMessage(items.data, this.now()));
+        // The event names the new ones; the message replaces the one before, so it holds the others that are still open too.
+        if (on.failures && items.success)
+          await this.alert("books", booksMismatchMessage(withOpen(items.data, this.deps.books?.().mismatches, mismatchKey), this.now()));
         return;
       }
       case "books.agree":
@@ -1034,7 +1054,7 @@ export class TelegramBot {
       case "operation.stuck": {
         const items = z.array(StuckOperation).safeParse(data.stuck);
         // A bridge that stopped was told the moment it did (bridge.state).
-        const news = (items.data ?? []).filter((s) => s.kind !== "bridge" || getBridgeOp(this.deps.store, s.id)?.state !== "RECOVERY_REQUIRED");
+        const news = (items.data ?? []).filter((s) => this.toldAsStuck(s));
         // Money behind the locked vault: one reminder until it is unlocked, whatever the setting, like the lock itself.
         const lock = this.deps.store.getKv<{ reminded: boolean }>(LOCK_KV);
         // The first message still waits for the network (watchLock): it is sent then, and says the same.
@@ -1042,7 +1062,9 @@ export class TelegramBot {
         const told = news.filter((s) => (s.reason === "vault_locked" ? !unsaid && !lock?.reminded : on.failures));
         if (told.some((s) => s.reason === "vault_locked")) this.deps.store.setKv(LOCK_KV, { reminded: true });
         const onlyLock = told.every((s) => s.reason === "vault_locked");
-        if (told.length > 0) await this.alert(onlyLock ? "vault" : "stuck", stuckMessage(told, this.now()));
+        if (told.length === 0) return;
+        if (onlyLock) await this.alert("vault", stuckMessage(told, this.now()));
+        else await this.alert("stuck", stuckMessage(withOpen(told, this.stuckNow(), stuckKey), this.now()));
         return;
       }
       case "monitor.unchecked": {
@@ -1060,6 +1082,15 @@ export class TelegramBot {
         await this.alert(`unexplained:${ev.id}`, unexplainedMessage(ev.message, this.now()));
         return;
     }
+  }
+
+  /** A bridge that stopped was told the moment it did (bridge.state), and some reasons when they began. */
+  private toldAsStuck(s: StuckOperation): boolean {
+    return !TOLD_BY_ITSELF.has(s.reason) && (s.kind !== "bridge" || getBridgeOp(this.deps.store, s.id)?.state !== "RECOVERY_REQUIRED");
+  }
+  /** What keeps the alert of stuck operations open; the locked vault has its own. Undefined before the first check. */
+  private stuckNow(): StuckOperation[] | undefined {
+    return this.deps.books?.().stuck.filter((s) => s.reason !== "vault_locked" && this.toldAsStuck(s));
   }
 
   private execution(id: string | null): ExecutionRow | null {
@@ -1221,8 +1252,13 @@ export class TelegramBot {
 
   /** Closes alerts whose cause is gone without an event of its own, and questions nobody answered in time. */
   async settle(): Promise<void> {
-    const stuck = this.deps.books?.().stuck;
-    if (stuck && !stuck.some((s) => s.reason !== "vault_locked")) await this.closeAlert("stuck", resolved.stuck);
+    if (this.stuckNow()?.length === 0) await this.closeAlert("stuck", resolved.stuck);
+    // A proposal also ends when the owner says no, turns the moves off or closes the strategy.
+    const chat = this.config()?.boundUserId;
+    for (const key of chat ? this.chat.alertKeys(chat, "transfer:") : []) {
+      const state = getBridgeOp(this.deps.store, key.slice("transfer:".length))?.state;
+      if (state !== "PLANNED" && state !== "RECOVERY_REQUIRED") await this.closeAlert(key, resolved.transfer);
+    }
     for (const q of this.questions.expire(this.now())) {
       const { messageId } = q;
       if (messageId !== null) await this.deliver((chat) => this.chat.editText(chat, messageId, questionClosed(q, q.keyName)));
@@ -1231,7 +1267,13 @@ export class TelegramBot {
 
   /** Security notices: always sent, never replaced, merged or closed by the bot. */
   private async notify(msg: OutMessage): Promise<void> {
-    await this.deliver((chat) => this.chat.send(chat, msg));
+    await this.deliver((chat) =>
+      this.chat.send(chat, msg).catch((err: unknown) => {
+        if (!(err instanceof TelegramApiError) || err.code !== 400) throw err;
+        this.warn(`Security notice refused by Telegram: ${this.clean(err)}`);
+        return this.chat.send(chat, noticeLostMessage(this.now()));
+      }),
+    );
   }
   private async alert(key: string, msg: OutMessage | null): Promise<void> {
     if (msg) await this.deliver((chat) => this.chat.alert(chat, key, msg));
@@ -1343,4 +1385,10 @@ function isCommand(text: string | undefined, name: string): boolean {
 function startPayload(text: string | undefined): string | null {
   const m = /^\/start(?:@\w+)?\s+(\S+)\s*$/i.exec(text ?? "");
   return m ? m[1]! : null;
+}
+
+/** The new ones, then the others that were open already. */
+function withOpen<T>(news: T[], open: T[] | undefined, key: (item: T) => string): T[] {
+  const said = new Set(news.map(key));
+  return [...news, ...(open ?? []).filter((o) => !said.has(key(o)))];
 }

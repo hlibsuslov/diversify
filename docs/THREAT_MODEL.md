@@ -237,10 +237,13 @@ taxes or freezes transfers, will be bought if the user chose it.
   The kill switch and strategies go through a confirmation button that expires after 10 minutes; the report switches act at once and
   are audited, and security notices can't be switched off. It cannot change limits or other settings, edit the address book,
   withdraw, switch to live, or touch keys and the vault.
+- Anyone can name a token, and an `admin` key names strategies and wallets. Every such value is escaped, kept on one line, cut to a
+  length, and broken where Telegram would make a link, a mention or a command of it (`esc` in `telegram-format.ts`), so it can't
+  speak in the bot's voice or push other lines out.
 - The picture of the portfolio is drawn by the server itself and goes to Telegram like the text: Telegram can read both.
 - Security notices (sends and funding by API keys, sign-in wallets, bind links) are messages of their own that the bot never edits,
   merges or deletes. Ids of its other messages are in the database (`telegram.chat`), without their secrets: there are none in them.
-- **Questions of agents** (`POST /api/owner-questions`, `notify/owner-questions.ts`). A `control` key can put a question with 1 to 4
+- **Questions of agents** (`POST /api/owner-questions`, `notify/owner-questions.ts`). A `control` key can put a question with 2 to 4
   buttons before the owner. The text is the agent's, so it could try to pass for the bot or to phish: it stands in a quote under a
   header with the key's name and a line saying who wrote it, is one line of plain text without links, and links, mentions and
   commands in it are broken up. At most 3 are open and 20 asked a day per key. The answer is stored for the key that asked and read by no route:

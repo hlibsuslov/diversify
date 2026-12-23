@@ -7,7 +7,7 @@ const LOOK_EVERY_MS = 3_000;
 
 const status = (q: OwnerQuestion) =>
   q.status === "answered"
-    ? `The owner answered: ${q.answer}.`
+    ? `The owner answered "${q.answer}" at ${q.answeredAt} to: "${q.question}" It covers exactly that, once, and nothing else.`
     : q.status === "expired"
       ? "The owner did not answer in time. That is not a yes: do nothing that needs one."
       : `No answer yet; the question is open until ${q.expiresAt}.`;
@@ -19,7 +19,7 @@ export function ownerTools(sleep: (ms: number) => Promise<void> = (ms) => new Pr
       name: "ask_owner",
       title: "Ask the owner in Telegram",
       description:
-        "Send the owner one question with 1 to 4 answer buttons through their diversify Telegram bot, for when they are not in this conversation. They see that an agent wrote it and which key. Say the whole plan in the question (what, how much, paper or live): their answer covers exactly that and unlocks nothing on the server, whose limits stay as they are. Plain text on one line, no links. At most 3 open questions and 20 a day. Requires an API key with the control scope and a connected bot. Then read the answer with get_owner_answer.",
+        "Send the owner one question with 2 to 4 answer buttons through their diversify Telegram bot, for when they are not in this conversation. They see that an agent wrote it and which key. Say the whole plan in the question (what, how much, paper or live): their answer covers exactly that and unlocks nothing on the server, whose limits stay as they are. Plain text on one line, no links. At most 3 open questions and 20 a day. Requires an API key with the control scope and a connected bot. Then read the answer with get_owner_answer.",
       inputSchema: {
         question: OwnerQuestionCreate.shape.question.describe("The question, up to 500 characters."),
         options: OwnerQuestionCreate.shape.options.describe('The answers to choose from, up to 40 characters each, for example ["Yes, enable it", "No"].'),

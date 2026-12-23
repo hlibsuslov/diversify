@@ -25,15 +25,24 @@ export interface OutMessage {
   keyboard?: InlineKeyboard;
 }
 
-/** The one escaping function for HTML parse mode. Every interpolated value goes through it. */
+const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+/** Control, direction and blank characters, line ends included; the joiner inside an emoji stays. */
+const UNSEEN = /(?:(?!\u200d)[\p{C}\p{Z}\u115f\u1160\u2800\u3164\uffa0]|\u034f)+/gu;
+/** Where Telegram would see a link, a mention, a command or a tag by itself. */
+const LINKED = /[@#$](?=[\p{L}_])|(?<!<)\/(?=[\p{L}_])|:(?=\/\/)|\.(?=\p{L})/gu;
+
+/**
+ * The one escaping function for HTML parse mode. Every interpolated value goes through it, because anyone can name a token and an API key
+ * can name a strategy: the value stays on one line and is never a link (an invisible joiner breaks what Telegram would make one of).
+ */
 export function esc(value: unknown): string {
-  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return html(String(value).replace(UNSEEN, " ").replace(LINKED, "$&\u2060"));
 }
 
 /** Only real web links become anchors; simulator explorers ("#tx/…") stay plain text. */
 export function link(url: string | null | undefined, label: string): string {
   if (!url || !/^https:\/\//.test(url)) return "";
-  return `<a href="${esc(url)}">${esc(label)}</a>`;
+  return `<a href="${html(url)}">${esc(label)}</a>`;
 }
 
 export function usd(v: number | null | undefined): string {
@@ -56,6 +65,8 @@ export const header = (icon: string, title: string, tag = "") => `<b>${icon} ${t
 export const footer = (text: string) => `<i>${text}</i>`;
 export const join = (...blocks: (string | null | undefined | false)[]) => blocks.filter((b): b is string => typeof b === "string" && b.length > 0).join("\n\n");
 const MAX_LIST = 12;
+const MAX_NAME = 60;
+const listed = (items: string[]) => esc(items.slice(0, MAX_LIST).join(", ")) + (items.length > MAX_LIST ? ` and ${items.length - MAX_LIST} more` : "");
 
 export function capped<T>(items: T[], render: (item: T) => string): string {
   const lines = items.slice(0, MAX_LIST).map(render);
@@ -313,8 +324,8 @@ export function keySendMessage(
   return {
     silent: false,
     text: join(
-      `${header("📤", "API key sends funds", paper(s.paper))}\n${esc(s.items.map((i) => `${i.amount} ${i.symbol}`).join(", "))} · ${esc(usd(s.usd))}`,
-      `${esc(s.wallet)} → ${esc(s.recipient)}\nKey: ${esc(s.key)}`,
+      `${header("📤", "API key sends funds", paper(s.paper))}\n${listed(s.items.map((i) => `${i.amount} ${i.symbol}`))} · ${esc(usd(s.usd))}`,
+      `${esc(truncate(s.wallet, MAX_NAME))} → ${esc(s.recipient)}\nKey: ${esc(truncate(s.key, MAX_NAME))}`,
       footer(`${esc(usd(s.usedUsd))} of ${esc(usd(s.dailyUsd))} in 24 h. Not you? Send /stop · ${esc(hhmm(now))}`),
     ),
     keyboard: opens("Emergency stop…", CB.killAsk(true)),
@@ -330,7 +341,7 @@ export function keyFundMessage(
     silent: false,
     text: join(
       `${header("📥", "API key funds a strategy", paper(f.paper))}\n${esc(`${f.item.amount} ${f.item.symbol}`)}`,
-      `${esc(f.wallet)} → ${esc(f.strategy)}\n${f.to.length ? `What it buys goes to ${esc(f.to.join(", "))}\n` : ""}Key: ${esc(f.key)}`,
+      `${esc(truncate(f.wallet, MAX_NAME))} → ${esc(truncate(f.strategy, MAX_NAME))}\n${f.to.length ? `What it buys goes to ${listed(f.to)}\n` : ""}Key: ${esc(truncate(f.key, MAX_NAME))}`,
       footer(`Not in the daily limit. Not you? Send /stop · ${esc(hhmm(now))}`),
     ),
     keyboard: opens("Emergency stop…", CB.killAsk(true)),
@@ -388,6 +399,14 @@ export function unexplainedMessage(message: string, now: Date): OutMessage {
   return { silent: true, text: join(`${header("⚠️", "Unexplained arrival")}\n${esc(message)}`, footer(esc(hhmm(now)))) };
 }
 
+/** Telegram refused the text of a security notice: the owner hears that there was one. */
+export function noticeLostMessage(now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(header("🔑", "Security notice"), "It could not be shown here. Look at the events in the admin panel now.", footer(esc(hhmm(now)))),
+  };
+}
+
 export function testMessage(now: Date): OutMessage {
   return { silent: false, text: join(header("👋", "Test message"), "Reports from diversify will arrive in this chat.", footer(esc(hhmm(now)))) };
 }
@@ -432,5 +451,6 @@ export function shortAddress(a: string): string {
 }
 
 export function truncate(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  const chars = [...s]; // by character, so an emoji is never cut in half
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : s;
 }

@@ -262,6 +262,25 @@ describe("reports", () => {
     expect(h.tg.sent().every((s) => s.params.chat_id === OWNER.id)).toBe(true);
   });
 
+  it("a failed forward stays in the chat when a buy of its strategy fails later", async () => {
+    await configureAndBind(h);
+    h.bot.start();
+    const w = await wallet();
+    await strategy(w.id);
+    const [a, b] = await legs(w);
+    const fail = async (id: string, error: string) => {
+      h.app.store.updateExecution(id, { status: "failed", error });
+      h.app.bus.log("error", "executor.failed", error, { executionId: id });
+      await h.bot.flushBursts();
+    };
+    h.app.store.db.prepare("UPDATE executions SET kind = 'forward' WHERE id = ?").run(a!.id);
+    await fail(a!.id, "forward reverted");
+    await fail(b!.id, "swap reverted");
+    const left = [...h.tg.chat().values()].map((m) => m.text);
+    expect(left.some((t) => t.includes("forward reverted"))).toBe(true);
+    expect(left.some((t) => t.includes("swap reverted"))).toBe(true);
+  });
+
   it("a failure's reason is redacted before it is sent, whatever was stored", async () => {
     await configureAndBind(h);
     h.bot.start();
@@ -272,7 +291,7 @@ describe("reports", () => {
     h.app.store.updateExecution(a!.id, { status: "failed", error: "fetch failed at https://rpc.example/v2/SECRETPATH?api-key=SECRETQ" });
     h.app.bus.log("error", "executor.failed", "fetch failed", { executionId: a!.id, strategyId: a!.strategyId });
     await h.bot.flushBursts();
-    expect(lastSent().text).toContain("Network node unreachable (DVF-RPC-003): fetch failed at rpc.example");
+    expect(lastSent().text).toContain("Network node unreachable (DVF-RPC-003): fetch failed at rpc.\u2060example"); // never a link
     expect(lastSent().text).not.toContain("SECRET");
     // The API reads it redacted too; what is stored is left as it is.
     const res = await h.call<{ items: { id: string; error: string | null; dvfCode?: string | null }[] }>("GET", "/api/executions?limit=50");
