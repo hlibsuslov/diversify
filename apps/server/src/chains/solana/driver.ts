@@ -441,7 +441,11 @@ export class SolanaDriver implements ChainDriver {
     const priorityFee = options.priorityFeeMaxLamports ?? DEFAULT_PRIORITY_FEE_MAX_LAMPORTS;
     if (!Number.isSafeInteger(priorityFee) || priorityFee < 0) throw new Error("priorityFeeMaxLamports must be a non-negative integer");
     this.chain = options.chain;
-    this.rpcPool = new RpcPool([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])], { backgroundPaceMs: BACKGROUND_PACE_MS, limitedPaceMs: LIMITED_PACE_MS });
+    this.rpcPool = new RpcPool([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])], {
+      backgroundPaceMs: BACKGROUND_PACE_MS,
+      limitedPaceMs: LIMITED_PACE_MS,
+      ownPaceMs: LIMITED_PACE_MS,
+    });
     this.rpc = createSolanaRpcFromTransport(this.rpcPool.transport);
     this.commitment = options.commitment;
     this.priorityFeeMaxLamports = priorityFee;
@@ -2468,10 +2472,35 @@ const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
 const DENIED_MS = 30 * 60_000;
 /**
- * An own endpoint beside public ones is sent to at most this often, the other sends go to a public one: Helius free takes one
- * sendTransaction a second (helius.dev/docs/billing/rate-limits, 2026-12-23), and parallel buys with their re-sends make more.
+ * An own endpoint beside public ones is sent to at most this often: Helius free takes one sendTransaction a second
+ * (helius.dev/docs/billing/rate-limits, 2026-12-23). First sends (preflight on) wait for that room, resends go to the public nodes:
+ * a public node behind the one that gave the blockhash fails the preflight.
  */
 const OWN_SEND_GAP_MS = 1_100;
+/**
+ * A first send that would wait longer than this for the own endpoint goes to a public one: a failed preflight costs about as much
+ * (the executor asks again in 5 s). Above the three gaps that PARALLEL_BUYS sends made together need.
+ */
+const OWN_SEND_MAX_WAIT_MS = 4_000;
+/** An urgent request that would queue longer than this for the own endpoint goes to a public one that is ready. */
+const OWN_QUEUE_MAX_MS = 1_000;
+/**
+ * How long one endpoint is given when another is ready to take over, well within RPC_TIMEOUT_MS: an endpoint that hangs would
+ * otherwise take the whole request with it. Lists, whole transactions, batches and simulations are given longer, and a cut one of
+ * those is not held against the node: they may only be slow.
+ */
+const ATTEMPT_MS = 5_000;
+const HEAVY_ATTEMPT_MS = 12_000;
+/** An attempt is cut only while this much of the request's time would be left: room for a slow node's whole answer at the next one. */
+const SLOW_ANSWER_MS = 16_000;
+const HEAVY_METHODS = new Set([
+  "getTokenAccountsByOwner",
+  "getSignaturesForAddress",
+  "getTransaction",
+  "getBlock",
+  "getMultipleAccounts",
+  "simulateTransaction",
+]);
 /** A capability's last outcome counts for its state this long. */
 const CAPABILITY_TTL_MS = 15 * 60_000;
 
@@ -2538,6 +2567,7 @@ export class RpcPool {
   private backgroundGapMs: number;
   private backgroundPaceMs: number;
   private limitedPaceMs: number;
+  private ownPaceMs: number;
   /** The list holds both own and public endpoints: who is asked first depends on the request (see order()). */
   private tiered: boolean;
 
@@ -2554,6 +2584,8 @@ export class RpcPool {
       backgroundPaceMs?: number;
       /** The gap between any two requests to an endpoint that rate limited recently; default the usual one. */
       limitedPaceMs?: number;
+      /** The gap between any two requests to an own endpoint beside public ones, from the start; default the usual one. */
+      ownPaceMs?: number;
     } = {},
   ) {
     const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
@@ -2564,6 +2596,7 @@ export class RpcPool {
     this.backgroundGapMs = opts.backgroundGapMs ?? LIMITED_BACKGROUND_GAP_MS;
     this.backgroundPaceMs = opts.backgroundPaceMs ?? 0;
     this.limitedPaceMs = Math.max(this.minIntervalMs, opts.limitedPaceMs ?? 0);
+    this.ownPaceMs = opts.ownPaceMs ?? 0;
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
@@ -2596,7 +2629,8 @@ export class RpcPool {
     const limited = Date.now() - endpoint.limitedAt < LIMITED_MEMORY_MS;
     const gapMs = limited ? this.backgroundGapMs : backgroundPaceMs;
     if (priority >= 2 && gapMs > 0) await this.spaceBackground(endpoint, gapMs);
-    const intervalMs = limited ? this.limitedPaceMs : this.minIntervalMs;
+    const usualMs = limited ? this.limitedPaceMs : this.minIntervalMs;
+    const intervalMs = this.tiered && endpoint.own ? Math.max(usualMs, this.ownPaceMs) : usualMs;
     if (intervalMs <= 0) return;
     const now = Date.now();
     // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
@@ -2682,6 +2716,9 @@ export class RpcPool {
   readonly transport = (async (config: Parameters<RpcTransport>[0]) => {
     const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
     const priority = currentRpcPriority();
+    const started = Date.now();
+    // How a send to a list of both kinds is routed: see spill().
+    const send = this.tiered && method === "sendTransaction" ? (skipsPreflight(config.payload) ? "resend" : "first") : null;
     let last: unknown = null;
     let refused: unknown = null;
     let forbidden: unknown = null;
@@ -2693,18 +2730,15 @@ export class RpcPool {
       }
       const now = Date.now();
       let usable = this.order(now, priority).filter((i) => (this.endpoints[i]!.denied.get(method) ?? 0) <= now);
-      // A send the own endpoint has no room for yet goes to another one at once: it is the same signed transaction.
-      const spread = this.tiered && method === "sendTransaction";
-      if (spread) {
-        const busy = (i: number) => this.endpoints[i]!.own && this.endpoints[i]!.nextSendAt > now;
-        usable = [...usable.filter((i) => !busy(i)), ...usable.filter(busy)];
-      }
+      if (this.tiered) usable = this.spill(usable, priority, send, now);
       // Every endpoint refused this method with 403: asking again changes nothing until the configuration does.
       if (usable.length === 0) throw forbidden ?? last ?? new Error(`Every Solana RPC endpoint refused ${method}`);
       const ready = usable.filter((i) => this.endpoints[i]!.cooldownUntil <= now);
       // Rate-limited endpoints wait their turn: only when none is ready is the soonest one awaited, as long as the request may wait.
       const tryOrder = ready.length ? ready : [...usable].sort((a, b) => this.endpoints[a]!.cooldownUntil - this.endpoints[b]!.cooldownUntil).slice(0, 1);
-      for (const i of tryOrder) {
+      for (const [at, i] of tryOrder.entries()) {
+        // The request's own time is up: no further endpoint is asked, or blamed.
+        if (config.signal?.aborted) throw last ?? config.signal.reason;
         const endpoint = this.endpoints[i]!;
         const cooling = endpoint.cooldownUntil - Date.now();
         if (cooling > 0) {
@@ -2715,12 +2749,18 @@ export class RpcPool {
           await new Promise((resolve) => setTimeout(resolve, cooling));
           noteWait("rpcWait", cooling);
         }
-        // Taken before the wait for its turn, so that sends made together don't all count on the same room.
-        if (spread && endpoint.own) endpoint.nextSendAt = Date.now() + OWN_SEND_GAP_MS;
         const queued = Date.now();
+        if (send !== null && endpoint.own) await this.sendSlot(endpoint);
         await this.pace(endpoint, priority);
         noteWait("rpcWait", Date.now() - queued);
-        const answer = await this.ask(endpoint, method, config);
+        const heavy = HEAVY_METHODS.has(method);
+        const limitMs = heavy ? HEAVY_ATTEMPT_MS : ATTEMPT_MS;
+        const nextReady = tryOrder.slice(at + 1).some((j) => {
+          const next = this.endpoints[j]!;
+          return next.breaker.canTry(Date.now()) && next.cooldownUntil <= Date.now();
+        });
+        const cut = nextReady && RPC_TIMEOUT_MS - (Date.now() - started) - limitMs >= SLOW_ANSWER_MS;
+        const answer = await this.ask(endpoint, method, config, { limitMs, cut, heavy });
         if (answer.kind === "ok") return answer.res;
         if (answer.kind === "refused") refused = answer.res;
         else if (answer.kind === "forbidden") forbidden = answer.err;
@@ -2731,14 +2771,50 @@ export class RpcPool {
     throw last ?? forbidden ?? new Error("Every Solana RPC endpoint refused the request");
   }) as RpcTransport;
 
-  /** One paced request to one endpoint; what it says about the endpoint's health is kept. */
+  /**
+   * The order of a request over a list of both kinds, with the own endpoint moved behind a ready public one when it should not wait
+   * for it: a resend always (the own send slot is for first sends), a first send or an urgent request when its queue is too long.
+   */
+  private spill(order: number[], priority: RpcPriority, send: "first" | "resend" | null, now: number): number[] {
+    const publicReady = order.some((i) => {
+      const e = this.endpoints[i]!;
+      return !e.own && e.breaker.canTry(now) && e.cooldownUntil <= now;
+    });
+    if (!publicReady) return order;
+    const yields = (i: number) => {
+      const e = this.endpoints[i]!;
+      if (!e.own) return false;
+      if (send === "resend") return true;
+      if (send === "first") return e.nextSendAt - now > OWN_SEND_MAX_WAIT_MS;
+      return priority <= 1 && e.nextFreeAt - now > OWN_QUEUE_MAX_MS;
+    };
+    return [...order.filter((i) => !yields(i)), ...order.filter(yields)];
+  }
+
+  /** Waits for the endpoint's room for one more send, taken at once so that sends made together queue up. */
+  private async sendSlot(endpoint: Endpoint): Promise<void> {
+    const now = Date.now();
+    const at = Math.max(now, endpoint.nextSendAt);
+    endpoint.nextSendAt = at + OWN_SEND_GAP_MS;
+    if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+  }
+
+  /**
+   * One paced request to one endpoint; what it says about the endpoint's health is kept. With `attempt`, the endpoint is given
+   * `limitMs` (`cut` ends it then, for the next one), and neither a request that ended before that nor a cut `heavy` one is held
+   * against it.
+   */
   private async ask(
     endpoint: Endpoint,
     method: string,
     config: Parameters<RpcTransport>[0],
+    attempt?: { limitMs: number; cut: boolean; heavy: boolean },
   ): Promise<{ kind: "ok"; res: unknown } | { kind: "refused"; res: unknown } | { kind: "forbidden"; err: unknown } | { kind: "failed"; err: unknown }> {
+    const started = Date.now();
+    const limit = attempt?.cut ? AbortSignal.timeout(attempt.limitMs) : null;
+    const signal = limit && config.signal ? AbortSignal.any([config.signal, limit]) : (limit ?? config.signal);
     try {
-      const res = await endpoint.send(config);
+      const res = await endpoint.send(signal ? { ...config, signal } : config);
       // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
       if (isEndpointRefusal(res)) {
         endpoint.breaker.failure("refused the request (rate limit or method not served)");
@@ -2756,6 +2832,8 @@ export class RpcPool {
       this.record(endpoint, method, "ok");
       return { kind: "ok", res };
     } catch (err) {
+      if (attempt && config.signal?.aborted && Date.now() - started < attempt.limitMs) return { kind: "failed", err };
+      if (attempt?.heavy && limit?.aborted && !config.signal?.aborted) return { kind: "failed", err };
       const n = normalizeError(err);
       if (n.code === "RPC_FORBIDDEN") {
         // Not a wait: this endpoint won't serve this method. Marked, never repeated there for a while; the next one is asked.
@@ -2857,17 +2935,27 @@ function isPrunedSignature(err: unknown): boolean {
   return /not found/i.test(text) && /transaction|signature|-32020/i.test(text);
 }
 
+/** Whether a sendTransaction request asks for no preflight: a resend (broadcast()). */
+function skipsPreflight(payload: unknown): boolean {
+  return (payload as { params?: [unknown, { skipPreflight?: unknown }?] } | undefined)?.params?.[1]?.skipPreflight === true;
+}
+
 /** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */
 function isEndpointRefusal(res: unknown): boolean {
   const error = (res as { error?: { code?: number; message?: string } } | null)?.error;
   if (!error) return false;
+  // Number(): the transport reads whole numbers as bigint.
+  const code = Number(error.code);
   const msg = (error.message ?? "").toLowerCase();
   return (
-    error.code === -32005 ||
+    code === -32005 ||
     // Seen from rate-limited and overloaded providers ("server is busy"): a refusal of this endpoint, not an answer.
     error.code === -32020 ||
-    error.code === -32029 ||
-    error.code === 429 ||
+    code === -32029 ||
+    code === 429 ||
+    // A plan's monthly quota used up (Helius), answered with HTTP 200.
+    code === -32429 ||
+    msg.includes("max usage") ||
     msg.includes("personal token") ||
     msg.includes("api key") ||
     msg.includes("too many requests") ||

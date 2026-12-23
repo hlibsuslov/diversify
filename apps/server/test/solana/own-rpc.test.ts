@@ -9,7 +9,7 @@ import { createApp } from "../../src/app.ts";
 import { RpcPool } from "../../src/chains/solana/driver.ts";
 import { loadConfig } from "../../src/config.ts";
 import { withRpcPriority, type RpcPriority } from "../../src/lib/rpc-priority.ts";
-import { addr, json, parsedMint, parsedTokenAccount, rpcContext, USDC } from "./helpers.ts";
+import { addr, driver, json, parsedMint, parsedTokenAccount, rpcContext, USDC } from "./helpers.ts";
 
 /** An own endpoint (a metered key) beside public ones: who is asked first, by how urgent the request is. */
 
@@ -92,23 +92,6 @@ describe("an own endpoint beside public ones", () => {
     expect(d.p.limitedRecently(0)).toBe(true); // one kind of endpoint: any limit counts, as before
   });
 
-  it("sends go to the own one at most once a second, the others to a public one without waiting", async () => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    const { ask, calls } = pool([OWN, PUB, PUB2]);
-    await Promise.all(Array.from({ length: 4 }, () => ask(0, "sendTransaction")));
-    expect(calls.filter((u) => u === OWN)).toHaveLength(1);
-    expect(calls).toHaveLength(4);
-    expect(await ask(0)).toBe(OWN); // other requests are not held to the sends' pace
-    await vi.advanceTimersByTimeAsync(1_500);
-    expect(await ask(0, "sendTransaction")).toBe(OWN);
-  });
-
-  it("a send still goes to the own one when no public one answers", async () => {
-    const { ask } = pool([OWN, PUB], new Set([PUB]));
-    await ask(0, "sendTransaction");
-    expect(await ask(0, "sendTransaction")).toBe(OWN);
-  });
-
   it("an exhausted quota (429 for days) is asked a few times an hour, and costs no waiting", async () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const { ask, calls } = pool([OWN, PUB, PUB2], new Set([OWN]));
@@ -120,83 +103,121 @@ describe("an own endpoint beside public ones", () => {
   });
 });
 
-describe("an idle engine with an own endpoint beside the public ones", () => {
-  it("sends the own one nothing: scans, looks and timers go to the public ones", async () => {
-    const hosts = new Map<string, Map<string, number>>();
-    const answers: Record<string, (params: unknown[]) => unknown> = {
-      getSlot: () => 1_000 + Math.floor((Date.now() % 1e9) / 400),
-      getBalance: () => rpcContext(0),
-      getTokenAccountsByOwner: ([, filter]) => {
-        // USDC is on the wallet, the basket's token has no account yet: buying it needs rent, which a wallet without SOL can't pay.
-        const { mint } = filter as { mint?: string };
-        return rpcContext(mint === USDC ? [{ pubkey: addr(30), account: parsedTokenAccount({ mint, owner: addr(1), amount: 10n ** 9n }) }] : []);
-      },
-      getSignaturesForAddress: () => [],
-      getMultipleAccounts: ([list]) => rpcContext((list as string[]).map(() => null)),
-      getAccountInfo: () => rpcContext(parsedMint()),
-      getMinimumBalanceForRentExemption: () => 2_039_280,
-    };
-    vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
-      const url = new URL(String(input));
-      if (![OWN, PUB, PUB2].includes(url.href)) return json({ error: "not faked" }, 503);
-      const body = JSON.parse(String(init.body)) as { id: number; method: string; params?: unknown[] };
-      const methods = hosts.get(url.href) ?? new Map<string, number>();
-      methods.set(body.method, (methods.get(body.method) ?? 0) + 1);
-      hosts.set(url.href, methods);
-      const result = answers[body.method]?.(body.params ?? []);
-      return json({ jsonrpc: "2.0", id: body.id, ...(result === undefined ? { error: { code: -32601, message: "not faked" } } : { result }) });
-    });
+/** The whole engine over one own and two public endpoints, with `strategies` pots that wait. */
+async function engine(strategies: number) {
+  const hosts = new Map<string, Map<string, number>>();
+  const answers: Record<string, (params: unknown[]) => unknown> = {
+    getSlot: () => 1_000 + Math.floor((Date.now() % 1e9) / 400),
+    getBalance: () => rpcContext(0),
+    getTokenAccountsByOwner: ([, filter]) => {
+      // USDC is on the wallet, the basket's token has no account yet: buying it needs rent, which a wallet without SOL can't pay.
+      const { mint } = filter as { mint?: string };
+      return rpcContext(mint === USDC ? [{ pubkey: addr(30), account: parsedTokenAccount({ mint, owner: addr(1), amount: 10n ** 9n }) }] : []);
+    },
+    getSignaturesForAddress: () => [],
+    getMultipleAccounts: ([list]) => rpcContext((list as string[]).map(() => null)),
+    getAccountInfo: () => rpcContext(parsedMint()),
+    getMinimumBalanceForRentExemption: () => 2_039_280,
+  };
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (![OWN, PUB, PUB2].includes(url.href)) return json({ error: "not faked" }, 503);
+    const body = JSON.parse(String(init.body)) as { id: number; method: string; params?: unknown[] };
+    const methods = hosts.get(url.href) ?? new Map<string, number>();
+    methods.set(body.method, (methods.get(body.method) ?? 0) + 1);
+    hosts.set(url.href, methods);
+    const result = answers[body.method]?.(body.params ?? []);
+    return json({ jsonrpc: "2.0", id: body.id, ...(result === undefined ? { error: { code: -32601, message: "not faked" } } : { result }) });
+  });
 
-    const dir = mkdtempSync(join(tmpdir(), "diversify-own-"));
-    const app = await createApp(
-      loadConfig({
-        DIVERSIFY_DATA_DIR: dir,
-        DIVERSIFY_CHAINS: "solana",
-        DIVERSIFY_AUTH: "none",
-        DIVERSIFY_RPC_SOLANA: [OWN, PUB, PUB2].join(","),
-        DIVERSIFY_LOG_LEVEL: "error",
-      }),
-    );
-    const server = await buildServer(app);
-    const post = async <T>(url: string, payload: object): Promise<T> => {
-      const res = await server.inject({ method: "POST", url, payload });
-      if (res.statusCode >= 300) throw new Error(`${url}: ${res.body}`);
-      return res.json() as T;
-    };
+  const dir = mkdtempSync(join(tmpdir(), "diversify-own-"));
+  const app = await createApp(
+    loadConfig({
+      DIVERSIFY_DATA_DIR: dir,
+      DIVERSIFY_CHAINS: "solana",
+      DIVERSIFY_AUTH: "none",
+      DIVERSIFY_RPC_SOLANA: [OWN, PUB, PUB2].join(","),
+      DIVERSIFY_LOG_LEVEL: "error",
+    }),
+  );
+  const server = await buildServer(app);
+  const post = async <T>(url: string, payload: object): Promise<T> => {
+    const res = await server.inject({ method: "POST", url, payload });
+    if (res.statusCode >= 300) throw new Error(`${url}: ${res.body}`);
+    return res.json() as T;
+  };
+  vi.spyOn(app.prices, "valueUsd").mockImplementation(async (_c, asset, amount) => (asset === USDC ? Number(amount) / 1e6 : (Number(amount) / 1e9) * 150));
+  // Jupiter's part of a fee estimate, so that planning goes on to the wallet's balance.
+  vi.spyOn(app.chains.get("solana"), "estimateSwapFee").mockResolvedValue(10_000n);
+  await post("/api/vault/init", { password: "correct horse battery staple" });
+  // No refill of SOL out of the deposit: the pot waits for the owner instead of buying.
+  app.store.updateSettings({ gasTopUp: { ...app.store.getSettings().gasTopUp, enabled: false } });
+  const token = addr(100);
+  for (const [address, symbol] of [
+    [USDC, "USDC"],
+    [token, "T"],
+  ] as const) {
+    app.store.upsertTokenSeed({ chain: "solana", address, symbol, name: symbol, decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
+    app.store.setTokenRisk("solana", address, { level: "low", flags: [], checkedAt: new Date().toISOString() });
+  }
+  const basket = await post<{ id: string }>("/api/baskets", { name: "B", chain: "solana", items: [{ token, weightBps: 10_000 }] });
+  for (let i = 0; i < strategies; i++) {
+    const w = await post<Wallet>("/api/wallets", { mode: "generate", chain: "solana", label: `W${i}` });
+    const s = await post<{ id: string }>("/api/strategies", {
+      name: `S${i}`,
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [USDC],
+      allocation: { mode: "basket", basketId: basket.id },
+      schedule: i === 0 && strategies > 1 ? { mode: "threshold", minBatchUsd: 1_000 } : { mode: "per_deposit" },
+      maxAssetsPerBuy: "all",
+      executionMode: "adaptive",
+      maxFeePct: 5,
+      minLiquidityUsd: null,
+    });
+    // A pot that accumulates: the scheduler looks at it every few seconds, and nobody waits.
+    app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: USDC, amount: "5000000" });
+  }
+  const end = async () => {
+    vi.useRealTimers();
+    await server.close();
+    await app.drain(0);
+    app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { app, hosts, end };
+}
+
+describe("an idle engine with an own endpoint beside the public ones", () => {
+  it("a pot's look stays urgent for a while after it first waited: what made it wait may pass, and then a buy waits", async () => {
+    const { app, end } = await engine(1);
     try {
-      vi.spyOn(app.prices, "valueUsd").mockImplementation(async (_c, asset, amount) => (asset === USDC ? Number(amount) / 1e6 : (Number(amount) / 1e9) * 150));
-      // Jupiter's part of a fee estimate, so that planning goes on to the wallet's balance.
-      vi.spyOn(app.chains.get("solana"), "estimateSwapFee").mockResolvedValue(10_000n);
-      await post("/api/vault/init", { password: "correct horse battery staple" });
-      // No refill of SOL out of the deposit: the pot waits for the owner instead of buying.
-      app.store.updateSettings({ gasTopUp: { ...app.store.getSettings().gasTopUp, enabled: false } });
-      const token = addr(100);
-      for (const [address, symbol] of [
-        [USDC, "USDC"],
-        [token, "T"],
-      ] as const) {
-        app.store.upsertTokenSeed({ chain: "solana", address, symbol, name: symbol, decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
-        app.store.setTokenRisk("solana", address, { level: "low", flags: [], checkedAt: new Date().toISOString() });
-      }
-      const basket = await post<{ id: string }>("/api/baskets", { name: "B", chain: "solana", items: [{ token, weightBps: 10_000 }] });
-      for (let i = 0; i < 3; i++) {
-        const w = await post<Wallet>("/api/wallets", { mode: "generate", chain: "solana", label: `W${i}` });
-        const s = await post<{ id: string }>("/api/strategies", {
-          name: `S${i}`,
-          enabled: true,
-          walletId: w.id,
-          percentBps: 10_000,
-          triggerAssets: [USDC],
-          allocation: { mode: "basket", basketId: basket.id },
-          schedule: i === 0 ? { mode: "threshold", minBatchUsd: 1_000 } : { mode: "per_deposit" },
-          maxAssetsPerBuy: "all",
-          executionMode: "adaptive",
-          maxFeePct: 5,
-          minLiquidityUsd: null,
-        });
-        // A pot that accumulates: the scheduler looks at it every few seconds, and nobody waits.
-        app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: USDC, amount: "5000000" });
-      }
+      const { currentRpcPriority } = await import("../../src/lib/rpc-priority.ts");
+      const seen: number[] = [];
+      // A fee estimate that fails: a wait that may pass at any look.
+      vi.spyOn(app.chains.get("solana"), "estimateSwapFee").mockImplementation(async () => {
+        seen.push(currentRpcPriority());
+        throw new Error("not answered");
+      });
+      vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+      const lookAt = async (afterMs: number) => {
+        vi.setSystemTime(Date.now() + afterMs);
+        seen.length = 0;
+        await app.scheduler.tick();
+        return [...new Set(seen)];
+      };
+      expect(await lookAt(0)).toEqual([1]);
+      expect(await lookAt(10_000)).toEqual([1]);
+      expect(await lookAt(5 * 60_000)).toEqual([2]);
+    } finally {
+      await end();
+    }
+  });
+
+  it("sends the own one nothing: scans, looks and timers go to the public ones", async () => {
+    const { app, hosts, end } = await engine(3);
+    try {
       vi.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
       await app.start();
       await vi.advanceTimersByTimeAsync(15 * 60_000); // past what a start asks: the fast rate, and each pot looked at for the first time
@@ -210,11 +231,192 @@ describe("an idle engine with an own endpoint beside the public ones", () => {
       expect(own).toEqual({});
       expect(total(PUB) + total(PUB2)).toBeGreaterThan(100);
     } finally {
-      vi.useRealTimers();
-      await server.close();
-      await app.drain(0);
-      app.stop();
-      rmSync(dir, { recursive: true, force: true });
+      await end();
     }
+  });
+});
+
+const HELIUS_PER_SECOND = 10;
+/** Endpoints behind the real driver and its transport: the own one refuses past 10 requests in a second, as the free plan does. */
+function network(answer: (host: string, method: string, params: unknown[], signal: AbortSignal) => Response | Promise<Response> | undefined = () => undefined) {
+  const calls: { host: string; method: string; at: number }[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
+    const host = new URL(String(input)).host;
+    const body = JSON.parse(String(init.body)) as { id: number; method: string; params?: unknown[] };
+    const at = Date.now();
+    const recent = calls.filter((c) => c.host === host && c.at > at - 1_000).length;
+    calls.push({ host, method: body.method, at });
+    if (host === "own.example" && recent >= HELIUS_PER_SECOND) return json({ error: "Too many requests" }, 429);
+    const signal = init.signal as AbortSignal;
+    return (await answer(host, body.method, body.params ?? [], signal)) ?? json({ jsonrpc: "2.0", id: body.id, result: host });
+  });
+  return calls;
+}
+const tieredDriver = () => driver({ rpcUrl: OWN, fallbackRpcUrls: [PUB, PUB2] });
+type Driver = ReturnType<typeof tieredDriver>;
+const rpcAsk = async (d: Driver, method: string, params: unknown[] = [], signal?: AbortSignal) =>
+  (await d.rpcPool.transport({ payload: { jsonrpc: "2.0", id: "1", method, params }, ...(signal ? { signal } : {}) } as never)) as {
+    result?: unknown;
+    error?: { code: unknown };
+  };
+const send = (d: Driver, resend: boolean) => rpcAsk(d, "sendTransaction", ["tx", { skipPreflight: resend }]);
+/** A request that is never answered: it ends only when its signal does. */
+const hangs = (signal: AbortSignal) => new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+/** AbortSignal.timeout on the simulated clock. */
+function fakeAbortTimeouts() {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+    return c.signal;
+  });
+}
+
+describe("a busy own endpoint", () => {
+  it("is paced under 10 a second from the start, and a long queue spills to the public nodes", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const calls = network();
+    const d = tieredDriver();
+    void Promise.all(Array.from({ length: 11 }, () => rpcAsk(d, "getBalance")));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const start = Date.now();
+    let end = 0;
+    const all = Promise.all(Array.from({ length: 150 }, () => rpcAsk(d, "getBalance"))).then(() => (end = Date.now()));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await all;
+    process.stdout.write(`150 urgent requests: ${end - start} ms\n`);
+    expect(end - start).toBeLessThan(5_000);
+    expect(d.rpcPool.status("solana")[0]!.rateLimitedUntil).toBeNull();
+    expect(d.rpcPool.limitedRecently(0)).toBe(false);
+    expect(calls.filter((c) => c.host === "own.example").length).toBeGreaterThan(5);
+  });
+});
+
+describe("sends with an own endpoint", () => {
+  it("first sends take the own slot, a second apart, and only resends go to public nodes", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const calls = network();
+    const d = tieredDriver();
+    const all = Promise.all([send(d, true), send(d, true), send(d, false), send(d, false), send(d, false), send(d, false)]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const answered = (await all).map((r) => r.result);
+    expect(answered.slice(2)).toEqual(Array(4).fill("own.example"));
+    expect(answered.slice(0, 2)).not.toContain("own.example");
+    const own = calls.filter((c) => c.host === "own.example").map((c) => c.at);
+    expect(own.slice(1).every((at, i) => at - own[i]! >= 1_000)).toBe(true);
+  });
+
+  it("a first send does not wait longer for the own slot than a failed preflight would cost", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network();
+    const d = tieredDriver();
+    const start = Date.now();
+    const done: number[] = [];
+    const all = Promise.all(Array.from({ length: 8 }, () => send(d, false).then(() => done.push(Date.now() - start))));
+    await vi.advanceTimersByTimeAsync(20_000);
+    await all;
+    expect(Math.max(...done)).toBeLessThanOrEqual(4_000);
+  });
+
+  it("a first send falls back to the own one when no public node answers, however long the own queue", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
+    const d = tieredDriver();
+    const all = Promise.all(Array.from({ length: 8 }, () => send(d, false)));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await all).map((r) => r.result)).toEqual(Array(8).fill("own.example"));
+  });
+
+  it("other requests are not held to the sends' pace", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network();
+    const d = tieredDriver();
+    void send(d, false);
+    let res: unknown = null;
+    void rpcAsk(d, "getBalance").then((r) => (res = r.result));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(res).toBe("own.example");
+  });
+
+  it("a resend goes to the own one when no public node answers", async () => {
+    const d = tieredDriver();
+    network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
+    expect((await send(d, true)).result).toBe("own.example");
+  });
+});
+
+describe("an endpoint that hangs", () => {
+  it.each(["getBalance", "getSignaturesForAddress", "sendTransaction"])("is left for the next one well within the request's 30 s (%s)", async (method) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    fakeAbortTimeouts();
+    network((host, _m, _p, signal) => (host === "own.example" ? hangs(signal) : undefined));
+    const d = tieredDriver();
+    let res: unknown = null;
+    void rpcAsk(d, method, [], AbortSignal.timeout(30_000)).then((r) => (res = r.result));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(res).not.toBeNull();
+    // A heavy method may just be slow there: cutting it says nothing about the node.
+    expect(d.rpcPool.status("solana")[0]!.consecutiveFailures).toBe(method === "getSignaturesForAddress" ? 0 : 1);
+  });
+
+  it("does not fail a heavy method that every node is slow to answer, nor mark those nodes as failed", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    fakeAbortTimeouts();
+    network(
+      (_host, _m, _p, signal) =>
+        new Promise((resolve, reject) => {
+          setTimeout(() => resolve(json({ jsonrpc: "2.0", id: "1", result: "slow" })), 15_000);
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+    );
+    const d = tieredDriver();
+    for (let i = 0; i < 8; i++) {
+      let res: unknown = null;
+      void rpcAsk(d, "getSignaturesForAddress", [], AbortSignal.timeout(30_000)).then(
+        (r) => (res = r.result),
+        (err: unknown) => (res = err),
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(res).toBe("slow");
+    }
+    expect(d.rpcPool.status("solana").map((s) => s.consecutiveFailures)).toEqual([0, 0, 0]);
+  });
+
+  it("does not cut off a slow node that is the only one left", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    fakeAbortTimeouts();
+    network((host, _m, _p, signal) => {
+      if (host !== "own.example") return json({ error: "x" }, 503);
+      return new Promise((resolve, reject) => {
+        setTimeout(() => resolve(json({ jsonrpc: "2.0", id: "1", result: "slow" })), 20_000);
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const d = driver({ rpcUrl: OWN });
+    let res: unknown = null;
+    void rpcAsk(d, "getTokenAccountsByOwner", [], AbortSignal.timeout(30_000)).then((r) => (res = r.result));
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(res).toBe("slow");
+  });
+
+  it("an attempt the request's own end cut short does not count against the endpoint", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    fakeAbortTimeouts();
+    network((_host, _m, _p, signal) => hangs(signal));
+    const d = tieredDriver();
+    let failed = false;
+    void rpcAsk(d, "getBalance", [], AbortSignal.timeout(1_000)).catch(() => (failed = true));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(failed).toBe(true);
+    expect(d.rpcPool.status("solana").map((s) => s.consecutiveFailures)).toEqual([0, 0, 0]);
+  });
+});
+
+describe("an exhausted quota answered as a JSON-RPC error", () => {
+  it.each([
+    { code: -32429, message: "max usage reached" },
+    { code: -32005, message: "x" },
+  ])("moves to the next endpoint ($code)", async (error) => {
+    network((host) => (host === "own.example" ? json({ jsonrpc: "2.0", id: "1", error }) : undefined));
+    expect((await rpcAsk(tieredDriver(), "getBalance")).result).not.toBeUndefined();
   });
 });

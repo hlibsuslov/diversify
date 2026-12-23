@@ -174,6 +174,8 @@ interface GasRefill {
   feeUsd: number;
 }
 
+/** How long money that waits is still looked at as if a buy waited for it: a price or a balance that could not be read passes. */
+const URGENT_LOOK_MS = 2 * 60_000;
 /**
  * Spends strategy pots. Every few seconds, for each enabled strategy with open credits: is it due
  * (schedule, minimum batch), which basket is active, how should the money split (weights or drift),
@@ -196,8 +198,8 @@ export class BatchScheduler {
   private coded = new Map<string, WaitNote>();
   /** The views only asked about (shortOnArrival) and the reason named for each: never mixed with why a lane really waits. */
   private asked = new WeakMap<StrategyRow, WaitNote | null>();
-  /** The pot (its credits) each lane's last look found: see runLane. */
-  private looked = new Map<string, string>();
+  /** The pot (its credits) each lane's looks find, and since when it has been the same: see runLane. */
+  private looked = new Map<string, { money: string; since: number }>();
   private loop: Loop | null = null;
   private running = false;
   private readonly steps = new Steps();
@@ -375,12 +377,14 @@ export class BatchScheduler {
     const credits = await this.filterDust(s, this.potCredits(s));
     if (credits.length === 0) return this.wait(s, null);
 
-    // The timer looking at the same money again: nobody waits for what it reads, so the own RPC endpoint is left alone (RpcPool). New
-    // money, a changed strategy or a forced run is read as what a buy waits for.
+    // The timer looking at money that has waited for a while: nobody waits for what it reads, so the own RPC endpoint is left alone
+    // (RpcPool). New money, a changed strategy, a forced run, or a wait that may still pass by itself is read as what a buy waits for.
     const money = credits.map((c) => c.id).join();
-    const repeat = force === false && this.looked.get(laneKey(s)) === money;
-    const read = <T>(fn: () => Promise<T>) => (repeat ? withRpcPriority(2, fn) : fn());
-    this.looked.set(laneKey(s), money);
+    const before = this.looked.get(laneKey(s));
+    const seen = before?.money === money ? before : { money, since: Date.now() };
+    this.looked.set(laneKey(s), seen);
+    const background = force === false && Date.now() - seen.since > URGENT_LOOK_MS;
+    const read = <T>(fn: () => Promise<T>) => (background ? withRpcPriority(2, fn) : fn());
 
     const created: string[] = [];
     for (const group of await this.groups(s, credits)) {
