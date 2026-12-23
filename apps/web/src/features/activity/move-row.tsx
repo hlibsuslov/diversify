@@ -13,7 +13,8 @@ import { FeedRow } from "./feed-row";
 import { FeedLine, StatusTag, type StatusLook } from "./feed-parts";
 import { moveCost, movePhase, moveSeconds, type MovePhase } from "./move-model";
 import { canResolve } from "./transfer-model";
-import { RouteMark, RouteName } from "./transfer-row";
+import { RouteName } from "./route-name";
+import { RouteMark } from "./transfer-row";
 
 export const MOVE_LOOK: Record<MovePhase, StatusLook> = {
   waits: { tone: "warning", icon: TriangleAlertIcon, label: "activity.move.state.waits" },

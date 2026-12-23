@@ -11,7 +11,7 @@ import { scheduleSummary } from "./advanced-summary";
 import { customizedKeys } from "./details-model";
 import { familyField, minDepositValue, percentValue, triggerAssets } from "./strategy-draft";
 import type { StrategyFieldsProps } from "./strategy-fields";
-import { sectionFields, sectionLabel, type StrategySettingsSection } from "./strategy-settings-panels";
+import { sectionFields, sectionLabel, type StrategySettingsSection } from "./strategy-sections";
 import { autoStrategyName } from "./strategy-summary";
 import { depositWords } from "./strategy-words";
 import { OPTIONAL_GROUPS } from "./wizard-model";

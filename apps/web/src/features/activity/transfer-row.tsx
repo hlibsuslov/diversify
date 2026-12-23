@@ -13,6 +13,7 @@ import { serverText } from "@/lib/i18n/server-text";
 import type { Lookups } from "./activity-model";
 import { ErrorLine, Facts, STACK, Summary } from "./activity-details";
 import { FeedRow } from "./feed-row";
+import { RouteName } from "./route-name";
 import { FeedLine, SignedAmount, StatusTag, type StatusLook } from "./feed-parts";
 import { canResolve, isLaneTransfer, transferPhase, type TransferPhase } from "./transfer-model";
 
@@ -44,19 +45,6 @@ export function RouteMark({ from, to }: { from: ChainKey; to: ChainKey }) {
       <ChainIcon chain={from} size={26} className="absolute top-0 left-0 rounded-full ring-2 ring-background" />
       <ChainIcon chain={to} size={26} className="absolute right-0 bottom-0 rounded-full ring-2 ring-background" />
     </span>
-  );
-}
-
-/** "Ethereum → Solana", read as "Ethereum to Solana". */
-export function RouteName({ op }: { op: BridgeOp }) {
-  const t = useT();
-  return (
-    <>
-      {chainShortName(op.sourceChain)}
-      <span aria-hidden="true"> → </span>
-      <span className="sr-only"> {t("activity.arrowTo")} </span>
-      {chainShortName(op.destChain)}
-    </>
   );
 }
 

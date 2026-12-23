@@ -1,4 +1,4 @@
-import type { StrategySettingsSection } from "./strategy-settings-panels";
+import type { StrategySettingsSection } from "./strategy-sections";
 
 /** The numbered steps of a new strategy, in order (docs/design/strategy-wizard.md). When to buy stocks lives inside "timing". */
 export const WIZARD_STEPS = ["general", "source", "allocation", "timing", "destination", "review"] as const satisfies readonly StrategySettingsSection[];

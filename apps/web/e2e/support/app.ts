@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../src/lib/i18n/core.ts";
-import type { StrategySettingsSection } from "../../src/features/strategies/strategy-settings-panels.tsx";
+import type { StrategySettingsSection } from "../../src/features/strategies/strategy-sections.ts";
 import { t, tPattern } from "./i18n.ts";
 
 export type PageName = "home" | "portfolio" | "strategies" | "wallets" | "activity" | "settings";
