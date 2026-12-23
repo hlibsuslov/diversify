@@ -1,3 +1,4 @@
+import "../cheap-kdf.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,6 +97,7 @@ let newest: { id: string; cookie: string };
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-gate-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" }));
+  app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   server = await buildServer(app);
   vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
   app.store.setKv("admins", [

@@ -1,3 +1,4 @@
+import "../cheap-kdf.ts";
 import { vi } from "vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";

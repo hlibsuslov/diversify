@@ -1,3 +1,4 @@
+import "./cheap-kdf.ts";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,6 +82,7 @@ const events = (type: string) => app.store.listEvents({ type, limit: 100 });
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-key-sends-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   server = await buildServer(app);
   vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
   expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);

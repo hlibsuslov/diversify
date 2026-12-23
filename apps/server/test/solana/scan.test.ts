@@ -1,8 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeCursor, encodeCursor } from "../../src/chains/solana/cursor.ts";
+import { fastClock } from "../fast-clock.ts";
 import { addr, driver, JUP, mockNetwork, twoEndpoints, parsedTx, RpcError, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 
+// The pool paces its requests and waits out refusals: on a simulated clock.
+beforeEach(() => fastClock());
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -183,7 +187,7 @@ describe("scanDeposits", () => {
     });
     /** Scans every ten minutes, from where the last one left off, until one reports a range or `max` are done. */
     async function follow(max: number, d = driver()) {
-      vi.useFakeTimers({ toFake: ["Date"] });
+      fastClock();
       let cursor = previous;
       for (let scans = 1; scans <= max; scans++) {
         const r = await d.scanDeposits(WALLET, cursor, 500_000n + BigInt(scans));
@@ -222,7 +226,7 @@ describe("scanDeposits", () => {
       const l = ledger();
       l.firstAvailable = 0; // every answer from the long node, the list from the short one
       fakeNode(l);
-      vi.useFakeTimers({ toFake: ["Date"] });
+      fastClock();
       const r = await driver().scanDeposits(WALLET, previous, 500_000n);
       expect(decodeCursor(r.cursor).height).toBe(100n);
       vi.setSystemTime(Date.now() + 11 * 60_000);
@@ -236,7 +240,7 @@ describe("scanDeposits", () => {
       const l = ledger();
       l.firstAvailable = 0;
       fakeNode(l);
-      vi.useFakeTimers({ toFake: ["Date"] });
+      fastClock();
       let cursor = previous;
       for (let i = 0; i < 6; i++) {
         expect(decodeCursor(cursor).height).toBe(100n);
@@ -261,7 +265,7 @@ describe("scanDeposits", () => {
       l.firstAvailable = undefined as never;
       l.firstError = true;
       fakeNode(l);
-      vi.useFakeTimers({ toFake: ["Date"] });
+      fastClock();
       const r = await driver().scanDeposits(WALLET, previous, 500_000n);
       expect(r.unchecked).toBeUndefined();
       expect(decodeCursor(r.cursor).height).toBe(100n);
