@@ -12,6 +12,7 @@ import { loginInPanel, loginWithKey } from "./login.ts";
 import { commandOf, findTool, suggestion } from "./names.ts";
 import { apiCommand, ownerCommands, type Command } from "./owner-commands.ts";
 import { askWho, isOwner, perform, previewOf, type Person, type Question, type ToolResult, type Who } from "./perform.ts";
+import { gravity, phraseFor } from "./consent.ts";
 import { writeText } from "./preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -130,7 +131,7 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
   if (on.has("--panel") && on.has("--key")) throw usageError("Choose one: --panel or --key.");
   const baseUrl = url
     ? parseBaseUrl(url, "--url")
-    : resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files).baseUrl;
+    : resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true).baseUrl;
   if (isInsecureRemote(baseUrl)) io.err(`diversify: warning: ${baseUrl} is plain http on a non-local host, so your sign-in travels unencrypted. Use https.\n`);
   let withKey = on.has("--key");
   if (!withKey && !on.has("--panel")) {
@@ -204,23 +205,10 @@ async function status(words: readonly string[], io: CliIo): Promise<number> {
 }
 
 /** What a change means, before it is agreed to. */
-export function questionText(q: Question): string {
-  const lines = [q.write ? writeText(q.write) : commandOf(q.command.name)];
-  if (q.level === "spend")
-    lines.push(
-      q.command.name === "set_trading_mode"
-        ? "REAL MONEY: from now on the engine buys with it."
-        : q.who === null
-          ? "This moves money, or lets it move."
-          : q.who.tradingMode === "live"
-            ? "REAL MONEY: live trading is on."
-            : "Test mode: simulated, nothing real is sent.",
-    );
-  return lines.join("\n");
-}
+export const questionText = (q: Question): string => [q.write ? writeText(q.write) : commandOf(q.command.name), ...gravity(q)].join("\n");
 
 /** `api GET /api/overview`: its two values may be given without their options. */
-function apiWords(words: readonly string[]): string[] {
+export function apiWords(words: readonly string[]): string[] {
   const plain: string[] = [];
   let i = 0;
   while (i < words.length && i < 2 && !words[i]!.startsWith("-")) plain.push(words[i++]!);
@@ -285,7 +273,8 @@ export function prepareArgs(tool: Command, args: Record<string, unknown>): void 
   if (fieldsOf(tool.inputSchema).some(isAutoConfirm) && args.confirm === undefined) args.confirm = true;
   const later = (tool.owner?.secrets ?? []).filter((s) => args[s] === undefined);
   // The words of a phrase are asked for as the consent.
-  if (tool.name === "close_strategy" && args.confirm === undefined) later.push("confirm");
+  const phrase = phraseFor(tool, args);
+  if (phrase && args[phrase.field] === undefined) later.push(phrase.field);
   checkArgs(args, Object.fromEntries(Object.entries(tool.inputSchema).filter(([name]) => !later.includes(name))));
 }
 
@@ -320,7 +309,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     if (first === "login") return await login(rest, io);
     if (first === "logout") {
       ownOptions("logout", rest, []);
-      const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files);
+      const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true);
       await logout(io, c);
       io.err(`Signed out of ${c.baseUrl}.\n`);
       return EXIT.ok;

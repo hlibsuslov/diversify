@@ -48,7 +48,7 @@ afterEach(async () => {
 /** The interactive mode in a terminal of its own, signed in unless `files` says otherwise. */
 async function app(
   routes: Routes = {},
-  over: { files?: Record<string, string>; env?: Record<string, string>; size?: [number, number]; fetch?: typeof fetch } = {},
+  over: { files?: Record<string, string>; env?: Record<string, string>; size?: [number, number]; fetch?: typeof fetch; read?: Record<string, string> } = {},
 ) {
   const term = terminal(...(over.size ?? [90, 30]));
   const all: Record<string, string> = over.files ?? {
@@ -87,8 +87,9 @@ async function app(
     newFile: () => ({ save: () => {}, discard: () => {} }),
     deviceName: "me@laptop",
     wait: () => new Promise((r) => setTimeout(r, 5)),
-    readFile: () => {
-      throw new Error("no such file");
+    readFile: (path) => {
+      if (over.read?.[path] === undefined) throw new Error("no such file");
+      return over.read[path];
     },
     readStdin: async () => "",
     fetch: over.fetch ?? (fetchMock as unknown as typeof fetch),
@@ -191,8 +192,10 @@ describe("news", () => {
     expect(newsOf({ type: "something new" }, seen)).toBeNull();
   });
   it("a token's name moves no cursor", () => {
-    const deposit = { id: "d", chain: "mock", symbol: "\x1b[2JX", usdValue: null, status: "credited", simulated: false };
-    expect(JSON.stringify(newsOf({ type: "deposit", deposit }, new Set()))).not.toContain("u001b");
+    const deposit = { id: "d", chain: "mock", symbol: "\x1b[2JX", usdValue: null, status: "confirmed", simulated: false };
+    const said = newsOf({ type: "deposit", deposit: { ...deposit, chain: "\x1b]0;x\x07mock" } }, new Set());
+    expect(said).not.toBeNull();
+    expect(JSON.stringify(said)).not.toMatch(/u001b|u0007/);
   });
 });
 
@@ -393,5 +396,139 @@ describe("the interactive mode", () => {
     expect(a.window()).toMatch(/slippage +0\.5%/);
     await a.key("1");
     expect(a.writes()[0]!.body).toMatchObject({ slippageBps: 50 });
+  });
+});
+
+describe("what the review of the interactive mode found", () => {
+  const strategy = { id: "s1", name: "Weekly", chain: "ethereum", walletId: "w1", enabled: true };
+  const live = { "GET /api/whoami": { body: who({ tradingMode: "live" }) } };
+  it("a secret from a file is not in the question", async () => {
+    const secret = `0x${"7".repeat(64)}`;
+    const a = await app({}, { read: { k: secret, b: JSON.stringify({ password: PASSWORD }) } });
+    await a.enter("/import-wallet --chain ethereum --label X --role deposit --private-key @k");
+    expect(a.window()).toContain("Do it?");
+    expect(a.raw()).not.toContain(secret.slice(0, 20));
+    await a.key("escape");
+    await a.enter("/api POST /api/vault/unlock --body @b");
+    expect(a.window()).toContain("Do it?");
+    expect(a.window()).toContain("(hidden)");
+  });
+  it("a long question keeps the mode in sight, and is read to its end before a yes counts", async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ asset: `0x${String(i).padStart(40, "c")}`, amount: "1" }));
+    const a = await app({ ...live, "POST /api/x": { body: {} } }, { size: [80, 24], read: { b: JSON.stringify({ items }) } });
+    await a.enter("/api POST /api/x --body @b");
+    expect(a.window()).toContain("REAL MONEY: live trading is on.");
+    expect(a.window()).toContain("Do it?");
+    expect(a.window()).toMatch(/lines 1-\d+ of \d+/);
+    await a.key("1");
+    expect(a.writes()).toEqual([]);
+    for (let i = 0; i < 12 && a.writes().length === 0; i++) await a.key("1");
+    expect(a.writes()).toHaveLength(1);
+  });
+  it("deleting a wallet says its key goes too, and Enter alone is no", async () => {
+    const a = await app({ "DELETE /api/wallets/w1": { body: {} } });
+    await a.enter("/delete-wallet");
+    await a.enter();
+    expect(a.window()).toContain("Its private key is deleted too.");
+    await a.enter();
+    expect(a.writes()).toEqual([]);
+    expect(a.text()).toContain("Nothing was changed.");
+  });
+  it("Esc ends the wait for the panel at once", async () => {
+    const start = { deviceCode: "d".repeat(43), userCode: "BCDF-GHJK", expiresAt: "2999-01-01T00:00:00Z", intervalSeconds: 2 };
+    const a = await app(
+      {
+        "GET /api/whoami": { status: 401, body: {} },
+        "POST /api/auth/device/start": { body: start },
+        "POST /api/auth/device/token": { body: { status: "pending" } },
+      },
+      { files: {}, env: { DIVERSIFY_URL: URL_ } },
+    );
+    await a.key("1");
+    await a.key("escape");
+    expect(a.window()).toContain("Interrupted.");
+    const asked = a.calls.length;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(a.calls).toHaveLength(asked);
+  });
+  it("a damaged sign-in is said, and signing in again repairs it", async () => {
+    const signed: Routes = {
+      "GET /api/whoami": (c) => (c.headers.authorization ? { body: who({ kind: "apikey", scope: "read" }) } : { status: 401, body: {} }),
+    };
+    const a = await app(signed, { files: { "credentials.json": "{broken" }, env: { DIVERSIFY_URL: URL_ } });
+    expect(a.text()).toContain("can't be read");
+    await a.key("2");
+    await a.paste("dvk_key");
+    await a.enter();
+    expect(JSON.parse(a.files["credentials.json"]!).engines[URL_]).toMatchObject({ kind: "key" });
+  });
+  it("part of a rule is changed from what it is now, not from the defaults", async () => {
+    const a = await app({
+      "GET /api/strategies": { body: [{ ...strategy, stockRules: { tradingHours: "any", maxPremiumPct: 0.5 } }] },
+      "PATCH /api/strategies/s1": { body: {} },
+      "PUT /api/strategies/s1": { body: {} },
+    });
+    await a.enter("/update-strategy --strategy-id s1");
+    await a.type("stock rules");
+    await a.key("return");
+    expect(a.window()).toContain("now any");
+    expect(a.window()).toContain("now 0.5");
+  });
+  it("an address counts as known only on the wallet's own chain; own wallets do", async () => {
+    const other = { ...wallet, id: "w2", label: "Second", address: `0x${"c".repeat(40)}` };
+    const book = [{ id: "b", chain: "bsc", address: TO, label: "Elsewhere", createdAt: "" }];
+    const a = await app({ "GET /api/wallets": { body: [wallet, other] }, "GET /api/address-book": { body: book } });
+    await a.enter("/send --wallet-id w1 --asset native --amount 0.5");
+    expect(a.window()).toContain("Second");
+    expect(a.window()).not.toContain("Elsewhere");
+    await a.key("escape");
+    await a.enter(`/send --wallet-id w1 --asset native --amount 0.5 --to ${TO}`);
+    expect(a.window().toLowerCase()).toContain("save as");
+    await a.key("escape");
+    await a.enter(`/send --wallet-id w1 --asset native --amount 0.5 --to ${other.address}`);
+    expect(a.window().toLowerCase()).not.toContain("save as");
+  });
+  it("what goes into a strategy is typed in whole units", async () => {
+    const usdc = { ...balance, asset: `0x${"d".repeat(40)}`, symbol: "USDC", decimals: 6, amount: "9000000", usdValue: 9 };
+    const a = await app({
+      "GET /api/strategies": { body: [strategy] },
+      "GET /api/wallets/w1/balances": { body: [usdc] },
+      "POST /api/strategies/s1/fund": { body: {} },
+    });
+    await a.enter("/fund-strategy --strategy-id s1");
+    expect(a.window()).toContain("holds 9, $9.00, 0xdddd");
+    await a.enter();
+    expect(a.window()).toContain("In whole units");
+    await a.enter("5");
+    await a.enter();
+    expect(a.window()).toMatch(/amount +5 /);
+    await a.key("1");
+    expect(a.writes()[0]!.body).toMatchObject({ asset: usdc.asset, amount: "5000000" });
+  });
+  it("/api takes its two words, and what looks like a secret is shown on the other screen only", async () => {
+    const key = `0x${"9".repeat(64)}`;
+    const a = await app({ "GET /api/overview": { body: overviewFixture }, "POST /api/wallets/w1/reveal": { body: { privateKey: key } } });
+    await a.enter("/api GET /api/overview");
+    expect(a.text()).not.toContain("takes only named options");
+    await a.enter("/api POST /api/wallets/w1/reveal");
+    if (!a.window().includes("Do it?")) await a.enter();
+    for (let i = 0; i < 4 && !a.window().includes(key.slice(0, 30)); i++) await a.key("1");
+    expect(a.window()).toContain(key.slice(0, 30));
+    await a.key("escape");
+    expect(a.text()).not.toContain(key.slice(0, 20));
+  });
+  it("plan mode does not sign out", async () => {
+    const a = await app();
+    await a.key("tab", { shift: true });
+    await a.enter("/logout");
+    expect(a.writes()).toEqual([]);
+    expect(a.window()).toContain("owner");
+  });
+  it("leaving does not wait for the news", async () => {
+    const a = await app({ "GET /api/stream": { status: 500 } });
+    const from = Date.now();
+    await a.enter("/exit");
+    expect(a.code()).toBe(0);
+    expect(Date.now() - from).toBeLessThan(500);
   });
 });

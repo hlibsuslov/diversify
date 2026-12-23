@@ -1,10 +1,11 @@
 import { Overview, Strategy, TransferRequest } from "@diversify/shared";
 import { z } from "zod";
-import { createClient, DiversifyApiError, parseBaseUrl, type DiversifyClient } from "../../client.ts";
+import { createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl, type DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
 import { createToolContext } from "../../tools.ts";
-import { parseArgs } from "../args.ts";
+import { holdsSecret, parseArgs } from "../args.ts";
 import { ConfigError } from "../../client.ts";
+import { grave, gravity } from "../consent.ts";
 import { resolveCredentials, type Credentials } from "../credentials.ts";
 import { EXIT, jsonText, usageError } from "../exit.ts";
 import { commandHelp } from "../help.ts";
@@ -13,7 +14,7 @@ import { commandOf, suggestion } from "../names.ts";
 import type { Command } from "../owner-commands.ts";
 import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
 import { writeText } from "../preview.ts";
-import { asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo } from "../run.ts";
+import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo } from "../run.ts";
 import { entriesFor, findEntry, splitLine, type Entry, type Hint, type Own } from "./catalogue.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
 import { follow } from "./news.ts";
@@ -108,8 +109,9 @@ class App {
   #draw(): void {
     const top = this.#stack.at(-1);
     if (!top) return;
-    const said = this.#said;
-    this.#said = [];
+    // Said while the other screen is up: kept for the first one.
+    const said = this.#screen.away ? [] : this.#said;
+    if (!this.#screen.away) this.#said = [];
     this.#screen.draw(top.widget.view(this.#screen.width, this.#screen.height), said);
   }
 
@@ -155,7 +157,13 @@ class App {
   }
 
   /** Work behind a spinner. Esc aborts its requests; what was already sent stays sent, and the error says so. */
-  async #busy<T>(what: string, work: (fetch_: typeof fetch) => Promise<T>, foot?: () => string[], keys?: (k: Key) => void, leave = false): Promise<T> {
+  async #busy<T>(
+    what: string,
+    work: (fetch_: typeof fetch, stop: AbortSignal) => Promise<T>,
+    foot?: () => string[],
+    keys?: (k: Key) => void,
+    leave = false,
+  ): Promise<T> {
     const stop = new AbortController();
     const real = this.#io.fetch ?? fetch;
     const fetch_ = ((url: string | URL, init?: RequestInit) =>
@@ -165,7 +173,7 @@ class App {
     this.#stack.push(entry);
     this.#draw();
     try {
-      const doing = work(fetch_);
+      const doing = work(fetch_, stop.signal);
       if (!leave) return await doing;
       // A read made elsewhere: it can't be stopped from here, only not waited for.
       const left = new Promise<never>((_, no) => stop.signal.addEventListener("abort", () => no(new GaveUp()), { once: true }));
@@ -180,13 +188,19 @@ class App {
   }
 
   get #asker(): Asker {
-    return { theme: this.#t, api: this.#api, show: (w) => this.#show(w), busy: (what, work) => this.#busy(what, () => work, undefined, undefined, true) };
+    return {
+      theme: this.#t,
+      api: this.#api,
+      show: (w) => this.#show(w),
+      busy: (what, work) => this.#busy(what, () => work, undefined, undefined, true),
+      readFile: this.#io.readFile,
+    };
   }
 
   // ---------- the engine ----------
 
-  #connect(): void {
-    this.#credentials = resolveCredentials({ ...this.#io.env, ...(this.#address && { DIVERSIFY_URL: this.#address }) }, this.#io.files);
+  #connect(forgiving = false): void {
+    this.#credentials = resolveCredentials({ ...this.#io.env, ...(this.#address && { DIVERSIFY_URL: this.#address }) }, this.#io.files, forgiving);
     this.#api = createClient(this.#credentials, this.#io.fetch);
     this.#state = { url: this.#credentials.baseUrl, who: null, problem: null };
     this.#names.clear();
@@ -204,9 +218,9 @@ class App {
         this.#connect();
       } catch (error) {
         if (!(error instanceof ConfigError)) throw error;
-        this.#entries = entriesFor(this.#commands, null);
+        // A damaged sign-in: said, then asked for again. Anything else wrong with the settings ends here.
+        this.#connect(true);
         this.#say(this.#t.bad(error.message));
-        return;
       }
       for (const w of this.#credentials.warnings) this.#say(this.#t.warn(w));
       const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? "off" : Promise.reject(e)));
@@ -363,6 +377,8 @@ class App {
       }),
     );
     if (how === null) return false;
+    if (how !== "address" && isInsecureRemote(baseUrl))
+      this.#say(t.warn(`${baseUrl} is plain http on a non-local host, so your sign-in travels unencrypted. Use https.`));
     if (how === "address") {
       await this.#askAddress();
       return true;
@@ -378,25 +394,20 @@ class App {
       } else {
         let page = "";
         let code = "";
-        let gone = false;
-        const wait = (ms: number) => this.#io.wait(ms);
         const { address, expiresAt } = await this.#busy(
           "Waiting for you to confirm it in the panel",
-          (f) => {
-            const watched = ((url: string | URL, init?: RequestInit) => {
-              gone ||= init?.signal?.aborted ?? false;
-              return f(url, init);
-            }) as typeof fetch;
+          (f, stop) => {
             return loginInPanel({
               baseUrl,
               name: this.#io.deviceName,
               files: this.#io.files,
-              fetch: watched,
-              wait,
-              cancelled: () => gone,
+              fetch: f,
+              // Esc does not wait for the next question to the engine.
+              wait: (ms) => Promise.race([this.#io.wait(ms), new Promise<void>((now) => stop.addEventListener("abort", () => now(), { once: true }))]),
+              cancelled: () => stop.aborted,
               show: (l) => {
-                page = l.url;
-                code = l.userCode;
+                page = safeText(l.url, 500);
+                code = safeText(l.userCode, 20);
               },
             });
           },
@@ -543,7 +554,7 @@ class App {
     const t = this.#t;
     const secrets = command.owner?.secrets ?? [];
     const { flags, args: typed } = await parseArgs(
-      words,
+      command.name === "api" ? apiWords(words) : words,
       command.inputSchema,
       { readFile: this.#io.readFile, readStdin: () => Promise.reject(usageError("There is no stdin here: use @file, or type it when asked.")) },
       { secrets, files: command.owner?.files ?? [] },
@@ -563,27 +574,29 @@ class App {
     }
     const person: Person = {
       agrees: async (q) => {
-        const body = consentBody(t, q, args, names, detail);
+        const body = consentBody(q, args, names, detail);
+        const fixed = gravity(q);
         if (q.phrase) {
           const said = await this.#show(
             question(t, {
               title: command.title,
-              body: [...body, "", `To go on, type: ${q.phrase}`],
+              body,
+              fixed: [...fixed, `To go on, type: ${q.phrase}`],
               tone: "warn",
               check: (v) => (v.trim() === q.phrase ? null : "Those are not the words."),
             }),
           );
           return said !== null;
         }
-        // Money starts at "No": an Enter too many must not send it.
         const answer = await this.#show(
           choice<boolean>(t, {
             title: command.title,
-            body: [...body, "", "Do it?"],
-            tone: q.level === "spend" ? "warn" : "accent",
-            at: q.level === "spend" ? 1 : 0,
+            body,
+            fixed: [...fixed, "Do it?"],
+            tone: grave(q) ? "warn" : "accent",
+            at: grave(q) ? 1 : 0,
             options: [
-              { label: "Yes", value: true },
+              { label: "Yes", value: true, agrees: true },
               { label: "No", value: false },
             ],
           }),
@@ -596,8 +609,8 @@ class App {
     const file = flags.out === null ? null : openNew(this.#io, flags.out);
     let result: ToolResult;
     try {
-      ({ result } = await this.#busy(command.annotations.readOnlyHint ? "Reading" : "Working", (f) =>
-        perform(command, args, { credentials: this.#credentials, fetch: f, agreed: flags.yes, person }),
+      ({ result } = await this.#busy(command.annotations.readOnlyHint ? "Reading" : "Working", (f, signal) =>
+        perform(command, args, { credentials: this.#credentials, fetch: f, agreed: flags.yes, person, signal }),
       ));
     } catch (error) {
       file?.discard();
@@ -606,7 +619,7 @@ class App {
     if (file) {
       file.save(`${jsonText(result.structuredContent, 2)}\n`);
       this.#answer(t.good, command.title, [`Saved to ${safeText(flags.out!, 300)}`], false);
-    } else if (command.owner?.reveals) {
+    } else if (command.owner?.reveals || (command.name === "api" && holdsSecret(result.structuredContent))) {
       await this.#page(command.title, safeLines(textOf(result)).split("\n"), true);
       this.#answer(t.good, command.title, ["Shown once. Nothing of it stays here."], false);
     } else this.#answer(t.good, command.title, flags.json ? jsonText(result.structuredContent, 2).split("\n") : this.#view(command, result));
@@ -631,7 +644,7 @@ class App {
     const known = asCliError(error instanceof Interrupted ? error.cause : error);
     if (known.info.kind === "auth") {
       this.#state = { ...this.#state, who: null, problem: "not signed in" };
-      if (await this.#login()) this.#followNews();
+      if (await this.#login()) await this.#start();
     } else if (known.info.code === "vault_locked" && this.#state.who?.kind === "owner") await this.#offerUnlock();
   }
 
@@ -640,9 +653,9 @@ class App {
     const known = asCliError(interrupted ? error.cause : error);
     const next = known.info.nextAction;
     // An interrupted read lost nothing; an interrupted change may have been made, and its error says what to do.
-    const unsure = interrupted && known.info.retryable === false && next !== null && /may have gone through/.test(next);
+    const unsure = interrupted && next !== null && (known.info.code === "not_ended" || (known.info.retryable === false && /may have gone through/.test(next)));
     const lines = interrupted
-      ? ["Interrupted.", ...(unsure ? [next] : [])]
+      ? ["Interrupted.", ...(unsure ? [...(known.info.code === "not_ended" ? [known.message] : []), next] : [])]
       : [forPeople(known.message), ...(next && !known.message.includes(next) ? [`Next: ${next}`] : [])];
     const quiet = known.exit === EXIT.consent || (interrupted && !unsure);
     this.#answer(
@@ -676,6 +689,10 @@ class App {
         return undefined;
       case "logout": {
         if (this.#credentials.source === "env") throw usageError("DIVERSIFY_API_KEY is set: there is no sign-in to end. Unset it in the shell.");
+        if (this.#plan) {
+          this.#answer(t.warn, "Sign out: not sent", [], false);
+          return undefined;
+        }
         this.#following?.abort();
         try {
           await this.#busy("Signing out", (f) => logout({ files: this.#io.files, fetch: f }, this.#credentials));

@@ -66,6 +66,8 @@ export interface OwnerExtras {
   adds: boolean;
   /** The answer is itself a secret: shown once, and not kept on the screen by the interactive mode. */
   reveals: boolean;
+  /** What the owner should know before agreeing. */
+  warning: string | null;
   /** Words to type instead of a plain yes. */
   phrase: ((args: Record<string, unknown>) => string | null) | null;
   /** The request as it would go out, without its secrets. */
@@ -97,6 +99,7 @@ interface Spec<S extends Shape> {
   files?: readonly (keyof S & string)[];
   adds?: boolean;
   reveals?: boolean;
+  warning?: string;
   phrase?: OwnerExtras["phrase"];
   body?: (args: z.output<z.ZodObject<S>>, ctx: ToolContext) => unknown;
   /** Said instead of the answer, where the answer says less. */
@@ -171,6 +174,7 @@ function command<S extends Shape>(spec: Spec<S>): Command {
       files: spec.files ?? [],
       adds: spec.adds ?? false,
       reveals: spec.reveals ?? false,
+      warning: spec.warning ?? null,
       phrase: spec.phrase ?? null,
       preview: async (args, ctx) => {
         const open = Object.fromEntries(Object.entries(args).filter(([k]) => !secrets.includes(k)));
@@ -428,6 +432,8 @@ export function ownerCommands(): Command[] {
       title: "Delete a wallet",
       route: "DELETE /api/wallets/:walletId",
       input: { walletId: idField("Wallet") },
+      // routes-trading.ts deletes the key without asking for the password.
+      warning: "Its private key is deleted too. Without a backup, or a recovery phrase that covers it, what the wallet holds is lost for good.",
       done: "Deleted.",
     }),
     command({
@@ -891,6 +897,7 @@ export function apiCommand(): Command {
       files: [],
       adds: true,
       reveals: false,
+      warning: null,
       phrase: null,
       preview: async (a) => build(a),
     },

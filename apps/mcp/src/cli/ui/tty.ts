@@ -48,8 +48,11 @@ export function openTty(env: Record<string, string | undefined>): { tty: Tty; cl
     // 2004: a paste comes as one piece, so a line break in it never presses Enter.
     stdout.write("\x1b[?2004h");
   };
+  let away = false;
   const close = () => {
-    stdout.write("\x1b[?2004l\x1b[?25h");
+    // Ended from outside while a secret was on the other screen: it goes with that screen.
+    stdout.write(`${away ? "\x1b[H\x1b[2J\x1b[?1049l" : ""}\x1b[?2004l\x1b[?25h`);
+    away = false;
     stdin.setRawMode(false);
     stdin.pause();
   };
@@ -63,7 +66,11 @@ export function openTty(env: Record<string, string | undefined>): { tty: Tty; cl
       close();
     },
     tty: {
-      write: (s) => stdout.write(s),
+      write: (s) => {
+        if (s.includes("\x1b[?1049h")) away = true;
+        if (s.includes("\x1b[?1049l")) away = false;
+        stdout.write(s);
+      },
       size: () => ({ columns: stdout.columns || 80, rows: stdout.rows || 24 }),
       onKey: (l) => {
         listeners.add(l);

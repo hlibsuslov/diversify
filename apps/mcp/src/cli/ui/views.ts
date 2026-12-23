@@ -1,4 +1,5 @@
 import { UNTRUSTED_NOTE, safeText, usd } from "../../format.ts";
+import { covered } from "../args.ts";
 import { spoken, words } from "./form.ts";
 import type { Who } from "../perform.ts";
 import type { Question } from "../perform.ts";
@@ -141,7 +142,7 @@ export function portfolioView(t: Theme, data: Record<string, unknown>, columns: 
       "",
       ...flow(
         [
-          `${t.bold(safeText(s.name, 40))} ${t.dim(s.chain)}`,
+          `${t.bold(safeText(s.name, 40))} ${t.dim(safeText(s.chain, 20))}`,
           known(s.currentValueUsd),
           s.pnlUsd === null ? "" : signed(t, s.pnlUsd) + pct,
           s.mode === "paper" ? t.dim("test") : "",
@@ -174,30 +175,27 @@ export function historyView(t: Theme, data: Record<string, unknown>, text: strin
 
 const plain = (v: unknown): string => (typeof v === "string" ? safeText(v, 2_000) : safeText(JSON.stringify(v) ?? "not set", 2_000));
 
-/** What the owner agrees to: what was asked for, then the request itself. Nothing is cut: an address is read to its end. */
-export function consentBody(t: Theme, q: Question, args: Record<string, unknown>, names: Record<string, string>, detail: string | null): string[] {
-  const own = Object.entries(args).filter(([k, v]) => v !== undefined && k !== "confirm" && k !== "idempotencyKey");
+/** What the owner agrees to: what was asked for, then the request itself. Nothing is cut, and no secret is in it, wherever it came from. */
+export function consentBody(q: Question, args: Record<string, unknown>, names: Record<string, string>, detail: string | null): string[] {
+  const secrets = q.command.owner?.secrets ?? [];
+  const own = Object.entries(covered(args) as Record<string, unknown>).filter(
+    ([k, v]) => v !== undefined && k !== "confirm" && k !== "idempotencyKey" && !secrets.includes(k),
+  );
   const label = (k: string) => words(k.replace(/Id$/, ""));
   const column = Math.max(0, ...own.map(([k]) => width(label(k))));
   const lines: string[] = [];
   if (q.write?.changes) {
+    const said = (field: string, v: unknown) => (v === undefined ? "not set" : spoken(field, v));
     lines.push(
       ...(q.write.changes.length === 0
         ? ["Nothing would change."]
-        : q.write.changes.map((c) => `${c.field}: ${plain(c.from)} -> ${c.reset ? "the engine's default" : plain(c.to)}`)),
+        : q.write.changes.map((c) => `${words(c.field)}: ${said(c.field, c.from)} -> ${c.reset ? "the engine's default" : said(c.field, c.to)}`)),
     );
   } else lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
   if (detail) lines.push("", ...detail.split("\n"));
   if (q.write)
     lines.push("", `Sends ${q.write.method} ${safeText(q.write.path, 300)}${q.write.body === undefined || q.write.changes ? "" : ` ${plain(q.write.body)}`}`);
-  if (q.level === "spend") {
-    lines.push("");
-    if (q.command.name === "set_trading_mode") lines.push("REAL MONEY: from now on the engine buys with it.");
-    else if (q.who === null) lines.push("This moves money, or lets it move.");
-    else if (q.who.tradingMode === "live") lines.push("REAL MONEY: live trading is on.");
-    else lines.push("Test mode: simulated, nothing real is sent.");
-  }
-  return lines.map((l) => (l.startsWith("REAL MONEY") ? t.bad(t.bold(l)) : l));
+  return lines;
 }
 
 export const SHORTCUTS: [string, string][] = [
@@ -206,6 +204,7 @@ export const SHORTCUTS: [string, string][] = [
   ["tab", "complete"],
   ["shift + tab", "plan mode: send nothing"],
   ["ctrl + o", "the last answer in full"],
+  ["pgdn, pgup", "the rest of a long question"],
   ["ctrl + r", "search what you typed"],
   ["↑ ↓", "earlier lines"],
   ["\\ + enter", "new line"],

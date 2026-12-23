@@ -145,7 +145,7 @@ export interface Performed {
 export async function perform(
   command: Command,
   given: Record<string, unknown>,
-  o: { credentials: Credentials; fetch?: typeof fetch | undefined; agreed: boolean; person: Person | null; who?: Who | null | undefined },
+  o: { credentials: Credentials; fetch?: typeof fetch | undefined; agreed: boolean; person: Person | null; who?: Who | null | undefined; signal?: AbortSignal },
 ): Promise<Performed> {
   const name = commandOf(command.name);
   const secrets = command.owner?.secrets ?? [];
@@ -184,6 +184,8 @@ export async function perform(
   const api = createClient(o.credentials, o.fetch);
   const needsRights = command.scope !== "read" || command.owner?.ownerOnly;
   const who = o.who !== undefined ? o.who : needsRights || level === "spend" ? await askWho(api) : null;
+  // Stopped while asking: nothing is asked or sent after that.
+  o.signal?.throwIfAborted();
   refuseAccess(command, who, o.credentials);
 
   if (!agreed) {
@@ -202,6 +204,7 @@ export async function perform(
   };
   for (const field of missing()) await ask(field);
 
+  o.signal?.throwIfAborted();
   const ctx = createToolContext(api);
   let result = await command.call(args, ctx);
   // Some changes need the master password only sometimes (raising a limit, ending a newer sign-in): the server says when.

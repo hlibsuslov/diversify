@@ -25,6 +25,10 @@ export interface View {
   cursor?: { row: number; col: number } | undefined;
 }
 
+/** The last guard: whatever a line is made of, only colours reach the terminal. */
+const coloursOnly = (line: string): string =>
+  line.replace(/(\x1b\[[\d;]*m)|[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, (_, colour: string | undefined) => colour ?? "");
+
 /**
  * What is said stays in the terminal's own scrollback; only the last lines (the prompt, a question) are redrawn in place. So the
  * transcript can be scrolled, searched and copied like any other output.
@@ -62,7 +66,7 @@ export class Screen {
   #paint(view: View): string {
     // The end of the view holds the prompt or the choice, so a small window loses the beginning.
     const over = Math.max(0, view.lines.length - (this.height - 1));
-    this.#shown = view.lines.slice(over).map((l) => cut(l, this.width));
+    this.#shown = view.lines.slice(over).map((l) => cut(coloursOnly(l), this.width));
     const last = this.#shown.length - 1;
     const row = view.cursor ? Math.max(0, view.cursor.row - over) : last;
     this.#at = Math.max(0, row);
@@ -82,9 +86,14 @@ export class Screen {
       this.#tty.write(`\x1b[?2026h\x1b[H\x1b[J${this.#paint(view)}\x1b[?2026l`);
       return;
     }
-    const above = said.map((l) => `${cut(l, this.width)}\r\n`).join("");
+    const above = said.map((l) => `${cut(coloursOnly(l), this.width)}\r\n`).join("");
     // 2026: the terminal shows the frame at once, without a half-drawn one in between. Others ignore it.
     this.#tty.write(`\x1b[?2026h\x1b[?25l${this.#home()}${above}${this.#paint(view)}\x1b[?2026l`);
+  }
+
+  /** Whether the other screen is up: what is said now has to wait for the first one. */
+  get away(): boolean {
+    return this.#other;
   }
 
   /** The other screen keeps nothing in the scrollback: for secrets and for reading long answers. */
@@ -111,5 +120,6 @@ export class Screen {
     this.#tty.write(`${this.#home()}\x1b[?25h`);
     this.#shown = [];
     this.#at = 0;
+    this.#frame = "";
   }
 }

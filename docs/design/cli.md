@@ -53,8 +53,11 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
 - `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
 - What a command needs is asked for, one thing at a time, from the schema: names instead of ids, percent instead of basis points, amounts in
   whole units. A command whose `id` can't be picked from a list fails a test.
-- Every change is shown before it is made, with the request itself. Money starts at "No", so one Enter too many sends nothing, and what was
-  typed before the question appeared does not answer it. Live trading takes the engine's phrase.
+- Every change is shown before it is made, with the request itself. Money, and what can't be undone, starts at "No", and what was typed before
+  the question appeared does not answer it. A question longer than the window scrolls: the trading mode stays in sight, and a yes counts only
+  once the end was shown. Live trading takes the engine's phrase.
+- A part of a rule is changed from what it is now: an object sent in part would set the rest of it back to the defaults.
+- Not asked for, only typed as JSON: a basket item's `alternatives` and other optional parts of a list's items.
 - Shift+Tab is plan mode: changes are worked out and shown, nothing is sent.
 - Deposits, buys and problems appear as they happen (`/news` turns that off).
 - A secret is shown on the other screen and leaves nothing in the scrollback. The history file keeps only lines that were accepted.
@@ -70,7 +73,7 @@ the table asks.
 | `none` | reads, dry runs, stopping, creating a strategy (it starts switched off) | runs | runs |
 | `confirm` | editing a basket, strategy or settings; switching on; deleting; closing | shows was -> will be, takes `yes` | needs `--yes`, else 3 |
 | `spend` | run now, fund, retry or release a buy, send, convert, withdraw, trade | the same, and says whether the money is real | needs `--yes`, else 3 |
-| phrase | live trading, closing a strategy | the phrase, typed | the phrase as an option; `--yes` is not enough, else 3 |
+| phrase | live trading, closing a strategy, repairing the books | the phrase, typed | the phrase as an option; `--yes` is not enough, else 3 |
 
 - `--yes` stands for the tool's own `confirm: true`: one consent, not two. `close-strategy` asks for its phrase instead.
 - `--dry-run` runs the tool against a client that reads and never writes: the first write is shown, not sent. The request is the one

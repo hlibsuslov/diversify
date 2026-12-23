@@ -1,5 +1,6 @@
 import { edit, EMPTY, layout, lineOf, type Line } from "./editor.ts";
 import type { Key, View } from "./screen.ts";
+import { REAL } from "../consent.ts";
 import { box, cut, width, wrap, type Theme } from "./text.ts";
 
 /** What owns the keys and the last lines of the screen until it answers. */
@@ -18,21 +19,55 @@ export interface Option<T> {
   label: string;
   note?: string | undefined;
   value: T;
+  /** A yes: taken only once the whole question was on the screen. */
+  agrees?: boolean;
 }
 
 interface Asked {
   title: string;
-  /** Said above the choice: wrapped, never cut. */
+  /** Said above the choice. Longer than the window, it scrolls (PgUp, PgDn). */
   body?: readonly string[] | undefined;
+  /** Always in sight, whatever the body's length: the trading mode, the question itself. */
+  fixed?: readonly string[] | undefined;
   tone?: "accent" | "warn" | undefined;
 }
 
-const MOST_BODY = 10;
+/** The body of a question in the room there is, and whether its end was seen. */
+function reader(t: Theme, body: readonly string[]) {
+  let top = 0;
+  let page = 1;
+  let read = false;
+  return {
+    /** Whether all of it was on the screen. */
+    done: () => read,
+    next: () => {
+      top += page;
+    },
+    key(k: Key): boolean {
+      if (k.name !== "pagedown" && k.name !== "pageup") return false;
+      top = Math.max(0, top + (k.name === "pagedown" ? page : -page));
+      return true;
+    },
+    lines(inner: number, room: number): string[] {
+      const all = body.flatMap((l) => wrap(l, inner));
+      if (all.length <= room) {
+        read = true;
+        return all;
+      }
+      page = Math.max(1, room - 1);
+      top = Math.min(top, all.length - page);
+      // In a window too small to show anything of it nothing was read.
+      if (room > 1 && top + page >= all.length) read = true;
+      return [...all.slice(top, top + page), t.warn(`lines ${top + 1}-${top + page} of ${all.length} · PgDn, PgUp`)];
+    },
+  };
+}
 
 /** The frame every question is asked in. */
 function framed(
   t: Theme,
   q: Asked,
+  body: ReturnType<typeof reader>,
   inside: (inner: number) => { lines: string[]; cursor?: { row: number; col: number } | undefined },
   foot: string,
   columns: number,
@@ -42,12 +77,14 @@ function framed(
   const inner = outer - 4;
   const paint = q.tone === "warn" ? t.warn : t.accent;
   const { lines, cursor } = inside(inner);
-  let body = (q.body ?? []).flatMap((l) => wrap(l, inner));
-  const room = Math.max(MOST_BODY, rows - lines.length - 8);
-  if (body.length > room) body = [...body.slice(0, room - 1), t.dim(`… ${body.length - room + 1} more lines, ctrl+o shows all`)];
-  const above = [...body, ...(body.length > 0 ? [""] : [])];
+  const feet = wrap(foot, columns - 2).map((l) => `  ${t.dim(l)}`);
+  const fixed = (q.fixed ?? []).flatMap((l) => wrap(l, inner).map((x) => (l.startsWith(REAL) ? t.bad(t.bold(x)) : x)));
+  const under = [...(fixed.length > 0 ? ["", ...fixed] : []), ""];
+  // The screen shows one line less than the window has; the frame takes two.
+  const said = body.lines(inner, rows - 1 - 2 - feet.length - lines.length - under.length);
+  const above = said.length > 0 ? [...said, ...under] : fixed.length > 0 ? [...fixed, ""] : [];
   return {
-    lines: [...box([...above, ...lines], outer, paint, t.bold(q.title)), ...wrap(foot, columns - 2).map((l) => `  ${t.dim(l)}`)],
+    lines: [...box([...above, ...lines], outer, paint, t.bold(q.title)), ...feet],
     cursor: cursor && { row: 1 + above.length + cursor.row, col: 2 + cursor.col },
   };
 }
@@ -56,6 +93,12 @@ function framed(
 export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; filter?: boolean; at?: number }): Widget<T | null> {
   let at = q.at ?? 0;
   let typed = EMPTY;
+  const body = reader(t, q.body ?? []);
+  const take = (o: Option<T>) => {
+    if (!o.agrees || body.done()) return done(o.value);
+    body.next();
+    return undefined;
+  };
   const shown = () => {
     const words = typed.text.toLowerCase().split(/\s+/).filter(Boolean);
     return q.options.filter((o) => words.every((w) => `${o.label} ${o.note ?? ""}`.toLowerCase().includes(w)));
@@ -66,6 +109,7 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
       framed(
         t,
         q,
+        body,
         (inner) => {
           const options = shown();
           at = Math.min(at, Math.max(0, options.length - 1));
@@ -92,12 +136,13 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
     key(k) {
       const options = shown();
       if (leaves(k)) return done(null);
-      if (k.name === "return") return options[at] ? done(options[at]!.value) : undefined;
+      if (k.name === "return") return options[at] ? take(options[at]!) : undefined;
+      if (body.key(k)) return undefined;
       if (k.name === "up" || (k.ctrl && k.name === "p")) at = (at + options.length - 1) % Math.max(1, options.length);
       else if (k.name === "down" || k.name === "tab" || (k.ctrl && k.name === "n")) at = (at + 1) % Math.max(1, options.length);
       else if (numbered && /^[1-9]$/.test(k.text)) {
         const picked = q.options[Number(k.text) - 1];
-        if (picked) return done(picked.value);
+        if (picked) return take(picked);
       } else if (q.filter) {
         typed = edit(typed, k) ?? typed;
         at = 0;
@@ -114,12 +159,14 @@ export function question(
 ): Widget<string | null> {
   let line: Line = lineOf(q.start ?? "");
   let wrong: string | null = null;
+  const body = reader(t, q.body ?? []);
   return {
     ahead: q.tone !== "warn",
     view: (columns, rows) =>
       framed(
         t,
         q,
+        body,
         (inner) => {
           const shown = q.secret
             ? { text: "•".repeat(Math.min(200, [...line.text].length)), at: Math.min(200, [...line.text.slice(0, line.at)].length) }
@@ -137,9 +184,14 @@ export function question(
     key(k) {
       if (leaves(k)) return done(null);
       if (k.name === "return" && !k.meta) {
+        if (q.tone === "warn" && !body.done()) {
+          body.next();
+          return undefined;
+        }
         wrong = q.check?.(line.text) ?? null;
         return wrong ? undefined : done(line.text);
       }
+      if (body.key(k)) return undefined;
       const next = edit(line, k);
       if (next) {
         // A pasted secret often ends with the line break it was copied with.

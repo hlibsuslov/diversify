@@ -1,5 +1,6 @@
-import { CLOSE_CONFIRMATION } from "@diversify/shared";
+import { CLOSE_CONFIRMATION, REPAIR_CONFIRMATION } from "@diversify/shared";
 import type { Command } from "./owner-commands.ts";
+import type { Question } from "./perform.ts";
 
 /**
  * none: runs at once. confirm: a "yes" in the terminal, or --yes. spend: the same, asked as what it is, with the trading mode: it moves
@@ -78,6 +79,29 @@ export function consentLevels(tool: Known): readonly Consent[] {
 /** The words some changes ask for instead of a yes, and the argument they go in: typing them is the consent, a --yes is not enough. */
 export function phraseFor(tool: Known, args: Args): { field: string; words: string } | null {
   if (tool.name === "close_strategy") return { field: "confirm", words: CLOSE_CONFIRMATION };
+  if (tool.name === "repair_books") return { field: "confirm", words: REPAIR_CONFIRMATION };
   const words = tool.owner?.phrase?.(args);
   return words ? { field: "confirmPhrase", words } : null;
 }
+
+/** How a line about real money begins: it stands out. */
+export const REAL = "REAL MONEY";
+
+/** What a change means for money, and what it can't bring back. Always in sight while it is asked. */
+export function gravity(q: Question): string[] {
+  const money =
+    q.level !== "spend"
+      ? []
+      : q.command.name === "set_trading_mode"
+        ? [`${REAL}: from now on the engine buys with it.`]
+        : q.who === null
+          ? ["This moves money, or lets it move."]
+          : q.who.tradingMode === "live"
+            ? [`${REAL}: live trading is on.`]
+            : ["Test mode: simulated, nothing real is sent."];
+  return [...(q.command.owner?.warning ? [q.command.owner.warning] : []), ...money];
+}
+
+/** What can't be undone, or moves money, starts at "No": one Enter too many must not do it. */
+export const grave = (q: Question): boolean =>
+  q.level === "spend" || q.write?.method === "DELETE" || /^(delete|remove|revoke|disconnect|close|cancel|restore|end)_/.test(q.command.name);

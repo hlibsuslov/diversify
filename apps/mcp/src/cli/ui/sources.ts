@@ -1,4 +1,4 @@
-import { AddressBookEntry, Balance, BridgeOp, ChainStatus, formatUnits, Strategy, Token, TransferRequest, Wallet } from "@diversify/shared";
+import { AddressBookEntry, Balance, BridgeOp, ChainStatus, formatUnits, Token, TransferRequest, Wallet } from "@diversify/shared";
 import { z } from "zod";
 import type { DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
@@ -36,10 +36,13 @@ const list =
   async (api) =>
     rows(await api.get(path, z.unknown())).map((r) => ({ value: id(r), label: one(name(r)), note: one(note(r), 100), ...more(r) }));
 
+/** What picking a strategy needs of it. */
+const Named = z.looseObject({ id: z.string(), name: z.string(), enabled: z.boolean(), walletId: z.string() });
+
 export const wallets: Load = async (api) =>
   (await api.get("/api/wallets", z.array(Wallet))).map((w) => ({ value: w.id, label: one(w.label), note: `${w.chain} ${one(w.address, 64)}` }));
 const strategies: Load = async (api) =>
-  (await api.get("/api/strategies", z.array(Strategy))).map((s) => ({ value: s.id, label: one(s.name), note: s.enabled ? "on" : "off" }));
+  (await api.get("/api/strategies", z.array(Named))).map((s) => ({ value: s.id, label: one(s.name), note: s.enabled ? "on" : "off" }));
 const baskets = list(
   "/api/baskets",
   (b) => b.name,
@@ -81,25 +84,50 @@ const chains: Load = async (api) =>
     .filter((c) => c.enabled)
     .map((c) => ({ value: c.key, label: c.key, note: c.name }));
 
+/** The wallet a command is about: named, or its strategy's. */
+async function walletOf(api: DiversifyClient, args: Record<string, unknown>): Promise<string | null> {
+  if (typeof args.walletId === "string") return args.walletId;
+  if (typeof args.strategyId !== "string") return null;
+  return (await api.get("/api/strategies", z.array(Named))).find((s) => s.id === args.strategyId)?.walletId ?? null;
+}
+
+/** The decimals of an asset on that wallet, or null when they are not known. */
+export async function decimalsOf(api: DiversifyClient, args: Record<string, unknown>): Promise<number | null> {
+  const walletId = await walletOf(api, args);
+  if (walletId === null) return null;
+  const held = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
+  return held.find((b) => sameAddress(b.asset, String(args.asset)))?.decimals ?? null;
+}
+
+/** Hex addresses are the same in any case; those of Solana are not. */
+export const sameAddress = (a: string, b: string): boolean => a === b || (a.startsWith("0x") && a.toLowerCase() === b.toLowerCase());
+
 /** The assets of the wallet chosen before. */
 const holdings: Load = async (api, args) => {
-  if (typeof args.walletId !== "string") return [];
-  const held = await api.get(`/api/wallets/${encodeURIComponent(args.walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
+  const walletId = await walletOf(api, args);
+  if (walletId === null) return [];
+  const held = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
   return held
     .filter((b) => b.amount !== "0")
     .map((b) => ({
       value: b.asset,
       label: one(b.symbol ?? b.asset),
-      note: `holds ${b.decimals === null ? b.amount : formatUnits(BigInt(b.amount), b.decimals)}${b.usdValue === null ? "" : `, $${b.usdValue.toFixed(2)}`}`,
+      // Two tokens can share a symbol: the address tells them apart.
+      note: `holds ${b.decimals === null ? b.amount : formatUnits(BigInt(b.amount), b.decimals)}${b.usdValue === null ? "" : `, $${b.usdValue.toFixed(2)}`}${b.asset === "native" ? "" : `, ${one(b.asset, 64)}`}`,
     }));
 };
-/** Where a withdrawal may go without asking for the password. */
-const recipients: Load = async (api) =>
-  (await api.get("/api/address-book", z.array(AddressBookEntry))).map((a) => ({
-    value: a.address,
-    label: one(a.label),
-    note: `${a.chain} ${one(a.address, 64)}`,
-  }));
+/** Where a withdrawal may go without asking for the password: saved addresses and own wallets, on the sending wallet's chain. */
+const recipients: Load = async (api, args) => {
+  const [book, own] = await Promise.all([api.get("/api/address-book", z.array(AddressBookEntry)), api.get("/api/wallets", z.array(Wallet))]);
+  const from = own.find((w) => w.id === args.walletId);
+  const here = (x: { chain: string }) => from === undefined || x.chain === from.chain;
+  return [
+    ...book.filter(here).map((a) => ({ value: a.address, label: one(a.label), note: `${a.chain} ${one(a.address, 64)}` })),
+    ...own
+      .filter((w) => here(w) && w.id !== args.walletId)
+      .map((w) => ({ value: w.address, label: one(w.label), note: `your wallet, ${w.chain} ${one(w.address, 64)}` })),
+  ];
+};
 
 const FIELDS: Record<string, Load> = {
   strategyId: strategies,
@@ -122,7 +150,8 @@ const HELD: Record<string, readonly string[]> = {
   estimate_withdrawal: ["asset"],
   trade: ["assetIn"],
   quote_swap: ["assetIn"],
-  fund_strategy: [],
+  fund_strategy: ["asset"],
+  prepare_run: ["asset"],
   preview_send: ["asset"],
 };
 const providers = list(

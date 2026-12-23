@@ -53,7 +53,7 @@ export function newsOf(raw: unknown, seen: Set<string>): News | null {
       // Money of a strategy's own coming from its other chain is not a deposit.
       if (e.deposit.lane || !once(e.deposit.id)) return null;
       return {
-        line: `Deposit${worth(e.deposit.usdValue)}${e.deposit.symbol ? ` in ${safeText(e.deposit.symbol, 20)}` : ""} on ${e.deposit.chain}${e.deposit.simulated ? " (test)" : ""}`,
+        line: `Deposit${worth(e.deposit.usdValue)}${e.deposit.symbol ? ` in ${safeText(e.deposit.symbol, 20)}` : ""} on ${safeText(e.deposit.chain, 20)}${e.deposit.simulated ? " (test)" : ""}`,
         tone: "good",
       };
     case "execution": {
@@ -64,7 +64,7 @@ export function newsOf(raw: unknown, seen: Set<string>): News | null {
       const what = x.kind === "auto_buy" || x.kind === "manual_buy" ? "Buy" : safeText(x.kind.replaceAll("_", " "), 30);
       const how = x.status === "confirmed" ? "done" : x.status === "held" ? "waits for you" : `failed${x.error ? `: ${safeText(x.error, 120)}` : ""}`;
       return {
-        line: `${what}${worth(x.usdValue)} on ${x.chain} ${how}${x.mode === "paper" ? " (test)" : ""}`,
+        line: `${what}${worth(x.usdValue)} on ${safeText(x.chain, 20)} ${how}${x.mode === "paper" ? " (test)" : ""}`,
         tone: x.status === "confirmed" ? "good" : "bad",
       };
     }
@@ -113,6 +113,7 @@ export async function follow(config: ClientConfig, o: { fetch: typeof fetch; sig
     } catch {
       // Down or restarting: tried again below.
     }
+    if (o.signal.aborted) return;
     await new Promise<void>((next) => {
       const timer = setTimeout(next, wait);
       o.signal.addEventListener("abort", () => (clearTimeout(timer), next()), { once: true });

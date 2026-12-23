@@ -1,12 +1,13 @@
-import { Wallet } from "@diversify/shared";
+import { formatUnits, Wallet } from "@diversify/shared";
 import { z } from "zod";
 import type { DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
+import { toBaseUnits, ToolError } from "../../toolkit.ts";
 import { fieldsOf, type Field } from "../args.ts";
 import { phraseFor } from "../consent.ts";
 import { isAutoConfirm, short } from "../help.ts";
 import type { Command } from "../owner-commands.ts";
-import { findTokens, isToken, sourceOf, type Choice } from "./sources.ts";
+import { decimalsOf, findTokens, isToken, sameAddress, sourceOf, type Choice } from "./sources.ts";
 import { choice, question, type Option, type Widget } from "./widgets.ts";
 import type { Theme } from "./text.ts";
 
@@ -19,6 +20,7 @@ export interface Asker {
   show<T>(widget: Widget<T>): Promise<T>;
   /** Runs something slow behind a spinner. */
   busy<T>(what: string, work: Promise<T>): Promise<T>;
+  readFile(path: string): string;
 }
 
 type Json = {
@@ -34,8 +36,10 @@ type Json = {
 };
 
 /** percentBps -> "percent": people are asked in percent and never see basis points. */
+const isShare = (field: string): boolean => /(?:Bps|^bps)$/.test(field);
 export const words = (field: string): string =>
   field
+    .replace(/^bps$/, "share")
     .replace(/Bps$/, "")
     .replace(/_/g, " ")
     .replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
@@ -56,6 +60,43 @@ export interface Completed {
   detail: string | null;
 }
 
+/** Not required by the schema, and still nothing to answer without it. */
+const ASKED_TOO: Record<string, string> = { recommend_asset_placement: "query" };
+
+/** What a change starts from: an object given in part would set the rest of it back to the defaults. */
+async function currentOf(ui: Asker, command: Command, args: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  const one = z.looseObject({});
+  const among = async (path: string, id: unknown) => (await ui.busy("Reading", ui.api.get(path, z.array(one)))).find((x) => x.id === id) ?? null;
+  if (command.name === "update_strategy") return among("/api/strategies", args.strategyId);
+  if (command.name === "update_basket") return among("/api/baskets", args.basketId);
+  if (command.name === "update_settings") return ui.busy("Reading", ui.api.get("/api/settings", one));
+  return null;
+}
+
+/** Of a value the engine gave, what the schema takes back. */
+function known(schema: Json, value: unknown): unknown {
+  if (Array.isArray(value)) return schema.items ? value.map((v) => known(schema.items!, v)) : value;
+  if (typeof value !== "object" || value === null || !schema.properties) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([k, v]) => k in schema.properties! && v !== null && v !== undefined)
+      .map(([k, v]) => [k, known(schema.properties![k]!, v)]),
+  );
+}
+
+/** A check of one piece of a value, as its schema has it. */
+function checkOf(schema: Json, share: boolean): (v: unknown) => string | null {
+  const parsed = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+  return (value) => {
+    const r = parsed.safeParse(value);
+    return r.success ? null : issues(r.error, share);
+  };
+}
+const issues = (error: z.ZodError, share: boolean): string => {
+  const said = error.issues.map((i) => [i.path.join("."), i.message].filter(Boolean).join(": ")).join("; ");
+  return share ? said.replace(/\d+/g, (n) => `${Number(n) / 100}%`) : said;
+};
+
 /** The missing arguments of a command, asked for one by one. What was typed already is kept; secrets are asked for later, once agreed. */
 export async function complete(ui: Asker, command: Command, given: Record<string, unknown>): Promise<Completed> {
   const args = { ...given };
@@ -66,8 +107,12 @@ export async function complete(ui: Asker, command: Command, given: Record<string
   const fields = fieldsOf(command.inputSchema).filter(
     (f) => !secrets.includes(f.name) && !isAutoConfirm(f) && phraseFor(command, { ...args, [f.name]: undefined })?.field !== f.name,
   );
+  let current: Record<string, unknown> | null = null;
   const ask = async (f: Field) => {
-    const picked = await askField(ui, command, f, json.properties![f.name]!, args);
+    const chain = args.chain ?? current?.chain ?? (command.name === "create_bridge" ? await chainOf(ui, { walletId: args.destWalletId }) : undefined);
+    const picked = await askField(ui, command, f, json.properties![f.name]!, { ...args, ...(chain !== undefined && { chain }) }, current?.[f.name]);
+    // Nothing of it was chosen: it stays as it is.
+    if (picked.value === undefined) return;
     args[f.name] = picked.value;
     if (picked.label && picked.label !== picked.value) names[f.name] = [picked.label, picked.note].filter(Boolean).join(", ");
     for (const [name, value] of Object.entries(picked.also ?? {})) if (name in command.inputSchema && args[name] === undefined) args[name] = value;
@@ -77,20 +122,25 @@ export async function complete(ui: Asker, command: Command, given: Record<string
   const amount = "amountBaseUnits" in command.inputSchema ? fields.find((f) => f.name === "amount") : undefined;
   for (const f of fields) {
     if (args[f.name] !== undefined || (f === amount && args.amountBaseUnits !== undefined)) continue;
-    if (f.required || f === amount) await ask(f);
+    if (f.required || f === amount || ASKED_TOO[command.name] === f.name) await ask(f);
   }
 
   // An address outside the book needs a name and the owner's password.
   if (command.name === "withdraw" && args.newAddress === undefined) {
     const known = await ui.busy("Reading the address book", sourceOf(command, "to")!(ui.api, args));
-    if (!known.some((c) => String(c.value).toLowerCase() === String(args.to).toLowerCase())) args.newAddress = true;
+    if (!known.some((c) => sameAddress(String(c.value), String(args.to)))) args.newAddress = true;
   }
   if (command.name === "withdraw" && args.newAddress === true && args.saveAs === undefined) await ask(fields.find((f) => f.name === "saveAs")!);
   if (!command.annotations.readOnlyHint) {
     const rest = () =>
-      fields.filter((f) => !f.required && args[f.name] === undefined && !["amount", "amountBaseUnits", "idempotencyKey", "confirm"].includes(f.name));
+      fields.filter(
+        (f) =>
+          !f.required && args[f.name] === undefined && !["amount", "amountBaseUnits", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
+      );
     // Only when nothing optional was typed: whoever typed options knows them.
     let more = rest().length > 0 && !fields.some((f) => !f.required && f !== amount && given[f.name] !== undefined);
+    if (more) current = await currentOf(ui, command, args);
+    const now = (f: Field) => (current?.[f.name] === undefined || current[f.name] === null ? "" : `now ${short(spoken(f.name, current[f.name]), 60)}. `);
     while (more && rest().length > 0) {
       const next = await ui.show(
         choice<Field | "go">(ui.theme, {
@@ -99,7 +149,7 @@ export async function complete(ui: Asker, command: Command, given: Record<string
           filter: rest().length > 8,
           options: [
             { label: "Continue", value: "go" },
-            ...rest().map((f) => ({ label: capital(words(f.name)), note: f.description === f.name ? "" : short(f.description, 120), value: f })),
+            ...rest().map((f) => ({ label: capital(words(f.name)), note: now(f) + (f.description === f.name ? "" : short(f.description, 120)), value: f })),
           ],
         }),
       );
@@ -111,19 +161,17 @@ export async function complete(ui: Asker, command: Command, given: Record<string
   return { args, names, detail };
 }
 
-async function askField(ui: Asker, command: Command, f: Field, schema: Json, args: Record<string, unknown>): Promise<Choice> {
+async function askField(ui: Asker, command: Command, f: Field, schema: Json, args: Record<string, unknown>, now?: unknown): Promise<Choice> {
   const check = (value: unknown): string | null => {
     const parsed = command.inputSchema[f.name]!.safeParse(value);
-    if (parsed.success) return null;
-    const said = parsed.error.issues.map((i) => [i.path.join("."), i.message].filter(Boolean).join(": ")).join("; ");
-    return about.share ? said.replace(/\d+/g, (n) => `${Number(n) / 100}%`) : said;
+    return parsed.success ? null : issues(parsed.error, about.share);
   };
   const source = sourceOf(command, f.name);
   // "Id as returned by the list tools" says nothing next to a list of names.
   const about = {
-    share: /Bps$/.test(f.name),
+    share: isShare(f.name),
     title: `${command.title}: ${words(f.name.replace(/Id$/, ""))}`,
-    body: /Bps$/.test(f.name)
+    body: isShare(f.name)
       ? [IN_PERCENT]
       : f.description === f.name || (source && /[iI]d$/.test(f.name))
         ? []
@@ -141,8 +189,56 @@ async function askField(ui: Asker, command: Command, f: Field, schema: Json, arg
       if (!isToken(command, f.name)) return { value: await typed(ui, about, schema, check), label: "" };
     }
   }
+  // A whole backup, not its parts.
+  if (command.name === "restore_vault" && f.name === "backup") return { value: await askFile(ui, about.title, check), label: "" };
+  if (f.name === "amount" && !("amountBaseUnits" in command.inputSchema) && typeof args.asset === "string") {
+    const decimals = await ui.busy("Reading", decimalsOf(ui.api, args));
+    if (decimals !== null) return askAmount(ui, about.title, decimals, check);
+  }
   if (isToken(command, f.name)) return askToken(ui, about, typeof args.chain === "string" ? args.chain : await chainOf(ui, args), check);
-  return { value: await askValue(ui, command, schema, about, check, args), label: "" };
+  return { value: await askValue(ui, command, schema, about, check, args, now), label: "" };
+}
+
+/** An amount the engine takes in base units, typed in whole ones: 5 must not become 0.000005. */
+async function askAmount(ui: Asker, title: string, decimals: number, check: (v: unknown) => string | null): Promise<Choice> {
+  const read = (text: string) =>
+    text.trim() === "max" ? "max" : toBaseUnits({ amount: text.trim() }, { decimals } as Parameters<typeof toBaseUnits>[1], "it");
+  const text = await ui.show(
+    question(ui.theme, {
+      title,
+      body: ["In whole units, for example 0.25, or max for all there is."],
+      check: (v) => {
+        try {
+          return check(read(v));
+        } catch (error) {
+          if (error instanceof ToolError) return error.message;
+          throw error;
+        }
+      },
+    }),
+  );
+  if (text === null) throw new GaveUp();
+  const value = read(text);
+  return { value, label: value === "max" ? "all there is" : formatUnits(BigInt(value), decimals) };
+}
+
+async function askFile(ui: Asker, title: string, check: (v: unknown) => string | null): Promise<unknown> {
+  const read = (path: string): unknown => JSON.parse(ui.readFile(path.trim().replace(/^@/, "")));
+  const path = await ui.show(
+    question(ui.theme, {
+      title,
+      hint: "the path of the file",
+      check: (v) => {
+        try {
+          return check(read(v)) === null ? null : "This is not such a file.";
+        } catch {
+          return "Can't read this file.";
+        }
+      },
+    }),
+  );
+  if (path === null) throw new GaveUp();
+  return read(path);
 }
 
 async function chainOf(ui: Asker, args: Record<string, unknown>): Promise<string | undefined> {
@@ -153,7 +249,7 @@ async function chainOf(ui: Asker, args: Record<string, unknown>): Promise<string
 
 /** A value in words: a share in percent, an object as its parts. */
 export function spoken(field: string, value: unknown): string {
-  if (typeof value === "number" && /Bps$/.test(field)) return `${value / 100}%`;
+  if (typeof value === "number" && isShare(field)) return `${value / 100}%`;
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (Array.isArray(value)) return value.map((v) => spoken(field, v)).join("; ");
   if (typeof value === "object" && value !== null)
@@ -166,11 +262,20 @@ export function spoken(field: string, value: unknown): string {
 /** The descriptions of these fields speak of basis points; 50 typed for 0.5% would be a hundred times too much. */
 const IN_PERCENT = "In percent: 0.5 is half a percent.";
 
+/** The variant a value is, by the same word. */
+const tagIn = (schema: Json, value: unknown): string | null => {
+  const [name] = Object.entries(schema.properties ?? {}).find(([, p]) => typeof p.const === "string") ?? [];
+  const tag = name && typeof value === "object" && value !== null ? (value as Record<string, unknown>)[name] : undefined;
+  return typeof tag === "string" ? words(tag) : null;
+};
+
 interface About {
   title: string;
   body: string[];
   /** The value is a share, stored in hundredths of a percent. */
   share?: boolean;
+  /** One of a list. */
+  item?: boolean;
 }
 
 /** A token by its name: the address is picked from the catalog, not typed. */
@@ -205,6 +310,7 @@ async function askValue(
   about: About,
   check: (v: unknown) => string | null,
   args: Record<string, unknown>,
+  now?: unknown,
 ): Promise<unknown> {
   const pick = async <T>(options: Option<T>[]): Promise<T> => {
     const picked = await ui.show(
@@ -223,9 +329,12 @@ async function askValue(
     ]);
   }
   if (variants.length > 1) {
+    const listed = variants.flatMap((v) => v.enum ?? (v.const !== undefined ? [v.const] : v.type === "null" ? [null] : []));
+    if (variants.every((v) => v.enum || v.const !== undefined || v.type === "null"))
+      return pick(listed.map((v) => ({ label: v === null ? "None" : words(String(v)), value: v })));
     if (variants.every((v) => v.type === "object" && tagOf(v))) {
       const variant = await pick(variants.map((v) => ({ label: capital(tagOf(v)!), value: v })));
-      return askValue(ui, command, variant, about, () => null, args);
+      return askValue(ui, command, variant, about, checkOf(variant, false), args, tagOf(variant) === tagIn(variant, now) ? now : undefined);
     }
     const plain = variants.filter((v) => v.type !== "null");
     if (plain.length === 1) {
@@ -235,26 +344,60 @@ async function askValue(
           { label: "Set it", value: false },
           { label: "None", value: true },
         ]));
-      return none ? null : askValue(ui, command, plain[0]!, about, check, args);
+      return none ? null : askValue(ui, command, plain[0]!, about, check, args, now);
     }
     return typed(ui, about, schema, check);
   }
   if (schema.type === "object" && schema.properties) {
-    const out: Record<string, unknown> = {};
-    for (const [name, part] of Object.entries(schema.properties)) {
-      if (!schema.required?.includes(name)) continue;
+    const parts = schema.properties;
+    const out = (typeof now === "object" && now !== null && !Array.isArray(now) ? known(schema, now) : {}) as Record<string, unknown>;
+    const piece = async (name: string, part: Json) => {
       if (name === "token") {
         const token = await askToken(ui, partOf(about, name, part), typeof args.chain === "string" ? args.chain : undefined, () => null);
         out.token = token.value;
         // Found on another chain than the rest: said, or the engine would look for this address on the wrong one.
         const chain = token.also?.chain;
-        if ("chain" in schema.properties && typeof chain === "string" && chain !== args.chain) out.chain = chain;
-      } else out[name] = await askPart(ui, command, name, part, about, { ...args, ...out });
+        if ("chain" in parts && typeof chain === "string" && chain !== args.chain) out.chain = chain;
+        return;
+      }
+      const value = await askPart(ui, command, name, part, about, { ...args, ...out });
+      if (value !== undefined) out[name] = value;
+    };
+    for (const [name, part] of Object.entries(parts)) {
+      if (!schema.required?.includes(name) || out[name] !== undefined) continue;
+      await piece(name, part);
     }
+    // The parts that may be left out. Those of a list's items are for --args: a menu after every token would be too much.
+    const problem = () => (Object.keys(out).length > 0 ? check(out) : null);
+    const optional = () =>
+      Object.keys(parts).filter((n) => parts[n]!.const === undefined && (now !== undefined || problem() !== null || !schema.required?.includes(n)));
+    while (!about.item && optional().length > 0) {
+      const wrong = problem();
+      const next = await ui.show(
+        choice<string>(ui.theme, {
+          title: about.title,
+          body: wrong ? [`Not complete yet: ${wrong}`] : [],
+          filter: optional().length > 8,
+          options: [
+            { label: "Continue", value: "" },
+            ...optional().map((n) => ({
+              label: capital(words(n)),
+              note: out[n] === undefined ? short(parts[n]!.description ?? "", 120) : `now ${short(spoken(n, out[n]), 80)}`,
+              value: n,
+            })),
+          ],
+        }),
+      );
+      if (next === null) throw new GaveUp();
+      if (next !== "") await piece(next, parts[next]!);
+      else if (!wrong) break;
+    }
+    // Nothing chosen: not an empty object, which would mean "all of it back to the defaults".
+    if (Object.keys(out).length === 0) return undefined;
     return out;
   }
   if (schema.type === "array" && schema.items) {
-    const out: unknown[] = [];
+    const out: unknown[] = Array.isArray(now) ? (known(schema, now) as unknown[]) : [];
     for (;;) {
       const said = out.map((v, i) => `${i + 1}. ${spoken("", v)}`);
       const wrong = out.length > 0 ? check(out) : null;
@@ -281,16 +424,16 @@ async function askValue(
           continue;
         }
       }
-      out.push(await askPart(ui, command, "", schema.items, { title: `${about.title} ${out.length + 1}`, body: about.body }, args));
+      out.push(await askPart(ui, command, "", schema.items, { title: `${about.title} ${out.length + 1}`, body: about.body, item: true }, args));
     }
   }
   return typed(ui, about, schema, check);
 }
 
 const partOf = (about: About, name: string, part: Json): About => ({
-  share: /Bps$/.test(name),
+  share: isShare(name),
   title: name ? `${about.title}: ${words(name)}` : about.title,
-  body: /Bps$/.test(name) ? [IN_PERCENT] : part.description ? [short(part.description, 200)] : about.body,
+  body: isShare(name) ? [IN_PERCENT] : part.description ? [short(part.description, 200)] : about.body,
 });
 
 async function askPart(ui: Asker, command: Command, name: string, part: Json, about: About, args: Record<string, unknown>): Promise<unknown> {
@@ -307,7 +450,7 @@ async function askPart(ui: Asker, command: Command, name: string, part: Json, ab
       return picked.value;
     }
   }
-  return askValue(ui, command, part, inner, () => null, args);
+  return askValue(ui, command, part, inner, checkOf(part, inner.share ?? false), args);
 }
 
 /** One line of text, read as what the schema takes. */
