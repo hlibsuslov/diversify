@@ -436,7 +436,7 @@ export interface PreviewDeps {
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
   adapter: BridgeAdapter;
-  /** A wallet's free money (api/residuals.ts). */
+  /** A wallet's free money (engine/residuals.ts). */
   residuals(wallet: WalletRow): Promise<WalletResiduals>;
   now?: () => Date;
 }

@@ -6,7 +6,7 @@ import exceptions from "./exceptions.json" with { type: "json" };
 
 /**
  * What keeps the code from growing back together (docs/design/refactoring.md). Every exception is in exceptions.json, and the list only
- * gets shorter: a test fails when an exception grew and when it is no longer needed.
+ * gets shorter: a test fails when an exception grew and when it is no longer needed. An old long function may get shorter without a word.
  */
 
 const ROOT = join(import.meta.dirname, "../../../..");
@@ -59,13 +59,14 @@ const importsOf = (path: string): string[] =>
 
 describe("the layers of the server", () => {
   const BELOW: Record<string, string[]> = {
-    lib: ["engine", "api"],
-    chains: ["engine", "api"],
-    db: ["engine", "api"],
-    tokens: ["engine", "api"],
-    market: ["engine", "api"],
-    vault: ["engine", "api"],
-    engine: ["api"],
+    lib: ["engine", "api", "notify", "app.ts"],
+    chains: ["engine", "api", "notify", "app.ts"],
+    db: ["engine", "api", "notify", "app.ts"],
+    tokens: ["engine", "api", "notify", "app.ts"],
+    market: ["engine", "api", "notify", "app.ts"],
+    vault: ["engine", "api", "notify", "app.ts"],
+    // Several of its files take the type of App.
+    engine: ["api", "notify"],
   };
 
   it("know nothing of the ones above them", () => {
@@ -82,10 +83,14 @@ describe("the layers of the server", () => {
 describe("signing and sending", () => {
   it("happen only where every check before them is", () => {
     const calls: Record<string, number> = {};
+    // Whatever they are called on, but for the engine's own `this.broadcast()`, which makes the call counted here.
+    const CALL =
+      /(?<!\bthis)\s*(?:\.|\[")(sign|broadcast|withSecret|signTransaction|sendTransaction|sendRawTransaction)(?:"\])?\(|(?<![\w.])(signTransaction)\(/g;
     for (const path of serverFiles)
-      for (const m of source(path).matchAll(/(\w+)\)?!?\??\.(sign|broadcast)\(/g)) {
-        if (m[1] === "this") continue; // the engine's own broadcast(), which makes the call counted here
-        const key = `${path.slice(SERVER.length)} ${m[2]}`;
+      for (const m of source(path)
+        .replace(/^\s*(?:\/?\*|\/\/).*$/gm, "")
+        .matchAll(CALL)) {
+        const key = `${path.slice(SERVER.length)} ${m[1] ?? m[2]}`;
         calls[key] = (calls[key] ?? 0) + 1;
       }
     expect(calls).toEqual(exceptions.signing);
@@ -101,7 +106,18 @@ describe("functions", () => {
 
   it(`are not longer than ${MAX_LINES} lines, a component of the panel ${MAX_COMPONENT_LINES}`, () => {
     const limit = (path: string, name: string) => (path.endsWith(".tsx") && /^[A-Z]/.test(name) ? MAX_COMPONENT_LINES : MAX_LINES);
-    const long = over("noExcessiveLinesPerFunction", /\((\d+)\)/, limit).map((f) => `${f.path} ${f.name}`);
-    expect(long.sort(), "split a new function; remove the line of an old one that got short enough").toEqual(exceptions.long);
+    const long = over("noExcessiveLinesPerFunction", /\((\d+)\)/, limit);
+    const listed: Record<string, number> = exceptions.long;
+    const now = Object.fromEntries(long.map((f) => [`${f.path} ${f.name}`, f.value]));
+    const longer = Object.keys(now).filter((name) => now[name]! > (listed[name] ?? 0));
+    expect(longer, "new or longer than before: split it").toEqual([]);
+    const needless = Object.keys(listed).filter((name) => !(name in now));
+    expect(needless, "short enough now: remove its line").toEqual([]);
+  });
+
+  it("are measured, not excused", () => {
+    const RULES = /biome-ignore(?:-\w+)? lint(?:\/(?:complexity|suspicious|nursery))?(?:\/(?:noExcessive\w+|noImportCycles|noFloatingPromises))?\s*:/;
+    const excused = globSync(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"], { cwd: ROOT }).filter((path) => RULES.test(source(path)));
+    expect(excused).toEqual([]);
   });
 });

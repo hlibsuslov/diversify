@@ -108,7 +108,7 @@ Median of three runs on a 4-core cloud machine, 2026-12-23. The spread is what t
 
 | What | Before | After |
 |---|---|---|
-| `noImportCycles` warnings, server / panel | 84 / 8 | 0 / 0, an error from now on |
+| `noImportCycles` warnings, server / panel | 84 / 8 | 0 / 0, an error from now on (types don't count: `import type` of `App` still points up from `engine`) |
 | Files of the lower layers that import `engine` | 7 | 0 |
 | Panel components and exports nobody uses | 6 and 32 | 0 |
 | Unused dependencies | `next-themes` | none |
@@ -134,12 +134,13 @@ its `exceptions.json`:
 
 | Rule | Exceptions today |
 |---|---|
-| `lib`, `chains`, `db`, `tokens`, `market`, `vault` import neither `engine` nor `api`; `engine` doesn't import `api` | none |
-| `sign` and `broadcast` are called in `executor.ts` (two and one) and `bridge.ts` (one and one) | |
+| `lib`, `chains`, `db`, `tokens`, `market`, `vault` import neither `engine`, `api`, `notify` nor `app.ts`; `engine` imports neither `api` nor `notify` | none |
+| `sign` and `broadcast` are called in `executor.ts` (two and one) and `bridge.ts` (one and one); a key is opened there and for the bot's token; the chain drivers alone sign and send bytes | a count per file |
 | A function's complexity is at most 25 | 188, each with its number, which may only go down |
-| A function is at most 120 lines, a panel component 250 | 46 |
+| A function is at most 120 lines, a panel component 250 | 46, each with its number: it may not grow |
+| No `biome-ignore` for these rules | none |
 
-The test also fails when an exception is no longer needed or its number is lower now: then the line goes or gets the new number. Nothing is
+The test also fails when an exception is no longer needed or its complexity is lower now: then the line goes or gets the new number. Nothing is
 added to the list for new code.
 
 ## Rules of a pull request
