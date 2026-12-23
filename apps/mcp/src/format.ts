@@ -594,11 +594,24 @@ export function executionsText(executions: Execution[], total: number, lookup: A
   );
 }
 
+/** What a value doesn't rest on, said with the value: assets without a price now, buys left out. */
+export function modeNote(t: { stale?: string[] | undefined; skippedBuys?: number | undefined }): string[] {
+  return [
+    ...(t.stale?.length
+      ? [
+          `No price now, counted at the last one known (or what was paid): ${t.stale.map((s) => untrusted(s, 24)).join(", ")}. The value and PnL are not complete.`,
+        ]
+      : []),
+    ...(t.skippedBuys ? [`${t.skippedBuys} buy(s) left out: neither their cost nor a price of that day is known.`] : []),
+  ];
+}
+
 export function analyticsText(a: Analytics): string {
   const t = a.totals;
   const head = [
-    `Range ${a.range}${a.includePaper ? " (includes paper trades)" : " (live trades only)"}`,
+    `Range ${a.range} (${t.mode === "live" ? "real trades only" : t.mode === "paper" ? "TEST trades, simulated" : a.includePaper ? "includes paper trades" : "live trades only"})`,
     `Invested ${usd(t.investedUsd)}, current value ${usd(t.currentValueUsd)}, PnL ${usd(t.pnlUsd)}, fees ${usd(t.feesUsd)}, success rate ${t.successRate === null ? "n/a" : `${(t.successRate * 100).toFixed(1)}%`}`,
+    ...modeNote(t),
   ].join("\n");
   const rows = a.strategies.map((s) => {
     const holdings = s.holdings

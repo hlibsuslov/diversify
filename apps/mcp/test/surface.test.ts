@@ -25,6 +25,22 @@ describe("the rules for agents", () => {
   });
 });
 
+describe("the README", () => {
+  it("has a row for every tool, under its scope, and no row for a tool that is not there", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    for (const scope of ["read", "control", "admin", "full"] as const) {
+      const section = readme.split(`### Scope \`${scope}\`\n`)[1]?.split(/^##/m)[0] ?? "";
+      const rows = [...section.matchAll(/^\| (`[^|]*) \|/gm)].flatMap((m) => [...m[1]!.matchAll(/`([a-z_]+)`/g)].map((n) => n[1]));
+      expect(rows.sort(), scope).toEqual(
+        createTools()
+          .filter((t) => t.scope === scope)
+          .map((t) => t.name)
+          .sort(),
+      );
+    }
+  });
+});
+
 describe("tools listed by the key's scope", () => {
   it("lists only read tools for a read key, and the rest once get_permissions sees a wider scope", async () => {
     const { client, applyScope } = await connectServer({ "GET /api/whoami": { body: whoami("full") } });

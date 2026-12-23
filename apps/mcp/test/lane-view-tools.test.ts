@@ -397,6 +397,12 @@ describe("strategy views", () => {
     expect(res.structuredContent).toEqual({ ...split, untrusted: UNTRUSTED_NOTE });
     expect(textOf(res)).toContain("- «AAA»: next 100.00% | target 50.00%, now 30.00%, held $27.00 (under)");
     expect(textOf(res)).toContain("On target after about 4 batch(es).");
+
+    const basket = { id: "b1", items: [{ chain: "ethereum", token: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", weightBps: 10_000 }] };
+    const draft = await client.callTool({ name: "preview_next_split", arguments: { strategyId: "s1", basket } });
+    expect(draft.isError, textOf(draft)).toBeFalsy();
+    expect(calls[1]?.body).toMatchObject({ basket: { id: "b1", items: [{ token: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", weightBps: 10_000 }] } });
+    expect(textOf(draft)).toContain("With the basket as given, not saved:");
   });
 
   it("get_activity_trace follows a batch's money from its sources to each buy and its delivery", async () => {

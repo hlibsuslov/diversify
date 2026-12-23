@@ -21,6 +21,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A tool refuses an argument it does not have instead of ignoring it, and says which ones it takes ([UPGRADING](UPGRADING.md)).
 - A write that could not even connect to the engine is now `retryable: true`: nothing was sent. One whose answer was lost still is not.
 
+### Changed (analytics)
+
+- `GET /api/analytics`, and `get_portfolio` and `get_analytics` in MCP, give the same money figures as the Portfolio page and never add test
+  trades to real ones ([UPGRADING](UPGRADING.md)). Assets without a price are named with the value.
+- `preview_next_split` takes a `basket` that is not saved yet. Agents are told to ask before editing a basket an enabled strategy buys.
+
 ### Fixed (prices)
 
 - A false DEX price no longer reaches the portfolio, profit, weights, the split of the next batch, limits, routes or charts. $0.82 of TSLAB was

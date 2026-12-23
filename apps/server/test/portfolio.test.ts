@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CASH, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, rollup, rollupBy } from "@diversify/shared";
+import { CASH, type Analytics, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, StrategyInput, rollup, rollupBy } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -15,6 +15,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BSC_USDT = "0x55d398326f99059ff775485246999027b3197955";
 const NVDA_SOL = "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
 const NVDA_BSC = "0xa9ee28c80f960b889dfbd1902055218cba016f75";
+const ODD = "9n4nbM75f5Ui33ZbPYXn59EwSgE8CGsHtAeTH5YFeJ9E";
 const DAY = 86_400_000;
 const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
 
@@ -132,6 +133,51 @@ it("test trades are never added to real ones", async () => {
   expect(real).toMatchObject({ mode: "live", buys: { live: 1, paper: 1 } });
   expect(rollup(real.positions).boughtUsd).toBe(5);
   expect(rollup((await get<Portfolio>("/api/portfolio?mode=paper")).positions).boughtUsd).toBe(10);
+});
+
+/** Analytics looks at each strategy's basket and schedule, so here they need a real configuration. */
+function configured() {
+  const config = StrategyInput.parse({ name: "Plan", walletId: "w_sol", percentBps: 5_000, allocation: { mode: "basket", basketId: "gone" } });
+  app.store.db.prepare("UPDATE strategies SET config = ?").run(JSON.stringify(config));
+}
+
+it("analytics gives the portfolio's own totals: a token without a price, a trade by hand and a sale included", async () => {
+  configured();
+  token("solana", ODD, "ODD", 6, 1);
+  app.store.db.prepare("UPDATE tokens SET market = NULL WHERE address = ?").run(ODD);
+  buy({ out: WSOL, amount: "100000000", usd: 16 });
+  buy({ strategy: "s2", out: NVDA_SOL, amount: "10000000", usd: 12 });
+  buy({ strategy: "s2", out: ODD, amount: "7000000", usd: 7 });
+  buy({ strategy: null, kind: "manual_buy", out: WSOL, amount: "10000000", usd: 1 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "50000000", out: SOL_USDC, amount: "10000000", usd: 10, daysAgo: 1 });
+  buy({ mode: "paper", out: WSOL, amount: "900000000", usd: 99 });
+  const book = await get<Portfolio>("/api/portfolio");
+  const sum = rollup(book.positions);
+  for (const query of ["includePaper=true", "includePaper=false"]) {
+    const a = await get<Analytics>(`/api/analytics?range=all&${query}`);
+    expect(a.totals).toMatchObject({ mode: "live", stale: ["ODD"], skippedBuys: 0 });
+    expect(a.totals.investedUsd).toBeCloseTo(sum.investedUsd, 8);
+    expect(a.totals.currentValueUsd).toBeCloseTo(sum.valueUsd, 8);
+    expect(a.totals.pnlUsd).toBeCloseTo(sum.pnlUsd, 8);
+    const own = new Map(rollupBy(book.positions, (p) => p.strategyId ?? "none").map((g) => [g.key, g]));
+    const [s1, s2] = ["s1", "s2"].map((id) => a.strategies.find((s) => s.strategyId === id)!);
+    expect(s1!.pnlUsd).toBeCloseTo(own.get("s1")!.pnlUsd, 8);
+    expect(s1!.holdings.reduce((n, h) => n + (h.valueUsd ?? 0), 0)).toBeCloseTo(own.get("s1")!.valueUsd, 8);
+    // What it is worth is unknown, and stays unknown.
+    expect(s2).toMatchObject({ mode: "live", currentValueUsd: null, pnlUsd: null });
+  }
+});
+
+it("a strategy with only test trades keeps its own mode and stays out of the real totals", async () => {
+  configured();
+  buy({ out: WSOL, amount: "50000000", usd: 5 });
+  buy({ strategy: "s2", mode: "paper", out: WSOL, amount: "50000000", usd: 8 });
+  const a = await get<Analytics>("/api/analytics?range=all&includePaper=true");
+  expect(a.totals).toMatchObject({ mode: "live", investedUsd: 5 });
+  expect(a.strategies.map((s) => [s.strategyId, s.mode, s.investedUsd])).toEqual([
+    ["s1", "live", 5],
+    ["s2", "paper", 8],
+  ]);
 });
 
 it("only finished purchases count: no failed buys, fee coins or a conversion made for another buy", async () => {

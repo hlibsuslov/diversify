@@ -167,7 +167,7 @@ export function adminTools(): Tool[] {
       name: "update_basket",
       title: "Update a basket",
       description:
-        "Change a basket: its tokens, weights, name. Pass only the fields to change; the rest keep their value. `items` replaces the whole list (weights must add up to 10000): start from list_baskets, keep each item's `chain` and `alternatives`. The basket's own chain cannot change while strategies use the basket. Needs the admin scope.",
+        "Change a basket: its tokens, weights, name. Pass only the fields to change; the rest keep their value. `items` replaces the whole list (weights must add up to 10000): start from list_baskets, keep each item's `chain` and `alternatives`. The basket's own chain cannot change while strategies use the basket. If an enabled strategy buys this basket (list_strategies), the edit changes its next purchases: show the owner what changes (preview_next_split with these items) and get their yes first. Needs the admin scope.",
       inputSchema: {
         basketId: idField("Basket"),
         name: BasketInput.shape.name.optional().describe(BASKET_DOCS.name),

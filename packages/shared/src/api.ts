@@ -1718,8 +1718,12 @@ export const StrategyPerformance = z.object({
   strategyId: Id,
   name: z.string(),
   chain: ChainKey,
+  /** Real or test trades: this strategy's results count one of them, never both. Absent on a server older than it. */
+  mode: z.enum(["live", "paper"]).optional(),
   buys: z.number(),
+  /** Cost of what was bought in the range, less what sales gained; value and profit by the portfolio's model (docs/PORTFOLIO.md). */
   investedUsd: z.number(),
+  /** Null while a token it holds never had a price that can be trusted; one that lost its price counts at the last one known. */
   currentValueUsd: z.number().nullable(),
   pnlUsd: z.number().nullable(),
   pnlPct: z.number().nullable(),
@@ -1731,10 +1735,14 @@ export const StrategyPerformance = z.object({
    */
   holdings: z.array(
     z.object({
+      /** Absent for cash, and on a server older than it. */
+      chain: ChainKey.optional(),
       token: z.string(),
       symbol: z.string().nullable(),
       decimals: z.number().nullable(),
+      /** Everything bought in the range, converted parts included. */
       acquired: BaseUnits,
+      /** What the part still held cost. */
       investedUsd: z.number(),
       valueUsd: z.number().nullable(),
       /** What the value rests on; null: no price can be trusted, so there is none. Absent for cash. */
@@ -1751,10 +1759,18 @@ export const Analytics = z.object({
   includePaper: z.boolean(),
   daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
   strategies: z.array(StrategyPerformance),
+  /** The portfolio page's own numbers for what was bought in the range, buys by hand included. */
   totals: z.object({
+    /** What the three amounts below count. Absent on a server older than it. */
+    mode: z.enum(["live", "paper"]).optional(),
     investedUsd: z.number(),
     currentValueUsd: z.number().nullable(),
     pnlUsd: z.number().nullable(),
+    /** Assets with no price now, counted at the last one known. */
+    stale: z.array(z.string()).optional(),
+    /** Buys left out: neither what they cost nor a price of that day is known. */
+    skippedBuys: z.number().optional(),
+    /** Network fees of every buy in the range, failed ones and (with includePaper) test ones too. */
     feesUsd: z.number(),
     successRate: z.number().nullable(),
   }),

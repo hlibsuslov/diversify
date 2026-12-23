@@ -497,7 +497,7 @@ function readTools(): Tool[] {
       name: "get_analytics",
       title: "Performance analytics",
       description:
-        "Invested amount, current value, PnL and fees overall and per strategy (with actual vs target weight per holding), plus a daily series, for a time range.",
+        "For what was bought in a time range: invested amount, what it is worth now, PnL and fees, overall and per strategy (with actual vs target weight per holding), plus a daily series of buys and fees. Range all gives the Portfolio page's own totals. Real and test trades are never added up: totals.mode and each strategy's mode say which are counted; feesUsd of totals, successRate and the daily series count both. Quote totals.stale with the value: those assets have no price now.",
       inputSchema: { range: z.enum(["7d", "30d", "90d", "all"]).default("30d").describe("Time range (default 30d).") },
       annotations: READ_ONLY,
       async run({ range }, { api }) {

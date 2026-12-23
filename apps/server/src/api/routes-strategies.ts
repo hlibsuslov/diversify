@@ -41,7 +41,9 @@ import {
   StrategyInput,
   StableCoin,
   toFloat,
+  type PortfolioMode,
   type PriceBasis,
+  rollup,
   type TopUp,
   type BasketDiff,
   type BasketItem,
@@ -51,6 +53,7 @@ import {
   type StrategyState,
   waitRecord,
 } from "@diversify/shared";
+import { boughtSince, portfolioMode, strategyModes } from "../engine/portfolio.ts";
 import { isAddress } from "viem";
 import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
@@ -1406,15 +1409,21 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
     )
     .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
 
+  // Real and test trades are never added up: each strategy counts in its own mode, the totals in the portfolio's.
+  const totalsMode = includePaper ? portfolioMode(app.store) : "live";
+  const modes = includePaper ? strategyModes(app.store) : new Map<string, PortfolioMode>();
+  const modeOfStrategy = (id: string): PortfolioMode => modes.get(id) ?? totalsMode;
+
   // Everything below is read from what was bought (the executions), never from the basket as it is today: a token that left the
   // basket keeps its row, and one that comes back continues it. `cash` marks the conversions of the "keep in stablecoins" share.
   const rows = db
     .prepare(
-      `SELECT strategy_id, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
+      `SELECT strategy_id, mode, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
        FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}`,
     )
     .all(since) as {
     strategy_id: string;
+    mode: string;
     chain: ChainKey;
     asset_out: string;
     actual_out: string | null;
@@ -1423,9 +1432,10 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
     cash: number;
   }[];
 
-  const strategies = await Promise.all(
+  const breakdowns = await Promise.all(
     app.store.listStrategies().map(async (s) => {
-      const mine = rows.filter((r) => r.strategy_id === s.id);
+      const mode = modeOfStrategy(s.id);
+      const mine = rows.filter((r) => r.strategy_id === s.id && (r.mode === "live") === (mode === "live"));
       const active = app.scheduler.state(s).activeBasketId;
       const activeBasket = active ? app.store.getBasket(active) : null;
       // Targets are the CURRENT basket's weights; anything bought that is not in it has a target of 0. Without a basket there is nothing to compare with.
@@ -1443,7 +1453,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
 
       // The stablecoin share is one bucket: what stayed in stablecoins plus what was converted into them. Its conversions are
       // left out of the token rows, or the same dollars would count twice.
-      const keptUsd = app.store.cashKeptUsdSince(s.id, since, !includePaper);
+      const keptUsd = app.store.cashKeptUsdSince(s.id, since, mode === "live");
       const cashUsd = keptUsd + mine.filter((r) => r.cash).reduce((sum, r) => sum + (r.usd_value ?? 0), 0);
       const bought = mine.filter((r) => !r.cash);
       const tokens = new Set([...bought.map((r) => keyOf(r.chain, r.asset_out)), ...(targets?.keys() ?? [])]);
@@ -1461,6 +1471,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           const price = app.prices.storedPrice(chain, token);
           const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
           return {
+            chain: chain as ChainKey | undefined,
             token,
             symbol: meta?.symbol ?? null,
             decimals: meta?.decimals ?? null,
@@ -1476,6 +1487,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
       );
       if (cashUsd > 0 || targets?.has(keyOf(s.chain, CASH))) {
         holdings.push({
+          chain: undefined,
           token: CASH,
           symbol: "Cash",
           decimals: null,
@@ -1488,29 +1500,48 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           inBasket: keepsCash,
         });
       }
-      const valued = holdings.every((h) => h.valueUsd !== null || h.acquired === "0");
-      const currentValueUsd = valued ? holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0) : null;
-      if (currentValueUsd) for (const h of holdings) h.weightBps = h.valueUsd !== null ? Math.round((h.valueUsd / currentValueUsd) * 10_000) : null;
-      const investedUsd = mine.reduce((sum, r) => sum + (r.usd_value ?? 0), 0) + keptUsd;
-      const pnlUsd = currentValueUsd !== null && (mine.length > 0 || keptUsd > 0) ? currentValueUsd - investedUsd : null;
-      return {
-        strategyId: s.id,
-        name: s.name,
-        chain: s.chain,
-        buys: mine.length,
-        investedUsd,
-        currentValueUsd,
-        pnlUsd,
-        pnlPct: pnlUsd !== null && investedUsd > 0 ? (pnlUsd / investedUsd) * 100 : null,
-        feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0),
-        holdings,
-      };
+      // A token that never had a price that can be trusted: the strategy's own value and profit are unknown, not a guess.
+      const known = holdings.every((h) => h.valueUsd !== null || h.acquired === "0");
+      return { s, mode, known, buys: mine.length, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings };
     }),
   );
 
-  const investedUsd = strategies.reduce((sum, x) => sum + x.investedUsd, 0);
-  const valued = strategies.filter((x) => x.currentValueUsd !== null && x.buys > 0);
-  const currentValueUsd = valued.length ? valued.reduce((sum, x) => sum + x.currentValueUsd!, 0) : null;
+  // Read after the prices above were asked for. What it cost, what it is worth and the profit come from the portfolio's model alone.
+  const booked = new Map<PortfolioMode, ReturnType<typeof boughtSince>>();
+  const bookedIn = (mode: PortfolioMode) => {
+    const known = booked.get(mode) ?? boughtSince(app, mode, since);
+    booked.set(mode, known);
+    return known;
+  };
+  const strategies = breakdowns.map(({ s, mode, known, buys, feesUsd, holdings }) => {
+    const own = bookedIn(mode).positions.filter((p) => p.strategyId === s.id);
+    const r = rollup(own);
+    // A token's row counts what is left of it: a part converted by hand is not held any more.
+    for (const h of holdings) {
+      const p = own.find((o) => o.chain === h.chain && normalizeAsset(o.chain, o.address) === h.token);
+      if (!p) continue;
+      h.investedUsd = p.costUsd;
+      if (h.valueUsd !== null) h.valueUsd = p.valueUsd;
+    }
+    const priced = known ? holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0) : 0;
+    if (priced > 0) for (const h of holdings) h.weightBps = h.valueUsd !== null ? Math.round((h.valueUsd / priced) * 10_000) : null;
+    return {
+      strategyId: s.id,
+      name: s.name,
+      chain: s.chain,
+      mode,
+      buys,
+      investedUsd: r.investedUsd,
+      currentValueUsd: known ? r.valueUsd : null,
+      pnlUsd: known && own.length > 0 ? r.pnlUsd : null,
+      pnlPct: known ? r.pnlPct : null,
+      feesUsd,
+      holdings,
+    };
+  });
+  const everything = bookedIn(totalsMode);
+  const total = rollup(everything.positions);
+  const nothing = everything.positions.length === 0;
   const totalBuys = daily.reduce((sum, d) => sum + d.buys, 0);
   const totalFailed = daily.reduce((sum, d) => sum + d.failed, 0);
   return {
@@ -1519,9 +1550,12 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
     daily,
     strategies,
     totals: {
-      investedUsd,
-      currentValueUsd,
-      pnlUsd: currentValueUsd !== null ? currentValueUsd - valued.reduce((sum, x) => sum + x.investedUsd, 0) : null,
+      mode: totalsMode,
+      investedUsd: total.investedUsd,
+      currentValueUsd: nothing ? null : total.valueUsd,
+      pnlUsd: nothing ? null : total.pnlUsd,
+      stale: everything.assets.filter((a) => a.stale).map((a) => a.symbol),
+      skippedBuys: everything.skipped,
       feesUsd: daily.reduce((sum, d) => sum + d.feesUsd, 0),
       successRate: totalBuys + totalFailed > 0 ? totalBuys / (totalBuys + totalFailed) : null,
     },

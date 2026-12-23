@@ -1,12 +1,27 @@
 import { z } from "zod";
-import { Analytics, Execution, FundingSource, StrategyFundResult, StrategyPerformance, Wallet, WalletResiduals, formatUnits } from "@diversify/shared";
-import { failureText, pct, shortAddress, untrusted, usd } from "./format.ts";
+import {
+  Analytics,
+  BY_HAND,
+  Execution,
+  FundingSource,
+  Portfolio,
+  StrategyFundResult,
+  StrategyPerformance,
+  Wallet,
+  WalletResiduals,
+  formatUnits,
+  rollup,
+  rollupBy,
+} from "@diversify/shared";
+import { failureText, modeNote, pct, shortAddress, untrusted, usd } from "./format.ts";
 import { ADDS, READ_ONLY, SPENDS, assetField, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /** What is owned, what it cost, and the money that can still be put to work. */
 
 /** Wallets read per call: each one is a round of balance reads on its chain. */
 const MAX_WALLETS = 25;
+
+const TRADES = { live: "real trades", paper: "TEST trades, simulated" } as const;
 
 const WalletView = z.object({
   walletId: z.string(),
@@ -33,10 +48,10 @@ export function portfolioTools(): Tool[] {
       name: "get_portfolio",
       title: "Portfolio: holdings, cost and performance",
       description:
-        "Everything the owner holds in one answer: per wallet each asset's balance, USD value and the part no strategy owns (free), and per strategy each token bought with what it cost, what it is worth now, actual against target weight, PnL and fees. Cost and PnL cover what strategies bought, over all time; wallet balances also include money that was never invested. In paper mode strategy results are simulated (includePaper). Use get_analytics for a shorter range or the daily series. Read-only.",
+        "Everything the owner holds in one answer: per wallet each asset's balance, USD value and the part no strategy owns (free), and per strategy each token bought with what it cost, what it is worth now, actual against target weight, PnL and fees. Cost, value and PnL are the panel's Portfolio page: everything bought, over all time; wallet balances also include money that was never invested. Real and test trades are never added up: mode says which are counted (real ones once there are any). Quote stale with the value: those assets have no price now and count at the last one known. Use get_analytics for a shorter range or the daily series. Read-only.",
       inputSchema: {
         chain: z.string().max(20).optional().describe("Only wallets and strategies of this chain (list_chains)."),
-        includePaper: z.boolean().default(true).describe("Count paper trades in strategy results (default true). False: real trades only."),
+        includePaper: z.boolean().default(true).describe("True (default): test trades are shown while there are no real ones. False: real trades only."),
       },
       outputSchema: {
         walletsUsd: z.number().describe("Value of the wallets read, assets with a known price only."),
@@ -44,14 +59,27 @@ export function portfolioTools(): Tool[] {
         wallets: z.array(WalletView),
         walletsNotRead: z.number().int().describe(`Wallets beyond the first ${MAX_WALLETS}.`),
         includePaper: z.boolean(),
-        totals: Analytics.shape.totals.nullable().describe("Strategies' totals; null when filtered by chain (add up strategies)."),
+        mode: Portfolio.shape.mode.describe("What totals count: live (real trades) or paper (test trades)."),
+        totals: Analytics.shape.totals
+          .nullable()
+          .describe(
+            "Everything bought, by hand too, as the Portfolio page shows it; feesUsd: confirmed buys only. Null when filtered by chain (add up strategies).",
+          ),
+        byHand: z
+          .object({ investedUsd: z.number(), currentValueUsd: z.number(), pnlUsd: z.number(), feesUsd: z.number() })
+          .nullable()
+          .describe("The part of totals bought by hand, outside strategies."),
+        stale: z.array(z.string()).describe("Assets with no price now, counted at the last one known. Untrusted text."),
+        skippedBuys: z.number().int().describe("Buys not counted: neither their cost nor a price of that day is known."),
+        otherModeBuys: z.number().int().describe("Buys of the other mode, not in totals."),
         strategies: z.array(StrategyPerformance),
       },
       annotations: READ_ONLY,
       async run({ chain, includePaper }, { api }) {
-        const [all, analytics] = await Promise.all([
+        const [all, analytics, book] = await Promise.all([
           api.get("/api/wallets", z.array(Wallet)),
           api.get("/api/analytics", Analytics, { query: { range: "all", includePaper }, timeoutMs: 60_000 }),
+          api.get("/api/portfolio", Portfolio, { query: includePaper ? {} : { mode: "live" }, timeoutMs: 60_000 }),
         ]);
         const chosen = all.filter((w) => w.enabled && (!chain || w.chain === chain));
         const wallets = await Promise.all(
@@ -69,11 +97,46 @@ export function portfolioTools(): Tool[] {
             }
           }),
         );
-        const strategies = analytics.strategies.filter((s) => !chain || s.chain === chain);
+        const own = new Map(rollupBy(book.positions, (p) => p.strategyId ?? BY_HAND).map((r) => [r.key, r]));
+        const nothing = rollup([]);
+        // Targets and tokens come from the analytics, every amount of the counted mode from the portfolio. A strategy that has only
+        // traded in the other mode keeps its own row, marked with its mode and left out of the totals.
+        const strategies = analytics.strategies
+          .filter((s) => !chain || s.chain === chain)
+          .map((s) => {
+            if (s.mode && s.mode !== book.mode) return s;
+            const r = own.get(s.strategyId) ?? nothing;
+            return {
+              ...s,
+              mode: book.mode,
+              investedUsd: r.investedUsd,
+              currentValueUsd: r.valueUsd,
+              pnlUsd: r.buys > 0 ? r.pnlUsd : null,
+              pnlPct: r.pnlPct,
+              feesUsd: r.feesUsd,
+            };
+          });
+        const manual = own.get(BY_HAND);
+        const stale = book.assets.filter((a) => a.stale).map((a) => a.symbol);
+        const otherModeBuys = book.mode === "live" ? book.buys.paper : book.buys.live;
         const walletsUsd = wallets.reduce((n, w) => n + (w.valueUsd ?? 0), 0);
         const unpricedAssets = wallets.reduce((n, w) => n + w.assets.filter((a) => a.usdValue === null).length, 0);
         const walletsNotRead = Math.max(0, chosen.length - MAX_WALLETS);
-        const t = analytics.totals;
+        const total = rollup(book.positions);
+        const t: Analytics["totals"] = {
+          mode: book.mode,
+          investedUsd: total.investedUsd,
+          currentValueUsd: total.buys > 0 ? total.valueUsd : null,
+          pnlUsd: total.buys > 0 ? total.pnlUsd : null,
+          stale,
+          skippedBuys: book.skipped,
+          feesUsd: total.feesUsd,
+          successRate: analytics.totals.successRate,
+        };
+        const notes = [
+          ...(otherModeBuys > 0 ? [`Not counted: ${otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s).`] : []),
+          ...modeNote({ stale, skippedBuys: book.skipped }),
+        ];
         const text = [
           `Wallets: ${usd(walletsUsd)} in ${wallets.length} wallet(s)${unpricedAssets ? `, ${unpricedAssets} asset(s) without a price not counted` : ""}${walletsNotRead ? `; ${walletsNotRead} more not read, filter by chain` : ""}.`,
           ...wallets.map(
@@ -81,16 +144,33 @@ export function portfolioTools(): Tool[] {
               `- ${untrusted(w.label, 40)} on ${w.chain} [${w.walletId}]: ${w.error ? `could not be read: ${untrusted(w.error, 160)}` : `${usd(w.valueUsd)}; ${w.assets.map((a) => `${formatUnits(a.balance, a.decimals)} ${untrusted(a.symbol, 16)} (${usd(a.usdValue)}, free ${a.free.startsWith("-") ? "NEGATIVE" : formatUnits(a.free, a.decimals)})`).join(", ") || "empty"}`}`,
           ),
           chain
-            ? `Strategies on ${chain}${includePaper ? " (paper trades included)" : ""}:`
-            : `Strategies${includePaper ? " (paper trades included)" : ""}: invested ${usd(t.investedUsd)}, worth ${usd(t.currentValueUsd)}, PnL ${usd(t.pnlUsd)}, fees ${usd(t.feesUsd)}.`,
+            ? `Strategies on ${chain} (${TRADES[book.mode]}):`
+            : `Everything bought (${TRADES[book.mode]}): invested ${usd(t.investedUsd)}, worth ${usd(t.currentValueUsd)}, PnL ${usd(t.pnlUsd)}, fees ${usd(t.feesUsd)}.`,
+          ...notes,
+          ...(manual && !chain
+            ? [`- bought by hand: invested ${usd(manual.investedUsd)}, worth ${usd(manual.valueUsd)}, PnL ${usd(manual.pnlUsd)}, fees ${usd(manual.feesUsd)}`]
+            : []),
           ...strategies.map(
             (s) =>
-              `- ${untrusted(s.name, 40)} on ${s.chain}: invested ${usd(s.investedUsd)}, worth ${usd(s.currentValueUsd)}, PnL ${usd(s.pnlUsd)} (${pct(s.pnlPct)}), fees ${usd(s.feesUsd)}${s.holdings.map((h) => `\n  - ${h.symbol ? untrusted(h.symbol, 16) : shortAddress(h.token)}: cost ${usd(h.investedUsd)}, worth ${usd(h.valueUsd)}, weight ${h.weightBps === null ? "n/a" : pct(h.weightBps / 100).replace("+", "")} of target ${h.targetWeightBps === null ? "n/a" : pct(h.targetWeightBps / 100).replace("+", "")}${h.inBasket ? "" : ", no longer in the basket"}`).join("")}`,
+              `- ${untrusted(s.name, 40)} on ${s.chain}${s.mode && s.mode !== book.mode ? ` (${TRADES[s.mode]}, not in the totals)` : ""}: invested ${usd(s.investedUsd)}, worth ${usd(s.currentValueUsd)}, PnL ${usd(s.pnlUsd)} (${pct(s.pnlPct)}), fees ${usd(s.feesUsd)}${s.holdings.map((h) => `\n  - ${h.symbol ? untrusted(h.symbol, 16) : shortAddress(h.token)}: cost ${usd(h.investedUsd)}, worth ${usd(h.valueUsd)}, weight ${h.weightBps === null ? "n/a" : pct(h.weightBps / 100).replace("+", "")} of target ${h.targetWeightBps === null ? "n/a" : pct(h.targetWeightBps / 100).replace("+", "")}${h.inBasket ? "" : ", no longer in the basket"}`).join("")}`,
           ),
         ];
         return {
           text: text.join("\n"),
-          data: { walletsUsd, unpricedAssets, wallets, walletsNotRead, includePaper, totals: chain ? null : t, strategies },
+          data: {
+            walletsUsd,
+            unpricedAssets,
+            wallets,
+            walletsNotRead,
+            includePaper,
+            mode: book.mode,
+            totals: chain ? null : t,
+            byHand: manual ? { investedUsd: manual.investedUsd, currentValueUsd: manual.valueUsd, pnlUsd: manual.pnlUsd, feesUsd: manual.feesUsd } : null,
+            stale,
+            skippedBuys: book.skipped,
+            otherModeBuys,
+            strategies,
+          },
         };
       },
     }),

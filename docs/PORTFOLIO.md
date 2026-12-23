@@ -40,6 +40,10 @@ XIRR waits until there are some months of buys: over a few weeks a yearly rate i
 - **Real and test trades** are never summed. The page opens on the real ones when there are any.
 - **Network fees** are shown beside profit and are not taken off it.
 
+Every profit the engine gives uses this model: the page, the Telegram card, `GET /api/analytics` (`range=all` has the page's own totals; a
+shorter range counts only what was bought in it) and the MCP tools `get_portfolio` and `get_analytics`. A test compares them
+(`apps/server/test/portfolio.test.ts`).
+
 ## Prices by day
 
 DefiLlama's `coins.llama.fi/chart`, by chain and address. Measured 2026-12-23 on the catalog's tokens: 168 of 192 have a history (Solana

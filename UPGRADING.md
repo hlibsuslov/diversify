@@ -1,5 +1,21 @@
 # Upgrading
 
+## Unreleased: one profit everywhere, strict tool arguments
+
+No migration and no configuration change.
+
+- **`GET /api/analytics` counts like the Portfolio page.** `totals.investedUsd`, `currentValueUsd` and `pnlUsd` used to add the money of every
+  strategy but the value of only those with a price for every token, so a profit could be far off. With `range=all` they are now exactly the
+  portfolio's sums: trades by hand and conversions included, a token without a price at the last one known and named in `totals.stale`.
+- Real and test trades are not added up any more, `includePaper=true` included: `totals.mode` and each strategy's `mode` say which are counted
+  (real ones once there are any). `totals.feesUsd`, `successRate` and `daily` still count both.
+- `investedUsd` of a strategy or a token is what the part still held cost, less gains on what was converted. A strategy holding a token that
+  never had a price keeps `null` for its value and profit.
+- The MCP tools `get_portfolio` and `get_analytics` follow. `get_portfolio` totals now include trades by hand (`byHand`) and need a server of
+  this version or one that has `GET /api/portfolio`.
+- **An MCP tool refuses an argument it does not have** (`validation_error`, with the ones it takes) instead of ignoring it. An agent that sent
+  extra fields has to stop sending them.
+
 ## Unreleased: protection modes, books check, full API scope
 
 Database migrations **v23** to **v26** run at the first start (market data, the liquidity queue, sign-in sessions, funding by API keys). They only add;
