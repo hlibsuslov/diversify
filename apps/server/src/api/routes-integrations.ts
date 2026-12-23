@@ -1,4 +1,4 @@
-import { PasswordConfirm, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
+import { OwnerQuestion, OwnerQuestionCreate, PasswordConfirm, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -10,6 +10,12 @@ import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
 const Ok = z.object({ ok: z.literal(true) });
 /** Token checks and test sends reach Telegram: a few a minute is plenty. */
 const limited = { rateLimit: { max: 5, timeWindow: "1 minute" } };
+
+const ASK_REFUSED = {
+  not_bound: ["telegram_not_bound", "The owner has no Telegram bot connected", "Ask the owner in this conversation instead."],
+  too_many_open: ["too_many_questions", "Three questions of this key already wait for the owner", "Wait for an answer, or until one expires."],
+  too_many_today: ["too_many_questions", "This key has asked the owner 20 questions in 24 hours", "Ask the owner in this conversation instead."],
+} as const;
 
 /** Integrations configured from the admin panel. The bot token is write-only: no response ever carries it. */
 export function registerIntegrationRoutes(r: ZodApi, app: App): void {
@@ -92,5 +98,36 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
       );
     }
     return { ok: true as const };
+  });
+
+  /** An agent asks the owner in Telegram. The answer is for the agent to read: no route of this server acts on it. */
+  r.post(
+    "/api/owner-questions",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } }, schema: { body: OwnerQuestionCreate, response: { 200: OwnerQuestion } } },
+    async (req) => {
+      const p = req.principal;
+      if (p?.kind !== "apikey" || !p.keyId) throw new HttpError(403, "api_key_only", "Only an agent with an API key asks the owner");
+      let q: Awaited<ReturnType<typeof app.telegram.askOwner>>;
+      try {
+        q = await app.telegram.askOwner({ id: p.keyId, name: p.keyName ?? "?" }, req.body);
+      } catch {
+        throw new HttpError(
+          502,
+          "telegram_error",
+          "Telegram did not take the question, so the owner may not have seen it",
+          "Ask the owner in this conversation instead.",
+        );
+      }
+      if (typeof q !== "string") return q;
+      const [code, message, nextAction] = ASK_REFUSED[q];
+      throw new HttpError(409, code, message, nextAction);
+    },
+  );
+
+  r.get("/api/owner-questions/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: OwnerQuestion } } }, async (req) => {
+    const q = app.telegram.questions.get(req.params.id, new Date());
+    // Another key's question is not this one's business, nor is that it exists.
+    if (!q || (req.principal?.kind === "apikey" && req.principal.keyId !== q.keyId)) throw new HttpError(404, "not_found", "No question with this id");
+    return q;
   });
 }

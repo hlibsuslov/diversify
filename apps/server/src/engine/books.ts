@@ -35,7 +35,7 @@ const PROOF_RETRY_CAP_MS = 6 * 60 * 60_000;
 const NO_POT_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const ENDED = ["failed", "skipped", "cancelled"] as const;
 /** Told when they began (monitor.unchecked, monitor.scan, or when the strategy was turned on). */
-const TOLD_BY_ITSELF: ReadonlySet<StuckOperation["reason"]> = new Set([
+export const TOLD_BY_ITSELF: ReadonlySet<StuckOperation["reason"]> = new Set([
   "deposits_unchecked",
   "deposits_left",
   "scan_waits_transfer",
@@ -67,9 +67,9 @@ export interface BooksDeps {
   now?: () => number;
 }
 
-const mismatchKey = (m: BooksMismatch) => `${m.kind}:${m.strategyId ?? m.walletId}:${m.asset}`;
+export const mismatchKey = (m: BooksMismatch) => `${m.kind}:${m.strategyId ?? m.walletId}:${m.asset}`;
 /** A locked vault or an empty gas balance is one thing to tell, however many operations wait for it. */
-const stuckKey = (s: StuckOperation) =>
+export const stuckKey = (s: StuckOperation) =>
   s.reason === "vault_locked" ? s.reason : s.reason === "needs_gas" ? `${s.reason}:${s.walletId}` : `${s.reason}:${s.id}`;
 
 export class BooksWatch {

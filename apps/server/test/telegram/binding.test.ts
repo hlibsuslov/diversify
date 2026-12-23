@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import { apiKeyAllowed } from "../../src/api/http.ts";
 import { OFFSET_KV, TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, sealInVault, STRANGER, TOKEN, type Harness } from "./helpers.ts";
+import { buttonsIn, callback, configure, configureAndBind, harness, message, OWNER, PASSWORD, sealInVault, STRANGER, TOKEN, type Harness } from "./helpers.ts";
 
 let h: Harness;
 beforeEach(async () => {
@@ -155,7 +155,7 @@ describe("binding and authorization", () => {
     h.app.store.setKv(TELEGRAM_KV, { ...legacy, boundUserId: String(OWNER.id) });
     expect(h.bot.status()).toMatchObject({ status: "active", bindExpiresAt: null });
     await h.bot.handleUpdate(message(OWNER, "/status"));
-    expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
+    expect(h.tg.sent().at(-1)!.text).toContain("diversify · PAPER");
     // Re-saving the same bot and owner keeps the binding and issues no code.
     const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
     expect(put.body).toMatchObject({ boundUserId: String(OWNER.id), bind: null });
@@ -301,18 +301,18 @@ describe("binding and authorization", () => {
     const stale = `ks:1:${(Math.floor(Date.now() / 1000) - 3600).toString(36)}`;
     await h.bot.handleUpdate(callback(OWNER, stale));
     expect(h.app.store.getSettings().killSwitch).toBe(false);
-    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("expired");
+    expect(h.tg.shown().at(-1)!.text).toContain("expired");
 
     await h.bot.handleUpdate(callback(OWNER, buttons[0]!.callback_data));
     expect(h.app.store.getSettings().killSwitch).toBe(true);
     expect(h.tg.of("answerCallbackQuery").length).toBe(2);
-    const edited = h.tg.of("editMessageText").at(-1)!;
-    expect(edited.text).toContain("Emergency stop is ON");
-    expect(edited.reply_markup).toEqual({ inline_keyboard: [] });
+    const after = h.tg.shown().at(-1)!;
+    expect(after.text).toContain("Emergency stop is ON");
+    expect(buttonsIn(after.params).filter((data) => /^ks:[01]:/.test(data))).toEqual([]);
 
     // Repeated tap: no second change, the outcome says so.
     await h.bot.handleUpdate(callback(OWNER, buttons[0]!.callback_data));
-    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("already");
+    expect(h.tg.shown().at(-1)!.text).toContain("already");
 
     await h.bot.handleUpdate(message(OWNER, "/resume"));
     const resume = (h.tg.sent().at(-1)!.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!;
@@ -323,7 +323,7 @@ describe("binding and authorization", () => {
   it("/status and /help answer the owner, unknown text gets a hint", async () => {
     await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
     await h.bot.handleUpdate(message(OWNER, "/status@diversify_test_bot"));
-    expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
+    expect(h.tg.sent().at(-1)!.text).toContain("diversify · PAPER");
     await h.bot.handleUpdate(message(OWNER, "/help"));
     expect(h.tg.sent().at(-1)!.text).toContain("never moves funds");
     await h.bot.handleUpdate(message(OWNER, "send all my money to 0xabc"));

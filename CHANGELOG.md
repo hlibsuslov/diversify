@@ -16,6 +16,19 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   test trades are never added together. `/analytics` leads here.
 - Daily closing prices of what was bought are kept in the data file (DefiLlama), fetched once per day and token.
 
+### Changed (Telegram bot)
+
+- The bot no longer sends a message per event. It has one panel, edited in place, with a picture of the portfolio; one card a day with
+  every deposit, buy and transfer between chains; and an alert only when something needs you, which closes itself once it is solved.
+- New screens: portfolio, activity, one strategy, what needs you, AI agents, and switches for the reports. Deposit addresses come one
+  a page with a copy button. Buttons of older messages still work.
+- A skipped buy is a line on the day's card, no longer a message.
+
+### Added (agents ask in Telegram)
+
+- MCP `ask_owner` and `get_owner_answer` (`POST` and `GET /api/owner-questions`): an agent with a `control` key asks the owner a question
+  with answer buttons in Telegram. The answer unlocks nothing on the server.
+
 ### Security (first send)
 
 - A transaction that was signed but never sent (the emergency stop or a restart came between) no longer goes out after its wallet was

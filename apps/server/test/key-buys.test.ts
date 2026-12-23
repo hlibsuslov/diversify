@@ -184,6 +184,7 @@ describe("every way a key can start a purchase", () => {
     "POST /api/deposits/simulate",
     "POST /api/executions/:id/cancel",
     "POST /api/executions/cancel-held",
+    "POST /api/owner-questions",
     "POST /api/runs",
     "POST /api/runs/:id/confirm",
     // Its own limit (key-sends.ts); one that funds a strategy counts here too, below.

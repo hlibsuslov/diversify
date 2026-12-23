@@ -328,8 +328,16 @@ strategy's destination for every key; an `admin` key could still place a manual 
 
 Optional, set up in *Settings*. The bot token is sealed with a key file in the data directory, outside the vault, so the bot
 can tell you when the vault is locked and buying waits. The bot binds to one Telegram account through a one-time code from
-the panel (valid 15 minutes, used once) and ignores everyone else. It reports deposits, buys and failures, and answers `/status`, `/addresses`, `/strategies` (turn strategies on or off), `/stop` (emergency stop) and
-`/resume`; each change waits for a confirmation button.
+the panel (valid 15 minutes, used once) and ignores everyone else.
+
+It keeps the chat short:
+
+- **One panel**, a message with a picture of the portfolio that every button edits: home, portfolio, activity, strategies (turn
+  them on or off), deposit addresses, what needs you, AI agents, reports. Commands: `/status`, `/portfolio`, `/activity`,
+  `/addresses`, `/strategies`, `/stop` (emergency stop), `/resume`. Changes to trading wait for a confirmation button.
+- **One card a day** with every deposit, buy and transfer between chains, edited as they happen, without a sound.
+- **An alert** only when something needs you. A newer one replaces it, and it closes itself once the cause is gone.
+- **Questions from your AI agents** (MCP `ask_owner`), with buttons to answer.
 
 ## Compared with alternatives
 

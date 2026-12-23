@@ -42,7 +42,7 @@ describe("long polling", () => {
 
 describe("rate limits", () => {
   it("waits retry_after on 429 and then delivers once", async () => {
-    h.tg.next.set("sendMessage", [
+    h.tg.next.set("sendPhoto", [
       { status: 429, body: { ok: false, error_code: 429, description: "Too Many Requests: retry after 3", parameters: { retry_after: 3 } } },
     ]);
     const before = h.tg.sent().length;
@@ -52,7 +52,7 @@ describe("rate limits", () => {
   });
 
   it("does not repeat a send whose outcome is unknown", async () => {
-    h.tg.next.set("sendMessage", [new Error("socket hang up")]);
+    h.tg.next.set("sendPhoto", [new Error("socket hang up")]);
     const before = h.tg.sent().length;
     await expect(h.bot.handleUpdate(message(OWNER, "/help"))).rejects.toThrow("socket hang up");
     expect(h.tg.sent().length - before).toBe(1);

@@ -436,6 +436,8 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.post("/api/settings/kill-switch", { schema: { body: KillSwitchChange, response: { 200: Settings } } }, async (req) => {
     // Stopping is for anyone who may use the stop (a key of the control scope included); resuming lets money move again: the owner's.
     if (!req.body.on) requireOwnerFor(req, "turning the emergency stop off");
+    // Pressed again it changes nothing, and it is not told again: a key could fill the log and the owner's chat with it.
+    if (app.store.getSettings().killSwitch === req.body.on) return settingsView(app, req.principal);
     app.store.updateSettings({ killSwitch: req.body.on });
     const s = app.store.getSettings();
     const who = req.principal?.kind === "apikey" ? "API key" : (req.principal?.address ?? "local");

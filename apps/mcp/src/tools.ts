@@ -47,6 +47,7 @@ import { laneTools } from "./lane-tools.ts";
 import { viewTools } from "./view-tools.ts";
 import { portfolioAdminTools, portfolioTools } from "./portfolio-tools.ts";
 import { sendTools } from "./send-tools.ts";
+import { ownerTools } from "./owner-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -761,6 +762,7 @@ export function createTools(): Tool[] {
     ...coverageTools(),
     ...replanTools(),
     ...sendTools(),
+    ...ownerTools(),
     ...portfolioTools(),
     ...adminTools(),
     ...portfolioAdminTools(),

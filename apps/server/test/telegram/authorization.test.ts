@@ -4,7 +4,7 @@ import { analytics } from "../../src/api/routes-strategies.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { CB } from "../../src/notify/telegram-format.ts";
 import { TELEGRAM_KV, TelegramBot, type TgUpdate } from "../../src/notify/telegram.ts";
-import { callback, configure, configureAndBind, harness, message, OWNER, STRANGER, type Harness } from "./helpers.ts";
+import { callback, configure, configureAndBind, harness, message, OWNER, STRANGER, tap, type Harness } from "./helpers.ts";
 
 // The bot is a second control surface next to the panel. Only the bound account may use it, every write waits for a
 // fresh confirmation button, a button does its job once, and it reaches no further than a "control" API key.
@@ -29,7 +29,9 @@ function buttons(params: Record<string, unknown> | undefined): Button[] {
   return ((params?.reply_markup as { inline_keyboard: Button[][] } | undefined)?.inline_keyboard ?? []).flat();
 }
 const lastSent = () => h.tg.sent().at(-1)!;
-const lastEdit = () => String(h.tg.of("editMessageText").at(-1)?.text ?? "");
+const lastShown = () => h.tg.shown().at(-1)?.text ?? "";
+/** Buttons that change something at once, without asking. */
+const confirms = (params: Record<string, unknown> | undefined) => buttons(params).filter((b) => /^(ks:[01]|st:y):/.test(b.callback_data));
 const lastAck = () => h.tg.of("answerCallbackQuery").at(-1)?.text;
 const events = (type: string) => h.app.store.listEvents({ type, limit: 100 });
 /** Telegram calls other than the ones setup makes on its own. */
@@ -67,12 +69,16 @@ async function strategy(name = "Stack"): Promise<Strategy> {
   return res.body;
 }
 
-/** The "Turn on/off" button the bot offers for a strategy, through /strategies and its list button. */
+/** The "Turn on/off" button the bot offers for a strategy, through /strategies and its screen. */
 async function toggleButton(s: Strategy): Promise<Button> {
   await h.bot.handleUpdate(message(OWNER, "/strategies"));
-  const ask = buttons(lastSent().params).find((b) => b.callback_data === CB.toggleAsk(s.id))!;
-  await h.bot.handleUpdate(callback(OWNER, ask.callback_data));
-  return buttons(h.tg.of("editMessageText").at(-1))[0]!;
+  for (const data of [CB.strategy(s.id), CB.toggleAsk(s.id)]) {
+    expect(buttons(h.tg.shown().at(-1)?.params).map((b) => b.callback_data)).toContain(data);
+    await tap(h, data);
+  }
+  const [yes] = confirms(h.tg.shown().at(-1)?.params);
+  if (!yes) throw new Error("No confirmation offered");
+  return yes;
 }
 
 async function stopButton(): Promise<Button> {
@@ -92,7 +98,7 @@ describe("only the bound account is answered", () => {
     await h.bot.handleUpdate(message(OWNER, "/stop"));
     await h.bot.handleUpdate(message(OWNER, "/status"));
     await h.bot.handleUpdate(callback(OWNER, `ks:1:${stamp(Date.now())}`));
-    await h.bot.handleUpdate(callback(OWNER, CB.statusRefresh));
+    await h.bot.handleUpdate(callback(OWNER, CB.refresh));
     expect(replies()).toEqual([]);
     expect(h.app.store.getSettings().killSwitch).toBe(false);
   });
@@ -109,16 +115,7 @@ describe("only the bound account is answered", () => {
       for (const text of ["/status", "/strategies", "/addresses", "/help", "/stop", "/resume", `/start ${code}`, "hello"]) {
         await h.bot.handleUpdate(message(who, text));
       }
-      for (const data of [
-        `ks:0:${now}`,
-        `ks:1:${now}`,
-        `st:y:${s.id}:0:${now}`,
-        CB.toggleAsk(s.id),
-        CB.statusRefresh,
-        CB.strategies,
-        CB.addresses,
-        CB.cancel,
-      ]) {
+      for (const data of [`ks:0:${now}`, `ks:1:${now}`, `st:y:${s.id}:0:${now}`, CB.toggleAsk(s.id), CB.refresh, CB.strategies, CB.addresses, CB.cancel]) {
         await h.bot.handleUpdate(callback(who, data));
       }
     }
@@ -183,8 +180,8 @@ describe("every change waits for a fresh confirmation", () => {
 
   it("/stop and /resume only ask; a command that would change nothing offers no button", async () => {
     await h.bot.handleUpdate(message(OWNER, "/resume"));
-    expect(lastSent().text).toBe("Trading is already running.");
-    expect(buttons(lastSent().params)).toEqual([]);
+    expect(lastSent().text).toContain("Trading is already running.");
+    expect(confirms(lastSent().params)).toEqual([]);
 
     const yes = await stopButton();
     expect(h.app.store.getSettings().killSwitch).toBe(false);
@@ -193,7 +190,7 @@ describe("every change waits for a fresh confirmation", () => {
 
     await h.bot.handleUpdate(message(OWNER, "/stop"));
     expect(lastSent().text).toContain("Emergency stop is already on");
-    expect(buttons(lastSent().params)).toEqual([]);
+    expect(confirms(lastSent().params)).toEqual([]);
   });
 
   it("an emergency-stop button works for ten minutes and not a second longer", async () => {
@@ -201,7 +198,7 @@ describe("every change waits for a fresh confirmation", () => {
     vi.setSystemTime(T0 + 601_000);
     await h.bot.handleUpdate(callback(OWNER, stale.callback_data));
     expect(lastAck()).toBe("Expired");
-    expect(lastEdit()).toContain("This button has expired");
+    expect(lastShown()).toContain("This button has expired");
     expect(h.app.store.getSettings().killSwitch).toBe(false);
     expect(events("kill-switch")).toEqual([]);
 
@@ -230,7 +227,7 @@ describe("every change waits for a fresh confirmation", () => {
     vi.setSystemTime(T0 + 11 * 60_000);
     await h.bot.handleUpdate(callback(OWNER, off.callback_data));
     expect(lastAck()).toBe("Expired");
-    expect(lastEdit()).toContain("This button has expired");
+    expect(lastShown()).toContain("This button has expired");
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(true);
     expect(events("strategies").filter((e) => e.message.includes("from Telegram"))).toEqual([]);
   });
@@ -239,10 +236,10 @@ describe("every change waits for a fresh confirmation", () => {
     const s = await strategy();
     const before = snapshot();
     await toggleButton(s);
-    expect(lastEdit()).toContain("Turn this strategy off?");
+    expect(lastShown()).toContain("Turn this strategy off?");
     await h.bot.handleUpdate(callback(OWNER, CB.cancel));
     expect(lastAck()).toBe("Cancelled");
-    expect(lastEdit()).toBe("Cancelled. Nothing changed.");
+    expect(lastShown()).toContain("Cancelled. Nothing changed.");
     expect(snapshot()).toBe(before);
   });
 });
@@ -257,9 +254,10 @@ describe("a button does its job once", () => {
     const off = h.app.bus.subscribe((e) => void (e.type === "state" && states.push(e)));
     const yes = await stopButton();
 
-    await h.bot.handleUpdate(callback(OWNER, yes.callback_data));
-    // The first press takes the buttons off the message.
-    expect(h.tg.of("editMessageText").at(-1)!.reply_markup).toEqual({ inline_keyboard: [] });
+    await tap(h, yes.callback_data);
+    // The first press takes the confirmation off the panel.
+    expect(h.tg.shown().at(-1)).toMatchObject({ edited: true });
+    expect(confirms(h.tg.shown().at(-1)?.params)).toEqual([]);
     await h.bot.handleUpdate(callback(OWNER, yes.callback_data));
     off();
 
@@ -268,7 +266,7 @@ describe("a button does its job once", () => {
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ level: "error", message: "EMERGENCY STOP by Telegram", data: { source: "telegram" } });
     expect(states).toHaveLength(1);
-    expect(lastEdit()).toContain("Emergency stop is ON</b> (it already was)");
+    expect(lastShown()).toContain("Emergency stop is ON</b> (it already was)");
   });
 
   it("pressing a strategy button twice changes it once", async () => {
@@ -282,21 +280,21 @@ describe("a button does its job once", () => {
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ message: "Strategy 'Weekly <BTC>' disabled from Telegram", data: { strategyId: s.id, source: "telegram" } });
     expect(lastAck()).toBe("Turned off");
-    expect(lastEdit()).toContain("<b>Weekly &lt;BTC&gt;</b> is now off (it already was)");
+    expect(lastShown()).toContain("<b>Weekly &lt;BTC&gt;</b> is now off (it already was)");
   });
 
   it("turning a strategy on waits for its button too, and is recorded as coming from Telegram", async () => {
     const s = await strategy();
     expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
     const on = await toggleButton(s);
-    expect(lastEdit()).toContain("Turn this strategy on?");
+    expect(lastShown()).toContain("Turn this strategy on?");
     expect(on).toMatchObject({ text: "Turn on", callback_data: expect.stringMatching(new RegExp(`^st:y:${s.id}:1:`)) });
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
 
     await h.bot.handleUpdate(callback(OWNER, on.callback_data));
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(true);
     expect(lastAck()).toBe("Turned on");
-    expect(lastEdit()).toContain("is now on");
+    expect(lastShown()).toContain("is now on");
     expect(events("strategies")[0]).toMatchObject({ message: "Strategy 'Stack' enabled from Telegram", data: { source: "telegram" } });
   });
 
@@ -318,14 +316,14 @@ describe("a button does its job once", () => {
     h.app.store.setStrategyLifecycle(s.id, "archived");
     await h.bot.handleUpdate(callback(OWNER, on.callback_data));
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
-    expect(lastEdit()).toContain("is closed");
+    expect(lastShown()).toContain("is closed");
     // Nor is it asked about from an older list.
-    const edits = h.tg.of("editMessageText").length;
+    const shown = h.tg.shown().length;
     await h.bot.handleUpdate(callback(OWNER, `st:t:${s.id}`));
-    expect(h.tg.of("editMessageText")).toHaveLength(edits + 1);
-    expect(lastEdit()).toContain("is closed");
+    expect(h.tg.shown()).toHaveLength(shown + 1);
+    expect(lastShown()).toContain("is closed");
     await h.bot.handleUpdate(message(OWNER, "/strategies"));
-    expect(JSON.stringify(h.tg.of("sendMessage").at(-1))).not.toContain(s.id);
+    expect(JSON.stringify(lastSent())).not.toContain(s.id);
   });
 
   it("does not turn on a strategy that would take more than 100% of the same deposits with another", async () => {
@@ -336,7 +334,7 @@ describe("a button does its job once", () => {
     const on = await toggleButton(s);
     await h.bot.handleUpdate(callback(OWNER, on.callback_data));
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
-    expect(lastEdit()).toContain("<b>Second</b> stays off: with <b>First</b> it would take");
+    expect(lastShown()).toContain("<b>Second</b> stays off: with <b>First</b> it would take");
   });
 
   it("a confirmation sets a value, it doesn't flip one: an old 'turn off' never turns a strategy back on", async () => {
@@ -346,7 +344,7 @@ describe("a button does its job once", () => {
     expect((await h.call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
     await h.bot.handleUpdate(callback(OWNER, off.callback_data));
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
-    expect(lastEdit()).toContain("is now off (it already was)");
+    expect(lastShown()).toContain("is now off (it already was)");
   });
 
   it("a button for a strategy that is gone says so and changes nothing", async () => {
@@ -358,10 +356,10 @@ describe("a button does its job once", () => {
 
     await h.bot.handleUpdate(callback(OWNER, off.callback_data));
     expect(lastAck()).toBe("Not found");
-    expect(lastEdit()).toBe("This strategy no longer exists.");
+    expect(lastShown()).toContain("This strategy no longer exists.");
     await h.bot.handleUpdate(callback(OWNER, CB.toggleAsk(s.id)));
     expect(lastAck()).toBe("Not found");
-    expect(lastEdit()).toContain("No strategies yet");
+    expect(lastShown()).toContain("No strategies yet");
     expect(snapshot()).toBe(before);
   });
 
@@ -379,7 +377,7 @@ describe("a button does its job once", () => {
     const cancel = callback(OWNER, CB.cancel);
     delete cancel.callback_query!.message;
     await h.bot.handleUpdate(cancel);
-    expect(lastSent().text).toBe("Cancelled. Nothing changed.");
+    expect(lastSent().text).toContain("Cancelled. Nothing changed.");
   });
 });
 
@@ -428,8 +426,8 @@ describe("no further than a control API key", () => {
     const answers = h.tg.sent().slice(sent);
     expect(answers).toHaveLength(attempts.length);
     // "/start <anything>" from the owner is a plain /start; everything else is a hint.
-    for (const a of answers) expect(a.text).toMatch(/I only understand commands|diversify is connected/);
-    expect(answers.every((a) => buttons(a.params).length === 0)).toBe(true);
+    for (const a of answers) expect(a.text).toMatch(/^I only understand buttons and commands|^<b>diversify · PAPER/);
+    expect(answers.flatMap((a) => confirms(a.params))).toEqual([]);
   });
 
   it("resuming from Telegram keeps the trading mode the panel set", async () => {
@@ -446,7 +444,7 @@ describe("no further than a control API key", () => {
     h.app.store.updateSettings({ tradingMode: "live" });
     expect(h.app.config.allowLive).toBe(false);
     await h.bot.handleUpdate(message(OWNER, "/status"));
-    expect(lastSent().text).toContain("Status · PAPER");
+    expect(lastSent().text).toContain("diversify · PAPER");
 
     const live = new TelegramBot(
       {
@@ -463,11 +461,14 @@ describe("no further than a control API key", () => {
       { fetch: h.tg.fetch, minIntervalMs: 0, sleep: async () => undefined },
     );
     await live.handleUpdate(message(OWNER, "/status"));
-    expect(lastSent().text).toContain("Status · LIVE");
-    expect((await live.dailySummary()).text).not.toContain("PAPER");
+    expect(lastSent().text).toContain("diversify · LIVE");
+    await live.patch({ notifications: { dailySummaryAtUtc: new Date().toISOString().slice(11, 16) } });
+    expect(await live.maybeDailySummary()).toBe(true);
+    expect(lastSent().text).toContain("<b>📅");
+    expect(lastSent().text).not.toContain("PAPER");
 
     h.app.store.updateSettings({ tradingMode: "paper" });
     await live.handleUpdate(message(OWNER, "/status"));
-    expect(lastSent().text).toContain("Status · PAPER");
+    expect(lastSent().text).toContain("diversify · PAPER");
   });
 });

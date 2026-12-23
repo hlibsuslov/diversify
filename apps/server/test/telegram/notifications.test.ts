@@ -1,16 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
-import { buysMessage, depositMessage, esc, failuresMessage, killSwitchMessage, link } from "../../src/notify/telegram-format.ts";
-import { callback, configureAndBind, harness, message, OWNER, PASSWORD, type Harness } from "./helpers.ts";
+import { CB, esc, failuresMessage, killSwitchMessage, lateDepositMessage, link } from "../../src/notify/telegram-format.ts";
+import { journalLine, type JournalEntry } from "../../src/notify/telegram-screens.ts";
+import { configureAndBind, dayCard, harness, message, OWNER, PASSWORD, tap, type Harness } from "./helpers.ts";
 
 const E18 = 10n ** 18n;
 const NOW = new Date("2026-12-09T09:00:00Z");
 
+const BUY = {
+  kind: "buy",
+  at: NOW,
+  status: "confirmed",
+  strategy: "BTC stack",
+  amountIn: "50",
+  symbolIn: "USDC",
+  amountOut: "0.0007",
+  atLeast: false,
+  symbolOut: "WBTC",
+  paidTo: null,
+  reason: null,
+  txUrl: null,
+  paper: false,
+} as const satisfies JournalEntry;
+const ROUTE = { strategy: "S", amount: "1", symbol: "USDC", destSymbol: "USDC", fromChain: "Ethereum", toChain: "Solana" };
+
 describe("formatting", () => {
   it("escapes every interpolated value for HTML parse mode", () => {
     expect(esc(`<b>"Tom & Jerry"</b>`)).toBe("&lt;b&gt;&quot;Tom &amp; Jerry&quot;&lt;/b&gt;");
-    const m = depositMessage(
+    const m = lateDepositMessage(
       [
         {
           amount: "1.5",
@@ -19,8 +37,6 @@ describe("formatting", () => {
           walletLabel: "Main & <i>hot</i>",
           chainName: "Ethereum",
           txUrl: "https://etherscan.io/tx/0x1?a=1&b=<2>",
-          pending: false,
-          simulated: false,
         },
       ],
       NOW,
@@ -29,7 +45,18 @@ describe("formatting", () => {
     expect(m.text).toContain("&lt;X&gt;");
     expect(m.text).toContain(`<a href="https://etherscan.io/tx/0x1?a=1&amp;b=&lt;2&gt;">`);
     expect(m.text).not.toMatch(/<i>hot/);
-    expect(m.silent).toBe(true);
+
+    const evil = "<b>&";
+    const lines = [
+      journalLine({ kind: "deposit", at: NOW, amount: "1", symbol: evil, usdValue: 1, wallet: evil, txUrl: null, simulated: false, pending: false }),
+      journalLine({ ...BUY, strategy: evil, symbolIn: evil, symbolOut: evil, paidTo: evil }),
+      journalLine({ ...BUY, status: "failed", reason: evil }),
+      journalLine({ kind: "transfer", at: NOW, end: "failed", received: null, reason: evil, item: { ...ROUTE, symbol: evil } }),
+    ];
+    for (const l of lines) {
+      expect(l).toContain("&lt;b&gt;&amp;");
+      expect(l).not.toContain(evil);
+    }
   });
 
   it("links only real https explorers", () => {
@@ -38,35 +65,23 @@ describe("formatting", () => {
     expect(link("https://solscan.io/tx/1", "tx")).toContain("href");
   });
 
-  it("marks paper trades and merges legs into one message", () => {
-    const leg = { amountIn: "50", symbolIn: "USDC", amountOut: "0.0007", symbolOut: "WBTC", route: "Uniswap v3", feeUsd: 0.4, txUrl: null, paper: true };
-    const m = buysMessage("BTC stack", "Ethereum", [leg, { ...leg, symbolOut: "ETH" }], NOW);
-    expect(m.text.split("\n")[0]).toBe("<b>✅ 2 buys confirmed · PAPER</b>");
-    expect(m.text).toContain("Fees $0.80");
-    const live = buysMessage("BTC stack", "Ethereum", [{ ...leg, paper: false }], NOW);
-    expect(live.text).not.toContain("PAPER");
+  it("marks paper trades", () => {
+    expect(journalLine({ ...BUY, paper: true })).toContain("(paper)");
+    expect(journalLine(BUY)).not.toContain("paper");
   });
 
   it("says who a direct buy paid, and never presents a guaranteed minimum as a receipt", () => {
-    const leg = { amountIn: "50", symbolIn: "USDC", amountOut: "0.0007", symbolOut: "WBTC", route: "Uniswap v3", feeUsd: 0.4, txUrl: null, paper: false };
-    const measured = buysMessage("BTC stack", "Ethereum", [{ ...leg, paidTo: "Ledger <cold>", measured: true }], NOW).text;
-    expect(measured).toContain("paid straight to Ledger &lt;cold&gt;");
+    const measured = journalLine({ ...BUY, paidTo: "Ledger <cold>" });
+    expect(measured).toContain("paid to Ledger &lt;cold&gt;");
     expect(measured).not.toContain("at least");
-    const minimum = buysMessage("BTC stack", "Ethereum", [{ ...leg, paidTo: "Ledger", measured: false }], NOW).text;
-    expect(minimum).toContain("at least 0.0007 WBTC");
-    expect(buysMessage("BTC stack", "Ethereum", [leg], NOW).text).not.toContain("paid straight");
+    expect(journalLine({ ...BUY, atLeast: true })).toContain("at least 0.0007 WBTC");
+    expect(journalLine(BUY)).not.toContain("paid to");
   });
 
-  it("failures ping, skips stay silent; reasons are escaped", () => {
-    const f = failuresMessage(
-      "S",
-      "BSC",
-      [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", skipped: false, paper: false, txUrl: null }],
-      NOW,
-    );
+  it("failures ping; reasons are escaped", () => {
+    const f = failuresMessage("S", "BSC", [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", paper: false, txUrl: null }], NOW);
     expect(f.silent).toBe(false);
     expect(f.text).toContain("price impact &lt;3%&gt; too high");
-    expect(failuresMessage("S", "BSC", [{ what: "x", reason: "y", skipped: true, paper: true, txUrl: null }], NOW).silent).toBe(true);
     expect(killSwitchMessage(true, "<admin>", NOW).text).toContain("By &lt;admin&gt;");
   });
 });
@@ -120,63 +135,56 @@ describe("notifications from engine events", () => {
     await h.app.monitor.tick("mock");
     await vi.waitFor(async () => {
       await h.bot.flushBursts();
-      expect(h.tg.sent().some((s) => s.text.includes("unknown amount"))).toBe(true);
+      expect(dayCard(h)).toContain("unknown amount");
     });
     expect(
       h.tg
-        .sent()
+        .shown()
         .map((s) => s.text)
         .join("\n"),
     ).not.toContain("5000000000000000000");
   });
 
-  it("reports deposit, batch and merged buys, marked PAPER, and honours toggles", async () => {
+  it("puts deposits, work in progress and buys on one card, marked PAPER, and honours toggles", async () => {
     const w = await wallet();
     await strategy(w.id);
     await vi.waitFor(async () => {
       await h.bot.flushBursts();
-      expect(h.tg.sent().some((s) => s.text.includes("Deposit received"))).toBe(true);
+      expect(dayCard(h)).toContain("Deposits: <b>1</b>");
     });
-    const deposit = h.tg.sent().find((s) => s.text.includes("Deposit received"))!;
-    expect(deposit.text).toContain("Deposits &lt;main&gt;");
-    expect(deposit.text).not.toContain("SIMULATED");
-    expect(deposit.text).not.toContain("<a href"); // simulator explorer links are not real URLs
+    expect(dayCard(h).split("\n")[0]).toContain("PAPER");
+    expect(dayCard(h)).toContain("Deposits &lt;main&gt;");
+    expect(dayCard(h)).not.toContain("<a href"); // simulator explorer links are not real URLs
+    const sent = h.tg.sent().length;
+    expect(h.tg.sent().at(-1)!.params.disable_notification).toBe(true);
 
     const sim = await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: (2n * E18).toString() });
     expect(sim.status, sim.raw).toBe(200);
-    await vi.waitFor(async () => {
-      await h.bot.flushBursts();
-      expect(h.tg.sent().filter((s) => s.text.includes("Deposit received"))).toHaveLength(2);
-    });
     await h.app.scheduler.tick();
-    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Batch planned"))).toBe(true));
-    const batch = h.tg.sent().find((s) => s.text.includes("Batch planned"))!;
-    expect(batch.text).toContain("PAPER");
-    expect(batch.text).toContain("Stack &amp; hold → Majors");
-    expect(batch.params.disable_notification).toBe(true);
-
     const legs = h.app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items;
     expect(legs).toHaveLength(2);
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(dayCard(h)).toContain("In progress: 2 buys");
+    });
+    expect(dayCard(h)).toContain("Deposits: <b>2</b>");
+
     for (const e of legs) await h.app.executor.drive(e.id);
     await vi.waitFor(async () => {
       await h.bot.flushBursts();
-      expect(h.tg.sent().some((s) => s.text.includes("buys confirmed"))).toBe(true);
+      expect(dayCard(h)).toContain("Buys: <b>2</b>");
     });
-    const buys = h.tg.sent().filter((s) => s.text.includes("confirmed"));
-    expect(buys).toHaveLength(1);
-    expect(buys[0]!.text).toContain("2 buys confirmed · PAPER");
+    expect(dayCard(h)).not.toContain("In progress");
+    expect(dayCard(h).match(/✅ .*\(paper\) · Stack &amp; hold/g)).toHaveLength(2);
+    // All of it in the message that was there: nothing new in the chat.
+    expect(h.tg.sent()).toHaveLength(sent);
 
     await h.call("PATCH", "/api/integrations/telegram", { notifications: { deposits: false } });
-    const count = h.tg.sent().length;
     await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() });
     await new Promise((r) => setTimeout(r, 50));
     await h.bot.flushBursts();
-    expect(
-      h.tg
-        .sent()
-        .slice(count)
-        .some((s) => s.text.includes("Deposit received")),
-    ).toBe(false);
+    expect(dayCard(h)).not.toMatch(/Deposits|💰/);
+    expect(dayCard(h)).toContain("Buys: <b>2</b>");
   });
 
   it("reports every send an API key makes, with sound", async () => {
@@ -251,10 +259,11 @@ describe("notifications from engine events", () => {
     await h.bot.handleUpdate(message(OWNER, "/resume"));
     const resume = (h.tg.sent().at(-1)!.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!;
     const before = h.tg.sent().length;
-    await h.bot.handleUpdate(callback(OWNER, resume.callback_data));
-    await new Promise((r) => setTimeout(r, 20));
+    await tap(h, resume.callback_data);
     expect(h.app.store.getSettings().killSwitch).toBe(false);
-    expect(h.tg.sent().length).toBe(before); // outcome is an edit of the confirm message, no echo
+    // The outcome is an edit of the panel, no echo; the alert that rang says it is over.
+    await vi.waitFor(() => expect([...h.tg.chat().values()].map((m) => m.text)).toContain("▶️ Trading runs again."));
+    expect(h.tg.sent().length).toBe(before);
   });
 
   it("forwards an unexplained coin arrival to the owner, escaped and silent", async () => {
@@ -283,7 +292,7 @@ describe("notifications from engine events", () => {
     expect(sent.text).toContain("<b>10 mUSD</b>");
     expect(sent.text).toContain("Use wallet balance");
     expect(sent.params.disable_notification).toBeFalsy();
-    expect(h.tg.sent().some((s) => s.text.includes("Deposit received") && s.text.includes("10 mUSD"))).toBe(false);
+    expect(dayCard(h)).not.toContain("10 mUSD");
   });
 
   it("toggles a strategy through list → confirm → outcome", async () => {
@@ -292,20 +301,21 @@ describe("notifications from engine events", () => {
     await h.bot.handleUpdate(message(OWNER, "/strategies"));
     const list = h.tg.sent().at(-1)!;
     expect(list.text).toContain("Stack &amp; hold");
-    const kb = (list.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard;
-    expect(kb[0]![0]).toMatchObject({ text: "Turn off: Stack & hold", callback_data: `st:t:${s.id}` });
-    expect(Buffer.byteLength(kb[0]![0]!.callback_data)).toBeLessThanOrEqual(64);
+    type Kb = { inline_keyboard: { text: string; callback_data: string; style?: string }[][] };
+    expect((list.params.reply_markup as Kb).inline_keyboard[0]![0]).toMatchObject({ text: "🟢 Stack & hold", callback_data: `st:o:${s.id}` });
 
-    await h.bot.handleUpdate(callback(OWNER, `st:t:${s.id}`));
-    const confirm = h.tg.of("editMessageText").at(-1)!;
-    const yes = (confirm.reply_markup as { inline_keyboard: { callback_data: string; style?: string }[][] }).inline_keyboard[0]![0]!;
+    await tap(h, CB.strategy(s.id));
+    await tap(h, CB.toggleAsk(s.id));
+    const yes = (h.tg.shown().at(-1)!.params.reply_markup as Kb).inline_keyboard[0]![0]!;
     expect(yes.style).toBe("danger");
-    expect(Buffer.byteLength(yes.callback_data)).toBeLessThanOrEqual(64);
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(true);
+    for (const m of h.tg.shown())
+      for (const b of ((m.params.reply_markup as Kb | undefined)?.inline_keyboard ?? []).flat())
+        expect(Buffer.byteLength(b.callback_data ?? "")).toBeLessThanOrEqual(64);
 
-    await h.bot.handleUpdate(callback(OWNER, yes.callback_data));
+    await tap(h, yes.callback_data);
     expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
-    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("is now off");
+    expect(h.tg.shown().at(-1)!.text).toContain("is now off");
   });
 
   it("sends the daily summary once at the configured UTC time", async () => {
@@ -315,7 +325,8 @@ describe("notifications from engine events", () => {
     expect(await h.bot.maybeDailySummary()).toBe(true);
     expect(await h.bot.maybeDailySummary()).toBe(false);
     const summary = h.tg.sent().at(-1)!;
-    expect(summary.text).toContain("Daily summary · PAPER");
+    expect(summary.text).toMatch(/^<b>📅 .* · PAPER<\/b>/);
+    expect(summary.text).toContain("<b>Day before</b>");
     expect(summary.text).toContain("PnL, all time");
     expect(summary.params.disable_notification).toBe(true);
   });
