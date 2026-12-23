@@ -11,9 +11,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (command line)
 
-- `diversify`, the engine's API as shell commands (`apps/mcp/src/cli.ts`): every MCP tool is a command, with `--json`, `--dry-run` and exit
-  codes for scripts. Changes ask for consent, stopping never does, and commands that spend money are refused
-  ([design](docs/design/cli.md)).
+- `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,
+  values picked by name, a question before every change, plan mode, the engine's news.
+- `diversify login`: confirm a code in the panel (Settings > Account > Terminal) and the terminal may do everything the owner can: withdraw,
+  trade, live mode, wallets, keys, the vault. Or sign in with an API key, which keeps its scope and never gets the owner's part.
+- For scripts, every command takes `--json`, `--dry-run`, `--yes` and has fixed exit codes. Stopping never asks.
 
 ### Added (MCP)
 

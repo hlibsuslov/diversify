@@ -41,10 +41,13 @@ command and the `accrue://guide` resource keep working until 0.4.0, with a warni
 
 ### In a terminal: `diversify`
 
-The same tools as shell commands, with the same two variables (design and exit codes: [docs/design/cli.md](../../docs/design/cli.md)):
+The engine from a terminal: the same tools, and everything the owner can do in the panel (design and exit codes:
+[docs/design/cli.md](../../docs/design/cli.md)):
 
 ```sh
 alias diversify="node /path/to/diversify/apps/mcp/src/cli.ts"
+diversify                     # interactive: / for commands, ? for shortcuts
+diversify login               # confirm a code in the panel, or --key for an API key
 diversify get-overview
 diversify list-executions --status failed --json
 diversify update-basket --basket-id <id> --name "Tech" --dry-run
@@ -52,8 +55,10 @@ diversify emergency-stop --reason "strange buys"
 diversify commands            # all of them; `diversify help <command>` for one
 ```
 
-A change asks for `yes`, or takes `--yes` without a terminal. Commands that spend money are refused: use the panel or MCP. A `read` key is
-enough to look around, a `control` key to stop buying.
+A change asks for `yes`, or takes `--yes` without a terminal; live trading takes its phrase. Signed in through the panel, the terminal has the
+owner's rights for 12 hours, money included: **so does every program and agent with a shell under the same user**. Give those an API key in
+`DIVERSIFY_API_KEY`, and run `diversify logout` when done. A key can do what its scope allows and never the owner's part; the MCP server takes
+only a key.
 
 ### Claude Code
 

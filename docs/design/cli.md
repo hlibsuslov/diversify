@@ -1,6 +1,6 @@
 # `diversify`: one command for the terminal, scripts and agents
 
-Status: 2026-12-23. PR 1 of 6 is built. This document holds the decisions; the owner's task text is not in the repository.
+Status: 2026-12-23. PR 1 and 2 of 6 and the interactive mode are built. This document holds the decisions; the owner's task text is not in the repository.
 
 ## What it is
 
@@ -8,20 +8,57 @@ The engine's MCP tools as shell commands. An owner looks at the state and stops 
 with a shell gets short answers without loading every tool's description. It complements MCP: Claude Desktop, the web and phones have
 no shell.
 
-It is not a second implementation. Commands come from the same `createTools()` as the MCP server, so a new tool is a command at once.
+It is not a second implementation. Commands come from the same `createTools()` as the MCP server, so a new tool is a command at once; what
+only the owner may do is a second list (`apps/mcp/src/cli/owner-commands.ts`), which the MCP server never sees.
 It talks only to the HTTP API: no database, no wallet keys. Maintenance of the data file stays in `pnpm cli` (backup, reset-owner,
 reconcile, offline kill).
 
 ## Principles
 
 1. One registry. The CLI owns only reading the line, printing, short names and keeping the key.
-2. Two layers of names. Full names (`get-strategy-readiness`) equal the MCP names and are stable; short ones (`why`, PR 4) are for people.
+2. Two layers of names. Full names (`get-strategy-readiness`) equal the MCP names and are stable; short ones (`/send`, `/buys`) are for people,
+   exist only in the interactive mode and may change.
 3. `--json` equals `structuredContent` and is a contract: a field removed or changed is noted in `UPGRADING.md`. Text may change freely.
-4. **The boundary is the key's scope on the server.** Consent in the CLI prevents accidents. It does not stop an agent with a shell,
-   which can call the API with the same key.
+4. **The boundary is who is signed in, on the server.** Consent in the CLI prevents accidents. It does not stop an agent with a shell,
+   which can call the API with the same key or sign-in.
 5. Stopping is always easier than starting: `emergency-stop` and switching a strategy off never ask.
 6. No new runtime dependency.
 7. Behaviour follows [clig.dev](https://clig.dev/); deviations are listed below.
+
+## Signing in
+
+| How | Rights | Kept |
+|---|---|---|
+| `login`, in the panel | everything the owner can do | an owner session of 12 hours, a row of its own in Settings > Account |
+| `login --key`, or `DIVERSIFY_API_KEY` | what the key's scope allows, never more | the key |
+
+- In the panel: the terminal shows a code and a link; the owner, signed in there, compares the code and confirms with the master password
+  (`apps/server/src/api/device-login.ts`, in the manner of RFC 8628). The terminal never sees the password or a wallet's signature.
+- **An API key of any scope still can't turn on live trading, move money between chains, or do anything else that is the owner's.** The server
+  decides that, not the CLI; the CLI only leaves such commands out of the menu.
+- An open vault is not a sign-in. It means nobody is asked for the master password; who may ask the engine for anything is still checked,
+  otherwise whoever reaches the port could withdraw. A locked vault is offered to be opened right after signing in.
+- Kept in `~/.config/diversify/credentials.json` (`DIVERSIFY_CONFIG_DIR` moves it), file 0600, folder 0700; a file others can read is refused.
+  One entry per engine; signing in again ends the former session on the server. `logout` ends it and forgets it.
+- `DIVERSIFY_API_KEY` wins over a sign-in, and an empty one is an error: a script whose secret is missing must not become the owner.
+- Passwords, keys and phrases are typed hidden, or come from `-` or `@file`. On the command line they are refused: other programs can read it.
+- `/api/auth/device/start` is open to anyone who reaches the engine and has a limit per address, as the sign-in challenge does. Behind a
+  tunnel all addresses look the same, so a stranger could use the limit up and delay a sign-in ([tunnels.md](tunnels.md)).
+
+## Interactive
+
+`diversify` without a command, in a terminal, stays open (`apps/mcp/src/cli/ui/`). What was said goes to the terminal's own scrollback; only
+the last lines are redrawn, so the transcript scrolls, is searched and copied like any other output.
+
+- `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
+- What a command needs is asked for, one thing at a time, from the schema: names instead of ids, percent instead of basis points, amounts in
+  whole units. A command whose `id` can't be picked from a list fails a test.
+- Every change is shown before it is made, with the request itself. Money starts at "No", so one Enter too many sends nothing, and what was
+  typed before the question appeared does not answer it. Live trading takes the engine's phrase.
+- Shift+Tab is plan mode: changes are worked out and shown, nothing is sent.
+- Deposits, buys and problems appear as they happen (`/news` turns that off).
+- A secret is shown on the other screen and leaves nothing in the scrollback. The history file keeps only lines that were accepted.
+- No dependency was added: Node's `readline` reads the keys.
 
 ## Consent
 
@@ -32,12 +69,13 @@ the table asks.
 |---|---|---|---|
 | `none` | reads, dry runs, stopping, creating a strategy (it starts switched off) | runs | runs |
 | `confirm` | editing a basket, strategy or settings; switching on; deleting; closing | shows was -> will be, takes `yes` | needs `--yes`, else 3 |
-| `spend` | run now, fund, confirm and execute a run, retry or release a buy, send, convert | refused, 3 | refused, 3 |
+| `spend` | run now, fund, retry or release a buy, send, convert, withdraw, trade | the same, and says whether the money is real | needs `--yes`, else 3 |
+| phrase | live trading, closing a strategy | the phrase, typed | the phrase as an option; `--yes` is not enough, else 3 |
 
 - `--yes` stands for the tool's own `confirm: true`: one consent, not two. `close-strategy` asks for its phrase instead.
 - `--dry-run` runs the tool against a client that reads and never writes: the first write is shown, not sent. The request is the one
   that would go out, because the tool itself built it. `replan-strategy` has a dry run of its own, which the server carries out.
-- `--yes` never opens `spend`.
+- A command that shows a secret needs `--out FILE` or a terminal; the file is opened before the secret is made and is readable only by its owner.
 
 ## Exit codes
 
@@ -70,16 +108,17 @@ suggestions; a suggestion is never run. A value typed in the wrong place is not 
 
 - The prototype patch named in the task did not reach the repository; PR 1 is written from its description and covers the eight defects
   found in it (`apps/mcp/test/cli.test.ts` has a test for each).
-- clig.dev suggests prompting for missing input. The CLI only asks for consent: scripts and agents are half of its users.
+- clig.dev suggests prompting for missing input. A single command only asks for consent and passwords, because scripts and agents are half of
+  its users; the interactive mode asks for everything.
 
 ## Plan
 
 | PR | Content | State |
 |---|---|---|
 | 1 | commands from the registry, consent, exit codes, `--dry-run`, `commands --json` | built |
-| 2 | profiles, `login`, `logout`, key file. **Security review** | |
+| 2 | `login`, `logout`, `status`, the credentials file, the owner's commands, `api`, the interactive mode. Security review done | built |
 | 3 | `--jsonl`, `--csv`, `--pick`, `--ids`, tables, `--wait`, `--timeout`, `events --follow` | |
-| 4 | short commands, lookup by name, `check` for cron, grouped help | |
+| 4 | short commands outside the interactive mode, lookup by name, `check` for cron, grouped help | |
 | 5 | completion, `docs/CLI.md` from the registry, a skill for agents | |
 | 6 | one-file build in the release, a wrapper in the Docker image | |
 
@@ -89,7 +128,7 @@ suggestions; a suggestion is never run. A value typed in the wrong place is not 
 
 | # | Question | Default |
 |---|---|---|
-| 1 | May the CLI spend money? | No: the panel and MCP |
+| 1 | May the CLI spend money? | **Answered 2026-12-23: yes, everything the owner may do, once signed in** |
 | 2 | Publish to npm? | No: GitHub Release and Docker |
 | 3 | Which key for the CLI? | `read`; `control` to stop buying from the terminal |
-| 4 | Keep the key in a `0600` file? | Yes; a system keychain later |
+| 4 | Keep the key or the sign-in in a `0600` file? | Yes; a system keychain later |
