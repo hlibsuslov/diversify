@@ -3,7 +3,7 @@ import type { Locale } from "../../src/lib/i18n/core.ts";
 import type { StrategySettingsSection } from "../../src/features/strategies/strategy-settings-panels.tsx";
 import { t, tPattern } from "./i18n.ts";
 
-export type PageName = "home" | "strategies" | "wallets" | "activity" | "settings";
+export type PageName = "home" | "portfolio" | "strategies" | "wallets" | "activity" | "settings";
 
 /** Opens the account menu in the top bar and returns it. */
 export async function openAccountMenu(page: Page, locale: Locale = "en"): Promise<Locator> {

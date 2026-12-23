@@ -24,6 +24,7 @@ measured on 2026-12-19 and 2026-12-22.
 | CoinGecko | the top 1000 coins, on every chain | 4 every 30 min | keyless: no number published; demo key: 100/min, 10k/month |
 | DexScreener | a token's pair on its chain, 30 a request | 8/min | 300/min; buys and the liquidity queue are paced to 240 |
 | DefiLlama | the price of a token without a pair, 50 a request | 4/min | no number published |
+| DefiLlama | daily closes of what was bought ([PORTFOLIO.md](PORTFOLIO.md)), up to 500 points a request | 4/min, then one or two a day | 500 points a request (measured 2026-12-23) |
 | xStocks API | the price of one share a request | 30/min | 1000/min (`x-ratelimit-limit`) |
 | SEC EDGAR | a company's share count, once a week | 8/min | 10/s |
 | Jupiter, Solana and EVM RPC | nothing | 0 | needed by buys and the liquidity measurer |
