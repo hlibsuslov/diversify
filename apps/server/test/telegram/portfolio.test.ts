@@ -86,8 +86,8 @@ describe("in the chat", () => {
     await h.app.scheduler.tick();
     for (const e of h.app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items) await h.app.executor.drive(e.id);
     // One of the two tokens has no price now: only what was paid for it is known.
-    const stored = h.app.prices.storedPriceUsd.bind(h.app.prices);
-    h.app.prices.storedPriceUsd = (chain, asset) => (asset.toLowerCase() === MOCK_TOKENS[2]!.address.toLowerCase() ? null : stored(chain, asset));
+    const stored = h.app.prices.storedPrice.bind(h.app.prices);
+    h.app.prices.storedPrice = (chain, asset) => (asset.toLowerCase() === MOCK_TOKENS[2]!.address.toLowerCase() ? null : stored(chain, asset));
     h.bot["views"].forget();
     await h.bot.handleUpdate(message(OWNER, "/portfolio"));
   });

@@ -23,6 +23,7 @@ import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
+import { lastPriced } from "../market/shares.ts";
 import { FUNDS_RETRY_MS, FUNDS_TTL_MS, FundDirectory } from "./funds.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
@@ -753,17 +754,19 @@ export class TokenCatalog {
   }
 
   /**
-   * The token's stored price while it still tells of today: its DEX pair's, else the one another source gave. Never the share's reference
-   * price. A refresh never takes a price away, so one that could not be renewed for a day (the pool is gone) is null here.
+   * The token's last known price: its DEX pair's, else the one another source gave. Never the share's reference price. A refresh never
+   * takes a price away, so `old` says that it could not be renewed for a day (a share's: for a day of trading).
    */
-  storedPrice(chain: ChainKey, address: string): number | null {
+  storedPrice(chain: ChainKey, address: string): { usd: number; old: boolean } | null {
     const t = this.store.getToken(chain, address);
-    const since = Date.now() - STORED_PRICE_MAX_AGE_MS;
-    const known = [
-      { priceUsd: t?.market?.priceUsd, at: t?.market?.updatedAt },
-      { priceUsd: t?.quote?.priceUsd, at: t?.quote?.asOf },
-    ];
-    return known.find((k) => k.priceUsd != null && Date.parse(k.at ?? "") >= since)?.priceUsd ?? null;
+    const now = Date.now();
+    const isOld = (at: string, until = now) => !(until - Date.parse(at) < STORED_PRICE_MAX_AGE_MS);
+    const pair = t?.market?.priceUsd != null ? { usd: t.market.priceUsd, old: isOld(t.market.updatedAt) } : null;
+    if (pair && !pair.old) return pair;
+    const quote = t?.quote;
+    if (quote?.priceUsd == null) return pair;
+    const old = isOld(quote.asOf) && (quote.source !== "xstocks" || isOld(quote.asOf, lastPriced(now)));
+    return old && pair ? pair : { usd: quote.priceUsd, old };
   }
 
   /** When the token's stored market price was read (ms), or null. */

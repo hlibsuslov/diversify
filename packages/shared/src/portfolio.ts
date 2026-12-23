@@ -118,6 +118,8 @@ export interface PortfolioTrade {
 
 export interface TokenPrices {
   now: number | null;
+  /** `now` could not be renewed lately: the last one known, not today's. */
+  old?: boolean;
   /** Closing price by UTC day. */
   days: ReadonlyMap<string, number>;
   /** Pinned at $1: needs no history. */
@@ -299,7 +301,7 @@ export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = 
     if (!asset.tokens.some((t) => tokenKey(t.chain, t.address) === key)) asset.tokens.push({ chain: p.chain, address: p.address, symbol });
     const prices = input.prices.get(key);
     if (key === CASH || prices?.stable || p.quantity === 0) continue;
-    if (prices?.now == null) asset.stale = true;
+    if (prices?.now == null || prices.old) asset.stale = true;
     // Fewer than half of the days since the first buy have a price of their own; a buy of today needs none yet.
     const since = p.firstBuyAt.slice(0, 10);
     const known = [...(prices?.days.keys() ?? [])].filter((day) => day >= since && day < today).length;

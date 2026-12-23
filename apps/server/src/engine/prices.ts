@@ -58,9 +58,12 @@ export class PriceService {
   }
 
   /** The price as it is stored now, without a request: for reads that show many assets at once (the market service keeps held ones fresh). */
-  storedPriceUsd(chain: ChainKey, asset: string): number | null {
-    if (chain === "mock") return asset === NATIVE ? MOCK_NATIVE_PRICE_USD : (findMockToken(asset)?.priceUsd ?? null);
-    if (isStable(chain, asset)) return 1;
+  storedPrice(chain: ChainKey, asset: string): { usd: number; old: boolean } | null {
+    if (chain === "mock") {
+      const usd = asset === NATIVE ? MOCK_NATIVE_PRICE_USD : findMockToken(asset)?.priceUsd;
+      return usd === undefined ? null : { usd, old: false };
+    }
+    if (isStable(chain, asset)) return { usd: 1, old: false };
     const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
     return lookup ? this.catalog.storedPrice(chain, lookup) : null;
   }

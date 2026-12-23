@@ -8,6 +8,7 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { PriceDaysStore } from "../src/db/price-days-store.ts";
+import { lastPriced } from "../src/market/shares.ts";
 
 const WSOL = "So11111111111111111111111111111111111111112";
 const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -202,9 +203,33 @@ it("reads each token once, however many trades it has", async () => {
   expect(read.mock.calls.filter(([, address]) => address === NVDA_SOL).length).toBeLessThan(5);
 });
 
-it("a price nobody could renew for a day is an old one, not today's", async () => {
+const ageMarket = (address: string, days: number) =>
+  app.store.db.prepare("UPDATE tokens SET market = json_set(market, '$.updatedAt', ?) WHERE address = ?").run(at(days), address);
+
+it("a price nobody could renew for a day is still the value, and is said to be old", async () => {
   buy({ out: WSOL, amount: "500000000", usd: 90 });
   expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ symbol: "SOL", stale: false }]);
-  app.store.db.prepare("UPDATE tokens SET market = json_set(market, '$.updatedAt', ?) WHERE address = ?").run(at(2), WSOL);
-  expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ symbol: "SOL", stale: true }]);
+  ageMarket(WSOL, 2);
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p.assets).toMatchObject([{ symbol: "SOL", stale: true }]);
+  expect(rollup(p.positions).valueUsd).toBeCloseTo(100);
+});
+
+it("a share's last price of the week is not an old one on Sunday", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-13T12:00:00Z") });
+  try {
+    buy({ out: NVDA_SOL, amount: "10000000", usd: 10 });
+    ageMarket(NVDA_SOL, 9);
+    const unknown = { marketCapUsd: null, volume24hUsd: null, change24hPct: null };
+    const quote = (asOf: string) =>
+      app.store.setShareQuote([{ chain: "solana", address: NVDA_SOL }], { priceUsd: 160, ...unknown, scope: "asset", source: "xstocks", asOf });
+    quote(new Date(lastPriced(Date.now())).toISOString());
+    const p = await get<Portfolio>("/api/portfolio");
+    expect(p.assets).toMatchObject([{ kind: "stock", stale: false }]);
+    expect(rollup(p.positions).valueUsd).toBeCloseTo(16);
+    quote(at(4));
+    expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ stale: true }]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
