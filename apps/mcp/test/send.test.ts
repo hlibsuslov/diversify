@@ -272,12 +272,12 @@ describe("get_portfolio", () => {
     expect(res.isError, textOf(res)).toBeFalsy();
     expect(calls.find((c) => c.path === "/api/portfolio")?.query).toEqual({});
     const sum = rollup(positions as PortfolioPosition[]);
-    const data = res.structuredContent as { totals: object; strategies: { strategyId: string; investedUsd: number; currentValueUsd: number }[] };
+    const data = res.structuredContent as { totals: object; strategies: { strategyId: string; investedUsd: number; currentValueUsd: number | null }[] };
     expect(data).toMatchObject({ mode: "live", stale: ["ODD"], skippedBuys: 1, otherModeBuys: 3, byHand: { investedUsd: 10, currentValueUsd: 8, pnlUsd: -2 } });
     expect(data.totals).toMatchObject({ investedUsd: sum.investedUsd, currentValueUsd: sum.valueUsd, pnlUsd: sum.pnlUsd, feesUsd: 1.5, successRate: 0.5 });
     expect(data.strategies.map((s) => [s.strategyId, s.investedUsd, s.currentValueUsd])).toEqual([
       ["s1", 100, 120],
-      ["s2", 28, 30],
+      ["s2", 28, null],
       ["s3", 100, 55],
     ]);
     const text = textOf(res);
@@ -285,6 +285,43 @@ describe("get_portfolio", () => {
     expect(text).toContain("Not counted: 3 test buy(s)");
     expect(text).toContain("1 buy(s) left out");
     expect(text).toMatch(/Trial[^\n]*not in the totals/);
+  });
+
+  it("by chain: what was bought there, of any strategy; an older server is asked for real trades only", async () => {
+    const holding = (chain: string, symbol: string, valueUsd: number | null) => ({ ...performance.holdings[0], chain, symbol, investedUsd: 10, valueUsd });
+    const analytics = {
+      range: "all",
+      includePaper: true,
+      daily: [],
+      strategies: [
+        { ...performance, chain: "solana", currentValueUsd: null, pnlUsd: null, holdings: [holding("solana", "ODD", null), holding("bsc", "NVDAon", 30)] },
+      ],
+      totals: { investedUsd: 1, currentValueUsd: 1, pnlUsd: 0, feesUsd: 9, successRate: 0.5 },
+    };
+    const { client, calls } = await connectServer({
+      "GET /api/wallets": { body: [] },
+      "GET /api/portfolio": {
+        body: book({
+          assets: [
+            { id: "o", kind: "crypto", symbol: "ODD", name: "Odd", tokens: [{ chain: "solana", address: "x", symbol: "ODD" }], stale: true, estimated: false },
+          ],
+          positions: [
+            position({ strategyId: "s1", chain: "solana", costUsd: 12, valueUsd: 12, boughtUsd: 12 }),
+            position({ strategyId: "s1", chain: "bsc", costUsd: 28, valueUsd: 30, boughtUsd: 28 }),
+            position({ chain: "solana", costUsd: 3, valueUsd: 3, boughtUsd: 3 }),
+          ],
+        }),
+      },
+      "GET /api/analytics": { body: analytics },
+    });
+    const res = await client.callTool({ name: "get_portfolio", arguments: { chain: "bsc" } });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      byHand: null,
+      stale: [],
+      strategies: [{ investedUsd: 28, currentValueUsd: 30, pnlUsd: 2, holdings: [{ symbol: "NVDAon" }] }],
+    });
+    expect(calls.filter((c) => c.path === "/api/analytics").map((c) => c.query.includePaper)).toEqual(["true", "false"]);
   });
 });
 

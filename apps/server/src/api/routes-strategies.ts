@@ -1210,11 +1210,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const basketId = proposed?.id ?? app.scheduler.state(s).activeBasketId;
       const basket = basketId ? app.store.getBasket(basketId) : null;
       if (!basket) throw new HttpError(409, "no_basket", "The strategy has no active basket");
-      const items = (proposed?.items ?? basket.items).map((i) => ({
-        token: i.token === CASH ? CASH : normalizeAsset(s.chain, i.token),
-        weightBps: i.weightBps,
-        ...(i.alternatives?.length ? { alternatives: i.alternatives.map((a) => normalizeAsset(s.chain, a)) } : {}),
-      }));
+      const chainOf = new Map<string, ChainKey>();
+      const items = (proposed?.items ?? basket.items).map((i) => {
+        const chain = itemChain(i, basket);
+        const read = (address: string) => {
+          if (address === CASH) return CASH;
+          if (proposed && !(app.chains.enabled(chain) && app.chains.get(chain).isValidAddress(address)))
+            throw new HttpError(400, "bad_token", `Not a token address on ${CHAINS[chain].name}: ${address}`);
+          const token = normalizeAsset(chain, address);
+          chainOf.set(token, chain);
+          return token;
+        };
+        return { token: read(i.token), weightBps: i.weightBps, ...(i.alternatives?.length ? { alternatives: i.alternatives.map(read) } : {}) };
+      });
+      const symbolOf = (token: string) =>
+        [chainOf.get(token), s.chain, ...strategyChains(app.store, s)].flatMap((c) => (c && app.store.getToken(c, token)?.symbol) || [])[0] ?? null;
       const holdings = holdingsInScope(
         foldAlternatives(await app.scheduler.holdingsUsd(s), items),
         s.allocation,
@@ -1235,7 +1245,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         catchUpBps: s.catchUpBps,
         batchUsd,
         heldUsd: split.heldUsd,
-        rows: split.rows.map((row) => ({ ...row, symbol: row.token === CASH ? null : (app.store.getToken(s.chain, row.token)?.symbol ?? null) })),
+        rows: split.rows.map((row) => ({ ...row, symbol: row.token === CASH ? null : symbolOf(row.token) })),
         batchesToTarget: split.batchesToTarget,
       };
     },
@@ -1500,9 +1510,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           inBasket: keepsCash,
         });
       }
-      // A token that never had a price that can be trusted: the strategy's own value and profit are unknown, not a guess.
-      const known = holdings.every((h) => h.valueUsd !== null || h.acquired === "0");
-      return { s, mode, known, buys: mine.length, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings };
+      return { s, mode, buys: mine.length, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings };
     }),
   );
 
@@ -1513,15 +1521,22 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
     booked.set(mode, known);
     return known;
   };
-  const strategies = breakdowns.map(({ s, mode, known, buys, feesUsd, holdings }) => {
+  const strategies = breakdowns.map(({ s, mode, buys, feesUsd, holdings }) => {
     const own = bookedIn(mode).positions.filter((p) => p.strategyId === s.id);
     const r = rollup(own);
-    // A token's row counts what is left of it: a part converted by hand is not held any more.
+    // A token's row counts what is left of it: a part converted by hand is not held any more. The kept stablecoins are one row,
+    // whatever chain they are on.
+    let known = true;
     for (const h of holdings) {
-      const p = own.find((o) => o.chain === h.chain && normalizeAsset(o.chain, o.address) === h.token);
-      if (!p) continue;
-      h.investedUsd = p.costUsd;
-      if (h.valueUsd !== null) h.valueUsd = p.valueUsd;
+      const held = own.filter((p) => (h.token === CASH ? p.address === CASH : p.chain === h.chain && normalizeAsset(p.chain, p.address) === h.token));
+      if (held.length > 0) {
+        const left = rollup(held);
+        h.investedUsd = left.costUsd;
+        if (left.quantity === 0) h.valueUsd = 0;
+        else if (h.valueUsd !== null) h.valueUsd = left.valueUsd;
+      }
+      // Never priced, or bought at a cost nobody knows: the strategy's own value and profit are unknown, not a guess.
+      if (h.valueUsd === null ? h.acquired !== "0" : held.length === 0 && h.acquired !== "0") known = false;
     }
     const priced = known ? holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0) : 0;
     if (priced > 0) for (const h of holdings) h.weightBps = h.valueUsd !== null ? Math.round((h.valueUsd / priced) * 10_000) : null;

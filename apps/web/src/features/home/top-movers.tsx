@@ -25,10 +25,13 @@ export function TopMovers() {
   const held = useMemo<TokenRef[]>(() => {
     const byToken = new Map<string, TokenRef & { value: number }>();
     for (const s of analytics.data?.strategies ?? []) {
+      // Real and test trades are never added up.
+      if (s.mode !== analytics.data?.totals.mode) continue;
       for (const h of s.holdings) {
         if (!h.valueUsd || h.valueUsd <= 0 || h.token === NATIVE) continue;
-        const key = `${s.chain}:${h.token}`;
-        byToken.set(key, { chain: s.chain, address: h.token, value: (byToken.get(key)?.value ?? 0) + h.valueUsd });
+        const chain = h.chain ?? s.chain;
+        const key = `${chain}:${h.token}`;
+        byToken.set(key, { chain, address: h.token, value: (byToken.get(key)?.value ?? 0) + h.valueUsd });
       }
     }
     return [...byToken.values()]

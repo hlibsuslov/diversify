@@ -182,8 +182,7 @@ export function strategyModes(store: Store): Map<string, PortfolioMode> {
  * from here, so two answers can't disagree.
  */
 export function boughtSince(app: Pick<App, "store" | "prices">, mode: PortfolioMode, since: string): Pick<Portfolio, "assets" | "positions" | "skipped"> {
-  const input = gather(app, mode);
-  return buildPortfolio({ ...input, trades: input.trades.filter((t) => t.at >= since) });
+  return buildPortfolio(gather(app, mode), { since });
 }
 
 export function portfolio(app: Pick<App, "store" | "prices">, opts: { mode?: PortfolioMode | undefined; strategyId?: string | undefined }): Portfolio {
