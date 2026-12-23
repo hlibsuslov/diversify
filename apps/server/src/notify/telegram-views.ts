@@ -77,7 +77,6 @@ export interface ViewDeps {
 
 /** Pages turned and buttons pressed in a row read the prices and the chains once. */
 const FRESH_MS = 60_000;
-const SLOW_MS = 10_000;
 const DAY_MS = 86_400_000;
 const PICTURE_DAYS = 30;
 const JOURNAL_MAX = 200;
