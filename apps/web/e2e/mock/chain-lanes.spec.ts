@@ -223,6 +223,8 @@ test("settings: moving money between a strategy's chains, once off, needs bridgi
   await page.goto("/settings?mock=lanes-off");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   const lanes = card.getByRole("switch", { name: t("settings.crossChain.autoLanes") });
+  // By keyboard: the toasts of the steps before can lie over the button, and they stay for as long as the pointer is on them.
+  const save = card.getByRole("button", { name: t("settings.form.save") });
   await expect(lanes).not.toBeChecked();
   await expect(lanes).toBeDisabled();
   await expect(card.getByText(t("settings.crossChain.autoLanesNeeds"))).toBeVisible();
@@ -251,7 +253,7 @@ test("settings: moving money between a strategy's chains, once off, needs bridgi
     await expect(card.locator("#cc-daily")).toHaveValue("1000");
     await card.locator("#cc-in-transit").fill("250");
     await card.locator("#cc-daily").fill("400.5");
-    await card.getByRole("button", { name: t("settings.form.save") }).click();
+    await save.press("Enter");
     await expect(page.getByText(t("settings.crossChain.saved"))).toBeVisible();
     await expect(card.locator("#cc-in-transit")).toHaveValue("250");
     await expect(card.locator("#cc-daily")).toHaveValue("400.5");
@@ -259,7 +261,7 @@ test("settings: moving money between a strategy's chains, once off, needs bridgi
 
   await test.step("a cap that is not an amount is refused before anything is sent", async () => {
     await card.locator("#cc-daily").fill("-3");
-    await card.getByRole("button", { name: t("settings.form.save") }).click();
+    await save.press("Enter");
     await expect(card.getByText(t("settings.crossChain.usdRange"))).toBeVisible();
     await card.locator("#cc-daily").fill("400.5");
   });
