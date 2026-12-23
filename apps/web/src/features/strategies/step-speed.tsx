@@ -23,14 +23,14 @@ export function StepTiming({ draft, onChange, children }: Props) {
   return (
     <Decision id={sectionId("timing")} title={t("strategies.timing.label")}>
       <SegmentedControl
-        role="radiogroup"
         aria-label={t("strategies.timing.label")}
         value={timing === "custom" ? "" : timing}
         onValueChange={(id) => onChange(timingPatch(id as TimingId))}
-        className="w-full sm:w-fit"
+        width="full"
+        className="sm:w-fit"
       >
         {TIMING_ORDER.map((id) => (
-          <SegmentedControlItem key={id} value={id} className="flex-auto px-2.5 sm:min-w-28 sm:flex-1 sm:px-3">
+          <SegmentedControlItem key={id} value={id}>
             {short(id)}
           </SegmentedControlItem>
         ))}

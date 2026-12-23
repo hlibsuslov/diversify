@@ -81,9 +81,9 @@ export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSel
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl value={mode} onValueChange={(v) => onMode(v as SendMode)} aria-label={t("wallets.transfer.modes")} className="w-full sm:w-auto">
+        <SegmentedControl value={mode} onValueChange={(v) => onMode(v as SendMode)} aria-label={t("wallets.transfer.modes")} width="full" className="sm:w-fit">
           {MODES.map((m) => (
-            <SegmentedControlItem key={m.value} value={m.value} className="sm:flex-none sm:px-4">
+            <SegmentedControlItem key={m.value} value={m.value}>
               {t(m.label)}
             </SegmentedControlItem>
           ))}

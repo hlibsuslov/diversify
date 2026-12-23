@@ -1,9 +1,9 @@
 import { useRef, type KeyboardEvent, type RefCallback } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownIcon, ArrowUpIcon, Columns2Icon, EyeOffIcon, GripVerticalIcon, RectangleHorizontalIcon } from "lucide-react";
-import { ToggleGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useT } from "@/lib/i18n";
@@ -16,11 +16,36 @@ const SIZE_ICONS = { compact: Columns2Icon, wide: RectangleHorizontalIcon } as c
 const CARD = "flex min-w-0 origin-top-left flex-col gap-2 rounded-xl border border-border p-2.5 sm:p-3";
 const HEADER = "flex min-w-0 items-center gap-1.5";
 const ICON_CONTROL = "flex size-7 shrink-0 items-center justify-center rounded-md";
-const WIDTH_CONTROL = cn(
-  ICON_CONTROL,
-  "text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "data-[selected]:bg-primary/8 data-[selected]:text-primary data-[selected]:ring-1 data-[selected]:ring-primary/50 data-[selected]:ring-inset",
-);
+
+/** Half or full width of a widget. The card being dragged shows it too, without a way to press it. */
+function WidthSwitch({ name, size, onResize }: { name: string; size: WidgetSize; onResize?: (next: WidgetSize) => void }) {
+  const t = useT();
+  return (
+    <SegmentedControl
+      size="sm"
+      value={size}
+      aria-label={t("home.customize.sizeLabel", { name })}
+      inert={!onResize}
+      onValueChange={(next) => {
+        if (next === "compact" || next === "wide") onResize?.(next);
+      }}
+    >
+      {Object.entries(SIZE_ICONS).map(([value, Icon]) => {
+        const label = t(value === "compact" ? "home.customize.compact" : "home.customize.wide");
+        return (
+          <Tooltip key={value}>
+            <TooltipTrigger asChild>
+              <SegmentedControlItem value={value} aria-label={label} className="px-2">
+                <Icon />
+              </SegmentedControlItem>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={4}>{label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </SegmentedControl>
+  );
+}
 
 function DragOverlay({
   lift,
@@ -46,13 +71,7 @@ function DragOverlay({
         </span>
         <p className="min-w-0 flex-1 truncate font-semibold">{name}</p>
         {sizesOf(lift.id).length > 1 ? (
-          <span className="flex gap-0.5">
-            {Object.entries(SIZE_ICONS).map(([size, Icon]) => (
-              <span key={size} className={WIDTH_CONTROL} data-selected={size === lift.size ? "" : undefined}>
-                <Icon className="size-4" />
-              </span>
-            ))}
-          </span>
+          <WidthSwitch name={name} size={lift.size} />
         ) : (
           <span className="text-xs text-muted-foreground">{t("home.customize.full")}</span>
         )}
@@ -205,32 +224,7 @@ export function CustomizeCanvas({
                   {name}
                 </p>
                 {sizesOf(id).length > 1 ? (
-                  <ToggleGroup.Root
-                    type="single"
-                    value={size}
-                    role="radiogroup"
-                    aria-label={t("home.customize.sizeLabel", { name })}
-                    className="flex shrink-0 gap-0.5"
-                    onValueChange={(next) => {
-                      if (next === "compact" || next === "wide") resize(id, next);
-                    }}
-                  >
-                    {Object.entries(SIZE_ICONS).map(([value, Icon]) => (
-                      <Tooltip key={value}>
-                        <TooltipTrigger asChild>
-                          <ToggleGroup.Item
-                            value={value}
-                            data-selected={value === size ? "" : undefined}
-                            aria-label={t(value === "compact" ? "home.customize.compact" : "home.customize.wide")}
-                            className={WIDTH_CONTROL}
-                          >
-                            <Icon className="size-4" />
-                          </ToggleGroup.Item>
-                        </TooltipTrigger>
-                        <TooltipContent sideOffset={4}>{t(value === "compact" ? "home.customize.compact" : "home.customize.wide")}</TooltipContent>
-                      </Tooltip>
-                    ))}
-                  </ToggleGroup.Root>
+                  <WidthSwitch name={name} size={size} onResize={(next) => resize(id, next)} />
                 ) : (
                   <span className="shrink-0 text-xs text-muted-foreground" title={t("home.customize.onlyWide")}>
                     {t("home.customize.full")}

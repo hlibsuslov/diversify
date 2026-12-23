@@ -2,6 +2,7 @@ import { useId } from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { DropdownMenuRadioGroup } from "@/components/ui/dropdown-menu";
+import { segment, SegmentedIndicator, segmentedTrack } from "@/components/ui/segmented-control";
 import { LOCALE_CODE, LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 
@@ -12,9 +13,8 @@ const THEMES = [
 ] as const;
 
 const ROW = "flex items-center justify-between gap-2 text-sm";
-const TRACK = "flex shrink-0 rounded-lg bg-foreground/5 p-0.5";
-const TILE =
-  "grid h-8 min-w-9 place-items-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-hidden select-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2 data-[state=checked]:bg-foreground/10 data-[state=checked]:text-foreground";
+const TRACK = segmentedTrack();
+const TILE = segment({ size: "sm" });
 
 /** Theme row: a label and three icon tiles (menu radio items), so arrows reach each choice and the menu stays open to show it. */
 export function ThemeRow() {
@@ -25,6 +25,7 @@ export function ThemeRow() {
     <div className={ROW}>
       <span id={label}>{t("theme.title")}</span>
       <DropdownMenuRadioGroup aria-labelledby={label} value={theme} onValueChange={(v) => setTheme(v as Theme)} className={TRACK}>
+        <SegmentedIndicator />
         {THEMES.map(([value, Icon]) => (
           <DropdownMenuPrimitive.RadioItem
             key={value}
@@ -34,7 +35,7 @@ export function ThemeRow() {
             onSelect={(e) => e.preventDefault()}
             className={TILE}
           >
-            <Icon className="size-4" aria-hidden="true" />
+            <Icon aria-hidden="true" />
           </DropdownMenuPrimitive.RadioItem>
         ))}
       </DropdownMenuRadioGroup>
@@ -49,7 +50,8 @@ export function LanguageRow() {
   return (
     <div className={ROW}>
       <span id={label}>{t("language.title")}</span>
-      <DropdownMenuRadioGroup aria-labelledby={label} value={locale} onValueChange={(value) => setLocale(value as Locale)} className={`${TRACK} *:min-w-10`}>
+      <DropdownMenuRadioGroup aria-labelledby={label} value={locale} onValueChange={(value) => setLocale(value as Locale)} className={TRACK}>
+        <SegmentedIndicator />
         {LOCALES.map((value) => (
           <DropdownMenuPrimitive.RadioItem
             key={value}

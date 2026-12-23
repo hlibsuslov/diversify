@@ -24,13 +24,7 @@ export function McpSnippet() {
 
   return (
     <div className="flex flex-col gap-3">
-      <SegmentedControl
-        role="radiogroup"
-        aria-label={t("settings.mcp.client")}
-        value={client}
-        onValueChange={(v) => setClient(v as McpClient)}
-        className="w-full sm:w-fit"
-      >
+      <SegmentedControl aria-label={t("settings.mcp.client")} value={client} onValueChange={(v) => setClient(v as McpClient)} width="full" className="sm:w-fit">
         {CLIENTS.map((c) => (
           <SegmentedControlItem key={c.value} value={c.value}>
             {t(c.label)}

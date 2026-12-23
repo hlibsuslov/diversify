@@ -112,7 +112,7 @@ export function AssetFinderDialog({ add, open: openProp, onOpenChange }: { add?:
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-4">
           <SegmentedControl
-            className="w-full max-sm:grid max-sm:grid-cols-2"
+            width="full"
             aria-label={t("baskets.finder.kind")}
             value={kind}
             onValueChange={(v) => {

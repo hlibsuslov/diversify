@@ -184,13 +184,7 @@ function AppearanceSection() {
     <SettingsSection title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
       <SettingsGroup>
         <SettingsRow label={t("theme.title")} help={t("settings.account.themeHelp")}>
-          <SegmentedControl
-            role="radiogroup"
-            aria-label={t("theme.title")}
-            value={theme}
-            onValueChange={(v) => setTheme(v as Theme)}
-            className="w-full sm:w-auto"
-          >
+          <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} width="full" className="sm:w-fit">
             {THEMES.map(([value, Icon]) => (
               <SegmentedControlItem key={value} value={value}>
                 <Icon aria-hidden="true" />
@@ -200,13 +194,7 @@ function AppearanceSection() {
           </SegmentedControl>
         </SettingsRow>
         <SettingsRow label={t("language.title")} help={t("settings.account.languageHelp")}>
-          <SegmentedControl
-            role="radiogroup"
-            aria-label={t("language.title")}
-            value={locale}
-            onValueChange={(v) => setLocale(v as Locale)}
-            className="w-full sm:w-auto"
-          >
+          <SegmentedControl aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} width="full" className="sm:w-fit">
             {LOCALES.map((l) => (
               <SegmentedControlItem key={l} value={l} lang={l}>
                 {LOCALE_NAME[l]}

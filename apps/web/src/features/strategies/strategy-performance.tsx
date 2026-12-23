@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Strategy } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup } from "@/components/ui/toggle-group";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ErrorState } from "@/components/common/states";
 import { Stat, StatGrid } from "@/components/common/stat";
 import { FeesChart, VolumeChart } from "@/features/analytics/analytics-charts";
@@ -9,7 +9,6 @@ import { useAnalytics, type AnalyticsRange } from "@/hooks/use-analytics";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { HoldingsTable } from "./holdings-table";
-import { SegmentItem } from "./strategy-ui";
 
 const RANGES: { value: AnalyticsRange; label: MessageKey }[] = [
   { value: "7d", label: "strategies.performance.range7d" },
@@ -34,21 +33,19 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
         </h3>
         <HoldingsTable strategy={strategy} />
       </section>
-      <ToggleGroup
-        type="single"
-        variant="outline"
+      <SegmentedControl
         size="sm"
         value={range}
-        onValueChange={(v) => v && setRange(v as AnalyticsRange)}
+        onValueChange={(v) => setRange(v as AnalyticsRange)}
         aria-label={t("strategies.performance.rangeLabel")}
         className="self-start"
       >
         {RANGES.map((r) => (
-          <SegmentItem key={r.value} value={r.value} className="px-3">
+          <SegmentedControlItem key={r.value} value={r.value}>
             {t(r.label)}
-          </SegmentItem>
+          </SegmentedControlItem>
         ))}
-      </ToggleGroup>
+      </SegmentedControl>
       {q.isPending ? (
         <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.performance.loading")}>
           <Skeleton className="h-20 w-full" />

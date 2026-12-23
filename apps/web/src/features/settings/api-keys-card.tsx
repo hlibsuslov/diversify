@@ -101,15 +101,15 @@ export function ApiKeysCard() {
           <Field>
             <FieldLabel id="key-scope-label">{t("settings.keys.access")}</FieldLabel>
             <SegmentedControl
-              role="radiogroup"
               aria-labelledby="key-scope-label"
               value={scope}
               onValueChange={(v) => setScope(v as ApiKeyScope)}
-              className="w-full max-sm:h-auto max-sm:flex-col sm:w-fit"
+              width="full"
+              className="sm:w-fit"
             >
               {SCOPES.map((s) => (
-                <SegmentedControlItem key={s.value} value={s.value} className="max-sm:h-9 max-sm:flex-none max-sm:justify-start">
-                  <s.icon aria-hidden="true" />
+                <SegmentedControlItem key={s.value} value={s.value}>
+                  <s.icon aria-hidden="true" className="max-sm:hidden" />
                   {t(s.label)}
                 </SegmentedControlItem>
               ))}

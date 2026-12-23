@@ -16,6 +16,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   test trades are never added together. `/analytics` leads here.
 - Daily closing prices of what was bought are kept in the data file (DefiLlama), fetched once per day and token.
 
+### Changed (panel)
+
+- Every switch between a few options (periods, kinds, networks, modes) is one control with one look: no borders or shadows, and the
+  chosen tile glides to its place. On a phone a long row scrolls inside itself.
+
 ### Changed (Telegram bot)
 
 - The bot no longer sends a message per event. It has one panel, edited in place, with a picture of the portfolio; one card a day with

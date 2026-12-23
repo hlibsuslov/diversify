@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { ToggleGroup } from "@/components/ui/toggle-group";
 import { InfoHint } from "@/components/common/hint";
 import { Notice } from "@/components/common/notice";
 import { WeightBar } from "@/features/baskets/weight-bar";
@@ -19,7 +18,7 @@ import { CATCH_UP_ORDER, catchUpPreset, minDepositValue, type DraftErrors, type 
 import { Decision, Reveal } from "./step-section";
 import { sectionId } from "./strategy-form-nav";
 import { IntField } from "./step-fields";
-import { describedBy, SettingRow, SegmentItem } from "./strategy-ui";
+import { describedBy, SettingRow } from "./strategy-ui";
 
 interface Props {
   draft: StrategyDraft;
@@ -54,7 +53,6 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange, sends 
         chain &&
         baskets.length > 0 && (
           <SegmentedControl
-            role="radiogroup"
             size="default"
             aria-label={t("strategies.allocation.buy")}
             value={draft.allocMode}
@@ -125,11 +123,10 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange, sends 
               layout="stack"
             >
               <SegmentedControl
-                role="radiogroup"
                 value={draft.rotationPeriod}
                 onValueChange={(v) => onChange({ rotationPeriod: v as Period })}
                 aria-labelledby="period-label"
-                className="w-full"
+                width="full"
               >
                 <SegmentedControlItem value="day">{t("strategies.period.day")}</SegmentedControlItem>
                 <SegmentedControlItem value="week">{t("strategies.period.week")}</SegmentedControlItem>
@@ -246,20 +243,18 @@ export function BatchFields({ draft, errors, onChange }: Pick<Props, "draft" | "
         help={preset ? t(`strategies.batch.copy.${preset}`) : t("strategies.batch.copyCustom", { pct: formatPct(draft.catchUpBps / 100, { digits: 0 }) })}
         layout="stack"
       >
-        <ToggleGroup
-          type="single"
-          variant="outline"
+        <SegmentedControl
           value={preset ?? ""}
-          onValueChange={(v) => v && onChange({ catchUpBps: CATCH_UP_PRESETS[v as CatchUpPreset] })}
+          onValueChange={(v) => onChange({ catchUpBps: CATCH_UP_PRESETS[v as CatchUpPreset] })}
           aria-labelledby="catch-up-label"
-          className="w-full"
+          width="full"
         >
           {CATCH_UP_ORDER.map((p) => (
-            <SegmentItem key={p} value={p} className="flex-1">
+            <SegmentedControlItem key={p} value={p}>
               {t(`strategies.batch.preset.${p}`)}
-            </SegmentItem>
+            </SegmentedControlItem>
           ))}
-        </ToggleGroup>
+        </SegmentedControl>
       </SettingRow>
       <SettingRow id="s-exec-mode" label={t("strategies.batch.executionMode")} help={t("strategies.help.executionMode")}>
         <Select value={draft.executionMode} onValueChange={(executionMode) => onChange({ executionMode: executionMode as StrategyDraft["executionMode"] })}>

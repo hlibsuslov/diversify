@@ -1,37 +1,121 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 
-type SegmentSize = "sm" | "default" | "lg" | "xl";
+/**
+ * The look of a segmented control, apart from its behaviour, so a menu can wear it on its own radio items (account menu).
+ * The track scrolls sideways when its segments do not fit; the focus ring is inset because a scrolling box would clip an outer one.
+ */
+const segmentedTrack = cva(
+  "relative isolate inline-flex max-w-full min-w-0 shrink-0 items-stretch overflow-x-auto rounded-lg bg-foreground/6 p-[2px] [scrollbar-width:none]",
+  {
+    variants: { width: { content: "w-fit", full: "w-full" } },
+    defaultVariants: { width: "content" },
+  },
+);
 
-const TRACK: Record<SegmentSize, string> = {
-  sm: "h-control-dense",
-  default: "h-control-compact",
-  lg: "h-control-regular",
-  xl: "h-control-prominent",
-};
+/** Heights are the segment's: the track adds 2 px on each side, which lands on the control scale (32 / 36 / 40). */
+const segment = cva(
+  [
+    "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none select-none",
+    "hover:text-foreground aria-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    "disabled:pointer-events-none disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50",
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  ],
+  {
+    variants: {
+      size: {
+        sm: "h-[28px] min-w-[32px] text-[0.8rem] pointer-coarse:h-[36px]",
+        default: "h-[32px] min-w-[36px] text-sm pointer-coarse:h-[36px]",
+        lg: "h-[36px] min-w-[40px] text-sm",
+      },
+      // Full width: equal segments, and a longer label takes more only when an equal share is too narrow for it.
+      width: { content: "px-3", full: "min-w-fit flex-1 px-1 sm:px-3" },
+    },
+    defaultVariants: { size: "lg", width: "content" },
+  },
+);
 
-const SizeContext = createContext<SegmentSize>("lg");
+type SegmentLook = VariantProps<typeof segment>;
 
 /**
- * One choice out of two to four short options that switch a view or a mode (Single / Multiple / All). The chosen segment is a
- * raised tile with an outline and a shadow, so it reads without colour (same weight, so nothing shifts); arrows move between segments, Space or Enter picks one.
- * The choice can't be cleared by pressing it again. For filters that can hold several values use ToggleGroup instead.
- * Default height 40 (lg); sm 32 and default 36 for dense toolbars; xl 48 for a primary choice at the top of a card.
- * Set the height with `size` only: segments stretch to the track, so a height class on a segment makes it spill out.
+ * The tile behind the chosen segment. It measures the checked item of its parent and glides there when the choice changes;
+ * a resize, a new label or the first paint moves it at once. Put it first in the track.
+ */
+function SegmentedIndicator() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const placed = useRef<{ item: Element; box: string } | null>(null);
+
+  const place = useCallback(() => {
+    const tile = ref.current;
+    const track = tile?.parentElement;
+    if (!tile || !track) return;
+    const item = track.querySelector<HTMLElement>(':scope > [aria-checked="true"]');
+    // Hidden (a closed panel) or nothing chosen: no tile, and the next one appears in place instead of flying in.
+    if (!item || item.offsetWidth === 0) {
+      tile.style.opacity = "0";
+      placed.current = null;
+      return;
+    }
+    const box = [item.offsetLeft, item.offsetTop, item.offsetWidth, item.offsetHeight].join();
+    const last = placed.current;
+    if (last?.item === item && last.box === box) return;
+    placed.current = { item, box };
+    tile.style.transitionProperty = last && last.item !== item ? "" : "none";
+    tile.style.opacity = "1";
+    tile.style.translate = `${item.offsetLeft}px ${item.offsetTop}px`;
+    tile.style.width = `${item.offsetWidth}px`;
+    tile.style.height = `${item.offsetHeight}px`;
+    if (last?.item === item) return;
+    const end = item.offsetLeft + item.offsetWidth;
+    if (item.offsetLeft < track.scrollLeft) track.scrollLeft = item.offsetLeft - 2;
+    else if (end > track.scrollLeft + track.clientWidth) track.scrollLeft = end + 2 - track.clientWidth;
+  }, []);
+
+  // Every render: the choice, the labels or the set of segments may have changed.
+  useLayoutEffect(place);
+  useEffect(() => {
+    const track = ref.current?.parentElement;
+    if (!track) return;
+    const observer = new ResizeObserver(place);
+    for (const el of [track, ...track.children]) if (el !== ref.current) observer.observe(el);
+    return () => observer.disconnect();
+  }, [place]);
+
+  return (
+    <span
+      ref={ref}
+      aria-hidden="true"
+      data-slot="segmented-control-indicator"
+      // The transparent outline is drawn by forced-colors mode, which drops the fill.
+      className="pointer-events-none absolute top-0 left-0 -z-10 rounded-md bg-card opacity-0 outline -outline-offset-1 outline-transparent transition-[translate,width,height] duration-200 ease-out dark:bg-foreground/14"
+    />
+  );
+}
+
+const LookContext = createContext<SegmentLook>({});
+
+/**
+ * One choice out of a few short options that switches a view or a mode (Value / Profit, 7D / 30D). Radio semantics: arrows move
+ * between segments, Space or Enter picks one, and the choice can't be cleared by pressing it again. For filters that can hold
+ * several values, or a long list of chips that wraps, use ToggleGroup.
+ * `size`: sm 32 over a chart or a table, default 36 beside a default select, lg 40 in forms (the default).
+ * `width`: "content", or "full" for equal segments across the container; `className="sm:w-fit"` limits that to phones.
  */
 function SegmentedControl({
   className,
   size = "lg",
-  value,
+  width = "content",
   onValueChange,
   children,
   ...props
 }: Omit<React.ComponentProps<typeof ToggleGroupPrimitive.Root>, "type" | "value" | "defaultValue" | "onValueChange"> & {
-  size?: SegmentSize;
+  size?: SegmentLook["size"];
+  width?: SegmentLook["width"];
   value: string;
   onValueChange: (value: string) => void;
 }) {
@@ -39,33 +123,18 @@ function SegmentedControl({
     <ToggleGroupPrimitive.Root
       type="single"
       data-slot="segmented-control"
-      data-size={size}
-      value={value}
       onValueChange={(next) => next && onValueChange(next)}
-      className={cn("inline-flex w-fit items-stretch gap-0.5 rounded-lg border bg-muted p-[3px] dark:bg-input/30", TRACK[size], className)}
+      className={cn(segmentedTrack({ width }), className)}
       {...props}
     >
-      <SizeContext value={size}>{children}</SizeContext>
+      <SegmentedIndicator />
+      <LookContext value={{ size, width }}>{children}</LookContext>
     </ToggleGroupPrimitive.Root>
   );
 }
 
 function SegmentedControlItem({ className, ...props }: React.ComponentProps<typeof ToggleGroupPrimitive.Item>) {
-  const size = useContext(SizeContext);
-  return (
-    <ToggleGroupPrimitive.Item
-      data-slot="segmented-control-item"
-      className={cn(
-        "inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] outline-none select-none",
-        "hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-        "data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-[0_0_0_1px_var(--border),0_1px_2px_rgb(0_0_0/0.08)] dark:data-[state=on]:bg-accent",
-        "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        size === "sm" && "px-2.5 text-[0.8rem]",
-        className,
-      )}
-      {...props}
-    />
-  );
+  return <ToggleGroupPrimitive.Item data-slot="segmented-control-item" className={cn(segment(useContext(LookContext)), className)} {...props} />;
 }
 
-export { SegmentedControl, SegmentedControlItem };
+export { SegmentedControl, SegmentedControlItem, SegmentedIndicator, segment, segmentedTrack };

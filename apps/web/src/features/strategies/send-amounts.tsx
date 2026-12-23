@@ -27,7 +27,7 @@ export function useSendAmount() {
   const usd = other ? Number(normalizeDecimal(typed)) || 0 : Number(size);
   const picker = (
     <div className="flex flex-wrap items-center gap-2">
-      <SegmentedControl role="radiogroup" aria-label={t("strategies.send.amount")} value={size} onValueChange={setSize}>
+      <SegmentedControl aria-label={t("strategies.send.amount")} value={size} onValueChange={setSize}>
         {SIZES.map((s) => (
           <SegmentedControlItem key={s} value={String(s)}>
             {formatUsdWhole(s)}

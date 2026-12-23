@@ -115,14 +115,14 @@ export function ProtectionFields({ draft, errors, stocks, chain, onChange }: Pro
         layout="stack"
       >
         <SegmentedControl
-          role="radiogroup"
           aria-labelledby="protection-mode-label"
           value={mode ?? ""}
           onValueChange={(id) => onChange(modePatch(id as ProtectionMode, context))}
-          className="w-full sm:w-fit"
+          width="full"
+          className="sm:w-fit"
         >
           {PROTECTION_MODES.map((id) => (
-            <SegmentedControlItem key={id} value={id} className="max-sm:px-1.5 sm:min-w-24">
+            <SegmentedControlItem key={id} value={id}>
               {t(`strategies.protection.mode.${id}`)}
             </SegmentedControlItem>
           ))}

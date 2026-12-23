@@ -69,11 +69,11 @@ export function TriggerAssetsField({ chain, draft, error, panel = false, onChang
       >
         <div className="flex flex-col gap-3">
           <SegmentedControl
-            role="radiogroup"
             value={draft.triggerMode}
             onValueChange={(v) => onChange({ triggerMode: v as StrategyDraft["triggerMode"] })}
             aria-labelledby="trigger-label"
-            className="w-full sm:w-fit"
+            width="full"
+            className="sm:w-fit"
           >
             <SegmentedControlItem value="specific">{t("strategies.trigger.chosen")}</SegmentedControlItem>
             <SegmentedControlItem value="any">{t("strategies.trigger.any", { symbol })}</SegmentedControlItem>
