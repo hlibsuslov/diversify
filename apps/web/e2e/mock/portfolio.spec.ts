@@ -89,3 +89,13 @@ test("an empty account says how the portfolio starts, and the old address leads 
   await page.goto("/portfolio?mock=empty");
   await expect(page.getByText(t("portfolio.emptyTitle"))).toBeVisible();
 });
+
+test("a link to a strategy without buys says so and leads back to all of them", async ({ page }) => {
+  await page.goto("/portfolio?strategy=gone");
+  await expect(page.getByText(t("portfolio.emptyScope"))).toBeVisible();
+  const picker = page.getByRole("combobox", { name: t("portfolio.strategyLabel") });
+  await expect(picker).toHaveText(t("portfolio.unknownStrategy"));
+  await picker.click();
+  await page.getByRole("option", { name: t("portfolio.allStrategies") }).click();
+  await expect(table(page)).toBeVisible();
+});

@@ -34,6 +34,13 @@ export class PriceDaysStore {
     return row ? { from: String(row.from_day), to: String(row.to_day) } : null;
   }
 
+  /** Whether the provider ever had a price for it. */
+  hasCloses(t: TokenRef): boolean {
+    return (
+      this.store.db.prepare("SELECT 1 FROM price_days WHERE chain = ? AND address = ? AND source = 'defillama' LIMIT 1").get(t.chain, t.address) !== undefined
+    );
+  }
+
   /** Stores an answer and that these days were asked for, whether or not each token had a price. */
   saveCloses(tokens: readonly TokenRef[], from: string, to: string, prices: readonly DayPrice[]): void {
     this.store.transaction(() => {

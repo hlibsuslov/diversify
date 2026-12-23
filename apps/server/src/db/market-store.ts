@@ -65,7 +65,7 @@ export class MarketStore {
         .map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
     return {
       held: of(
-        "SELECT DISTINCT NULL AS chain, asset_out AS address FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL",
+        "SELECT DISTINCT NULL AS chain, asset_out AS address FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND asset_out IS NOT NULL",
       ),
       baskets: of(
         `SELECT NULL AS chain, json_extract(j.value, '$.token') AS address FROM baskets, json_each(json_extract(baskets.config, '$.items')) j

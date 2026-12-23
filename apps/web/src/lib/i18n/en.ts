@@ -4167,6 +4167,7 @@ export const en = {
     closed: "{name} (closed)",
     byHand: "Bought by hand",
     removedStrategy: "Removed strategy",
+    unknownStrategy: "A strategy without buys",
     modeLabel: "Real or test trades",
     live: "Real",
     paper: "Test",

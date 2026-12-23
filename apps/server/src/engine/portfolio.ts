@@ -41,9 +41,10 @@ interface BuyRow {
 
 const A_PURCHASE = `AND kind IN ('auto_buy','manual_buy') AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
+/** The kept stablecoin share counts too: a strategy that only kept money so far is real all the same. */
 function countBuys(store: Store): Portfolio["buys"] {
   const rows = store.db.prepare(`SELECT mode, COUNT(*) AS n FROM executions WHERE status = 'confirmed' ${A_PURCHASE} GROUP BY mode`).all();
-  const of = (mode: PortfolioMode) => Number(rows.find((r) => r.mode === mode)?.n ?? 0);
+  const of = (mode: PortfolioMode) => Number(rows.find((r) => r.mode === mode)?.n ?? 0) + keptCash(store, mode).length;
   return { live: of("live"), paper: of("paper") };
 }
 
@@ -51,13 +52,25 @@ function countBuys(store: Store): Portfolio["buys"] {
 const heldAs = (chain: ChainKey, asset: string) => (asset === NATIVE ? (WRAPPED_NATIVE[chain] ?? NATIVE) : normalizeAsset(chain, asset));
 const isCoin = (chain: ChainKey, address: string) => address === NATIVE || address === WRAPPED_NATIVE[chain];
 
-/** Units of an amount of a token; 0 when the token is not in the catalog (its decimals are unknown). */
-function units(store: Store, chain: ChainKey, asset: string, amount: string | null): number {
-  const decimals = isCoin(chain, asset) ? CHAINS[chain].nativeDecimals : store.getToken(chain, asset)?.decimals;
-  return decimals === undefined || amount === null ? 0 : toFloat(BigInt(amount), decimals);
+/** Each token is read from the catalog once, however many trades it has: years of them must not hold up the server's other work. */
+function tokenReader(store: Store): (chain: ChainKey, address: string) => Token | null {
+  const read = new Map<string, Token | null>();
+  return (chain, address) => {
+    const key = tokenKey(chain, address);
+    const known = read.get(key);
+    if (known !== undefined) return known;
+    const token = store.getToken(chain, address) ?? null;
+    read.set(key, token);
+    return token;
+  };
 }
 
-function readTrades(store: Store, mode: PortfolioMode): PortfolioTrade[] {
+function readTrades(store: Store, mode: PortfolioMode, tokenOf: ReturnType<typeof tokenReader>): PortfolioTrade[] {
+  /** 0 when the token is not in the catalog: its decimals are unknown. */
+  const units = (chain: ChainKey, asset: string, amount: string | null): number => {
+    const decimals = isCoin(chain, asset) ? CHAINS[chain].nativeDecimals : tokenOf(chain, asset)?.decimals;
+    return decimals === undefined || amount === null ? 0 : toFloat(BigInt(amount), decimals);
+  };
   const rows = store.db
     .prepare(
       `SELECT kind, created_at, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd,
@@ -72,24 +85,31 @@ function readTrades(store: Store, mode: PortfolioMode): PortfolioTrade[] {
     const byHand = r.kind === "manual_buy";
     const address = heldAs(r.chain, r.asset_out);
     const given = heldAs(r.chain, r.asset_in);
+    const quantity = units(r.chain, address, r.actual_out);
+    const sale = byHand && isStable(r.chain, address);
     return {
       ...base,
+      // usd_value is what was given at its market price; a sale is worth the dollars that came back.
+      usd: sale && quantity > 0 ? quantity : r.usd_value,
       // Turned back into dollars by hand: a sale. A strategy buys a stablecoin only when its basket lists one.
-      address: byHand && isStable(r.chain, address) ? null : address,
-      quantity: units(store, r.chain, address, r.actual_out),
+      address: sale ? null : address,
+      quantity,
       // A strategy spends its pot, never what it bought before.
-      sold: byHand ? { address: given, quantity: units(store, r.chain, given, r.amount_in) } : null,
+      sold: byHand ? { address: given, quantity: units(r.chain, given, r.amount_in), stable: isStable(r.chain, given) } : null,
     };
   });
   return [...bought, ...keptCash(store, mode)];
 }
 
-/** What batches kept in stablecoins as they were. A batch has no mode of its own (Store.cashKeptUsdSince): one without trades is real. */
+/** What batches kept in stablecoins as they were. A batch has no mode of its own (Store.cashKeptUsdSince): one without trades is real. It
+ *  stays in the wallet of the lane that kept it. */
 function keptCash(store: Store, mode: PortfolioMode): PortfolioTrade[] {
   return store.db
     .prepare(
-      `SELECT b.created_at, b.strategy_id, s.wallet_id, s.chain, json_extract(b.plan, '$.cashKeptUsd') AS usd
+      `SELECT b.created_at, b.strategy_id, COALESCE(l.wallet_id, s.wallet_id) AS wallet_id, COALESCE(json_extract(b.plan, '$.lane'), s.chain) AS chain,
+         json_extract(b.plan, '$.cashKeptUsd') AS usd
        FROM batches b JOIN strategies s ON s.id = b.strategy_id
+         LEFT JOIN strategy_lanes l ON l.strategy_id = s.id AND l.chain = json_extract(b.plan, '$.lane')
        WHERE json_extract(b.plan, '$.cashKeptUsd') > 0
          AND ? = CASE WHEN EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id AND x.mode = 'live')
            OR NOT EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id) THEN 'live' ELSE 'paper' END`,
@@ -110,7 +130,8 @@ function keptCash(store: Store, mode: PortfolioMode): PortfolioTrade[] {
 
 function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode): PortfolioInput {
   const { store } = app;
-  const trades = readTrades(store, mode);
+  const tokenOf = tokenReader(store);
+  const trades = readTrades(store, mode, tokenOf);
   const history = new PriceDaysStore(store);
   const prices = new Map<string, TokenPrices>();
   const symbols = new Map<string, string>();
@@ -118,7 +139,7 @@ function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode): Portfo
   for (const { chain, address } of trades) {
     if (address === null || address === CASH || prices.has(tokenKey(chain, address))) continue;
     const key = tokenKey(chain, address);
-    const token = store.getToken(chain, address);
+    const token = tokenOf(chain, address);
     if (token) tokens.push(token);
     symbols.set(key, isCoin(chain, address) ? CHAINS[chain].nativeSymbol : (token?.symbol ?? `${address.slice(0, 6)}…`));
     prices.set(key, { now: app.prices.storedPriceUsd(chain, address), days: history.days({ chain, address }), stable: isStable(chain, address) });

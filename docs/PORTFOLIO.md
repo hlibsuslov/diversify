@@ -32,8 +32,8 @@ XIRR waits until there are some months of buys: over a few weeks a yearly rate i
   another buy. The day is the UTC day the buy was created.
 - **Put in** = cost of what is still held − what sales earned. So worth − put in = profit, for every row and every day.
 - **Cost** is the average cost. A sale takes its share of it, and the difference to what came back is the realized profit.
-- **Sale**: a conversion by hand out of an asset this wallet had bought. Into a stablecoin it is money taken out; into another asset
-  the money moves on.
+- **Sale**: a conversion by hand out of an asset this wallet had bought. Into a stablecoin it is money taken out, worth
+  what came back; into another asset the money moves on. A stablecoin spent by hand comes out of the share that wallet had kept.
 - **Profit, %** = profit / everything paid. For a period: gain / (value at its start + money added).
 - **Asset**: the catalog's grouping (every issuer and chain of a share; a coin by its CoinGecko id). A chain's coin and its wrapped token
   are one. The stablecoin share of a strategy is one row at $1.
@@ -47,11 +47,12 @@ DefiLlama's `coins.llama.fi/chart`, by chain and address. Measured 2026-12-23 on
 points, so a history starts at most 500 days back.
 
 In order: DefiLlama's close, the market price this server saw that day, the last known price, the price paid in the last buy. A token
-without any daily price is named under the chart, and so is one without a price now.
+with prices for fewer than half of its days is named under the chart, and so is one without a price now.
 
 ## What it does not see
 
 - Money or tokens sent out of a wallet are not sales: what was bought still counts as owned, also after "convert and send" or a
   strategy that forwards. Sales made outside the panel are not seen either.
+- Kept stablecoins that a strategy later spends in a run of its own count twice: as kept and as bought.
 - A share's split or a change of its multiplier is not applied to earlier buys.
 - A buy without a recorded cost takes the price of its day. Without that price it is left out, and the page says how many were.
