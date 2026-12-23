@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -21,8 +22,16 @@ let api: Server;
 beforeAll(async () => {
   api = createServer((req, res) => {
     const body = { "/api/overview": overviewFixture, "/api/whoami": whoami }[req.url ?? ""];
-    res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
-    res.end(JSON.stringify(body ?? { error: "not_found", message: "no route" }));
+    if (req.url === "/api/strategies") {
+      res.writeHead(409, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: "state", message: `upstream said ${req.headers.authorization}` }));
+    }
+    const answer = () => {
+      res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(body ?? { error: "not_found", message: "no route" }));
+    };
+    if (req.url === "/api/overview") setTimeout(answer, 300);
+    else answer();
   });
   await new Promise<void>((done) => api.listen(0, "127.0.0.1", done));
 });
@@ -59,5 +68,41 @@ describe("both protocol versions over stdio", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+/** What a script gets that writes its requests and closes stdin at once. */
+async function piped(...messages: object[]) {
+  const env = {
+    PATH: process.env.PATH ?? "",
+    DIVERSIFY_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
+    DIVERSIFY_API_KEY: "SECRETKEYabc123def456",
+  };
+  const child = spawn(process.execPath, [MAIN], { env });
+  let [out, err] = ["", ""];
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  const init = { id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "0" } } };
+  child.stdin.end([init, { method: "notifications/initialized" }, ...messages].map((m) => `${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`).join(""));
+  const code = await new Promise((done) => child.on("close", done));
+  const answers = out
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { id: number; result?: { structuredContent?: object }; error?: { message: string } });
+  return { code, answers, out, err };
+}
+
+describe("stdin that closes early", () => {
+  it("gets every answer first, and no answer or error shows the key", async () => {
+    const { code, answers, out, err } = await piped(
+      { id: 2, method: "tools/call", params: { name: "get_overview", arguments: {} } },
+      { id: 3, method: "resources/read", params: { uri: "diversify://strategies" } },
+      { id: 4 },
+    );
+    expect(code).toBe(0);
+    expect(answers.find((a) => a.id === 2)?.result?.structuredContent).toMatchObject({ tradingMode: "paper" });
+    expect(answers.find((a) => a.id === 3)?.error?.message).toContain("[redacted]");
+    expect(out + err).not.toContain("SECRETKEY");
+    expect(err.split("\n").every((l) => l.length < 400)).toBe(true);
   });
 });
