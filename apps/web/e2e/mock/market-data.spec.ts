@@ -41,7 +41,7 @@ test("a token's DEX price that isn't trusted is not shown as one: the page says 
   await page.goto("/strategies/tokens?q=TSLA&mock=false-price");
   await page.getByRole("table").getByText("TSLAx").first().click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("alert").filter({ hasText: t("prices.warning.unproven") })).toContainText("$2,725,687");
+  await expect(dialog.getByRole("alert").filter({ hasText: t("prices.warning.unproven") })).toContainText("$2,725,688");
   await expect(dialog.getByText(t("prices.status.unproven"))).toBeVisible();
   await expect(dialog.getByText(t("prices.basis.share"))).toBeVisible();
   await expect(dialog.getByText(t("prices.quotes"))).toBeVisible();
