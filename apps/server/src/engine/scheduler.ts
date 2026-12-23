@@ -1502,7 +1502,7 @@ export class BatchScheduler {
   async holdingsUsd(s: StrategyRow): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     for (const [token, h] of this.store.acquiredByToken(s.id, s.lane ? s.chain : undefined)) {
-      const v = await this.prices.valueUsd(s.chain, token, h.acquired).catch(() => null);
+      const v = await this.prices.worthUsd(s.chain, token, h.acquired).catch(() => null);
       const key = normalizeAsset(s.chain, token);
       out.set(key, (out.get(key) ?? 0) + (v ?? h.investedUsd)); // no price: fall back to cost basis
     }

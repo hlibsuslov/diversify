@@ -192,6 +192,11 @@ export const ENGINE: ServerTextTable = [
     "Котирування {venue} не перевірити: немає ціни того, {what}",
     "{venue}'s quote can't be checked: there is no price for {what}",
   ],
+  [
+    "the price of {what:say} can't be told: its pools and independent sources contradict each other",
+    "Незрозуміло, скільки коштує те, {what}: пули й незалежні джерела суперечать одне одному",
+    "The price of {what} can't be told: its pools and independent sources contradict each other",
+  ],
   ["what it pays with", "чим платимо"],
   ["what it buys", "що купуємо"],
   [

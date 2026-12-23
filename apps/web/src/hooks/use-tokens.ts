@@ -95,7 +95,8 @@ export function useToken(chain: ChainKey | undefined, address: string | undefine
     queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
     enabled: Boolean(chain && address) && address !== NATIVE,
     ...(initialData && { initialData }),
-    staleTime: 60_000,
+    // A list fills this cache with its rows, which don't say what the token was quoted at: those are asked for at once.
+    staleTime: (query) => (query.state.data?.pricing ? 60_000 : 0),
     retry: false,
   });
 }

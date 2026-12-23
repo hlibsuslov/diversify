@@ -23,7 +23,9 @@ measured on 2026-12-19 and 2026-12-22.
 |---|---|---|---|
 | CoinGecko | the top 1000 coins, on every chain | 4 every 30 min | keyless: no number published; demo key: 100/min, 10k/month |
 | DexScreener | a token's pair on its chain, 30 a request | 8/min | 300/min; buys and the liquidity queue are paced to 240 |
+| DexScreener | a token's own pools, when its pair isn't believed | 40/min | the same 300/min |
 | DefiLlama | the price of a token without a pair, 50 a request | 4/min | no number published |
+| DefiLlama | a price to compare the pairs with, one request a batch | 8/min | the same |
 | DefiLlama | daily closes of what was bought ([PORTFOLIO.md](PORTFOLIO.md)), up to 500 points a request | 4/min, then one or two a day | 500 points a request (measured 2026-12-23) |
 | xStocks API | the price of one share a request | 30/min | 1000/min (`x-ratelimit-limit`) |
 | SEC EDGAR | a company's share count, once a week | 8/min | 10/s |
@@ -31,11 +33,25 @@ measured on 2026-12-19 and 2026-12-22.
 
 These requests don't take slots of the pace that buys share. A provider that fails is left alone for 2 to 30 minutes.
 
+## Which DEX price is believed
+
+`tokens.market.priceUsd` is a price that passed, or null ([ADR 0017](adr/0017-trusted-prices.md); the rules are `judgePrice` in
+`packages/shared/src/price-trust.ts`, the one writer is `TokenCatalog.refreshMarket`). `market.priceCheck` says how it stands:
+
+| Status | Meaning | Price |
+|---|---|---|
+| `confirmed` | a pool and an independent source agree | yes |
+| `pool_only` | pools against known coins with real money; nobody else prices it, or DefiLlama alone contradicts a busy market | yes |
+| `conflict` | such pools and the sources contradict each other; buys wait | none |
+| `unproven` | only pools against unknown coins, or next to empty ones | none |
+
+While there is none, `seenUsd` is what the pools said and `lastGood` the last believed price. DefiLlama's answers are in `price_witnesses`.
+
 ## What buys use
 
 Buys are checked against `tokens.market` (DexScreener) and its own time, never against `tokens.quote`, where CoinGecko, DefiLlama and
-the share figures go. The refresh writes `tokens.market` only from an answer with a price, by the same request and the same choice of
-pair as a buy's own; a failure, a missing pair or a pair without a price leaves the price and its age. The reference price of a stock
+the share figures go. The refresh writes `tokens.market` by the same requests and the same rules as a buy's own; a failure, a missing
+pair or a pair without a price leaves the price and its age. A buy of a token whose price is in conflict waits. The reference price of a stock
 buy is `tokens/reference-prices.ts`, which the share figures neither feed nor read.
 
 ## Companies' market caps

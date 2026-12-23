@@ -1,4 +1,4 @@
-import type { StockInfo, Token } from "@diversify/shared";
+import { sharesPerToken, type StockInfo, type Token } from "@diversify/shared";
 
 export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks" };
 
@@ -24,17 +24,7 @@ export function premiumPct(dexPriceUsd: number | null | undefined, referenceUsd:
   return ((dexPriceUsd - referenceUsd) / referenceUsd) * 100;
 }
 
-/**
- * How many shares one token counts as, by the rule the engine's premium check uses (TokenCatalog.stockReference): EVM
- * xStocks fold the multiplier into balances (1), Ondo on EVM has no source for it (1), Solana tokens and bStocks keep raw
- * balances (the multiplier; ADR 0010), and a bStock without one is unknown.
- */
-export function sharesPerToken(token: Pick<Token, "chain" | "stock">): number | null {
-  const s = token.stock;
-  if (!s) return null;
-  if (s.provider === "bstocks") return s.multiplier;
-  return token.chain === "solana" ? (s.multiplier ?? 1) : 1;
-}
+export { sharesPerToken };
 
 /** The token's premium over the share price, per share, as the engine checks it; null when a price is missing. */
 export function stockPremiumPct(token: Pick<Token, "chain" | "stock" | "market">): number | null {

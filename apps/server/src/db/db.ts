@@ -608,6 +608,30 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (chain, address)
   ) WITHOUT ROWID;
   `,
+  // v30 (ADR 0017): only DEX prices that passed a check are kept. price_witnesses: DefiLlama's price per token, to compare with. What was
+  // stored before was never checked (TSLAB at $2.7M): the pairs' figures go, every token is asked for again, and so do the closes noted from them.
+  // Buys, funds, settings and the closes DefiLlama gave stay as they are.
+  `
+  CREATE TABLE IF NOT EXISTS price_witnesses (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    price_usd REAL,
+    as_of INTEGER NOT NULL,
+    asked_at INTEGER NOT NULL,
+    PRIMARY KEY (chain, address)
+  ) WITHOUT ROWID;
+  UPDATE tokens SET
+    market = json_set(market, '$.priceUsd', NULL, '$.liquidityUsd', NULL, '$.volume24hUsd', NULL, '$.fdvUsd', NULL, '$.marketCapUsd', NULL,
+      '$.priceChange24hPct', NULL, '$.topPairUrl', NULL, '$.updatedAt', '1970-01-01T00:00:00.000Z'),
+    liquidity_usd = NULL,
+    price_usd = json_extract(quote, '$.priceUsd'),
+    change24h = json_extract(quote, '$.change24hPct'),
+    volume24h_usd = json_extract(quote, '$.volume24hUsd'),
+    market_cap_usd = CASE WHEN asset_class = 'stock' THEN market_cap_usd ELSE json_extract(quote, '$.marketCapUsd') END
+    WHERE market IS NOT NULL AND chain != 'mock';
+  UPDATE market_checks SET dex_at = 0;
+  DELETE FROM price_days WHERE source = 'own';
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

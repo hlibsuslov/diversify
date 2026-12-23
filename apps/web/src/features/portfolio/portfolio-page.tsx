@@ -42,7 +42,9 @@ function Summary({ portfolio }: { portfolio: Portfolio }) {
   const period = days !== null && days < portfolio.series.length ? periodResult(portfolio.series, days) : null;
   const estimated = portfolio.assets.filter((a) => a.estimated).map((a) => a.symbol);
   const stale = portfolio.assets.filter((a) => a.stale).map((a) => a.symbol);
+  const indirect = portfolio.assets.filter((a) => a.indirect).map((a) => a.symbol);
   const notes = [
+    ...(indirect.length > 0 ? [t("portfolio.indirect", { assets: indirect.join(", ") })] : []),
     ...(stale.length > 0 ? [t("portfolio.stale", { assets: stale.join(", ") })] : []),
     ...(estimated.length > 0 ? [t("portfolio.estimated", { assets: estimated.join(", ") })] : []),
     ...(portfolio.skipped > 0 ? [t.plural("portfolio.skipped", portfolio.skipped)] : []),

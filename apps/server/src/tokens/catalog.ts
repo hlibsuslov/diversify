@@ -4,29 +4,42 @@ import {
   isLookalike,
   CHAINS,
   COMMODITY_TOKENS,
+  executablePrices,
+  independentPrice,
+  knownSharesPerToken,
   NATIVE,
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
   type ChainKey,
   type MarketQuote,
+  type PriceBasis,
+  type PriceStatus,
+  type PriceVerdict,
   type PricingPolicy,
   type ProviderStatus,
   type StockProvider,
   type Token,
   type TokenMarket,
+  type TokenPricing,
   type TokenRisk,
+  type Tradability,
+  type Witness,
+  witnessesOf,
 } from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { errorMessage } from "../chains/registry.ts";
 import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
+import { PriceWitnessStore } from "../db/price-witness-store.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
+import { Breaker } from "../lib/backoff.ts";
 import { lastPriced } from "../market/shares.ts";
 import { FUNDS_RETRY_MS, FUNDS_TTL_MS, FundDirectory } from "./funds.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
+import { fetchLlamaPrices, LLAMA_BATCH } from "./providers/defillama.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
 import { chunk } from "./providers/http.ts";
 import { fetchOndoStocks } from "./providers/ondo.ts";
@@ -37,6 +50,14 @@ import { PythReference, ReferencePriceService, XStocksReference, type ReferenceF
 
 const MARKET_STALE_MS = 10 * 60_000;
 const STORED_PRICE_MAX_AGE_MS = 24 * 60 * 60_000;
+/** DefiLlama's price is asked for again this long after the last answer: soon while the token has no believed price, else now and then. */
+const WITNESS_DUE_MS = { doubted: 5 * 60_000, believed: 60 * 60_000 } as const;
+/** A buy may be waiting for the price: an independent source that is slower than this is left out. */
+const WITNESS_TIMEOUT_MS = 5_000;
+const NO_PRICE: PriceVerdict = { status: "unproven", priceUsd: null, by: [], seenUsd: null, pool: null };
+/** How often a token's count of shares is read for its price's sake, and how many tokens at most in one refresh. */
+const SHARES_DUE_MS = 60 * 60_000;
+const SHARES_PER_REFRESH = 6;
 const REFERENCE_TTL_MS = 5 * 60_000;
 /** CoinGecko ranks move slowly and the API is rate limited: refresh once a day. */
 const RANKS_TTL_MS = 24 * 3_600_000;
@@ -98,6 +119,10 @@ export class TokenCatalog {
   /** Reference share prices of tokenized stocks: the issuer API, and Pyth with an API key (see reference-prices.ts). */
   readonly references: ReferencePriceService;
   readonly funds: FundDirectory;
+  private readonly priceWitnesses: PriceWitnessStore;
+  private readonly llama = new Breaker({ threshold: 2, baseMs: 60_000, capMs: 15 * 60_000 });
+  /** When a token's share count was last read for its price's sake (ms). */
+  private readonly sharesReadAt = new Map<string, number>();
   private readonly tries: SourceTries;
   private referenceFailures = new Map<string, ReferenceFailure>();
 
@@ -109,6 +134,7 @@ export class TokenCatalog {
   ) {
     this.references = new ReferencePriceService(store, [new XStocksReference(), new PythReference(opts.pyth ?? {})]);
     this.store = store;
+    this.priceWitnesses = new PriceWitnessStore(store);
     this.chains = chains;
     this.bus = bus;
     this.funds = new FundDirectory(store, bus);
@@ -748,25 +774,117 @@ export class TokenCatalog {
     const fresh = t?.market && Date.now() - Date.parse(t.market.updatedAt) < maxAgeMs;
     if (fresh) return t.market!.priceUsd;
     // A price on the buying path: no pool lists (one more request per token); the stored pool sums stay as they were.
-    const m = await this.refreshMarket(chain, [address], { pools: false }).catch(() => new Map<string, TokenMarket>());
+    await this.refreshMarket(chain, [address], { pools: false }).catch(() => undefined);
     // Read again: another refresh may have stored a newer price while this one waited, and marketReadAt() tells that one's age.
-    return m.get(address)?.priceUsd ?? this.store.getToken(chain, address)?.market?.priceUsd ?? null;
+    return this.store.getToken(chain, address)?.market?.priceUsd ?? null;
   }
 
   /**
-   * The token's last known price: its DEX pair's, else the one another source gave. Never the share's reference price. A refresh never
-   * takes a price away, so `old` says that it could not be renewed for a day (a share's: for a day of trading).
+   * What one token is worth by what is stored: its believed DEX price, else what independent sources say (a share's price times the shares
+   * per token, the asset's price, quotes it could be bought and sold at), else the last believed price. `old`: it could not be renewed for a
+   * day (a share's: for a day of trading). To show and to value holdings; limits and buys take `marketPrice` alone.
    */
-  storedPrice(chain: ChainKey, address: string): { usd: number; old: boolean } | null {
+  storedPrice(chain: ChainKey, address: string): { usd: number; old: boolean; basis: PriceBasis } | null {
     const t = this.store.getToken(chain, address);
+    if (!t) return null;
     const now = Date.now();
-    const isOld = (at: string, until = now) => !(until - Date.parse(at) < STORED_PRICE_MAX_AGE_MS);
-    const pair = t?.market?.priceUsd != null ? { usd: t.market.priceUsd, old: isOld(t.market.updatedAt) } : null;
-    if (pair && !pair.old) return pair;
-    const quote = t?.quote;
-    if (quote?.priceUsd == null) return pair;
-    const old = isOld(quote.asOf) && (quote.source !== "xstocks" || isOld(quote.asOf, lastPriced(now)));
-    return old && pair ? pair : { usd: quote.priceUsd, old };
+    const isOld = (at: number, until = now) => !(until - at < STORED_PRICE_MAX_AGE_MS);
+    const market = t.market?.priceUsd != null ? { usd: t.market.priceUsd, at: Date.parse(t.market.updatedAt) } : null;
+    if (market && !isOld(market.at)) return { usd: market.usd, old: false, basis: "market" };
+    const witnesses = this.witnesses(t);
+    const outside = independentPrice(t, witnesses, now);
+    const outsideOld = outside && isOld(outside.at) && (outside.source !== "share" || isOld(outside.at, lastPriced(now)));
+    if (outside && !outsideOld) return { usd: outside.usd, old: false, basis: outside.source };
+    const last = market?.usd ?? t.market?.priceCheck?.lastGood?.priceUsd;
+    if (last !== undefined) return { usd: last, old: true, basis: "last" };
+    const any = outside ?? independentPrice(t, witnesses, now, { anyAge: true });
+    return any && { usd: any.usd, old: true, basis: any.source };
+  }
+
+  /** The prices a token has besides its market figures: what a holding of it counts as, and what it was last quoted at both ways. */
+  pricing(token: Token): TokenPricing {
+    const value = token.chain === "mock" ? null : this.storedPrice(token.chain, token.address);
+    const quotes = executablePrices(this.store.getKv<Tradability>(`tradability:${token.chain}:${token.address}`), token.decimals);
+    return {
+      valueUsd: value?.usd ?? token.market?.priceUsd ?? null,
+      basis: value ? (value.old ? "last" : value.basis) : token.market?.priceUsd != null ? "market" : null,
+      buyUsd: quotes?.buyUsd ?? null,
+      sellUsd: quotes?.sellUsd ?? null,
+      sizeUsd: quotes?.sizeUsd ?? null,
+      quotedAt: quotes ? new Date(quotes.at).toISOString() : null,
+    };
+  }
+
+  /** Whether the token's DEX price is believed, and why not; null while it was not looked at. */
+  priceStatus(chain: ChainKey, address: string): PriceStatus | null {
+    return this.store.getToken(chain, address)?.market?.priceCheck?.status ?? null;
+  }
+
+  /** The last DEX price that was believed, however old. */
+  lastBelievedPrice(chain: ChainKey, address: string): number | null {
+    const m = this.store.getToken(chain, address)?.market;
+    return m?.priceUsd ?? m?.priceCheck?.lastGood?.priceUsd ?? null;
+  }
+
+  /** What sources other than the token's DexScreener pairs say it is worth. */
+  private witnesses(t: Token): Witness[] {
+    const answer = this.priceWitnesses.get(t.chain, t.address);
+    return witnessesOf(t, {
+      llama: answer?.priceUsd != null ? { priceUsd: answer.priceUsd, at: answer.at } : null,
+      tradability: this.store.getKv<Tradability>(`tradability:${t.chain}:${t.address}`),
+    });
+  }
+
+  /** DefiLlama's prices of tokens nothing better confirms, and the share counts without which a stock's price can't be judged. Never throws. */
+  private async askWitnesses(chain: ChainKey, tokens: readonly { address: string; verdict: PriceVerdict }[]): Promise<void> {
+    const now = Date.now();
+    const due = tokens.filter(({ address, verdict }) => {
+      if (verdict.by.includes("share") || verdict.by.includes("coingecko")) return false;
+      const wait = verdict.priceUsd === null ? WITNESS_DUE_MS.doubted : WITNESS_DUE_MS.believed;
+      return now - (this.priceWitnesses.get(chain, address)?.askedAt ?? 0) >= wait;
+    });
+    const doubted = tokens.filter((t) => t.verdict.priceUsd === null).map((t) => t.address);
+    await Promise.all([
+      this.readShares(chain, doubted),
+      ...chunk(due, LLAMA_BATCH).map(async (batch) => {
+        if (!this.llama.canTry()) return;
+        const refs = batch.map(({ address }) => ({ chain, address }));
+        const prices = await fetchLlamaPrices(refs, { timeoutMs: WITNESS_TIMEOUT_MS, onError: (m) => this.llama.failure(m) });
+        if (!prices) return;
+        this.llama.success();
+        this.priceWitnesses.save(refs, prices);
+      }),
+    ]);
+  }
+
+  /** How many shares one token is, read again for stock tokens whose price can't be told without it or contradicts it (a split). */
+  private async readShares(chain: ChainKey, addresses: readonly string[]): Promise<void> {
+    const now = Date.now();
+    const due = addresses.flatMap((address) => {
+      const t = this.store.getToken(chain, address);
+      const provider = t?.stock?.provider;
+      if (!t || !provider || now - (this.sharesReadAt.get(`${chain}:${address}`) ?? 0) < SHARES_DUE_MS) return [];
+      return provider === "bstocks" || (chain === "solana" && (provider === "xstocks" || provider === "ondo")) ? [t] : [];
+    });
+    // One list has every bStock's count: read once for all of them.
+    const bstocks = due.filter((t) => t.stock!.provider === "bstocks");
+    if (bstocks.length > 0) {
+      const listed = new Map((await fetchBStocks({ timeoutMs: 10_000 }).catch(() => [])).map((b) => [b.address, b.stock.multiplier]));
+      for (const t of bstocks) {
+        this.sharesReadAt.set(`${chain}:${t.address}`, now);
+        this.noteShares(t, listed.get(t.address));
+      }
+    }
+    for (const t of due.filter((d) => d.stock!.provider !== "bstocks").slice(0, SHARES_PER_REFRESH)) {
+      this.sharesReadAt.set(`${chain}:${t.address}`, now);
+      try {
+        const read =
+          t.stock!.provider === "xstocks" ? (await fetchXStockMultiplier(t.symbol, "solana"))?.current : (await this.uiMultiplier(chain, t.address))?.current;
+        this.noteShares(t, read);
+      } catch {
+        // The count known so far stays.
+      }
+    }
   }
 
   /** When the token's stored market price was read (ms), or null. */
@@ -776,20 +894,32 @@ export class TokenCatalog {
   }
 
   /**
+   * The one place a DEX price is stored, and only one that passed (shared price-trust.ts): a price that is not believed is stored as none,
+   * with the reason, what the pools said and the last believed one.
+   *
    * `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept.
-   * `background`: the market data service's own refresh, outside the pace buys share. It never takes a price away: a pair that came
-   * without one leaves the stored figures, and their time, as they were.
+   * `background`: the market data service's own refresh, outside the pace buys share; `lists`: how many pool lists it may still read.
+   * A pair that came without any price leaves the stored figures, and their time, as they were.
    */
   async refreshMarket(
     chain: ChainKey,
     addresses: string[],
-    opts: { pools?: boolean; background?: boolean; onError?: (message: string) => void } = {},
+    opts: { pools?: boolean; background?: boolean; lists?: { left: number }; onError?: (message: string) => void } = {},
   ): Promise<Map<string, TokenMarket>> {
     if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
     let failed = false;
+    const undecided = new Set<string>();
+    const asked = addresses.map((a) => normalizeAsset(chain, a));
     const result = await fetchMarketData(chain, addresses, {
       pools: opts.background ? false : (opts.pools ?? true),
       ...(opts.background && { ownPace: true }),
+      ...(opts.lists && { lists: opts.lists }),
+      witnesses: (address) => {
+        const t = this.store.getToken(chain, address);
+        return { share: t?.assetClass === "stock", witnesses: t ? this.witnesses(t) : [] };
+      },
+      ask: (tokens) => this.askWitnesses(chain, tokens),
+      onUndecided: (address) => undecided.add(address),
       onError: (message) => {
         failed = true;
         opts.onError?.(message);
@@ -798,28 +928,53 @@ export class TokenCatalog {
     for (const address of result.keys()) await this.ensure(chain, address).catch(() => undefined);
     this.store.transaction(() => {
       // Asked and answered: a token DexScreener has no pair for is "no source" now, not "not asked yet". A failed request (429, a
-      // timeout) proves nothing, so it marks nothing.
+      // timeout) proves nothing, so it marks nothing; nor is a token done whose pools are still to be read.
       if (!failed)
         this.store.markMarketChecked(
           chain,
-          addresses.map((a) => normalizeAsset(chain, a)),
+          asked.filter((a) => !undecided.has(a)),
         );
       for (const [address, market] of result) {
         const before = this.store.getToken(chain, address)?.market;
-        if (opts.background && market.priceUsd === null && before) {
+        const { priceCheck } = market;
+        if (opts.background && market.priceUsd === null && priceCheck?.seenUsd == null && before) {
           result.set(address, before);
           continue;
         }
-        // A pool list that couldn't be read this time must not erase the last sum.
-        const merged: TokenMarket =
-          market.poolsUsd === undefined && before?.poolsUsd !== undefined
-            ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null, ...(before.poolsAt && { poolsAt: before.poolsAt }) }
-            : market;
+        const lastGood = before?.priceUsd != null && before.priceCheck ? { priceUsd: before.priceUsd, at: before.updatedAt } : before?.priceCheck?.lastGood;
+        const merged: TokenMarket = {
+          ...market,
+          ...(priceCheck && market.priceUsd === null && lastGood && { priceCheck: { ...priceCheck, lastGood } }),
+          // A pool list that couldn't be read this time must not erase the last sum.
+          ...(market.poolsUsd === undefined &&
+            before?.poolsUsd !== undefined && {
+              poolsUsd: before.poolsUsd,
+              poolCount: before.poolCount ?? null,
+              ...(before.poolsAt && { poolsAt: before.poolsAt }),
+            }),
+        };
         this.store.setTokenMarket(chain, address, merged);
         result.set(address, merged);
       }
     });
+    // A stock without a pair has only its share's price, and that needs the count; or DefiLlama's price of the token itself.
+    const bare = failed ? [] : asked.filter((a) => !result.has(a) && !undecided.has(a) && this.sharesUnknown(chain, a));
+    if (bare.length > 0)
+      await this.askWitnesses(
+        chain,
+        bare.map((address) => ({ address, verdict: NO_PRICE })),
+      );
     return result;
+  }
+
+  private noteShares(t: Token, read: number | null | undefined): void {
+    const stock = this.store.getToken(t.chain, t.address)?.stock;
+    if (read != null && stock && read !== stock.multiplier) this.store.setTokenStock(t.chain, t.address, { ...stock, multiplier: read });
+  }
+
+  private sharesUnknown(chain: ChainKey, address: string): boolean {
+    const t = this.store.getToken(chain, address);
+    return Boolean(t?.stock) && knownSharesPerToken(t!) === null;
   }
 
   /** Full refresh: metadata, market data and safety analysis. */

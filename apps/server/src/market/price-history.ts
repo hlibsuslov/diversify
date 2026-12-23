@@ -1,6 +1,6 @@
-import { addDays, type ChainKey, daysBetween, NATIVE, utcDayOf } from "@diversify/shared";
+import { addDays, type ChainKey, cleanCloses, daysBetween, knownSharesPerToken, NATIVE, utcDayOf } from "@diversify/shared";
 import type { TokenRef } from "../db/market-store.ts";
-import { type BoughtToken, PriceDaysStore } from "../db/price-days-store.ts";
+import { type BoughtToken, type DayPrice, PriceDaysStore } from "../db/price-days-store.ts";
 import type { Store } from "../db/store.ts";
 import { isStable, WRAPPED_NATIVE } from "../engine/prices.ts";
 import { fetchLlamaCloses, LLAMA_BATCH, LLAMA_CHART_POINTS } from "../tokens/providers/defillama.ts";
@@ -64,8 +64,20 @@ export class PriceHistory {
         return;
       }
       this.failed = 0;
-      this.days.saveCloses(refs, from, to, closes);
+      this.days.saveCloses(
+        refs,
+        from,
+        to,
+        refs.flatMap((ref) => this.clean(ref, closes)),
+      );
     }
+  }
+
+  /** A token's closes in the unit it is held in. */
+  private clean({ chain, address }: TokenRef, closes: readonly DayPrice[]): DayPrice[] {
+    const token = this.store.getToken(chain, address);
+    const mine = closes.filter((c) => c.chain === chain && c.address === address);
+    return cleanCloses(mine, token ? knownSharesPerToken(token) : null, token?.market?.priceUsd ?? null);
   }
 
   private tokens(chains: readonly ChainKey[]): BoughtToken[] {

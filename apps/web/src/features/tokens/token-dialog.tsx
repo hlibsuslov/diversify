@@ -21,7 +21,7 @@ import { contractNotes, useNoteLabel } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useRefreshToken, useToggleFavorite, useToken } from "@/hooks/use-tokens";
 import { dexscreenerUrl } from "@/lib/chains";
-import { formatAge, formatCompactUsd, formatDate, formatPct, formatPriceUsd, timeAgo } from "@/lib/format";
+import { formatAge, formatCompactUsd, formatDate, formatPct, formatPriceUsd, formatUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { isThinLiquidity } from "@/lib/token-check";
@@ -94,6 +94,38 @@ function CheckSection({ token }: { token: Token }) {
   );
 }
 
+const checkOf = (token: Token) => token.market?.priceCheck?.status;
+
+/** What a holding of it counts as, and what it was last quoted at; a warning when its DEX price isn't believed. */
+function Pricing({ token }: { token: Token }) {
+  const t = useT();
+  const p = token.pricing;
+  const status = checkOf(token);
+  const seen = token.market?.priceCheck?.seenUsd;
+  return (
+    <>
+      {(status === "conflict" || status === "unproven") && (
+        <Alert variant="warning" icon={<TriangleAlertIcon />}>
+          <AlertDescription>
+            {t(`prices.warning.${status}`)}
+            {seen != null && ` ${t("prices.seen", { price: formatPriceUsd(seen) })}`}
+          </AlertDescription>
+        </Alert>
+      )}
+      {p && (
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border">
+          <Metric label={t("prices.value")} value={formatPriceUsd(p.valueUsd)} hint={t(`prices.basis.${p.basis ?? "none"}`)} />
+          <Metric
+            label={t("prices.quotes")}
+            value={p.buyUsd === null ? "—" : `${formatPriceUsd(p.buyUsd)} / ${formatPriceUsd(p.sellUsd)}`}
+            hint={p.quotedAt && p.sizeUsd !== null ? t("prices.quotedAt", { size: formatUsd(p.sizeUsd), when: timeAgo(p.quotedAt) }) : t("prices.notQuoted")}
+          />
+        </dl>
+      )}
+    </>
+  );
+}
+
 function StockSection({ token }: { token: Token }) {
   const t = useT();
   const s = token.stock;
@@ -135,7 +167,7 @@ function StockSection({ token }: { token: Token }) {
           value={formatPriceUsd(s.referencePriceUsd)}
           hint={s.referenceAt ? t("tokens.dialog.providerQuote", { when: timeAgo(s.referenceAt) }) : t("tokens.dialog.noQuote")}
         />
-        <Metric label={t("tokens.dialog.tokenPrice")} value={formatPriceUsd(dex)} hint={t("tokens.dialog.tokenPriceHint")} />
+        <Metric label={t("tokens.dialog.tokenPrice")} value={formatPriceUsd(dex)} hint={t(`prices.status.${checkOf(token) ?? "none"}`)} />
         <Metric
           label={t("tokens.dialog.premium")}
           value={<span className={tone}>{premium === null ? "—" : formatPct(premium, { sign: true })}</span>}
@@ -210,6 +242,7 @@ function Body({ token }: { token: Token }) {
           />
           <Metric label={t("tokens.dialog.marketData")} value={m ? timeAgo(m.updatedAt) : "—"} hint={t("tokens.dialog.lastUpdate")} />
         </dl>
+        <Pricing token={token} />
         {!m && !token.quote && <p className="text-sm text-muted-foreground">{t("tokens.dialog.noMarket")}</p>}
         {isThinLiquidity(token) && (
           <Alert variant="warning" icon={<TriangleAlertIcon />}>

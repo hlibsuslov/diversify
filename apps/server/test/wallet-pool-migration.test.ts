@@ -88,7 +88,7 @@ describe("from schema v27", () => {
     production(27);
     const before = [rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")];
     reopen();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 29 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 30 });
     expect([rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")]).toEqual(before);
     expect(open_()).toEqual([
       ["lanes", "bsc-2", 0],

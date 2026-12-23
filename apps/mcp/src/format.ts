@@ -13,6 +13,7 @@ import {
   type MarketFigure,
   normalizeAsset,
   type AddressBookEntry,
+  sharesPerToken,
   type StockBuyWindow,
   type Analytics,
   type Balance,
@@ -26,6 +27,7 @@ import {
   type BuyFee,
   type GasStatus,
   type Overview,
+  type PriceStatus,
   type PricingPolicy,
   type QuoteView,
   type Settings,
@@ -506,21 +508,38 @@ export function tokensText(items: Token[], total: number, availability?: Record<
   );
 }
 
+const PRICE_WORDS: Record<PriceStatus, string> = {
+  confirmed: "confirmed by an independent source",
+  pool_only: "from its pools alone, no other source",
+  conflict: "NOT TRUSTED, its pools and independent sources contradict each other; buys wait",
+  unproven: "NOT TRUSTED, only thin pools or pools against unknown coins",
+};
+
 export function tokenDetailText(t: Token): string {
   const out = [
     tokenLine(t),
     `Class: ${t.assetClass} | decimals: ${t.decimals} | sources: ${t.sources.join(", ") || "n/a"}${t.tags.length ? ` | tags: ${t.tags.map((x) => untrusted(x, 24)).join(", ")}` : ""}${t.favorite ? " | favorite" : ""}`,
   ];
   if (t.market) {
+    const check = t.market.priceCheck;
+    if (check)
+      out.push(`DEX price ${usd(t.market.priceUsd)}: ${PRICE_WORDS[check.status]}${check.seenUsd !== null ? ` (pools say ${usd(check.seenUsd)})` : ""}`);
     out.push(`DEX pair: FDV ${usd(marketFigures(t).fdvUsd)}, pair created ${t.market.pairCreatedAt ?? "n/a"}, updated ${t.market.updatedAt}`);
+  }
+  if (t.pricing) {
+    const p = t.pricing;
+    out.push(
+      `One token counts as ${usd(p.valueUsd)} in holdings (basis: ${p.basis ?? "no trusted price"}); last quoted: ${p.buyUsd === null ? "never" : `buy at ${usd(p.buyUsd)}, sell at ${usd(p.sellUsd)} for ${usd(p.sizeUsd)}, ${p.quotedAt}`}`,
+    );
   }
   if (t.stock) {
     const s = t.stock;
     const reference = s.referencePriceUsd !== null ? `${usd(s.referencePriceUsd)}${s.referenceAt ? ` at ${s.referenceAt}` : ""}` : "n/a";
     const price = t.market?.priceUsd;
+    const shares = sharesPerToken(t);
     const premium =
-      price !== null && price !== undefined && s.referencePriceUsd
-        ? `, DEX premium about ${pct((price / (s.referencePriceUsd * (s.multiplier ?? 1)) - 1) * 100)}`
+      price !== null && price !== undefined && s.referencePriceUsd && shares
+        ? `, DEX premium about ${pct((price / (s.referencePriceUsd * shares) - 1) * 100)}`
         : "";
     out.push(
       `Stock: ${untrusted(s.ticker, 16)} via ${s.provider}, ISIN ${s.isin ?? "n/a"}, ${s.halted ? "TRADING HALTED by the issuer (do not buy)" : "not halted"}, multiplier ${s.multiplier ?? "n/a"}, share reference price ${reference}${premium}`,
@@ -585,7 +604,7 @@ export function analyticsText(a: Analytics): string {
     const holdings = s.holdings
       .map(
         (h) =>
-          `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : " (removed from basket, still held)"}`,
+          `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : " (removed from basket, still held)"}${h.priceBasis === undefined || h.priceBasis === "market" ? "" : ` (${h.priceBasis === null ? "no trusted price" : `valued by ${h.priceBasis}`})`}`,
       )
       .join(", ");
     return `${untrusted(s.name, 60)} [${s.chain}]: ${s.buys} buys, invested ${usd(s.investedUsd)}, value ${usd(s.currentValueUsd)}, PnL ${usd(s.pnlUsd)} (${pct(s.pnlPct)}), fees ${usd(s.feesUsd)}${holdings ? `; holdings (actual/target): ${holdings}` : ""}`;

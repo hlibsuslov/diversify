@@ -6,6 +6,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const PEPE = "0x6982508145454Ce325dDbE47a25d4ec3d2311933";
 const WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+const WRAPPED: Record<string, string> = {
+  ethereum: WETH,
+  bsc: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+  solana: "So11111111111111111111111111111111111111112",
+};
 const CAKE = "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82";
 const FAST = { minIntervalMs: 0 };
 
@@ -27,9 +32,9 @@ function pair(init: PairInit) {
     chainId: init.chainId ?? "ethereum",
     dexId: "uniswap",
     url: init.url ?? `https://dexscreener.com/${init.chainId ?? "ethereum"}/${init.base}`,
-    pairAddress: "0xpair",
+    pairAddress: `pair:${init.url ?? ""}:${init.base}:${init.liquidityUsd}`,
     baseToken: { address: init.base, name: init.name ?? "Token", symbol: init.symbol ?? "TKN" },
-    quoteToken: { address: init.quote ?? WETH, name: "Wrapped Ether", symbol: "WETH" },
+    quoteToken: { address: init.quote ?? WRAPPED[init.chainId ?? "ethereum"], name: "Wrapped Ether", symbol: "WETH" },
     priceUsd: init.priceUsd === undefined ? "1.5" : init.priceUsd,
     priceChange: { h24: -3.41 },
     volume: { h24: init.volume24h === undefined ? 1000 : init.volume24h },
@@ -74,8 +79,8 @@ describe("fetchMarketData", () => {
     mockFetch(() =>
       json([
         pair({ base: PEPE, liquidityUsd: null, volume24h: 9_999_999, url: "https://dexscreener.com/ethereum/no-liq" }),
-        pair({ base: PEPE, liquidityUsd: 100, volume24h: 10, url: "https://dexscreener.com/ethereum/low-vol" }),
-        pair({ base: PEPE, liquidityUsd: 100, volume24h: 500, url: "https://dexscreener.com/ethereum/high-vol" }),
+        pair({ base: PEPE, liquidityUsd: 10_000, volume24h: 10, url: "https://dexscreener.com/ethereum/low-vol" }),
+        pair({ base: PEPE, liquidityUsd: 10_000, volume24h: 500, url: "https://dexscreener.com/ethereum/high-vol" }),
       ]),
     );
     const market = await fetchMarketData("ethereum", [PEPE], FAST);
@@ -268,7 +273,7 @@ describe("pools against stablecoins and majors", () => {
     quoteToken: QUOTES[quote],
     priceUsd: "3691.63",
     volume: { h24: 1000 },
-    liquidity: { base: 1, quote: 1, usd: liquidityUsd },
+    liquidity: { usd: liquidityUsd },
     ...over,
   });
   const recorded = [
@@ -290,7 +295,12 @@ describe("pools against stablecoins and majors", () => {
   });
 
   it("counts a pool where the token is the quote side, once per pool, and ignores other chains and pools without liquidity", () => {
-    const asQuote = poolOf("usdc", 50_000, 9, { baseToken: QUOTES.usdc, quoteToken: { address: XAUT, name: "Tether Gold", symbol: "XAUt" } });
+    const asQuote = poolOf("usdc", 50_000, 9, {
+      baseToken: QUOTES.usdc,
+      quoteToken: { address: XAUT, name: "Tether Gold", symbol: "XAUt" },
+      priceUsd: "1",
+      liquidity: { base: 25_000, quote: 6.77, usd: 50_000 },
+    });
     const pools = [asQuote, poolOf("usdt", 10_000, 10), poolOf("usdt", 10_000, 10), poolOf("usdt", 99_000, 11, { chainId: "bsc" }), poolOf("usdt", 0, 12)];
     expect(poolDepth("ethereum", XAUT.toLowerCase(), pools)).toEqual({ poolsUsd: 60_000, poolCount: 2 });
   });
@@ -327,7 +337,7 @@ describe("pools against stablecoins and majors", () => {
   });
 
   it("reads no pool lists unless asked", async () => {
-    const fetchMock = mockFetch(() => json([poolOf("usdt", 1_000, 1)]));
+    const fetchMock = mockFetch(() => json([poolOf("usdt", 10_000, 1)]));
     const market = await fetchMarketData("ethereum", [XAUT], FAST);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(market.get(XAUT.toLowerCase())?.poolsUsd).toBeUndefined();

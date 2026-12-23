@@ -143,7 +143,13 @@ function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode): Portfo
     if (token) tokens.push(token);
     symbols.set(key, isCoin(chain, address) ? CHAINS[chain].nativeSymbol : (token?.symbol ?? `${address.slice(0, 6)}…`));
     const last = app.prices.storedPrice(chain, address);
-    prices.set(key, { now: last?.usd ?? null, old: last?.old ?? false, days: history.days({ chain, address }), stable: isStable(chain, address) });
+    prices.set(key, {
+      now: last?.usd ?? null,
+      old: last?.old ?? false,
+      indirect: last !== null && last.basis !== "market",
+      days: history.days({ chain, address }),
+      stable: isStable(chain, address),
+    });
   }
   const assets = identifyAssets(tokens);
   // A wrapped coin is shown as the coin it is.

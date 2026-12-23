@@ -25,6 +25,18 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
   const q = useAnalytics(range, true);
   const row = q.data?.strategies.find((s) => s.strategyId === strategy.id);
   const pnl = row?.pnlUsd ?? null;
+  const held = (row?.holdings ?? []).filter((h) => h.priceBasis !== undefined && h.priceBasis !== "market" && h.acquired !== "0");
+  const names = (of: (basis: string | null) => boolean) =>
+    held
+      .filter((h) => of(h.priceBasis ?? null))
+      .map((h) => h.symbol ?? "?")
+      .join(", ");
+  const [unpriced, last, indirect] = [names((b) => b === null), names((b) => b === "last"), names((b) => b !== null && b !== "last")];
+  const notes = [
+    ...(unpriced ? [t("prices.unpriced", { assets: unpriced })] : []),
+    ...(last ? [t("portfolio.stale", { assets: last })] : []),
+    ...(indirect ? [t("portfolio.indirect", { assets: indirect })] : []),
+  ];
 
   return (
     <div className="flex flex-col gap-5">
@@ -59,17 +71,24 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
       ) : !row ? (
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t("strategies.performance.none")}</p>
       ) : (
-        <StatGrid className="sm:grid-cols-4">
-          <Stat label={t("strategies.performance.invested")} value={formatUsd(row.investedUsd)} />
-          <Stat label={t("strategies.performance.value")} value={formatUsd(row.currentValueUsd)} />
-          <Stat
-            label={t("strategies.performance.profit")}
-            value={pnl === null ? "—" : `${pnl > 0 ? "+" : pnl < 0 ? "−" : ""}${formatUsd(Math.abs(pnl))}`}
-            tone={pnl === null || pnl === 0 ? "default" : pnl > 0 ? "success" : "danger"}
-            hint={row.pnlPct === null ? undefined : formatPct(row.pnlPct, { sign: true })}
-          />
-          <Stat label={t("strategies.performance.fees")} value={formatUsd(row.feesUsd)} hint={t.plural("strategies.performance.batches", row.buys)} />
-        </StatGrid>
+        <div className="flex flex-col gap-2">
+          <StatGrid className="sm:grid-cols-4">
+            <Stat label={t("strategies.performance.invested")} value={formatUsd(row.investedUsd)} />
+            <Stat label={t("strategies.performance.value")} value={formatUsd(row.currentValueUsd)} />
+            <Stat
+              label={t("strategies.performance.profit")}
+              value={pnl === null ? "—" : `${pnl > 0 ? "+" : pnl < 0 ? "−" : ""}${formatUsd(Math.abs(pnl))}`}
+              tone={pnl === null || pnl === 0 ? "default" : pnl > 0 ? "success" : "danger"}
+              hint={row.pnlPct === null ? undefined : formatPct(row.pnlPct, { sign: true })}
+            />
+            <Stat label={t("strategies.performance.fees")} value={formatUsd(row.feesUsd)} hint={t.plural("strategies.performance.batches", row.buys)} />
+          </StatGrid>
+          {notes.map((n) => (
+            <p key={n} className="text-xs text-muted-foreground">
+              {n}
+            </p>
+          ))}
+        </div>
       )}
       {q.data && q.data.daily.some((d) => d.volumeUsd > 0 || d.feesUsd > 0) && (
         <section aria-labelledby="daily-heading" className="flex flex-col gap-3">

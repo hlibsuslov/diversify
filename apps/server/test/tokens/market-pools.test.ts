@@ -53,7 +53,7 @@ describe("TokenCatalog.refreshMarket", () => {
     );
 
     await app.catalog.refreshMarket("ethereum", [XAUT]);
-    expect(requestedUrls(fetchMock).map((u) => u.split("/").slice(3, 5).join("/"))).toEqual(["tokens/v1", "token-pairs/v1"]);
+    expect(requestedUrls(fetchMock).map((u) => u.split("/").slice(3, 5).join("/"))).toEqual(["tokens/v1", "prices/current", "token-pairs/v1"]);
     expect(app.store.getToken("ethereum", XAUT)?.market).toMatchObject({ liquidityUsd: 1_000_000, poolsUsd: 1_250_000, poolCount: 2 });
 
     // The pool list fails: the market is refreshed (price, volume), the last sums stay.

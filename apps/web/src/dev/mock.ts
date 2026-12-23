@@ -101,6 +101,7 @@ import {
   previewLanes,
   type ErrorAbout,
   subBasket,
+  type TokenPricing,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -252,6 +253,20 @@ const find = <T extends { id: string }>(list: T[], id: string | undefined, what:
   return item;
 };
 
+/** ?mock=false-price: Tesla's tokens have only a pool against an unknown coin, as TSLAB had on 2026-12-23. */
+const FALSE_PRICE = flags.has("false-price");
+if (FALSE_PRICE)
+  for (const token of db.tokens)
+    if (token.stock?.ticker === "TSLA" && token.market)
+      token.market = {
+        ...token.market,
+        priceUsd: null,
+        liquidityUsd: null,
+        volume24hUsd: null,
+        priceChange24hPct: null,
+        topPairUrl: null,
+        priceCheck: { status: "unproven", by: [], seenUsd: 2_725_687.54 },
+      };
 const tokenOf = (chain: string, address: string) => db.tokens.find((t) => t.chain === chain && t.address.toLowerCase() === address.toLowerCase());
 
 function assetInfo(chain: ChainKey, asset: string) {
@@ -1502,10 +1517,24 @@ route("POST", "/tokens/import", ({ body }) => {
   return t;
 });
 route("POST", "/tokens/sync", () => ({ added: 37 }));
+function detailOf(t: Token): Token {
+  const price = t.market?.priceUsd ?? null;
+  const share = t.stock?.referencePriceUsd ?? null;
+  const quoted = price ?? share;
+  const pricing: TokenPricing = {
+    valueUsd: quoted,
+    basis: price !== null ? "market" : share !== null ? "share" : null,
+    buyUsd: quoted && quoted * 1.003,
+    sellUsd: quoted && quoted * 0.997,
+    sizeUsd: quoted && 10,
+    quotedAt: quoted ? new Date().toISOString() : null,
+  };
+  return { ...t, pricing };
+}
 route("GET", "/tokens/:chain/:address", ({ params }) => {
   const t = tokenOf(params.chain as string, params.address as string);
   if (!t) throw new MockHttpError(404, "not_found", "Token not found");
-  return t;
+  return detailOf(t);
 });
 route("PATCH", "/tokens/:chain/:address", ({ params, body }) => {
   const t = tokenOf(params.chain as string, params.address as string);
@@ -1531,7 +1560,7 @@ route("POST", "/tokens/:chain/:address/refresh", ({ params }) => {
   t.risk = t.risk
     ? { ...t.risk, checkedAt: now }
     : { level: "medium", flags: [{ code: "low_liquidity", severity: "warn", message: "Pool liquidity is below $150K." }], checkedAt: now };
-  return t;
+  return detailOf(t);
 });
 
 // Baskets, strategies, pots
@@ -2560,6 +2589,9 @@ route("GET", "/analytics", ({ query: q }) => {
         totals: { investedUsd: 0, currentValueUsd: null, pnlUsd: null, feesUsd: 0, successRate: null },
       }
     : analytics;
+  if (FALSE_PRICE)
+    for (const s of data.strategies)
+      for (const [i, h] of s.holdings.entries()) if (h.token !== "cash") h.priceBasis = i === 0 ? "share" : i === 1 ? "last" : "market";
   return { ...data, includePaper: q.get("includePaper") !== "false" };
 });
 const scopeOf = (q: URLSearchParams) => PortfolioQuery.parse(Object.fromEntries(q));
