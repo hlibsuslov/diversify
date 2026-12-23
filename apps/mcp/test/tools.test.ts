@@ -69,6 +69,7 @@ const READ_TOOLS = [
   "get_error_report",
   "get_books_status",
   "preview_next_split",
+  "get_portfolio_history",
   "get_activity_trace",
   "list_basket_changes",
   "get_owner_answer",

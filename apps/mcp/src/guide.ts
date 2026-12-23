@@ -89,7 +89,7 @@ Tradability: get_tradability quotes a token both ways at sizes (buy, then sell b
 
 ## Which tools for which job
 
-- What do I own, what did it cost: get_portfolio; for a period or the daily series, get_analytics.
+- What do I own, what did it cost: get_portfolio. How did it do over a period and because of what: get_portfolio_history. Actual against target weights: get_analytics.
 - Is the money accounted for, is anything stuck: get_books_status, then get_reconciliation for the full ledger.
 - Why did it fail or wait: get_error_report (what repeats, with fixes), list_executions (status failed or skipped), lookup_error_code, get_strategy_readiness, get_activity_trace; then manage_execution to retry or cancel, with the owner's yes. The prompt diagnose_failure has the order.
 - Set up something new: the workflow below, or the prompt design_strategy.

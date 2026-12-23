@@ -1038,7 +1038,12 @@ export const ROUTES: Record<string, RouteContract> = {
   "GET /portfolio": {
     declared: "Portfolio",
     schema: Portfolio,
-    samples: () => [{ path: "/portfolio" }, { path: "/portfolio?mode=paper" }, { path: "/portfolio?strategyId=s_mix" }],
+    samples: () => [
+      { path: "/portfolio" },
+      { path: "/portfolio?mode=paper" },
+      { path: "/portfolio?strategyId=s_mix" },
+      { path: "/portfolio?groupBy=kind&days=30" },
+    ],
   },
   "GET /portfolio/asset": {
     declared: "PortfolioAssetHistory",

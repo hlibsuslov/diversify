@@ -66,6 +66,19 @@ export const PortfolioPoint = z.object({
 });
 export type PortfolioPoint = z.infer<typeof PortfolioPoint>;
 
+/** What the result of a period can be split by. */
+export const PortfolioGroupBy = z.enum(["asset", "strategy", "kind", "chain"]);
+export type PortfolioGroupBy = z.infer<typeof PortfolioGroupBy>;
+
+/** What a period did to one group: its asset id, strategy id (BY_HAND), kind or chain. The groups' gains add up to the whole one. */
+export const PortfolioGroupResult = z.object({
+  key: z.string(),
+  gainUsd: z.number(),
+  addedUsd: z.number(),
+  gainPct: z.number().nullable(),
+});
+export type PortfolioGroupResult = z.infer<typeof PortfolioGroupResult>;
+
 export const Portfolio = z.object({
   generatedAt: z.string(),
   /** Real and test trades are never added up. */
@@ -78,6 +91,8 @@ export const Portfolio = z.object({
   series: z.array(PortfolioPoint),
   /** Buys left out: neither what they cost nor a price of that day is known. */
   skipped: z.number(),
+  /** Only when asked for with `groupBy`: each group over the last `days` days. */
+  groups: z.array(PortfolioGroupResult).optional(),
 });
 export type Portfolio = z.infer<typeof Portfolio>;
 
@@ -95,8 +110,13 @@ export const PortfolioAssetHistory = z.object({ assetId: z.string(), series: z.a
 export type PortfolioAssetHistory = z.infer<typeof PortfolioAssetHistory>;
 
 /** Without a mode: real trades when there are any, else test ones. */
-export const PortfolioQuery = z.object({ mode: PortfolioMode.optional(), strategyId: z.string().max(100).optional() });
-export const PortfolioAssetQuery = PortfolioQuery.extend({ id: z.string().min(1).max(300) });
+const PortfolioScope = z.object({ mode: PortfolioMode.optional(), strategyId: z.string().max(100).optional() });
+/** `groupBy` adds `groups`, over the last `days` days (left out: from the first buy). */
+export const PortfolioQuery = PortfolioScope.extend({
+  groupBy: PortfolioGroupBy.optional(),
+  days: z.coerce.number().int().min(1).max(3_660).optional(),
+});
+export const PortfolioAssetQuery = PortfolioScope.extend({ id: z.string().min(1).max(300) });
 
 /** `strategyId` that means "bought by hand": those trades belong to no strategy. */
 export const BY_HAND = "none";
@@ -184,7 +204,7 @@ const matches = (lot: Pick<Lot, "strategyId" | "assetId">, f: PortfolioFilter) =
  * Replays the trades day by day. A sale takes its share of the average cost (the same method the average buy price uses). A day
  * without a price keeps the last one known: a closing price, or what a buy of that token paid.
  */
-function replay(input: PortfolioInput, filter: PortfolioFilter) {
+function replay(input: PortfolioInput, filter: PortfolioFilter, days: number | null = null) {
   const trades = [...input.trades].sort((a, b) => a.at.localeCompare(b.at));
   const lots = new Map<string, Lot>();
   const price = new Map<string, number>();
@@ -255,6 +275,9 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
   };
 
   const today = utcDayOf(input.now);
+  // Where each lot stood on the day a period of `days` starts from; a lot not here began later, from nothing.
+  const start = new Map<Lot, Standing>();
+  const startDay = days === null ? null : addDays(today, -days);
   let next = 0;
   for (let day = trades[0]?.at.slice(0, 10) ?? addDays(today, 1); day <= today; day = addDays(day, 1)) {
     for (let t = trades[next]; t && t.at.slice(0, 10) <= day; t = trades[++next]) {
@@ -267,6 +290,7 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
       price.set(lot.key, close);
       lot.valueUsd = lot.quantity * close;
       if (!matches(lot, filter)) continue;
+      if (day === startDay) start.set(lot, { valueUsd: lot.valueUsd, investedUsd: lot.costUsd - lot.realizedUsd });
       point.valueUsd += lot.valueUsd;
       point.costUsd += lot.costUsd;
       point.investedUsd += lot.costUsd - lot.realizedUsd;
@@ -275,12 +299,16 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
     // The days before the first matching buy say nothing.
     if (series.length > 0 || [...lots.values()].some((l) => matches(l, filter))) series.push(point);
   }
-  return { lots: [...lots.values()].filter((l) => matches(l, filter)), series, buys, skipped };
+  return { lots: [...lots.values()].filter((l) => matches(l, filter)), series, buys, skipped, start };
 }
 
 /** The portfolio of the trades that pass the filter. Strategies, mode and counts are the caller's to add. */
-export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = {}): Pick<Portfolio, "assets" | "positions" | "series" | "skipped"> {
-  const { lots, series, skipped } = replay(input, filter);
+export function buildPortfolio(
+  input: PortfolioInput,
+  filter: PortfolioFilter = {},
+  split: { groupBy: PortfolioGroupBy; days: number | null } | null = null,
+): Pick<Portfolio, "assets" | "positions" | "series" | "skipped" | "groups"> {
+  const { lots, series, skipped, start } = replay(input, filter, split?.days);
   const merged = new Map<string, PortfolioPosition>();
   for (const { key, walletId: _, ...lot } of lots) {
     const id = `${lot.strategyId ?? BY_HAND}|${lot.chain}|${key}`;
@@ -312,8 +340,27 @@ export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = 
     const known = [...(prices?.days.keys() ?? [])].filter((day) => day >= since && day < today).length;
     if (known * 2 < daysBetween(since, today)) asset.estimated = true;
   }
-  return { assets: [...assets.values()], positions, series, skipped };
+  if (!split) return { assets: [...assets.values()], positions, series, skipped };
+  const groups = new Map<string, { from: Standing; to: Standing }>();
+  for (const lot of lots) {
+    const key = groupKeyOf(split.groupBy, lot, assets.get(lot.assetId)?.kind);
+    const g = groups.get(key) ?? { from: { valueUsd: 0, investedUsd: 0 }, to: { valueUsd: 0, investedUsd: 0 } };
+    groups.set(key, g);
+    const from = start.get(lot);
+    g.from.valueUsd += from?.valueUsd ?? 0;
+    g.from.investedUsd += from?.investedUsd ?? 0;
+    g.to.valueUsd += lot.valueUsd;
+    g.to.investedUsd += lot.costUsd - lot.realizedUsd;
+  }
+  return { assets: [...assets.values()], positions, series, skipped, groups: [...groups].map(([key, g]) => ({ key, ...between(g.from, g.to) })) };
 }
+
+/** The group a position belongs to, by the same keys as `Portfolio.groups`. */
+export const groupKeyOf = (
+  by: PortfolioGroupBy,
+  p: Pick<PortfolioPosition, "assetId" | "strategyId" | "chain">,
+  kind: PortfolioAsset["kind"] | undefined,
+): string => (by === "asset" ? p.assetId : by === "strategy" ? (p.strategyId ?? BY_HAND) : by === "chain" ? p.chain : (kind ?? "crypto"));
 
 export function assetHistory(input: PortfolioInput, assetId: string, strategyId?: string): PortfolioAssetHistory {
   const { series, buys } = replay(input, { assetId, strategyId });
@@ -379,14 +426,76 @@ export interface PeriodResult {
   gainPct: number | null;
 }
 
+type Standing = Pick<PortfolioPoint, "valueUsd" | "investedUsd">;
+
+function between(from: Standing, to: Standing): PeriodResult {
+  const addedUsd = to.investedUsd - from.investedUsd;
+  const gainUsd = to.valueUsd - from.valueUsd - addedUsd;
+  const atWork = from.valueUsd + Math.max(0, addedUsd);
+  return { gainUsd, addedUsd, gainPct: atWork > 0 ? (gainUsd / atWork) * 100 : null };
+}
+
 /** The last `days` days of a series; null: all of it. */
 export function periodResult(series: readonly PortfolioPoint[], days: number | null): PeriodResult {
   const last = series.at(-1);
   const base = days === null ? undefined : series[series.length - 1 - days];
   if (!last) return { gainUsd: 0, addedUsd: 0, gainPct: null };
-  const from = { valueUsd: base?.valueUsd ?? 0, investedUsd: base?.investedUsd ?? 0 };
-  const addedUsd = last.investedUsd - from.investedUsd;
-  const gainUsd = last.valueUsd - from.valueUsd - addedUsd;
-  const atWork = from.valueUsd + Math.max(0, addedUsd);
-  return { gainUsd, addedUsd, gainPct: atWork > 0 ? (gainUsd / atWork) * 100 : null };
+  return between(base ?? { valueUsd: 0, investedUsd: 0 }, last);
+}
+
+/** Under this many days a yearly rate is noise. */
+export const YEARLY_FROM_DAYS = 180;
+
+export const YearlyReturn = z.object({
+  /** Money-weighted (XIRR): the yearly rate at which what was put in, each part from its own day, grows to what it is worth. */
+  pct: z.number().nullable(),
+  /** Why there is none. `no_single_rate`: more was taken out than put in on the way, or everything was lost. */
+  missing: z.enum(["short_history", "no_single_rate"]).nullable(),
+});
+export type YearlyReturn = z.infer<typeof YearlyReturn>;
+
+/** The yearly return of a series of consecutive days that starts with the first buy. */
+export function yearlyReturn(series: readonly PortfolioPoint[]): YearlyReturn {
+  const span = series.length - 1;
+  if (span < YEARLY_FROM_DAYS) return { pct: null, missing: "short_history" };
+  const flows = series.flatMap((p, i) => {
+    const usd = p.investedUsd - (series[i - 1]?.investedUsd ?? 0);
+    return usd === 0 ? [] : [{ years: (span - i) / 365, usd }];
+  });
+  const end = series[span]!.valueUsd;
+  // In g = ln(1 + rate): from losing all but e^-12 a year to e^12 times a year.
+  const off = (g: number) => flows.reduce((n, f) => n + f.usd * Math.exp(g * f.years), 0) - end;
+  const brackets: [number, number][] = [];
+  for (let g = -12; g < 12; g += 0.05) if (off(g) <= 0 !== off(g + 0.05) <= 0) brackets.push([g, g + 0.05]);
+  if (brackets.length !== 1) return { pct: null, missing: "no_single_rate" };
+  let [low, high] = brackets[0]!;
+  const below = off(low) <= 0;
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (off(mid) <= 0 === below) low = mid;
+    else high = mid;
+  }
+  return { pct: Math.expm1((low + high) / 2) * 100, missing: null };
+}
+
+/** At most `points` days of a series, in order: always the last and the first, then the highest and the lowest value, the rest evenly spread. */
+export function thinSeries<P extends { valueUsd: number }>(series: readonly P[], points: number): P[] {
+  if (series.length <= points) return [...series];
+  if (points <= 0) return [];
+  const end = series.length - 1;
+  let [top, bottom] = [0, 0];
+  series.forEach((p, i) => {
+    if (p.valueUsd > series[top]!.valueUsd) top = i;
+    if (p.valueUsd < series[bottom]!.valueUsd) bottom = i;
+  });
+  const keep = new Set<number>();
+  for (const i of [end, 0, top, bottom]) if (keep.size < points) keep.add(i);
+  // The widest gap is halved until there are enough: even without disturbing the days that have to stay.
+  while (keep.size < points) {
+    const at = [...keep].sort((a, b) => a - b);
+    let widest = 1;
+    for (let i = 2; i < at.length; i++) if (at[i]! - at[i - 1]! > at[widest]! - at[widest - 1]!) widest = i;
+    keep.add(Math.floor((at[widest]! + at[widest - 1]!) / 2));
+  }
+  return [...keep].sort((a, b) => a - b).map((i) => series[i]!);
 }

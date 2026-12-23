@@ -9,6 +9,7 @@ import {
   normalizeAsset,
   type Portfolio,
   type PortfolioAssetHistory,
+  type PortfolioGroupBy,
   type PortfolioInput,
   type PortfolioMode,
   type PortfolioTrade,
@@ -186,7 +187,10 @@ export function boughtSince(app: Pick<App, "store" | "prices">, mode: PortfolioM
   return buildPortfolio({ ...input, trades: input.trades.filter((t) => t.at >= since) });
 }
 
-export function portfolio(app: Pick<App, "store" | "prices">, opts: { mode?: PortfolioMode | undefined; strategyId?: string | undefined }): Portfolio {
+export function portfolio(
+  app: Pick<App, "store" | "prices">,
+  opts: { mode?: PortfolioMode | undefined; strategyId?: string | undefined; groupBy?: PortfolioGroupBy | undefined; days?: number | undefined },
+): Portfolio {
   const buys = countBuys(app.store);
   const mode = modeOf(buys, opts.mode);
   const input = gather(app, mode);
@@ -199,7 +203,7 @@ export function portfolio(app: Pick<App, "store" | "prices">, opts: { mode?: Por
       .listStrategies()
       .filter((s) => used.has(s.id))
       .map((s) => ({ id: s.id, name: s.name, archived: s.lifecycle === "archived" })),
-    ...buildPortfolio(input, { strategyId: opts.strategyId }),
+    ...buildPortfolio(input, { strategyId: opts.strategyId }, opts.groupBy ? { groupBy: opts.groupBy, days: opts.days ?? null } : null),
   };
 }
 

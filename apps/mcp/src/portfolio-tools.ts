@@ -12,6 +12,13 @@ import {
   formatUnits,
   rollup,
   rollupBy,
+  CHAINS,
+  groupKeyOf,
+  periodResult,
+  PortfolioGroupBy,
+  thinSeries,
+  yearlyReturn,
+  YearlyReturn,
 } from "@diversify/shared";
 import { failureText, modeNote, pct, shortAddress, untrusted, usd } from "./format.ts";
 import { ADDS, READ_ONLY, SPENDS, assetField, defineTool, idField, type Tool } from "./toolkit.ts";
@@ -42,13 +49,153 @@ const WalletView = z.object({
   error: z.string().nullable().describe("Why this wallet could not be read."),
 });
 
+const PERIODS = { "7d": 7, "30d": 30, "90d": 90, "365d": 365, all: null } as const;
+const MAX_GROUPS = 50;
+/** Groups named in the text; the data has them all. */
+const TEXT_GROUPS = 12;
+
+const signed = (n: number) => (n > 0 ? `+${usd(n)}` : usd(n));
+
 export function portfolioTools(): Tool[] {
   return [
+    defineTool({
+      name: "get_portfolio_history",
+      title: "Portfolio over time, and what made the result",
+      description:
+        "How the portfolio did over a period and because of what, by the panel's Portfolio page: worth now, put in, profit; for the period what prices did (gainUsd) apart from money added (addedUsd); the same per asset, strategy, kind or chain, adding up to the whole; and value against money put in by day. A deposit is never a gain. Real and test trades are never added up (mode). Name what quality lists with the figures: they are less certain. The past says nothing certain about the future. Read-only.",
+      inputSchema: {
+        mode: Portfolio.shape.mode.optional().describe("live: real trades, paper: test trades. Left out: live once there are any."),
+        period: z.enum(["7d", "30d", "90d", "365d", "all"]).default("30d").describe("Longer than the history: counted from the first buy."),
+        strategyId: idField("Strategy").optional().describe('One strategy only (list_strategies); "none": what was bought by hand.'),
+        groupBy: PortfolioGroupBy.default("asset"),
+        points: z.number().int().min(0).max(60).default(30).describe("Days in series: the first, the last, the highest and the lowest stay."),
+      },
+      outputSchema: {
+        mode: Portfolio.shape.mode,
+        period: z.enum(["7d", "30d", "90d", "365d", "all"]),
+        asOf: z.string(),
+        from: z.string().nullable().describe("First day of the period with something bought; null: nothing was bought."),
+        now: z.object({
+          valueUsd: z.number(),
+          investedUsd: z.number().describe("Put in, less what conversions brought back."),
+          pnlUsd: z.number(),
+          pnlPct: z.number().nullable(),
+          feesUsd: z.number().describe("Network fees, not taken off the profit."),
+          yearly: YearlyReturn.describe("Money-weighted yearly return since the first buy."),
+        }),
+        change: z.object({
+          gainUsd: z.number().describe("What prices did in the period."),
+          addedUsd: z.number(),
+          gainPct: z.number().nullable().describe("Of the value at the start plus what was added."),
+        }),
+        groups: z.array(
+          z.object({
+            key: z.string(),
+            label: z.string().describe("Untrusted text."),
+            valueUsd: z.number(),
+            sharePct: z.number(),
+            pnlUsd: z.number().describe("Since the first buy."),
+            gainUsd: z.number().nullable().describe("In the period. Null: this server doesn't give it."),
+          }),
+        ),
+        otherGroups: z
+          .object({ count: z.number().int(), valueUsd: z.number(), gainUsd: z.number() })
+          .nullable()
+          .describe(`Groups beyond the first ${MAX_GROUPS}, summed.`),
+        series: z.array(z.object({ day: z.string(), valueUsd: z.number(), investedUsd: z.number() })),
+        quality: z.object({
+          skippedBuys: z.number().int().describe("Not counted: neither their cost nor a price of that day is known."),
+          staleAssets: z.array(z.string()).describe("No price now: counted at the last one known."),
+          indirectAssets: z.array(z.string()).describe("Valued by what an independent source says they are worth, not by their own market."),
+          estimatedAssets: z.array(z.string()).describe("Fewer than half of their days have a price of their own: gains by period are rough."),
+          otherModeBuys: z.number().int().describe("Buys of the other mode, not counted."),
+        }),
+      },
+      annotations: READ_ONLY,
+      async run({ mode, period, strategyId, groupBy, points }, { api }) {
+        const days = PERIODS[period];
+        const book = await api.get("/api/portfolio", Portfolio, {
+          query: { ...(mode ? { mode } : {}), ...(strategyId ? { strategyId } : {}), groupBy, ...(days ? { days } : {}) },
+          timeoutMs: 60_000,
+        });
+        const total = rollup(book.positions);
+        const change = periodResult(book.series, days);
+        const inPeriod = days === null ? book.series : book.series.slice(-days - 1);
+        const kinds = new Map(book.assets.map((a) => [a.id, a.kind]));
+        const labels: Record<PortfolioGroupBy, (key: string) => string> = {
+          asset: (key) => book.assets.find((a) => a.id === key)?.symbol ?? key,
+          strategy: (key) => (key === BY_HAND ? "Bought by hand" : (book.strategies.find((s) => s.id === key)?.name ?? key)),
+          kind: (key) => key,
+          chain: (key) => (key in CHAINS ? CHAINS[key as keyof typeof CHAINS].name : key),
+        };
+        const gains = book.groups && new Map(book.groups.map((g) => [g.key, g.gainUsd]));
+        const all = rollupBy(book.positions, (p) => groupKeyOf(groupBy, p, kinds.get(p.assetId))).map((g) => ({
+          key: g.key,
+          label: labels[groupBy](g.key),
+          valueUsd: g.valueUsd,
+          sharePct: g.share,
+          pnlUsd: g.pnlUsd,
+          gainUsd: gains ? (gains.get(g.key) ?? 0) : null,
+        }));
+        const rest = all.slice(MAX_GROUPS);
+        const symbols = (flag: "stale" | "indirect" | "estimated") => book.assets.filter((a) => a[flag]).map((a) => a.symbol);
+        const data = {
+          mode: book.mode,
+          period,
+          asOf: book.generatedAt,
+          from: inPeriod[0]?.day ?? null,
+          now: {
+            valueUsd: total.valueUsd,
+            investedUsd: total.investedUsd,
+            pnlUsd: total.pnlUsd,
+            pnlPct: total.pnlPct,
+            feesUsd: total.feesUsd,
+            yearly: yearlyReturn(book.series),
+          },
+          change,
+          groups: all.slice(0, MAX_GROUPS),
+          otherGroups: rest.length
+            ? { count: rest.length, valueUsd: rest.reduce((n, g) => n + g.valueUsd, 0), gainUsd: rest.reduce((n, g) => n + (g.gainUsd ?? 0), 0) }
+            : null,
+          series: thinSeries(inPeriod, points).map(({ day, valueUsd, investedUsd }) => ({ day, valueUsd, investedUsd })),
+          quality: {
+            skippedBuys: book.skipped,
+            staleAssets: symbols("stale"),
+            indirectAssets: symbols("indirect"),
+            estimatedAssets: symbols("estimated"),
+            otherModeBuys: book.mode === "live" ? book.buys.paper : book.buys.live,
+          },
+        };
+        const { quality: q, now } = data;
+        const named = (list: string[]) => list.map((s) => untrusted(s, 24)).join(", ");
+        const text =
+          data.from === null
+            ? `Nothing bought yet (${TRADES[book.mode]})${q.otherModeBuys ? `; ${q.otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s) not counted` : ""}.`
+            : [
+                `As of ${data.asOf} (${TRADES[book.mode]}): worth ${usd(now.valueUsd)}, put in ${usd(now.investedUsd)}, profit ${signed(now.pnlUsd)} (${pct(now.pnlPct)}), network fees ${usd(now.feesUsd)}.`,
+                `Period ${period}, from ${data.from}: prices ${signed(change.gainUsd)} (${pct(change.gainPct)}), money added ${usd(change.addedUsd)}.`,
+                `Yearly return: ${now.yearly.pct !== null ? pct(now.yearly.pct) : now.yearly.missing === "short_history" ? "not given, under 180 days of history" : "no single rate"}.`,
+                `By ${groupBy} (worth, share, in the period, since the first buy):`,
+                ...data.groups
+                  .slice(0, TEXT_GROUPS)
+                  .map(
+                    (g) =>
+                      `- ${untrusted(g.label, 40)}: ${usd(g.valueUsd)}, ${g.sharePct.toFixed(1)}%, ${g.gainUsd === null ? "n/a" : signed(g.gainUsd)}, ${signed(g.pnlUsd)}`,
+                  ),
+                ...(all.length > TEXT_GROUPS ? [`- ${all.length - TEXT_GROUPS} more in structuredContent`] : []),
+                ...(q.otherModeBuys ? [`Not counted: ${q.otherModeBuys} ${book.mode === "live" ? "test" : "real"} buy(s).`] : []),
+                ...modeNote({ stale: q.staleAssets, skippedBuys: q.skippedBuys }),
+                ...(q.indirectAssets.length ? [`Valued by an independent source, not their own market: ${named(q.indirectAssets)}.`] : []),
+                ...(q.estimatedAssets.length ? [`Few daily prices, so the period is rough: ${named(q.estimatedAssets)}.`] : []),
+              ].join("\n");
+        return { text, data };
+      },
+    }),
     defineTool({
       name: "get_portfolio",
       title: "Portfolio: holdings, cost and performance",
       description:
-        "Everything the owner holds in one answer: per wallet each asset's balance, USD value and the part no strategy owns (free), and per strategy each token bought with what it cost, what it is worth now, actual against target weight, PnL and fees. Cost, value and PnL are the panel's Portfolio page: everything bought, over all time; wallet balances also include money that was never invested. Real and test trades are never added up: mode says which are counted (real ones once there are any). Quote stale with the value: those assets have no price now and count at the last one known. Use get_analytics for a shorter range or the daily series. Read-only.",
+        "Everything the owner holds in one answer: per wallet each asset's balance, USD value and the part no strategy owns (free), and per strategy each token bought with what it cost, what it is worth now, actual against target weight, PnL and fees. Cost, value and PnL are the panel's Portfolio page: everything bought, over all time; wallet balances also include money that was never invested. Real and test trades are never added up: mode says which are counted (real ones once there are any). Quote stale with the value: those assets have no price now and count at the last one known. Use get_portfolio_history for a period, or by asset, kind or chain. Read-only.",
       inputSchema: {
         chain: z.string().max(20).optional().describe("Only wallets and strategies of this chain (list_chains)."),
         includePaper: z.boolean().default(true).describe("True (default): test trades are shown while there are no real ones. False: real trades only."),

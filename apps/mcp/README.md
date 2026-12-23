@@ -127,6 +127,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `get_portfolio` | Holdings in one answer: per wallet balances, value and what is free; what was bought, per strategy and by hand: cost, value, PnL, fees and weights. The totals are the panel's Portfolio page; assets without a price are named. |
 | `get_strategy_funding` | Money on a strategy's wallet that could be added to its pot. |
 | `get_convert_status` | How a conversion went, per input. |
+| `get_portfolio_history` | The portfolio over a period: what prices did apart from money added, by asset, strategy, kind or chain, by day, and the yearly return from 180 days on. |
 | `get_analytics` | What was bought in a range: invested, value, PnL, fees and actual vs target weights. |
 | `quote_swap` | Price quote for a swap. Nothing is executed. |
 | `list_strategy_lanes` | A strategy's wallet on every chain its basket touches, each lane's pot and what is owed to it from other chains. |
