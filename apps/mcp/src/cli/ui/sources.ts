@@ -1,0 +1,208 @@
+import { AddressBookEntry, Balance, BridgeOp, ChainStatus, formatUnits, Strategy, Token, TransferRequest, Wallet } from "@diversify/shared";
+import { z } from "zod";
+import type { DiversifyClient } from "../../client.ts";
+import { safeText } from "../../format.ts";
+import type { Command } from "../owner-commands.ts";
+import { valueText } from "../owner-commands.ts";
+
+/** Something to pick instead of typing its id. Its texts are other people's data, already safe to print. */
+export interface Choice {
+  value: unknown;
+  label: string;
+  note?: string;
+  /** Other arguments that come with it (the hash of the plan that was looked at). */
+  also?: Record<string, unknown>;
+  /** What the owner should read before agreeing. */
+  detail?: string;
+}
+export type Load = (api: DiversifyClient, args: Record<string, unknown>) => Promise<Choice[]>;
+
+const one = (text: unknown, max = 60): string => safeText(String(text ?? ""), max);
+const record = z.looseObject({});
+type Row = Record<string, unknown>;
+const rows = (value: unknown): Row[] => {
+  const list = Array.isArray(value) ? value : (value as { items?: unknown }).items;
+  return z.array(record).parse(list ?? []);
+};
+/** A list the picker needs only a name and an id of. */
+const list =
+  (
+    path: string,
+    name: (r: Row) => unknown,
+    note: (r: Row) => unknown,
+    more: (r: Row) => Partial<Choice> = () => ({}),
+    id: (r: Row) => unknown = (r) => r.id,
+  ): Load =>
+  async (api) =>
+    rows(await api.get(path, z.unknown())).map((r) => ({ value: id(r), label: one(name(r)), note: one(note(r), 100), ...more(r) }));
+
+export const wallets: Load = async (api) =>
+  (await api.get("/api/wallets", z.array(Wallet))).map((w) => ({ value: w.id, label: one(w.label), note: `${w.chain} ${one(w.address, 64)}` }));
+const strategies: Load = async (api) =>
+  (await api.get("/api/strategies", z.array(Strategy))).map((s) => ({ value: s.id, label: one(s.name), note: s.enabled ? "on" : "off" }));
+const baskets = list(
+  "/api/baskets",
+  (b) => b.name,
+  (b) => b.chain,
+);
+const bridges: Load = async (api) =>
+  (await api.get("/api/crosschain/bridges", z.array(BridgeOp))).map((b) => ({
+    value: b.id,
+    label: `${b.sourceChain} -> ${b.destChain}`,
+    note: `${b.state}, ${b.id.slice(0, 8)}`,
+    also: { planHash: b.planHash },
+    detail: valueText(b.plan),
+  }));
+const requests: Load = async (api) => {
+  const [asked, own] = await Promise.all([api.get("/api/transfer-requests", z.array(TransferRequest)), api.get("/api/wallets", z.array(Wallet))]);
+  const name = (id: string) => one(own.find((w) => w.id === id)?.label ?? id);
+  return asked
+    .filter((r) => r.status === "pending")
+    .map((r) => ({
+      value: r.id,
+      label: `${name(r.fromWalletId)} -> ${name(r.toWalletId)}`,
+      note: `${r.chain}, asked by ${one(r.requestedBy)}`,
+      detail: valueText({ to: r.toAddress, assets: r.assets, note: r.note, askedBy: r.requestedBy }),
+    }));
+};
+const runs = list(
+  "/api/runs",
+  (r) => r.id,
+  (r) => r.status ?? r.state,
+  (r) => ({ ...(typeof r.planHash === "string" && { also: { planHash: r.planHash } }), detail: valueText(r) }),
+);
+const executions = list(
+  "/api/executions?limit=30",
+  (e) => `${String(e.kind).replaceAll("_", " ")}, ${String(e.status)}`,
+  (e) => `${String(e.createdAt).slice(0, 16)} ${e.usdValue === null ? "" : `$${Number(e.usdValue).toFixed(2)}`}`,
+);
+const chains: Load = async (api) =>
+  (await api.get("/api/overview", z.object({ chains: z.array(ChainStatus) }))).chains
+    .filter((c) => c.enabled)
+    .map((c) => ({ value: c.key, label: c.key, note: c.name }));
+
+/** The assets of the wallet chosen before. */
+const holdings: Load = async (api, args) => {
+  if (typeof args.walletId !== "string") return [];
+  const held = await api.get(`/api/wallets/${encodeURIComponent(args.walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
+  return held
+    .filter((b) => b.amount !== "0")
+    .map((b) => ({
+      value: b.asset,
+      label: one(b.symbol ?? b.asset),
+      note: `holds ${b.decimals === null ? b.amount : formatUnits(BigInt(b.amount), b.decimals)}${b.usdValue === null ? "" : `, $${b.usdValue.toFixed(2)}`}`,
+    }));
+};
+/** Where a withdrawal may go without asking for the password. */
+const recipients: Load = async (api) =>
+  (await api.get("/api/address-book", z.array(AddressBookEntry))).map((a) => ({
+    value: a.address,
+    label: one(a.label),
+    note: `${a.chain} ${one(a.address, 64)}`,
+  }));
+
+const FIELDS: Record<string, Load> = {
+  strategyId: strategies,
+  transferToStrategyId: strategies,
+  basketId: baskets,
+  walletId: wallets,
+  sourceWalletId: wallets,
+  destWalletId: wallets,
+  fromWalletId: wallets,
+  toWalletId: wallets,
+  executionId: executions,
+  runId: runs,
+  transferId: bridges,
+  chain: chains,
+  depositChain: chains,
+  sourceChain: chains,
+};
+const HELD: Record<string, readonly string[]> = {
+  withdraw: ["asset"],
+  estimate_withdrawal: ["asset"],
+  trade: ["assetIn"],
+  quote_swap: ["assetIn"],
+  fund_strategy: [],
+  preview_send: ["asset"],
+};
+const providers = list(
+  "/api/providers",
+  (p) => p.label,
+  (p) => (p.source === "none" ? "not set" : `set in ${String(p.source)}`),
+);
+/** What `id` means to each command; test/cli-ui.test.ts fails for one that is missing. */
+const IDS: Record<string, Load> = {
+  delete_passkey: list(
+    "/api/vault/passkeys",
+    (p) => p.name ?? p.label ?? p.id,
+    (p) => p.createdAt,
+  ),
+  set_address_icon: list(
+    "/api/address-book",
+    (a) => a.label,
+    (a) => a.address,
+  ),
+  delete_address: list(
+    "/api/address-book",
+    (a) => a.label,
+    (a) => a.address,
+  ),
+  approve_transfer: requests,
+  reject_transfer: requests,
+  approve_bridge: bridges,
+  cancel_bridge: bridges,
+  resume_bridge: bridges,
+  requote_bridge: bridges,
+  resolve_bridge: bridges,
+  revoke_api_key: list(
+    "/api/api-keys",
+    (k) => k.name,
+    (k) => k.scope,
+  ),
+  end_session: list(
+    "/api/auth/sessions",
+    (s) => s.userAgent ?? "unknown browser",
+    (s) => `${s.current ? "this one, " : ""}seen ${String(s.lastSeenAt).slice(0, 16)}`,
+  ),
+  set_provider_key: providers,
+  remove_provider_key: providers,
+  test_provider: providers,
+  get_activity_trace: executions,
+};
+/** Their ids come from a report, not from a list. */
+export const TYPED_IDS = new Set(["dismiss_scan_gap"]);
+
+export const sourceOf = (command: Command, field: string): Load | null => {
+  if (field === "id") return IDS[command.name] ?? null;
+  if (HELD[command.name]?.includes(field)) return holdings;
+  if (field === "to" && command.name === "withdraw") return recipients;
+  return FIELDS[field] ?? null;
+};
+
+/** Everything "@" can name. */
+export const mentions: Load = async (api, args) =>
+  (
+    await Promise.all(
+      (
+        [
+          ["strategy", strategies],
+          ["basket", baskets],
+          ["wallet", wallets],
+        ] as const
+      ).map(async ([kind, load]) => (await load(api, args)).map((c) => ({ ...c, note: `${kind}${c.note ? `, ${c.note}` : ""}` }))),
+    )
+  ).flat();
+
+/** Fields that name a token of the chosen chain: searched by name instead of typed as an address. */
+export const isToken = (command: Command, field: string): boolean =>
+  ["asset", "assetIn", "assetOut", "token"].includes(field) || (field === "address" && /token/.test(command.name));
+
+export async function findTokens(api: DiversifyClient, query: string, chain: string | undefined): Promise<Choice[]> {
+  const page = await api.get("/api/tokens", z.object({ items: z.array(Token) }), { query: { q: query, chain, limit: 12 } });
+  return page.items.map((t) => ({
+    value: t.address,
+    label: one(t.symbol, 20),
+    note: `${one(t.name, 40)}, ${t.chain} ${one(t.address, 64)}`,
+    also: { chain: t.chain },
+  }));
+}

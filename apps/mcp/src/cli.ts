@@ -97,4 +97,21 @@ const io: CliIo = {
   },
 };
 
+io.interactive =
+  process.stdin.isTTY && process.stdout.isTTY && process.env.TERM !== "dumb"
+    ? async (commands) => {
+        // Read only when used: a script's command stays quick.
+        const [{ openTty }, { runInteractive }] = await Promise.all([import("./cli/ui/tty.ts"), import("./cli/ui/app.ts")]);
+        const terminal = openTty(process.env)!;
+        process.on("exit", terminal.close);
+        for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(EXIT.interrupted));
+        try {
+          return await runInteractive(commands, io, terminal.tty);
+        } finally {
+          process.off("exit", terminal.close);
+          terminal.close();
+        }
+      }
+    : undefined;
+
 process.exitCode = await runCli(process.argv.slice(2), io);

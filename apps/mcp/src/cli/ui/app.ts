@@ -1,0 +1,751 @@
+import { Overview, Strategy, TransferRequest } from "@diversify/shared";
+import { z } from "zod";
+import { createClient, DiversifyApiError, parseBaseUrl, type DiversifyClient } from "../../client.ts";
+import { safeText } from "../../format.ts";
+import { createToolContext } from "../../tools.ts";
+import { parseArgs } from "../args.ts";
+import { ConfigError } from "../../client.ts";
+import { resolveCredentials, type Credentials } from "../credentials.ts";
+import { EXIT, jsonText, usageError } from "../exit.ts";
+import { commandHelp } from "../help.ts";
+import { loginInPanel, loginWithKey } from "../login.ts";
+import { commandOf, suggestion } from "../names.ts";
+import type { Command } from "../owner-commands.ts";
+import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
+import { writeText } from "../preview.ts";
+import { asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo } from "../run.ts";
+import { entriesFor, findEntry, splitLine, type Entry, type Hint, type Own } from "./catalogue.ts";
+import { complete, GaveUp, type Asker } from "./form.ts";
+import { follow } from "./news.ts";
+import { prompt } from "./prompt.ts";
+import { Screen, type Key, type Tty } from "./screen.ts";
+import { mentions, sourceOf, type Choice } from "./sources.ts";
+import { safeLines, theme, wrap, type Theme } from "./text.ts";
+import { choice, pager, question, spinner, type Widget } from "./widgets.ts";
+import { consentBody, forPeople, historyView, modeText, portfolioView, SHORTCUTS, statusText, welcome, type State, type Summary } from "./views.ts";
+
+const HISTORY = "history.json";
+const MOST_HISTORY = 500;
+
+interface Answer {
+  title: string;
+  lines: string[];
+}
+
+/** `diversify` without a command, in a terminal: a prompt that stays, its transcript in the scrollback (docs/design/cli.md, "Interactive"). */
+export async function runInteractive(commands: Command[], io: CliIo, tty: Tty): Promise<number> {
+  return new App(commands, io, tty).run();
+}
+
+class App {
+  readonly #commands: Command[];
+  readonly #io: CliIo;
+  readonly #tty: Tty;
+  readonly #screen: Screen;
+  readonly #t: Theme;
+  readonly #stack: { widget: Widget<unknown>; end: (value: unknown) => void; waiting?: boolean }[] = [];
+  #ahead: Key[] = [];
+  readonly #typed: string[];
+  #said: string[] = [];
+  #state: State = { url: "http://127.0.0.1", who: null, problem: null };
+  #credentials!: Credentials;
+  #api!: DiversifyClient;
+  /** An address chosen here, for an engine that is not where the settings say. */
+  #address: string | null = null;
+  #plan = false;
+  #news = true;
+  #following: AbortController | null = null;
+  #last: Answer | null = null;
+  #entries: Entry[] = [];
+  /** Names for completion, read once a while. */
+  readonly #names = new Map<string, { at: number; found: Choice[] | null }>();
+
+  constructor(commands: Command[], io: CliIo, tty: Tty) {
+    this.#commands = commands;
+    this.#io = io;
+    this.#tty = tty;
+    this.#screen = new Screen(tty);
+    this.#t = theme(io.env);
+    this.#typed = this.#readHistory();
+  }
+
+  async run(): Promise<number> {
+    const offKey = this.#tty.onKey((k) => this.#key(k));
+    const offResize = this.#tty.onResize(() => this.#draw());
+    // The spinner turns and counts; anything else redraws only when something changed.
+    const clock = setInterval(() => this.#draw(), 120);
+    try {
+      await this.#start();
+      for (;;) {
+        const line = await this.#show(prompt(this.#promptHost()));
+        if (line === null) return EXIT.ok;
+        if ((await this.#line(line)) === "leave") return EXIT.ok;
+      }
+    } finally {
+      clearInterval(clock);
+      offKey();
+      offResize();
+      this.#following?.abort();
+      this.#screen.close();
+    }
+  }
+
+  // ---------- the screen ----------
+
+  #key(k: Key): void {
+    const top = this.#stack.at(-1);
+    // Typed while something else is under way: kept for the next line, as a shell does.
+    if (!top || (top.waiting && !(k.name === "escape" || k.ctrl || k.name === "return"))) this.#ahead.push(k);
+    if (!top) return;
+    const ended = top.widget.key(k);
+    if (ended) {
+      this.#stack.splice(this.#stack.indexOf(top), 1);
+      top.end(ended.done);
+    }
+    this.#draw();
+  }
+
+  #draw(): void {
+    const top = this.#stack.at(-1);
+    if (!top) return;
+    const said = this.#said;
+    this.#said = [];
+    this.#screen.draw(top.widget.view(this.#screen.width, this.#screen.height), said);
+  }
+
+  #show<T>(widget: Widget<T>): Promise<T> {
+    return new Promise<T>((end) => {
+      this.#stack.push({ widget: widget as Widget<unknown>, end: end as (v: unknown) => void });
+      const ahead = this.#ahead;
+      this.#ahead = [];
+      this.#draw();
+      if (widget.ahead) for (const k of ahead) this.#key(k);
+    });
+  }
+
+  /** Lines that stay: they go above whatever is being asked. */
+  #say(...lines: string[]): void {
+    this.#said.push(...lines);
+    this.#draw();
+  }
+
+  /** ⏺ what was done, ⎿ and what came of it. */
+  #answer(mark: (s: string) => string, title: string, lines: readonly string[], keep = true): void {
+    const most = Math.max(12, this.#screen.height - 10);
+    const shown = lines.length > most ? lines.slice(0, most - 1) : lines;
+    if (keep) this.#last = { title, lines: [...lines] };
+    this.#say(
+      "",
+      `${mark("⏺")} ${this.#t.bold(title)}`,
+      ...shown.map((l, i) => `${i === 0 ? this.#t.dim("  ⎿  ") : "     "}${l}`),
+      ...(shown.length < lines.length ? [this.#t.dim(`     … ${lines.length - shown.length} more lines (ctrl+o to see all)`)] : []),
+    );
+  }
+  get #room(): number {
+    return this.#screen.width - 5;
+  }
+
+  async #page(title: string, lines: readonly string[], secret = false): Promise<void> {
+    this.#screen.other(true);
+    try {
+      await this.#show(pager(this.#t, title, lines, secret));
+    } finally {
+      this.#screen.other(false);
+    }
+  }
+
+  /** Work behind a spinner. Esc aborts its requests; what was already sent stays sent, and the error says so. */
+  async #busy<T>(what: string, work: (fetch_: typeof fetch) => Promise<T>, foot?: () => string[], keys?: (k: Key) => void, leave = false): Promise<T> {
+    const stop = new AbortController();
+    const real = this.#io.fetch ?? fetch;
+    const fetch_ = ((url: string | URL, init?: RequestInit) =>
+      real(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal })) as typeof fetch;
+    const widget = spinner(this.#t, () => what, { stop: () => stop.abort(), ...(foot && { foot }), ...(keys && { keys }) });
+    const entry = { widget: widget as Widget<unknown>, end: () => {}, waiting: true };
+    this.#stack.push(entry);
+    this.#draw();
+    try {
+      const doing = work(fetch_);
+      if (!leave) return await doing;
+      // A read made elsewhere: it can't be stopped from here, only not waited for.
+      const left = new Promise<never>((_, no) => stop.signal.addEventListener("abort", () => no(new GaveUp()), { once: true }));
+      return await Promise.race([doing, left]);
+    } catch (error) {
+      if (error instanceof GaveUp) throw error;
+      if (stop.signal.aborted) throw new Interrupted(error);
+      throw error;
+    } finally {
+      this.#stack.splice(this.#stack.indexOf(entry), 1);
+    }
+  }
+
+  get #asker(): Asker {
+    return { theme: this.#t, api: this.#api, show: (w) => this.#show(w), busy: (what, work) => this.#busy(what, () => work, undefined, undefined, true) };
+  }
+
+  // ---------- the engine ----------
+
+  #connect(): void {
+    this.#credentials = resolveCredentials({ ...this.#io.env, ...(this.#address && { DIVERSIFY_URL: this.#address }) }, this.#io.files);
+    this.#api = createClient(this.#credentials, this.#io.fetch);
+    this.#state = { url: this.#credentials.baseUrl, who: null, problem: null };
+    this.#names.clear();
+  }
+
+  async #refresh(): Promise<void> {
+    const who = await askWho(this.#api);
+    this.#state = { ...this.#state, who, problem: who ? null : (this.#state.problem ?? "no answer") };
+    this.#entries = entriesFor(this.#commands, who);
+  }
+
+  async #start(): Promise<void> {
+    for (;;) {
+      try {
+        this.#connect();
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        this.#entries = entriesFor(this.#commands, null);
+        this.#say(this.#t.bad(error.message));
+        return;
+      }
+      for (const w of this.#credentials.warnings) this.#say(this.#t.warn(w));
+      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? "off" : Promise.reject(e)));
+      await this.#refreshAfter(problem);
+      if (problem === "signin") {
+        this.#say(...welcome(this.#t, { ...this.#state, problem: "Not signed in" }, null, this.#screen.width));
+        if (await this.#login()) continue;
+        return;
+      }
+      if (problem === "off") {
+        const next = await this.#show(
+          choice<"again" | "address" | "stay">(this.#t, {
+            title: "The engine does not answer",
+            body: [`${this.#state.url}: is it running?`],
+            tone: "warn",
+            options: [
+              { label: "Try again", value: "again" },
+              // A key of the environment belongs to the environment's engine.
+              ...(this.#credentials.source === "env" ? [] : [{ label: "Another address", value: "address" as const }]),
+              { label: "Go on without it", value: "stay" },
+            ],
+          }),
+        );
+        if (next === "again") continue;
+        if (next === "address") {
+          await this.#askAddress();
+          continue;
+        }
+        this.#say(...welcome(this.#t, this.#state, null, this.#screen.width));
+        return;
+      }
+      const sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
+      this.#say(...welcome(this.#t, this.#state, sum, this.#screen.width));
+      this.#followNews();
+      return;
+    }
+  }
+
+  /** "ok", "signin" when the engine wants to know who this is, "off" when it is not there. */
+  async #probe(fetch_: typeof fetch): Promise<"ok" | "signin" | "off"> {
+    try {
+      await createClient(this.#credentials, fetch_).get("/api/whoami", z.unknown(), { timeoutMs: 5_000 });
+      return "ok";
+    } catch (error) {
+      if (error instanceof DiversifyApiError && error.kind === "auth") return "signin";
+      return "off";
+    }
+  }
+  async #refreshAfter(problem: "ok" | "signin" | "off"): Promise<void> {
+    this.#state.problem = problem === "signin" ? "not signed in" : problem === "off" ? "no answer" : null;
+    if (problem === "ok") await this.#refresh();
+    else this.#entries = entriesFor(this.#commands, null);
+  }
+
+  async #askAddress(): Promise<void> {
+    const text = await this.#show(
+      question(this.#t, {
+        title: "Address of the engine",
+        hint: "http://127.0.0.1:8787",
+        check: (v) => {
+          try {
+            parseBaseUrl(v, "This");
+            return null;
+          } catch (error) {
+            return error instanceof Error ? error.message : "Not an address.";
+          }
+        },
+      }),
+    );
+    if (text !== null) this.#address = parseBaseUrl(text);
+  }
+
+  async #summary(fetch_: typeof fetch): Promise<Summary> {
+    const api = createClient(this.#credentials, fetch_);
+    const tool = this.#commands.find((c) => c.name === "get_portfolio");
+    const soft = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
+    const [overview, portfolio, strategies, asked] = await Promise.all([
+      soft(api.get("/api/overview", Overview)),
+      soft(tool ? tool.call({}, createToolContext(api)) : Promise.reject(new Error("no tool"))),
+      soft(api.get("/api/strategies", z.array(Strategy))),
+      soft(api.get("/api/transfer-requests", z.array(TransferRequest))),
+    ]);
+    const money =
+      portfolio && !portfolio.isError
+        ? (portfolio.structuredContent as {
+            walletsUsd: number | null;
+            totals: { mode: string; investedUsd: number; currentValueUsd: number | null; pnlUsd: number | null } | null;
+          })
+        : null;
+    const pending = asked?.filter((r) => r.status === "pending").length ?? 0;
+    const n = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
+    const waiting = [
+      ...(overview && !overview.vault.initialized
+        ? ["No vault yet: /create-vault"]
+        : overview && !overview.vault.unlocked
+          ? ["The vault is locked: /unlock"]
+          : []),
+      ...(overview?.killSwitch ? ["Buying is stopped: /resume"] : []),
+      ...(pending ? [`${n(pending, "transfer")} to approve: /approve-transfer`] : []),
+      ...(overview?.counts.held ? [`${n(overview.counts.held, "buy")} on hold: /release-held-buys`] : []),
+      ...(overview?.counts.failed24h ? [`${n(overview.counts.failed24h, "failure")} today: /problems`] : []),
+      ...(overview?.vault.hasSeed && !overview.vault.seedBackedUp ? ["The recovery phrase is not backed up: /reveal-seed-phrase"] : []),
+    ];
+    return {
+      walletsUsd: money?.walletsUsd ?? null,
+      investedUsd: money?.totals?.investedUsd ?? null,
+      valueUsd: money?.totals?.currentValueUsd ?? null,
+      pnlUsd: money?.totals?.pnlUsd ?? null,
+      paper: money?.totals?.mode === "paper",
+      strategiesOn: strategies?.filter((s) => s.enabled).length ?? null,
+      strategies: strategies?.length ?? null,
+      waiting,
+    };
+  }
+
+  #followNews(): void {
+    this.#following?.abort();
+    this.#following = new AbortController();
+    void follow(this.#credentials, {
+      fetch: this.#io.fetch ?? fetch,
+      signal: this.#following.signal,
+      say: (news) => {
+        if ("state" in news) {
+          if (this.#state.who) this.#state = { ...this.#state, who: { ...this.#state.who, ...news.state } };
+          this.#draw();
+        } else if (this.#news) {
+          const mark = this.#t[news.tone];
+          const lines = wrap(news.line, this.#screen.width - 8);
+          this.#say(...lines.map((l, i) => (i === 0 ? `${mark("●")} ${this.#t.dim(new Date().toTimeString().slice(0, 5))} ${l}` : `        ${l}`)));
+        }
+      },
+    });
+  }
+
+  // ---------- signing in ----------
+
+  /** True when somebody is signed in now. */
+  async #login(): Promise<boolean> {
+    const t = this.#t;
+    const { baseUrl } = this.#credentials;
+    if (this.#credentials.source === "env") {
+      this.#answer(t.warn, "Sign in", ["DIVERSIFY_API_KEY is set and wins over any sign-in. Unset it and start again to sign in here."], false);
+      return false;
+    }
+    const how = await this.#show(
+      choice<"panel" | "key" | "address">(t, {
+        title: "Sign in",
+        body: [`Engine: ${baseUrl}`],
+        options: [
+          { label: "In the panel", note: "everything the owner can do", value: "panel" },
+          { label: "API key", note: "what that key may do", value: "key" },
+          { label: "Another engine", note: "a different address", value: "address" },
+        ],
+      }),
+    );
+    if (how === null) return false;
+    if (how === "address") {
+      await this.#askAddress();
+      return true;
+    }
+    try {
+      if (how === "key") {
+        const key = await this.#show(
+          question(t, { title: "API key", body: ["From the panel: Settings > API keys."], secret: true, check: (v) => (v.trim() ? null : "Paste the key.") }),
+        );
+        if (key === null) return false;
+        const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, fetch: f }));
+        this.#answer(t.good, "Signed in", [`with an API key: ${scope}`], false);
+      } else {
+        let page = "";
+        let code = "";
+        let gone = false;
+        const wait = (ms: number) => this.#io.wait(ms);
+        const { address, expiresAt } = await this.#busy(
+          "Waiting for you to confirm it in the panel",
+          (f) => {
+            const watched = ((url: string | URL, init?: RequestInit) => {
+              gone ||= init?.signal?.aborted ?? false;
+              return f(url, init);
+            }) as typeof fetch;
+            return loginInPanel({
+              baseUrl,
+              name: this.#io.deviceName,
+              files: this.#io.files,
+              fetch: watched,
+              wait,
+              cancelled: () => gone,
+              show: (l) => {
+                page = l.url;
+                code = l.userCode;
+              },
+            });
+          },
+          () =>
+            page
+              ? [
+                  "",
+                  "  Open this page and confirm the code with the master password:",
+                  "",
+                  ...wrap(page, this.#screen.width - 4).map((l) => `  ${t.accent(l)}`),
+                  "",
+                  `  Code  ${t.bold(code)}`,
+                  "",
+                  t.dim("  Enter opens the page in this computer's browser"),
+                ]
+              : [],
+          (k) => {
+            if (k.name === "return" && page) this.#tty.openUrl(page);
+          },
+        );
+        this.#answer(
+          t.good,
+          "Signed in as the owner",
+          [safeText(address, 100), `until ${expiresAt.slice(0, 16).replace("T", " ")} UTC; ends sooner with /logout`],
+          false,
+        );
+      }
+    } catch (error) {
+      this.#failed("Sign in", error);
+      return false;
+    }
+    this.#connect();
+    await this.#refresh();
+    if (this.#state.who?.kind === "owner" && !this.#state.who.vaultUnlocked) await this.#offerUnlock();
+    return true;
+  }
+
+  async #offerUnlock(): Promise<boolean> {
+    const command = this.#commands.find((c) => c.name === "unlock_vault");
+    if (!command) return false;
+    const password = await this.#show(
+      question(this.#t, {
+        title: "The vault is locked",
+        body: ["Nothing can be signed until it is open. Esc leaves it locked."],
+        secret: true,
+        hint: "Master password",
+      }),
+    );
+    if (!password) return false;
+    try {
+      await this.#busy("Opening the vault", (f) =>
+        perform(command, { password }, { credentials: this.#credentials, fetch: f, agreed: true, person: null, who: this.#state.who }),
+      );
+      this.#answer(this.#t.good, "The vault is open", [], false);
+      await this.#refresh();
+      return true;
+    } catch (error) {
+      this.#failed("Unlock the vault", error);
+      return false;
+    }
+  }
+
+  // ---------- a line ----------
+
+  #promptHost() {
+    return {
+      theme: this.#t,
+      entries: () => this.#entries,
+      history: this.#typed,
+      names: (hint: Hint, line: string) => this.#namesFor(hint, line),
+      status: () => statusText(this.#t, this.#state),
+      plan: () => this.#plan,
+      togglePlan: () => {
+        this.#plan = !this.#plan;
+      },
+      expand: () => {
+        if (this.#last) void this.#page(this.#last.title, this.#last.lines);
+      },
+      redraw: () => {
+        this.#screen.clear();
+        this.#draw();
+      },
+      suspend: () => {
+        if (!this.#tty.suspend) return;
+        this.#screen.close();
+        this.#tty.suspend();
+        this.#draw();
+      },
+    };
+  }
+
+  #namesFor(hint: Hint, line: string): Choice[] | null {
+    const load = hint.kind === "mention" ? mentions : hint.field && hint.command ? sourceOf(hint.command, hint.field.name) : null;
+    if (!load) return [];
+    const wallet = /--wallet-id[ =](\S+)/.exec(line)?.[1];
+    const key = `${hint.kind === "mention" ? "@" : `${hint.command!.name} ${hint.field!.name}`} ${wallet ?? ""}`;
+    const known = this.#names.get(key);
+    if (known && (known.found === null || Date.now() - known.at < 15_000)) return known.found;
+    this.#names.set(key, { at: Date.now(), found: null });
+    load(this.#api, { walletId: wallet })
+      .catch(() => [])
+      .then((found) => {
+        this.#names.set(key, { at: Date.now(), found });
+        this.#draw();
+      });
+    return known?.found ?? null;
+  }
+
+  async #line(line: string): Promise<"leave" | undefined> {
+    const text = line.trim();
+    const [first, ...rest] = wrap(safeLines(text), this.#screen.width - 4);
+    this.#say("", this.#t.echo(`❯ ${first} `), ...rest.map((l) => this.#t.echo(`  ${l} `)));
+    this.#remember(text, false);
+    let title = "";
+    try {
+      const { words, open } = splitLine(text);
+      if (open) throw usageError("A quote is not closed.");
+      const entry = findEntry(this.#entries, words[0]!.text) ?? findEntry(entriesFor(this.#commands, null), words[0]!.text);
+      if (!entry)
+        throw usageError(
+          `No such command.${suggestion(
+            words[0]!.text.replace(/^\//, ""),
+            this.#entries.map((e) => e.word),
+            "/",
+          )}`,
+          "Type / to see them all.",
+        );
+      title = entry.title;
+      const args = words.slice(1).map((w) => w.text);
+      if (entry.own) {
+        if (args.length > 0) throw usageError(`/${entry.word} takes no values.`);
+        this.#remember(text, true);
+        return await this.#own(entry.own);
+      }
+      await this.#command(entry.command!, args, entry.preset ?? {}, text);
+    } catch (error) {
+      if (error instanceof GaveUp) this.#say(this.#t.dim("  ⎿  Nothing was changed."));
+      else await this.#troubled(title, error);
+    }
+    return undefined;
+  }
+
+  async #command(command: Command, words: string[], preset: Record<string, unknown>, line: string): Promise<void> {
+    const t = this.#t;
+    const secrets = command.owner?.secrets ?? [];
+    const { flags, args: typed } = await parseArgs(
+      words,
+      command.inputSchema,
+      { readFile: this.#io.readFile, readStdin: () => Promise.reject(usageError("There is no stdin here: use @file, or type it when asked.")) },
+      { secrets, files: command.owner?.files ?? [] },
+    );
+    // Only a line the reader accepted is kept: a key pasted in the wrong place never is. A body may hold anything, an RPC address its provider's key.
+    if (command.name !== "api" && command.name !== "update_sources") this.#remember(line, true);
+    if (flags.help) {
+      this.#answer(t.accent, commandOf(command.name), wrap(commandHelp(command, flags.full).trimEnd(), this.#room));
+      return;
+    }
+    const { args, names, detail } = await complete(this.#asker, command, { ...typed, ...preset });
+    prepareArgs(command, args);
+    if ((this.#plan || flags.dryRun) && !command.annotations.readOnlyHint) {
+      const write = await this.#busy("Working out what would be sent", (f) => previewOf(command, args, createClient(this.#credentials, f)));
+      this.#answer(t.warn, `${command.title}: not sent`, wrap(write ? writeText(write) : "Nothing would be sent.", this.#room));
+      return;
+    }
+    const person: Person = {
+      agrees: async (q) => {
+        const body = consentBody(t, q, args, names, detail);
+        if (q.phrase) {
+          const said = await this.#show(
+            question(t, {
+              title: command.title,
+              body: [...body, "", `To go on, type: ${q.phrase}`],
+              tone: "warn",
+              check: (v) => (v.trim() === q.phrase ? null : "Those are not the words."),
+            }),
+          );
+          return said !== null;
+        }
+        // Money starts at "No": an Enter too many must not send it.
+        const answer = await this.#show(
+          choice<boolean>(t, {
+            title: command.title,
+            body: [...body, "", "Do it?"],
+            tone: q.level === "spend" ? "warn" : "accent",
+            at: q.level === "spend" ? 1 : 0,
+            options: [
+              { label: "Yes", value: true },
+              { label: "No", value: false },
+            ],
+          }),
+        );
+        return answer === true;
+      },
+      secret: (label) =>
+        this.#show(question(t, { title: command.title, body: [label], secret: true, check: (v) => (v ? null : "Type it, or Esc to go back.") })),
+    };
+    const file = flags.out === null ? null : openNew(this.#io, flags.out);
+    let result: ToolResult;
+    try {
+      ({ result } = await this.#busy(command.annotations.readOnlyHint ? "Reading" : "Working", (f) =>
+        perform(command, args, { credentials: this.#credentials, fetch: f, agreed: flags.yes, person }),
+      ));
+    } catch (error) {
+      file?.discard();
+      throw error;
+    }
+    if (file) {
+      file.save(`${jsonText(result.structuredContent, 2)}\n`);
+      this.#answer(t.good, command.title, [`Saved to ${safeText(flags.out!, 300)}`], false);
+    } else if (command.owner?.reveals) {
+      await this.#page(command.title, safeLines(textOf(result)).split("\n"), true);
+      this.#answer(t.good, command.title, ["Shown once. Nothing of it stays here."], false);
+    } else this.#answer(t.good, command.title, flags.json ? jsonText(result.structuredContent, 2).split("\n") : this.#view(command, result));
+    const back = this.#state.who === null;
+    if (!command.annotations.readOnlyHint) this.#names.clear();
+    // An engine that was away answers again.
+    if (back || !command.annotations.readOnlyHint) await this.#refresh();
+    if (back && this.#state.who) this.#followNews();
+  }
+
+  #view(command: Command, result: ToolResult): string[] {
+    const data = (result.structuredContent ?? {}) as Record<string, unknown>;
+    const text = safeLines(forPeople(textOf(result)));
+    if (command.name === "get_portfolio") return portfolioView(this.#t, data, this.#room);
+    if (command.name === "get_portfolio_history") return historyView(this.#t, data, text, this.#room);
+    return wrap(text, this.#room);
+  }
+
+  /** Says what went wrong, then offers the one thing that helps: signing in, or opening the vault. */
+  async #troubled(title: string, error: unknown): Promise<void> {
+    this.#failed(title, error);
+    const known = asCliError(error instanceof Interrupted ? error.cause : error);
+    if (known.info.kind === "auth") {
+      this.#state = { ...this.#state, who: null, problem: "not signed in" };
+      if (await this.#login()) this.#followNews();
+    } else if (known.info.code === "vault_locked" && this.#state.who?.kind === "owner") await this.#offerUnlock();
+  }
+
+  #failed(title: string, error: unknown): void {
+    const interrupted = error instanceof Interrupted;
+    const known = asCliError(interrupted ? error.cause : error);
+    const next = known.info.nextAction;
+    // An interrupted read lost nothing; an interrupted change may have been made, and its error says what to do.
+    const unsure = interrupted && known.info.retryable === false && next !== null && /may have gone through/.test(next);
+    const lines = interrupted
+      ? ["Interrupted.", ...(unsure ? [next] : [])]
+      : [forPeople(known.message), ...(next && !known.message.includes(next) ? [`Next: ${next}`] : [])];
+    const quiet = known.exit === EXIT.consent || (interrupted && !unsure);
+    this.#answer(
+      quiet ? this.#t.dim : this.#t.bad,
+      title || "That did not work",
+      lines.flatMap((l) => wrap(safeLines(l), this.#room)),
+      false,
+    );
+  }
+
+  async #own(own: Own): Promise<"leave" | undefined> {
+    const t = this.#t;
+    switch (own) {
+      case "exit":
+        return "leave";
+      case "clear":
+        this.#screen.clear();
+        this.#say(...welcome(t, this.#state, null, this.#screen.width));
+        return undefined;
+      case "news":
+        this.#news = !this.#news;
+        this.#answer(
+          t.accent,
+          "What happens on the engine",
+          [this.#news ? "Shown as it happens: deposits, buys, problems." : "Not shown. /news brings it back."],
+          false,
+        );
+        return undefined;
+      case "login":
+        if (await this.#login()) await this.#start();
+        return undefined;
+      case "logout": {
+        if (this.#credentials.source === "env") throw usageError("DIVERSIFY_API_KEY is set: there is no sign-in to end. Unset it in the shell.");
+        this.#following?.abort();
+        try {
+          await this.#busy("Signing out", (f) => logout({ files: this.#io.files, fetch: f }, this.#credentials));
+        } finally {
+          this.#connect();
+          this.#state.problem = "not signed in";
+          this.#entries = entriesFor(this.#commands, null);
+        }
+        this.#answer(t.good, "Signed out", [], false);
+        return undefined;
+      }
+      case "status": {
+        await this.#busy("Asking the engine", () => this.#refresh());
+        const { who } = this.#state;
+        this.#answer(
+          who ? t.good : t.bad,
+          "Status",
+          [
+            `Engine      ${this.#state.url}`,
+            ...(who
+              ? [
+                  `Signed in   ${rightsText(who)}${this.#credentials.address ? `, ${safeText(this.#credentials.address, 100)}` : ""}`,
+                  `Trading     ${modeText(t, who)}`,
+                  `Vault       ${who.vaultUnlocked ? "open" : "locked"}`,
+                ]
+              : [this.#state.problem ?? "no answer"]),
+          ],
+          false,
+        );
+        return undefined;
+      }
+      case "help":
+        await this.#page("diversify", [
+          "Type / for commands. Whatever a command needs is asked for; options can be typed after it, as in a shell.",
+          "Changes ask first. Money asks as such, and secrets are typed hidden and never kept.",
+          "",
+          ...SHORTCUTS.map(([key, what]) => `${key.padEnd(16)}${what}`),
+          "",
+          ...this.#entries.map((e) => `/${e.word.padEnd(32)} ${e.title}`),
+        ]);
+        return undefined;
+    }
+  }
+
+  // ---------- history ----------
+
+  #readHistory(): string[] {
+    try {
+      return z.array(z.string()).parse(JSON.parse(this.#io.files.read(HISTORY) ?? "[]"));
+    } catch {
+      return [];
+    }
+  }
+
+  /** `kept`: to the file too. */
+  #remember(line: string, kept: boolean): void {
+    if (this.#typed.at(-1) !== line) this.#typed.push(line);
+    if (!kept) return;
+    const file = this.#readHistory().filter((l) => l !== line);
+    try {
+      this.#io.files.write(HISTORY, JSON.stringify([...file, line].slice(-MOST_HISTORY)));
+    } catch {
+      // A read-only home folder: the history lasts as long as the window.
+    }
+  }
+}
+
+/** Stopped by the person; `cause` is how the request ended. */
+class Interrupted extends Error {
+  constructor(cause: unknown) {
+    super("Interrupted.", { cause });
+  }
+}

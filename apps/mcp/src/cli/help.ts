@@ -5,8 +5,8 @@ import { fieldsOf, type Field } from "./args.ts";
 import { consentLevels } from "./consent.ts";
 import { commandOf } from "./names.ts";
 
-const firstSentence = (text: string): string => /^.*?[.:](?=\s|$)/s.exec(text)?.[0].replace(/:$/, ".") ?? text;
-const short = (text: string, max: number): string => {
+const firstSentence = (text: string): string => /^.*?(?<!\be\.g|\bi\.e)[.:](?=\s|$)/s.exec(text)?.[0].replace(/:$/, ".") ?? text;
+export const short = (text: string, max: number): string => {
   const line = firstSentence(text).replace(/\s+/g, " ");
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };

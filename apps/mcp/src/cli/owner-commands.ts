@@ -200,6 +200,10 @@ export function send(api: DiversifyClient, r: Request): Promise<unknown> {
 
 /** What Circle's bridge moves: its own USDC, 6 decimals on every chain it serves (packages/shared/src/crosschain.ts). */
 const USDC = { symbol: "USDC", decimals: 6 };
+const queued = (answer: unknown): string => {
+  const e = answer as { id?: unknown; status?: unknown; mode?: unknown };
+  return `Accepted${e.mode === "paper" ? " (test, nothing real is sent)" : ""}: ${safeText(String(e.status), 40)}. list-executions shows how it ends. [id ${safeText(String(e.id), 64)}]`;
+};
 const secret = (what: string, min = 1) => z.string().min(min).describe(what);
 const password = secret("The master password.");
 const passwordIfAsked = password.optional();
@@ -317,7 +321,7 @@ export function ownerCommands(): Command[] {
       name: "withdraw",
       title: "Send from a wallet to an address",
       about:
-        "Send from a wallet to an address: its free balance, and with --spend-committed also money credited to strategies (master password). An address outside the address book needs --new-address and the master password.",
+        "Send from a wallet to an address: its free balance, and with --spend-committed also money credited to strategies (master password). An address outside the address book needs --new-address, a name to save it under (--save-as) and the master password.",
       route: "POST /api/withdraw",
       consent: "spend",
       input: {
@@ -325,16 +329,19 @@ export function ownerCommands(): Command[] {
         asset: assetField("What to send"),
         ...amountFields,
         to: z.string().min(20).describe("The recipient's address."),
-        newAddress: z.boolean().optional().describe("The recipient is not in the address book: confirm it with the master password."),
-        saveAs: z.string().min(1).max(64).optional().describe("With newAddress: save it in the address book under this name."),
+        newAddress: z.boolean().optional().describe("The recipient is not in the address book yet: add it, with the master password."),
+        saveAs: z.string().min(1).max(64).optional().describe("With newAddress: its name in the address book."),
         spendCommitted: z.boolean().optional().describe("Take money credited to strategies too, when the free balance is not enough. Live mode only."),
         idempotencyKey: key,
         password: passwordIfAsked,
       },
       secrets: ["password"],
       needs: (a) => (a.newAddress || a.spendCommitted ? ["password"] : []),
+      say: queued,
       body: async (a, ctx) => {
         if (a.saveAs && !a.newAddress) throw new ToolError("saveAs goes with newAddress.");
+        // The engine sends only to saved addresses (executor.ts recipientAllowed): one without a name would be accepted and then fail.
+        if (a.newAddress && !a.saveAs) throw new ToolError("A new address is saved in the address book: give it a name with saveAs.");
         return {
           walletId: a.walletId,
           asset: a.asset,
@@ -375,6 +382,7 @@ export function ownerCommands(): Command[] {
           .optional()
           .describe("With to: refuse a route that can't deliver directly, or send it on after."),
       },
+      say: queued,
       body: async ({ amount, amountBaseUnits, ...a }, ctx) => ({
         ...a,
         amountIn: await baseUnits({ walletId: a.walletId, amount, amountBaseUnits }, a.assetIn, ctx),

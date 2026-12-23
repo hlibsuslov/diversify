@@ -208,11 +208,13 @@ export function questionText(q: Question): string {
   const lines = [q.write ? writeText(q.write) : commandOf(q.command.name)];
   if (q.level === "spend")
     lines.push(
-      q.who === null
-        ? "This moves money, or lets it move."
-        : q.who.tradingMode === "live"
-          ? "REAL MONEY: live trading is on."
-          : "Test trading: buys are simulated now.",
+      q.command.name === "set_trading_mode"
+        ? "REAL MONEY: from now on the engine buys with it."
+        : q.who === null
+          ? "This moves money, or lets it move."
+          : q.who.tradingMode === "live"
+            ? "REAL MONEY: live trading is on."
+            : "Test mode: simulated, nothing real is sent.",
     );
   return lines.join("\n");
 }
