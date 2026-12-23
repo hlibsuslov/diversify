@@ -1,3 +1,4 @@
+import type { RichBlock } from "../../src/notify/telegram-screens.ts";
 import "../cheap-kdf.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ export interface FakeTelegram {
   /** Everything put before the owner, new or edited in place, oldest first; `id` is the message it is in. */
   shown: () => { text: string; params: Record<string, unknown>; id: number; edited: boolean }[];
   /** The messages still in the chat, by id, as the owner sees them now. */
-  chat: () => Map<number, { text: string; buttons: string[]; photo: boolean }>;
+  chat: () => Map<number, { text: string; buttons: string[]; photo: boolean; rich?: true }>;
   of: (method: string) => Record<string, unknown>[];
 }
 
@@ -53,7 +54,7 @@ export function fakeTelegram(): FakeTelegram {
 
   async function defaults(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Reply> {
     if (method === "getMe") return { body: { ok: true, result: { id: 123456789, is_bot: true, username: "diversify_test_bot" } } };
-    if (method === "sendMessage") return { body: { ok: true, result: { message_id: ++messageId } } };
+    if (method === "sendMessage" || method === "sendRichMessage") return { body: { ok: true, result: { message_id: ++messageId } } };
     if (method === "sendPhoto")
       return { body: { ok: true, result: { message_id: ++messageId, photo: [{ file_id: "small" }, { file_id: `file-${messageId}` }] } } };
     if (method === "editMessageMedia") return { body: { ok: true, result: { message_id: params.message_id, photo: [{ file_id: `file-e${calls.length}` }] } } };
@@ -79,7 +80,7 @@ export function fakeTelegram(): FakeTelegram {
           : [],
       ),
     chat: () => {
-      const chat = new Map<number, { text: string; buttons: string[]; photo: boolean }>();
+      const chat = new Map<number, { text: string; buttons: string[]; photo: boolean; rich?: true }>();
       for (const c of calls) {
         if (c.method === "deleteMessages") for (const id of c.params.message_ids as number[]) chat.delete(id);
         if (c.id === undefined) continue;
@@ -89,6 +90,7 @@ export function fakeTelegram(): FakeTelegram {
             text: textIn(c.params),
             buttons: buttonsIn(c.params),
             photo: c.method === "sendPhoto" || c.method === "editMessageMedia" || (before?.photo ?? false),
+            ...(c.params.rich_message ? { rich: true as const } : {}),
           });
         if (before && c.method === "editMessageReplyMarkup") chat.set(c.id, { ...before, buttons: buttonsIn(c.params) });
       }
@@ -98,11 +100,17 @@ export function fakeTelegram(): FakeTelegram {
   };
 }
 
-const SENDS = new Set(["sendMessage", "sendPhoto"]);
+const SENDS = new Set(["sendMessage", "sendRichMessage", "sendPhoto"]);
 const EDITS = new Set(["editMessageText", "editMessageCaption", "editMessageMedia"]);
 
 function textIn(params: Record<string, unknown>): string {
+  if (params.rich_message) return richText(params.rich_message as { blocks: RichBlock[] });
   return String(params.text ?? params.caption ?? (params.media as { caption?: string } | undefined)?.caption);
+}
+/** A rich message as lines: the cells of a row are put between bars. */
+function richText({ blocks }: { blocks: RichBlock[] }): string {
+  const plain = (t: string | { text: string }) => (typeof t === "string" ? t : t.text);
+  return blocks.map((b) => (b.type === "table" ? b.cells.map((r) => r.map((c) => plain(c.text)).join(" | ")).join("\n") : plain(b.text))).join("\n");
 }
 /** What the buttons of a message carry, in order. */
 export function buttonsIn(params: Record<string, unknown>): string[] {

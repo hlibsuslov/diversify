@@ -43,13 +43,17 @@ import {
   isQuiet,
   needsScreen,
   portfolioScreen,
+  portfolioTotals,
   strategiesScreen,
   strategyScreen,
+  wholePortfolioScreen,
   type AddressBlock,
   type DailySummary,
   type DayTotals,
+  type Holding,
   type JournalEntry,
   type NeedsView,
+  type PortfolioView,
   type Screen,
   type TransferEnd,
 } from "./telegram-screens.ts";
@@ -144,19 +148,14 @@ export class BotViews {
   }
 
   async portfolio(): Promise<Screen> {
+    return portfolioScreen(await this.portfolioView(), this.now());
+  }
+  async wholePortfolio(): Promise<Screen> {
+    return wholePortfolioScreen(await this.portfolioView(), this.now());
+  }
+  private async portfolioView(): Promise<PortfolioView | null> {
     const a = await this.analytics();
-    return portfolioScreen(
-      a && {
-        paper: this.isPaperNow(),
-        investedUsd: a.totals.investedUsd,
-        valueUsd: a.totals.currentValueUsd,
-        pnlUsd: a.totals.pnlUsd,
-        pnlPct: pnlPct(a),
-        feesUsd: a.totals.feesUsd,
-        holdings: holdingsOf(a),
-      },
-      this.now(),
-    );
+    return a && { paper: this.isPaperNow(), feesUsd: a.totals.feesUsd, holdings: holdingsOf(a) };
   }
 
   /** The picture of the panel; null when the prices can't be read. */
@@ -164,14 +163,16 @@ export class BotViews {
     const a = await this.analytics();
     if (!a) return null;
     const holdings = holdingsOf(a);
-    const worth = holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0);
+    const totals = portfolioTotals(holdings);
+    const worth = totals.valueUsd ?? 0;
     const byDay = new Map(a.daily.map((d) => [d.day, d.volumeUsd]));
     const today = this.now().getTime();
     const card: PortfolioCard = {
       paper: this.isPaperNow(),
-      valueUsd: a.totals.currentValueUsd,
-      pnlUsd: a.totals.investedUsd > 0 ? a.totals.pnlUsd : null,
-      pnlPct: pnlPct(a),
+      valueUsd: totals.valueUsd,
+      pnlUsd: totals.pnlUsd,
+      pnlPct: totals.pnlPct,
+      unpriced: totals.unpriced,
       daily: Array.from({ length: PICTURE_DAYS }, (_, i) => byDay.get(new Date(today - (PICTURE_DAYS - 1 - i) * DAY_MS).toISOString().slice(0, 10)) ?? 0),
       holdings: worth > 0 ? holdings.map((h) => ({ symbol: h.symbol, share: (h.valueUsd ?? 0) / worth })) : [],
     };
@@ -268,7 +269,8 @@ export class BotViews {
   /** What a day came to, with the all-time result as it is now. */
   async summary(from: Date, to: Date): Promise<DailySummary> {
     const a = await this.analytics();
-    return { ...this.totals(from, to), pnlUsd: a?.totals.pnlUsd ?? null, pnlPct: a ? pnlPct(a) : null };
+    const { pnlUsd, pnlPct } = portfolioTotals(a ? holdingsOf(a) : []);
+    return { ...this.totals(from, to), pnlUsd, pnlPct };
   }
 
   private totals(from: Date, to: Date | null): DayTotals {
@@ -569,21 +571,22 @@ const COUNTED_DEPOSIT = "status != 'ignored' AND (note IS NULL OR note != 'lane:
 const plannedSince = (from: Date) => new Date(Math.max(0, from.getTime() - PLANNED_BEFORE_MS)).toISOString();
 
 const basketIds = (s: StrategyRow) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
-const pnlPct = (a: Analytics) => (a.totals.pnlUsd !== null && a.totals.investedUsd > 0 ? (a.totals.pnlUsd / a.totals.investedUsd) * 100 : null);
 
-/** One row per asset over every strategy and chain, the largest first. */
-function holdingsOf(a: Analytics): { symbol: string; valueUsd: number | null; investedUsd: number }[] {
-  const by = new Map<string, { symbol: string; valueUsd: number | null; investedUsd: number }>();
+/** One row per asset over every strategy and chain, the largest first. A basket's token that was never bought is not one. */
+export function holdingsOf(a: Pick<Analytics, "strategies">): Holding[] {
+  const by = new Map<string, Holding>();
   for (const h of a.strategies.flatMap((s) => s.holdings)) {
+    if (h.acquired === "0" && h.investedUsd === 0) continue;
     const symbol = truncate(h.symbol ?? `${h.token.slice(0, 6)}…`, 16);
-    const row = by.get(symbol) ?? { symbol, valueUsd: 0, investedUsd: 0 };
-    by.set(symbol, {
-      symbol,
-      valueUsd: row.valueUsd === null || h.valueUsd === null ? null : row.valueUsd + h.valueUsd,
-      investedUsd: row.investedUsd + h.investedUsd,
-    });
+    const row = by.get(symbol) ?? { symbol, valueUsd: null, paidUsd: 0, unpricedPaidUsd: 0 };
+    if (h.valueUsd === null) row.unpricedPaidUsd += h.investedUsd;
+    else {
+      row.valueUsd = (row.valueUsd ?? 0) + h.valueUsd;
+      row.paidUsd += h.investedUsd;
+    }
+    by.set(symbol, row);
   }
-  return [...by.values()].filter((h) => h.valueUsd !== 0 || h.investedUsd > 0).sort((x, y) => (y.valueUsd ?? 0) - (x.valueUsd ?? 0));
+  return [...by.values()].sort((x, y) => (y.valueUsd ?? -1) - (x.valueUsd ?? -1) || y.unpricedPaidUsd - x.unpricedPaidUsd);
 }
 
 export const liveTx = (e: ExecutionRow) => (e.txHash && e.mode === "live" ? explorerUrl(e.chain, "tx", e.txHash) : null);

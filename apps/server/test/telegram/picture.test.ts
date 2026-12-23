@@ -38,6 +38,7 @@ describe("the picture", () => {
     ["nothing bought", { valueUsd: null, pnlUsd: null, pnlPct: null, holdings: [] }],
     ["a large portfolio with unknown letters in a name", { valueUsd: 123_456_789.12, holdings: [{ symbol: "日本<&>VERYLONGSYMBOL", share: 1 }] }],
     ["more assets than the legend holds", { holdings: Array.from({ length: 30 }, (_, i) => ({ symbol: `T${i}`, share: 1 / 30 })) }],
+    ["assets without a price", { unpriced: 12 }],
     ["a loss", { pnlUsd: -12, pnlPct: -8 }],
   ])("is drawn for %s", (_what, over) => {
     const card: PortfolioCard = {
@@ -45,6 +46,7 @@ describe("the picture", () => {
       valueUsd: 100,
       pnlUsd: 1,
       pnlPct: 1,
+      unpriced: 0,
       daily: Array(30).fill(0),
       holdings: [{ symbol: "BTC", share: 1 }],
       ...over,
@@ -67,8 +69,8 @@ describe("limits of a message", () => {
     expect(fit).toMatch(/^<b>Title<\/b>/);
     expect(fit).toMatch(/<i>footer<\/i>$/);
     expect(fit.match(/<b>/g)).toHaveLength(fit.match(/<\/b>/g)!.length);
-    const wide = { symbol: "W".repeat(80), valueUsd: 1e12, investedUsd: 1 };
-    const s = portfolioScreen({ paper: true, investedUsd: 1, valueUsd: 1, pnlUsd: 1, pnlPct: 1, feesUsd: 1, holdings: Array(60).fill(wide) }, NOW);
+    const wide = { symbol: "W".repeat(80), valueUsd: 1e12, paidUsd: 1, unpricedPaidUsd: 1e12 };
+    const s = portfolioScreen({ paper: true, feesUsd: 1, holdings: Array(60).fill(wide) }, NOW);
     expect(visibleLength(s.text)).toBeLessThanOrEqual(CAPTION_MAX);
   });
 

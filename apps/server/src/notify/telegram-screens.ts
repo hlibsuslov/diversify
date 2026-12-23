@@ -1,5 +1,6 @@
 import type { BooksReport, OwnerQuestion, TelegramNotifications } from "@diversify/shared";
 import {
+  oneLine,
   capped,
   CB,
   esc,
@@ -29,9 +30,24 @@ import {
 export interface Screen {
   text: string;
   keyboard: InlineKeyboard;
+  /** Shown as a rich message, without the picture; `text` stands in where Telegram refuses one. */
+  rich?: RichBlock[];
   /** The picture is brought up to date with this screen; the others keep the one that is there. */
   freshPicture?: boolean;
 }
+
+type RichText = string | { type: "bold"; text: string };
+interface RichCell {
+  text: RichText;
+  align: "left" | "right";
+  valign: "middle";
+  is_header?: true;
+}
+/** The blocks of a rich message (Bot API 10.1) the bot uses. */
+export type RichBlock =
+  | { type: "heading"; text: RichText; size: number }
+  | { type: "paragraph" | "footer"; text: RichText }
+  | { type: "table"; cells: RichCell[][]; is_compact: true; is_striped: true };
 
 /** Telegram's limit for the text under a picture, counted without the markup. */
 export const CAPTION_MAX = 1024;
@@ -125,41 +141,148 @@ const localTime = (d: Date) => `<tg-time unix="${Math.floor(d.getTime() / 1000)}
 
 // ------------------------------------------------------------------ portfolio
 
+/** An asset over every strategy and chain. What has no price now is kept apart: it can't be set against what is known. */
+export interface Holding {
+  symbol: string;
+  /** null: no part of it has a price now. */
+  valueUsd: number | null;
+  /** Paid for the part that has a price. */
+  paidUsd: number;
+  unpricedPaidUsd: number;
+}
 export interface PortfolioView {
   paper: boolean;
-  investedUsd: number;
-  valueUsd: number | null;
-  pnlUsd: number | null;
-  pnlPct: number | null;
   feesUsd: number;
-  holdings: { symbol: string; valueUsd: number | null; investedUsd: number }[];
+  holdings: Holding[];
 }
 const MAX_HOLDINGS = 10;
+/** A rich message holds 500 blocks, and a row is one. */
+const MAX_ROWS = 400;
+const TEXT_MAX = 4096;
 
+const hasUnpriced = (h: Holding) => h.valueUsd === null || h.unpricedPaidUsd > 0;
+const sumOf = (list: Holding[], of: (h: Holding) => number) => list.reduce((sum, h) => sum + of(h), 0);
+const gainPct = (valueUsd: number | null, paidUsd: number) => (valueUsd !== null && paidUsd > 0 ? (valueUsd / paidUsd - 1) * 100 : null);
+
+/** What it is worth and what was paid for exactly that: an asset without a price is in neither, and is counted by itself. */
+export function portfolioTotals(holdings: Holding[]) {
+  const priced = holdings.filter((h) => h.valueUsd !== null);
+  const without = holdings.filter(hasUnpriced);
+  const valueUsd = priced.length ? sumOf(priced, (h) => h.valueUsd ?? 0) : null;
+  const paidUsd = sumOf(priced, (h) => h.paidUsd);
+  return {
+    valueUsd,
+    paidUsd,
+    pnlUsd: valueUsd !== null && paidUsd > 0 ? valueUsd - paidUsd : null,
+    pnlPct: gainPct(valueUsd, paidUsd),
+    unpriced: without.length,
+    unpricedPaidUsd: sumOf(without, (h) => h.unpricedPaidUsd),
+  };
+}
+
+const pctText = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
 const pnlText = (usdValue: number | null, pct: number | null) =>
-  usdValue === null ? "n/a" : `${signedUsd(usdValue)}${pct !== null ? ` (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)` : ""}`;
+  usdValue === null ? "n/a" : `${signedUsd(usdValue)}${pct !== null ? ` (${pctText(pct)})` : ""}`;
+const unpricedText = (t: ReturnType<typeof portfolioTotals>) =>
+  t.unpriced ? `No price now for ${plural(t.unpriced, "asset")}, ${usd(t.unpricedPaidUsd)} paid: not counted here.` : "";
+
+function holdingLine(h: Holding): string {
+  const pct = gainPct(h.valueUsd, h.paidUsd);
+  const known = h.valueUsd === null ? [] : [`${usd(h.valueUsd)}${pct === null ? "" : ` · ${pctText(pct)}`}`];
+  const unknown = hasUnpriced(h) ? [`no price now, ${usd(h.unpricedPaidUsd)} paid`] : [];
+  return `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc([...known, ...unknown].join(" + "))}`;
+}
+
+/** As many of the assets as fit, and how many are left out. */
+function fitHoldings(holdings: Holding[], most: number, max: number, text: (list: string) => string): string {
+  for (let shown = Math.min(most, holdings.length); ; shown--) {
+    const rest = holdings.slice(shown);
+    const restUsd = portfolioTotals(rest).valueUsd;
+    const more = rest.length ? [`… and ${rest.length} more${restUsd === null ? "" : `, ${esc(usd(restUsd))} together`}`] : [];
+    const out = text([...holdings.slice(0, shown).map(holdingLine), ...more].join("\n"));
+    if (shown === 0 || visibleLength(out) <= max) return out;
+  }
+}
+
+const noPrices = (nav: InlineKeyboard): Screen => ({
+  text: join(header("💼", "Portfolio"), "Prices can't be read right now. Try again in a minute."),
+  keyboard: nav,
+});
 
 export function portfolioScreen(v: PortfolioView | null, now: Date): Screen {
-  const nav = keyboard([button("Refresh", CB.again(CB.portfolio)), back()]);
-  if (!v) return { text: join(header("💼", "Portfolio"), "Prices can't be read right now. Try again in a minute."), keyboard: nav };
-  const rest = v.holdings.length - MAX_HOLDINGS;
+  const nav = [button("Refresh", CB.again(CB.portfolio)), back()];
+  if (!v) return noPrices(keyboard(nav));
+  const totals = portfolioTotals(v.holdings);
+  const worth = `Worth <b>${esc(usd(totals.valueUsd))}</b> for ${esc(usd(totals.paidUsd))} paid
+PnL, all time: <b>${esc(pnlText(totals.pnlUsd, totals.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`;
   return {
     freshPicture: true,
-    text: join(
-      header("💼", "Portfolio", paper(v.paper)),
-      v.holdings.length
-        ? `Worth <b>${esc(usd(v.valueUsd))}</b> for ${esc(usd(v.investedUsd))} paid\nPnL, all time: <b>${esc(pnlText(v.pnlUsd, v.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`
-        : null,
-      v.holdings.length
-        ? [
-            ...v.holdings.slice(0, MAX_HOLDINGS).map((h) => {
-              const pct = h.valueUsd !== null && h.investedUsd > 0 ? (h.valueUsd / h.investedUsd - 1) * 100 : null;
-              return `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc(usd(h.valueUsd))}${pct === null ? "" : ` · ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}`;
-            }),
-            ...(rest > 0 ? [`… and ${rest} more`] : []),
-          ].join("\n")
-        : "Nothing bought yet.",
-      footer(`as of ${esc(hhmm(now))}`),
+    text: fitHoldings(v.holdings, MAX_HOLDINGS, CAPTION_MAX, (list) =>
+      join(
+        header("💼", "Portfolio", paper(v.paper)),
+        list && worth,
+        totals.unpriced ? `⚠️ ${esc(unpricedText(totals))}` : null,
+        list || "Nothing bought yet.",
+        footer(`as of ${esc(hhmm(now))}`),
+      ),
+    ),
+    keyboard: keyboard(v.holdings.length ? [button(v.holdings.length > 1 ? `All ${v.holdings.length} assets` : "In a table", CB.wholePortfolio)] : [], nav),
+  };
+}
+
+/** Every asset in one table: what it is worth, what was paid and the result. The rows add up to the first one. */
+export function wholePortfolioScreen(v: PortfolioView | null, now: Date): Screen {
+  const nav = keyboard([button("Refresh", CB.again(CB.wholePortfolio)), back(CB.portfolio, "‹ Portfolio")]);
+  if (!v) return noPrices(nav);
+  const totals = portfolioTotals(v.holdings);
+  const unpriced = unpricedText(totals);
+  const row = (cells: RichText[], head = false): RichCell[] =>
+    cells.map((text, i) => ({ text, align: i === 0 ? "left" : "right", valign: "middle", ...(head ? { is_header: true as const } : {}) }));
+  const bold = (text: string): RichText => ({ type: "bold", text });
+  const asset = (name: string, h: Pick<Holding, "valueUsd" | "paidUsd" | "unpricedPaidUsd">): RichText[] => {
+    const pct = gainPct(h.valueUsd, h.paidUsd);
+    return [
+      name,
+      h.valueUsd === null ? "no price" : usd(h.valueUsd),
+      usd(h.valueUsd === null ? h.unpricedPaidUsd : h.paidUsd),
+      pct === null ? "–" : pctText(pct),
+    ];
+  };
+  // A part without a price gets a row of its own, so that each row compares like with like.
+  const rows = v.holdings.flatMap((h) => {
+    const name = oneLine(truncate(h.symbol, 16));
+    return [
+      ...(h.valueUsd !== null ? [asset(name, { ...h, unpricedPaidUsd: 0 })] : []),
+      ...(hasUnpriced(h) ? [asset(name, { valueUsd: null, paidUsd: 0, unpricedPaidUsd: h.unpricedPaidUsd })] : []),
+    ];
+  });
+  const left = rows.length - MAX_ROWS;
+  const title = `Portfolio${paper(v.paper)}: ${plural(v.holdings.length, "asset")}`;
+  const foot = `${left > 0 ? `The ${left} smallest are not listed. ` : ""}Fees ${usd(v.feesUsd)} · as of ${hhmm(now)}`;
+  return {
+    rich: [
+      { type: "heading", text: title, size: 3 },
+      ...(unpriced ? [{ type: "paragraph" as const, text: unpriced }] : []),
+      {
+        type: "table",
+        is_compact: true,
+        is_striped: true,
+        cells: [
+          row(["Asset", "Worth", "Paid", "Result"], true),
+          row(["Total", usd(totals.valueUsd), usd(totals.paidUsd), totals.pnlPct === null ? "–" : pctText(totals.pnlPct)].map(bold)),
+          ...rows.slice(0, MAX_ROWS).map((r) => row(r)),
+        ],
+      },
+      { type: "footer", text: foot },
+    ],
+    text: fitHoldings(v.holdings, v.holdings.length, TEXT_MAX, (list) =>
+      join(
+        `<b>💼 ${esc(title)}</b>`,
+        `Worth <b>${esc(usd(totals.valueUsd))}</b> for ${esc(usd(totals.paidUsd))} paid`,
+        esc(unpriced),
+        list,
+        footer(`Fees ${esc(usd(v.feesUsd))} · as of ${esc(hhmm(now))}`),
+      ),
     ),
     keyboard: nav,
   };
