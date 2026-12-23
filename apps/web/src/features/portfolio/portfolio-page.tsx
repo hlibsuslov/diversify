@@ -171,7 +171,7 @@ export default function PortfolioPage() {
       ) : (
         <>
           <div className="-mb-2 flex flex-wrap items-center gap-2">
-            <Select value={known ? picked : ANY} onValueChange={(v) => setParam({ strategy: v === ANY ? null : v })}>
+            <Select value={picked} onValueChange={(v) => setParam({ strategy: v === ANY ? null : v })}>
               <SelectTrigger className="w-72 max-w-full" aria-label={t("portfolio.strategyLabel")}>
                 <SelectValue />
               </SelectTrigger>
@@ -184,6 +184,7 @@ export default function PortfolioPage() {
                     </SelectItem>
                   ))}
                   {picked === BY_HAND && <SelectItem value={BY_HAND}>{t("portfolio.byHand")}</SelectItem>}
+                  {!known && <SelectItem value={picked}>{t("portfolio.unknownStrategy")}</SelectItem>}
                 </SelectGroup>
               </SelectContent>
             </Select>

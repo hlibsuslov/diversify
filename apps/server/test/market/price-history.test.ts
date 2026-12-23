@@ -128,6 +128,30 @@ describe("daily prices of what was bought", () => {
     expect(days.days({ chain: "bsc", address: evm(1) }).size).toBe(0);
   });
 
+  it("a request that always fails does not hold back the others, and today's price is noted all the while", async () => {
+    bought(evm(1), "2026-12-05");
+    bought(evm(2), "2026-12-07");
+    app.store.upsertTokenSeed({ chain: "bsc", address: evm(1), symbol: "T", name: "T", decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
+    app.store.db.prepare("UPDATE tokens SET market = ?").run(JSON.stringify({ priceUsd: 7, updatedAt: new Date(T0).toISOString() }));
+    const good = llama();
+    const answer = good.getMockImplementation()!;
+    good.mockImplementation((...args) => (String(args[0]).includes(evm(1)) ? Promise.resolve(json({}, 500)) : answer(...args)));
+    await refresh();
+    expect(days.days({ chain: "bsc", address: evm(1) }).get("2026-12-10")).toBe(7);
+    await refresh();
+    expect(days.days({ chain: "bsc", address: evm(2) }).size).toBe(3);
+  });
+
+  it("a token left out of one answer is asked for all of its days again the next day", async () => {
+    bought(evm(1), "2026-12-05");
+    llama([`bsc:${evm(1)}`]);
+    await refresh();
+    vi.setSystemTime(T0 + DAY);
+    llama();
+    await refresh();
+    expect([...days.days({ chain: "bsc", address: evm(1) }).keys()][0]).toBe("2026-12-05");
+  });
+
   it("notes the market price of today, and the provider's close replaces it", async () => {
     bought(evm(1), "2026-12-10");
     app.store.upsertTokenSeed({ chain: "bsc", address: evm(1), symbol: "T", name: "T", decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });

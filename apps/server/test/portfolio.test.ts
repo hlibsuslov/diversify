@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CASH, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, rollup, rollupBy } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
@@ -169,4 +169,35 @@ it("an asset's history: the stored closes, today's price, and its buys", async (
   const h = await get<PortfolioAssetHistory>(`/api/portfolio/asset?id=${encodeURIComponent(assets[0]!.id)}`);
   expect(h.series.map((s) => Math.round(s.valueUsd / s.quantity))).toEqual([170, 180, 200]);
   expect(h.buys).toMatchObject([{ usd: 16, priceUsd: 160, strategyId: "s1" }]);
+});
+
+it("a sale is worth the dollars that came back, not the market value of what was given", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 20, daysAgo: 3 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "100000000", out: SOL_USDC, amount: "18000000", usd: 20, daysAgo: 1 });
+  const p = await get<Portfolio>("/api/portfolio");
+  // The fee of the sale stays with what was sold.
+  expect(rollup(p.positions)).toMatchObject({ valueUsd: 0, realizedUsd: -2, pnlUsd: -2, feesUsd: 0.04 });
+});
+
+it("kept stablecoins spent by hand move on: they are not counted twice", async () => {
+  app.store.db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)").run(JSON.stringify({ cashKeptUsd: 20 }), at(2));
+  buy({ kind: "manual_buy", strategy: null, amountIn: "15000000", out: WSOL, amount: "75000000", usd: 15, daysAgo: 1 });
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(rollup(p.positions)).toMatchObject({ valueUsd: 20, investedUsd: 20, realizedUsd: 0 });
+});
+
+it("money kept by a lane is on the lane's chain, and money kept without a buy is real", async () => {
+  app.store.db.prepare("INSERT INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES ('s1', 'bsc', 'w_bsc')").run();
+  app.store.db
+    .prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)")
+    .run(JSON.stringify({ cashKeptUsd: 20, lane: "bsc" }), at(2));
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p).toMatchObject({ mode: "live", positions: [{ chain: "bsc", valueUsd: 20 }] });
+});
+
+it("reads each token once, however many trades it has", async () => {
+  for (let i = 0; i < 50; i++) buy({ out: NVDA_SOL, amount: "1000000", usd: 1.5, daysAgo: i % 5 });
+  const read = vi.spyOn(app.store, "getToken");
+  await get<Portfolio>("/api/portfolio");
+  expect(read.mock.calls.filter(([, address]) => address === NVDA_SOL).length).toBeLessThan(5);
 });

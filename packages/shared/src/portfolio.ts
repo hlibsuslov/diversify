@@ -112,8 +112,8 @@ export interface PortfolioTrade {
   /** What was paid. Null: not recorded, the price of that day stands in. */
   usd: number | null;
   feeUsd: number;
-  /** What was given for it. It counts as a sale as far as this wallet had bought it. */
-  sold: { address: string; quantity: number } | null;
+  /** What was given for it. It counts as a sale as far as this wallet had bought it. A stablecoin also comes out of the kept share. */
+  sold: { address: string; quantity: number; stable?: boolean } | null;
 }
 
 export interface TokenPrices {
@@ -191,17 +191,20 @@ function replay(input: PortfolioInput, filter: PortfolioFilter) {
   const sell = (t: PortfolioTrade, day: string) => {
     if (!t.sold || !(t.sold.quantity > 0)) return;
     const key = tokenKey(t.chain, t.sold.address);
-    const from = [...lots.values()].filter((l) => l.key === key && l.walletId === t.walletId && l.quantity > 0);
+    const from = [...lots.values()].filter((l) => (l.key === key || (t.sold?.stable && l.key === CASH)) && l.walletId === t.walletId && l.quantity > 0);
     const held = from.reduce((n, l) => n + l.quantity, 0);
     if (held <= 0) return;
     const share = Math.min(1, t.sold.quantity / held);
-    const unit = t.usd !== null ? t.usd / t.sold.quantity : priceOf(key, day);
+    const unit = t.sold.stable ? 1 : t.usd !== null ? t.usd / t.sold.quantity : priceOf(key, day);
     for (const l of from) {
-      const quantity = l.quantity * share;
+      const before = l.quantity;
+      const quantity = before * share;
       const cost = l.costUsd * share;
       l.realizedUsd += (unit === undefined ? cost : quantity * unit) - cost;
       l.quantity = share === 1 ? 0 : l.quantity - quantity;
       l.costUsd = share === 1 ? 0 : l.costUsd - cost;
+      // Turned into dollars there is nothing bought to carry the fee.
+      if (t.address === null) l.feesUsd += (t.feeUsd * before) / held;
     }
   };
 
@@ -297,8 +300,10 @@ export function buildPortfolio(input: PortfolioInput, filter: PortfolioFilter = 
     const prices = input.prices.get(key);
     if (key === CASH || prices?.stable || p.quantity === 0) continue;
     if (prices?.now == null) asset.stale = true;
-    // A buy of today needs no history yet.
-    if (!prices?.days.size && p.firstBuyAt.slice(0, 10) < today) asset.estimated = true;
+    // Fewer than half of the days since the first buy have a price of their own; a buy of today needs none yet.
+    const since = p.firstBuyAt.slice(0, 10);
+    const known = [...(prices?.days.keys() ?? [])].filter((day) => day >= since && day < today).length;
+    if (known * 2 < daysBetween(since, today)) asset.estimated = true;
   }
   return { assets: [...assets.values()], positions, series, skipped };
 }

@@ -64,9 +64,14 @@ describe("the days of a portfolio", () => {
     const p = buildPortfolio(input([trade(1), trade(4, { quantity: 1, usd: 14 })], { [A]: priced(null) }));
     expect(p.series.map((x) => x.valueUsd)).toEqual([10, 10, 10, 28, 28]);
     expect(p.assets[0]).toMatchObject({ stale: true, estimated: true });
-    const known = buildPortfolio(input([trade(1)], { [A]: priced(12, days(2, 11)) }));
+    const known = buildPortfolio(input([trade(1)], { [A]: priced(12, days(2, 11, 11)) }));
     expect(known.series.map((x) => x.valueUsd)).toEqual([10, 11, 11, 11, 12]);
     expect(known.assets[0]).toMatchObject({ stale: false, estimated: false });
+  });
+
+  it("one noted price does not make a history", () => {
+    expect(buildPortfolio(input([trade(1)], { [A]: priced(12, days(4, 11)) })).assets[0]!.estimated).toBe(true);
+    expect(buildPortfolio(input([trade(1)], { [A]: priced(12, days(3, 11, 11)) })).assets[0]!.estimated).toBe(false);
   });
 
   it("a buy of today without history is no estimate, and no trades make no days", () => {

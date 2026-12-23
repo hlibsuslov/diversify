@@ -5,8 +5,10 @@ import type { Store } from "../db/store.ts";
 import { isStable, WRAPPED_NATIVE } from "../engine/prices.ts";
 import { fetchLlamaCloses, LLAMA_BATCH, LLAMA_CHART_POINTS } from "../tokens/providers/defillama.ts";
 
-/** With nothing missing it looks again this often; that is also how often the day's own price is noted. */
+/** With nothing missing it looks again this often. */
 const IDLE_MS = 10 * 60_000;
+/** How often the day's own price is noted. */
+const NOTE_MS = 10 * 60_000;
 /** A day is asked for once it is over by this much, so that a price from after midnight exists too. */
 const SETTLE_MS = 3_600_000;
 /** The last days are asked for again with each new one: a close that was late the first time comes then. */
@@ -29,6 +31,9 @@ export class PriceHistory {
   private readonly days: PriceDaysStore;
   private readonly store: Store;
   private restUntil = 0;
+  private noteAt = 0;
+  /** Requests that failed in a row: the next round starts after them, so that one that always fails can't hold back the rest. */
+  private failed = 0;
 
   constructor(store: Store) {
     this.store = store;
@@ -37,17 +42,28 @@ export class PriceHistory {
 
   /** At most `requests` requests. A failure is reported through `fail` and its days stay due. */
   async refresh(chains: readonly ChainKey[], requests: number, fail: (message: string) => void, stopped: () => boolean): Promise<void> {
-    if (Date.now() < this.restUntil) return;
+    const now = Date.now();
+    if (now < this.restUntil && now < this.noteAt) return;
     const tokens = this.tokens(chains);
-    const batches = this.due(tokens);
-    if (batches.length === 0) {
+    if (now >= this.noteAt) {
       this.noteToday(tokens);
-      this.restUntil = Date.now() + IDLE_MS;
+      this.noteAt = now + NOTE_MS;
+    }
+    if (now < this.restUntil) return;
+    const due = this.due(tokens);
+    if (due.length === 0) {
+      this.restUntil = now + IDLE_MS;
       return;
     }
-    for (const { from, to, refs } of batches.slice(0, requests)) {
+    const first = this.failed % due.length;
+    for (const { from, to, refs } of [...due.slice(first), ...due.slice(0, first)].slice(0, requests)) {
       const closes = await fetchLlamaCloses(refs, from, daysBetween(from, to) + 1, { onError: fail });
-      if (!closes || stopped()) return;
+      if (stopped()) return;
+      if (!closes) {
+        this.failed++;
+        return;
+      }
+      this.failed = 0;
       this.days.saveCloses(refs, from, to, closes);
     }
   }
@@ -73,7 +89,8 @@ export class PriceHistory {
       const first = since < oldest ? oldest : since;
       const asked = this.days.asked(ref);
       if (first > to || (asked && asked.from <= first && asked.to >= to)) continue;
-      const again = asked && asked.from <= first ? addDays(asked.to, 1 - OVERLAP_DAYS) : first;
+      // One the provider had nothing on is asked for all of its days again, once a day: it may have been left out by accident.
+      const again = asked && asked.from <= first && this.days.hasCloses(ref) ? addDays(asked.to, 1 - OVERLAP_DAYS) : first;
       const from = again < first ? first : again;
       byStart.set(from, [...(byStart.get(from) ?? []), ref]);
     }

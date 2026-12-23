@@ -4180,6 +4180,7 @@ export const uk: typeof en = {
     closed: "{name} (закрита)",
     byHand: "Куплено вручну",
     removedStrategy: "Видалена стратегія",
+    unknownStrategy: "Стратегія без купівель",
     modeLabel: "Реальні чи тестові угоди",
     live: "Реальні",
     paper: "Тестові",
