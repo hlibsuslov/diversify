@@ -189,6 +189,8 @@ taxes or freezes transfers, will be bought if the user chose it.
 ### MCP server and AI agents (`apps/mcp`)
 
 - The MCP server is an HTTP client with an API key; it has no keys, database or chain access.
+- The `diversify` command (`apps/mcp/src/cli.ts`) is the same client. Its questions, `--yes` and its refusal to spend prevent accidents;
+  they are not a boundary: an agent with a shell can call the API with the same key. The key's scope is the boundary.
 - No tool can switch to live, send outside the owner's wallets and address book, edit the address book, touch keys or the vault, or
   manage API keys; the server refuses all of these for every key. `send_assets` and `execute_convert` need the `full` scope and work
   within the bounds under "Moving funds out". An `admin` key can call

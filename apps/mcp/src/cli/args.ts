@@ -1,0 +1,238 @@
+import { z } from "zod";
+import type { Shape } from "../toolkit.ts";
+import { usageError } from "./exit.ts";
+import { optionOf, suggestion } from "./names.ts";
+
+/** Options of the CLI itself. A tool's argument of the same name wins (replan-strategy has a --dry-run of its own). */
+export interface GlobalFlags {
+  json: boolean;
+  yes: boolean;
+  noInput: boolean;
+  dryRun: boolean;
+  help: boolean;
+  full: boolean;
+}
+const GLOBALS: Record<string, keyof GlobalFlags> = {
+  "--json": "json",
+  "--yes": "yes",
+  "-y": "yes",
+  "--no-input": "noInput",
+  "--dry-run": "dryRun",
+  "--help": "help",
+  "-h": "help",
+  "--full": "full",
+};
+export const GLOBAL_OPTIONS = Object.keys(GLOBALS);
+
+export const noFlags = (): GlobalFlags => ({ json: false, yes: false, noInput: false, dryRun: false, help: false, full: false });
+
+/** Where a value may come from besides the command line. */
+export interface ArgSources {
+  readFile(path: string): string;
+  readStdin(): Promise<string>;
+}
+
+type JsonSchema = {
+  type?: string | string[];
+  enum?: unknown[];
+  const?: unknown;
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+  allOf?: JsonSchema[];
+  items?: JsonSchema;
+};
+
+/** What a schema accepts, as far as reading one word of a command line needs to know. */
+export interface Field {
+  name: string;
+  option: string;
+  required: boolean;
+  description: string;
+  /** JSON types accepted: string, number, boolean, null, object, array. */
+  types: Set<string>;
+  /** Accepted words, when the schema lists them. */
+  words: string[];
+  /** For a list of plain values: what one entry may be. Null for a list of objects. */
+  entries: Set<string> | null;
+}
+
+function typesOf(s: JsonSchema): Set<string> {
+  const out = new Set<string>();
+  for (const t of [s.type ?? []].flat()) out.add(t === "integer" ? "number" : t);
+  for (const v of [...(s.enum ?? []), ...(s.const === undefined ? [] : [s.const])]) out.add(v === null ? "null" : typeof v);
+  for (const sub of [...(s.anyOf ?? []), ...(s.oneOf ?? []), ...(s.allOf ?? [])]) for (const t of typesOf(sub)) out.add(t);
+  return out;
+}
+
+function wordsOf(s: JsonSchema): string[] {
+  return [...(s.enum ?? []), ...(s.const === undefined ? [] : [s.const]), ...(s.anyOf ?? s.oneOf ?? []).flatMap(wordsOf)].filter(
+    (v): v is string => typeof v === "string",
+  );
+}
+
+export function fieldsOf(shape: Shape): Field[] {
+  return Object.entries(shape).map(([name, schema]) => {
+    const json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as JsonSchema;
+    const types = typesOf(json);
+    const entries = json.items ? typesOf(json.items) : null;
+    return {
+      name,
+      option: `--${optionOf(name)}`,
+      required: !schema.safeParse(undefined).success,
+      description: schema.description ?? "",
+      types,
+      words: wordsOf(json),
+      entries: entries && entries.size > 0 && !entries.has("object") && !entries.has("array") ? entries : null,
+    };
+  });
+}
+
+const isStructured = (f: Field) => f.types.size === 0 || f.types.has("object") || (f.types.has("array") && !f.entries);
+const NUMBER = /^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+
+/** One word as the schema's type; what doesn't fit stays text, for the schema to refuse by name. */
+function plain(word: string, types: Set<string>): unknown {
+  if (word === "null" && types.has("null")) return null;
+  if (types.has("number") && NUMBER.test(word)) return Number(word);
+  if (types.has("boolean") && (word === "true" || word === "false")) return word === "true";
+  return word;
+}
+
+function parseJson(text: string, what: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The text itself is not repeated: it may be a file the user did not mean to show.
+    throw usageError(`${what} is not valid JSON.`, `Quote it for the shell ('{"a":1}'), or pass a file: @file.json, or - for stdin.`);
+  }
+}
+
+export interface ParsedArgs {
+  flags: GlobalFlags;
+  args: Record<string, unknown>;
+}
+
+/** The words after a command, read by the tool's own input schema. Values are checked by the schema afterwards (checkArgs). */
+export async function parseArgs(words: readonly string[], shape: Shape, sources: ArgSources): Promise<ParsedArgs> {
+  const fields = fieldsOf(shape);
+  const byOption = new Map<string, Field>();
+  for (const f of fields) {
+    byOption.set(f.option, f);
+    byOption.set(`--${f.name}`, f);
+  }
+  const flags = noFlags();
+  const args: Record<string, unknown> = {};
+  const given = new Set<string>();
+  let base: Record<string, unknown> = {};
+  let stdinUsed = false;
+
+  const load = async (value: string, option: string): Promise<string> => {
+    if (value === "-") {
+      if (stdinUsed) throw usageError("Only one option can read stdin (-).");
+      stdinUsed = true;
+      return sources.readStdin();
+    }
+    if (!value.startsWith("@")) return value;
+    try {
+      return sources.readFile(value.slice(1));
+    } catch {
+      throw usageError(`${option}: cannot read the file ${value.slice(1)}.`);
+    }
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (word === "--") {
+      if (i + 1 < words.length) throw usageError(`Unexpected value after --: this command takes only named options.`);
+      break;
+    }
+    const eq = word.startsWith("--") ? word.indexOf("=") : -1;
+    const option = eq < 0 ? word : word.slice(0, eq);
+    const inline = eq < 0 ? undefined : word.slice(eq + 1);
+    // A following word is this option's value unless it is an option itself; "-5" and "-" (stdin) are values.
+    const value = (): string => {
+      if (inline !== undefined) return inline;
+      const next = words[i + 1];
+      if (next === undefined || next.startsWith("--")) {
+        throw usageError(`${option} needs a value.`, next === undefined ? null : `If the value starts with --, write ${option}=<value>.`);
+      }
+      i++;
+      return next;
+    };
+
+    const field = byOption.get(option);
+    if (field) {
+      const list = field.entries !== null;
+      if (given.has(field.name) && !list) throw usageError(`${field.option} is given twice.`);
+      given.add(field.name);
+      if (field.types.size === 1 && field.types.has("boolean")) {
+        const next = words[i + 1];
+        if (inline !== undefined) args[field.name] = plain(inline, field.types);
+        else if (next === "true" || next === "false") {
+          args[field.name] = next === "true";
+          i++;
+        } else args[field.name] = true;
+      } else if (list) {
+        const raw = await load(value(), field.option);
+        const parsed = raw.trimStart().startsWith("[")
+          ? parseJson(raw, field.option)
+          : raw
+              .split(/[,\n]/)
+              .map((s) => s.trim())
+              .filter((s) => s !== "")
+              .map((s) => plain(s, field.entries!));
+        args[field.name] = [...((args[field.name] as unknown[] | undefined) ?? []), ...(Array.isArray(parsed) ? parsed : [parsed])];
+      } else if (isStructured(field)) {
+        const raw = value();
+        // A field that also takes a plain word ("auto") keeps it as it is.
+        const isWord = !/^[@[{-]/.test(raw) && (field.words.includes(raw) || (raw !== "null" && field.types.has("string")));
+        args[field.name] = isWord ? raw : parseJson(await load(raw, field.option), field.option);
+      } else args[field.name] = plain(value(), field.types);
+      continue;
+    }
+    if (option.startsWith("--no-")) {
+      const off = byOption.get(`--${option.slice(5)}`);
+      if (off?.types.has("boolean")) {
+        if (inline !== undefined) throw usageError(`${option} takes no value.`);
+        if (given.has(off.name)) throw usageError(`${off.option} is given twice.`);
+        given.add(off.name);
+        args[off.name] = false;
+        continue;
+      }
+    }
+    if (option === "--args") {
+      const parsed = parseJson(await load(value(), "--args"), "--args");
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw usageError("--args takes a JSON object.");
+      base = { ...base, ...parsed };
+      continue;
+    }
+    if (option in GLOBALS) {
+      if (inline !== undefined) throw usageError(`${option} takes no value.`);
+      flags[GLOBALS[option]!] = true;
+      continue;
+    }
+    // Only the name is repeated: the value could be a secret typed in the wrong place.
+    if (word.startsWith("-") && word !== "-") {
+      throw usageError(`Unknown option ${option}.${suggestion(option.replace(/^-+/, ""), [...fields.map((f) => f.option.slice(2)), "args"], "--")}`);
+    }
+    throw usageError("Unexpected value: this command takes only named options.", "Write --name value; --help lists the options.");
+  }
+  return { flags, args: { ...base, ...args } };
+}
+
+/**
+ * Every argument against the tool's schema, unknown ones refused; the messages name options, not fields. The tool gets the
+ * arguments as they were typed and parses them itself: a schema's defaults and transforms are applied once.
+ */
+export function checkArgs(args: Record<string, unknown>, shape: Shape): void {
+  const parsed = z.strictObject(shape).safeParse(args);
+  if (parsed.success) return;
+  const names = Object.keys(shape);
+  const lines = parsed.error.issues.map((issue) => {
+    if (issue.code === "unrecognized_keys" && issue.path.length === 0) return `unknown argument ${issue.keys.join(", ")}.${suggestion(issue.keys[0]!, names)}`;
+    const [head, ...rest] = issue.path;
+    const where = head === undefined ? "input" : `--${optionOf(String(head))}${rest.length > 0 ? ` (${rest.join(".")})` : ""}`;
+    return head !== undefined && rest.length === 0 && args[String(head)] === undefined ? `${where} is required` : `${where}: ${issue.message}`;
+  });
+  throw usageError(lines.join("; "));
+}

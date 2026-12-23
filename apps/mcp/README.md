@@ -9,7 +9,7 @@ flowchart LR
     agent["AI agent<br>(MCP client)"] -- stdio --> mcp["diversify-mcp<br>holds no keys, no database,<br>no chain access"]
     mcp -- "HTTP + API key" --> api{"diversify API<br>checks the key's scope"}
     api --> read["read: overview, wallets, balances,<br>address book, strategies, tokens,<br>activity, quotes, batch previews"]
-    api --> control["control: + strategy on and off,<br>emergency stop and resume"]
+    api --> control["control: + strategy on and off,<br>emergency stop"]
     api --> admin["admin: + baskets, strategies, settings,<br>token import, new derived wallets,<br>simulated deposits, run a strategy now,<br>buying within the owner's daily limit"]
     api --> full["full: + send or convert free balances<br>to own wallets and the address book,<br>within its own daily limit"]
     api -. "403 for every key" .-> owner["Owner only: live mode, any other withdrawal,<br>the limits for keys, address-book changes, keys and the vault,<br>watch-only and imported wallets, vaults,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
@@ -23,7 +23,7 @@ Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `r
 1. Make sure the server is running and dependencies are installed (`pnpm install` at the repo root). Node 24 or newer runs the `.ts` entry point directly, no build step.
 2. In the admin panel open **Settings > API keys** and create a key. Copy the secret when it is shown: it is displayed once. The panel offers `full`; pick a narrower scope for a client that needs less:
    - `read`: every read tool, quotes, previews and token analysis.
-   - `control`: also enable or disable strategies, emergency stop and resume.
+   - `control`: also enable or disable strategies, and the emergency stop (only the owner turns it off).
    - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now. What keys spend on buying and funding strategies stays within the daily limit you set next to the keys.
    - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within its own daily limit ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have.
 3. Register the server with your client (below).
@@ -38,6 +38,22 @@ Environment:
 Upgrading from 0.2 (when the project was called accrue): the former names `ACCRUE_API_KEY`, `ACCRUE_URL`, the `accrue-mcp`
 command and the `accrue://guide` resource keep working until 0.4.0, with a warning on stderr. See
 [UPGRADING.md](../../UPGRADING.md).
+
+### In a terminal: `diversify`
+
+The same tools as shell commands, with the same two variables (design and exit codes: [docs/design/cli.md](../../docs/design/cli.md)):
+
+```sh
+alias diversify="node /path/to/diversify/apps/mcp/src/cli.ts"
+diversify get-overview
+diversify list-executions --status failed --json
+diversify update-basket --basket-id <id> --name "Tech" --dry-run
+diversify emergency-stop --reason "strange buys"
+diversify commands            # all of them; `diversify help <command>` for one
+```
+
+A change asks for `yes`, or takes `--yes` without a terminal. Commands that spend money are refused: use the panel or MCP. A `read` key is
+enough to look around, a `control` key to stop buying.
 
 ### Claude Code
 

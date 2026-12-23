@@ -9,6 +9,16 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (command line)
+
+- `diversify`, the engine's API as shell commands (`apps/mcp/src/cli.ts`): every MCP tool is a command, with `--json`, `--dry-run` and exit
+  codes for scripts. Changes ask for consent, stopping never does, and commands that spend money are refused
+  ([design](docs/design/cli.md)).
+
+### Changed (MCP)
+
+- A write that could not even connect to the engine is now `retryable: true`: nothing was sent. One whose answer was lost still is not.
+
 ### Fixed (prices)
 
 - A false DEX price no longer reaches the portfolio, profit, weights, the split of the next batch, limits, routes or charts. $0.82 of TSLAB was

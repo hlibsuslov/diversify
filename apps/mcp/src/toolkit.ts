@@ -188,7 +188,8 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
         if (error instanceof DiversifyApiError) {
           // A write that can't be repeated safely (it may have gone through before the answer was lost) is never "retry it":
           // the agent reads the state first.
-          const unsure = !def.annotations.readOnlyHint && !def.annotations.idempotentHint && ["timeout", "network", "server"].includes(error.kind);
+          const unsure =
+            error.sent && !def.annotations.readOnlyHint && !def.annotations.idempotentHint && ["timeout", "network", "server"].includes(error.kind);
           if (unsure) {
             return errorResult(error.message, {
               code: error.code ?? error.kind,

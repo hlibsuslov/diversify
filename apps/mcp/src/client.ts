@@ -11,9 +11,12 @@ export interface ClientConfig {
 }
 
 export class ConfigError extends Error {
-  constructor(message: string) {
+  /** The key is missing, or another setting is wrong. */
+  readonly reason: "key" | "setting";
+  constructor(message: string, reason: "key" | "setting" = "setting") {
     super(message);
     this.name = "ConfigError";
+    this.reason = reason;
   }
 }
 
@@ -22,9 +25,13 @@ const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
 
 /**
  * Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required), or their former names
- * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr.
+ * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr. `keyHint` says
+ * where this program expects the key.
  */
-export function loadConfig(env: Record<string, string | undefined>): ClientConfig & { deprecatedEnv: string[] } {
+export function loadConfig(
+  env: Record<string, string | undefined>,
+  keyHint = "Pass it in the MCP server's environment.",
+): ClientConfig & { deprecatedEnv: string[] } {
   let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
   try {
     resolved = resolveEnv(ENV_NAMES, env);
@@ -35,9 +42,7 @@ export function loadConfig(env: Record<string, string | undefined>): ClientConfi
   const { values, deprecated } = resolved;
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
-    throw new ConfigError(
-      "DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys and pass it in the MCP server's environment.",
-    );
+    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys. ${keyHint}`, "key");
   }
   const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
   let url: URL;
@@ -59,6 +64,13 @@ export function isInsecureRemote(baseUrl: string): boolean {
   return url.protocol === "http:" && !loopback;
 }
 
+/** The connection was never made, so the request was never sent and nothing can have changed. */
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+function neverSent(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return typeof cause === "object" && cause !== null && "code" in cause && NOT_SENT.has(String(cause.code));
+}
+
 export type ApiErrorKind = "auth" | "forbidden" | "not_found" | "invalid" | "rejected" | "rate_limited" | "server" | "network" | "timeout" | "protocol";
 
 /** Every failure of a call to the diversify API, with a message that is safe and useful to show to the model. */
@@ -71,12 +83,14 @@ export class DiversifyApiError extends Error {
   readonly nextAction: string | null;
   /** When a retry makes sense (from Retry-After), ISO; null when the server didn't say. */
   readonly nextRetryAt: string | null;
+  /** False only when the request surely never left: repeating a write is then safe. */
+  readonly sent: boolean;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
     status: number | null = null,
-    extra: { code?: string | null; nextAction?: string | null; nextRetryAt?: string | null } = {},
+    extra: { code?: string | null; nextAction?: string | null; nextRetryAt?: string | null; sent?: boolean } = {},
   ) {
     super(message);
     this.name = "DiversifyApiError";
@@ -85,6 +99,7 @@ export class DiversifyApiError extends Error {
     this.code = extra.code ?? null;
     this.nextAction = extra.nextAction ?? null;
     this.nextRetryAt = extra.nextRetryAt ?? null;
+    this.sent = extra.sent ?? true;
   }
 
   /** Worth retrying the same call later, unchanged. */
@@ -227,7 +242,7 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
         "network",
         `Cannot reach diversify at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
         null,
-        { nextAction: "Check that the server is running and DIVERSIFY_URL is right, then retry." },
+        { nextAction: "Check that the server is running and DIVERSIFY_URL is right, then retry.", sent: !neverSent(error) },
       );
     }
 
