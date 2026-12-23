@@ -35,6 +35,7 @@ import { SourceTries } from "./source-health.ts";
 import { PythReference, ReferencePriceService, XStocksReference, type ReferenceFailureCode, type ReferenceQuote } from "./reference-prices.ts";
 
 const MARKET_STALE_MS = 10 * 60_000;
+const STORED_PRICE_MAX_AGE_MS = 24 * 60 * 60_000;
 const REFERENCE_TTL_MS = 5 * 60_000;
 /** CoinGecko ranks move slowly and the API is rate limited: refresh once a day. */
 const RANKS_TTL_MS = 24 * 3_600_000;
@@ -751,10 +752,18 @@ export class TokenCatalog {
     return m.get(address)?.priceUsd ?? this.store.getToken(chain, address)?.market?.priceUsd ?? null;
   }
 
-  /** The token's last known price: its DEX pair's, else the one another source gave. Never the share's reference price. */
+  /**
+   * The token's stored price while it still tells of today: its DEX pair's, else the one another source gave. Never the share's reference
+   * price. A refresh never takes a price away, so one that could not be renewed for a day (the pool is gone) is null here.
+   */
   storedPrice(chain: ChainKey, address: string): number | null {
     const t = this.store.getToken(chain, address);
-    return t?.market?.priceUsd ?? t?.quote?.priceUsd ?? null;
+    const since = Date.now() - STORED_PRICE_MAX_AGE_MS;
+    const known = [
+      { priceUsd: t?.market?.priceUsd, at: t?.market?.updatedAt },
+      { priceUsd: t?.quote?.priceUsd, at: t?.quote?.asOf },
+    ];
+    return known.find((k) => k.priceUsd != null && Date.parse(k.at ?? "") >= since)?.priceUsd ?? null;
   }
 
   /** When the token's stored market price was read (ms), or null. */

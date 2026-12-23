@@ -69,7 +69,7 @@ describe("limits of a message", () => {
     expect(fit.match(/<b>/g)).toHaveLength(fit.match(/<\/b>/g)!.length);
     const wide = { symbol: "W".repeat(80), valueUsd: 1e12, putInUsd: 1e12, pnlPct: 1e12, stale: true, sold: false };
     const total = { valueUsd: 1e12, investedUsd: 1e12, pnlUsd: 1e12, pnlPct: 1e12, feesUsd: 1e12 };
-    const s = portfolioScreen({ paper: true, total, skipped: 1e6, holdings: Array(60).fill(wide) }, NOW);
+    const s = portfolioScreen({ paper: true, total, stale: 60, skipped: 1e6, holdings: Array(60).fill(wide) }, NOW);
     expect(visibleLength(s.text)).toBeLessThanOrEqual(CAPTION_MAX);
   });
 
@@ -87,7 +87,15 @@ describe("limits of a message", () => {
     };
     const totals = { deposits: 200, depositsUsd: 200, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 };
     const show = { deposits: true, confirmations: true, failures: true };
-    const text = dayCard({ day: NOW, paper: false, totals, entries: Array(200).fill(line), running: null, show, summary: { ...totals, pnlUsd: 1, pnlPct: 1 } });
+    const text = dayCard({
+      day: NOW,
+      paper: false,
+      totals,
+      entries: Array(200).fill(line),
+      running: null,
+      show,
+      summary: { ...totals, pnlUsd: 1, pnlPct: 1, stale: 1e6, skipped: 1e6 },
+    });
     expect(visibleLength(text)).toBeLessThanOrEqual(4096);
     expect(text).toMatch(/… and \d+ earlier/);
     expect(text).toContain("Day before");

@@ -201,3 +201,10 @@ it("reads each token once, however many trades it has", async () => {
   await get<Portfolio>("/api/portfolio");
   expect(read.mock.calls.filter(([, address]) => address === NVDA_SOL).length).toBeLessThan(5);
 });
+
+it("a price nobody could renew for a day is an old one, not today's", async () => {
+  buy({ out: WSOL, amount: "500000000", usd: 90 });
+  expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ symbol: "SOL", stale: false }]);
+  app.store.db.prepare("UPDATE tokens SET market = json_set(market, '$.updatedAt', ?) WHERE address = ?").run(at(2), WSOL);
+  expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ symbol: "SOL", stale: true }]);
+});

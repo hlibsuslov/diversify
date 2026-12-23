@@ -156,7 +156,8 @@ export interface PortfolioView {
   paper: boolean;
   total: Pick<Rollup, "valueUsd" | "investedUsd" | "pnlUsd" | "pnlPct" | "feesUsd">;
   holdings: Holding[];
-  /** Buys whose cost is not known at all. */
+  stale: number;
+  /** Buys left out: neither what they cost nor a price of that day is known. */
   skipped: number;
 }
 const MAX_HOLDINGS = 10;
@@ -170,12 +171,11 @@ const pnlText = (usdValue: number | null, pct: number | null) =>
 const worthText = (h: Holding) => (h.sold ? "sold" : `${usd(h.valueUsd)}${h.stale ? "*" : ""}`);
 const holdingLine = (h: Holding) => `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc(worthText(h))} · ${esc(pctText(h.pnlPct))}`;
 
-/** What the figures rest on when it is not today's prices and known costs. */
-function portfolioNotes(v: PortfolioView): string {
-  const stale = v.holdings.filter((h) => h.stale).length;
+/** What the figures rest on when it is not today's prices and known costs. `stale`: how many assets have no price now. */
+function portfolioNotes({ stale, skipped }: { stale: number; skipped: number }): string {
   return [
     stale ? `* No price now for ${plural(stale, "asset")}: the last known one is used.` : null,
-    v.skipped ? `${plural(v.skipped, "buy")} left out: the cost is not known.` : null,
+    skipped ? `${plural(skipped, "buy")} left out: what was paid or received is not known.` : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -202,7 +202,7 @@ export function portfolioScreen(v: PortfolioView, now: Date): Screen {
       join(
         header("💼", "Portfolio", paper(v.paper)),
         list && totalText(v.total),
-        list || "Nothing bought yet.",
+        list || (v.skipped ? null : "Nothing bought yet."),
         esc(portfolioNotes(v)),
         footer(`as of ${esc(hhmm(now))}`),
       ),
@@ -339,6 +339,9 @@ export interface DayView {
 export interface DailySummary extends DayTotals {
   pnlUsd: number | null;
   pnlPct: number | null;
+  /** Assets whose value rests on an old price, and buys that are in no figure. */
+  stale: number;
+  skipped: number;
 }
 
 export const isQuiet = (v: DayView) => v.entries.length === 0 && !v.running?.buys && !v.running?.transfers;
@@ -359,6 +362,7 @@ export function dayCard(v: DayView): string {
   const before = s
     ? join(
         `<b>Day before</b>\n${s.buys === 0 && s.deposits === 0 ? "Quiet" : `${plural(s.deposits, "deposit")} ${esc(usd(s.depositsUsd))} · ${plural(s.buys, "buy")} ${esc(usd(s.volumeUsd))} · fees ${esc(usd(s.feesUsd))}`}${s.failed ? ` · ${s.failed} failed` : ""}\nPnL, all time: <b>${esc(pnlText(s.pnlUsd, s.pnlPct))}</b>`,
+        esc(portfolioNotes(s)),
       )
     : null;
   const top = join(header("📅", dayName(v.day), paper(v.paper)), isQuiet(v) ? "Nothing yet today." : facts.join("\n"));
@@ -411,7 +415,7 @@ export interface StrategyView extends StrategyItem {
   waiting: string | null;
   next: Date | null;
   /** Null when it has bought nothing. */
-  performance: Pick<Rollup, "investedUsd" | "valueUsd" | "pnlUsd" | "pnlPct" | "buys"> | null;
+  performance: (Pick<Rollup, "investedUsd" | "valueUsd" | "pnlUsd" | "pnlPct" | "buys"> & { stale: number }) | null;
 }
 
 export function strategyScreen(s: StrategyView, now: Date): Screen {
@@ -429,6 +433,7 @@ export function strategyScreen(s: StrategyView, now: Date): Screen {
       p
         ? `Worth <b>${esc(usd(p.valueUsd))}</b> for ${esc(usd(p.investedUsd))} put in\nPnL: <b>${esc(pnlText(p.pnlUsd, p.pnlPct))}</b> · ${plural(p.buys, "buy")}`
         : null,
+      p && esc(portfolioNotes({ stale: p.stale, skipped: 0 })),
       footer(`as of ${esc(hhmm(now))}`),
     ),
     keyboard: keyboard(

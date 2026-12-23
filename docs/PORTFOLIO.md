@@ -46,6 +46,8 @@ DefiLlama's `coins.llama.fi/chart`, by chain and address. Measured 2026-12-23 on
 44 of 47, BNB Smart Chain 96 of 116, Ethereum 28 of 29); what is missing is mostly shares listed in Asia. A request holds at most 500
 points, so a history starts at most 500 days back.
 
+A stored price that could not be renewed for a day no longer counts as today's.
+
 In order: DefiLlama's close, the market price this server saw that day, the last known price, the price paid in the last buy. A token
 with prices for fewer than half of its days is named under the chart, and so is one without a price now.
 

@@ -155,7 +155,7 @@ export class BotViews {
   }
   private async portfolioView(): Promise<PortfolioView> {
     const p = await this.bought();
-    return { paper: p.mode === "paper", total: rollup(p.positions), holdings: holdingsOf(p), skipped: p.skipped };
+    return { paper: p.mode === "paper", total: rollup(p.positions), holdings: holdingsOf(p), stale: staleOf(p), skipped: p.skipped };
   }
 
   /** The picture of the panel; null when it can't be made, because the panel has to work without it. */
@@ -220,7 +220,9 @@ export class BotViews {
         waiting: pot.empty ? null : state.waitingReason,
         next: state.nextRunAt ? new Date(state.nextRunAt) : null,
         // What it keeps in stablecoins is its money too, but not a buy.
-        performance: own.length ? { ...rollup(own), buys: rollup(own.filter((x) => x.address !== CASH)).buys } : null,
+        performance: own.length
+          ? { ...rollup(own), buys: rollup(own.filter((x) => x.address !== CASH)).buys, stale: staleOf({ assets: all.assets, positions: own }) }
+          : null,
       },
       this.now(),
     );
@@ -279,8 +281,9 @@ export class BotViews {
 
   /** What a day came to, with the all-time result as it is now. */
   async summary(from: Date, to: Date): Promise<DailySummary> {
-    const { pnlUsd, pnlPct } = rollup((await this.bought()).positions);
-    return { ...this.totals(from, to), pnlUsd, pnlPct };
+    const p = await this.bought();
+    const { pnlUsd, pnlPct } = rollup(p.positions);
+    return { ...this.totals(from, to), pnlUsd, pnlPct, stale: staleOf(p), skipped: p.skipped };
   }
 
   private totals(from: Date, to: Date | null): DayTotals {
@@ -581,6 +584,12 @@ const COUNTED_DEPOSIT = "status != 'ignored' AND (note IS NULL OR note != 'lane:
 const plannedSince = (from: Date) => new Date(Math.max(0, from.getTime() - PLANNED_BEFORE_MS)).toISOString();
 
 const basketIds = (s: StrategyRow) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
+
+/** How many of the assets still held have no price now. */
+function staleOf({ assets, positions }: Pick<Portfolio, "assets" | "positions">): number {
+  const held = new Set(positions.filter((x) => x.quantity > 0).map((x) => x.assetId));
+  return assets.filter((a) => a.stale && held.has(a.id)).length;
+}
 
 /** One row per asset over every strategy and chain, the most valuable first. */
 export function holdingsOf(p: Pick<Portfolio, "assets" | "positions">): Holding[] {

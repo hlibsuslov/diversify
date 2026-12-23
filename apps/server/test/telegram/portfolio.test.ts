@@ -23,6 +23,7 @@ const view = (holdings: Holding[], skipped = 0): PortfolioView => {
   return {
     paper: false,
     holdings,
+    stale: holdings.filter((h) => h.stale).length,
     skipped,
     total: { valueUsd, investedUsd, pnlUsd: valueUsd - investedUsd, pnlPct: (valueUsd / investedUsd - 1) * 100, feesUsd: 1 },
   };
@@ -51,7 +52,7 @@ describe("the whole portfolio", () => {
       ["OLD", "$12.00*", "$10.00", "+20.0%"],
       ["GONE", "sold", "-$2.00", "+20.0%"],
     ]);
-    const notes = "* No price now for 1 asset: the last known one is used. 3 buys left out: the cost is not known.";
+    const notes = "* No price now for 1 asset: the last known one is used. 3 buys left out: what was paid or received is not known.";
     expect(wholePortfolioScreen(v, NOW).rich).toContainEqual({ type: "paragraph", text: notes });
     expect(wholePortfolioScreen(v, NOW).text).toContain(notes);
   });
@@ -98,6 +99,24 @@ describe("in the chat", () => {
     expect(Number(putIn)).toBeCloseTo(60, 1);
     expect(Number(worth)).toBeGreaterThan(59);
     expect(last().text).toMatch(/No price now for 1 asset: the last known one is used/);
+  });
+
+  it("the strategy and the day before say when a value rests on an old price; the other strategy does not", async () => {
+    const notes: boolean[] = [];
+    for (const s of h.app.store.listStrategies()) {
+      await tap(h, CB.strategy(s.id));
+      expect(last().text).toMatch(/Worth <b>\$\d+\.\d\d<\/b> for \$30\.00 put in/);
+      notes.push(last().text.includes("No price now for 1 asset"));
+    }
+    expect(notes.sort()).toEqual([false, true]);
+    expect(await h.bot["views"].summary(new Date(0), new Date())).toMatchObject({ stale: 1, skipped: 0 });
+  });
+
+  it("test buys are not shown as real ones", async () => {
+    h.bot["views"].isPaperNow = () => false;
+    await tap(h, CB.again(CB.portfolio));
+    expect(last().text).toContain("Nothing bought yet.");
+    expect(last().text).not.toContain("PAPER");
   });
 
   it("opens as a table in place of the picture, is refreshed in place and goes back to the picture", async () => {
