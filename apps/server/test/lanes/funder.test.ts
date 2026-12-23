@@ -79,6 +79,20 @@ describe("when a lane transfer may start", () => {
     expect(await funder.tick()).toMatchObject([{ outcome: "started", paper: false }]);
   });
 
+  it.each(["source", "destination"])("makes none while its %s wallet is disabled, before the quote or during it", async (side) => {
+    deposit(40);
+    const { id } = side === "source" ? w.eth : w.bsc;
+    store().updateWallet(id, { enabled: false });
+    expect(await funder.tick()).toMatchObject([{ outcome: "blocked", reason: "A lane wallet is disabled or can't sign" }]);
+    expect(relay.asked).toHaveLength(0);
+    store().updateWallet(id, { enabled: true });
+    relay.during = () => store().updateWallet(id, { enabled: false });
+    expect(await funder.tick()).toMatchObject([{ reason: "A lane wallet is disabled or can't sign" }]);
+    expect(relay.asked).toHaveLength(1);
+    expect(ops()).toHaveLength(0);
+    expect(owed()).toHaveLength(1);
+  });
+
   it("makes it on paper, never live, when live trading is not allowed", async () => {
     // Test money: what a real deposit owes waits for live trading (ADR 0005, tests in approval.test.ts).
     deposit(40, { simulated: true });

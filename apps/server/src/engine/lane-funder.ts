@@ -173,6 +173,8 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
       const strategy = store.getStrategy(i.strategyId);
       if (!strategy || strategy.lifecycle !== "active") throw new Refused("the strategy is not active");
       if (!strategy.laneTransfers) throw new Refused("moves between chains are off for this strategy");
+      // Disabled while the quote was read: started, the transfer would only wait unsigned until its deadline.
+      if (!store.getWallet(i.source.id)?.enabled || !store.getWallet(i.dest.id)?.enabled) throw new Refused("A lane wallet is disabled or can't sign");
       if (strategy.minDepositUsd !== i.minDepositUsd) throw new Refused("the smallest deposit that counts was changed: the deposits are checked again");
       // Paper moves only test money: what a real deposit owes a lane waits for live trading (ADR 0005).
       if (i.paper && !i.simulated) throw new Refused("live trading is off");

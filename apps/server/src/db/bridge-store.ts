@@ -431,7 +431,7 @@ export function usualTransferSec(store: Store, from: ChainKey, to: ChainKey): nu
 }
 
 /** Ended by a person or a switch: no failure of the lane. */
-const STOPPED = /^(Cancelled by the owner|Moves between chains were turned off|Settled by )/;
+const STOPPED = /^(Cancelled by the owner|Moves between chains were turned off|The source wallet was disabled|Settled by )/;
 /** This many failures in a row on one lane are said as errors, whatever they are. */
 const RETRIES_SHOWN_AS_ERROR = 3;
 

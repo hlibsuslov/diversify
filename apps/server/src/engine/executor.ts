@@ -897,6 +897,15 @@ export class Executor {
     return null;
   }
 
+  /**
+   * Why a tx that no node has seen must never go out, or null: what the signature needed (lastLook) no longer holds. Unlike a switch that
+   * is off for now, waiting would keep its row, what it claims and, on a chain without expiry, its nonce for as long as it lasts.
+   */
+  private neverToBeSent(e: ExecutionRow): string | null {
+    if (!this.store.getWallet(e.walletId)?.enabled) return "its wallet was disabled";
+    return this.recipientRemoved(e) ? "the recipient is no longer in the address book" : null;
+  }
+
   /** Defense in depth: nothing real is signed unless every switch agrees. */
   private assertLiveAllowed(e: ExecutionRow): void {
     if (e.chain === "mock") return;
@@ -1514,6 +1523,11 @@ export class Executor {
     return asked ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
   }
 
+  /** Whether what is signed for this execution would pay somebody the owner no longer allows. */
+  private recipientRemoved(e: ExecutionRow): boolean {
+    return e.toAddress !== null && (isTransfer(e) || e.delivery === "direct") && !this.recipientAllowed(e);
+  }
+
   /** The address book is the owner's allowlist: a recipient taken out of it since the buy was planned receives nothing. */
   private assertRecipientAllowed(e: ExecutionRow, strategy: StrategyRow | null): void {
     if (!e.toAddress || this.recipientAllowed(e)) return;
@@ -1888,8 +1902,27 @@ export class Executor {
     const stopped = this.emergencyStopped(e);
     if (stopped) throw new NotSignedError(`Not signed: ${stopped}`);
     // Prepared again, it is then refused for good (prepareTransfer) or given back to its pot (prepareBuy).
-    if (e.toAddress && (isTransfer(e) || e.delivery === "direct") && !this.recipientAllowed(e))
-      throw new NotSignedError("Not signed: the recipient is no longer in the address book");
+    if (this.recipientRemoved(e)) throw new NotSignedError("Not signed: the recipient is no longer in the address book");
+  }
+
+  /**
+   * First send or drop of a signed tx: read and written in one transaction, so it is dropped only while no send of it was tried, and sent
+   * only while it was not dropped. Null: that was decided already, and the next step reads how.
+   */
+  private claimUnsent(
+    rows: ExecutionRow[],
+    record: TxRecord,
+    tx: Partial<TxRecord>,
+    patch: (e: ExecutionRow) => Partial<ExecutionPatch>,
+  ): ExecutionRow[] | null {
+    const next = this.store.transaction(() => {
+      const now = rows.flatMap((r) => this.store.getExecution(r.id) ?? []);
+      const mine = (t: TxRecord) => t.signed.hash === record.signed.hash && t.state === "signed" && t.sentAt === undefined;
+      if (now.length < rows.length || !now.every((r) => r.txs.some(mine))) return null;
+      return now.map((r) => this.store.updateExecution(r.id, { ...patch(r), txs: r.txs.map((t) => (mine(t) ? { ...t, ...tx } : t)) }));
+    });
+    for (const r of next ?? []) this.bus.publish({ type: "execution", execution: publicExecution(r) });
+    return next;
   }
 
   /** Sends `record`; `rows`: the executions it carries, more than one for a sweep. What is stored of it is stored for all of them at once. */
@@ -1899,7 +1932,7 @@ export class Executor {
         rows.map((r) =>
           this.store.updateExecution(r.id, {
             ...patch,
-            ...(tx ? { txs: r.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...tx } : t)) } : {}),
+            ...(tx ? { txs: r.txs.map((t) => (isOpen(t, record.signed.hash) ? { ...t, ...tx } : t)) } : {}),
           }),
         ),
       );
@@ -1908,6 +1941,20 @@ export class Executor {
     };
     const driver = this.chains.get(e.chain);
     if (record.state === "signed") {
+      // Its bytes never left, so they can't land beside a new signature and its nonce is simply the next tx's. The executions go back to
+      // where the last look would have left them: begin() ends each one or signs it anew, by the same rules as one never signed.
+      const never = record.sentAt === undefined ? rows.map((r) => this.neverToBeSent(r)).find((reason) => reason !== null) : undefined;
+      if (never) {
+        const dropped = this.claimUnsent(rows, record, { state: "expired", neverLanded: true }, (r) => ({
+          status: "pending",
+          error: `Signed, not sent: ${never}`,
+          attempts: Math.max(0, r.attempts - 1),
+          nextAttemptAt: 0,
+        }));
+        if (dropped)
+          this.bus.log("warn", "executor.dropped", `${record.label} ${record.signed.hash} was signed and is never sent: ${never}`, { executionId: e.id });
+        return;
+      }
       // First send of a signed tx (right after signing, or after a restart): every switch is checked again, because the
       // emergency stop may have gone on, or live trading off, since the signature. The tx is parked and re-checked later.
       const blocked = rows.map((r) => this.firstSendBlocked(r)).find((reason) => reason !== null);
@@ -1918,7 +1965,11 @@ export class Executor {
       // From the first attempt on, a node may hold the tx even when the call fails (a timeout, a refusal from one node of several):
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined && record.label === "swap") this.startSlicePause(e);
-      if (record.sentAt === undefined) change({}, { sentAt: Date.now() });
+      if (record.sentAt === undefined) {
+        const marked = this.claimUnsent(rows, record, { sentAt: Date.now() }, () => ({}));
+        if (!marked) return;
+        rows = marked;
+      }
     }
     // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
     const sent = await this.timed(e.id, "send", () =>
@@ -2317,7 +2368,7 @@ export class Executor {
     ) => {
       const next = this.store.transaction(() =>
         rows.map((e, i) => {
-          const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
+          const txs = e.txs.map((t) => (isOpen(t, record.signed.hash) ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
           const own = patch(e, i);
           const row = this.store.updateExecution(e.id, { txs, ...own });
           if (alone) this.setParams(row, { runAlone: true });
@@ -2809,6 +2860,14 @@ export class Executor {
  */
 export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
+}
+
+/**
+ * Whether this record is the open transaction with that hash. The hash alone doesn't tell: a dropped transaction's nonce goes to the next
+ * signature, and with the same fee and contents that one is the same byte for byte.
+ */
+function isOpen(t: TxRecord, hash: string): boolean {
+  return t.signed.hash === hash && (t.state === "signed" || t.state === "submitted");
 }
 
 function openTx(e: ExecutionRow): TxRecord | undefined {

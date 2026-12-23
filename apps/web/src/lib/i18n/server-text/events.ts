@@ -174,6 +174,7 @@ export const EVENTS: ServerTextTable = [
   ],
   ["{note:say} — {route}", "{note}: {route}", "{note}: {route}"],
   ["{label:say} sent: {hash:short}", "{label}: надіслано {hash}"],
+  ["{label:say} {hash:short} was signed and is never sent: {why:say}", "{label} {hash}: підписано, але не буде надіслано: {why}"],
   ["{label:say} sent again: {hash:short}", "{label}: надіслано ще раз {hash}"],
   [
     "{n} forwards in one transaction were refused; each goes alone: {why:say}",

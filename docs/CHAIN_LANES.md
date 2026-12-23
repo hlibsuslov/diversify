@@ -452,8 +452,8 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   no cap. A strategy keeps one approval, and a settings change drops those of another policy (no revival). The stepper never makes a
   new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
   switch is off; the switch is read once more after `sign()` has read the nonce and the gas, right before the key signs. A signed
-  transaction a node may hold is always sent again. One never sent is dropped when the strategy's switch goes off (the transfer ends
-  FAILED, its money free): its bytes never leave, so its nonce is simply the next transaction's. Marking it as sent
+  transaction a node may hold is always sent again. One never sent is dropped when the strategy's switch goes off or its source wallet is
+  disabled (the transfer ends FAILED, its money free; a disabled wallet signs nothing new either): its bytes never leave, so its nonce is simply the next transaction's. Marking it as sent
   and dropping it are one compare-and-set on the stored row (`claimUnsent`), so of two engines on one database only one decides.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
