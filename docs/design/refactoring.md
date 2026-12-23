@@ -15,9 +15,9 @@ Measured on `0925479` with Biome 2.6.11 (`noExcessiveCognitiveComplexity`, `noEx
 | What | Number |
 |---|---|
 | Functions of complexity over 25 / 50 / 100 | 188 / 46 / 10 |
-| Functions longer than 120 lines (blank lines and comments not counted) | 58 |
+| Functions longer than 120 lines, as Biome counts them | 58 |
 | `noImportCycles` warnings, server | 84, in one knot of 28 files |
-| `noImportCycles` warnings, panel | 8, types only: none at run time |
+| `noImportCycles` warnings, panel | 8, between components: nothing is read while the modules load |
 | Imports from `tokens` and `market` up into `engine` | 7 files (4 besides the ones of types only) |
 | SQL outside `db/` (`.prepare(`) | 159 places in 50 files |
 | Panel components nobody uses | 6 |
@@ -104,6 +104,44 @@ Median of three runs on a 4-core cloud machine, 2026-12-23. The spread is what t
 | Start of the process | 934 ms | 25% |
 | Memory after the start / after the reads | 187 MB / 310 MB | 3% / 1% |
 
+## Wave A: before and after
+
+| What | Before | After |
+|---|---|---|
+| `noImportCycles` warnings, server / panel | 84 / 8 | 0 / 0, an error from now on |
+| Files of the lower layers that import `engine` | 7 | 0 |
+| Panel components and exports nobody uses | 6 and 32 | 0 |
+| Unused dependencies | `next-themes` | none |
+
+What moved, so that the arrows point down:
+
+- `api/request.ts`: what a route needs of a request (`requireOwner`, `requireAdmin`, the session cookies). `api/http.ts` puts the routes
+  together and decides which key may call which.
+- `lib/http-error.ts`: `HttpError`. The engine's free balance refuses with it, as before, so it is below both.
+- `engine/residuals.ts`, `engine/wallet-balances.ts`: what is free on a wallet. `api/fee-reserve.ts`, `api/trade-quote.ts` and
+  `api/vault-status.ts`: what several routes share.
+- `chains/coins.ts`: stablecoins and wrapped coins. `db/events.ts`: the event log. `tokens/pricing-check.ts`: the names of a stock buy's checks.
+- Panel: `features/activity/route-name.tsx`, `features/strategies/strategy-sections.ts`.
+
+Kept although nothing calls them: `scripts/build-bot-glyphs.mjs`, `apps/web/scripts/capture-screens.mjs` and
+`apps/server/test/fixtures/v0.2.0/generate.ts`, run by hand; the parts of `components/ui` that come with their component; the messages
+in `en.ts` and `uk.ts` that only removed components showed. An `export` only its own file needs goes when that file is changed anyway.
+
+## Rules that keep it so
+
+`biome.jsonc` makes `noImportCycles` and `noFloatingPromises` errors. `apps/server/test/code-rules` checks the rest, with every exception in
+its `exceptions.json`:
+
+| Rule | Exceptions today |
+|---|---|
+| `lib`, `chains`, `db`, `tokens`, `market`, `vault` import neither `engine` nor `api`; `engine` doesn't import `api` | none |
+| `sign` and `broadcast` are called in `executor.ts` (two and one) and `bridge.ts` (one and one) | |
+| A function's complexity is at most 25 | 188, each with its number, which may only go down |
+| A function is at most 120 lines, a panel component 250 | 46 |
+
+The test also fails when an exception is no longer needed or its number is lower now: then the line goes or gets the new number. Nothing is
+added to the list for new code.
+
 ## Rules of a pull request
 
 One action: a move, a split, a rename or a simplification. A move is a commit of its own (`git diff --color-moved` shows it), and its hash goes
@@ -129,7 +167,7 @@ diff and the traps below.
 | Wave | Pull requests | State |
 |---|---|---|
 | Net | 1 contracts, 2 behaviour, 3 speed | done |
-| A, mechanical | 4 split `http.ts`; 5 the other cycles and upward imports; 6 dead code; 7 rules in CI | |
+| A, mechanical | 4 split `http.ts`; 5 the other cycles and upward imports; 6 dead code; 7 rules in CI | done |
 | B, routes | 8 `routes-strategies.ts`; 9 actions apart from HTTP; 10 `routes-trading.ts`, `routes-admin.ts` | |
 | C | 11 codes instead of words in decisions | |
 | D, engine | 12 `checkQuote`, `stuckOperations`, `planConvert`; 13 `planFree`; 14 `commitBatch`; 15 `handleError`; 16 `track`; 17 `prepareBuy`; 18 `Executor`; 19 `RpcPool` | each with the owner's yes |

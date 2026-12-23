@@ -58,6 +58,10 @@ Rules change only with the owner's decision: a new ADR, then the code, then this
 ## Conventions
 
 - Contracts are zod schemas in `packages/shared`; the server validates with them, the panel and MCP type against them.
+- Server layers import downwards only: `api` > `engine` > `tokens`, `market`, `chains`, `vault`, `db`, `lib`. A new function has a
+  complexity of at most 25 and 120 lines (a panel component 250). `apps/server/test/code-rules` checks both; its exceptions only shrink.
+- A refactoring changes no behaviour: `pnpm behavior origin/main HEAD` is clean and the contracts stay as they are
+  (`docs/design/refactoring.md`). A change that is meant to be seen outside runs `pnpm contracts:update` and says so.
 - Pure logic (planners, rules) lives in `packages/shared` or `apps/server/src/engine` with unit tests; the server gathers data,
   the pure function decides.
 - Facts about the outside world (fees, addresses, liquidity) carry their date and source, in the code comment and in the doc;

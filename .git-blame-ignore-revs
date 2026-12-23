@@ -1,6 +1,12 @@
-# Commits that only reformat code. git blame skips them with:
+# Commits that only reformat or move code. git blame skips them with:
 #   git config blame.ignoreRevsFile .git-blame-ignore-revs
 # GitHub reads this file on its own.
 
 # Format the codebase with Biome
 5f968137f11ad866f923f7a5799d44513c0f0bcf
+
+# Code moved between files, nothing changed (docs/design/refactoring.md, PR 4 and 5)
+2515ed461d3c30f22314cf97b1aca46dda82ee68
+364686b0f884978df3bfc55019bd7fc2683e56a5
+61dfc531d7ccc3bf4588e966c7653c154f75d26f
+4a8154fdeca154354a4a9f7ef9d7801a432d058b

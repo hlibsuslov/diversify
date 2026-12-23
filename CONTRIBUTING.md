@@ -31,6 +31,12 @@ pnpm --filter @diversify/web test:e2e   # for changes to the panel; needs Chromi
 - No new dependency without a reason in the PR description.
 - UI text lives in `apps/web/src/lib/i18n/` — add every string to all languages (Ukrainian is typed against English, so a missing key fails the build).
 
+- A route, an MCP tool, a table or a settings key that changes fails `test/contracts`. When the change is meant, run `pnpm contracts:update`
+  and commit the difference with it.
+- `apps/server/test/code-rules` fails on a new function of complexity over 25 or longer than 120 lines (a panel component 250), and on an
+  import from a lower layer into a higher one. Split the function; the list of exceptions only gets shorter.
+- A refactoring shows that nothing changed: `pnpm behavior origin/main HEAD` (docs/design/refactoring.md).
+
 ## Testing the web panel
 
 Three layers, all in `apps/web`. CI runs every one of them.
