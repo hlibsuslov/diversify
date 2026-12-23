@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { ChainKey, resolveEnv } from "@diversify/shared";
 import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
+import { PUBLIC_SOLANA_RPC } from "./lib/public-rpc.ts";
 
 const bool = z.enum(["true", "false", "1", "0", "yes", "no"]).transform((v) => v === "true" || v === "1" || v === "yes");
 const list = z.string().transform((v) =>
@@ -15,10 +16,10 @@ const list = z.string().transform((v) =>
 const DEFAULT_RPC: Record<ChainKey, string[]> = {
   ethereum: ["https://ethereum-rpc.publicnode.com"],
   bsc: ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.bnbchain.org"],
-  solana: ["https://solana.publicnode.com", "https://api.mainnet-beta.solana.com"],
+  solana: PUBLIC_SOLANA_RPC.mainnet,
   sepolia: ["https://ethereum-sepolia-rpc.publicnode.com"],
   "bsc-testnet": ["https://bsc-testnet-rpc.publicnode.com"],
-  "solana-devnet": ["https://api.devnet.solana.com"],
+  "solana-devnet": PUBLIC_SOLANA_RPC.devnet,
   mock: [],
 };
 

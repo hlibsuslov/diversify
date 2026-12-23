@@ -79,6 +79,7 @@ import {
 } from "../types.ts";
 import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, receivedAsset, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
+import { isPublicRpc } from "../../lib/public-rpc.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
 import {
@@ -412,7 +413,7 @@ export class SolanaDriver implements ChainDriver {
   readonly looksTogether = true; // statusOf
   /** Quick looks only while no endpoint is rate limiting: they are a convenience, a deposit scan or a send is not. */
   get pollMs(): number | undefined {
-    return this.rpcPool.limitedRecently() ? undefined : POLL_MS;
+    return this.rpcPool.limitedRecently(0) ? undefined : POLL_MS;
   }
   private readonly rpc: SolanaRpc;
   /** The RPC endpoints and their health (see RpcPool). */
@@ -484,7 +485,7 @@ export class SolanaDriver implements ChainDriver {
   }
 
   async depositsTouched(wallets: string[]): Promise<boolean> {
-    return this.rpcPool.limitedRecently() ? false : this.depositLook.changed(wallets);
+    return this.rpcPool.limitedRecently(2) ? false : this.depositLook.changed(wallets);
   }
 
   /** SOL and token balances: a token account's amount is the 8 bytes from 64 on, for both token programs. */
@@ -2466,6 +2467,11 @@ const LIMITED_PACE_MS = 110;
 const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 0, 3: 0 };
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
 const DENIED_MS = 30 * 60_000;
+/**
+ * An own endpoint beside public ones is sent to at most this often, the other sends go to a public one: Helius free takes one
+ * sendTransaction a second (helius.dev/docs/billing/rate-limits, 2026-12-23), and parallel buys with their re-sends make more.
+ */
+const OWN_SEND_GAP_MS = 1_100;
 /** A capability's last outcome counts for its state this long. */
 const CAPABILITY_TTL_MS = 15 * 60_000;
 
@@ -2482,6 +2488,10 @@ function capabilityOf(method: string): RpcCapability {
 interface Endpoint {
   url: string;
   label: string;
+  /** Not one of the known public hosts: the owner's, with a quota of its own. */
+  own: boolean;
+  /** The earliest it takes the next send, when there are public ones to take it instead. */
+  nextSendAt: number;
   breaker: Breaker;
   send: RpcTransport;
   nextFreeAt: number;
@@ -2501,7 +2511,9 @@ interface Endpoint {
 }
 
 /**
- * Several RPC endpoints, each with its own health. Requests go round-robin over the endpoints whose circuit is closed; when one
+ * Several RPC endpoints, each with its own health. Requests go round-robin over the endpoints whose circuit is closed; with both an
+ * own endpoint and public ones in the list, urgent requests (priority 0-1) go to the own one first and background ones (2-3) to the
+ * public ones, each with the other kind as fallback, so round-the-clock scans don't use up the own quota. When one
  * fails (HTTP 5xx, a network failure, a timeout) or refuses (a JSON-RPC rate limit, a method a free endpoint won't serve), the
  * same request goes to the next one and the failure counts against that endpoint. Three failures in a row skip it for a growing,
  * jittered wait. When every endpoint is skipped they are still tried, the one that has waited longest first.
@@ -2526,6 +2538,8 @@ export class RpcPool {
   private backgroundGapMs: number;
   private backgroundPaceMs: number;
   private limitedPaceMs: number;
+  /** The list holds both own and public endpoints: who is asked first depends on the request (see order()). */
+  private tiered: boolean;
 
   constructor(
     urls: string[],
@@ -2553,6 +2567,8 @@ export class RpcPool {
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
+      own: !isPublicRpc(url),
+      nextSendAt: 0,
       breaker: new Breaker({ ...(opts.random ? { random: opts.random } : {}) }),
       send: create(url),
       nextFreeAt: 0,
@@ -2565,6 +2581,7 @@ export class RpcPool {
       denied: new Map(),
       outcomes: new Map(),
     }));
+    this.tiered = this.endpoints.some((e) => e.own) && this.endpoints.some((e) => !e.own);
   }
 
   /**
@@ -2598,9 +2615,27 @@ export class RpcPool {
     }
   }
 
-  /** Whether an endpoint rate limited in the last minutes: what is only quicker, not needed, leaves it alone meanwhile. */
-  limitedRecently(now = Date.now()): boolean {
-    return this.endpoints.some((e) => e.cooldownUntil > now || now - e.limitedAt < LIMITED_MEMORY_MS);
+  /**
+   * Whether the endpoints a request of this priority goes to rate limited in the last minutes: what is only quicker, not needed, leaves
+   * them alone meanwhile. With two kinds, urgent requests still have somewhere to go while one kind is fine; a background look does
+   * not move to the own one.
+   */
+  limitedRecently(priority: RpcPriority = 1, now = Date.now()): boolean {
+    const limited = (i: number) => {
+      const e = this.endpoints[i]!;
+      return e.cooldownUntil > now || now - e.limitedAt < LIMITED_MEMORY_MS;
+    };
+    const [first, then] = this.kinds(priority);
+    return first.some(limited) && (!this.tiered || priority >= 2 || then.some(limited));
+  }
+
+  /** The endpoints asked first for a request of this priority, and the fallback ones; one kind only: all of them are first. */
+  private kinds(priority: RpcPriority): [number[], number[]] {
+    const all = this.endpoints.map((_, i) => i);
+    if (!this.tiered) return [all, []];
+    const own = all.filter((i) => this.endpoints[i]!.own);
+    const rest = all.filter((i) => !this.endpoints[i]!.own);
+    return priority <= 1 ? [own, rest] : [rest, own];
   }
 
   /** Background requests to one endpoint start `gapMs` apart (the urgent ones are not in this queue). */
@@ -2619,15 +2654,19 @@ export class RpcPool {
     }
   }
 
-  /** Closed circuits first, round-robin; then the open ones, the one that reopens soonest first. */
-  order(now = Date.now()): number[] {
-    const n = this.endpoints.length;
-    const start = this.next++ % n;
-    const rotated = Array.from({ length: n }, (_, i) => (start + i) % n);
-    const closed = rotated.filter((i) => this.endpoints[i]!.breaker.canTry(now));
-    const open = rotated
-      .filter((i) => !this.endpoints[i]!.breaker.canTry(now))
-      .sort((a, b) => this.endpoints[a]!.breaker.openUntil - this.endpoints[b]!.breaker.openUntil);
+  /**
+   * Closed circuits first, round-robin, the kind this priority goes to before the other (see kinds()); then the open ones, the one
+   * that reopens soonest first.
+   */
+  order(now = Date.now(), priority: RpcPriority = 1): number[] {
+    const turn = this.next++;
+    const kinds = this.kinds(priority)
+      .filter((kind) => kind.length > 0)
+      .map((kind) => [...kind.slice(turn % kind.length), ...kind.slice(0, turn % kind.length)]);
+    const closed = kinds.flatMap((kind) => kind.filter((i) => this.endpoints[i]!.breaker.canTry(now)));
+    const open = kinds.flatMap((kind) =>
+      kind.filter((i) => !this.endpoints[i]!.breaker.canTry(now)).sort((a, b) => this.endpoints[a]!.breaker.openUntil - this.endpoints[b]!.breaker.openUntil),
+    );
     return [...closed, ...open];
   }
 
@@ -2653,7 +2692,13 @@ export class RpcPool {
         noteWait("rpcWait", pause);
       }
       const now = Date.now();
-      const usable = this.order(now).filter((i) => (this.endpoints[i]!.denied.get(method) ?? 0) <= now);
+      let usable = this.order(now, priority).filter((i) => (this.endpoints[i]!.denied.get(method) ?? 0) <= now);
+      // A send the own endpoint has no room for yet goes to another one at once: it is the same signed transaction.
+      const spread = this.tiered && method === "sendTransaction";
+      if (spread) {
+        const busy = (i: number) => this.endpoints[i]!.own && this.endpoints[i]!.nextSendAt > now;
+        usable = [...usable.filter((i) => !busy(i)), ...usable.filter(busy)];
+      }
       // Every endpoint refused this method with 403: asking again changes nothing until the configuration does.
       if (usable.length === 0) throw forbidden ?? last ?? new Error(`Every Solana RPC endpoint refused ${method}`);
       const ready = usable.filter((i) => this.endpoints[i]!.cooldownUntil <= now);
@@ -2670,6 +2715,8 @@ export class RpcPool {
           await new Promise((resolve) => setTimeout(resolve, cooling));
           noteWait("rpcWait", cooling);
         }
+        // Taken before the wait for its turn, so that sends made together don't all count on the same room.
+        if (spread && endpoint.own) endpoint.nextSendAt = Date.now() + OWN_SEND_GAP_MS;
         const queued = Date.now();
         await this.pace(endpoint, priority);
         noteWait("rpcWait", Date.now() - queued);

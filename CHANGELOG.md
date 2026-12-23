@@ -9,6 +9,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (an own Solana RPC beside the public ones)
+
+- With both in the list, buys ask your endpoint first and scans, looks and timers the public ones, each falling back to the other: a free key's monthly quota is left for buys.
+
 ### Fixed (parked buys)
 
 - A buy or shared transfer that was signed but not sent (the emergency stop, a restart) no longer freezes its wallet when an older buy
