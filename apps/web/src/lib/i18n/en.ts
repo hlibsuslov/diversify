@@ -3125,6 +3125,18 @@ export const en = {
       advanced: "Deposit rules, data sources and test tools.",
       account: "Sign-in, vault lock, theme and language.",
     },
+    terminal: {
+      title: "Terminal",
+      desc: "Run diversify login and enter the code it shows.",
+      code: "Code from the terminal",
+      next: "Continue",
+      unknownCode: "Wrong or expired code. Run diversify login again.",
+      confirmTitle: "Let this terminal in?",
+      confirm:
+        "{code}, “{name}” at {ip}. It can do everything you can, money included, until the session ends. Confirm only a code you see in your own terminal.",
+      letIn: "Let it in",
+      done: "The terminal is signed in",
+    },
     account: {
       identityTitle: "Signed in",
       tradingMode: "Trading mode",

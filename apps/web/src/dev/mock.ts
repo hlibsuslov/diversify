@@ -396,6 +396,28 @@ let mockSessions: AuthSession[] = [
   expiresAt: hoursFromNow(12 + (start as number)),
   current: i === 0,
 }));
+/** A terminal waits with this code. */
+const MOCK_TERMINAL = "BCDF-GHJK";
+const isMockTerminal = (code: unknown) => String(code).replace(/[\s-]/g, "").toUpperCase() === MOCK_TERMINAL.replace("-", "");
+route("POST", "/auth/device/lookup", ({ body }) => {
+  if (!isMockTerminal(body.userCode)) throw new MockHttpError(404, "unknown_code", "That code is wrong or has expired: run diversify login again");
+  return { name: "owner@laptop", ip: "192.168.1.20", startedAt: new Date().toISOString() };
+});
+route("POST", "/auth/device/approve", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  mockSessions = [
+    ...mockSessions,
+    {
+      ...mockSessions[0]!,
+      id: "mock-terminal",
+      userAgent: "diversify-cli/0.3.0 (Linux)",
+      createdAt: hoursFromNow(0),
+      lastSeenAt: hoursFromNow(0),
+      current: false,
+    },
+  ];
+  return { ok: true };
+});
 route("GET", "/auth/sessions", () => mockSessions);
 /** As the server: one that signed in after this browser takes the master password. */
 function endMockSessions(ending: AuthSession[], password: unknown): AuthSession[] {

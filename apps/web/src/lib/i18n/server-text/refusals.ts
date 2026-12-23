@@ -99,6 +99,9 @@ export const REFUSALS: ServerTextTable = [
   ["Unsupported Media Type{_}", "Сервер не приймає такий формат даних", "The server does not accept this kind of data"],
 
   // ---- sign-in
+  ["That code is wrong or has expired: run diversify login again", "Код неправильний або застарів: запустіть diversify login ще раз"],
+  ["This engine runs without sign-in: there is nothing to log in to", "Цей сервер працює без входу: входити нікуди"],
+  ["This engine has no owner yet: sign in to the panel first", "На цьому сервері ще немає власника: спершу увійдіть у панель"],
   ["Sign in with a wallet to manage sign-in wallets", "Щоб керувати гаманцями для входу, увійдіть гаманцем"],
   ["Challenge expired or unknown; request a new one", "Запит на вхід застарів. Спробуйте ще раз.", "The sign-in request expired. Try again."],
   [

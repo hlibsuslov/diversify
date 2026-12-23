@@ -34,6 +34,7 @@ import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
 import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { TerminalSection } from "./terminal-section";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
 const THEMES = [
@@ -63,6 +64,7 @@ export default function AccountSection() {
       </SettingsSection>
       <VaultSection />
       <AppearanceSection />
+      {session?.authMode === "wallet" && <TerminalSection />}
       {session?.authMode === "wallet" && <SessionSection />}
     </SettingsPage>
   );

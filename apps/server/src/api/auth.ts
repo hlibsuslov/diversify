@@ -50,7 +50,7 @@ export function setupNotice(code: string): string[] {
 }
 
 /** Whose flood it is: an IPv4 address, or the /64 network one IPv6 user usually has to themselves. */
-function network(ip: string): string {
+export function network(ip: string): string {
   const address = ip.replace(/^::ffff:(?=\d+\.)/i, "");
   if (!address.includes(":")) return address;
   const [head = "", tail] = address.split("%")[0]!.split("::");
@@ -60,6 +60,15 @@ function network(ip: string): string {
     .slice(0, 4)
     .map((h) => Number.parseInt(h, 16))
     .join(":");
+}
+
+/** Drops the oldest entry of the network that holds the most, so a flood pushes out its own and not the owner's. */
+export function dropFromBusiest(entries: Map<string, { network: string }>): void {
+  const held = new Map<string, string[]>();
+  for (const [key, e] of entries) held.set(e.network, [...(held.get(e.network) ?? []), key]);
+  let busiest: string[] = [];
+  for (const keys of held.values()) if (keys.length > busiest.length) busiest = keys;
+  entries.delete(busiest[0]!);
 }
 
 /**
@@ -146,7 +155,7 @@ export class Auth {
     ].join("\n");
     for (const [k, c] of this.challenges) if (c.expires < Date.now()) this.challenges.delete(k);
     // Bounded: unauthenticated callers can't grow this map without limit.
-    if (this.challenges.size >= MAX_CHALLENGES) this.dropFromBusiest();
+    if (this.challenges.size >= MAX_CHALLENGES) dropFromBusiest(this.challenges);
     this.challenges.set(nonce, {
       message,
       kind,
@@ -158,15 +167,6 @@ export class Auth {
       by: linkedBy ? ownerKey(linkedBy) : null,
     });
     return { message, nonce, expiresAt: expires.toISOString() };
-  }
-
-  /** Drops the oldest challenge of the network that holds the most, so a flood pushes out its own and not the owner's. */
-  private dropFromBusiest(): void {
-    const held = new Map<string, string[]>();
-    for (const [nonce, c] of this.challenges) held.set(c.network, [...(held.get(c.network) ?? []), nonce]);
-    let busiest: string[] = [];
-    for (const nonces of held.values()) if (nonces.length > busiest.length) busiest = nonces;
-    this.challenges.delete(busiest[0]!);
   }
 
   /** Checks that the request answers a challenge we issued for this purpose, and that the wallet signed it. Single use. */
@@ -208,22 +208,27 @@ export class Auth {
       throw new AuthError("This wallet is not an owner of this instance");
     }
 
+    return { token: this.open({ kind: req.kind, address }, client.userAgent).token, address };
+  }
+
+  /** A new session for an owner wallet: after its signature, or for a terminal this owner let in (device-login.ts). */
+  open(admin: Admin, userAgent: string | undefined): { token: string; expiresAt: string } {
     const token = randomBytes(32).toString("base64url");
     const now = Date.now();
     this.store.db
       .prepare("INSERT INTO sessions (token_hash, address, kind, expires_at, id, created_at, last_seen_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .run(
         sha256(token),
-        address,
-        req.kind,
+        admin.address,
+        admin.kind,
         now + this.sessionMs,
         randomBytes(12).toString("hex"),
         now,
         now,
-        client.userAgent?.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_USER_AGENT) || null,
+        userAgent?.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_USER_AGENT) || null,
       );
     this.store.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
-    return { token, address };
+    return { token, expiresAt: new Date(now + this.sessionMs).toISOString() };
   }
 
   session(token: string | undefined): Principal | null {

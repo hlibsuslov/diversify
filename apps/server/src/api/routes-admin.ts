@@ -1,5 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  DeviceLoginApprove,
+  DeviceLoginCode,
+  DeviceLoginPoll,
+  DeviceLoginRequest,
+  DeviceLoginResult,
+  DeviceLoginStart,
+  DeviceLoginStarted,
   ApiKey,
   Whoami,
   ApiKeyCreate,
@@ -42,6 +49,7 @@ import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
+import { DeviceLogins } from "./device-login.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
@@ -159,6 +167,50 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
     clearSessionCookie(app, reply, SESSION_COOKIE);
     clearSessionCookie(app, reply, LEGACY_SESSION_COOKIE);
+    return { ok: true as const };
+  });
+
+  // ---------------- a terminal's sign-in (`diversify login`) ----------------
+
+  const devices = new DeviceLogins();
+  const unknownCode = () => new HttpError(404, "unknown_code", "That code is wrong or has expired: run diversify login again");
+
+  r.post("/api/auth/device/start", { config: authLimit, schema: { body: DeviceLoginStart, response: { 200: DeviceLoginStarted } } }, async (req) => {
+    if (app.auth.mode === "none") throw new HttpError(409, "no_sign_in", "This engine runs without sign-in: there is nothing to log in to");
+    if (app.auth.setupRequired()) throw new HttpError(409, "setup_required", "This engine has no owner yet: sign in to the panel first");
+    return devices.start(req.body.name, req.ip);
+  });
+
+  r.post(
+    "/api/auth/device/token",
+    // A terminal asks every 2 seconds.
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: DeviceLoginPoll, response: { 200: DeviceLoginResult } } },
+    async (req) => {
+      const taken = devices.take(req.body.deviceCode);
+      if (taken.status !== "approved") return taken;
+      const { kind, address } = taken.by;
+      // Removed from the owners since they confirmed: nothing to let in.
+      if ((kind !== "evm" && kind !== "solana") || !address || !app.auth.admins().some((a) => a.kind === kind && a.address === address))
+        return { status: "expired" as const };
+      const { token, expiresAt } = app.auth.open({ kind, address }, req.headers["user-agent"]);
+      app.bus.log("warn", "auth.audit", "A terminal signed in as the owner", { by: address, name: taken.name, ip: req.ip });
+      return { status: "approved" as const, token, address, expiresAt };
+    },
+  );
+
+  // The code goes in the body, not the address: it stays out of access logs.
+  r.post("/api/auth/device/lookup", { config: authLimit, schema: { body: DeviceLoginCode, response: { 200: DeviceLoginRequest } } }, async (req) => {
+    walletSession(req);
+    const found = devices.request(req.body.userCode);
+    if (!found) throw unknownCode();
+    return found;
+  });
+
+  r.post("/api/auth/device/approve", { config: authLimit, schema: { body: DeviceLoginApprove, response: { 200: Ok } } }, async (req) => {
+    const owner = walletSession(req);
+    if (!devices.request(req.body.userCode)) throw unknownCode();
+    await withPassword(req, req.body.password, "let a terminal in");
+    if (!devices.approve(req.body.userCode, owner)) throw unknownCode();
     return { ok: true as const };
   });
 

@@ -74,7 +74,16 @@ export function assertNotLookalike(chain: ChainKey, address: string): void {
     throw new HttpError(400, "lookalike", `${address} is a known copy with the name of a real token, not the issuer's own`, "Pick the issuer's token.");
 }
 
-const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/auth/challenge", "/api/auth/verify", "/api/auth/logout"]);
+const PUBLIC = new Set([
+  "/api/health",
+  "/api/ready",
+  "/api/auth/session",
+  "/api/auth/challenge",
+  "/api/auth/verify",
+  "/api/auth/logout",
+  "/api/auth/device/start",
+  "/api/auth/device/token",
+]);
 
 /**
  * What only a `full` key may do on top of admin (ADR 0009): send a wallet's free balance, as it is or converted, to the owner's wallets
@@ -114,7 +123,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
-  [/.*/, /^\/api\/auth\/(link|admins|sessions)(\/|$)/],
+  [/.*/, /^\/api\/auth\/(link|admins|sessions|device)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
   // The limits on what keys may send and buy: raising them is never a key's.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-(sends|buys)$/],

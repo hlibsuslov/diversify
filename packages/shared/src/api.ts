@@ -71,6 +71,31 @@ export const AuthSession = z.object({
 });
 export type AuthSession = z.infer<typeof AuthSession>;
 
+/** Signing in a terminal (`diversify login`): it shows a code, the owner confirms it in the panel, it gets an owner session. */
+export const DeviceLoginStart = z.strictObject({ name: z.string().max(100) });
+export const DeviceLoginStarted = z.object({
+  /** The terminal's secret: who holds it gets the session. Never shown. */
+  deviceCode: z.string(),
+  /** What the terminal shows and the owner types in the panel. Opens nothing by itself. */
+  userCode: z.string(),
+  expiresAt: Iso,
+  intervalSeconds: z.number(),
+});
+export type DeviceLoginStarted = z.infer<typeof DeviceLoginStarted>;
+export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100) });
+export const DeviceLoginResult = z.discriminatedUnion("status", [
+  z.object({ status: z.enum(["pending", "expired"]) }),
+  z.object({ status: z.literal("approved"), token: z.string(), address: z.string(), expiresAt: Iso }),
+]);
+export type DeviceLoginResult = z.infer<typeof DeviceLoginResult>;
+const UserCode = z.string().min(8).max(20);
+export const DeviceLoginCode = z.strictObject({ userCode: UserCode });
+/** What asks to be let in. `name` is the terminal's own word for itself, untrusted. */
+export const DeviceLoginRequest = z.object({ name: z.string(), ip: z.string(), startedAt: Iso });
+export type DeviceLoginRequest = z.infer<typeof DeviceLoginRequest>;
+/** `password` (the master password) is required once a vault exists: a stolen session must not make itself another one. */
+export const DeviceLoginApprove = z.strictObject({ userCode: UserCode, password: z.string().min(1).max(1024).optional() });
+
 // ---------- Vault (encrypted key storage) ----------
 
 /**

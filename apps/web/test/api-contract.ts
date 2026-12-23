@@ -22,6 +22,7 @@ import {
   AuthLinkChallengeRequest,
   AuthLinkRequest,
   AuthSession,
+  DeviceLoginRequest,
   AuthPasswordIfNeeded,
   AuthVerifyRequest,
   Balance,
@@ -225,6 +226,16 @@ export const ROUTES: Record<string, RouteContract> = {
       await call("POST", "/auth/link/verify", { kind: "evm", address: EVM_ADDRESS, message: "Link", signature: SIGNATURE });
       return [{ path: `/auth/admins/evm/${EVM_ADDRESS}`, body: { password: PASSWORD } }];
     },
+  },
+  "POST /auth/device/lookup": {
+    declared: "DeviceLoginRequest",
+    schema: DeviceLoginRequest,
+    samples: () => [{ path: "/auth/device/lookup", body: { userCode: "BCDF-GHJK" } }],
+  },
+  "POST /auth/device/approve": {
+    declared: "Ok",
+    schema: Ok,
+    samples: () => [{ path: "/auth/device/approve", body: { userCode: "BCDF-GHJK", password: PASSWORD } }],
   },
   "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
   "DELETE /auth/sessions/:id": {
