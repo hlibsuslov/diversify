@@ -822,7 +822,8 @@ export class EvmDriver implements ChainDriver {
       // The nonce only counts as used once it is used at confirmation depth. Behind a load balancer the nonce read and the
       // receipt read can hit different nodes: one already past our block, the other not yet, which would make a mined tx look
       // replaced. A depth of `confirmations` blocks leaves every healthy node with the block and the receipt.
-      const head = await this.getHead();
+      // Not getHead(): that belongs to the log scan and waits 20 s for a node that hangs.
+      const head = await this.client.getBlockNumber({ cacheTime: 0 });
       const settledBlock = head > this.confirmations ? head - this.confirmations : 0n;
       const settled = await this.client.getTransactionCount({ address: sender, blockNumber: settledBlock });
       if (settled <= nonce) return { state: "pending" };

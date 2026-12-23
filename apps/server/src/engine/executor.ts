@@ -2718,7 +2718,8 @@ export class Executor {
       const since = typeof e.params.rpcWaitSince === "number" ? e.params.rpcWaitSince : Date.now();
       const waits = (typeof e.params.rpcWaits === "number" ? e.params.rpcWaits : 0) + 1;
       if (Date.now() - since < RPC_WAIT_WINDOW_MS) {
-        const wait = Math.max((normalized.retryAfterSeconds ?? 0) * 1000, backoffMs(RPC_WAIT_BASE_MS, waits - 1, RETRY_CAP_MS));
+        // Only a wait the provider named: a limit without one is over in a second or two, not in the 30 s the message guesses.
+        const wait = Math.max((normalized.serverRetryAfter ?? 0) * 1000, backoffMs(RPC_WAIT_BASE_MS, waits - 1, RETRY_CAP_MS));
         const row = this.save(e, {
           status: "pending",
           attempts: Math.max(0, e.attempts - 1),

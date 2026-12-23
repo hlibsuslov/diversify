@@ -66,8 +66,42 @@ export interface SpeedOptions {
   kept?: boolean;
   /** Token accounts of the wallet, with the deposit scan running beside the batch, and what the node takes a second before it answers 429. */
   scan?: { accounts: number; nodePerSecond: number };
+  /** With `together`: whether forwards share transactions. Default: they do. */
+  sweep?: boolean;
+  /**
+   * Production's endpoints of 2026-12-23 in place of the one node, each with its limits (see NODES), and three deposit wallets scanned
+   * beside the batch, the buying one with `accounts` token accounts.
+   */
+  nodes?: { accounts: number; publicPerSecond?: number; ownPerSecond?: number; seed?: number };
 }
+/**
+ * What each endpoint takes before it answers 429, measured on 2026-12-23: Helius free takes 10 requests and 1 send a second
+ * (helius.dev/docs/billing/rate-limits); api.mainnet-beta names its limits per method and 10 s in x-ratelimit-method-limit and answers a
+ * refusal with Retry-After: 10; publicnode refuses getTokenAccountsByOwner with 403 after 3 s. Its own limit is not published: 20 a second here.
+ */
+const NODES = {
+  own: "https://own.example/",
+  publicnode: "https://solana.publicnode.com/",
+  beta: "https://api.mainnet-beta.solana.com/",
+};
+const BETA_PER_10S: Record<string, number> = {
+  getSignatureStatuses: 10,
+  getSignaturesForAddress: 10,
+  getTokenAccountsByOwner: 10,
+  getTransaction: 10,
+  getRecentPrioritizationFees: 20,
+  getBlockHeight: 50,
+  getAccountInfo: 50,
+  getMultipleAccounts: 50,
+};
+
 export interface SpeedResult {
+  /** With `nodes`: requests each endpoint answered and refused, by "endpoint method". */
+  byNode: Record<string, { ok: number; refused: number }>;
+  /** The longest a signed transaction waited for its first send, s. */
+  longestUnsent: number;
+  /** From the deposit's credit to the last buy confirmed, s. */
+  boughtSeconds: number;
   /** Jupiter requests by kind ("quote", "swap", "order", "search"), of the whole batch. */
   jupiter: Record<string, number>;
   jupiterTotal: number;
@@ -117,10 +151,10 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
       DIVERSIFY_CHAINS: "solana",
       DIVERSIFY_AUTH: "none",
       DIVERSIFY_ALLOW_LIVE: "true",
-      DIVERSIFY_RPC_SOLANA: RPC_URL,
+      DIVERSIFY_RPC_SOLANA: o.nodes ? Object.values(NODES).join(",") : RPC_URL,
       DIVERSIFY_LOG_LEVEL: process.env.SPEED_LOG ?? "error",
       DIVERSIFY_PARALLEL_LEGS: String(o.together === true),
-      DIVERSIFY_SWEEP: String(o.together === true),
+      DIVERSIFY_SWEEP: String(o.together === true && o.sweep !== false),
       ...(o.keyed ? { DIVERSIFY_JUPITER_API_KEY: "test-key" } : {}),
     }),
   );
@@ -217,10 +251,13 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   const messageOf = (raw: string) => Buffer.from(getTransactionDecoder().decode(getBase64Encoder().encode(raw)).messageBytes).toString("base64");
   const rpc = {
     getBalance: () => rpcContext(LAMPORTS),
-    getTokenAccountsByOwner: ([, filter]: unknown[]) => {
+    getTokenAccountsByOwner: ([owner, filter]: unknown[]) => {
       const { mint, programId } = filter as { mint?: string; programId?: string };
       if (programId) {
-        const own = programId === TOKEN_PROGRAM ? Array.from({ length: o.scan?.accounts ?? 0 }, (_, i) => addr(150 + i)) : [];
+        const own =
+          programId === TOKEN_PROGRAM
+            ? Array.from({ length: o.scan?.accounts ?? (owner === wallet ? (o.nodes?.accounts ?? 0) : 0) }, (_, i) => addr(150 + i))
+            : [];
         return rpcContext(
           own.map((pubkey) => ({ pubkey, account: { data: ["", "base64"], executable: false, lamports: 1, owner: programId, rentEpoch: 0, space: 0 } })),
         );
@@ -249,6 +286,8 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   };
   const mints = new Set(Array.from({ length: o.buys }, (_, i) => tokenAt(i)));
   const sent: string[] = [];
+  /** When a node first took each transaction. */
+  const takenAt = new Map<string, number>();
 
   const net = mockNetwork({
     rpc: {
@@ -258,12 +297,43 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     http: () => json({ error: "not faked" }, 500),
   });
   const base = globalThis.fetch;
+  const byNode: SpeedResult["byNode"] = {};
+  const nodeAt: { node: string; method: string; at: number }[] = [];
+  /** An endpoint's answer when it refuses the request; null when it takes it. */
+  const refusalOf = (node: string, method: string, id: number): Response | null => {
+    const now = Date.now();
+    const within = (ms: number, m?: string) => nodeAt.filter((r) => r.node === node && r.at > now - ms && (m === undefined || r.method === m)).length;
+    const key = `${node} ${method}`;
+    const said = byNode[key] ?? { ok: 0, refused: 0 };
+    byNode[key] = said;
+    const body = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
+    let refusal: Response | null = null;
+    if (node === "own" && (within(1_000) >= (o.nodes?.ownPerSecond ?? 10) || (method === "sendTransaction" && within(1_000, method) >= 1)))
+      refusal = json(body(-32429, "rate limited"), 429);
+    if (node === "publicnode" && method === "getTokenAccountsByOwner") refusal = json(body(-32602, "Request blocked"), 403);
+    else if (node === "publicnode" && within(1_000) >= (o.nodes?.publicPerSecond ?? 20)) refusal = json(body(-32005, "Rate limit exceeded"), 429);
+    if (node === "beta" && within(10_000, method) >= (BETA_PER_10S[method] ?? 100)) {
+      refusal = json(body(429, "Too many requests for a specific RPC call"), 429);
+      refusal.headers.set("retry-after", "10");
+      refusal.headers.set("x-ratelimit-method-remaining", "0");
+    }
+    nodeAt.push({ node, method, at: now });
+    said[refusal ? "refused" : "ok"]++;
+    return refusal;
+  };
   vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
-    if (String(input) === RPC_URL || url.href === `${RPC_URL}/`) {
+    const node = o.nodes && Object.entries(NODES).find(([, u]) => u === url.href)?.[0];
+    if (node || String(input) === RPC_URL || url.href === `${RPC_URL}/`) {
       const body = JSON.parse(String(init.body)) as { id: number; method: string; params: unknown[] };
       rpcAt.push({ at: Date.now(), method: body.method });
-      await wait(RPC_MS);
+      // Answer times over the internet differ from request to request, so requests sent evenly arrive in bunches.
+      await wait(node ? RPC_MS + (((rpcAt.length + (o.nodes?.seed ?? 0)) * 7_919) % 90) : RPC_MS);
+      const refusal = node ? refusalOf(node, body.method, body.id) : null;
+      if (refusal) {
+        if (refusal.status === 403) await wait(3_000);
+        return refusal;
+      }
       if (o.scan && rpcAt.filter((r) => r.at > Date.now() - RPC_MS - 1_000).length > o.scan.nodePerSecond) {
         limited++;
         return json({ jsonrpc: "2.0", id: body.id, error: { code: -32005, message: "Too many requests" } }, 429);
@@ -288,6 +358,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
         const id = getBase58Decoder().decode(Object.values(tx.signatures)[0]!);
         if (!chain.has(id)) {
           sent.push(raw);
+          takenAt.set(id, Date.now());
           const all = moves(raw);
           const at = Date.now() + (o.landsAfterMs ?? landsAfterMs)(landings++);
           landing.push({
@@ -385,6 +456,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   app.store.setKv(BOOK_KEY, [
     { id: "00000000-0000-4000-8000-000000000001", chain: "solana", address: COLD, label: "Cold", createdAt: new Date().toISOString() },
   ]);
+  if (o.nodes) for (const label of ["W2", "W3"]) await post<Wallet>("/api/wallets", { mode: "generate", chain: "solana", label });
   const analysed = new Date(Date.now() - (o.analysedHoursAgo ?? 1) * 3_600_000).toISOString();
   const seed = (address: string, symbol: string) => {
     app.store.upsertTokenSeed({ chain: "solana", address, symbol, name: symbol, decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
@@ -426,7 +498,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   app.executor.start();
   app.scheduler.start();
   if (o.together !== undefined) app.scheduler.wake(); // as a stored deposit does
-  if (o.scan) {
+  if (o.scan || o.nodes) {
     const tick = app.monitor.tick.bind(app.monitor);
     vi.spyOn(app.monitor, "tick").mockImplementation(async (...args) => {
       const r = await tick(...args);
@@ -437,10 +509,13 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   }
   const want = o.buys * (o.forward === false ? 1 : 2);
   const rows = () => app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => e.kind !== "gas_topup");
+  let boughtSeconds = 0;
   const done = () => rows().filter((e) => e.status === "confirmed").length;
   for (let i = 0; i < 200_000 && done() < want && Date.now() - started < 3_600_000; i++) {
     for (let quiet = 0; quiet < 6; quiet = outside > 0 ? 0 : quiet + 1) await realTurns(1);
     await vi.advanceTimersToNextTimerAsync();
+    if (boughtSeconds === 0 && rows().filter((e) => e.kind === "auto_buy" && e.status === "confirmed").length >= o.buys)
+      boughtSeconds = (Date.now() - started) / 1000;
   }
   const seconds = (Date.now() - started) / 1000;
   app.executor.stop();
@@ -448,6 +523,7 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
   app.monitor.stop();
   const marks = [started, ...scannedAt, started + seconds * 1000];
   vi.useRealTimers();
+  const unsentFor = rows().flatMap((e) => e.txs.map((t) => (takenAt.get(t.signed.hash) ?? Date.now()) - (t.signedAt ?? 0)));
   const timings = (app.store.db.prepare("SELECT data FROM events WHERE type = 'executor.timing'").all() as { data: string }[]).map(
     (r) => JSON.parse(r.data) as { kind: string; timing: StepTiming },
   );
@@ -456,6 +532,9 @@ export async function runBatch(o: SpeedOptions): Promise<SpeedResult> {
     return at.reduce((max, t, i) => Math.max(max, at.slice(i).filter((x) => x < t + 10_000).length), 0);
   };
   const result: SpeedResult = {
+    byNode,
+    longestUnsent: Math.max(0, ...unsentFor) / 1000,
+    boughtSeconds,
     jupiter,
     jupiterTotal: Object.values(jupiter).reduce((a, b) => a + b, 0),
     jupiterRefused,

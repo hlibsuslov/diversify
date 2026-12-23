@@ -2445,7 +2445,7 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
  * How urgent an RPC request is. 0: confirming a sent transaction, settling an uncertain one, a withdrawal; 1: what a person or a
  * buy waits for (default); 2: background scans of deposits and strategy state; 3: catalog and history. A request of priority 2
  * or 3 lets the urgent ones waiting for the same endpoint go first, but never waits more than BACKGROUND_YIELD_MS for them, and
- * gives up at once on an endpoint that is cooling down from a rate limit (its caller retries on its own schedule).
+ * gives up soon on an endpoint that is cooling down from a rate limit (its caller retries on its own schedule, 8 s or more later).
  */
 const BACKGROUND_YIELD_MS = 10_000;
 /**
@@ -2468,7 +2468,13 @@ const BACKGROUND_PACE_MS = 125;
  */
 const LIMITED_PACE_MS = 110;
 /** How long a request waits for a rate-limited endpoint when no other one is left, by priority. */
-const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 0, 3: 0 };
+const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 2_000, 3: 0 };
+/**
+ * What background requests may take of an own endpoint beside public ones, which they reach only when no public one answers: two a second,
+ * so that buys keep the rest of its 9, and this many an hour: at most 432,000 of the 1M requests a free plan has a month.
+ */
+const OWN_BACKGROUND_GAP_MS = 500;
+const OWN_BACKGROUND_PER_HOUR = 600;
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
 const DENIED_MS = 30 * 60_000;
 /**
@@ -2521,6 +2527,8 @@ interface Endpoint {
   own: boolean;
   /** The earliest it takes the next send, when there are public ones to take it instead. */
   nextSendAt: number;
+  /** When its last send left, or will. */
+  lastSendAt: number;
   breaker: Breaker;
   send: RpcTransport;
   nextFreeAt: number;
@@ -2529,6 +2537,10 @@ interface Endpoint {
   urgentWaiting: number;
   /** Rate limited: not asked before this time (Retry-After when the provider gave one). */
   cooldownUntil: number;
+  /** Methods it rate limited alone, and until when they are not asked of it: its other methods still answer. */
+  methodCooldowns: Map<string, number>;
+  /** Background requests to an own endpoint beside public ones, in the hour that began at `since`. */
+  background: { since: number; count: number };
   /** When it last rate limited (0: never): see LIMITED_BACKGROUND_GAP_MS. */
   limitedAt: number;
   /** The earliest start of the next background request, and how many of them are waiting for it. */
@@ -2602,12 +2614,15 @@ export class RpcPool {
       label: endpointLabel(url),
       own: !isPublicRpc(url),
       nextSendAt: 0,
+      lastSendAt: 0,
       breaker: new Breaker({ ...(opts.random ? { random: opts.random } : {}) }),
       send: create(url),
       nextFreeAt: 0,
       waiting: 0,
       urgentWaiting: 0,
       cooldownUntil: 0,
+      methodCooldowns: new Map(),
+      background: { since: 0, count: 0 },
       limitedAt: 0,
       nextBackgroundAt: 0,
       backgroundWaiting: 0,
@@ -2627,10 +2642,11 @@ export class RpcPool {
       while (endpoint.urgentWaiting > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, Math.max(this.minIntervalMs, 25)));
     }
     const limited = Date.now() - endpoint.limitedAt < LIMITED_MEMORY_MS;
-    const gapMs = limited ? this.backgroundGapMs : backgroundPaceMs;
+    const spared = this.tiered && endpoint.own;
+    const gapMs = Math.max(limited ? this.backgroundGapMs : backgroundPaceMs, spared && backgroundPaceMs > 0 ? OWN_BACKGROUND_GAP_MS : 0);
     if (priority >= 2 && gapMs > 0) await this.spaceBackground(endpoint, gapMs);
     const usualMs = limited ? this.limitedPaceMs : this.minIntervalMs;
-    const intervalMs = this.tiered && endpoint.own ? Math.max(usualMs, this.ownPaceMs) : usualMs;
+    const intervalMs = spared ? Math.max(usualMs, this.ownPaceMs) : usualMs;
     if (intervalMs <= 0) return;
     const now = Date.now();
     // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
@@ -2733,14 +2749,15 @@ export class RpcPool {
       if (this.tiered) usable = this.spill(usable, priority, send, now);
       // Every endpoint refused this method with 403: asking again changes nothing until the configuration does.
       if (usable.length === 0) throw forbidden ?? last ?? new Error(`Every Solana RPC endpoint refused ${method}`);
-      const ready = usable.filter((i) => this.endpoints[i]!.cooldownUntil <= now);
+      const coolingUntil = (i: number) => Math.max(this.endpoints[i]!.cooldownUntil, this.endpoints[i]!.methodCooldowns.get(method) ?? 0);
+      const ready = usable.filter((i) => coolingUntil(i) <= now);
       // Rate-limited endpoints wait their turn: only when none is ready is the soonest one awaited, as long as the request may wait.
-      const tryOrder = ready.length ? ready : [...usable].sort((a, b) => this.endpoints[a]!.cooldownUntil - this.endpoints[b]!.cooldownUntil).slice(0, 1);
+      const tryOrder = ready.length ? ready : [...usable].sort((a, b) => coolingUntil(a) - coolingUntil(b)).slice(0, 1);
       for (const [at, i] of tryOrder.entries()) {
         // The request's own time is up: no further endpoint is asked, or blamed.
         if (config.signal?.aborted) throw last ?? config.signal.reason;
         const endpoint = this.endpoints[i]!;
-        const cooling = endpoint.cooldownUntil - Date.now();
+        const cooling = coolingUntil(i) - Date.now();
         if (cooling > 0) {
           if (cooling > COOLDOWN_WAIT_MS[priority]) {
             last ??= new Error(`HTTP error (429): ${endpoint.label} is rate limiting requests`);
@@ -2750,14 +2767,19 @@ export class RpcPool {
           noteWait("rpcWait", cooling);
         }
         const queued = Date.now();
-        if (send !== null && endpoint.own) await this.sendSlot(endpoint);
+        if (priority >= 2 && this.tiered && endpoint.own && !this.takeBackgroundRoom(endpoint)) {
+          last ??= new Error(`HTTP error (429): the hour's background requests to ${endpoint.label} are used up`);
+          continue;
+        }
+        const room = send !== null && endpoint.own ? this.sendRoom(endpoint) : null;
         await this.pace(endpoint, priority);
+        if (room !== null) await this.sendSlot(endpoint, room);
         noteWait("rpcWait", Date.now() - queued);
         const heavy = HEAVY_METHODS.has(method);
         const limitMs = heavy ? HEAVY_ATTEMPT_MS : ATTEMPT_MS;
         const nextReady = tryOrder.slice(at + 1).some((j) => {
           const next = this.endpoints[j]!;
-          return next.breaker.canTry(Date.now()) && next.cooldownUntil <= Date.now();
+          return next.breaker.canTry(Date.now()) && coolingUntil(j) <= Date.now();
         });
         const cut = nextReady && RPC_TIMEOUT_MS - (Date.now() - started) - limitMs >= SLOW_ANSWER_MS;
         const answer = await this.ask(endpoint, method, config, { limitMs, cut, heavy });
@@ -2791,11 +2813,26 @@ export class RpcPool {
     return [...order.filter((i) => !yields(i)), ...order.filter(yields)];
   }
 
-  /** Waits for the endpoint's room for one more send, taken at once so that sends made together queue up. */
-  private async sendSlot(endpoint: Endpoint): Promise<void> {
+  /** Counts one background request to an own endpoint; false when the hour's are used up (OWN_BACKGROUND_PER_HOUR). */
+  private takeBackgroundRoom({ background }: Endpoint): boolean {
     const now = Date.now();
-    const at = Math.max(now, endpoint.nextSendAt);
+    if (Math.abs(now - background.since) >= 3_600_000) Object.assign(background, { since: now, count: 0 });
+    return background.count++ < OWN_BACKGROUND_PER_HOUR;
+  }
+
+  /** The endpoint's room for one more send, taken at once so that sends made together queue up. */
+  private sendRoom(endpoint: Endpoint): number {
+    const at = Math.max(Date.now(), endpoint.nextSendAt);
     endpoint.nextSendAt = at + OWN_SEND_GAP_MS;
+    return at;
+  }
+
+  /** Waits for that room, and for a send that the endpoint's queue held up past its own: the two would leave together. */
+  private async sendSlot(endpoint: Endpoint, room: number): Promise<void> {
+    const now = Date.now();
+    const at = Math.max(now, room, endpoint.lastSendAt + OWN_SEND_GAP_MS);
+    endpoint.lastSendAt = at;
+    endpoint.nextSendAt = Math.max(endpoint.nextSendAt, at + OWN_SEND_GAP_MS);
     if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
   }
 
@@ -2843,6 +2880,19 @@ export class RpcPool {
         return { kind: "forbidden", err };
       }
       if (n.code === "RPC_RATE_LIMITED") {
+        const headers = (err as { context?: { headers?: Headers } }).context?.headers;
+        // One method's limit (api.mainnet-beta takes 10 getTokenAccountsByOwner in 10 s, and names it), or the own endpoint's one send a
+        // second: the other methods still answer there, so only this one waits.
+        const left = headers?.get("x-ratelimit-method-remaining");
+        const oneMethod = left != null && Number(left) <= 0;
+        if (oneMethod || (this.tiered && endpoint.own && method === "sendTransaction")) {
+          endpoint.methodCooldowns.set(method, Date.now() + (n.serverRetryAfter ?? 1) * 1000);
+          this.record(endpoint, method, "rate_limited");
+          return { kind: "failed", err };
+        }
+        // Requests that were on their way or in the endpoint's queue when the limit was hit are refused with it: one limit, not several in
+        // a row, which would open the circuit and stretch the cooldown.
+        if (started < Math.max(endpoint.limitedAt, endpoint.cooldownUntil)) return { kind: "failed", err };
         const seconds = n.serverRetryAfter ?? Math.min(2 ** Math.max(0, endpoint.breaker.failures), 30);
         endpoint.cooldownUntil = Date.now() + seconds * 1000;
         endpoint.limitedAt = Date.now();

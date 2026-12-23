@@ -239,6 +239,14 @@ second; helius.dev/docs/billing/rate-limits, 2026-12-23):
 - An endpoint that does not answer is left for a ready one after 5 s (12 s for lists, whole transactions, batches and simulations),
   while 16 s of the request remain for the next; a cut one of the slower methods is not counted against it.
 
+- Scans that no public node answers take at most 2 requests a second and 600 an hour of the own one (432,000 a month at the very most).
+- A limit costs what it says and no more: requests refused together count once, one method's limit (api.mainnet-beta takes 10
+  `getTokenAccountsByOwner` in 10 s; publicnode refuses that method) leaves the endpoint's other methods alone, and sends leave the own
+  one 1.1 s apart after its queue, not before it. Production on 2026-12-23: a 20-token buy took 4 min 46 s, most of it waiting out
+  cooldowns that had grown past the limits behind them. Simulated with nodes a little tighter than documented, over six timings: last buy
+  after 45 to 62 s before, 28 to 30 s now; all forwarded after 127 to 147 s before, 93 to 95 s now, and 33 to 37 s with `DIVERSIFY_SWEEP`
+  (`test/solana/parallel-speed.test.ts`). The simulation does not reach production's 286 s: how tight its nodes were is not known.
+
 On a simulated clock: an idle engine with three wallets sends the own one 0 requests an hour (about 3,600 go to the public ones);
 150 urgent requests after a rate limit take 2.8 s (16.4 s before the spill to public nodes), `test/solana/own-rpc.test.ts`. A 20-token
 buy with forwarding makes about 340 urgent requests, at most that many of them to the own one.

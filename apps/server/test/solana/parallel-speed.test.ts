@@ -46,3 +46,30 @@ describe("a batch with its delivery", () => {
       expect(r.rpcPeak.method).toBeLessThan(40);
     }, 120_000);
 });
+
+describe("20 buys over production's endpoints, with three wallets scanned beside them", () => {
+  // Both nodes a little tighter than documented. Before 2026-12-23: 45 to 62 s to the last buy (48 to 74 s with shared forwards).
+  for (const [sweep, bought, delivered] of [
+    [false, 40, 110],
+    [true, 40, 45],
+  ] as const)
+    it(`${sweep ? "shared" : "single"} forwards`, async () => {
+      const r = await runBatch({
+        keyed: true,
+        buys: 20,
+        limits: true,
+        freeKey: true,
+        together: true,
+        sweep,
+        nodes: { accounts: 25, ownPerSecond: 8, publicPerSecond: 3 },
+        landsAfterMs: healthy,
+      });
+      const said = `bought ${r.boughtSeconds} s, delivered ${r.seconds} s, unsent ${r.longestUnsent} s, ${JSON.stringify(r.byNode)}`;
+      if (process.env.SPEED_OUT) appendFileSync(process.env.SPEED_OUT, `production's endpoints, sweep ${sweep}: ${said}\n`);
+      expect(r.confirmed).toBe(40);
+      expect(r.boughtSeconds, said).toBeLessThan(bought);
+      expect(r.seconds, said).toBeLessThan(delivered);
+      // A signed transaction's blockhash lives about a minute.
+      expect(r.longestUnsent, said).toBeLessThan(5);
+    }, 120_000);
+});

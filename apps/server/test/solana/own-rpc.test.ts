@@ -420,3 +420,101 @@ describe("an exhausted quota answered as a JSON-RPC error", () => {
     expect((await rpcAsk(tieredDriver(), "getBalance")).result).not.toBeUndefined();
   });
 });
+
+/** 2026-12-23: a 20-token buy took 4 min 46 s, and a deposit 29 s to be seen, behind cooldowns longer than the limits that caused them. */
+describe("a rate limit costs no more than it has to", () => {
+  const refuse = (headers: Record<string, string> = {}) => {
+    const res = json({ error: "Too many requests" }, 429);
+    for (const [k, v] of Object.entries(headers)) res.headers.set(k, v);
+    return res;
+  };
+  const scanMethods: Record<string, (params: unknown[]) => unknown> = {
+    getTokenAccountsByOwner: () => rpcContext([]),
+    getSignaturesForAddress: () => [],
+  };
+
+  it("requests refused together are one limit: the endpoint is back in a second", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    let limitedNow = true;
+    network(async (host): Promise<Response> => {
+      if (host !== "own.example" || !limitedNow) return json({ jsonrpc: "2.0", id: "1", result: host });
+      await new Promise((r) => setTimeout(r, 800)); // all of them are on their way before the first is refused
+      return refuse();
+    });
+    const d = tieredDriver();
+    const all = Promise.all(Array.from({ length: 5 }, () => rpcAsk(d, "getBalance")));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await all;
+    limitedNow = false;
+    const own = d.rpcPool.status("solana")[0]!;
+    expect([own.consecutiveFailures, own.openUntil, own.rateLimitedUntil]).toEqual([1, null, null]);
+    const again = rpcAsk(d, "getBalance");
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await again).result).toBe("own.example");
+  });
+
+  it("a limit on one method leaves the endpoint's other methods, and the look for deposits, alone", async () => {
+    const calls = network((host, method) => {
+      if (host === "solana.publicnode.com") return json({ error: "Request blocked" }, method === "getTokenAccountsByOwner" ? 403 : 503);
+      return host === "api.mainnet-beta.solana.com" && method === "getTokenAccountsByOwner"
+        ? refuse({ "retry-after": "10", "x-ratelimit-method-remaining": "-3" })
+        : undefined;
+    });
+    const d = tieredDriver();
+    const scan = (method: string) => withRpcPriority(2, () => rpcAsk(d, method));
+    expect((await scan("getTokenAccountsByOwner")).result).toBe("own.example");
+    expect((await scan("getSlot")).result).toBe("api.mainnet-beta.solana.com");
+    expect(d.rpcPool.limitedRecently(2)).toBe(false);
+    // And that method is not asked of it again meanwhile.
+    await scan("getTokenAccountsByOwner");
+    expect(calls.filter((c) => c.host === "api.mainnet-beta.solana.com" && c.method === "getTokenAccountsByOwner")).toHaveLength(1);
+  });
+
+  it("a deposit scan the public nodes refuse waits out two seconds of the own one's limit instead of failing", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    let ownLimited = true;
+    network((host, method, params) => {
+      if (host !== "own.example") return refuse({ "retry-after": "10" });
+      if (ownLimited) return refuse({ "retry-after": "2" });
+      return json({ jsonrpc: "2.0", id: "1", result: scanMethods[method]?.(params) ?? null });
+    });
+    const d = tieredDriver();
+    const limit = rpcAsk(d, "getBalance").catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(300);
+    ownLimited = false;
+    let scanned = false;
+    const scan = d.scanDeposits(addr(1), null, 10n).then(() => (scanned = true));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await scan;
+    expect(scanned).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await limit;
+  });
+
+  it("scans take at most 2 requests a second of the own one, and 600 an hour", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const calls = network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
+    const d = tieredDriver();
+    const own = () => calls.filter((c) => c.host === "own.example");
+    const scans = Promise.all(Array.from({ length: 700 }, () => withRpcPriority(2, () => rpcAsk(d, "getSlot")).catch(() => null)));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const buy = rpcAsk(d, "getBalance");
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await buy).result).toBe("own.example");
+    expect(own().length).toBeLessThanOrEqual(23);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect((await scans).filter((r) => r === null).length).toBe(100);
+    expect(own()).toHaveLength(601);
+  });
+
+  it("sends held up by the endpoint's queue still leave a second apart", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const calls = network();
+    const d = tieredDriver();
+    const all = Promise.all([...Array.from({ length: 8 }, () => rpcAsk(d, "getBalance")), send(d, false), send(d, false)]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await all;
+    const [first, second] = calls.filter((c) => c.method === "sendTransaction").map((c) => c.at);
+    expect(second! - first!).toBeGreaterThanOrEqual(1_000);
+  });
+});
