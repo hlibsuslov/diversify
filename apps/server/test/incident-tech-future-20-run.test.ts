@@ -105,7 +105,7 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
         .map((c) => BigInt(c.amount))
         .reduce((a, b) => a + b, 0n);
     expect(credited()).toBe(DEPOSIT);
-    await new Promise((r) => setTimeout(r, 5));
+    vi.setSystemTime(Date.now() + 5); // the next deposit is later than the run
     app.chains.mock.injectDeposit(w.address, mUSD, 2_000_000n);
     await app.monitor.tick("mock");
     expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);

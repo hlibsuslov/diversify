@@ -1,4 +1,5 @@
 import "./cheap-kdf.ts";
+import "./no-pacing.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
