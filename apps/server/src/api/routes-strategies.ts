@@ -1216,7 +1216,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         const read = (address: string) => {
           if (address === CASH) return CASH;
           if (proposed && !(app.chains.enabled(chain) && app.chains.get(chain).isValidAddress(address)))
-            throw new HttpError(400, "bad_token", `Not a token address on ${CHAINS[chain].name}: ${address}`);
+            throw new HttpError(400, "bad_token", `Invalid token address: ${address}`);
           const token = normalizeAsset(chain, address);
           chainOf.set(token, chain);
           return token;
