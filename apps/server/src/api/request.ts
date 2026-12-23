@@ -1,4 +1,4 @@
-import { type ChainKey, type ErrorAbout, isLookalike, type PlacementMatch } from "@diversify/shared";
+import { type ChainKey, isLookalike } from "@diversify/shared";
 import type { ZodTypeProvider } from "@fastify/type-provider-zod";
 import type {
   FastifyBaseLogger,
@@ -10,6 +10,7 @@ import type {
   RawServerDefault,
 } from "fastify";
 import type { App } from "../app.ts";
+import { HttpError } from "../lib/http-error.ts";
 import { type Principal, SESSION_COOKIE } from "./auth.ts";
 
 /** What every route file needs of a request: who is asking, what they may do, and how to refuse. http.ts puts the routes together. */
@@ -21,22 +22,7 @@ declare module "fastify" {
 }
 
 export type ZodApi = FastifyInstance<RawServerDefault, RawRequestDefaultExpression, RawReplyDefaultExpression, FastifyBaseLogger, ZodTypeProvider>;
-export class HttpError extends Error {
-  status: number;
-  code: string;
-  /** What the caller (a person or an agent) can do about it, when there is something to do. */
-  nextAction: string | null;
-  about: ErrorAbout | null;
-  /** What an ambiguous request may mean (a placement by symbol). */
-  candidates?: PlacementMatch[] | undefined;
-  constructor(status: number, code: string, message: string, nextAction: string | null = null, about: ErrorAbout | null = null) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.nextAction = nextAction;
-    this.about = about;
-  }
-}
+export { HttpError };
 
 /** Nothing new is bought as a known copy of a real token, whoever asks. Selling one stays possible. */
 export function assertNotLookalike(chain: ChainKey, address: string): void {

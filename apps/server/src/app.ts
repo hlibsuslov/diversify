@@ -20,7 +20,7 @@ import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
 import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
-import { signedFreeOf } from "./api/residuals.ts";
+import { signedFreeOf } from "./engine/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositWatch } from "./engine/deposit-watch.ts";
 import type { Pulse } from "./engine/loop.ts";

@@ -19,7 +19,8 @@ import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { walletTurn } from "../lib/wallet-turn.ts";
-import { transferFeeReserve, walletResiduals } from "./residuals.ts";
+import { transferFeeReserve } from "./fee-reserve.ts";
+import { walletResiduals } from "../engine/residuals.ts";
 import { queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
 import { asHttp as convertHttp } from "./convert-preview.ts";
 

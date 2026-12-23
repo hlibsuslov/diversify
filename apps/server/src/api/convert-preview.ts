@@ -25,8 +25,9 @@ import {
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { assertNotLookalike, HttpError } from "./request.ts";
-import { feeReserveOf, signedFreeOf, walletResiduals } from "./residuals.ts";
-import { quoteWithView } from "./routes-trading.ts";
+import { feeReserveOf } from "./fee-reserve.ts";
+import { signedFreeOf, walletResiduals } from "../engine/residuals.ts";
+import { quoteWithView } from "./trade-quote.ts";
 
 /**
  * The plan of a conversion, read-only: for each selected input the quote, price impact, slippage floor, fees (the transfer to the

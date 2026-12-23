@@ -23,7 +23,7 @@ import { BridgeError } from "../engine/bridge.ts";
 import { approveLaneProposal, LaneApprovalError } from "../engine/lane-approval.ts";
 import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
 import { HttpError, requireOwner, type ZodApi } from "./request.ts";
-import { walletResiduals } from "./residuals.ts";
+import { walletResiduals } from "../engine/residuals.ts";
 
 const Id = z.object({ id: z.string().min(1).max(100) });
 

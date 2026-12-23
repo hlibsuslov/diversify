@@ -8,7 +8,8 @@ import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { assertSameMode, walletTurn } from "./funding.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
-import { transferFeeReserve, walletResiduals } from "./residuals.ts";
+import { transferFeeReserve } from "./fee-reserve.ts";
+import { walletResiduals } from "../engine/residuals.ts";
 
 /** How long the owner has to decide: past it the request lapses and the agent asks again with fresh balances. */
 const TTL_MS = 30 * 60_000;

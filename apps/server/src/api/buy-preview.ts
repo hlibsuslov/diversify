@@ -7,7 +7,7 @@ import { usdText } from "../engine/fees.ts";
 import { stockLegWaits } from "../engine/market-hours.ts";
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { quoteWithView } from "./routes-trading.ts";
+import { quoteWithView } from "./trade-quote.ts";
 
 export interface CheckedBuy {
   assetIn: string;

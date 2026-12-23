@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
-import { walletResiduals } from "../../src/api/residuals.ts";
+import { walletResiduals } from "../../src/engine/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { releaseHeldDeposits } from "../../src/engine/lane-holds.ts";
 import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";

@@ -43,7 +43,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./request.ts";
-import { vaultStatus } from "./routes-keys.ts";
+import { vaultStatus } from "./vault-status.ts";
 import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
 import { getBridgeOp, publicBridgeOp } from "../db/bridge-store.ts";
 import { keyBuyLimit } from "../engine/key-buys.ts";

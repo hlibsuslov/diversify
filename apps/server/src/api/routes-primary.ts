@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { PrimaryError, clearPrimary, getPrimary, setPrimary, suggestPrimary } from "../engine/primary-wallet.ts";
 import { HttpError, requireOwner, type ZodApi } from "./request.ts";
-import { walletResiduals } from "./residuals.ts";
+import { walletResiduals } from "../engine/residuals.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
 
