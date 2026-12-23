@@ -1,3 +1,4 @@
+import { BasketInput, StrategyInput } from "@diversify/shared";
 import type { z } from "zod";
 import type { DiversifyClient } from "../client.ts";
 import { safeText } from "../format.ts";
@@ -8,7 +9,7 @@ export interface CaughtWrite {
   path: string;
   body: unknown;
   /** Fields of the target that would change; null when the write is not an edit of something read before. */
-  changes: { field: string; from: unknown; to: unknown }[] | null;
+  changes: { field: string; from: unknown; to: unknown; reset?: boolean }[] | null;
 }
 
 class Caught extends Error {}
@@ -24,6 +25,12 @@ function sorted(v: unknown): unknown {
           .map((k) => [k, sorted(v[k])]),
       )
     : v;
+}
+
+/** A PUT replaces the whole object: an editable field it leaves out goes back to the engine's default, which is a change too. */
+function resetFields(path: string, before: Record<string, unknown>, body: Record<string, unknown>): string[] {
+  const editable = path.startsWith("/api/strategies/") ? StrategyInput.shape : path.startsWith("/api/baskets/") ? BasketInput.shape : {};
+  return Object.keys(editable).filter((field) => before[field] !== undefined && body[field] === undefined);
 }
 
 /**
@@ -52,9 +59,12 @@ export function previewClient(real: DiversifyClient): { api: DiversifyClient; ca
       body,
       changes:
         before && isRecord(body)
-          ? Object.entries(body)
-              .filter(([field, to]) => !same(before[field], to))
-              .map(([field, to]) => ({ field, from: before[field], to }))
+          ? [
+              ...Object.entries(body)
+                .filter(([field, to]) => to !== undefined && !same(before[field], to))
+                .map(([field, to]) => ({ field, from: before[field], to })),
+              ...(method === "PUT" ? resetFields(path, before, body) : []).map((field) => ({ field, from: before[field], to: null, reset: true })),
+            ]
           : null,
     };
     throw new Caught("not sent");
@@ -83,5 +93,5 @@ export function writeText(w: CaughtWrite): string {
   const head = `${w.method} ${safeText(w.path, 300)}`;
   if (w.changes === null) return w.body === undefined ? head : `${head}\n  ${shown(w.body)}`;
   if (w.changes.length === 0) return `${head}\n  nothing would change`;
-  return [head, ...w.changes.map((c) => `  ${c.field}: ${shown(c.from)} -> ${shown(c.to)}`)].join("\n");
+  return [head, ...w.changes.map((c) => `  ${c.field}: ${shown(c.from)} -> ${c.reset ? "the engine's default" : shown(c.to)}`)].join("\n");
 }

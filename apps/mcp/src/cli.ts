@@ -11,6 +11,8 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code !== "EPIPE") throw error;
   process.exit(process.exitCode ?? EXIT.ok);
 });
+// Nobody reads the warnings any more: the command itself, an emergency stop above all, still goes on.
+process.stderr.on("error", () => {});
 process.on("SIGINT", () => process.exit(EXIT.interrupted));
 
 process.exitCode = await runCli(process.argv.slice(2), {

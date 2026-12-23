@@ -44,12 +44,17 @@ export function loadConfig(
   if (!apiKey) {
     throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys. ${keyHint}`, "key");
   }
+  // A header can't carry these, and the error fetch gives for it quotes the key.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+    throw new ConfigError("DIVERSIFY_API_KEY has a line break, a space or another character no key has. Copy the key again, in one piece.", "key");
+  }
   const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`DIVERSIFY_URL is not a valid URL: ${rawUrl}`);
+    // Not repeated: with the two variables swapped it would be the key.
+    throw new ConfigError("DIVERSIFY_URL is not a valid URL. It looks like http://127.0.0.1:8787.");
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new ConfigError(`DIVERSIFY_URL must start with http:// or https://, got ${url.protocol}//`);
@@ -65,10 +70,12 @@ export function isInsecureRemote(baseUrl: string): boolean {
 }
 
 /** The connection was never made, so the request was never sent and nothing can have changed. */
-const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
 function neverSent(error: unknown): boolean {
-  const cause = error instanceof Error ? error.cause : undefined;
-  return typeof cause === "object" && cause !== null && "code" in cause && NOT_SENT.has(String(cause.code));
+  const cause = (error instanceof Error ? error.cause : undefined) as { code?: unknown; syscall?: unknown } | undefined;
+  // An unreachable host can also break a connection that was open: only while connecting is it proof.
+  const unreachable = cause?.code === "EHOSTUNREACH" || cause?.code === "ENETUNREACH";
+  return NOT_SENT.has(String(cause?.code)) || (unreachable && cause?.syscall === "connect");
 }
 
 export type ApiErrorKind = "auth" | "forbidden" | "not_found" | "invalid" | "rejected" | "rate_limited" | "server" | "network" | "timeout" | "protocol";

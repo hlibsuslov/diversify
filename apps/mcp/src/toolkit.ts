@@ -103,6 +103,7 @@ export function errorResult(
     nextAction?: string | null;
     nextRetryAt?: string | null;
     dvfCode?: string | null;
+    sent?: boolean;
   } = {
     code: "error",
   },
@@ -128,6 +129,8 @@ export function errorResult(
         retryable: error.retryable ?? false,
         nextAction: error.nextAction ?? null,
         nextRetryAt: error.nextRetryAt ?? null,
+        // Said only when it is certain: the request never left, so nothing changed.
+        ...(error.sent === false ? { sent: false } : {}),
       },
     },
   };
@@ -146,6 +149,18 @@ export function dvfCodeOf(error: DiversifyApiError): string | null {
 
 export function issuesText(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+}
+
+/** Fields a schema silently left out, at any depth ("gasTopUp.enbled"): a slip there would read as done. */
+export function droppedFields(given: unknown, parsed: unknown, at = ""): string[] {
+  if (Array.isArray(given) && Array.isArray(parsed)) return given.flatMap((v, i) => droppedFields(v, parsed[i], `${at}${at && "."}${i}`));
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(given) || !isObject(parsed)) return [];
+  return Object.keys(given).flatMap((k) => {
+    const path = `${at}${at && "."}${k}`;
+    if (given[k] === undefined) return [];
+    return Object.hasOwn(parsed, k) ? droppedFields(given[k], parsed[k], path) : [path];
+  });
 }
 
 /** Whether a tool's text carries third-party values («…» or an <untrusted-data> block). */
@@ -208,6 +223,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
             nextAction: error.nextAction,
             nextRetryAt: error.nextRetryAt,
             dvfCode: dvfCodeOf(error),
+            sent: error.sent,
           });
         }
         if (error instanceof ToolError) return errorResult(error.message, { code: "invalid_input", nextAction: error.nextAction });

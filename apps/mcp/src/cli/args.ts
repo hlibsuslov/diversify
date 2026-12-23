@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Shape } from "../toolkit.ts";
+import { droppedFields, type Shape } from "../toolkit.ts";
 import { usageError } from "./exit.ts";
 import { optionOf, suggestion } from "./names.ts";
 
@@ -153,8 +153,8 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
     const value = (): string => {
       if (inline !== undefined) return inline;
       const next = words[i + 1];
-      if (next === undefined || next.startsWith("--")) {
-        throw usageError(`${option} needs a value.`, next === undefined ? null : `If the value starts with --, write ${option}=<value>.`);
+      if (next === undefined || next.startsWith("--") || Object.hasOwn(GLOBALS, next)) {
+        throw usageError(`${option} needs a value.`, next === undefined ? null : `If the value starts with a dash, write ${option}=<value>.`);
       }
       i++;
       return next;
@@ -173,7 +173,15 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
           i++;
         } else args[field.name] = true;
       } else if (list) {
-        const raw = await load(value(), field.option);
+        const typed = value();
+        const raw = await load(typed, field.option);
+        // "Yes, enable it" is one text, not two: guessing would send something else than what was typed.
+        if (field.entries!.has("string") && !raw.trimStart().startsWith("[") && /,\s*[^\s,]/.test(raw) && /,[ \t]/.test(raw)) {
+          throw usageError(
+            `${field.option}: a comma followed by a space can be a separator or part of a text.`,
+            `Write a list as a,b or as JSON: ${field.option} '["Yes, do it","No"]'.`,
+          );
+        }
         const parsed = raw.trimStart().startsWith("[")
           ? parseJson(raw, field.option)
           : raw
@@ -206,7 +214,7 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
       base = { ...base, ...parsed };
       continue;
     }
-    if (option in GLOBALS) {
+    if (Object.hasOwn(GLOBALS, option)) {
       if (inline !== undefined) throw usageError(`${option} takes no value.`);
       flags[GLOBALS[option]!] = true;
       continue;
@@ -226,7 +234,11 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
  */
 export function checkArgs(args: Record<string, unknown>, shape: Shape): void {
   const parsed = z.strictObject(shape).safeParse(args);
-  if (parsed.success) return;
+  if (parsed.success) {
+    const dropped = droppedFields(args, parsed.data);
+    if (dropped.length > 0) throw usageError(`unknown field ${dropped.join(", ")}.`, "Nothing was done. diversify commands --json has the schema.");
+    return;
+  }
   const names = Object.keys(shape);
   const lines = parsed.error.issues.map((issue) => {
     if (issue.code === "unrecognized_keys" && issue.path.length === 0) return `unknown argument ${issue.keys.join(", ")}.${suggestion(issue.keys[0]!, names)}`;
