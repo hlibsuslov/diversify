@@ -10,8 +10,6 @@ export interface PortfolioCard {
   valueUsd: number | null;
   pnlUsd: number | null;
   pnlPct: number | null;
-  /** Assets without a price now: they are not in the value. */
-  unpriced: number;
   /** USD bought per day, oldest first, today last. */
   daily: number[];
   /** What is held, largest first; shares of 1. */
@@ -64,7 +62,7 @@ export function portfolioPicture(card: PortfolioCard): Buffer {
   const chartLeft = 760;
   // A long value gets smaller letters instead of running into the chart.
   const size = Math.min(112, (112 * (chartLeft - PAD - 48)) / textWidth(value, 112, "bold"));
-  c.text(card.unpriced ? `Portfolio, ${card.unpriced} without a price` : "Portfolio", PAD, 178, 32, "medium", COLOR.muted);
+  c.text("Portfolio", PAD, 178, 32, "medium", COLOR.muted);
   c.text(value, PAD, 294, size, "bold", COLOR.text);
   if (card.pnlUsd !== null) {
     const pct = card.pnlPct === null ? "" : ` (${signed(card.pnlUsd, `${Math.abs(card.pnlPct).toFixed(1)}%`)})`;

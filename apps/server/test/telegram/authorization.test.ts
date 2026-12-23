@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEvent, Strategy, Wallet } from "@diversify/shared";
-import { analytics } from "../../src/api/routes-strategies.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { CB } from "../../src/notify/telegram-format.ts";
 import { TELEGRAM_KV, TelegramBot, type TgUpdate } from "../../src/notify/telegram.ts";
@@ -456,7 +455,6 @@ describe("no further than a control API key", () => {
         prices: h.app.prices,
         scheduler: h.app.scheduler,
         monitor: h.app.monitor,
-        analytics: (p) => analytics(h.app, "all", p),
       },
       { fetch: h.tg.fetch, minIntervalMs: 0, sleep: async () => undefined },
     );

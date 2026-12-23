@@ -5,7 +5,6 @@ import { Operations } from "./engine/operations.ts";
 import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
-import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";
 import type { Config } from "./config.ts";
 import { dbPath } from "./db/data-files.ts";
@@ -232,7 +231,6 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       scheduler,
       monitor,
       cantSign,
-      analytics: (includePaper) => analytics(app, "all", includePaper),
       books: () => books.last(),
     }),
     async start() {

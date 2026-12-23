@@ -8,13 +8,15 @@ import {
   itemChain,
   NATIVE,
   redactSecrets,
+  rollup,
+  rollupBy,
   transferErrorCode,
   UNKNOWN_ERROR_CODE,
-  type Analytics,
   type BooksReport,
   type BridgeState,
   type ChainKey,
   type DvfCode,
+  type Portfolio,
   type TelegramNotifications,
   type TransferRequest,
 } from "@diversify/shared";
@@ -25,6 +27,7 @@ import { getBridgeOp, moveRetry, type BridgeOpRow } from "../db/bridge-store.ts"
 import { NOT_CONVERSION, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { isClosed } from "../engine/lifecycle.ts";
+import { portfolio } from "../engine/portfolio.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
 import type { Vault } from "../vault/vault.ts";
@@ -43,7 +46,6 @@ import {
   isQuiet,
   needsScreen,
   portfolioScreen,
-  portfolioTotals,
   strategiesScreen,
   strategyScreen,
   wholePortfolioScreen,
@@ -69,8 +71,6 @@ export interface ViewDeps {
   scheduler: BatchScheduler;
   /** Whether the locked vault holds back buys on this chain (app.ts). */
   cantSign?: (chain: ChainKey) => boolean;
-  /** All-time analytics: the portfolio and its picture. */
-  analytics: (includePaper: boolean) => Promise<Analytics>;
   /** The last check of the books and of what is stuck. */
   books?: () => Pick<BooksReport, "mismatches" | "stuck">;
 }
@@ -113,9 +113,10 @@ export class BotViews {
     this.kept.clear();
   }
 
-  private analytics(): Promise<Analytics | null> {
-    const paper = this.isPaperNow();
-    return this.fresh(`analytics:${paper}`, () => withTimeout(this.deps.analytics(paper), SLOW_MS)).catch(() => null);
+  /** The same figures as the panel's portfolio page. Real and test trades are never added up. */
+  private bought(): Promise<Portfolio> {
+    const mode = this.isPaperNow() ? "paper" : "live";
+    return this.fresh(`portfolio:${mode}`, async () => portfolio(this.deps, { mode }));
   }
 
   // ------------------------------------------------------------------ screens
@@ -153,32 +154,42 @@ export class BotViews {
   async wholePortfolio(): Promise<Screen> {
     return wholePortfolioScreen(await this.portfolioView(), this.now());
   }
-  private async portfolioView(): Promise<PortfolioView | null> {
-    const a = await this.analytics();
-    return a && { paper: this.isPaperNow(), feesUsd: a.totals.feesUsd, holdings: holdingsOf(a) };
+  private async portfolioView(): Promise<PortfolioView> {
+    const p = await this.bought();
+    return { paper: p.mode === "paper", total: rollup(p.positions), holdings: holdingsOf(p), skipped: p.skipped };
   }
 
-  /** The picture of the panel; null when the prices can't be read. */
+  /** The picture of the panel; null when it can't be made, because the panel has to work without it. */
   async picture(): Promise<Picture | null> {
-    const a = await this.analytics();
-    if (!a) return null;
-    const holdings = holdingsOf(a);
-    const totals = portfolioTotals(holdings);
-    const worth = totals.valueUsd ?? 0;
-    const byDay = new Map(a.daily.map((d) => [d.day, d.volumeUsd]));
-    const today = this.now().getTime();
+    const view = await this.portfolioView().catch(() => null);
+    if (!view) return null;
+    const { paper, total, holdings } = view;
+    const some = holdings.length > 0;
     const card: PortfolioCard = {
-      paper: this.isPaperNow(),
-      valueUsd: totals.valueUsd,
-      pnlUsd: totals.pnlUsd,
-      pnlPct: totals.pnlPct,
-      unpriced: totals.unpriced,
-      daily: Array.from({ length: PICTURE_DAYS }, (_, i) => byDay.get(new Date(today - (PICTURE_DAYS - 1 - i) * DAY_MS).toISOString().slice(0, 10)) ?? 0),
-      holdings: worth > 0 ? holdings.map((h) => ({ symbol: h.symbol, share: (h.valueUsd ?? 0) / worth })) : [],
+      paper,
+      valueUsd: some ? total.valueUsd : null,
+      pnlUsd: some ? total.pnlUsd : null,
+      pnlPct: total.pnlPct,
+      daily: this.boughtByDay(paper),
+      holdings: total.valueUsd > 0 ? holdings.map((h) => ({ symbol: h.symbol, share: h.valueUsd / total.valueUsd })) : [],
     };
     // To the cent and the tenth of a percent, as it is drawn: a price that moved less is the same picture.
     const drawn = JSON.stringify(card, (key, v: unknown) => (typeof v === "number" ? Number(v.toFixed(key === "share" ? 3 : 2)) : v));
     return { hash: createHash("sha256").update(drawn).digest("hex").slice(0, 24), png: () => portfolioPicture(card) };
+  }
+
+  /** USD bought on each of the last days, today last. */
+  private boughtByDay(paper: boolean): number[] {
+    const today = this.now().getTime();
+    const days = Array.from({ length: PICTURE_DAYS }, (_, i) => new Date(today - (PICTURE_DAYS - 1 - i) * DAY_MS).toISOString().slice(0, 10));
+    const rows = this.deps.store.db
+      .prepare(
+        `SELECT substr(created_at, 1, 10) day, COALESCE(SUM(usd_value), 0) usd FROM executions
+         WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND mode = ? AND created_at >= ? GROUP BY day`,
+      )
+      .all(paper ? "paper" : "live", days[0] ?? "") as { day: string; usd: number }[];
+    const byDay = new Map(rows.map((r) => [r.day, Number(r.usd)]));
+    return days.map((d) => byDay.get(d) ?? 0);
   }
 
   activity(page: number): Screen {
@@ -193,9 +204,9 @@ export class BotViews {
 
   async strategy(s: StrategyRow): Promise<Screen> {
     const { store, scheduler } = this.deps;
-    const [pot, a] = await Promise.all([this.pot(s), this.analytics()]);
+    const [pot, all] = await Promise.all([this.pot(s), this.bought()]);
     const state = scheduler.state(s);
-    const p = a?.strategies.find((x) => x.strategyId === s.id);
+    const own = all.positions.filter((x) => x.strategyId === s.id);
     return strategyScreen(
       {
         id: s.id,
@@ -209,7 +220,8 @@ export class BotViews {
         potEmpty: pot.empty,
         waiting: pot.empty ? null : state.waitingReason,
         next: state.nextRunAt ? new Date(state.nextRunAt) : null,
-        performance: p ? { investedUsd: p.investedUsd, valueUsd: p.currentValueUsd, pnlUsd: p.pnlUsd, pnlPct: p.pnlPct, buys: p.buys } : null,
+        // What it keeps in stablecoins is its money too, but not a buy.
+        performance: own.length ? { ...rollup(own), buys: rollup(own.filter((x) => x.address !== CASH)).buys } : null,
       },
       this.now(),
     );
@@ -268,8 +280,7 @@ export class BotViews {
 
   /** What a day came to, with the all-time result as it is now. */
   async summary(from: Date, to: Date): Promise<DailySummary> {
-    const a = await this.analytics();
-    const { pnlUsd, pnlPct } = portfolioTotals(a ? holdingsOf(a) : []);
+    const { pnlUsd, pnlPct } = rollup((await this.bought()).positions);
     return { ...this.totals(from, to), pnlUsd, pnlPct };
   }
 
@@ -572,21 +583,20 @@ const plannedSince = (from: Date) => new Date(Math.max(0, from.getTime() - PLANN
 
 const basketIds = (s: StrategyRow) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
 
-/** One row per asset over every strategy and chain, the largest first. A basket's token that was never bought is not one. */
-export function holdingsOf(a: Pick<Analytics, "strategies">): Holding[] {
-  const by = new Map<string, Holding>();
-  for (const h of a.strategies.flatMap((s) => s.holdings)) {
-    if (h.acquired === "0" && h.investedUsd === 0) continue;
-    const symbol = truncate(h.symbol ?? `${h.token.slice(0, 6)}…`, 16);
-    const row = by.get(symbol) ?? { symbol, valueUsd: null, paidUsd: 0, unpricedPaidUsd: 0 };
-    if (h.valueUsd === null) row.unpricedPaidUsd += h.investedUsd;
-    else {
-      row.valueUsd = (row.valueUsd ?? 0) + h.valueUsd;
-      row.paidUsd += h.investedUsd;
-    }
-    by.set(symbol, row);
-  }
-  return [...by.values()].sort((x, y) => (y.valueUsd ?? -1) - (x.valueUsd ?? -1) || y.unpricedPaidUsd - x.unpricedPaidUsd);
+/** One row per asset over every strategy and chain, the most valuable first. */
+export function holdingsOf(p: Pick<Portfolio, "assets" | "positions">): Holding[] {
+  const assets = new Map(p.assets.map((a) => [a.id, a]));
+  return rollupBy(p.positions, (x) => x.assetId).map((r) => {
+    const asset = assets.get(r.key);
+    return {
+      symbol: truncate(asset?.symbol ?? r.key, 16),
+      valueUsd: r.valueUsd,
+      putInUsd: r.investedUsd,
+      pnlPct: r.pnlPct,
+      stale: asset?.stale ?? false,
+      sold: r.assets === 0,
+    };
+  });
 }
 
 export const liveTx = (e: ExecutionRow) => (e.txHash && e.mode === "live" ? explorerUrl(e.chain, "tx", e.txHash) : null);

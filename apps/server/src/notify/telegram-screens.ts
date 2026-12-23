@@ -1,4 +1,4 @@
-import type { BooksReport, OwnerQuestion, TelegramNotifications } from "@diversify/shared";
+import type { BooksReport, OwnerQuestion, Rollup, TelegramNotifications } from "@diversify/shared";
 import {
   oneLine,
   capped,
@@ -141,150 +141,104 @@ const localTime = (d: Date) => `<tg-time unix="${Math.floor(d.getTime() / 1000)}
 
 // ------------------------------------------------------------------ portfolio
 
-/** An asset over every strategy and chain. What has no price now is kept apart: it can't be set against what is known. */
+/** An asset over every strategy and chain. Worth less put in is its result, sold parts included. */
 export interface Holding {
   symbol: string;
-  /** null: no part of it has a price now. */
-  valueUsd: number | null;
-  /** Paid for the part that has a price. */
-  paidUsd: number;
-  unpricedPaidUsd: number;
+  valueUsd: number;
+  putInUsd: number;
+  pnlPct: number | null;
+  /** No price is known now: the value rests on the last one that was. */
+  stale: boolean;
+  /** All of it was converted into something else. */
+  sold: boolean;
 }
 export interface PortfolioView {
   paper: boolean;
-  feesUsd: number;
+  total: Pick<Rollup, "valueUsd" | "investedUsd" | "pnlUsd" | "pnlPct" | "feesUsd">;
   holdings: Holding[];
+  /** Buys whose cost is not known at all. */
+  skipped: number;
 }
 const MAX_HOLDINGS = 10;
 /** A rich message holds 500 blocks, and a row is one. */
 const MAX_ROWS = 400;
 const TEXT_MAX = 4096;
 
-const hasUnpriced = (h: Holding) => h.valueUsd === null || h.unpricedPaidUsd > 0;
-const sumOf = (list: Holding[], of: (h: Holding) => number) => list.reduce((sum, h) => sum + of(h), 0);
-const gainPct = (valueUsd: number | null, paidUsd: number) => (valueUsd !== null && paidUsd > 0 ? (valueUsd / paidUsd - 1) * 100 : null);
-
-/** What it is worth and what was paid for exactly that: an asset without a price is in neither, and is counted by itself. */
-export function portfolioTotals(holdings: Holding[]) {
-  const priced = holdings.filter((h) => h.valueUsd !== null);
-  const without = holdings.filter(hasUnpriced);
-  const valueUsd = priced.length ? sumOf(priced, (h) => h.valueUsd ?? 0) : null;
-  const paidUsd = sumOf(priced, (h) => h.paidUsd);
-  return {
-    valueUsd,
-    paidUsd,
-    pnlUsd: valueUsd !== null && paidUsd > 0 ? valueUsd - paidUsd : null,
-    pnlPct: gainPct(valueUsd, paidUsd),
-    unpriced: without.length,
-    unpricedPaidUsd: sumOf(without, (h) => h.unpricedPaidUsd),
-  };
-}
-
-const pctText = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
+const pctText = (pct: number | null) => (pct === null ? "–" : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`);
 const pnlText = (usdValue: number | null, pct: number | null) =>
   usdValue === null ? "n/a" : `${signedUsd(usdValue)}${pct !== null ? ` (${pctText(pct)})` : ""}`;
-const unpricedText = (t: ReturnType<typeof portfolioTotals>) =>
-  t.unpriced ? `No price now for ${plural(t.unpriced, "asset")}, ${usd(t.unpricedPaidUsd)} paid: not counted here.` : "";
+const worthText = (h: Holding) => (h.sold ? "sold" : `${usd(h.valueUsd)}${h.stale ? "*" : ""}`);
+const holdingLine = (h: Holding) => `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc(worthText(h))} · ${esc(pctText(h.pnlPct))}`;
 
-function holdingLine(h: Holding): string {
-  const pct = gainPct(h.valueUsd, h.paidUsd);
-  const known = h.valueUsd === null ? [] : [`${usd(h.valueUsd)}${pct === null ? "" : ` · ${pctText(pct)}`}`];
-  const unknown = hasUnpriced(h) ? [`no price now, ${usd(h.unpricedPaidUsd)} paid`] : [];
-  return `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc([...known, ...unknown].join(" + "))}`;
+/** What the figures rest on when it is not today's prices and known costs. */
+function portfolioNotes(v: PortfolioView): string {
+  const stale = v.holdings.filter((h) => h.stale).length;
+  return [
+    stale ? `* No price now for ${plural(stale, "asset")}: the last known one is used.` : null,
+    v.skipped ? `${plural(v.skipped, "buy")} left out: the cost is not known.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
+
+const totalText = (t: PortfolioView["total"]) =>
+  `Worth <b>${esc(usd(t.valueUsd))}</b> for ${esc(usd(t.investedUsd))} put in\nPnL, all time: <b>${esc(pnlText(t.pnlUsd, t.pnlPct))}</b> · fees ${esc(usd(t.feesUsd))}`;
 
 /** As many of the assets as fit, and how many are left out. */
 function fitHoldings(holdings: Holding[], most: number, max: number, text: (list: string) => string): string {
   for (let shown = Math.min(most, holdings.length); ; shown--) {
     const rest = holdings.slice(shown);
-    const restUsd = portfolioTotals(rest).valueUsd;
-    const more = rest.length ? [`… and ${rest.length} more${restUsd === null ? "" : `, ${esc(usd(restUsd))} together`}`] : [];
+    const more = rest.length ? [`… and ${rest.length} more, ${esc(usd(rest.reduce((sum, h) => sum + h.valueUsd, 0)))} together`] : [];
     const out = text([...holdings.slice(0, shown).map(holdingLine), ...more].join("\n"));
     if (shown === 0 || visibleLength(out) <= max) return out;
   }
 }
 
-const noPrices = (nav: InlineKeyboard): Screen => ({
-  text: join(header("💼", "Portfolio"), "Prices can't be read right now. Try again in a minute."),
-  keyboard: nav,
-});
-
-export function portfolioScreen(v: PortfolioView | null, now: Date): Screen {
-  const nav = [button("Refresh", CB.again(CB.portfolio)), back()];
-  if (!v) return noPrices(keyboard(nav));
-  const totals = portfolioTotals(v.holdings);
-  const worth = `Worth <b>${esc(usd(totals.valueUsd))}</b> for ${esc(usd(totals.paidUsd))} paid
-PnL, all time: <b>${esc(pnlText(totals.pnlUsd, totals.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`;
+export function portfolioScreen(v: PortfolioView, now: Date): Screen {
+  const { length } = v.holdings;
   return {
     freshPicture: true,
     text: fitHoldings(v.holdings, MAX_HOLDINGS, CAPTION_MAX, (list) =>
       join(
         header("💼", "Portfolio", paper(v.paper)),
-        list && worth,
-        totals.unpriced ? `⚠️ ${esc(unpricedText(totals))}` : null,
+        list && totalText(v.total),
         list || "Nothing bought yet.",
+        esc(portfolioNotes(v)),
         footer(`as of ${esc(hhmm(now))}`),
       ),
     ),
-    keyboard: keyboard(v.holdings.length ? [button(v.holdings.length > 1 ? `All ${v.holdings.length} assets` : "In a table", CB.wholePortfolio)] : [], nav),
+    keyboard: keyboard(length ? [button(length > 1 ? `All ${length} assets` : "In a table", CB.wholePortfolio)] : [], [
+      button("Refresh", CB.again(CB.portfolio)),
+      back(),
+    ]),
   };
 }
 
-/** Every asset in one table: what it is worth, what was paid and the result. The rows add up to the first one. */
-export function wholePortfolioScreen(v: PortfolioView | null, now: Date): Screen {
-  const nav = keyboard([button("Refresh", CB.again(CB.wholePortfolio)), back(CB.portfolio, "‹ Portfolio")]);
-  if (!v) return noPrices(nav);
-  const totals = portfolioTotals(v.holdings);
-  const unpriced = unpricedText(totals);
+/** Every asset in one table: what it is worth, what was put in and the result. The rows add up to the total. */
+export function wholePortfolioScreen(v: PortfolioView, now: Date): Screen {
   const row = (cells: RichText[], head = false): RichCell[] =>
     cells.map((text, i) => ({ text, align: i === 0 ? "left" : "right", valign: "middle", ...(head ? { is_header: true as const } : {}) }));
-  const bold = (text: string): RichText => ({ type: "bold", text });
-  const asset = (name: string, h: Pick<Holding, "valueUsd" | "paidUsd" | "unpricedPaidUsd">): RichText[] => {
-    const pct = gainPct(h.valueUsd, h.paidUsd);
-    return [
-      name,
-      h.valueUsd === null ? "no price" : usd(h.valueUsd),
-      usd(h.valueUsd === null ? h.unpricedPaidUsd : h.paidUsd),
-      pct === null ? "–" : pctText(pct),
-    ];
-  };
-  // A part without a price gets a row of its own, so that each row compares like with like.
-  const rows = v.holdings.flatMap((h) => {
-    const name = oneLine(truncate(h.symbol, 16));
-    return [
-      ...(h.valueUsd !== null ? [asset(name, { ...h, unpricedPaidUsd: 0 })] : []),
-      ...(hasUnpriced(h) ? [asset(name, { valueUsd: null, paidUsd: 0, unpricedPaidUsd: h.unpricedPaidUsd })] : []),
-    ];
-  });
-  const left = rows.length - MAX_ROWS;
+  const total = ["Total", usd(v.total.valueUsd), usd(v.total.investedUsd), pctText(v.total.pnlPct)];
+  const rows = v.holdings.slice(0, MAX_ROWS).map((h) => row([oneLine(truncate(h.symbol, 16)), worthText(h), usd(h.putInUsd), pctText(h.pnlPct)]));
+  const left = v.holdings.length - rows.length;
+  const notes = portfolioNotes(v);
   const title = `Portfolio${paper(v.paper)}: ${plural(v.holdings.length, "asset")}`;
-  const foot = `${left > 0 ? `The ${left} smallest are not listed. ` : ""}Fees ${usd(v.feesUsd)} · as of ${hhmm(now)}`;
   return {
     rich: [
       { type: "heading", text: title, size: 3 },
-      ...(unpriced ? [{ type: "paragraph" as const, text: unpriced }] : []),
       {
         type: "table",
         is_compact: true,
         is_striped: true,
-        cells: [
-          row(["Asset", "Worth", "Paid", "Result"], true),
-          row(["Total", usd(totals.valueUsd), usd(totals.paidUsd), totals.pnlPct === null ? "–" : pctText(totals.pnlPct)].map(bold)),
-          ...rows.slice(0, MAX_ROWS).map((r) => row(r)),
-        ],
+        cells: [row(["Asset", "Worth", "Put in", "Result"], true), row(total.map((text): RichText => ({ type: "bold", text }))), ...rows],
       },
-      { type: "footer", text: foot },
+      ...(notes ? [{ type: "paragraph" as const, text: notes }] : []),
+      { type: "footer", text: `${left > 0 ? `The ${left} smallest are not listed. ` : ""}Fees ${usd(v.total.feesUsd)} · as of ${hhmm(now)}` },
     ],
     text: fitHoldings(v.holdings, v.holdings.length, TEXT_MAX, (list) =>
-      join(
-        `<b>💼 ${esc(title)}</b>`,
-        `Worth <b>${esc(usd(totals.valueUsd))}</b> for ${esc(usd(totals.paidUsd))} paid`,
-        esc(unpriced),
-        list,
-        footer(`Fees ${esc(usd(v.feesUsd))} · as of ${esc(hhmm(now))}`),
-      ),
+      join(`<b>💼 ${esc(title)}</b>`, totalText(v.total), list, esc(notes), footer(`as of ${esc(hhmm(now))}`)),
     ),
-    keyboard: nav,
+    keyboard: keyboard([button("Refresh", CB.again(CB.wholePortfolio)), back(CB.portfolio, "‹ Portfolio")]),
   };
 }
 
@@ -456,7 +410,8 @@ export interface StrategyView extends StrategyItem {
   potEmpty: boolean;
   waiting: string | null;
   next: Date | null;
-  performance: { investedUsd: number; valueUsd: number | null; pnlUsd: number | null; pnlPct: number | null; buys: number } | null;
+  /** Null when it has bought nothing. */
+  performance: Pick<Rollup, "investedUsd" | "valueUsd" | "pnlUsd" | "pnlPct" | "buys"> | null;
 }
 
 export function strategyScreen(s: StrategyView, now: Date): Screen {
@@ -471,8 +426,8 @@ export function strategyScreen(s: StrategyView, now: Date): Screen {
       ]
         .filter(Boolean)
         .join("\n"),
-      p && p.buys > 0
-        ? `Worth <b>${esc(usd(p.valueUsd))}</b> for ${esc(usd(p.investedUsd))} paid\nPnL: <b>${esc(pnlText(p.pnlUsd, p.pnlPct))}</b> · ${plural(p.buys, "buy")}`
+      p
+        ? `Worth <b>${esc(usd(p.valueUsd))}</b> for ${esc(usd(p.investedUsd))} put in\nPnL: <b>${esc(pnlText(p.pnlUsd, p.pnlPct))}</b> · ${plural(p.buys, "buy")}`
         : null,
       footer(`as of ${esc(hhmm(now))}`),
     ),

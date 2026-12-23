@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildServer } from "../../src/api/http.ts";
-import { analytics } from "../../src/api/routes-strategies.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { TELEGRAM_KV, TelegramBot, type TelegramConfig, type TelegramOptions, type TgUpdate } from "../../src/notify/telegram.ts";
@@ -175,7 +174,6 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
         prices: app.prices,
         scheduler: app.scheduler,
         monitor: app.monitor,
-        analytics: (p) => analytics(app, "all", p),
         books: () => ({ mismatches: [], stuck: [], ...app.store.getKv<object>("test.books") }),
       },
       { fetch: tg.fetch, minIntervalMs: 0, burstMs: 60_000, sleep: async (ms) => void sleeps.push(ms), ...extra },

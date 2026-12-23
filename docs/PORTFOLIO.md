@@ -21,7 +21,8 @@ Code: `packages/shared/src/portfolio.ts` (the model, pure), `apps/server/src/eng
 | What is the yearly return? | Money-weighted return (XIRR) | next, 1 |
 | Was buying in parts worth it? | The same money put in on the first day, against what happened | next, 2 |
 | Do I keep to the plan? | Money put in by month | next, 3 |
-| Can an agent see it? | An MCP tool and the Telegram bot on the same model | next, 4 |
+| Can I see it in Telegram? | The bot: worth, put in and profit, and a table of every asset | done |
+| Can an agent see it? | An MCP tool on the same model | next, 4 |
 
 XIRR waits until there are some months of buys: over a few weeks a yearly rate is noise.
 
