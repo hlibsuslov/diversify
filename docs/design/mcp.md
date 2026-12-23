@@ -11,7 +11,8 @@ Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older
   (`serveStdio`: the client's first message picks one). `test/protocol.test.ts` starts the real process and speaks each.
 - **An unknown argument is refused, never dropped.** An agent that passed `enabled: true` to `create_strategy` used to be told the
   strategy was created and could believe it was on. The tool checks its own arguments (`defineTool`), not the SDK: the answer then has
-  a code and the next step. `tools/list` says `additionalProperties: false`. Unknown fields inside a nested object are still dropped.
+  a code and the next step. `tools/list` says `additionalProperties: false`. The same goes for a field
+  inside a nested object (`gasTopUp.enbled`), though the listed schema does not say so there.
 - v2 answers a call of a hidden or unknown tool with a JSON-RPC error (`-32602`), where v1 gave a result with `isError`.
 - The newer version keeps no session state and has servers hand out handles that the client passes back as arguments. The
   preview's confirmation and the idempotency key work that way already, so sending does not depend on the protocol version.

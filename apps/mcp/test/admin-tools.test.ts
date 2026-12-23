@@ -223,6 +223,13 @@ describe("strategies", () => {
     expect(calls).toEqual([]);
   });
 
+  it("a slip inside a nested object is refused by name", async () => {
+    const { api, calls } = fakeApi({});
+    const result = await tool("update_settings").call({ gasTopUp: { enbled: true } }, createToolContext(api));
+    expect(textOf(result)).toContain("unknown field gasTopUp.enbled");
+    expect(calls).toEqual([]);
+  });
+
   it("update_strategy replaces nested objects whole and validates the result", async () => {
     const { api, calls } = fakeApi({ "GET /api/strategies/s1": { body: strategyFixture() }, "PUT /api/strategies/s1": { body: strategyFixture() } });
     const ctx = createToolContext(api);

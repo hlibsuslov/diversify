@@ -197,6 +197,13 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
             : "Fix the arguments as listed and call again.",
         });
       }
+      const dropped = droppedFields(rawArgs ?? {}, parsed.data);
+      if (dropped.length > 0) {
+        return errorResult(`Invalid arguments: unknown field ${dropped.join(", ")}`, {
+          code: "invalid_arguments",
+          nextAction: "Nothing was done. Fix or leave out the fields named and call again.",
+        });
+      }
       try {
         const out = await def.run(parsed.data, ctx);
         const data = carriesUntrusted(out.text) ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
