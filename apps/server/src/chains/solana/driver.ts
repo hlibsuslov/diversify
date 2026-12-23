@@ -2485,11 +2485,14 @@ const OWN_SEND_MAX_WAIT_MS = 4_000;
 /** An urgent request that would queue longer than this for the own endpoint goes to a public one that is ready. */
 const OWN_QUEUE_MAX_MS = 1_000;
 /**
- * How long one endpoint is given when a healthy one can still be asked, well within RPC_TIMEOUT_MS: an endpoint that hangs would
- * otherwise take the whole request with it. Lists, whole transactions, batches and simulations are given longer.
+ * How long one endpoint is given when another is ready to take over, well within RPC_TIMEOUT_MS: an endpoint that hangs would
+ * otherwise take the whole request with it. Lists, whole transactions, batches and simulations are given longer, and a cut one of
+ * those is not held against the node: they may only be slow.
  */
 const ATTEMPT_MS = 5_000;
 const HEAVY_ATTEMPT_MS = 12_000;
+/** An attempt is cut only while this much of the request's time would be left: room for a slow node's whole answer at the next one. */
+const SLOW_ANSWER_MS = 16_000;
 const HEAVY_METHODS = new Set([
   "getTokenAccountsByOwner",
   "getSignaturesForAddress",
@@ -2713,6 +2716,7 @@ export class RpcPool {
   readonly transport = (async (config: Parameters<RpcTransport>[0]) => {
     const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
     const priority = currentRpcPriority();
+    const started = Date.now();
     // How a send to a list of both kinds is routed: see spill().
     const send = this.tiered && method === "sendTransaction" ? (skipsPreflight(config.payload) ? "resend" : "first") : null;
     let last: unknown = null;
@@ -2749,11 +2753,14 @@ export class RpcPool {
         if (send !== null && endpoint.own) await this.sendSlot(endpoint);
         await this.pace(endpoint, priority);
         noteWait("rpcWait", Date.now() - queued);
-        const healthyLeft = tryOrder.slice(at + 1).some((j) => this.endpoints[j]!.breaker.canTry(Date.now()));
-        const answer = await this.ask(endpoint, method, config, {
-          limitMs: HEAVY_METHODS.has(method) ? HEAVY_ATTEMPT_MS : ATTEMPT_MS,
-          cut: healthyLeft,
+        const heavy = HEAVY_METHODS.has(method);
+        const limitMs = heavy ? HEAVY_ATTEMPT_MS : ATTEMPT_MS;
+        const nextReady = tryOrder.slice(at + 1).some((j) => {
+          const next = this.endpoints[j]!;
+          return next.breaker.canTry(Date.now()) && next.cooldownUntil <= Date.now();
         });
+        const cut = nextReady && RPC_TIMEOUT_MS - (Date.now() - started) - limitMs >= SLOW_ANSWER_MS;
+        const answer = await this.ask(endpoint, method, config, { limitMs, cut, heavy });
         if (answer.kind === "ok") return answer.res;
         if (answer.kind === "refused") refused = answer.res;
         else if (answer.kind === "forbidden") forbidden = answer.err;
@@ -2794,13 +2801,14 @@ export class RpcPool {
 
   /**
    * One paced request to one endpoint; what it says about the endpoint's health is kept. With `attempt`, the endpoint is given
-   * `limitMs` (`cut` ends it then, for the next one), and a request that ended before that is not held against it.
+   * `limitMs` (`cut` ends it then, for the next one), and neither a request that ended before that nor a cut `heavy` one is held
+   * against it.
    */
   private async ask(
     endpoint: Endpoint,
     method: string,
     config: Parameters<RpcTransport>[0],
-    attempt?: { limitMs: number; cut: boolean },
+    attempt?: { limitMs: number; cut: boolean; heavy: boolean },
   ): Promise<{ kind: "ok"; res: unknown } | { kind: "refused"; res: unknown } | { kind: "forbidden"; err: unknown } | { kind: "failed"; err: unknown }> {
     const started = Date.now();
     const limit = attempt?.cut ? AbortSignal.timeout(attempt.limitMs) : null;
@@ -2825,6 +2833,7 @@ export class RpcPool {
       return { kind: "ok", res };
     } catch (err) {
       if (attempt && config.signal?.aborted && Date.now() - started < attempt.limitMs) return { kind: "failed", err };
+      if (attempt?.heavy && limit?.aborted && !config.signal?.aborted) return { kind: "failed", err };
       const n = normalizeError(err);
       if (n.code === "RPC_FORBIDDEN") {
         // Not a wait: this endpoint won't serve this method. Marked, never repeated there for a while; the next one is asked.

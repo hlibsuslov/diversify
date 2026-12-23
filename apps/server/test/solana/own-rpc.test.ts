@@ -317,6 +317,26 @@ describe("sends with an own endpoint", () => {
     expect(Math.max(...done)).toBeLessThanOrEqual(4_000);
   });
 
+  it("a first send falls back to the own one when no public node answers, however long the own queue", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
+    const d = tieredDriver();
+    const all = Promise.all(Array.from({ length: 8 }, () => send(d, false)));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await all).map((r) => r.result)).toEqual(Array(8).fill("own.example"));
+  });
+
+  it("other requests are not held to the sends' pace", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network();
+    const d = tieredDriver();
+    void send(d, false);
+    let res: unknown = null;
+    void rpcAsk(d, "getBalance").then((r) => (res = r.result));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(res).toBe("own.example");
+  });
+
   it("a resend goes to the own one when no public node answers", async () => {
     const d = tieredDriver();
     network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
@@ -334,7 +354,31 @@ describe("an endpoint that hangs", () => {
     void rpcAsk(d, method, [], AbortSignal.timeout(30_000)).then((r) => (res = r.result));
     await vi.advanceTimersByTimeAsync(15_000);
     expect(res).not.toBeNull();
-    expect(d.rpcPool.status("solana")[0]!.consecutiveFailures).toBe(1);
+    // A heavy method may just be slow there: cutting it says nothing about the node.
+    expect(d.rpcPool.status("solana")[0]!.consecutiveFailures).toBe(method === "getSignaturesForAddress" ? 0 : 1);
+  });
+
+  it("does not fail a heavy method that every node is slow to answer, nor mark those nodes as failed", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    fakeAbortTimeouts();
+    network(
+      (_host, _m, _p, signal) =>
+        new Promise((resolve, reject) => {
+          setTimeout(() => resolve(json({ jsonrpc: "2.0", id: "1", result: "slow" })), 15_000);
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+    );
+    const d = tieredDriver();
+    for (let i = 0; i < 8; i++) {
+      let res: unknown = null;
+      void rpcAsk(d, "getSignaturesForAddress", [], AbortSignal.timeout(30_000)).then(
+        (r) => (res = r.result),
+        (err: unknown) => (res = err),
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(res).toBe("slow");
+    }
+    expect(d.rpcPool.status("solana").map((s) => s.consecutiveFailures)).toEqual([0, 0, 0]);
   });
 
   it("does not cut off a slow node that is the only one left", async () => {

@@ -236,7 +236,8 @@ second; helius.dev/docs/billing/rate-limits, 2026-12-23):
 
 - The own endpoint is asked at most every 110 ms from the start; an urgent request that would queue over 1 s goes to a ready public node.
 - First sends (preflight on) take the own endpoint's send room, 1.1 s apart, waiting at most 4 s; resends go to the public nodes.
-- An endpoint that does not answer is left for a healthy one after 5 s (12 s for lists, whole transactions, batches and simulations).
+- An endpoint that does not answer is left for a ready one after 5 s (12 s for lists, whole transactions, batches and simulations),
+  while 16 s of the request remain for the next; a cut one of the slower methods is not counted against it.
 
 On a simulated clock: an idle engine with three wallets sends the own one 0 requests an hour (about 3,600 go to the public ones);
 150 urgent requests after a rate limit take 2.8 s (16.4 s before the spill to public nodes), `test/solana/own-rpc.test.ts`. A 20-token
