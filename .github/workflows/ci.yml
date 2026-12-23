@@ -209,13 +209,16 @@ jobs:
   # What `tested` looks for: a pull request's run (GitHub's merge of the branch into main) passed on this tree.
   passed:
     needs: [lint, server, coverage, web, e2e, docker]
-    # Named one by one: `tested` is skipped on a pull request, and a plain success() counts that against every job behind it.
-    if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' && !contains(needs.*.result, 'failure')
-      && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    # Not success(): `tested` is skipped on a pull request, and that counts against every job behind it. The first step looks itself.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
       - id: tree
         env:
           GH_TOKEN: ${{ github.token }}

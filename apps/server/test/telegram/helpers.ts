@@ -1,3 +1,4 @@
+import "../cheap-kdf.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +92,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
   const dir = mkdtempSync(join(tmpdir(), "diversify-tg-"));
   const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" });
   const app = await createApp(config);
+  app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   const server = await buildServer(app);
   const tg = fakeTelegram();
   const sleeps: number[] = [];

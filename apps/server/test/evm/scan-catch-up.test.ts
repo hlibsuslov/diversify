@@ -14,6 +14,7 @@ import { loadConfig } from "../../src/config.ts";
 import { insertBridgeOp } from "../../src/db/bridge-store.ts";
 import { addScanGap, openMoveOn, scanGaps, takeFromScanGap } from "../../src/engine/scan-gaps.ts";
 import { pickUpMissed, switchOn } from "../../src/engine/switch-on.ts";
+import { shortWaits } from "../short-waits.ts";
 import { fakeChain } from "./fake-chain.ts";
 import { HttpFailure, RpcError, startFakeRpc } from "./fake-rpc.ts";
 import type { FakeRpc, RpcHandler } from "./fake-rpc.ts";
@@ -211,12 +212,14 @@ async function outage(blocks: bigint, meanwhile: () => void = () => undefined) {
 }
 
 beforeEach(() => {
+  shortWaits();
   world = { head: 101_000_000n, mute: new Set(), forgetful: new Set(), usdc: 0n, keepsState: 128n, transfers: [], spent: [], coin: new Map([[1n, E18]]) };
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await server?.close();
   app?.stop();
   rmSync(dir, { recursive: true, force: true });
