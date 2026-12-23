@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Strategy } from "@diversify/shared";
 import { MOCK_NATIVE_PRICE_USD } from "../src/chains/mock/driver.ts";
+import { fastClock } from "./fast-clock.ts";
 import {
   mUSD,
   DEPOSIT,
@@ -246,6 +247,7 @@ describe("gas status under a slow or failing RPC", () => {
     expect(failed.body).toMatchObject({ error: "balances_unavailable" });
 
     vi.spyOn(app.chains.mock, "estimateSwapFee").mockImplementation(() => new Promise(() => {}));
+    fastClock({ now: Date.now() });
     const started = Date.now();
     const slow = await call<{ native: string; swapFee: { economy: string | null }; runway: number | null }>("GET", `/api/wallets/${w.id}/gas`);
     expect(slow.status).toBe(200);
@@ -276,6 +278,8 @@ describe("coverage benchmark", () => {
     expect(first.sampled).toBe(8);
     for (const s of first.bySize) expect(Object.values(s.counts).reduce((a, b) => a + b, 0)).toBe(8);
     expect(first.errors).toBe(0);
+    // The reports are listed by when they finished: two runs can finish within one step of the clock.
+    vi.setSystemTime(Date.now() + 1_000);
     const again = await runOnce({ chain: "mock", sample: 8, sizesUsd: [1, 10] });
     expect(again.usable.map((u) => u.token).sort()).toEqual(first.usable.map((u) => u.token).sort());
     const reports = (await call<Report[]>("GET", "/api/benchmarks/mock")).body;

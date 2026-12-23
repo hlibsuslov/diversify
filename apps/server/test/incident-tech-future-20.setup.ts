@@ -1,3 +1,4 @@
+import "./cheap-kdf.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +171,7 @@ beforeEach(async () => {
   vi.setSystemTime(SESSION);
   dir = mkdtempSync(join(tmpdir(), "diversify-incident-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   server = await buildServer(app);
   // Solana-like fees: a buy costs a tiny share of a few dollars, so 20 legs of $0.19 are within a 1% fee limit.
   app.chains.mock.feeDivisor = 1_000n;

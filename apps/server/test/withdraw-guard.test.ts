@@ -1,3 +1,4 @@
+import "./cheap-kdf.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +94,7 @@ const live = () => app.store.updateSettings({ tradingMode: "live" });
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-withdraw-guard-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   server = await buildServer(app);
   vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
   await setup();
