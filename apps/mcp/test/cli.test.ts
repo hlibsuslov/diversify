@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { CLOSE_CONFIRMATION } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
@@ -304,6 +306,55 @@ describe("consent", () => {
   });
 });
 
+describe("what the review of PR 1 found", () => {
+  const lost = (method: string) => async (url: string | URL | Request, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === method)
+      throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+    const body = String(url).endsWith("/api/whoami") ? whoami("admin").body : [basketFixture];
+    return new Response(JSON.stringify(body));
+  };
+  it("a change whose answer was lost is 1; a stop may be repeated, so it is 75", async () => {
+    const patch = { fetch: lost("PATCH") as unknown as typeof fetch };
+    const on = await cli(["set-strategy-enabled", "--strategy-id", "s1", "--enabled", "--yes", "--json"], {}, patch);
+    expect(on.code).toBe(1);
+    expect(JSON.parse(on.err).error).toMatchObject({ retryable: false, nextAction: expect.stringMatching(/may have gone through/) });
+    expect((await cli(["set-strategy-enabled", "--strategy-id", "s1", "--no-enabled"], {}, patch)).code).toBe(75);
+    expect((await cli(["emergency-stop", "--reason", "x"], {}, { fetch: lost("POST") as unknown as typeof fetch })).code).toBe(75);
+    expect((await cli(["update-basket", "--basket-id", "b1", "--name", "N", "--yes"], {}, { fetch: lost("PUT") as unknown as typeof fetch })).code).toBe(1);
+    // Never connected: nothing happened, so it may be repeated.
+    expect((await cli(["update-basket", "--basket-id", "b1", "--name", "N", "--yes"], {}, { fetch: refused as typeof fetch })).code).toBe(75);
+  });
+  it("a broken key is code 4 before any request, and no part of it is shown", async () => {
+    const r = await cli(["get-overview"], {}, { env: { DIVERSIFY_API_KEY: "acr_FIRST\nSECONDHALF" } });
+    expect(r).toMatchObject({ code: 4, calls: [] });
+    expect(r.err).not.toMatch(/FIRST|SECONDHALF/);
+    expect((await cli(["get-overview"], {}, { env: { DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "acr_SWAPPED" } })).err).not.toContain("SWAPPED");
+    expect((await cli(["acr_PASTED"])).err).not.toContain("PASTED");
+  });
+  it("a slip inside an object is refused, not dropped", async () => {
+    const r = await cli(["update-settings", "--gas-top-up", '{"enbled":true}', "--yes"]);
+    expect(r).toMatchObject({ code: 2, calls: [] });
+    expect(r.err).toContain("gasTopUp.enbled");
+  });
+  it("a text with a comma is not cut in two", async () => {
+    const ask = ["ask-owner", "--question", "q?", "--dry-run", "--json"];
+    expect((await cli([...ask, "--options", "Yes, enable it", "--options", "No"])).code).toBe(2);
+    expect(JSON.parse((await cli([...ask, "--options", '["Yes, enable it","No"]'])).out).request.body.options).toEqual(["Yes, enable it", "No"]);
+  });
+  it("shows a field that an edit puts back to its default", async () => {
+    const r = await cli(["update-strategy", "--strategy-id", "s1", "--rebalance", "weights", "--dry-run"], {
+      "GET /api/strategies/s1": { body: strategyFixture() },
+    });
+    expect(r.out).toContain('rebalance: "drift" -> "weights"');
+    expect(r.out).toContain("catchUpBps: 10000 -> the engine's default");
+  });
+  it("reads no option from Object's own names, and no value from a short option", async () => {
+    expect((await cli(["get-overview", "toString"])).code).toBe(2);
+    expect((await cli(["emergency-stop", "--reason", "-y"])).code).toBe(2);
+    expect((await cli(["get-overview", "--dry-run"])).code).toBe(2);
+  });
+});
+
 describe("answers", () => {
   it("the emergency stop works with a control key, no terminal and no question", async () => {
     const r = await cli(["emergency-stop", "--reason", "strange buys"], {
@@ -361,6 +412,24 @@ describe("answers", () => {
 
 describe("the command itself", () => {
   const entry = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  it("stops buying even when nobody reads its warnings", async () => {
+    const posts: string[] = [];
+    const engine = createServer((req, res) => {
+      if (req.method === "POST") posts.push(req.url ?? "");
+      res.end(JSON.stringify(req.url === "/api/whoami" ? whoami("control").body : {}));
+    });
+    await new Promise<void>((done) => engine.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(engine.address() as AddressInfo).port}`;
+    // The former names print a warning first.
+    const child = spawn(process.execPath, [entry, "emergency-stop", "--reason", "x"], {
+      env: { PATH: process.env.PATH, ACCRUE_URL: url, ACCRUE_API_KEY: "k" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    child.stderr.destroy();
+    const code = await new Promise((done) => child.on("exit", done));
+    engine.close();
+    expect({ code, posts }).toEqual({ code: 0, posts: ["/api/settings/kill-switch"] });
+  });
   it("keeps stdout for data and stderr for errors", () => {
     const run = spawnSync(process.execPath, [entry, "get-overview"], { encoding: "utf8", env: { PATH: process.env.PATH } });
     expect(run).toMatchObject({ status: 4, stdout: "" });

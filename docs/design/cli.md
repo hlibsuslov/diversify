@@ -56,12 +56,14 @@ They follow the error's `kind` and `retryable`, never its text. Two rules matter
 - An unanswered question about the key's scope is not "a read key": the command goes on and the server decides.
 - **A write whose answer was lost is 1, not 75**: it may have gone through, and a script that repeats on 75 would do it twice. When the
   connection was never made (refused, unknown host) nothing was sent, so that is 75. The MCP tools now make the same distinction.
+  Only what does no harm twice (`emergency-stop`, switching off, a read) answers 75 after a lost answer: an edit repeated by a script
+  could undo what the owner changed in between.
 
 ## Reading the line
 
 Options come from the tool's input schema: `--percent-bps` for `percentBps`. Switches take no value and have a `--no-` form. A list of
-plain values is comma-separated, repeated, or a JSON array (needed when a value holds a comma). Objects are JSON, `@file` or `-` for
-stdin. `--args` takes everything as one object; a single option wins over it. Unknown options are refused, with up to three
+plain values is comma-separated, repeated, or a JSON array. "Yes, do it" is refused as ambiguous: a text with a comma goes in JSON. Objects are JSON, `@file` or `-` for
+stdin. `--args` takes everything as one object; a single option wins over it. Unknown options, and unknown fields inside an object, are refused, with up to three
 suggestions; a suggestion is never run. A value typed in the wrong place is not repeated in the error: it may be a secret.
 
 ## Deviations

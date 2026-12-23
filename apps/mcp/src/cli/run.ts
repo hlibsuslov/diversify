@@ -4,7 +4,7 @@ import { readScope } from "../scope.ts";
 import { allowedFor, createToolContext, createTools, type Tool } from "../tools.ts";
 import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources } from "./args.ts";
 import { consentFor, phraseGiven } from "./consent.ts";
-import { CliError, EXIT, exitCodeOf, usageError, type ErrorInfo } from "./exit.ts";
+import { CliError, EXIT, exitCodeOf, outcomeUnknown, usageError, type ErrorInfo } from "./exit.ts";
 import { commandHelp, commandList, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { commandOf, findTool, suggestion } from "./names.ts";
 import { previewClient, writeText, type CaughtWrite } from "./preview.ts";
@@ -65,7 +65,8 @@ function known(typed: string, tools: Tool[]): Tool {
   const tool = findTool(tools, typed);
   if (tool) return tool;
   const names = [...tools.map((t) => commandOf(t.name)), ...OWN_COMMANDS];
-  throw usageError(`No command "${typed.slice(0, 60)}".${suggestion(typed, names)}`, "diversify commands lists them all.");
+  // What was typed is not repeated: it may be a key pasted in the wrong place.
+  throw usageError(`No such command.${suggestion(typed, names)}`, "diversify commands lists them all.");
 }
 
 /** Runs the tool up to its write and returns that write, or null when it would send none. */
@@ -77,10 +78,17 @@ async function preview(tool: Tool, args: Record<string, unknown>, c: ClientConfi
   return write;
 }
 
-function failure(result: Awaited<ReturnType<Tool["call"]>>): CliError {
+/** `repeatable`: see exitCodeOf. */
+function failure(result: Awaited<ReturnType<Tool["call"]>>, repeatable = true): CliError {
   const info = (result.structuredContent as { error: ErrorInfo }).error;
+  if (!repeatable && outcomeUnknown(info)) {
+    const nextAction = "It may have gone through. Read the state before repeating it.";
+    const error = new CliError(EXIT.failed, info.code, info.message);
+    Object.assign(error.info, info, { retryable: false, nextAction });
+    return error;
+  }
   const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-  const error = new CliError(exitCodeOf(info), info.code, text);
+  const error = new CliError(exitCodeOf(info, repeatable), info.code, text);
   Object.assign(error.info, info);
   return error;
 }
@@ -93,6 +101,7 @@ async function runTool(tool: Tool, words: readonly string[], io: CliIo, onJson: 
     return EXIT.ok;
   }
   if (flags.full) throw usageError("--full goes with help.");
+  if (flags.dryRun && tool.annotations.readOnlyHint) throw usageError("--dry-run is for commands that change something; this one only reads.");
   // The CLI's consent below stands for the tool's own "confirm: true".
   if (fieldsOf(tool.inputSchema).some(isAutoConfirm) && args.confirm === undefined) args.confirm = true;
   checkArgs(args, tool.inputSchema);
@@ -114,7 +123,7 @@ async function runTool(tool: Tool, words: readonly string[], io: CliIo, onJson: 
   }
 
   const c = config(io);
-  if (flags.dryRun && !tool.annotations.readOnlyHint) {
+  if (flags.dryRun) {
     const write = await preview(tool, args, c, io);
     if (flags.json) printJson(io, { dryRun: true, request: write });
     else io.out(write ? `Not sent (--dry-run):\n${writeText(write)}\n` : "Nothing would be sent.\n");
@@ -141,7 +150,7 @@ async function runTool(tool: Tool, words: readonly string[], io: CliIo, onJson: 
   }
 
   const result = await tool.call(args, createToolContext(api));
-  if (result.isError) throw failure(result);
+  if (result.isError) throw failure(result, consent === "none");
   if (flags.json) printJson(io, result.structuredContent);
   else io.out(`${result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")}\n`);
   return EXIT.ok;

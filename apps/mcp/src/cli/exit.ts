@@ -21,14 +21,23 @@ export interface ErrorInfo {
   retryable: boolean;
   message: string;
   nextAction: string | null;
+  /** False: the request surely never left. */
+  sent?: boolean;
   [key: string]: unknown;
 }
 
-/** By the kind of failure and whether repeating helps, never by the text. */
-export function exitCodeOf(error: Pick<ErrorInfo, "kind" | "retryable">): number {
+/** The answer was lost, so the change may have been made. */
+export const outcomeUnknown = (error: Pick<ErrorInfo, "kind" | "sent">): boolean =>
+  error.sent !== false && ["timeout", "network", "server"].includes(error.kind);
+
+/**
+ * By the kind of failure and whether repeating helps, never by the text. `repeatable`: sending the command twice does no harm (a read,
+ * a stop). Another change is not repeated blindly when its answer was lost: the owner may have changed the same thing in between.
+ */
+export function exitCodeOf(error: Pick<ErrorInfo, "kind" | "retryable" | "sent">, repeatable = true): number {
   if (error.kind === "auth" || error.kind === "forbidden") return EXIT.access;
   if (error.kind === "invalid_arguments" || error.kind === "invalid_input" || error.kind === "invalid") return EXIT.usage;
-  // A write that may have gone through is not retryable, so it never answers 75: a script must not send it twice.
+  if (!repeatable && outcomeUnknown(error)) return EXIT.failed;
   if (error.retryable) return EXIT.retry;
   return EXIT.failed;
 }
