@@ -128,6 +128,12 @@ export class DiversifyApiError extends Error {
   }
 }
 
+/** Who asks, as the engine reads it. */
+export const requestHeaders = (c: ClientConfig): Record<string, string> => ({
+  ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : c.session ? { cookie: `diversify_session=${c.session}` } : {}),
+  ...(c.userAgent && { "user-agent": c.userAgent }),
+});
+
 /** The same refusal in the words of whoever is signed in: an owner has no key to check and no scope to widen. */
 function forCredential(err: DiversifyApiError, credential: Credential, raw: string, baseUrl: string): DiversifyApiError {
   const body = serverBody(raw);
@@ -245,11 +251,6 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
 
 export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (...args) => fetch(...args)): DiversifyClient {
   const credential: Credential = config.apiKey ? "key" : config.session ? "session" : "none";
-  const signedAs: Record<string, string> = config.apiKey
-    ? { authorization: `Bearer ${config.apiKey}` }
-    : config.session
-      ? { cookie: `diversify_session=${config.session}` }
-      : {};
 
   async function request<S extends z.ZodType>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
@@ -264,7 +265,7 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     }
     const timeoutMs = opts.timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const label = `${method} ${path}`;
-    const headers: Record<string, string> = { accept: "application/json", ...signedAs, ...(config.userAgent && { "user-agent": config.userAgent }) };
+    const headers: Record<string, string> = { accept: "application/json", ...requestHeaders(config) };
     // Fastify rejects a JSON content type with an empty body, so writes always send an object.
     const hasBody = method === "POST" || method === "PATCH" || method === "PUT" || body !== undefined;
     if (hasBody) headers["content-type"] = "application/json";

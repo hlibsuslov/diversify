@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // `diversify`: the same tools as the MCP server, as shell commands (docs/design/cli.md).
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { configFiles } from "./cli/config-files.ts";
 import { EXIT } from "./cli/exit.ts";
-import { runCli } from "./cli/run.ts";
+import { runCli, type CliIo } from "./cli/run.ts";
 
 function deviceName(): string {
   try {
@@ -31,7 +31,8 @@ function readHidden(question: string): Promise<string | null> {
       done(value);
     };
     const onData = (chunk: Buffer) => {
-      for (const c of chunk.toString("utf8")) {
+      // Arrows and the like come as several characters: none of them belongs to a password.
+      for (const c of chunk.toString("utf8").replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O.|.)?/g, "")) {
         if (c === "\r" || c === "\n") return finish(typed);
         if (c === "\u0003") {
           stdin.setRawMode(false);
@@ -58,7 +59,7 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 process.stderr.on("error", () => {});
 process.on("SIGINT", () => process.exit(EXIT.interrupted));
 
-process.exitCode = await runCli(process.argv.slice(2), {
+const io: CliIo = {
   env: process.env,
   out: (s) => process.stdout.write(s),
   err: (s) => process.stderr.write(s),
@@ -66,7 +67,20 @@ process.exitCode = await runCli(process.argv.slice(2), {
   canAsk: process.stdin.isTTY === true && process.stderr.isTTY === true,
   askSecret: readHidden,
   files: configFiles(process.env),
-  saveFile: (path, content) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }),
+  newFile: (path) => {
+    const fd = openSync(path, "wx", 0o600);
+    return {
+      save: (content) => {
+        writeFileSync(fd, content);
+        closeSync(fd);
+      },
+      discard: () => {
+        closeSync(fd);
+        unlinkSync(path);
+      },
+    };
+  },
+  inIsTerminal: process.stdin.isTTY === true,
   deviceName: deviceName(),
   wait: (ms) => sleep(ms),
   readFile: (path) => readFileSync(path, "utf8"),
@@ -81,4 +95,6 @@ process.exitCode = await runCli(process.argv.slice(2), {
       lines.close();
     }
   },
-});
+};
+
+process.exitCode = await runCli(process.argv.slice(2), io);

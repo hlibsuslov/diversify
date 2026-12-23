@@ -61,6 +61,8 @@ export interface ToolDef<S extends Shape> {
   annotations: ToolAnnotations;
   /** Default: "read" for a read-only tool, else "admin". */
   scope?: Scope;
+  /** For a person or a program, never a model: no note about others' text is added to the answer. */
+  forPeople?: boolean;
   run(args: z.output<z.ZodObject<S>>, ctx: ToolContext): Promise<ToolOutput>;
 }
 
@@ -238,8 +240,9 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
       }
       try {
         const out = await def.run(parsed.data, ctx);
-        const data = carriesUntrusted(out.text) ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
-        return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: data };
+        const marked = !def.forPeople && carriesUntrusted(out.text);
+        const data = marked ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
+        return { content: [{ type: "text", text: marked ? withUntrustedNote(out.text) : out.text }], structuredContent: data };
       } catch (error) {
         if (error instanceof DiversifyApiError) {
           // A write that can't be repeated safely (it may have gone through before the answer was lost) is never "retry it":

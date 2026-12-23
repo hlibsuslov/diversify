@@ -13,6 +13,7 @@ import {
   PricingPolicyApply,
   RepairRequest,
   RpcTestRequest,
+  Sources,
   SourcesPatch,
   TelegramPatch,
   TelegramSetup,
@@ -42,6 +43,7 @@ import {
   type ToolContext,
 } from "../toolkit.ts";
 import type { Consent } from "./consent.ts";
+import { jsonText } from "./exit.ts";
 
 /**
  * Everything the owner can do in the panel that no API key may: the CLI's own commands, for a terminal signed in with `diversify login`.
@@ -56,6 +58,12 @@ export interface OwnerExtras {
   secrets: readonly string[];
   /** Which of them this call needs up front. Others are asked for only when the server says so. */
   needs: (args: Record<string, unknown>) => readonly string[];
+  /** New passwords: typed twice. */
+  twice: readonly string[];
+  /** Texts that may come from a file (@file) or stdin (-). */
+  files: readonly string[];
+  /** Repeating it makes another one, so a lost answer is not "try later". */
+  adds: boolean;
   /** The answer is itself a secret: shown once, and not kept on the screen by the interactive mode. */
   reveals: boolean;
   /** Words to type instead of a plain yes. */
@@ -85,11 +93,16 @@ interface Spec<S extends Shape> {
   levels?: readonly Consent[];
   secrets?: readonly (keyof S & string)[];
   needs?: OwnerExtras["needs"];
+  twice?: readonly string[];
+  files?: readonly (keyof S & string)[];
+  adds?: boolean;
   reveals?: boolean;
   phrase?: OwnerExtras["phrase"];
   body?: (args: z.output<z.ZodObject<S>>, ctx: ToolContext) => unknown;
   /** Said instead of the answer, where the answer says less. */
   done?: string;
+  /** The answer as text, where the common form would spoil it. */
+  say?: (answer: unknown) => string;
 }
 
 const MAX_ROWS = 50;
@@ -135,11 +148,15 @@ function command<S extends Shape>(spec: Spec<S>): Command {
     title: spec.title,
     description: spec.about ?? `${spec.title}.`,
     inputSchema: input,
+    forPeople: true,
     annotations: method === "GET" ? READ_ONLY : levels.includes("spend") ? SPENDS : CHANGES,
     scope: "full",
     async run(args, ctx) {
       const answer = await send(ctx.api, await build(args, ctx));
-      return { text: spec.done ?? valueText(answer).trim(), data: Array.isArray(answer) ? { items: answer } : ((answer ?? {}) as Record<string, unknown>) };
+      return {
+        text: spec.done ?? spec.say?.(answer) ?? valueText(answer).trim(),
+        data: Array.isArray(answer) ? { items: answer } : ((answer ?? {}) as Record<string, unknown>),
+      };
     },
   });
   return {
@@ -150,6 +167,9 @@ function command<S extends Shape>(spec: Spec<S>): Command {
       levels,
       secrets,
       needs: spec.needs ?? (() => secrets.filter((s) => !input[s]!.safeParse(undefined).success)),
+      twice: spec.twice ?? [],
+      files: spec.files ?? [],
+      adds: spec.adds ?? false,
       reveals: spec.reveals ?? false,
       phrase: spec.phrase ?? null,
       preview: async (args, ctx) => {
@@ -178,6 +198,8 @@ export function send(api: DiversifyClient, r: Request): Promise<unknown> {
   }
 }
 
+/** What Circle's bridge moves: its own USDC, 6 decimals on every chain it serves (packages/shared/src/crosschain.ts). */
+const USDC = { symbol: "USDC", decimals: 6 };
 const secret = (what: string, min = 1) => z.string().min(min).describe(what);
 const password = secret("The master password.");
 const passwordIfAsked = password.optional();
@@ -223,6 +245,7 @@ export function ownerCommands(): Command[] {
       route: "POST /api/vault/init",
       input: { password: newPassword },
       secrets: ["password"],
+      twice: ["password"],
       done: "The vault is ready.",
     }),
     command({
@@ -231,6 +254,7 @@ export function ownerCommands(): Command[] {
       route: "POST /api/vault/password",
       input: { current: password, next: newPassword },
       secrets: ["current", "next"],
+      twice: ["next"],
       done: "The master password is changed.",
     }),
     command({
@@ -270,6 +294,8 @@ export function ownerCommands(): Command[] {
       name: "backup_vault",
       title: "Encrypted backup of the vault",
       about: "Encrypted backup of the vault, useless without the master password. Save it with --out <file>.",
+      // As JSON in every form: a shortened one could never be restored.
+      say: (answer) => jsonText(answer),
       route: "POST /api/vault/backup",
       input: { password },
       secrets: ["password"],
@@ -525,8 +551,10 @@ export function ownerCommands(): Command[] {
       title: "Plan a transfer of USDC to another network",
       about: "Plan a transfer of USDC between two of your wallets on different networks. Nothing moves until approve-bridge.",
       route: "POST /api/crosschain/bridges",
-      input: BridgeOpCreate.shape,
+      input: { ...BridgeOpCreate.shape, ...amountFields },
       consent: "none",
+      adds: true,
+      body: ({ amount, amountBaseUnits, ...a }) => ({ ...a, amount: toBaseUnits({ amount, amountBaseUnits }, USDC, "USDC") }),
     }),
     command({
       name: "approve_bridge",
@@ -563,9 +591,13 @@ export function ownerCommands(): Command[] {
       title: "Say how a stuck transfer ended",
       about: "Say how a stuck transfer ended, after checking it on an explorer. The books follow what you say.",
       route: "POST /api/crosschain/bridges/:id/resolve",
-      input: { id: idField("Transfer"), ...BridgeOpResolve.omit({ confirm: true }).shape },
+      input: { id: idField("Transfer"), ...BridgeOpResolve.omit({ confirm: true }).shape, ...amountFields },
       consent: "spend",
-      body: ({ id: _, ...a }) => ({ ...a, confirm: true }),
+      body: ({ id: _, amount, amountBaseUnits, ...a }) => ({
+        ...a,
+        ...((amount ?? amountBaseUnits) !== undefined && { amount: toBaseUnits({ amount, amountBaseUnits }, USDC, "USDC") }),
+        confirm: true,
+      }),
     }),
     command({
       name: "repair_books",
@@ -625,15 +657,18 @@ export function ownerCommands(): Command[] {
       input: { kind: z.enum(["evm", "solana"]).describe("Its network."), address: addressField.describe("Its address."), password: passwordIfAsked },
       secrets: ["password"],
       consent: "none",
+      // Its line breaks are part of what is signed.
+      say: (answer) => (answer as { message: string }).message.replace(/[^\P{C}\n]/gu, ""),
     }),
     command({
       name: "add_sign_in_wallet",
       title: "Add a sign-in wallet: its signature",
       route: "POST /api/auth/link/verify",
+      files: ["message"],
       input: {
         kind: z.enum(["evm", "solana"]).describe("Its network."),
         address: addressField.describe("Its address."),
-        message: z.string().describe("The text from step 1, unchanged: --message @file."),
+        message: z.string().describe("The text from step 1, unchanged and with its line breaks: --message @file."),
         signature: z.string().describe("The wallet's signature of it."),
       },
     }),
@@ -722,10 +757,28 @@ export function ownerCommands(): Command[] {
       name: "update_sources",
       title: "RPC nodes, explorers and checkers",
       route: "PATCH /api/settings/sources",
+      about:
+        "RPC nodes, explorers and checkers. A network you leave out keeps what it has; an empty list takes it back to the default. An address with a key goes in from a file: --rpc @file.",
       input: SourcesPatch.shape,
+      // The engine replaces each part whole, so what is not named here is sent back as it was.
+      body: async (a, ctx) => {
+        const { sources } = await ctx.api.get("/api/settings", z.object({ sources: Sources }));
+        return {
+          ...a,
+          ...(a.rpc && { rpc: { ...sources.rpc, ...a.rpc } }),
+          ...(a.explorers && { explorers: { ...sources.explorers, ...a.explorers } }),
+        };
+      },
       done: "Saved.",
     }),
-    command({ name: "test_rpc", title: "Test an RPC node", route: "POST /api/settings/sources/rpc-test", input: RpcTestRequest.shape, consent: "none" }),
+    command({
+      name: "test_rpc",
+      title: "Test an RPC node",
+      route: "POST /api/settings/sources/rpc-test",
+      input: { chain: RpcTestRequest.shape.chain, url: RpcTestRequest.shape.url.describe("The node's address; it may hold a key.") },
+      secrets: ["url"],
+      consent: "none",
+    }),
 
     // ---------- assets ----------
     command({ name: "get_watchlist", title: "Watched tokens", route: "GET /api/watchlist" }),
@@ -808,13 +861,14 @@ export function apiCommand(): Command {
     title: "Any request to the engine's API",
     description: "Any request to the engine's API: diversify api GET /api/overview. A GET runs at once; anything else asks first.",
     inputSchema: input,
+    forPeople: true,
     annotations: SPENDS,
     scope: "read",
     async run(args, ctx) {
       const r = build(args);
       const query = r.query && Object.keys(r.query).length ? `?${new URLSearchParams(r.query)}` : "";
       const answer = await send(ctx.api, r.method === "GET" ? r : { ...r, path: r.path + query, query: undefined });
-      return { text: JSON.stringify(answer, null, 2), data: Array.isArray(answer) ? { items: answer } : ((answer ?? {}) as Record<string, unknown>) };
+      return { text: jsonText(answer, 2), data: Array.isArray(answer) ? { items: answer } : ((answer ?? {}) as Record<string, unknown>) };
     },
   });
   return {
@@ -825,6 +879,9 @@ export function apiCommand(): Command {
       consent: (a) => ((a.method ?? "GET") === "GET" ? "none" : "spend"),
       secrets: [],
       needs: () => [],
+      twice: [],
+      files: [],
+      adds: true,
       reveals: false,
       phrase: null,
       preview: async (a) => build(a),

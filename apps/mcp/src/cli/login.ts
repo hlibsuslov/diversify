@@ -1,6 +1,7 @@
 import { DeviceLoginResult, DeviceLoginStarted, Whoami } from "@diversify/shared";
 import { cliUserAgent, createClient, DiversifyApiError } from "../client.ts";
-import { saveCredential, type ConfigFiles } from "./credentials.ts";
+import { z } from "zod";
+import { checkWritable, saveCredential, savedSession, type ConfigFiles } from "./credentials.ts";
 import { CliError, EXIT } from "./exit.ts";
 
 export interface PanelLogin {
@@ -23,6 +24,11 @@ export async function loginInPanel(o: {
   cancelled?: () => boolean;
 }): Promise<{ address: string; expiresAt: string }> {
   const api = createClient({ baseUrl: o.baseUrl, userAgent: cliUserAgent() }, o.fetch);
+  checkWritable(o.files);
+  const end = (session: string) =>
+    createClient({ baseUrl: o.baseUrl, session, userAgent: cliUserAgent() }, o.fetch)
+      .post("/api/auth/logout", {}, z.unknown())
+      .catch(() => {});
   let started: DeviceLoginStarted;
   try {
     started = await api.post("/api/auth/device/start", { name: o.name.slice(0, 100) }, DeviceLoginStarted);
@@ -38,6 +44,7 @@ export async function loginInPanel(o: {
   }
   o.show({ userCode: started.userCode, url: `${o.baseUrl}/settings/account#terminal=${started.userCode}` });
   const until = Date.parse(started.expiresAt);
+  let lost = false;
   while (Date.now() < until) {
     await o.wait(started.intervalSeconds * 1000);
     if (o.cancelled?.()) throw new CliError(EXIT.interrupted, "cancelled", "Sign-in cancelled.");
@@ -46,16 +53,32 @@ export async function loginInPanel(o: {
       answer = await api.post("/api/auth/device/token", { deviceCode: started.deviceCode }, DeviceLoginResult);
     } catch (error) {
       // The engine restarting or a slow answer: ask again until the code expires.
-      if (error instanceof DiversifyApiError && error.retryable) continue;
+      if (error instanceof DiversifyApiError && error.retryable) {
+        lost ||= error.sent !== false;
+        continue;
+      }
       throw error;
     }
     if (answer.status === "approved") {
-      saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt });
+      const former = savedSession(o.files, o.baseUrl);
+      try {
+        saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt });
+      } catch (error) {
+        await end(answer.token);
+        throw error;
+      }
+      // The one it replaces would stay open with nobody to end it.
+      if (former) await end(former);
       return { address: answer.address, expiresAt: answer.expiresAt };
     }
     if (answer.status === "expired") break;
   }
-  throw new CliError(EXIT.access, "login_expired", "The code expired before it was confirmed.", "Run diversify login again.");
+  throw new CliError(
+    EXIT.access,
+    "login_expired",
+    lost ? "The code is no longer valid. If you confirmed it, its session is open and the answer was lost." : "The code expired before it was confirmed.",
+    lost ? "End it in the panel (Settings > Account), then sign in again." : "Run diversify login again.",
+  );
 }
 
 /** Signs this terminal in with an API key: checked with the engine before it is saved. */

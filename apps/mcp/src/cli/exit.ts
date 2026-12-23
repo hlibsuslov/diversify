@@ -42,6 +42,13 @@ export function exitCodeOf(error: Pick<ErrorInfo, "kind" | "retryable" | "sent">
   return EXIT.failed;
 }
 
+/** JSON for a terminal: still the same JSON, with nothing in it that could move the cursor or turn the text around. */
+export const jsonText = (value: unknown, indent?: number): string =>
+  JSON.stringify(value, null, indent).replace(
+    /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 /** Stops the command with its exit code and the same error object MCP gives. */
 export class CliError extends Error {
   readonly exit: number;

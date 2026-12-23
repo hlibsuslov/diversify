@@ -1,3 +1,4 @@
+import { redactRpcUrl } from "@diversify/shared";
 import { z } from "zod";
 import { droppedFields, type Shape } from "../toolkit.ts";
 import { usageError } from "./exit.ts";
@@ -114,6 +115,27 @@ export interface ParsedArgs {
   args: Record<string, unknown>;
 }
 
+const SECRET = /password|mnemonic|private_?key|bot_?token|secret|^current$|^next$|^keys$/i;
+/** Whether JSON names a secret anywhere in it, by the names the engine's routes use. */
+export const holdsSecret = (v: unknown): boolean =>
+  typeof v === "object" && v !== null && Object.entries(v).some(([k, x]) => (SECRET.test(k) && x !== null && x !== "") || holdsSecret(x));
+/** The same with every secret covered, for the screen. */
+export const covered = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(covered)
+    : typeof v === "object" && v !== null
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET.test(k) && x !== null ? "(hidden)" : k === "rpc" ? rpcHosts(x) : covered(x)]))
+      : v;
+/** RPC addresses often hold a provider's key. */
+const rpcHosts = (v: unknown): unknown =>
+  typeof v === "string"
+    ? redactRpcUrl(v)
+    : Array.isArray(v)
+      ? v.map(rpcHosts)
+      : typeof v === "object" && v !== null
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rpcHosts(x)]))
+        : v;
+
 const secretTyped = (option: string) =>
   usageError(
     `${option} is a secret, so it is not taken from the command line: it would stay in the shell's history.`,
@@ -121,7 +143,13 @@ const secretTyped = (option: string) =>
   );
 
 /** The words after a command, read by the tool's own input schema. Values are checked by the schema afterwards (checkArgs). */
-export async function parseArgs(words: readonly string[], shape: Shape, sources: ArgSources, secrets: readonly string[] = []): Promise<ParsedArgs> {
+export async function parseArgs(
+  words: readonly string[],
+  shape: Shape,
+  sources: ArgSources,
+  special: { secrets?: readonly string[]; files?: readonly string[] } = {},
+): Promise<ParsedArgs> {
+  const { secrets = [], files = [] } = special;
   const fields = fieldsOf(shape);
   const byOption = new Map<string, Field>();
   for (const f of fields) {
@@ -134,6 +162,11 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
   let base: Record<string, unknown> = {};
   let stdinUsed = false;
 
+  /** JSON typed on the line may hold anything but a secret. */
+  const noSecretIn = (raw: string, value: unknown, option: string) => {
+    if (raw !== "-" && !raw.startsWith("@") && holdsSecret(value)) throw secretTyped(option);
+    return value;
+  };
   const load = async (value: string, option: string): Promise<string> => {
     if (value === "-") {
       if (stdinUsed) throw usageError("Only one option can read stdin (-).");
@@ -144,7 +177,8 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
     try {
       return sources.readFile(value.slice(1));
     } catch {
-      throw usageError(`${option}: cannot read the file ${value.slice(1)}.`);
+      // For a secret the name may be the secret itself, typed after a stray "@".
+      throw usageError(`${option}: cannot read the file${secrets.some((s) => option === `--${optionOf(s)}`) ? "" : ` ${value.slice(1)}`}.`);
     }
   };
 
@@ -178,6 +212,8 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
         // On the command line it would stay in the shell's history and in the list of processes.
         if (typed !== "-" && !typed.startsWith("@")) throw secretTyped(field.option);
         args[field.name] = (await load(typed, field.option)).replace(/\r?\n$/, "");
+      } else if (files.includes(field.name)) {
+        args[field.name] = await load(value(), field.option);
       } else if (field.types.size === 1 && field.types.has("boolean")) {
         const next = words[i + 1];
         if (inline !== undefined) args[field.name] = plain(inline, field.types);
@@ -207,7 +243,7 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
         const raw = value();
         // A field that also takes a plain word ("auto") keeps it as it is.
         const isWord = !/^[@[{-]/.test(raw) && (field.words.includes(raw) || (raw !== "null" && field.types.has("string")));
-        args[field.name] = isWord ? raw : parseJson(await load(raw, field.option), field.option);
+        args[field.name] = isWord ? raw : noSecretIn(raw, parseJson(await load(raw, field.option), field.option), field.option);
       } else args[field.name] = plain(value(), field.types);
       continue;
     }
@@ -227,6 +263,7 @@ export async function parseArgs(words: readonly string[], shape: Shape, sources:
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw usageError("--args takes a JSON object.");
       const shown = typed !== "-" && !typed.startsWith("@") && secrets.find((s) => Object.hasOwn(parsed, s));
       if (shown) throw secretTyped(`--${optionOf(shown)}`);
+      noSecretIn(typed, parsed, "--args");
       base = { ...base, ...parsed };
       continue;
     }

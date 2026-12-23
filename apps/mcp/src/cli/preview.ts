@@ -86,7 +86,7 @@ export function previewClient(real: DiversifyClient): { api: DiversifyClient; ca
   };
 }
 
-const shown = (v: unknown): string => (v === undefined ? "not set" : safeText(JSON.stringify(v), 400));
+const shown = (v: unknown): string => (v === undefined ? "not set" : safeText(JSON.stringify(v), 100_000));
 
 /** The write for a person: what changes, was -> will be, or the request itself. */
 export function writeText(w: CaughtWrite): string {

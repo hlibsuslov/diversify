@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { Whoami } from "@diversify/shared";
+import { redactRpcUrl, Whoami } from "@diversify/shared";
 import type { z } from "zod";
 import { createClient, type DiversifyClient } from "../client.ts";
 import { allowedFor, createToolContext } from "../tools.ts";
 import type { Tool } from "../toolkit.ts";
-import { fieldsOf } from "./args.ts";
+import { covered, fieldsOf } from "./args.ts";
 import { consentFor, phraseFor, type Consent } from "./consent.ts";
 import type { Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, outcomeUnknown, type ErrorInfo } from "./exit.ts";
@@ -80,8 +80,9 @@ export async function previewOf(command: Command, args: Record<string, unknown>,
   const phrase = phraseFor(command, args);
   if (phrase) args = { ...args, [phrase.field]: phrase.words };
   if (command.owner) {
-    const { method, path, body } = await command.owner.preview(args, createToolContext(api));
-    return method === "GET" ? null : { method, path, body, changes: null };
+    const { method, path, query, body } = await command.owner.preview(args, createToolContext(api));
+    if (method === "GET") return null;
+    return { method, path: query && Object.keys(query).length > 0 ? `${path}?${new URLSearchParams(query)}` : path, body: covered(body), changes: null };
   }
   const preview = previewClient(api);
   const result = await command.call(args, createToolContext(preview.api));
@@ -113,6 +114,24 @@ export function secretLabel(command: Command, field: string): string {
   return LABELS[field] ?? fieldsOf(command.inputSchema).find((f) => f.name === field)?.description ?? field;
 }
 
+/** Addresses of RPC nodes often hold a provider's key: a terminal's log and an agent's context see only where they point. */
+function redacted(result: ToolResult): ToolResult {
+  const url = (s: string) => s.replace(/\b(?:https?|wss?):\/\/[^\s"',)]+/g, redactRpcUrl);
+  const deep = (v: unknown): unknown =>
+    typeof v === "string"
+      ? url(v)
+      : Array.isArray(v)
+        ? v.map(deep)
+        : typeof v === "object" && v !== null
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]))
+          : v;
+  return {
+    ...result,
+    content: result.content.map((part) => (part.type === "text" ? { ...part, text: url(part.text) } : part)),
+    structuredContent: deep(result.structuredContent) as Record<string, unknown>,
+  };
+}
+
 export interface Performed {
   result: ToolResult;
   /** The arguments without the secrets, for the screen and the history. */
@@ -132,6 +151,8 @@ export async function perform(
   const secrets = command.owner?.secrets ?? [];
   const shown = Object.fromEntries(Object.entries(given).filter(([k]) => !secrets.includes(k)));
   const args = { ...given };
+  // Chosen here, so that a lost answer can be asked for again: the engine does the same key once.
+  if ("idempotencyKey" in command.inputSchema && args.idempotencyKey === undefined) args.idempotencyKey = randomUUID();
   const level = consentFor(command, args);
   const phrase = phraseFor(command, args);
   const spoken = phrase !== null && args[phrase.field] === phrase.words;
@@ -174,12 +195,13 @@ export async function perform(
   const ask = async (field: string) => {
     const value = await o.person!.secret(secretLabel(command, field));
     if (value === null || value === "") throw new CliError(EXIT.consent, "owner_consent_required", "Nothing was changed.");
+    // A slip in a password nobody can see would lock its owner out: a new one is typed twice.
+    if (command.owner?.twice.includes(field) && (await o.person!.secret(`${secretLabel(command, field)}, once more`)) !== value)
+      throw new CliError(EXIT.usage, "passwords_differ", "The two are not the same. Nothing was changed.");
     args[field] = value;
   };
   for (const field of missing()) await ask(field);
 
-  // Chosen here, so that a lost answer can be asked for again: the engine does the same key once.
-  if ("idempotencyKey" in command.inputSchema && args.idempotencyKey === undefined) args.idempotencyKey = randomUUID();
   const ctx = createToolContext(api);
   let result = await command.call(args, ctx);
   // Some changes need the master password only sometimes (raising a limit, ending a newer sign-in): the server says when.
@@ -188,6 +210,6 @@ export async function perform(
     await ask("password");
     result = await command.call(args, ctx);
   }
-  if (result.isError) throw failure(result, level === "none", args.idempotencyKey);
-  return { result, shown };
+  if (result.isError) throw failure(result, level === "none" && !command.owner?.adds, args.idempotencyKey);
+  return { result: ["get_settings", "update_sources"].includes(command.name) ? redacted(result) : result, shown };
 }

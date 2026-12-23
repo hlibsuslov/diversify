@@ -71,7 +71,8 @@ async function cli(argv: string[], routes: Parameters<typeof fakeApi>[0] = {}, o
     ask: async () => answers.shift() ?? "",
     askSecret: async () => secrets.shift() ?? null,
     files: signedIn(),
-    saveFile: () => {},
+    inIsTerminal: answers.length + secrets.length > 0,
+    newFile: () => ({ save: () => {}, discard: () => {} }),
     deviceName: "me@laptop",
     wait: async () => {},
     readFile: () => {
@@ -116,7 +117,7 @@ describe("signing in", () => {
       { files },
     );
     expect(r.code).toBe(4);
-    expect(files.all).toEqual({});
+    expect(JSON.parse(files.all["credentials.json"]!).engines).toEqual({});
   });
   it("with an API key: typed when asked, checked first, never taken as an option", async () => {
     const files = memory();
@@ -324,13 +325,141 @@ describe("any request", () => {
   });
 });
 
+describe("what the review of the sign-in found", () => {
+  it("an empty key is refused, never replaced by the owner's sign-in", async () => {
+    for (const env of [{ DIVERSIFY_API_KEY: "" }, { DIVERSIFY_API_KEY: "  " }, { ACCRUE_API_KEY: "" }]) {
+      const r = await cli(["status"], { "GET /api/whoami": owner() }, { env });
+      expect(r).toMatchObject({ code: 4, calls: [] });
+    }
+  });
+  it("api: a secret goes in from a file only, and is never shown", async () => {
+    const body = JSON.stringify({ deep: [{ password: PASSWORD }] });
+    for (const typed of [
+      ["--body", body],
+      ["--args", JSON.stringify({ body: { password: PASSWORD } })],
+    ])
+      expect(await cli(["api", "POST", "/api/vault/unlock", ...typed, "--yes"], {})).toMatchObject({ code: 2, calls: [] });
+    const dry = await cli(["api", "POST", "/api/vault/unlock?a=1", "--body", "@f", "--dry-run"], {}, { readFile: () => body });
+    expect(dry.out).toContain("(hidden)");
+    expect(dry.out).toContain("?a=1");
+  });
+  it("a new password is typed twice, and two different ones change nothing", async () => {
+    const routes = { "GET /api/whoami": owner(), "POST /api/vault/password": { body: { ok: true } } };
+    const slip = await cli(["change-master-password"], routes, { answers: ["yes"], secrets: ["old-password-1", PASSWORD, `${PASSWORD}x`] });
+    expect(slip).toMatchObject({ code: 2, writes: [] });
+    const good = await cli(["change-master-password"], routes, { answers: ["yes"], secrets: ["old-password-1", PASSWORD, PASSWORD] });
+    expect(good.writes[0]!.body).toEqual({ current: "old-password-1", next: PASSWORD });
+  });
+  it("logout and status take no address: they would act on another engine", async () => {
+    for (const name of ["logout", "status"]) expect(await cli([name, "--url", "http://x.test"], {})).toMatchObject({ code: 2, calls: [] });
+  });
+  it("update-sources keeps the networks it was not told about, and shows no provider's key", async () => {
+    const sources = {
+      explorers: {},
+      checkers: { disabled: [], custom: [] },
+      aiAssistant: { target: "chatgpt", customTemplate: null },
+      rpc: { ethereum: ["https://eth.example/v2/K3Y"] },
+    };
+    const routes = {
+      "GET /api/whoami": owner(),
+      "GET /api/settings": { body: { sources } },
+      "PATCH /api/settings/sources": (c: { body: unknown }) => ({ body: { sources: c.body } }),
+    };
+    const argv = ["update-sources", "--rpc", '{"solana":["https://sol.example/K3Y"]}'];
+    const r = await cli([...argv, "--yes", "--json"], routes);
+    expect(r.writes[0]!.body).toEqual({ rpc: { ethereum: ["https://eth.example/v2/K3Y"], solana: ["https://sol.example/K3Y"] } });
+    const dry = await cli([...argv, "--dry-run"], routes);
+    expect(r.out + dry.out).toContain("https://eth.example/***");
+    expect(r.out + r.err + dry.out).not.toContain("K3Y");
+  });
+  it("the text a new sign-in wallet signs keeps its lines both ways", async () => {
+    const message = "Sign in\nNonce: 1\n";
+    const who = { "GET /api/whoami": owner() };
+    const wallet_ = ["--kind", "evm", "--address", TO];
+    const text = await cli(["request-sign-in-wallet", ...wallet_], {
+      ...who,
+      "POST /api/auth/link/challenge": { body: { message, nonce: "1", expiresAt: "" } },
+    });
+    expect(text.out).toBe(`${message}\n`);
+    const add = await cli(
+      ["add-sign-in-wallet", ...wallet_, "--message", "@m", "--signature", "0x1", "--yes"],
+      { ...who, "POST /api/auth/link/verify": { body: {} } },
+      { readFile: () => message },
+    );
+    expect(add.writes[0]!.body).toMatchObject({ message });
+  });
+  it("a backup is saved and printed exactly as the engine gave it", async () => {
+    const backup = { v: 1, wallets: [{ label: "\u00abОсновний\u00bb" }] };
+    const routes = { "GET /api/whoami": owner(), "POST /api/vault/backup": { body: backup } };
+    const r = await cli(["backup-vault"], routes, { secrets: [PASSWORD] });
+    expect(JSON.parse(r.out)).toEqual(backup);
+    const get = await cli(["api", "GET", "/api/baskets"], { "GET /api/baskets": { body: [backup] } });
+    expect(JSON.parse(get.out)).toEqual([backup]);
+  });
+  it("USDC between networks is given in USDC", async () => {
+    const plan = ["create-bridge", "--source-wallet-id", "w1", "--dest-wallet-id", "w2", "--amount", "100"];
+    const r = await cli(plan, { "GET /api/whoami": owner(), "POST /api/crosschain/bridges": { body: {} } });
+    expect(r.writes[0]!.body).toMatchObject({ amount: "100000000" });
+  });
+  it("signing in again ends the former session; a folder that can't be written is noticed first", async () => {
+    const approved = { status: "approved", token: "new-session", address: "0xowner", expiresAt: "2026-12-24T10:00:00Z" };
+    const routes = {
+      "POST /api/auth/device/start": { body: { deviceCode: "d".repeat(43), userCode: "BCDF-GHJK", expiresAt: "2999-01-01T00:00:00Z", intervalSeconds: 2 } },
+      "POST /api/auth/device/token": { body: approved },
+      "POST /api/auth/logout": { body: { ok: true } },
+    };
+    const r = await cli(["login", "--panel"], routes);
+    expect(r.calls.at(-1)).toMatchObject({ path: "/api/auth/logout", headers: { cookie: `diversify_session=${TOKEN}` } });
+    const locked = {
+      read: () => null,
+      write: () => {
+        throw Object.assign(new Error("no"), { code: "EROFS" });
+      },
+    };
+    expect(await cli(["login", "--panel"], routes, { files: locked })).toMatchObject({ code: 2, calls: [] });
+  });
+  it("words of an engine nobody trusts yet move no cursor", async () => {
+    const r = await cli(["get-overview"], { "GET /api/overview": { status: 400, body: { error: "x", message: "a\u001b[2Jb\u009b" } } });
+    expect(r.err).not.toMatch(/[\u001b\u009b]/);
+    const j = await cli(["api", "GET", "/api/x"], { "GET /api/x": { body: { a: "\u202e\u009b" } } });
+    expect(j.out).not.toMatch(/[\u202e\u009b]/);
+    expect(JSON.parse(j.out)).toEqual({ a: "\u202e\u009b" });
+  });
+  it("--out is opened before the secret is made, and a secret file's name is not repeated", async () => {
+    const full = () => {
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    };
+    expect(await cli(["create-seed-phrase", "--yes", "--out", "x"], { "GET /api/whoami": owner() }, { newFile: full })).toMatchObject({
+      code: 2,
+      writes: [],
+      out: "",
+    });
+    const r = await cli(["unlock-vault", "--password", `@${PASSWORD}`], {});
+    expect(r).toMatchObject({ code: 2, calls: [] });
+  });
+  it('a plan whose answer was lost is not "try later"; a wrong wallet is a wrong call', async () => {
+    const lost = (async (url: string | URL, init?: RequestInit) => {
+      if (init?.method === "POST") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+      return new Response(JSON.stringify(String(url).endsWith("whoami") ? owner().body : [wallet]));
+    }) as unknown as typeof fetch;
+    expect((await cli(["create-bridge", "--source-wallet-id", "w1", "--dest-wallet-id", "w2", "--amount", "1"], {}, { fetch: lost })).code).toBe(1);
+    expect(
+      (
+        await cli(["withdraw", "--wallet-id", "nope", "--asset", "native", "--amount", "1", "--to", TO, "--dry-run"], {
+          "GET /api/wallets": { body: [wallet] },
+        })
+      ).code,
+    ).toBe(2);
+  });
+});
+
 describe("results", () => {
   it("--out saves the answer and prints none of it", async () => {
     const saved: Record<string, string> = {};
     const r = await cli(
       ["backup-vault", "--out", "b.json"],
       { "GET /api/whoami": owner(), "POST /api/vault/backup": { body: { format: "x", seed: "cipher" } } },
-      { secrets: [PASSWORD], saveFile: (p, t) => Object.assign(saved, { [p]: t }) },
+      { secrets: [PASSWORD], newFile: (p) => ({ save: (t) => Object.assign(saved, { [p]: t }), discard: () => {} }) },
     );
     expect(r).toMatchObject({ code: 0, out: "" });
     expect(JSON.parse(saved["b.json"]!)).toEqual({ format: "x", seed: "cipher" });

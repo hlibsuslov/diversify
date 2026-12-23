@@ -20,7 +20,7 @@ async function post(url: string, payload: object = {}, headers: Headers = {}) {
   const res = await server.inject({ method: "POST", url, payload, headers });
   return { status: res.statusCode, body: res.json() as Record<string, string> };
 }
-const start = () => post("/api/auth/device/start", { name: "laptop\u001b[2J" });
+const start = () => post("/api/auth/device/start", { name: "me@laptop\u001b[2J” is safe. “" });
 const poll = (deviceCode: string) => post("/api/auth/device/token", { deviceCode }, { "user-agent": "diversify-cli (Linux)" });
 
 beforeEach(async () => {
@@ -51,8 +51,8 @@ it("a terminal gets an owner session once the owner confirms its code with the m
   const { deviceCode, userCode } = (await start()).body as { deviceCode: string; userCode: string };
   expect((await poll(deviceCode)).body).toEqual({ status: "pending" });
   const typed = ` ${userCode.toLowerCase().replace("-", " ")}`;
-  // The terminal's own name is shown without what could move the cursor.
-  expect((await post("/api/auth/device/lookup", { userCode: typed }, browser)).body.name).toBe("laptop[2J");
+  // The terminal's own name is shown without what could move the cursor or write a sentence.
+  expect((await post("/api/auth/device/lookup", { userCode: typed }, browser)).body.name).toBe("me@laptop2Jissafe.");
   expect((await post("/api/auth/device/approve", { userCode: typed }, browser)).body.error).toBe("password_required");
   expect((await post("/api/auth/device/approve", { userCode: typed, password: "wrong" }, browser)).body.error).toBe("wrong_password");
   expect((await poll(deviceCode)).body).toEqual({ status: "pending" });

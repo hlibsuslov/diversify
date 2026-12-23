@@ -60,6 +60,9 @@ export function resolveCredentials(env: Record<string, string | undefined>, file
   const userAgent = cliUserAgent();
   const insecure = (baseUrl: string, what: string) =>
     isInsecureRemote(baseUrl) ? [`${baseUrl} is plain http on a non-local host, so ${what} travels unencrypted. Use https.`] : [];
+  // A key that came out empty ($(cat missing-file)) must not turn a script into the owner.
+  if (["DIVERSIFY_API_KEY", "ACCRUE_API_KEY"].some((name) => env[name] !== undefined) && !values.DIVERSIFY_API_KEY?.trim())
+    throw new ConfigError("DIVERSIFY_API_KEY is set but empty. Give it a key, or unset it to use the saved sign-in.", "key");
   if (values.DIVERSIFY_API_KEY?.trim()) {
     const { deprecatedEnv, ...config } = loadConfig(env, "Set it in this shell's environment.");
     return { ...config, userAgent, source: "env", address: null, warnings: [...deprecatedEnv, ...insecure(config.baseUrl, "the API key")] };
@@ -71,6 +74,28 @@ export function resolveCredentials(env: Record<string, string | undefined>, file
     return { baseUrl, userAgent, session: mine.token, source: "session", address: mine.address, warnings: insecure(baseUrl, "your sign-in") };
   if (mine?.kind === "key") return { baseUrl, userAgent, apiKey: mine.key, source: "key", address: null, warnings: insecure(baseUrl, "the API key") };
   return { baseUrl, userAgent, source: "none", address: null, warnings: [] };
+}
+
+/** The session saved for an engine, if there is one. */
+export function savedSession(files: ConfigFiles, baseUrl: string): string | null {
+  try {
+    const mine = load(files).engines[baseUrl];
+    return mine?.kind === "session" ? mine.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fails before a sign-in is asked for, not after the engine has opened a session nobody could keep. */
+export function checkWritable(files: ConfigFiles): void {
+  const now = files.read(FILE) ?? `${JSON.stringify(nothing())}\n`;
+  try {
+    files.write(FILE, now);
+  } catch (error) {
+    throw new ConfigError(
+      `The sign-in can't be saved: ${error instanceof Error && "code" in error ? String(error.code) : "the folder is not writable"}. Set DIVERSIFY_CONFIG_DIR to a folder that is.`,
+    );
+  }
 }
 
 export function saveCredential(files: ConfigFiles, baseUrl: string, credential: SavedCredential): void {

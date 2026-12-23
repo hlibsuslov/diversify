@@ -3,9 +3,10 @@ import { z } from "zod";
 import { ConfigError, createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl } from "../client.ts";
 import { safeText } from "../format.ts";
 import { createTools } from "../tools.ts";
-import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources, type GlobalFlags } from "./args.ts";
+import { ToolError } from "../toolkit.ts";
+import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources } from "./args.ts";
 import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
-import { CliError, EXIT, exitCodeOf, usageError } from "./exit.ts";
+import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
 import { commandHelp, commandList, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { loginInPanel, loginWithKey } from "./login.ts";
 import { commandOf, findTool, suggestion } from "./names.ts";
@@ -13,6 +14,13 @@ import { apiCommand, ownerCommands, type Command } from "./owner-commands.ts";
 import { askWho, isOwner, perform, previewOf, type Person, type Question, type ToolResult, type Who } from "./perform.ts";
 import { writeText } from "./preview.ts";
 import pkg from "../../package.json" with { type: "json" };
+
+/** Where a result goes. Opened before the command runs: a secret shown once is not lost, or printed, for want of a file. */
+export interface NewFile {
+  save(text: string): void;
+  /** Takes the empty file away again. */
+  discard(): void;
+}
 
 /** Everything the CLI touches outside itself, so a test can stand in for the terminal, the disk and the engine. */
 export interface CliIo extends ArgSources {
@@ -23,12 +31,14 @@ export interface CliIo extends ArgSources {
   outIsTerminal: boolean;
   /** A person can be asked: stdin and stderr are both a terminal. */
   canAsk: boolean;
+  /** stdin is a terminal: a key typed there must not be shown, wherever the prompts go. */
+  inIsTerminal: boolean;
   ask(question: string): Promise<string>;
   /** Like `ask`, without showing what is typed. Null: given up. */
   askSecret(question: string): Promise<string | null>;
   files: ConfigFiles;
-  /** Saves a result: a new file only its owner reads; an existing one is never overwritten. */
-  saveFile(path: string, text: string): void;
+  /** Opens a new file only its owner reads; an existing one is never overwritten. */
+  newFile(path: string): NewFile;
   /** What this terminal calls itself in the panel. */
   deviceName: string;
   wait(ms: number): Promise<void>;
@@ -51,8 +61,11 @@ const OWN_COMMANDS = ["login", "logout", "status", "help", "commands", "version"
 
 export const allCommands = (): Command[] => [...createTools(), ...ownerCommands(), apiCommand()];
 
+/** An engine nobody trusts yet may answer anything: its words keep their lines and nothing else. */
+const plainLines = (text: string): string => text.replace(/[^\P{C}\n]/gu, " ");
+
 function printJson(io: CliIo, value: unknown): void {
-  io.out(`${JSON.stringify(value, null, io.outIsTerminal ? 2 : undefined)}\n`);
+  io.out(`${jsonText(value, io.outIsTerminal ? 2 : undefined)}\n`);
 }
 
 export const textOf = (result: ToolResult): string => result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
@@ -95,7 +108,7 @@ function ownOptions(name: string, words: readonly string[], switches: readonly s
   let url: string | null = null;
   for (let i = 0; i < words.length; i++) {
     const [option, inline] = words[i]!.split(/=(.*)/s) as [string, string | undefined];
-    if (option === "--url") {
+    if (option === "--url" && name === "login") {
       url = inline ?? words[++i] ?? null;
       if (!url) throw usageError("--url needs a value.");
     } else if (switches.includes(option) && inline === undefined) on.add(option);
@@ -128,7 +141,7 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
     withKey = choice === "2";
   }
   if (withKey) {
-    const key = io.canAsk ? await io.askSecret("API key: ") : await io.readStdin();
+    const key = io.inIsTerminal ? await io.askSecret("API key: ") : await io.readStdin();
     if (!key?.trim()) throw usageError("No key was given.");
     const { scope } = await loginWithKey({ baseUrl, key, files: io.files, fetch: io.fetch });
     io.err(`Signed in to ${baseUrl} with an API key (${scope}).\n`);
@@ -139,9 +152,10 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
       files: io.files,
       fetch: io.fetch,
       wait: io.wait,
-      show: ({ userCode, url: page }) => io.err(`Open ${page}\nand confirm the code ${userCode} with the master password. Waiting…\n`),
+      show: ({ userCode, url: page }) =>
+        io.err(`Open ${safeText(page, 500)}\nand confirm the code ${safeText(userCode, 20)} with the master password. Waiting…\n`),
     });
-    io.err(`Signed in to ${baseUrl} as the owner ${address}, until ${expiresAt.slice(0, 16).replace("T", " ")} UTC.\n`);
+    io.err(`Signed in to ${baseUrl} as the owner ${safeText(address, 100)}, until ${safeText(expiresAt.slice(0, 16).replace("T", " "), 16)} UTC.\n`);
     await offerUnlock(io, resolveCredentials({ DIVERSIFY_URL: baseUrl }, io.files));
   }
   if (io.env.DIVERSIFY_API_KEY) io.err("diversify: warning: DIVERSIFY_API_KEY is set and wins over this sign-in. Unset it to use the sign-in.\n");
@@ -214,7 +228,7 @@ function apiWords(words: readonly string[]): string[] {
 
 async function runTool(tool: Command, words: readonly string[], io: CliIo, onJson: () => void): Promise<number> {
   const secrets = tool.owner?.secrets ?? [];
-  const { flags, args } = await parseArgs(tool.name === "api" ? apiWords(words) : words, tool.inputSchema, io, secrets);
+  const { flags, args } = await parseArgs(tool.name === "api" ? apiWords(words) : words, tool.inputSchema, io, { secrets, files: tool.owner?.files ?? [] });
   if (flags.json) onJson();
   if (flags.help) {
     io.out(commandHelp(tool, flags.full));
@@ -239,9 +253,28 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     },
     secret: (label) => io.askSecret(`${label}: `),
   };
-  const { result } = await perform(tool, args, { credentials: c, fetch: io.fetch, agreed: flags.yes, person: io.canAsk && !flags.noInput ? person : null });
-  printResult(result, flags, io);
+  const file = flags.out === null ? null : openNew(io, flags.out);
+  try {
+    const { result } = await perform(tool, args, { credentials: c, fetch: io.fetch, agreed: flags.yes, person: io.canAsk && !flags.noInput ? person : null });
+    if (file) {
+      file.save(`${jsonText(result.structuredContent, 2)}\n`);
+      io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
+    } else if (flags.json) printJson(io, result.structuredContent);
+    else io.out(`${textOf(result)}\n`);
+  } catch (error) {
+    file?.discard();
+    throw error;
+  }
   return EXIT.ok;
+}
+
+export function openNew(io: Pick<CliIo, "newFile">, path: string): NewFile {
+  try {
+    return io.newFile(path);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    throw usageError(`--out: ${code === "EEXIST" ? "the file exists" : `can't write there (${code})`}. Nothing was done.`);
+  }
 }
 
 /** Fills in what the CLI answers itself and checks the rest; secrets still to be asked for are not missing yet. */
@@ -254,23 +287,6 @@ export function prepareArgs(tool: Command, args: Record<string, unknown>): void 
   checkArgs(args, Object.fromEntries(Object.entries(tool.inputSchema).filter(([name]) => !later.includes(name))));
 }
 
-function printResult(result: ToolResult, flags: GlobalFlags, io: CliIo): void {
-  if (flags.out !== null) {
-    try {
-      io.saveFile(flags.out, `${JSON.stringify(result.structuredContent, null, 2)}\n`);
-    } catch (error) {
-      // The command itself is done: its result is printed rather than lost.
-      io.err(
-        `diversify: could not save ${safeText(flags.out, 300)}: ${error instanceof Error && "code" in error && error.code === "EEXIST" ? "the file exists" : "check the path"}\n`,
-      );
-      printJson(io, result.structuredContent);
-      return;
-    }
-    io.err(`Saved to ${safeText(flags.out, 300)}\n`);
-  } else if (flags.json) printJson(io, result.structuredContent);
-  else io.out(`${textOf(result)}\n`);
-}
-
 /** Any failure as the CLI's own, with its exit code. */
 export function asCliError(error: unknown): CliError {
   if (error instanceof CliError) return error;
@@ -280,6 +296,9 @@ export function asCliError(error: unknown): CliError {
     known.info.kind = error.kind;
     return known;
   }
+  if (error instanceof ToolError) return new CliError(EXIT.usage, "invalid_input", error.message, error.nextAction);
+  if (error instanceof z.ZodError)
+    return new CliError(EXIT.usage, "invalid_arguments", error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   return new CliError(EXIT.failed, "unexpected", `Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
 }
 
@@ -315,10 +334,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     });
   } catch (error) {
     const known = asCliError(error);
-    if (json) io.err(`${JSON.stringify({ error: known.info })}\n`);
+    if (json) io.err(`${jsonText({ error: known.info })}\n`);
     else
       io.err(
-        `diversify: ${known.message}${known.info.nextAction && !known.message.includes(known.info.nextAction) ? `\nNext: ${known.info.nextAction}` : ""}\n`,
+        `diversify: ${plainLines(known.message)}${known.info.nextAction && !known.message.includes(known.info.nextAction) ? `\nNext: ${plainLines(known.info.nextAction)}` : ""}\n`,
       );
     return known.exit;
   }

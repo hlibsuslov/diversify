@@ -39,7 +39,8 @@ export class DeviceLogins {
     do userCode = Array.from({ length: 8 }, () => LETTERS[randomInt(LETTERS.length)]).join("");
     while (this.find(userCode));
     const now = Date.now();
-    const clean = name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim();
+    // It stands in the question the owner answers, so it can only be a name: no spaces or quotes to write a sentence with.
+    const clean = name.replace(/[^\p{L}\p{N}@._-]/gu, "").slice(0, 40);
     this.pending.set(sha256(deviceCode), {
       userCode,
       name: clean || "a terminal",
