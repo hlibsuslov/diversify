@@ -328,6 +328,9 @@ describe("through the engine", () => {
     }
 
     expect((await call("POST", `/api/strategies/${s.id}/next-split`, { basket: { id: other, items: proposed.items } })).status).toBe(400);
+    // A draft that names no token is refused, not split.
+    const junk = [{ token: "garbage-not-an-address-at-all", weightBps: 10_000 }];
+    expect((await call("POST", `/api/strategies/${s.id}/next-split`, { basket: { id: b, items: junk } })).status).toBe(400);
     expect((await call("POST", "/api/strategies/nope/next-split", {})).status).toBe(404);
     expect(apiKeyAllowed("read", "POST", `/api/strategies/${s.id}/next-split`)).toBe(true);
   });

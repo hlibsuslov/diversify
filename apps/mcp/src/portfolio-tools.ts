@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   Analytics,
   BY_HAND,
+  CASH,
   Execution,
   FundingSource,
   Portfolio,
@@ -197,7 +198,11 @@ export function portfolioTools(): Tool[] {
       description:
         "Everything the owner holds in one answer: per wallet each asset's balance, USD value and the part no strategy owns (free), and per strategy each token bought with what it cost, what it is worth now, actual against target weight, PnL and fees. Cost, value and PnL are the panel's Portfolio page: everything bought, over all time; wallet balances also include money that was never invested. Real and test trades are never added up: mode says which are counted (real ones once there are any). Quote stale with the value: those assets have no price now and count at the last one known. Use get_portfolio_history for a period, or by asset, kind or chain. Read-only.",
       inputSchema: {
-        chain: z.string().max(20).optional().describe("Only wallets and strategies of this chain (list_chains)."),
+        chain: z
+          .string()
+          .max(20)
+          .optional()
+          .describe("Only this chain (list_chains): its wallets, and what was bought on it. Weights stay those of the whole strategy."),
         includePaper: z.boolean().default(true).describe("True (default): test trades are shown while there are no real ones. False: real trades only."),
       },
       outputSchema: {
@@ -210,24 +215,29 @@ export function portfolioTools(): Tool[] {
         totals: Analytics.shape.totals
           .nullable()
           .describe(
-            "Everything bought, by hand too, as the Portfolio page shows it; feesUsd: confirmed buys only. Null when filtered by chain (add up strategies).",
+            "Everything bought, by hand too, as the Portfolio page shows it; feesUsd: confirmed buys only. Null when filtered by chain (add up strategies and byHand).",
           ),
         byHand: z
           .object({ investedUsd: z.number(), currentValueUsd: z.number(), pnlUsd: z.number(), feesUsd: z.number() })
           .nullable()
           .describe("The part of totals bought by hand, outside strategies."),
         stale: z.array(z.string()).describe("Assets with no price now, counted at the last one known. Untrusted text."),
-        skippedBuys: z.number().int().describe("Buys not counted: neither their cost nor a price of that day is known."),
-        otherModeBuys: z.number().int().describe("Buys of the other mode, not in totals."),
+        skippedBuys: z.number().int().describe("Buys not counted: neither their cost nor a price of that day is known. On every chain."),
+        otherModeBuys: z.number().int().describe("Buys of the other mode, not in totals. On every chain."),
         strategies: z.array(StrategyPerformance),
       },
       annotations: READ_ONLY,
       async run({ chain, includePaper }, { api }) {
-        const [all, analytics, book] = await Promise.all([
+        const [all, answered, book] = await Promise.all([
           api.get("/api/wallets", z.array(Wallet)),
           api.get("/api/analytics", Analytics, { query: { range: "all", includePaper }, timeoutMs: 60_000 }),
           api.get("/api/portfolio", Portfolio, { query: includePaper ? {} : { mode: "live" }, timeoutMs: 60_000 }),
         ]);
+        // A server that doesn't say the mode adds real and test trades up: once there are real ones, only those are asked for.
+        const analytics =
+          answered.totals.mode === undefined && includePaper && book.mode === "live"
+            ? await api.get("/api/analytics", Analytics, { query: { range: "all", includePaper: false }, timeoutMs: 60_000 })
+            : answered;
         const chosen = all.filter((w) => w.enabled && (!chain || w.chain === chain));
         const wallets = await Promise.all(
           chosen.slice(0, MAX_WALLETS).map(async (w): Promise<z.infer<typeof WalletView>> => {
@@ -244,27 +254,39 @@ export function portfolioTools(): Tool[] {
             }
           }),
         );
-        const own = new Map(rollupBy(book.positions, (p) => p.strategyId ?? BY_HAND).map((r) => [r.key, r]));
+        const positions = book.positions.filter((p) => !chain || p.chain === chain);
+        const own = new Map(rollupBy(positions, (p) => p.strategyId ?? BY_HAND).map((r) => [r.key, r]));
         const nothing = rollup([]);
         // Targets and tokens come from the analytics, every amount of the counted mode from the portfolio. A strategy that has only
         // traded in the other mode keeps its own row, marked with its mode and left out of the totals.
         const strategies = analytics.strategies
-          .filter((s) => !chain || s.chain === chain)
+          .filter((s) => !chain || s.chain === chain || own.has(s.strategyId))
           .map((s) => {
             if (s.mode && s.mode !== book.mode) return s;
             const r = own.get(s.strategyId) ?? nothing;
+            const onChain = (h: (typeof s.holdings)[number]) => !chain || h.token === CASH || (h.chain ?? s.chain) === chain;
+            const holdings = chain
+              ? s.holdings.filter(onChain).flatMap((h) => {
+                  if (h.token !== CASH) return [h];
+                  const cash = positions.filter((p) => p.strategyId === s.strategyId && p.address === CASH);
+                  return cash.length ? [{ ...h, investedUsd: rollup(cash).costUsd, valueUsd: rollup(cash).valueUsd }] : [];
+                })
+              : s.holdings;
+            // The engine doesn't know what the strategy is worth: neither does this answer, unless what it doesn't know is on another chain.
+            const known = s.currentValueUsd !== null || (chain !== undefined && holdings.every((h) => h.valueUsd !== null || h.acquired === "0"));
             return {
               ...s,
               mode: book.mode,
               investedUsd: r.investedUsd,
-              currentValueUsd: r.valueUsd,
-              pnlUsd: r.buys > 0 ? r.pnlUsd : null,
-              pnlPct: r.pnlPct,
+              currentValueUsd: known ? r.valueUsd : null,
+              pnlUsd: known && r.buys > 0 ? r.pnlUsd : null,
+              pnlPct: known ? r.pnlPct : null,
               feesUsd: r.feesUsd,
+              holdings,
             };
           });
         const manual = own.get(BY_HAND);
-        const stale = book.assets.filter((a) => a.stale).map((a) => a.symbol);
+        const stale = book.assets.filter((a) => a.stale && (!chain || a.tokens.some((t) => t.chain === chain))).map((a) => a.symbol);
         const otherModeBuys = book.mode === "live" ? book.buys.paper : book.buys.live;
         const walletsUsd = wallets.reduce((n, w) => n + (w.valueUsd ?? 0), 0);
         const unpricedAssets = wallets.reduce((n, w) => n + w.assets.filter((a) => a.usdValue === null).length, 0);
@@ -294,7 +316,7 @@ export function portfolioTools(): Tool[] {
             ? `Strategies on ${chain} (${TRADES[book.mode]}):`
             : `Everything bought (${TRADES[book.mode]}): invested ${usd(t.investedUsd)}, worth ${usd(t.currentValueUsd)}, PnL ${usd(t.pnlUsd)}, fees ${usd(t.feesUsd)}.`,
           ...notes,
-          ...(manual && !chain
+          ...(manual
             ? [`- bought by hand: invested ${usd(manual.investedUsd)}, worth ${usd(manual.valueUsd)}, PnL ${usd(manual.pnlUsd)}, fees ${usd(manual.feesUsd)}`]
             : []),
           ...strategies.map(

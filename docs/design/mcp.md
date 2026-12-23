@@ -12,8 +12,11 @@ Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older
 - **An unknown argument is refused, never dropped.** An agent that passed `enabled: true` to `create_strategy` used to be told the
   strategy was created and could believe it was on. The tool checks its own arguments (`defineTool`), not the SDK: the answer then has
   a code and the next step. `tools/list` says `additionalProperties: false`. The same goes for a field
-  inside a nested object (`gasTopUp.enbled`), though the listed schema does not say so there.
-- v2 answers a call of a hidden or unknown tool with a JSON-RPC error (`-32602`), where v1 gave a result with `isError`.
+  inside a nested object (`gasTopUp.enbled`), in the list and in the answer, which names the fields that object takes.
+- v2 answers a call of a hidden or unknown tool with a JSON-RPC error (`-32602`), where v1 gave a result with `isError`; the server's instructions say
+  to call `get_permissions` then.
+- v2's stdio transport drops calls still running when stdin ends. `src/transport.ts` passes the end on once every request is answered: a
+  script that pipes requests in gets its answers, a write's included.
 - The newer version keeps no session state and has servers hand out handles that the client passes back as arguments. The
   preview's confirmation and the idempotency key work that way already, so sending does not depend on the protocol version.
 - **Compared with the panel and the HTTP API**, these gaps are closed:
@@ -48,7 +51,7 @@ branch; the owner-confirmation part waits for the owner's decision (end of this 
   [resources](https://modelcontextprotocol.io/specification/latest/server/resources),
   [prompts](https://modelcontextprotocol.io/specification/latest/server/prompts),
   [authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization).
-- TypeScript SDK in use: `@modelcontextprotocol/sdk` 1.32.2 (its `LATEST_PROTOCOL_VERSION` is `2025-11-25`; it negotiates down
+- TypeScript SDK in use on that day (since 2026-12-23: v2, above): `@modelcontextprotocol/sdk` 1.32.2 (its `LATEST_PROTOCOL_VERSION` is `2025-11-25`; it negotiates down
   with clients). Docs: Context7 `/modelcontextprotocol/typescript-sdk` at 1.32.2, and the SDK's own `spec.types.d.ts`.
 
 What matters here:
