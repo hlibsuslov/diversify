@@ -60,9 +60,3 @@ export async function signedFreeOf(app: App, w: WalletRow, asset: string): Promi
   const row = (await walletResiduals(app, w, [asset])).assets.find((a) => a.asset === asset);
   return row ? BigInt(row.free) : 0n;
 }
-
-/** The free amount of one asset (base units), never below zero. */
-export async function freeOf(app: App, w: WalletRow, asset: string): Promise<bigint> {
-  const free = await signedFreeOf(app, w, asset);
-  return free > 0n ? free : 0n;
-}

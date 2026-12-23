@@ -191,29 +191,6 @@ export function useRevealWalletKey() {
   });
 }
 
-/** Wallets that hold a key and are nearly out of native coin for fees. */
-/** Gas of every wallet that can trade: native balance, reserve, per-swap fee and how many swaps it pays for. */
-export function useWalletsGas(): { wallet: Wallet; gas: GasStatus }[] {
-  const wallets = useWallets();
-  const keyed = (wallets.data ?? []).filter((w) => w.hasKey && w.enabled);
-  const results = useQueries({
-    queries: keyed.map((w) => ({
-      queryKey: qk.gas(w.id),
-      queryFn: () => api.get<GasStatus>(`/wallets/${w.id}/gas`),
-      staleTime: 60_000,
-      retry: false,
-    })),
-  });
-  return keyed.flatMap((wallet, i) => {
-    const gas = results[i]?.data;
-    return gas ? [{ wallet, gas }] : [];
-  });
-}
-
-export function useLowGasWallets(): { wallet: Wallet; gas: GasStatus }[] {
-  return useWalletsGas().filter(({ gas }) => gas.low);
-}
-
 type PrimaryWalletsT = import("zod").infer<typeof import("@diversify/shared").PrimaryWallets>;
 
 /** The owner's primary wallet per chain, and suggestions for chains without one. */

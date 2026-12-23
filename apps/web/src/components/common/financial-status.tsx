@@ -44,8 +44,6 @@ const ICON_TONE: Record<Tone, string> = {
   primary: "text-primary",
 };
 
-export const financialTone = (state: FinancialState): Tone => LOOK[state].tone;
-
 /**
  * A status as an icon and a short word: the icon takes the colour, the word stays readable, so the state never hangs on colour
  * alone. `children` replaces the default word ("3 waiting", "Market closed").

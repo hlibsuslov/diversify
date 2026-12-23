@@ -101,20 +101,6 @@ export function useToken(chain: ChainKey | undefined, address: string | undefine
   });
 }
 
-/** Several tokens of one chain at once, sharing the per-token cache. Unknown or still-loading tokens are left out. */
-export function useTokensByAddress(chain: ChainKey | undefined, addresses: string[]): Token[] {
-  const results = useQueries({
-    queries: addresses.map((address) => ({
-      queryKey: qk.token(chain ?? "", address),
-      queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
-      enabled: Boolean(chain) && Boolean(address) && address !== NATIVE,
-      staleTime: 60_000,
-      retry: false,
-    })),
-  });
-  return results.flatMap((r) => (r.data ? [r.data] : []));
-}
-
 /** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache, and the ones that couldn't be read. */
 export function useTokenLookups(refs: readonly { chain: ChainKey; address: string }[]) {
   const results = useQueries({

@@ -19,13 +19,11 @@ import { cleanText, type RelayQuote, RelayQuoteSchema, RelayQuoteV3Schema, type 
  * not know which endpoint answered. `sunset` on a v2 quote result carries Relay's `Sunset` header so the engine can log it.
  *
  * Quotes are spaced (one per `quoteMinIntervalMs`, 20 s without a key), a 429 backs off and retries, and a call that takes longer
- * than `timeoutMs` is abandoned. The key, when there is one, is passed in by the caller from its configuration (see RELAY_API_KEY_ENV);
+ * than `timeoutMs` is abandoned. The key, when there is one, is passed in by the caller from its configuration (DIVERSIFY_RELAY_API_KEY);
  * it is sent only as the `x-api-key` header and is never logged or put in an error.
  */
 
 export const RELAY_API_URL = "https://api.relay.link";
-/** The environment variable the server's configuration reads the optional key from; this module only takes the value as an option. */
-export const RELAY_API_KEY_ENV = "DIVERSIFY_RELAY_API_KEY";
 
 /**
  * Slippage the quote request asks for, basis points. Without it Relay picks its own (200 bps on the pairs measured), which would put

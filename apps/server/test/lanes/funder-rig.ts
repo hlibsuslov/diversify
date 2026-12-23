@@ -167,4 +167,3 @@ export function approveLanes(store: Store, strategyId: string): void {
 }
 
 export const ethUsdc = () => stable("ethereum", "USDC");
-export const bscUsdt = () => stable("bsc", "USDT");

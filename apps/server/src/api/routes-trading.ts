@@ -629,5 +629,3 @@ const committedFunds = (store: Store, chain: ChainKey, free: bigint, asset: stri
     `Only ${coinText(store, chain, asset, free)} is free on this wallet; the rest is credited to strategies or owed to their lanes`,
     "Send at most the free amount, or (owner, live mode) confirm taking the rest with the master password (spendCommitted).",
   );
-
-export type { ExecutionRow };

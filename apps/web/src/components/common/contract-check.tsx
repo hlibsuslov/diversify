@@ -1,8 +1,7 @@
-import { useState, type ReactNode, type SyntheticEvent } from "react";
-import { ArrowUpRightIcon, GlobeIcon, ScanSearchIcon, SettingsIcon, SparklesIcon, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ArrowUpRightIcon, GlobeIcon, SettingsIcon, SparklesIcon, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useSources } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
 import { aiAssistantName, aiReviewUrl, contractLinks, isCheckable, serviceIconSrc, type CheckableToken, type ContractLink } from "@/lib/token-check";
@@ -73,10 +72,7 @@ export function ContractCheck({ token, className }: { token: CheckableToken; cla
   );
 }
 
-/** Events in a portaled menu still bubble through React parents; keep them from selecting the row the menu sits in. */
-const keepInside = (e: SyntheticEvent) => e.stopPropagation();
-
-/** The checker links as menu items, for any dropdown (the compact menu below, a row's "more" menu). */
+/** The checker links as menu items, for any dropdown (a row's "more" menu). */
 export function ContractCheckItems({ token }: { token: CheckableToken }) {
   const t = useT();
   const label = useLinkLabel();
@@ -116,34 +112,5 @@ export function ContractCheckItems({ token }: { token: CheckableToken }) {
         </Link>
       </DropdownMenuItem>
     </>
-  );
-}
-
-/** The same links in a compact menu, for rows (token picker, basket items). Safe to put inside a selectable row. */
-export function ContractCheckMenu({ token, iconOnly = false }: { token: CheckableToken; iconOnly?: boolean }) {
-  const t = useT();
-  if (!isCheckable(token.chain)) return null;
-  const name = t("tokens.check.menuLabel", { symbol: token.symbol });
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size={iconOnly ? "icon-xs" : "xs"}
-          className="text-muted-foreground"
-          aria-label={iconOnly ? name : undefined}
-          title={iconOnly ? name : undefined}
-          onClick={keepInside}
-          onKeyDown={keepInside}
-        >
-          <ScanSearchIcon data-icon={iconOnly ? undefined : "inline-start"} />
-          {!iconOnly && t("tokens.check.title")}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-48" onClick={keepInside} onKeyDown={keepInside}>
-        <ContractCheckItems token={token} />
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

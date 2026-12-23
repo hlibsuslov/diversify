@@ -1,8 +1,7 @@
 import type { ExecutionStatus, TokenRisk } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
-import { tNow, useT, type MessageKey } from "@/lib/i18n";
+import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
-import type { DepositStatus, ExecutionKind } from "@/lib/types";
 
 type Tone = "success" | "warning" | "danger" | "info" | "neutral";
 
@@ -19,20 +18,9 @@ const EXECUTION_TONE: Record<ExecutionStatus, Tone> = {
   cancelled: "neutral",
 };
 
-export const EXECUTION_STATUSES = Object.keys(EXECUTION_TONE) as ExecutionStatus[];
-
-/** Display text for an execution status; also used for filters and exports outside the badge. */
-export const executionStatusLabel = (status: ExecutionStatus) => tNow(`status.execution.${status}`);
-
 export function ExecutionStatusBadge({ status }: { status: ExecutionStatus }) {
   const t = useT();
   return <Badge variant={EXECUTION_TONE[status]}>{t(`status.execution.${status}`)}</Badge>;
-}
-
-const DEPOSIT_TONE: Record<DepositStatus, Tone> = { pending: "info", confirmed: "success", ignored: "neutral" };
-export function DepositStatusBadge({ status }: { status: DepositStatus }) {
-  const t = useT();
-  return <Badge variant={DEPOSIT_TONE[status]}>{t(`status.deposit.${status}`)}</Badge>;
 }
 
 type RiskFlag = TokenRisk["flags"][number];
@@ -78,24 +66,6 @@ export function useNoteLabel(): (flag: RiskFlag) => string {
     return key ? t(key) : serverText(flag.message);
   };
 }
-
-/** Neutral summary of a token's contract notes: the single note in words, or how many there are. */
-export function RiskBadge({ risk }: { risk: TokenRisk | null | undefined }) {
-  const t = useT();
-  const label = useNoteLabel();
-  if (!risk) return <Badge variant="neutral">{t("status.risk.unchecked")}</Badge>;
-  const notes = contractNotes(risk);
-  if (notes.length === 0) return <Badge variant="neutral">{t("status.risk.none")}</Badge>;
-  const labels = notes.map(label);
-  return (
-    <Badge variant="info" className="max-w-44" title={labels.join(" · ")}>
-      <span className="truncate">{labels.length === 1 ? labels[0] : t.plural("status.risk.flags", labels.length)}</span>
-    </Badge>
-  );
-}
-
-export const EXECUTION_KINDS: ExecutionKind[] = ["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup", "close_accounts"];
-export const executionKindLabel = (k: ExecutionKind) => tNow(`status.kind.${k}`);
 
 export function ModeTag({ mode }: { mode: "paper" | "live" }) {
   const t = useT();

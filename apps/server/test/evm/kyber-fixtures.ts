@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { decodeFunctionData, encodeFunctionData, getAddress } from "viem";
 import type { Address, Hex } from "viem";
-import { KYBER_NATIVE } from "../../src/chains/evm/kyber-api.ts";
-import { KYBER_ROUTER, KYBER_SWAP_ABI, type KyberSwapIntent, type KyberSwapTx } from "../../src/chains/evm/kyber-guard.ts";
+import { KYBER_SWAP_ABI, type KyberSwapIntent, type KyberSwapTx } from "../../src/chains/evm/kyber-guard.ts";
 import { minOutFor } from "../../src/chains/evm/math.ts";
 
 /**
@@ -96,6 +95,3 @@ export function tampered(name: CaseName, change: (execution: Execution, tx: Kybe
   tx.data = encodeFunctionData({ abi: KYBER_SWAP_ABI, functionName: "swap", args: [execution as never] });
   return tx;
 }
-
-export const NATIVE_KYBER = KYBER_NATIVE;
-export const ROUTER: Address = KYBER_ROUTER[1]!;
