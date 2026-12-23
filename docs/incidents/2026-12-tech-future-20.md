@@ -5,7 +5,7 @@ reserve, up to 4 and later 20 tokens a batch, a 1% premium limit and a 1% price-
 184 executions and bought nothing; the pot went from 3.800000 to 3.169798 USDT. The nine failed INTUx buys, none with a
 transaction hash, add up to exactly the 0.630202 that went missing. The strategy was switched off by hand.
 
-The replay is `apps/server/test/incident-tech-future-20.test.ts` (simulator chain, no real funds); the regression test that
+The replay is `apps/server/test/incident-tech-future-20*.test.ts` (simulator chain, no real funds); the regression test that
 fails on the previous engine is *a token the aggregator can't route* in `apps/server/test/fund-safety.test.ts`.
 
 ## Root causes

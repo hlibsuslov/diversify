@@ -583,6 +583,60 @@ describe("a deposit that was signed but held back", () => {
     ).toBe(true);
   });
 
+  it("is never sent once its source wallet is disabled: the transfer ends, its nonce is free, and the credits go back", async () => {
+    const { id, hash } = await heldBack();
+    store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    const failed = await step(id);
+    expect(failed).toMatchObject({ state: "FAILED", error: "The source wallet was disabled before the deposit was sent. Nothing was deposited." });
+    expect(failed.sourceTxs.at(-1)).toMatchObject({ state: "expired" });
+    expect(eth.sent).not.toContain(hash);
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(0);
+  });
+
+  it("disabling the source wallet before anything is signed: the transfer waits unsigned, and goes on once it is enabled", async () => {
+    const { id } = await started();
+    store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    expect((await step(id)).note).toBe("Waiting: the source wallet is disabled");
+    expect(eth.signed).toEqual([]);
+    store().updateWallet(op(id).sourceWalletId, { enabled: true });
+    await step(id);
+    expect(eth.labels()).toEqual(["approve"]);
+  });
+
+  it("disabling the source wallet while the key is in use: what was signed is not sent", async () => {
+    const { id } = await started();
+    eth.afterSign = () => store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    expect((await step(id)).state).toBe("FAILED");
+    expect(eth.labels()).toEqual(["approve"]);
+    expect(eth.sent).toEqual([]);
+  });
+
+  it("one whose first send failed is sent again though its wallet was disabled since: a node may hold it", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.broadcastError = new Error("node unreachable");
+    await step(id);
+    eth.broadcastError = null;
+    const { hash } = eth.last();
+    expect(op(id).sourceTxs.at(-1)).toMatchObject({ label: "deposit", state: "signed", sentAt: expect.any(Number) });
+    store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    const sends = eth.sent.filter((h) => h === hash).length;
+    clock.now += 60_000;
+    expect((await step(id)).sourceTxs.at(-1)).toMatchObject({ state: "submitted", signed: { hash } });
+    expect(eth.sent.filter((h) => h === hash).length).toBe(sends + 1);
+  });
+
+  it("one whose send was tried is followed and sent again though its wallet was disabled since", async () => {
+    const { id } = await started();
+    await step(id);
+    store().updateWallet(op(id).sourceWalletId, { enabled: false });
+    eth.confirm(eth.last().hash);
+    expect((await step(id)).sourceTxs).toMatchObject([{ label: "approve", state: "confirmed" }]);
+    expect(op(id).state).toBe("SOURCE_SUBMITTED");
+  });
+
   it("is left alone when a send was already tried: it may be out there, so it is followed, not dropped", async () => {
     const { id } = await started();
     await step(id);

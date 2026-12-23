@@ -470,6 +470,16 @@ describe("restarts and unknown outcomes: a signed transaction is sent again, nev
     expect(op(w, a.id).sourceTxs[0]!.state).toBe("submitted");
   });
 
+  it("never sends a signed burn whose wallet was disabled meanwhile: the bridge ends and nothing was burned", async () => {
+    const w = fresh();
+    w.src.allowance = AMOUNT;
+    const a = await approved(w);
+    w.src.afterSign = () => w.store.updateWallet(op(w, a.id).sourceWalletId, { enabled: false });
+    await stepOnce(w, a.id);
+    expect(op(w, a.id)).toMatchObject({ state: "FAILED", error: "The source wallet was disabled before the burn was sent. Nothing was burned." });
+    expect(w.src.sent).toEqual([]);
+  });
+
   it("never signs again when the status of a sent burn can't be read", async () => {
     const w = fresh();
     w.src.allowance = AMOUNT;
