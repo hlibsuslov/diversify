@@ -745,6 +745,8 @@ export class TelegramBot {
         return () => this.home();
       case CB.portfolio:
         return () => views.portfolio();
+      case CB.wholePortfolio:
+        return () => views.wholePortfolio();
       case CB.strategies:
         return async () => views.strategies();
       case CB.addresses:

@@ -17,6 +17,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { LoadingRows } from "@/components/common/states";
 
 const HomePage = lazy(() => import("@/features/home/home-page"));
+const PortfolioPage = lazy(() => import("@/features/portfolio/portfolio-page"));
 const StrategyListPage = lazy(() => import("@/features/strategies/strategy-list-page"));
 const BasketsPage = lazy(() => import("@/features/baskets/baskets-page"));
 const TokensPage = lazy(() => import("@/features/tokens/tokens-page"));
@@ -39,6 +40,7 @@ function AppRoutes() {
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<HomePage />} />
+          <Route path="portfolio" element={<PortfolioPage />} />
           <Route path="strategies" element={<StrategyListPage />} />
           <Route path="strategies/baskets" element={<BasketsPage />} />
           <Route path="strategies/tokens" element={<TokensPage />} />
@@ -60,7 +62,7 @@ function AppRoutes() {
           <Route path="tokens" element={<Navigate to="/strategies/tokens" replace />} />
           <Route path="address-book" element={<Navigate to="/wallets/destinations" replace />} />
           <Route path="keys" element={<Navigate to="/wallets/security" replace />} />
-          <Route path="analytics" element={<Navigate to="/" replace />} />
+          <Route path="analytics" element={<Navigate to="/portfolio" replace />} />
           <Route path="trade" element={<Navigate to="/strategies" replace />} />
           <Route path="events" element={<Navigate to="/activity?log=1" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -3,7 +3,7 @@ import { PieChartIcon } from "lucide-react";
 import type { ChainKey } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionHead, Surface } from "@/components/common/section";
-import { WidgetEmpty } from "./widget-parts";
+import { WidgetEmpty, WidgetLink } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useAnalytics } from "@/hooks/use-analytics";
@@ -43,7 +43,7 @@ export function HoldingsMix() {
 
   return (
     <section aria-labelledby="home-mix" className="@container flex min-w-0 flex-col gap-4">
-      <SectionHead id="home-mix" title={t("home.pulse.mix")} />
+      <SectionHead id="home-mix" title={t("home.pulse.mix")} action={<WidgetLink to="/portfolio">{t("nav.portfolio")}</WidgetLink>} />
       {analytics.isPending ? (
         <Surface className="flex flex-col gap-4 p-6" role="status" aria-label={t("home.holdings.loading")}>
           {[0, 1, 2, 3].map((i) => (

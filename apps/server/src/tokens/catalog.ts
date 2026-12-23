@@ -23,6 +23,7 @@ import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PricingCheck } from "../engine/pricing-policy.ts";
+import { lastPriced } from "../market/shares.ts";
 import { FUNDS_RETRY_MS, FUNDS_TTL_MS, FundDirectory } from "./funds.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
@@ -35,6 +36,7 @@ import { SourceTries } from "./source-health.ts";
 import { PythReference, ReferencePriceService, XStocksReference, type ReferenceFailureCode, type ReferenceQuote } from "./reference-prices.ts";
 
 const MARKET_STALE_MS = 10 * 60_000;
+const STORED_PRICE_MAX_AGE_MS = 24 * 60 * 60_000;
 const REFERENCE_TTL_MS = 5 * 60_000;
 /** CoinGecko ranks move slowly and the API is rate limited: refresh once a day. */
 const RANKS_TTL_MS = 24 * 3_600_000;
@@ -749,6 +751,22 @@ export class TokenCatalog {
     const m = await this.refreshMarket(chain, [address], { pools: false }).catch(() => new Map<string, TokenMarket>());
     // Read again: another refresh may have stored a newer price while this one waited, and marketReadAt() tells that one's age.
     return m.get(address)?.priceUsd ?? this.store.getToken(chain, address)?.market?.priceUsd ?? null;
+  }
+
+  /**
+   * The token's last known price: its DEX pair's, else the one another source gave. Never the share's reference price. A refresh never
+   * takes a price away, so `old` says that it could not be renewed for a day (a share's: for a day of trading).
+   */
+  storedPrice(chain: ChainKey, address: string): { usd: number; old: boolean } | null {
+    const t = this.store.getToken(chain, address);
+    const now = Date.now();
+    const isOld = (at: string, until = now) => !(until - Date.parse(at) < STORED_PRICE_MAX_AGE_MS);
+    const pair = t?.market?.priceUsd != null ? { usd: t.market.priceUsd, old: isOld(t.market.updatedAt) } : null;
+    if (pair && !pair.old) return pair;
+    const quote = t?.quote;
+    if (quote?.priceUsd == null) return pair;
+    const old = isOld(quote.asOf) && (quote.source !== "xstocks" || isOld(quote.asOf, lastPriced(now)));
+    return old && pair ? pair : { usd: quote.priceUsd, old };
   }
 
   /** When the token's stored market price was read (ms), or null. */

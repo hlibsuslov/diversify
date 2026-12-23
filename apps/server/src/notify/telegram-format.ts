@@ -36,8 +36,10 @@ const LINKED = /[@#$](?=[\p{L}_])|(?<!<)\/(?=[\p{L}_])|:(?=\/\/)|\.(?=\p{L})/gu;
  * can name a strategy: the value stays on one line and is never a link (an invisible joiner breaks what Telegram would make one of).
  */
 export function esc(value: unknown): string {
-  return html(String(value).replace(UNSEEN, " ").replace(LINKED, "$&\u2060"));
+  return html(oneLine(value).replace(LINKED, "$&\u2060"));
 }
+/** For a rich message, whose text is not markup and is told to find no links. */
+export const oneLine = (value: unknown): string => String(value).replace(UNSEEN, " ");
 
 /** Only real web links become anchors; simulator explorers ("#tx/…") stay plain text. */
 export function link(url: string | null | undefined, label: string): string {
@@ -83,6 +85,7 @@ export const CB = {
   /** Home, read anew. */
   refresh: "s:r",
   portfolio: "p",
+  wholePortfolio: "pa",
   activity: (page: number) => `ac:${page}`,
   strategies: "st:l",
   strategiesPage: (page: number) => `st:l:${page}`,

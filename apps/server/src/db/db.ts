@@ -589,6 +589,25 @@ const MIGRATIONS: string[] = [
   )
   INSERT OR IGNORE INTO hd_indexes (chain, hd_index) SELECT chain, n FROM below;
   `,
+  // v29: closing prices by UTC day of what was bought, for the portfolio's charts (market/price-history.ts). source: defillama, or own
+  // (the market price this server last saw that day). price_days_asked: the days DefiLlama was asked for, answered or not.
+  `
+  CREATE TABLE IF NOT EXISTS price_days (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    day TEXT NOT NULL,
+    price_usd REAL NOT NULL,
+    source TEXT NOT NULL,
+    PRIMARY KEY (chain, address, day)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS price_days_asked (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    from_day TEXT NOT NULL,
+    to_day TEXT NOT NULL,
+    PRIMARY KEY (chain, address)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

@@ -1,0 +1,235 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CASH, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, rollup, rollupBy } from "@diversify/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import { PriceDaysStore } from "../src/db/price-days-store.ts";
+import { lastPriced } from "../src/market/shares.ts";
+
+const WSOL = "So11111111111111111111111111111111111111112";
+const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const BSC_USDT = "0x55d398326f99059ff775485246999027b3197955";
+const NVDA_SOL = "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
+const NVDA_BSC = "0xa9ee28c80f960b889dfbd1902055218cba016f75";
+const DAY = 86_400_000;
+const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
+
+let dir: string;
+let app: App;
+let server: FastifyInstance;
+let seq = 0;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "diversify-portfolio-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock,bsc,solana", DIVERSIFY_AUTH: "none" }));
+  server = await buildServer(app);
+  for (const [id, chain, address] of [
+    ["w_sol", "solana", "Wallet1111111111111111111111111111111111111"],
+    ["w_bsc", "bsc", `0x${"9".repeat(40)}`],
+  ] as const)
+    app.store.insertWallet({ id, chain, address, label: id, role: "deposit", secret: null });
+  for (const id of ["s1", "s2"])
+    app.store.db
+      .prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, 'w_sol', 'solana', ?, 1, '{}', ?, ?)")
+      .run(id, `Plan ${id}`, at(9), at(9));
+  token("solana", WSOL, "SOL", 9, 200);
+  token("solana", NVDA_SOL, "NVDAx", 8, 150, { provider: "xstocks", ticker: "NVDA" });
+  token("bsc", NVDA_BSC, "NVDAon", 18, 150, { provider: "ondo", ticker: "NVDA" });
+  token("solana", SOL_USDC, "USDC", 6, 1);
+});
+afterEach(async () => {
+  await server.close();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function token(chain: ChainKey, address: string, symbol: string, decimals: number, priceUsd: number, stock?: { provider: string; ticker: string }) {
+  app.store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals, logoUrl: null, source: "test", verified: true, tags: [] });
+  app.store.db
+    .prepare("UPDATE tokens SET market = ?, stock = ?, asset_class = ? WHERE chain = ? AND address = ?")
+    .run(
+      JSON.stringify({ priceUsd, updatedAt: at(0) }),
+      stock ? JSON.stringify({ ...stock, halted: false, multiplier: 1 }) : null,
+      stock ? "stock" : "crypto",
+      chain,
+      address,
+    );
+}
+
+function buy(over: {
+  chain?: ChainKey;
+  kind?: string;
+  mode?: string;
+  status?: string;
+  strategy?: string | null;
+  assetIn?: string;
+  amountIn?: string;
+  out: string;
+  amount: string;
+  usd: number | null;
+  daysAgo?: number;
+  params?: object;
+}) {
+  const chain = over.chain ?? "solana";
+  const when = at(over.daysAgo ?? 3);
+  app.store.db
+    .prepare(
+      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, params, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.02, ?, ?, ?)`,
+    )
+    .run(
+      `e${++seq}`,
+      over.kind ?? "auto_buy",
+      over.mode ?? "live",
+      over.status ?? "confirmed",
+      chain,
+      chain === "solana" ? "w_sol" : "w_bsc",
+      over.strategy === undefined ? "s1" : over.strategy,
+      over.assetIn ?? (chain === "solana" ? SOL_USDC : BSC_USDT),
+      over.out,
+      over.amountIn ?? "1000000",
+      over.amount,
+      over.usd,
+      JSON.stringify(over.params ?? {}),
+      when,
+      when,
+    );
+}
+async function get<T>(url: string): Promise<T> {
+  const res = await server.inject({ method: "GET", url });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json() as T;
+}
+
+it("one share bought from two issuers on two chains is one asset, split by strategy and chain", async () => {
+  buy({ out: NVDA_SOL, amount: "10000000", usd: 12 });
+  buy({ chain: "bsc", out: NVDA_BSC, amount: "200000000000000000", usd: 28 });
+  buy({ strategy: "s2", out: WSOL, amount: "50000000", usd: 9 });
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p.assets.map((a) => [a.id, a.kind, a.tokens.map((t) => t.symbol)])).toEqual([
+    ["stock:NVDA", "stock", ["NVDAon", "NVDAx"]],
+    [expect.stringContaining(WSOL), "crypto", ["SOL"]],
+  ]);
+  const byStrategy = rollupBy(p.positions, (x) => x.strategyId ?? "none");
+  expect(byStrategy.map((g) => [g.key, Math.round(g.valueUsd), Math.round(g.pnlUsd)])).toEqual([
+    ["s1", 45, 5],
+    ["s2", 10, 1],
+  ]);
+  expect(p.strategies.map((s) => s.name)).toEqual(["Plan s1", "Plan s2"]);
+  const one = await get<Portfolio>("/api/portfolio?strategyId=s2");
+  expect(rollup(one.positions)).toMatchObject({ boughtUsd: 9, buys: 1 });
+});
+
+it("test trades are never added to real ones", async () => {
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 10 });
+  expect(await get<Portfolio>("/api/portfolio")).toMatchObject({ mode: "paper", buys: { live: 0, paper: 1 } });
+  buy({ out: WSOL, amount: "25000000", usd: 5 });
+  const real = await get<Portfolio>("/api/portfolio");
+  expect(real).toMatchObject({ mode: "live", buys: { live: 1, paper: 1 } });
+  expect(rollup(real.positions).boughtUsd).toBe(5);
+  expect(rollup((await get<Portfolio>("/api/portfolio?mode=paper")).positions).boughtUsd).toBe(10);
+});
+
+it("only finished purchases count: no failed buys, fee coins or a conversion made for another buy", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  buy({ status: "failed", out: WSOL, amount: "50000000", usd: 10 });
+  buy({ kind: "gas_topup", out: NATIVE, amount: "50000000", usd: 10 });
+  buy({ out: SOL_USDC, amount: "9000000", usd: 9, params: { convertFor: "x" } });
+  expect(rollup((await get<Portfolio>("/api/portfolio")).positions)).toMatchObject({ boughtUsd: 10, buys: 1 });
+});
+
+it("SOL bought as its wrapped token and converted into dollars is a sale", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 3 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "50000000", out: SOL_USDC, amount: "10000000", usd: 10, daysAgo: 1 });
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p.assets.map((a) => a.symbol)).toEqual(["SOL"]);
+  expect(p.positions[0]).toMatchObject({ costUsd: 8, realizedUsd: 2, valueUsd: 10 });
+});
+
+it("the stablecoin share is one row at its dollar value", async () => {
+  buy({ out: SOL_USDC, amount: "3000000", usd: 3, params: { cash: 1 } });
+  app.store.db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)").run(JSON.stringify({ cashKeptUsd: 2 }), at(1));
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p.assets).toMatchObject([{ id: CASH, kind: "cash", estimated: false, stale: false }]);
+  expect(rollup(p.positions)).toMatchObject({ valueUsd: 5, costUsd: 5, pnlUsd: 0 });
+});
+
+it("an asset's history: the stored closes, today's price, and its buys", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 2 });
+  const day = (n: number) => at(n).slice(0, 10);
+  new PriceDaysStore(app.store).saveCloses([{ chain: "solana", address: WSOL }], day(2), day(1), [
+    { chain: "solana", address: WSOL, day: day(2), priceUsd: 170 },
+    { chain: "solana", address: WSOL, day: day(1), priceUsd: 180 },
+  ]);
+  const { assets } = await get<Portfolio>("/api/portfolio");
+  expect(assets[0]!.estimated).toBe(false);
+  const h = await get<PortfolioAssetHistory>(`/api/portfolio/asset?id=${encodeURIComponent(assets[0]!.id)}`);
+  expect(h.series.map((s) => Math.round(s.valueUsd / s.quantity))).toEqual([170, 180, 200]);
+  expect(h.buys).toMatchObject([{ usd: 16, priceUsd: 160, strategyId: "s1" }]);
+});
+
+it("a sale is worth the dollars that came back, not the market value of what was given", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 20, daysAgo: 3 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "100000000", out: SOL_USDC, amount: "18000000", usd: 20, daysAgo: 1 });
+  const p = await get<Portfolio>("/api/portfolio");
+  // The fee of the sale stays with what was sold.
+  expect(rollup(p.positions)).toMatchObject({ valueUsd: 0, realizedUsd: -2, pnlUsd: -2, feesUsd: 0.04 });
+});
+
+it("kept stablecoins spent by hand move on: they are not counted twice", async () => {
+  app.store.db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)").run(JSON.stringify({ cashKeptUsd: 20 }), at(2));
+  buy({ kind: "manual_buy", strategy: null, amountIn: "15000000", out: WSOL, amount: "75000000", usd: 15, daysAgo: 1 });
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(rollup(p.positions)).toMatchObject({ valueUsd: 20, investedUsd: 20, realizedUsd: 0 });
+});
+
+it("money kept by a lane is on the lane's chain, and money kept without a buy is real", async () => {
+  app.store.db.prepare("INSERT INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES ('s1', 'bsc', 'w_bsc')").run();
+  app.store.db
+    .prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)")
+    .run(JSON.stringify({ cashKeptUsd: 20, lane: "bsc" }), at(2));
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p).toMatchObject({ mode: "live", positions: [{ chain: "bsc", valueUsd: 20 }] });
+});
+
+it("reads each token once, however many trades it has", async () => {
+  for (let i = 0; i < 50; i++) buy({ out: NVDA_SOL, amount: "1000000", usd: 1.5, daysAgo: i % 5 });
+  const read = vi.spyOn(app.store, "getToken");
+  await get<Portfolio>("/api/portfolio");
+  expect(read.mock.calls.filter(([, address]) => address === NVDA_SOL).length).toBeLessThan(5);
+});
+
+const ageMarket = (address: string, days: number) =>
+  app.store.db.prepare("UPDATE tokens SET market = json_set(market, '$.updatedAt', ?) WHERE address = ?").run(at(days), address);
+
+it("a price nobody could renew for a day is still the value, and is said to be old", async () => {
+  buy({ out: WSOL, amount: "500000000", usd: 90 });
+  expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ symbol: "SOL", stale: false }]);
+  ageMarket(WSOL, 2);
+  const p = await get<Portfolio>("/api/portfolio");
+  expect(p.assets).toMatchObject([{ symbol: "SOL", stale: true }]);
+  expect(rollup(p.positions).valueUsd).toBeCloseTo(100);
+});
+
+it("a share's last price of the week is not an old one on Sunday", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-13T12:00:00Z") });
+  try {
+    buy({ out: NVDA_SOL, amount: "10000000", usd: 10 });
+    ageMarket(NVDA_SOL, 9);
+    const unknown = { marketCapUsd: null, volume24hUsd: null, change24hPct: null };
+    const quote = (asOf: string) =>
+      app.store.setShareQuote([{ chain: "solana", address: NVDA_SOL }], { priceUsd: 160, ...unknown, scope: "asset", source: "xstocks", asOf });
+    quote(new Date(lastPriced(Date.now())).toISOString());
+    const p = await get<Portfolio>("/api/portfolio");
+    expect(p.assets).toMatchObject([{ kind: "stock", stale: false }]);
+    expect(rollup(p.positions).valueUsd).toBeCloseTo(16);
+    quote(at(4));
+    expect((await get<Portfolio>("/api/portfolio")).assets).toMatchObject([{ stale: true }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

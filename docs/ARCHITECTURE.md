@@ -116,6 +116,8 @@ flowchart LR
   every 30 min; DefiLlama's price of a token without a pair; a share's price and its company's market cap). Order, budget and
   sources: [MARKET_DATA.md](MARKET_DATA.md). Each figure carries its source and time; a stale one shows its age, a missing one says why. Display only:
   the prices above stay the ones limits and checks use.
+- **Portfolio** (`packages/shared/src/portfolio.ts`, `engine/portfolio.ts`, `market/price-history.ts`). Everything bought, replayed from
+  the confirmed buys and valued at stored daily prices (`price_days`): [PORTFOLIO.md](PORTFOLIO.md). Display only.
 - **Reference share prices** (tokenized stocks, `tokens/reference-prices.ts`). The issuer's API and, with
   `DIVERSIFY_PYTH_API_KEY`, Pyth's `Equity.US.<TICKER>/USD` feeds; never the token's own pool or feed. A quote counts when
   its source set it within five minutes (Pyth), or (the issuer, which gives no time) when it was fetched within five

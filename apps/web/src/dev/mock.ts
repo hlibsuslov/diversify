@@ -11,6 +11,7 @@ import {
   basketDiffIsEmpty,
   DestinationIcon,
   ErrorReportQuery,
+  PortfolioQuery,
   destinationImageProblem,
   destinationOn,
   CASH,
@@ -111,6 +112,7 @@ import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
 import { applyBasketScenario } from "./mock-baskets";
+import { buildMockAssetHistory, buildMockPortfolio } from "./mock-portfolio";
 
 type Json = Record<string, any>;
 
@@ -2560,6 +2562,9 @@ route("GET", "/analytics", ({ query: q }) => {
     : analytics;
   return { ...data, includePaper: q.get("includePaper") !== "false" };
 });
+const scopeOf = (q: URLSearchParams) => PortfolioQuery.parse(Object.fromEntries(q));
+route("GET", "/portfolio", ({ query: q }) => buildMockPortfolio(db.strategies, db.baskets, db.tokens, scopeOf(q)));
+route("GET", "/portfolio/asset", ({ query: q }) => buildMockAssetHistory(db.strategies, db.baskets, db.tokens, q.get("id") ?? "", scopeOf(q)));
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(

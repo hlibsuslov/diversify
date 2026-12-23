@@ -1,6 +1,6 @@
 import type { Store } from "../db/store.ts";
 import { CB, type InlineKeyboard, type OutMessage } from "./telegram-format.ts";
-import { fitCaption, type DailySummary, type Screen } from "./telegram-screens.ts";
+import { fitCaption, type DailySummary, type RichBlock, type Screen } from "./telegram-screens.ts";
 
 /**
  * The bot's messages in the owner's chat, so that there are few of them: one panel that is edited, one card a day that is edited, and one
@@ -69,6 +69,9 @@ interface TgSent {
 const refused = (err: unknown, what: RegExp) => err instanceof TelegramApiError && err.code === 400 && what.test(err.message);
 const isSame = (err: unknown) => refused(err, /message is not modified/i);
 const isGone = (err: unknown) => refused(err, /message to edit not found|message can't be edited|MESSAGE_ID_INVALID/i);
+/** Telegram, or a Bot API server older than 10.1, does not take the rich message. */
+const noRich = (err: unknown) => err instanceof TelegramApiError && (err.code === 400 || err.code === 404);
+const richMessage = (blocks: RichBlock[]) => ({ blocks, skip_entity_detection: true });
 const NO_BUTTONS: InlineKeyboard = { inline_keyboard: [] };
 
 export class BotChat {
@@ -152,6 +155,7 @@ export class BotChat {
   }
 
   private async sendPanel(chat: string, screen: Screen): Promise<NonNullable<ChatState["panel"]>> {
+    if (screen.rich) return this.sendRich(chat, screen, screen.rich);
     const caption = fitCaption(screen.text);
     const at = this.now().getTime();
     // Drawing one waits for the prices, so only a screen that is about them does: the emergency stop is asked for at once.
@@ -178,6 +182,28 @@ export class BotChat {
     return { ...(await this.send(chat, { silent: true, text: caption, keyboard: screen.keyboard })), picture: null };
   }
 
+  private async sendRich(chat: string, screen: Screen, blocks: RichBlock[]): Promise<NonNullable<ChatState["panel"]>> {
+    const at = this.now().getTime();
+    const params = { chat_id: Number(chat), rich_message: richMessage(blocks), disable_notification: true, reply_markup: screen.keyboard };
+    try {
+      const sent = await this.api<TgSent>("sendRichMessage", params, { paced: true });
+      return { id: sent.message_id, at, picture: null };
+    } catch (err) {
+      // Refused, so nothing was sent: the same as plain text.
+      if (!noRich(err)) throw err;
+      return { ...(await this.send(chat, { silent: true, text: screen.text, keyboard: screen.keyboard })), picture: null };
+    }
+  }
+
+  private async editRich(chat: string, id: number, screen: Screen, blocks: RichBlock[]): Promise<void> {
+    try {
+      await this.edit("editMessageText", { chat_id: Number(chat), message_id: id, rich_message: richMessage(blocks), reply_markup: screen.keyboard });
+    } catch (err) {
+      if (isGone(err) || !noRich(err)) throw err;
+      await this.editText(chat, id, screen.text, screen.keyboard);
+    }
+  }
+
   /**
    * The screen in the message whose button was pressed when that is the panel. A button of any other message opens a new panel, and that
    * message goes, unless `keep` (an alert the owner has not dismissed).
@@ -185,7 +211,10 @@ export class BotChat {
   async show(chat: string, pressed: Sent | null, screen: Screen, keep = false): Promise<void> {
     const panel = this.state(chat).panel;
     if (!panel || pressed?.id !== panel.id) return this.open(chat, screen, pressed && !keep ? [pressed] : []);
+    // Telegram turns text and a rich message into each other and into a picture, but a picture stays one.
+    if (screen.rich && panel.picture !== null) return this.open(chat, screen);
     try {
+      if (screen.rich) return await this.editRich(chat, panel.id, screen, screen.rich);
       if (screen.freshPicture && (await this.newPicture(chat, panel, screen))) return;
       const caption = fitCaption(screen.text);
       if (panel.picture === null) await this.editText(chat, panel.id, caption, screen.keyboard);

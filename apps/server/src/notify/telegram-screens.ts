@@ -1,5 +1,6 @@
-import type { BooksReport, OwnerQuestion, TelegramNotifications } from "@diversify/shared";
+import type { BooksReport, OwnerQuestion, Rollup, TelegramNotifications } from "@diversify/shared";
 import {
+  oneLine,
   capped,
   CB,
   esc,
@@ -29,9 +30,24 @@ import {
 export interface Screen {
   text: string;
   keyboard: InlineKeyboard;
+  /** Shown as a rich message, without the picture; `text` stands in where Telegram refuses one. */
+  rich?: RichBlock[];
   /** The picture is brought up to date with this screen; the others keep the one that is there. */
   freshPicture?: boolean;
 }
+
+type RichText = string | { type: "bold"; text: string };
+interface RichCell {
+  text: RichText;
+  align: "left" | "right";
+  valign: "middle";
+  is_header?: true;
+}
+/** The blocks of a rich message (Bot API 10.1) the bot uses. */
+export type RichBlock =
+  | { type: "heading"; text: RichText; size: number }
+  | { type: "paragraph" | "footer"; text: RichText }
+  | { type: "table"; cells: RichCell[][]; is_compact: true; is_striped: true };
 
 /** Telegram's limit for the text under a picture, counted without the markup. */
 export const CAPTION_MAX = 1024;
@@ -125,43 +141,104 @@ const localTime = (d: Date) => `<tg-time unix="${Math.floor(d.getTime() / 1000)}
 
 // ------------------------------------------------------------------ portfolio
 
+/** An asset over every strategy and chain. Worth less put in is its result, sold parts included. */
+export interface Holding {
+  symbol: string;
+  valueUsd: number;
+  putInUsd: number;
+  pnlPct: number | null;
+  /** No price is known now: the value rests on the last one that was. */
+  stale: boolean;
+  /** All of it was converted into something else. */
+  sold: boolean;
+}
 export interface PortfolioView {
   paper: boolean;
-  investedUsd: number;
-  valueUsd: number | null;
-  pnlUsd: number | null;
-  pnlPct: number | null;
-  feesUsd: number;
-  holdings: { symbol: string; valueUsd: number | null; investedUsd: number }[];
+  total: Pick<Rollup, "valueUsd" | "investedUsd" | "pnlUsd" | "pnlPct" | "feesUsd">;
+  holdings: Holding[];
+  stale: number;
+  /** Buys left out: neither what they cost nor a price of that day is known. */
+  skipped: number;
 }
 const MAX_HOLDINGS = 10;
+/** A rich message holds 500 blocks, and a row is one. */
+const MAX_ROWS = 400;
+const TEXT_MAX = 4096;
 
+const pctText = (pct: number | null) => (pct === null ? "–" : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`);
 const pnlText = (usdValue: number | null, pct: number | null) =>
-  usdValue === null ? "n/a" : `${signedUsd(usdValue)}${pct !== null ? ` (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)` : ""}`;
+  usdValue === null ? "n/a" : `${signedUsd(usdValue)}${pct !== null ? ` (${pctText(pct)})` : ""}`;
+const worthText = (h: Holding) => (h.sold ? "sold" : `${usd(h.valueUsd)}${h.stale ? "*" : ""}`);
+const holdingLine = (h: Holding) => `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc(worthText(h))} · ${esc(pctText(h.pnlPct))}`;
 
-export function portfolioScreen(v: PortfolioView | null, now: Date): Screen {
-  const nav = keyboard([button("Refresh", CB.again(CB.portfolio)), back()]);
-  if (!v) return { text: join(header("💼", "Portfolio"), "Prices can't be read right now. Try again in a minute."), keyboard: nav };
-  const rest = v.holdings.length - MAX_HOLDINGS;
+/** What the figures rest on when it is not today's prices and known costs. `stale`: how many assets have no price now. */
+function portfolioNotes({ stale, skipped }: { stale: number; skipped: number }): string {
+  return [
+    stale ? `* No price now for ${plural(stale, "asset")}: the last known one is used.` : null,
+    skipped ? `${plural(skipped, "buy")} left out: what was paid or received is not known.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const totalText = (t: PortfolioView["total"]) =>
+  `Worth <b>${esc(usd(t.valueUsd))}</b> for ${esc(usd(t.investedUsd))} put in\nPnL, all time: <b>${esc(pnlText(t.pnlUsd, t.pnlPct))}</b> · fees ${esc(usd(t.feesUsd))}`;
+
+/** As many of the assets as fit, and how many are left out. */
+function fitHoldings(holdings: Holding[], most: number, max: number, text: (list: string) => string): string {
+  for (let shown = Math.min(most, holdings.length); ; shown--) {
+    const rest = holdings.slice(shown);
+    const more = rest.length ? [`… and ${rest.length} more, ${esc(usd(rest.reduce((sum, h) => sum + h.valueUsd, 0)))} together`] : [];
+    const out = text([...holdings.slice(0, shown).map(holdingLine), ...more].join("\n"));
+    if (shown === 0 || visibleLength(out) <= max) return out;
+  }
+}
+
+export function portfolioScreen(v: PortfolioView, now: Date): Screen {
+  const { length } = v.holdings;
   return {
     freshPicture: true,
-    text: join(
-      header("💼", "Portfolio", paper(v.paper)),
-      v.holdings.length
-        ? `Worth <b>${esc(usd(v.valueUsd))}</b> for ${esc(usd(v.investedUsd))} paid\nPnL, all time: <b>${esc(pnlText(v.pnlUsd, v.pnlPct))}</b> · fees ${esc(usd(v.feesUsd))}`
-        : null,
-      v.holdings.length
-        ? [
-            ...v.holdings.slice(0, MAX_HOLDINGS).map((h) => {
-              const pct = h.valueUsd !== null && h.investedUsd > 0 ? (h.valueUsd / h.investedUsd - 1) * 100 : null;
-              return `• <b>${esc(truncate(h.symbol, 16))}</b> ${esc(usd(h.valueUsd))}${pct === null ? "" : ` · ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}`;
-            }),
-            ...(rest > 0 ? [`… and ${rest} more`] : []),
-          ].join("\n")
-        : "Nothing bought yet.",
-      footer(`as of ${esc(hhmm(now))}`),
+    text: fitHoldings(v.holdings, MAX_HOLDINGS, CAPTION_MAX, (list) =>
+      join(
+        header("💼", "Portfolio", paper(v.paper)),
+        list && totalText(v.total),
+        list || (v.skipped ? null : "Nothing bought yet."),
+        esc(portfolioNotes(v)),
+        footer(`as of ${esc(hhmm(now))}`),
+      ),
     ),
-    keyboard: nav,
+    keyboard: keyboard(length ? [button(length > 1 ? `All ${length} assets` : "In a table", CB.wholePortfolio)] : [], [
+      button("Refresh", CB.again(CB.portfolio)),
+      back(),
+    ]),
+  };
+}
+
+/** Every asset in one table: what it is worth, what was put in and the result. The rows add up to the total. */
+export function wholePortfolioScreen(v: PortfolioView, now: Date): Screen {
+  const row = (cells: RichText[], head = false): RichCell[] =>
+    cells.map((text, i) => ({ text, align: i === 0 ? "left" : "right", valign: "middle", ...(head ? { is_header: true as const } : {}) }));
+  const total = ["Total", usd(v.total.valueUsd), usd(v.total.investedUsd), pctText(v.total.pnlPct)];
+  const rows = v.holdings.slice(0, MAX_ROWS).map((h) => row([oneLine(truncate(h.symbol, 16)), worthText(h), usd(h.putInUsd), pctText(h.pnlPct)]));
+  const left = v.holdings.length - rows.length;
+  const notes = portfolioNotes(v);
+  const title = `Portfolio${paper(v.paper)}: ${plural(v.holdings.length, "asset")}`;
+  return {
+    rich: [
+      { type: "heading", text: title, size: 3 },
+      {
+        type: "table",
+        is_compact: true,
+        is_striped: true,
+        cells: [row(["Asset", "Worth", "Put in", "Result"], true), row(total.map((text): RichText => ({ type: "bold", text }))), ...rows],
+      },
+      ...(notes ? [{ type: "paragraph" as const, text: notes }] : []),
+      { type: "footer", text: `${left > 0 ? `The ${left} smallest are not listed. ` : ""}Fees ${usd(v.total.feesUsd)} · as of ${hhmm(now)}` },
+    ],
+    text: fitHoldings(v.holdings, v.holdings.length, TEXT_MAX, (list) =>
+      join(`<b>💼 ${esc(title)}</b>`, totalText(v.total), list, esc(notes), footer(`as of ${esc(hhmm(now))}`)),
+    ),
+    keyboard: keyboard([button("Refresh", CB.again(CB.wholePortfolio)), back(CB.portfolio, "‹ Portfolio")]),
   };
 }
 
@@ -262,6 +339,9 @@ export interface DayView {
 export interface DailySummary extends DayTotals {
   pnlUsd: number | null;
   pnlPct: number | null;
+  /** Assets whose value rests on an old price, and buys that are in no figure. */
+  stale: number;
+  skipped: number;
 }
 
 export const isQuiet = (v: DayView) => v.entries.length === 0 && !v.running?.buys && !v.running?.transfers;
@@ -282,6 +362,7 @@ export function dayCard(v: DayView): string {
   const before = s
     ? join(
         `<b>Day before</b>\n${s.buys === 0 && s.deposits === 0 ? "Quiet" : `${plural(s.deposits, "deposit")} ${esc(usd(s.depositsUsd))} · ${plural(s.buys, "buy")} ${esc(usd(s.volumeUsd))} · fees ${esc(usd(s.feesUsd))}`}${s.failed ? ` · ${s.failed} failed` : ""}\nPnL, all time: <b>${esc(pnlText(s.pnlUsd, s.pnlPct))}</b>`,
+        esc(portfolioNotes(s)),
       )
     : null;
   const top = join(header("📅", dayName(v.day), paper(v.paper)), isQuiet(v) ? "Nothing yet today." : facts.join("\n"));
@@ -333,7 +414,8 @@ export interface StrategyView extends StrategyItem {
   potEmpty: boolean;
   waiting: string | null;
   next: Date | null;
-  performance: { investedUsd: number; valueUsd: number | null; pnlUsd: number | null; pnlPct: number | null; buys: number } | null;
+  /** Null when it has bought nothing. */
+  performance: (Pick<Rollup, "investedUsd" | "valueUsd" | "pnlUsd" | "pnlPct" | "buys"> & { stale: number }) | null;
 }
 
 export function strategyScreen(s: StrategyView, now: Date): Screen {
@@ -348,9 +430,10 @@ export function strategyScreen(s: StrategyView, now: Date): Screen {
       ]
         .filter(Boolean)
         .join("\n"),
-      p && p.buys > 0
-        ? `Worth <b>${esc(usd(p.valueUsd))}</b> for ${esc(usd(p.investedUsd))} paid\nPnL: <b>${esc(pnlText(p.pnlUsd, p.pnlPct))}</b> · ${plural(p.buys, "buy")}`
+      p
+        ? `Worth <b>${esc(usd(p.valueUsd))}</b> for ${esc(usd(p.investedUsd))} put in\nPnL: <b>${esc(pnlText(p.pnlUsd, p.pnlPct))}</b> · ${plural(p.buys, "buy")}`
         : null,
+      p && esc(portfolioNotes({ stale: p.stale, skipped: 0 })),
       footer(`as of ${esc(hhmm(now))}`),
     ),
     keyboard: keyboard(

@@ -6,7 +6,7 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
  * Approximate USD prices for limits and reporting. Never used to size on-chain minimum outputs —
  * those come from DEX quotes. Stablecoins are pinned at $1; everything else uses market data.
  */
-const WRAPPED_NATIVE: Partial<Record<ChainKey, string>> = {
+export const WRAPPED_NATIVE: Partial<Record<ChainKey, string>> = {
   ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
   bsc: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
   solana: "So11111111111111111111111111111111111111112",
@@ -55,6 +55,17 @@ export class PriceService {
     const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
     this.cache.set(k, { price, readAt: this.catalog.marketReadAt(chain, lookup), at: Date.now() });
     return price;
+  }
+
+  /** The price as it is stored now, without a request: for reads that show many assets at once (the market service keeps held ones fresh). */
+  storedPrice(chain: ChainKey, asset: string): { usd: number; old: boolean } | null {
+    if (chain === "mock") {
+      const usd = asset === NATIVE ? MOCK_NATIVE_PRICE_USD : findMockToken(asset)?.priceUsd;
+      return usd === undefined ? null : { usd, old: false };
+    }
+    if (isStable(chain, asset)) return { usd: 1, old: false };
+    const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
+    return lookup ? this.catalog.storedPrice(chain, lookup) : null;
   }
 
   async valueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
