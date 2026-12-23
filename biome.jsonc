@@ -18,6 +18,8 @@
       "!apps/server/src/chains/evm/vault-abi.ts",
       // The v0.2.0 data fixture must stay byte for byte as 0.2.0 wrote it.
       "!apps/server/test/fixtures",
+      // Written by `pnpm contracts:update`, and only by it.
+      "!apps/*/test/contracts/snapshots",
       // The pre-paint theme script carries the migration from the former storage keys; it is left as it is.
       "!apps/web/index.html",
       // Static images and brand files, not code.
