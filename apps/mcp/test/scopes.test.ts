@@ -39,6 +39,7 @@ const reads = {
 /** Every tool that changes state: the write it sends, the least scope the server accepts for it, and valid arguments. */
 const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args: Record<string, unknown> }[] = [
   { tool: "set_strategy_enabled", needs: "control", write: "PATCH /api/strategies/s1", args: { strategyId: "s1", enabled: true } },
+  { tool: "ask_owner", needs: "control", write: "POST /api/owner-questions", args: { question: "Enable Stack in live mode?", options: ["Yes", "No"] } },
   { tool: "emergency_stop", needs: "control", write: "POST /api/settings/kill-switch", args: { reason: "unexpected buy" } },
   {
     tool: "create_basket",

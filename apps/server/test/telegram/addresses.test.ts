@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Strategy, Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
-import { addressesMessages, CB, COMMANDS, gasNeed, statusMessage, type AddressBlock } from "../../src/notify/telegram-format.ts";
-import { callback, configureAndBind, harness, message, OWNER, STRANGER, type Harness } from "./helpers.ts";
+import { CB } from "../../src/notify/telegram-format.ts";
+import { addressScreen, COMMANDS, homeScreen, type AddressBlock, gasNeed } from "../../src/notify/telegram-screens.ts";
+import { configureAndBind, harness, message, OWNER, panelId, STRANGER, tap, type Harness } from "./helpers.ts";
 
 const NOW = new Date("2026-12-09T09:00:00Z");
 const SOL_ADDR = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV";
@@ -32,19 +33,20 @@ describe("gas need", () => {
   });
 });
 
-describe("addresses message", () => {
+describe("addresses screen", () => {
+  const pages = (blocks: AddressBlock[], paper = false) => blocks.map((_, i) => addressScreen(blocks, i, { paper }, NOW));
+  const buttons = (s: ReturnType<typeof addressScreen>) => s.keyboard.inline_keyboard.flat();
+
   it("shows name, chain, copyable address, basket, gas with a top-up warning and an explorer link, escaped", () => {
-    const [m, ...rest] = addressesMessages([block()], { paper: false }, NOW);
-    expect(rest).toHaveLength(0);
-    expect(m!.silent).toBe(true);
-    expect(m!.text.split("\n")[0]).toBe("<b>📥 Deposit addresses</b>");
-    expect(m!.text).toContain("<b>Stocks &lt;weekly&gt;</b> · Solana");
-    expect(m!.text).toContain(`<code>${SOL_ADDR}</code>`);
-    expect(m!.text).toContain("Buys: US tech · 5 tokens");
-    expect(m!.text).toContain("Gas: 0.002 SOL · about 400 swaps");
-    expect(m!.text).toContain("⛽ <b>Send ~0.018 SOL here first</b> (fees and 5 new token accounts)");
-    expect(m!.text).toContain(`<a href="https://solscan.io/account/${SOL_ADDR}">Explorer</a>`);
-    expect(m!.keyboard).toEqual({ inline_keyboard: [[{ text: "Refresh", callback_data: CB.addresses }]] });
+    const m = addressScreen([block()], 0, { paper: false }, NOW);
+    expect(m.text.split("\n")[0]).toBe("<b>📥 Deposit address</b>");
+    expect(m.text).toContain("<b>Stocks &lt;weekly&gt;</b> · Solana");
+    expect(m.text).toContain(`<code>${SOL_ADDR}</code>`);
+    expect(m.text).toContain("Buys: US tech · 5 tokens");
+    expect(m.text).toContain("Gas: 0.002 SOL · about 400 swaps");
+    expect(m.text).toContain("⛽ <b>Send ~0.018 SOL here first</b> (fees and 5 new token accounts)");
+    expect(m.text).toContain(`<a href="https://solscan.io/account/${SOL_ADDR}">Explorer</a>`);
+    expect(buttons(m)[0]).toEqual({ text: "Copy the address", copy_text: { text: SOL_ADDR } });
   });
 
   it("says plainly when money sent to an address is not invested, and lists those last", () => {
@@ -53,17 +55,18 @@ describe("addresses message", () => {
       block({ strategies: [{ name: "Paused one", enabled: false, basket: "B", tokens: 2 }] }),
       block({ walletLabel: "Live", strategies: [{ name: "Runs", enabled: true, basket: "B", tokens: 2 }] }),
     ];
-    const text = addressesMessages(blocks, { paper: false }, NOW)[0]!.text;
-    expect(text).toContain("<b>Spare</b> · Ethereum");
-    expect(text).toContain("No strategy — money sent here is not invested.");
-    expect(text).toContain("Strategy is off — money sent here is not invested</b> until you turn it on.");
-    const order = ["<b>Runs</b>", "<b>Paused one</b>", "<b>Spare</b>"].map((t) => text.indexOf(t));
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(text.slice(order[2])).not.toContain("Send ~");
+    const [runs, paused, spare] = pages(blocks).map((p) => p.text);
+    expect(runs).toContain("<b>Runs</b>");
+    expect(runs).not.toContain("not invested");
+    expect(paused).toContain("<b>Paused one</b>");
+    expect(paused).toContain("Strategy is off — money sent here is not invested</b> until you turn it on.");
+    expect(spare).toContain("<b>Spare</b> · Ethereum");
+    expect(spare).toContain("No strategy — money sent here is not invested.");
+    expect(spare).not.toContain("Send ~");
   });
 
   it("lists every strategy on a shared address and handles missing gas", () => {
-    const text = addressesMessages(
+    const [shared, watch] = pages(
       [
         block({
           strategies: [
@@ -74,35 +77,34 @@ describe("addresses message", () => {
         }),
         block({ walletLabel: "Watch", gas: null, explorerUrl: "#address/x" }),
       ],
-      { paper: true },
-      NOW,
-    )[0]!.text;
-    expect(text.split("\n")[0]).toBe("<b>📥 Deposit addresses · PAPER</b>");
-    expect(text).toContain("Paper mode: buys are simulated");
-    expect(text).toContain("Shared by 2 strategies, each takes its share:\n• A → X → Y · 3 tokens\n• B → Z · 1 token (off)");
-    expect(text).toContain("Gas: couldn't check right now");
-    expect(text).not.toContain("#address/x");
+      true,
+    ).map((p) => p.text);
+    expect(shared!.split("\n")[0]).toBe("<b>📥 Deposit addresses (1/2) · PAPER</b>");
+    expect(shared).toContain("Paper mode: buys are simulated");
+    expect(shared).toContain("Shared by 2 strategies, each takes its share:\n• A → X → Y · 3 tokens\n• B → Z · 1 token (off)");
+    expect(shared).toContain("Gas: couldn't check right now");
+    expect(watch).not.toContain("#address/x");
   });
 
-  it("splits long lists into numbered messages under Telegram's limit, never mid-block", () => {
-    const blocks = Array.from({ length: 30 }, (_, i) => block({ strategies: [{ name: `Strategy ${i}`, enabled: true, basket: "Basket", tokens: 4 }] }));
-    const pages = addressesMessages(blocks, { paper: false }, NOW);
-    expect(pages.length).toBeGreaterThan(1);
-    pages.forEach((p, i) => {
-      expect(p.text.length).toBeLessThan(4096);
-      expect(p.text.split("\n")[0]).toBe(`<b>📥 Deposit addresses (${i + 1}/${pages.length})</b>`);
-      expect(p.text.match(/<code>/g)!.length).toBe(p.text.match(/<\/code>/g)!.length);
-    });
-    expect(pages.map((p) => p.text.match(/<code>/g)!.length).reduce((a, b) => a + b)).toBe(30);
-    expect(pages.at(-1)!.keyboard).toBeDefined();
-    expect(pages[0]!.keyboard).toBeUndefined();
+  it("shows one address a page, and an old page number past the end shows the last", () => {
+    const blocks = Array.from({ length: 3 }, (_, i) => block({ address: `Addr${i}` }));
+    const all = pages(blocks);
+    expect(all.map((p) => p.text.match(/<code>.*?<\/code>/g))).toEqual([["<code>Addr0</code>"], ["<code>Addr1</code>"], ["<code>Addr2</code>"]]);
+    const turns = all.map((p) =>
+      buttons(p)
+        .filter((b) => /Next|Previous/.test(b.text))
+        .map((b) => b.callback_data),
+    );
+    expect(turns).toEqual([[CB.addressesPage(1)], [CB.addressesPage(0), CB.addressesPage(2)], [CB.addressesPage(1)]]);
+    expect(addressScreen(blocks, 99, { paper: false }, NOW)).toEqual(all[2]);
   });
 
-  it("has an empty state, a menu command and a button on /status", () => {
-    expect(addressesMessages([], { paper: false }, NOW)[0]!.text).toContain("No deposit addresses yet");
+  it("has an empty state, a menu command and a button on the home screen", () => {
+    expect(addressScreen([], 0, { paper: false }, NOW).text).toContain("No deposit addresses yet");
     expect(COMMANDS.map((c) => c.command)).toContain("addresses");
-    const status = statusMessage({ paper: true, killSwitch: false, vaultUnlocked: true, chains: [], strategies: [], lastBuys: [] }, NOW);
-    expect(status.keyboard!.inline_keyboard.flat().map((b) => b.callback_data)).toEqual([CB.statusRefresh, CB.strategies, CB.addresses]);
+    const today = { deposits: 0, depositsUsd: 0, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 };
+    const home = homeScreen({ paper: true, killSwitch: false, needs: 0, on: 0, strategies: 0, potUsd: 0, next: null, today }, NOW);
+    expect(buttons(home).map((b) => b.callback_data)).toContain(CB.addresses);
   });
 });
 
@@ -164,16 +166,16 @@ describe("/addresses in the bot", () => {
     expect(text).toContain(`<code>${wallet.address}</code>`);
     expect(text).toContain("Buys: Majors · 2 tokens");
     expect(text).toMatch(/Gas: [\d.]+ SOL/);
-    expect(text).toContain("<b>Spare</b> · Solana");
-    expect(text).toContain(`<code>${spare.address}</code>`);
-    expect(text).toContain("No strategy — money sent here is not invested.");
 
-    // The status button edits the status message into the list.
-    await h.bot.handleUpdate(callback(OWNER, CB.addresses, 77));
+    // The next address is a page of the same message.
+    const panel = panelId(h);
+    await tap(h, CB.addressesPage(1));
     expect(h.tg.of("answerCallbackQuery").at(-1)).toBeDefined();
-    const edit = h.tg.of("editMessageText").at(-1)!;
-    expect(edit.message_id).toBe(77);
-    expect(String(edit.text)).toContain("<b>Stack</b> · Solana");
+    const next = h.tg.shown().at(-1)!;
+    expect(next).toMatchObject({ id: panel, edited: true });
+    expect(next.text).toContain("<b>Spare</b> · Solana");
+    expect(next.text).toContain(`<code>${spare.address}</code>`);
+    expect(next.text).toContain("No strategy — money sent here is not invested.");
   });
 
   it("registers /addresses in the owner's command menu", async () => {

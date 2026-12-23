@@ -73,18 +73,45 @@ describe("notifications", () => {
     return h.tg.sent().slice(from);
   };
 
-  it("each event becomes one message", async () => {
+  it("each problem becomes one message, and one that is over closes its own", async () => {
     const w = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Main" })).body;
+    const { bus, store } = h.app;
+    const texts = () => [...h.tg.chat().values()].map((m) => m.text);
     let n = h.tg.sent().length;
-    const { bus } = h.app;
-    for (const log of [
-      () => bus.log("error", "books.mismatch", "x", { mismatches: [mismatch] }),
-      () => bus.log("info", "books.agree", "x", null),
-      () => bus.log("warn", "operation.stuck", "x", { stuck: [stuck()] }),
-      () => bus.log("warn", "monitor.unchecked", "x", { walletId: w.id, address: w.address, chain: "mock", from: "1", to: "2" }),
-    ]) {
+    const one = async (log: () => void) => {
       expect(await since(n, log)).toHaveLength(1);
       n = h.tg.sent().length;
-    }
+    };
+    await one(() => bus.log("error", "books.mismatch", "x", { mismatches: [mismatch] }));
+    expect(await since(n, () => bus.log("info", "books.agree", "x", null))).toEqual([]);
+    expect(texts()).toContain("✅ Books agree again.");
+    expect(texts().some((t) => t.includes("left out of the pot"))).toBe(false);
+
+    store.setKv("test.books", { stuck: [stuck()] });
+    await one(() => bus.log("warn", "operation.stuck", "x", { stuck: [stuck()] }));
+    await h.bot.settle();
+    expect(texts()).not.toContain("✅ Nothing is stuck any more.");
+    store.setKv("test.books", { stuck: [] });
+    await h.bot.settle();
+    expect(texts()).toContain("✅ Nothing is stuck any more.");
+    expect(h.tg.sent()).toHaveLength(n);
+
+    // A new one replaces the message, not the news of the one still open; what is told elsewhere keeps nothing open.
+    const other = stuck({ id: "e2", strategyId: "s2", strategyName: "Metals" });
+    store.setKv("test.books", { stuck: [stuck(), other, stuck({ id: "d1", reason: "deposits_left" })] });
+    await one(() => bus.log("warn", "operation.stuck", "x", { stuck: [other] }));
+    const open = texts().filter((t) => t.includes("operations need you"));
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatch(/2 operations[\s\S]*Metals[\s\S]*Tech/);
+    store.setKv("test.books", { stuck: [stuck({ id: "d1", reason: "deposits_left" })] });
+    await h.bot.settle();
+    expect(texts().some((t) => t.includes("operations need you"))).toBe(false);
+
+    const second: BooksMismatch = { ...mismatch, strategyId: "s2", strategyName: "Metals" };
+    store.setKv("test.books", { mismatches: [mismatch, second] });
+    await one(() => bus.log("error", "books.mismatch", "x", { mismatches: [second] }));
+    expect(texts().find((t) => t.includes("Books don't agree"))).toMatch(/Metals[\s\S]*Stack/);
+
+    await one(() => bus.log("warn", "monitor.unchecked", "x", { walletId: w.id, address: w.address, chain: "mock", from: "1", to: "2" }));
   });
 });

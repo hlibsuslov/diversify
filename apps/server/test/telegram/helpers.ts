@@ -17,12 +17,18 @@ export const STRANGER = { id: 666, username: "someone_else" };
 type Reply = { status?: number; body: unknown };
 export interface FakeTelegram {
   fetch: typeof fetch;
-  calls: { method: string; params: Record<string, unknown> }[];
+  /** `id`: the message it made or changed, when Telegram took it. */
+  calls: { method: string; params: Record<string, unknown>; id?: number }[];
   /** Each getUpdates call takes the next batch; with none queued it waits until aborted, like a long poll. */
   updates: TgUpdate[][];
   /** One-shot replies per method, used before the defaults. */
   next: Map<string, (Reply | Error)[]>;
+  /** New messages: a picture counts by its caption. */
   sent: () => { text: string; params: Record<string, unknown> }[];
+  /** Everything put before the owner, new or edited in place, oldest first; `id` is the message it is in. */
+  shown: () => { text: string; params: Record<string, unknown>; id: number; edited: boolean }[];
+  /** The messages still in the chat, by id, as the owner sees them now. */
+  chat: () => Map<number, { text: string; buttons: string[]; photo: boolean }>;
   of: (method: string) => Record<string, unknown>[];
 }
 
@@ -34,17 +40,24 @@ export function fakeTelegram(): FakeTelegram {
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = url.slice(url.lastIndexOf("/") + 1);
-    const params = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-    calls.push({ method, params });
+    const params = init?.body instanceof FormData ? fromForm(init.body) : (JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    const call: FakeTelegram["calls"][number] = { method, params };
+    calls.push(call);
     const queued = next.get(method)?.shift();
     if (queued instanceof Error) throw queued;
-    const reply = queued ?? (await defaults(method, init?.signal ?? undefined));
+    const reply = queued ?? (await defaults(method, params, init?.signal ?? undefined));
+    const result = (reply.body as { result?: { message_id?: number } } | undefined)?.result;
+    if ((reply.status ?? 200) === 200) call.id = result?.message_id ?? Number(params.message_id);
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
 
-  async function defaults(method: string, signal?: AbortSignal): Promise<Reply> {
+  async function defaults(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Reply> {
     if (method === "getMe") return { body: { ok: true, result: { id: 123456789, is_bot: true, username: "diversify_test_bot" } } };
     if (method === "sendMessage") return { body: { ok: true, result: { message_id: ++messageId } } };
+    if (method === "sendPhoto")
+      return { body: { ok: true, result: { message_id: ++messageId, photo: [{ file_id: "small" }, { file_id: `file-${messageId}` }] } } };
+    if (method === "editMessageMedia") return { body: { ok: true, result: { message_id: params.message_id, photo: [{ file_id: `file-e${calls.length}` }] } } };
+    if (method.startsWith("editMessage")) return { body: { ok: true, result: { message_id: params.message_id } } };
     if (method === "getUpdates") {
       const batch = updates.shift();
       if (batch) return { body: { ok: true, result: batch } };
@@ -58,9 +71,56 @@ export function fakeTelegram(): FakeTelegram {
     calls,
     updates,
     next,
-    sent: () => calls.filter((c) => c.method === "sendMessage").map((c) => ({ text: String(c.params.text), params: c.params })),
+    sent: () => calls.filter((c) => SENDS.has(c.method)).map((c) => ({ text: textIn(c.params), params: c.params })),
+    shown: () =>
+      calls.flatMap((c) =>
+        c.id !== undefined && (SENDS.has(c.method) || EDITS.has(c.method))
+          ? [{ text: textIn(c.params), params: c.params, id: c.id, edited: EDITS.has(c.method) }]
+          : [],
+      ),
+    chat: () => {
+      const chat = new Map<number, { text: string; buttons: string[]; photo: boolean }>();
+      for (const c of calls) {
+        if (c.method === "deleteMessages") for (const id of c.params.message_ids as number[]) chat.delete(id);
+        if (c.id === undefined) continue;
+        const before = chat.get(c.id);
+        if (SENDS.has(c.method) || (before && EDITS.has(c.method)))
+          chat.set(c.id, {
+            text: textIn(c.params),
+            buttons: buttonsIn(c.params),
+            photo: c.method === "sendPhoto" || c.method === "editMessageMedia" || (before?.photo ?? false),
+          });
+        if (before && c.method === "editMessageReplyMarkup") chat.set(c.id, { ...before, buttons: buttonsIn(c.params) });
+      }
+      return chat;
+    },
     of: (method) => calls.filter((c) => c.method === method).map((c) => c.params),
   };
+}
+
+const SENDS = new Set(["sendMessage", "sendPhoto"]);
+const EDITS = new Set(["editMessageText", "editMessageCaption", "editMessageMedia"]);
+
+function textIn(params: Record<string, unknown>): string {
+  return String(params.text ?? params.caption ?? (params.media as { caption?: string } | undefined)?.caption);
+}
+/** What the buttons of a message carry, in order. */
+export function buttonsIn(params: Record<string, unknown>): string[] {
+  const markup = params.reply_markup as { inline_keyboard: { callback_data?: string }[][] } | undefined;
+  return (markup?.inline_keyboard ?? []).flat().flatMap((b) => (b.callback_data ? [b.callback_data] : []));
+}
+/** A multipart body as the JSON it stands for: the objects in it are sent as text. */
+function fromForm(form: FormData): Record<string, unknown> {
+  return Object.fromEntries(
+    [...form].map(([k, v]) => {
+      if (typeof v !== "string") return [k, v];
+      try {
+        return [k, JSON.parse(v) as unknown];
+      } catch {
+        return [k, v];
+      }
+    }),
+  );
 }
 
 let seq = 1;
@@ -108,6 +168,7 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
         scheduler: app.scheduler,
         monitor: app.monitor,
         analytics: (p) => analytics(app, "all", p),
+        books: () => ({ mismatches: [], stuck: [], ...app.store.getKv<object>("test.books") }),
       },
       { fetch: tg.fetch, minIntervalMs: 0, burstMs: 60_000, sleep: async (ms) => void sleeps.push(ms), ...extra },
     );
@@ -159,3 +220,16 @@ export function sealInVault(h: Harness): void {
   h.app.store.setKv(TELEGRAM_KV, { ...cfg, sealedToken });
   rmSync(join(h.app.config.dataDir, "telegram.key"), { force: true });
 }
+
+/** The day's card as the owner sees it now; empty when there is none. */
+export function dayCard(h: Harness): string {
+  return [...h.tg.chat().values()].findLast((m) => m.text.startsWith("<b>📅"))?.text ?? "";
+}
+/** The message the panel is in: the last new one that was not a report. */
+export function panelId(h: Harness): number {
+  const id = h.app.store.getKv<{ panel: { id: number } | null }>("telegram.chat")?.panel?.id;
+  if (id === undefined) throw new Error("No panel yet");
+  return id;
+}
+/** A press on a button of the panel. */
+export const tap = (h: Harness, data: string) => h.bot.handleUpdate(callback(OWNER, data, panelId(h)));

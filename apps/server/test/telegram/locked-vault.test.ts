@@ -273,10 +273,13 @@ describe("a start with a locked vault", () => {
     const answers = async () => {
       const from = h.tg.sent().length;
       for (const text of ["/help", "/unlock", `/unlock ${PASSWORD}`, PASSWORD]) await h.bot.handleUpdate(message(OWNER, text));
-      return h.tg
-        .sent()
-        .slice(from)
-        .map((m) => m.text);
+      return (
+        h.tg
+          .sent()
+          .slice(from)
+          // The answer itself: the home screen under it does change, it says that buying waits.
+          .map((m) => m.text.split("\n")[0])
+      );
     };
     const open = await answers();
     powerCut();

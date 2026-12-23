@@ -365,6 +365,8 @@ export const EVENTS: ServerTextTable = [
   ["stays on the wallet", "лишається на гаманці"],
   ["Strategy '{strategy}' now buys {what:say} (was {was:say}){_}", "Стратегія «{strategy}» тепер купує {what} (раніше {was})"],
   ["Strategy '{strategy}' {how:say}", "Стратегію «{strategy}» {how}"],
+  ["Report '{report}' {how:say} from Telegram", "Звіт «{report}» {how} з Telegram"],
+  ["The owner answered an agent's question in Telegram", "Власник відповів на запитання агента в Telegram"],
   ["Strategy '{strategy}' {how:say} from Telegram", "Стратегію «{strategy}» {how} з Telegram"],
   [
     "Strategy '{strategy}' picked up {n:num} deposit{_} that arrived while it was off",
@@ -598,6 +600,8 @@ export const EVENTS: ServerTextTable = [
   ["Earlier deposits not picked up: {why:say}", "Попередні депозити не враховано: {why}", "Earlier deposits were not taken: {why}"],
   ["Notification failed: {why:say}", "Не вдалося підготувати сповіщення: {why}", "A notification could not be prepared: {why}"],
   ["Notification not delivered: {why:say}", "Сповіщення не доставлено: {why}"],
+  ["Settled alerts not closed: {why:say}", "Не вдалося закрити вирішені сповіщення: {why}", "Solved alerts could not be closed: {why}"],
+  ["Security notice refused by Telegram: {why:say}", "Telegram не прийняв сповіщення про безпеку: {why}", "Telegram did not take a security notice: {why}"],
   ["Daily summary failed: {why:say}", "Не вдалося надіслати щоденний звіт: {why}", "The daily summary could not be sent: {why}"],
   ["Update {_} failed: {why:say}", "Бот не зміг обробити повідомлення: {why}", "The bot could not handle a message: {why}"],
   ["setMyCommands failed: {why:say}", "Не вдалося оновити меню бота: {why}", "The bot's menu could not be updated: {why}"],

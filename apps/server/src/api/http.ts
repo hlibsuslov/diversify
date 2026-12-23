@@ -159,7 +159,7 @@ function oneLine(text: string, max: number): string {
  * An API key below admin (read, control) sees only its own rows of these: what other keys called and moved, and the owner's settings changes
  * (which name keys, wallets and addresses), are not its business. An admin key and the owner see every row.
  */
-const OWN_ROWS_ONLY = ["apikey.audit", "withdraw.apikey", "fund.apikey", "settings.audit"];
+const OWN_ROWS_ONLY = ["owner.answer", "apikey.audit", "withdraw.apikey", "fund.apikey", "settings.audit"];
 
 export function eventVisibleTo(principal: Principal | null, event: { type: string; data: unknown }): boolean {
   if (!OWN_ROWS_ONLY.includes(event.type) || principal?.kind !== "apikey" || configures(principal.scope)) return true;
@@ -175,8 +175,8 @@ export function isReadRequest(method: string, path: string): boolean {
 }
 
 /**
- * read: reads, quotes and analysis. control: + strategy on/off and the kill switch (turning it ON; the route lets only the owner
- * turn it off). admin: + configuration. full: + sends within their bounds.
+ * read: reads, quotes and analysis. control: + strategy on/off, the kill switch (turning it ON; the route lets only the owner
+ * turn it off) and a question to the owner in Telegram. admin: + configuration. full: + sends within their bounds.
  */
 export function apiKeyAllowed(scope: Principal["scope"], method: string, url: string): boolean {
   const path = url.split("?")[0]!;
@@ -185,7 +185,10 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   if (isReadRequest(method, path)) return true;
   if (configures(scope)) return true;
   if (scope !== "control") return false;
-  return (method === "PATCH" && /^\/api\/strategies\/[^/]+$/.test(path)) || (method === "POST" && path === "/api/settings/kill-switch");
+  return (
+    (method === "PATCH" && /^\/api\/strategies\/[^/]+$/.test(path)) ||
+    (method === "POST" && (path === "/api/settings/kill-switch" || path === "/api/owner-questions"))
+  );
 }
 
 export async function buildServer(app: App): Promise<FastifyInstance> {
