@@ -109,6 +109,10 @@ class Net {
   async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const signed = await this.real.sign(tx, key, opts);
     const payload = tx.payload as Record<string, string>;
+    if (!app.vault.unlocked) this.problems.push(`signed while the vault was locked: ${tx.label}`);
+    if (!app.store.listWallets().find((w) => w.address === this.wallet)?.enabled) this.problems.push(`signed while the wallet was disabled: ${tx.label}`);
+    if (isForward(payload) && !app.store.getKv<{ address: string }[]>(BOOK_KEY)?.some((b) => b.address === COLD))
+      this.problems.push(`signed a transfer while the recipient was out of the address book: ${payload.type}`);
     // What was bought may still go to its owner during the stop.
     if (this.stopped() && !isForward(payload)) this.problems.push(`signed during the emergency stop: ${tx.label}`);
     const sweep = payload.type === "sweep" ? (JSON.parse(payload.items!) as { asset: string }[]).map((i) => i.asset) : [];
@@ -193,13 +197,17 @@ class Net {
   }
 }
 
-async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boolean; oneByOne?: boolean; killAt?: number }) {
+async function run(
+  seed: number,
+  o: { legs: number; short?: boolean; sweep?: boolean; oneByOne?: boolean; killAt?: number; owner?: boolean; offLater?: boolean },
+) {
   const rand = random(seed);
   const chain = app.chains.mock;
   chain.maxParallelBuys = o.oneByOne ? 1 : 4;
   chain.sweepMax = o.sweep ? 6 : 0;
   const wallet = await post<Wallet>("/api/wallets", { mode: "generate", chain: "mock", label: `W${seed}` });
-  app.store.setKv(BOOK_KEY, [{ id: "00000000-0000-4000-8000-000000000001", chain: "mock", address: COLD, label: "Cold", createdAt: new Date().toISOString() }]);
+  const book = [{ id: "00000000-0000-4000-8000-000000000001", chain: "mock", address: COLD, label: "Cold", createdAt: new Date().toISOString() }];
+  app.store.setKv(BOOK_KEY, book);
   chain.injectDeposit(wallet.address, NATIVE, E18);
   const tokens = Array.from({ length: o.legs }, (_, i) => `0x${(seed * 100 + i + 0xb000).toString(16).padStart(40, "0")}`);
   tokens.forEach((address, i) => registerMockToken({ address, symbol: `C${i}`, name: `Chaos ${i}`, decimals: 18, priceUsd: 10 }));
@@ -225,7 +233,7 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
   vi.spyOn(chain, "provesNeverLanded").mockImplementation((s) => net.neverLands(s));
 
   /** One life of the process: after its death nothing it still waits for comes back, and it writes nothing more. */
-  const life = (killAt?: number) => {
+  const life = (killAt?: number, off = false) => {
     const self = { dead: false, killIn: Infinity };
     self.killIn = killAt ?? (net.calm || rand() < 0.5 ? Infinity : Math.floor(rand() * 60));
     const dying = () => {
@@ -267,7 +275,7 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     });
     const chains = guard(app.chains, (name, call) => (name === "get" ? driver : call()));
     const { vault, bus, prices, catalog, config } = app;
-    const executor = new Executor({ store, chains, vault, bus, prices, catalog, config });
+    const executor = new Executor({ store, chains, vault, bus, prices, catalog, config: off ? { ...config, parallelLegs: false, sweep: false } : config });
     try {
       executor.recover();
     } catch (err) {
@@ -291,6 +299,18 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     if (i === 250) {
       net.calm = true;
       app.store.updateSettings({ killSwitch: false });
+      app.store.setKv(BOOK_KEY, book);
+      app.store.updateWallet(wallet.id, { enabled: true });
+      if (!app.vault.unlocked) await app.vault.unlock("correct horse battery staple");
+    }
+    if (!net.calm && o.owner) {
+      const r = rand();
+      if (r < 0.03) app.store.setKv(BOOK_KEY, app.store.getKv<unknown[]>(BOOK_KEY)?.length ? [] : book);
+      else if (r < 0.06) app.store.updateWallet(wallet.id, { enabled: !app.store.getWallet(wallet.id)!.enabled });
+      else if (r < 0.09) {
+        if (app.vault.unlocked) app.vault.lock();
+        else await app.vault.unlock("correct horse battery staple");
+      }
     }
     if (!net.calm && rand() < 0.03) app.store.updateSettings({ killSwitch: !app.store.getSettings().killSwitch });
     void now.executor.tick().catch(() => {});
@@ -298,7 +318,7 @@ async function run(seed: number, o: { legs: number; short?: boolean; sweep?: boo
     await checkAll();
     await net.advance(rand() * (rand() < 0.1 ? 20_000 : 900));
     if (now.self.dead) {
-      now = life();
+      now = life(undefined, o.offLater);
       lives++;
     }
   }
@@ -352,7 +372,8 @@ describe("parallel legs under random interleavings", () => {
     seen.widest = Math.max(seen.widest, r.widest);
     seen.lives = Math.max(seen.lives, r.lives);
   };
-  it.each(seeds)(
+  // 69: one of the few that have four buys in the network at once.
+  it.each([...seeds, 69])(
     "seed %i: the money adds up and nothing is signed twice",
     async (seed) => {
       note(await run(seed, { legs: [4, 5, 8, 10][seed % 4]!, short: seed % 5 === 0 }));
@@ -363,6 +384,21 @@ describe("parallel legs under random interleavings", () => {
     "seed %i, forwards sharing transactions: the same, and each token leaves once",
     async (seed) => {
       note(await run(seed + 100, { legs: [4, 8, 10][seed % 3]!, short: seed % 7 === 0, sweep: true, oneByOne: seed % 4 === 0 }));
+    },
+    60_000,
+  );
+  // Seed 5 froze: signed and unsent buys, and an older one on a short wallet that waited for them (wallet-work.ts).
+  it.each([1, 2, 5, 10])(
+    "seed %i, restarted with both settings off: it still ends",
+    async (seed) => {
+      await run(seed + 5000, { legs: [4, 8, 10][seed % 3]!, short: seed % 5 === 0, sweep: true, offLater: true });
+    },
+    60_000,
+  );
+  it.each([1, 2, 7])(
+    "seed %i, while the owner locks the vault, disables the wallet and edits the address book: the same",
+    async (seed) => {
+      await run(seed + 1000, { legs: [4, 8, 10][seed % 3]!, short: seed % 7 === 0, sweep: true, owner: true });
     },
     60_000,
   );

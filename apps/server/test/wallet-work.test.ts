@@ -76,6 +76,19 @@ describe("what a wallet may do next", () => {
     expect(next(rows)).toEqual(rows.slice(0, 4).map((r) => r.id));
   });
 
+  it("what is signed and was never sent goes before older work, which may need what it claims", () => {
+    const parked = leg({ status: "signed" });
+    const withdrawal = row({ kind: "withdraw" });
+    expect(next([withdrawal, parked])).toEqual([parked.id]);
+    expect(next([leg({ batch: "older" }), parked])).toEqual([parked.id]);
+    const older = Array.from({ length: 4 }, () => leg());
+    expect(next([...older, parked])).toEqual([parked, ...older.slice(0, 3)].map((r) => r.id));
+    const sweep = ["A", "B"].map((a) => forward(a, { status: "signed", group: "tx1" }));
+    expect(next([withdrawal, ...sweep], { maxLegs: 1, maxSweep: 0 })).toEqual([sweep[0]!.id]);
+    // Parked by a switch it is looked at again later, and is not due until then: the wallet is free meanwhile.
+    expect(next([withdrawal], { inFlight: [parked] })).toEqual([`${withdrawal.id}!`]);
+  });
+
   it("forwards wait for six, for the last buy, or five seconds", () => {
     const buying = leg(sent);
     const some = ["A", "B", "C"].map((a) => forward(a));
