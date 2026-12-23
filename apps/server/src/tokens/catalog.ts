@@ -751,6 +751,12 @@ export class TokenCatalog {
     return m.get(address)?.priceUsd ?? this.store.getToken(chain, address)?.market?.priceUsd ?? null;
   }
 
+  /** The token's last known price: its DEX pair's, else the one another source gave. Never the share's reference price. */
+  storedPrice(chain: ChainKey, address: string): number | null {
+    const t = this.store.getToken(chain, address);
+    return t?.market?.priceUsd ?? t?.quote?.priceUsd ?? null;
+  }
+
   /** When the token's stored market price was read (ms), or null. */
   marketReadAt(chain: ChainKey, address: string): number | null {
     const at = Date.parse(this.store.getToken(chain, address)?.market?.updatedAt ?? "");

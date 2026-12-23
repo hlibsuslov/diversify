@@ -35,6 +35,8 @@ export const qk = {
   errors: (strategyId: string | null) => ["executions", "errors", strategyId] as const,
   analytics: (q: object) => ["analytics", q] as const,
   analyticsAll: ["analytics"] as const,
+  // Under "analytics": whatever changes what was bought refreshes both.
+  portfolio: (q: object) => ["analytics", "portfolio", q] as const,
   events: (q: object) => ["events", q] as const,
   eventsAll: ["events"] as const,
   apiKeys: ["api-keys"] as const,

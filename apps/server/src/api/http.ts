@@ -28,6 +28,7 @@ import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
 import { registerReadyRoute } from "./routes-ready.ts";
 import { registerBookRoutes } from "./routes-book.ts";
+import { registerPortfolioRoutes } from "./routes-portfolio.ts";
 import { registerWatchlistRoutes } from "./routes-watchlist.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
@@ -303,6 +304,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerIconRoutes(api, app);
   registerVaultRoutes(api, app);
   registerWatchlistRoutes(api, app);
+  registerPortfolioRoutes(api, app);
 
   const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");
   if (existsSync(join(webDir, "index.html"))) {

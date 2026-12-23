@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (portfolio)
+
+- A Portfolio page: everything bought across strategies and chains, what it is worth against the money put in, its value and profit over
+  time, and the split by asset, strategy, kind and network. An asset opens into its price, its average price paid and every buy. Real and
+  test trades are never added together. `/analytics` leads here.
+- Daily closing prices of what was bought are kept in the data file (DefiLlama), fetched once per day and token.
+
 ### Security (first send)
 
 - A transaction that was signed but never sent (the emergency stop or a restart came between) no longer goes out after its wallet was

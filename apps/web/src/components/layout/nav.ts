@@ -1,5 +1,5 @@
 import type { ComponentType, SVGProps } from "react";
-import { ActivityIcon, HouseIcon, RepeatIcon, SettingsIcon, WalletIcon } from "lucide-react";
+import { ActivityIcon, ChartNoAxesCombinedIcon, HouseIcon, RepeatIcon, SettingsIcon, WalletIcon } from "lucide-react";
 import type { MessageKey } from "@/lib/i18n";
 
 export interface Tab {
@@ -9,9 +9,10 @@ export interface Tab {
   end?: boolean;
 }
 
-/** The five sections of the panel. Everything else lives inside one of them. */
+/** The six sections of the panel. Everything else lives inside one of them. */
 export const TABS: Tab[] = [
   { to: "/", labelKey: "nav.home", icon: HouseIcon, end: true },
+  { to: "/portfolio", labelKey: "nav.portfolio", icon: ChartNoAxesCombinedIcon },
   { to: "/strategies", labelKey: "nav.strategies", icon: RepeatIcon },
   { to: "/wallets", labelKey: "nav.wallets", icon: WalletIcon },
   { to: "/activity", labelKey: "nav.activity", icon: ActivityIcon },
