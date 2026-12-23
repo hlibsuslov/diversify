@@ -127,6 +127,12 @@ Kept although nothing calls them: `scripts/build-bot-glyphs.mjs`, `apps/web/scri
 `apps/server/test/fixtures/v0.2.0/generate.ts`, run by hand; the parts of `components/ui` that come with their component; the messages
 in `en.ts` and `uk.ts` that only removed components showed. An `export` only its own file needs goes when that file is changed anyway.
 
+Checked on `e12beb4`: 43 runs of the behaviour comparison without a difference, contracts untouched, 341 of the panel's e2e scenarios passed,
+coverage above every threshold. Speed is within the spread, except one number: the process holds about 10 MB more after its start (188 MB
+before, 197 MB after, 14 runs each, the ranges don't overlap), since `http.ts` was split. After a garbage
+collection the live memory is the same (48.8 and 48.9 MB), and after the reads both hold 308 MB: modules load in another order, so the heap
+grows at another moment.
+
 ## Rules that keep it so
 
 `biome.jsonc` makes `noImportCycles` and `noFloatingPromises` errors. `apps/server/test/code-rules` checks the rest, with every exception in
