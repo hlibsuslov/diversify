@@ -14,10 +14,41 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Every job starts at once (no job waits for another but the coverage merge): the slow suites run in shards on runners of
-# their own, so a run takes about as long as its slowest shard.
+# A pull request's jobs start at once (only the coverage merge waits): the slow suites run in shards on runners of their own, so a
+# run takes about as long as its slowest shard. Free runners are limited to 20 at a time: keep the sum of the jobs below that.
+# A push to main whose files are exactly those a pull request already passed with runs nothing again.
 jobs:
+  # Only on a push to main: has a run of this repository (never a fork's) passed on this very tree? The proof is the artifact its
+  # `passed` job left, named after the tree. No proof, or no answer: everything runs.
+  tested:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      same: ${{ steps.look.outputs.same }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          same=false
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) || tree=
+          if [ -n "$tree" ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$tree" \
+              --jq '.artifacts[] | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id) | .id') || runs=
+            for run in $runs; do
+              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.conclusion)"') || state=
+              if [ "$state" = ".github/workflows/ci.yml success" ]; then same=true; echo "Passed already in run $run"; break; fi
+            done
+          fi
+          echo "same=$same" >> "$GITHUB_OUTPUT"
+
   lint:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,15 +65,17 @@ jobs:
       - run: pnpm ci:lint
       - run: pnpm -r typecheck
 
-  # Server tests with coverage, in three parts. Each part's results and coverage go to a blob report; the coverage job below
+  # Server tests with coverage, in seven parts. Each part's results and coverage go to a blob report; the coverage job below
   # merges them and checks the thresholds once, on the whole (apps/server/vitest.config.ts).
   server:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +87,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - working-directory: apps/server
-        run: pnpm exec vitest run --coverage --reporter=blob --shard=${{ matrix.shard }}/3
+        run: pnpm exec vitest run --coverage --reporter=blob --shard=${{ matrix.shard }}/7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -65,6 +98,7 @@ jobs:
 
   coverage:
     needs: server
+    if: ${{ !cancelled() && needs.server.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -92,6 +126,8 @@ jobs:
           retention-days: 30
 
   web:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -117,14 +153,16 @@ jobs:
 
   # The panel in a browser: on the dev mock, on a phone viewport, and against a real server on the simulator chain
   # (apps/web/playwright.config.ts). Paper mode only, no keys but anvil's public test keys, no network beyond loopback.
-  # Five parts on five runners (Playwright --shard).
+  # Eight parts on eight runners (Playwright --shard).
   e2e:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,9 +180,9 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      # Downloads Chromium unless the cache has this version; the system libraries are installed every time.
-      - run: pnpm --filter @diversify/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @diversify/web test:e2e --shard=${{ matrix.shard }}/5
+      # Downloads Chromium unless the cache has this version. Its system libraries come with the runner image (it ships Chrome).
+      - run: pnpm --filter @diversify/web exec playwright install chromium
+      - run: pnpm --filter @diversify/web test:e2e --shard=${{ matrix.shard }}/8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
@@ -153,6 +191,8 @@ jobs:
           retention-days: 14
 
   docker:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -165,3 +205,22 @@ jobs:
           context: .
           push: false
           tags: diversify:ci
+
+  # What `tested` looks for: a pull request's run (GitHub's merge of the branch into main) passed on this tree.
+  passed:
+    if: ${{ github.event_name == 'pull_request' }}
+    needs: [lint, server, coverage, web, e2e, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_SHA" > passed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passed-${{ steps.tree.outputs.sha }}
+          path: passed.txt
+          retention-days: 14
