@@ -1,12 +1,12 @@
-import { badge, box, chips, icon, line, page, text } from "./kit.mjs";
+import { badge, box, chips, icon, line, page, sign, text } from "./kit.mjs";
 import { chains, keyScopes } from "./facts.mjs";
 
 const W = 840;
 const GAP = 20;
 const PEOPLE = [
-  { icon: "person", name: "You", by: "panel · terminal", may: "everything, live mode too" },
-  { icon: "agent", name: "AI agents", by: "MCP · terminal", may: "what their key allows" },
-  { icon: "phone", name: "Telegram", by: "bot", may: "news, answers, stop" },
+  { sign: "person", name: "You", by: "panel · terminal", may: "everything, live mode too" },
+  { sign: "spark", name: "AI agents", by: "MCP · terminal", may: "what their key allows" },
+  { sign: "telegram", name: "Telegram", by: "bot", may: "news, answers, stop" },
 ];
 const STEPS = [
   { icon: "deposit", name: "Deposit", lines: ["to the strategy's", "own address"] },
@@ -33,8 +33,8 @@ export function draw(t) {
     const c = people[i];
     out.push(
       box(t, c.x, 1, c.w, 122),
-      icon(t, p.icon, c.x + 38, 40),
-      text(t, c.x + 70, 47, p.name, { size: 21, bold: true, max: c.w - 80 }),
+      sign(t, p.sign, c.x + 38, 40),
+      text(t, c.x + 67, 47, p.name, { size: 21, bold: true, max: c.w - 80 }),
       text(t, c.x + 20, 82, p.by, { size: 16, max: c.w - 30 }),
       text(t, c.x + 20, 106, p.may, { size: 16, color: "mute", max: c.w - 30 }),
       line(t, [

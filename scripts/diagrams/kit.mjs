@@ -116,9 +116,6 @@ const ring = (cx, cy, r, from, to) => {
 
 /** Line icons on a 40 px square centred at (0, 0). */
 const ICONS = {
-  person: '<circle cy="-8" r="8"/><path d="M-15 17 C-15 5 15 5 15 17"/>',
-  agent: '<rect x="-15" y="-9" width="30" height="24" rx="7"/><path d="M0 -9 V-16"/><circle cy="-18" r="2"/><path d="M-6 1 V5 M6 1 V5 M-20 1 V6 M20 1 V6"/>',
-  phone: '<path d="M-18 1 L18 -15 L9 17 L-3 8 Z"/><path d="M18 -15 L-3 8 V16 L3 12"/>',
   deposit: '<path d="M0 -18 V6 M-8 -2 L0 6 L8 -2"/><path d="M-17 3 V16 H17 V3"/>',
   basket: `<path d="${ring(0, 0, 14, 0.02, 0.44)}" stroke-width="7"/><path d="${ring(0, 0, 14, 0.5, 0.73)}" stroke-width="7" opacity="0.6"/><path d="${ring(0, 0, 14, 0.79, 0.95)}" stroke-width="7" opacity="0.35"/>`,
   shield: '<path d="M0 -18 L15 -12 V0 C15 9 8 15 0 18 C-8 15 -15 9 -15 0 V-12 Z"/><path d="M-6 0 L-1 5 L7 -5"/>',
@@ -130,6 +127,19 @@ const ICONS = {
 export function icon(t, name, x, y, { color = "accent", scale = 1 } = {}) {
   if (!ICONS[name]) throw new Error(`No icon "${name}"`);
   return `<g transform="translate(${x} ${y}) scale(${scale})" fill="none" stroke="${t[color]}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</g>`;
+}
+
+/** Signs cut out of a filled circle, on a 24 px square: who runs the engine. Telegram's is its own logo (the path of Simple Icons, CC0). */
+const SIGNS = {
+  person: '<circle cx="12" cy="9.2" r="3.4"/><path d="M5.6 18.6 C6.2 12.9 17.8 12.9 18.4 18.6 A9.6 9.6 0 0 1 5.6 18.6 Z"/>',
+  spark: '<path d="M12 4.6 C12.7 9.4 14.6 11.3 19.4 12 C14.6 12.7 12.7 14.6 12 19.4 C11.3 14.6 9.4 12.7 4.6 12 C9.4 11.3 11.3 9.4 12 4.6 Z"/>',
+  telegram:
+    '<path d="M16.906 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>',
+};
+/** A sign `size` px wide with its centre at (x, y). */
+export function sign(t, name, x, y, size = 36) {
+  if (!SIGNS[name]) throw new Error(`No sign "${name}"`);
+  return `<g transform="translate(${x - size / 2} ${y - size / 2}) scale(${size / 24})"><circle cx="12" cy="12" r="12" fill="${t.accent}"/><g fill="${t.card}">${SIGNS[name]}</g></g>`;
 }
 
 export function page(t, w, h, title, body) {
