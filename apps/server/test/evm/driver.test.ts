@@ -251,7 +251,7 @@ describe("simulate", () => {
   it("returns the estimated fee: gas * effective price (base fee + standard tip)", async () => {
     const { driver } = await driverWith("ethereum", { eth_call: () => "0x", ...gasHandlers });
     const result = await driver.simulate(transferTx(OTHER, 1n), KEY_ADDRESS);
-    expect(result).toEqual({ ok: true, error: null, fee: 21_000n * 1_050_000_000n, amountOut: null }); // 1 gwei base + 0.05 tip, effective price
+    expect(result).toEqual({ ok: true, error: null, fee: 21_000n * 1_050_000_000n, gas: 21_000n, amountOut: null }); // 1 gwei base + 0.05 tip, effective price
   });
 
   it("reports a revert as ok:false with the decoded reason", async () => {

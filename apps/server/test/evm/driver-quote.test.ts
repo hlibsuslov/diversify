@@ -140,7 +140,7 @@ describe("quote and its floor", () => {
     // At 1 gwei the difference is 0.0002 ETH: nothing on 1 ETH, 2% of a 0.01 ETH buy.
     expect((await driver.quote(buy({ outPerNative: 2_000 }))).dex).toBe("uniswap-v3");
     const small = await driver.quote(buy({ amountIn: E18 / 100n, outPerNative: 2_000 }));
-    expect(small).toMatchObject({ dex: "uniswap-v2", expectedOut: 20n * E18, gasEstimate: 125_000n * 10n ** 9n });
+    expect(small).toMatchObject({ dex: "uniswap-v2", expectedOut: 20n * E18, gasEstimate: 125_000n * 10n ** 9n, swapGas: 125_000n });
   });
 
   it("leaves out a DEX that just failed, and has no route when none is left", async () => {

@@ -159,6 +159,8 @@ export interface ChainDriver {
    * `freshForMs`: renews a cached estimate that would run out within that time.
    */
   estimateSwapFee(level: FeeLevel, opts?: { freshForMs?: number }): Promise<bigint>;
+  /** EVM: the gas estimateSwapFee counts, to weigh a swap that was seen to use more. */
+  readonly typicalSwapGas?: bigint;
   /** The same estimate split into the base fee and the priority fee, and whether it is a stale fallback (Solana). */
   estimateSwapFeeDetail?(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }>;
   /**
@@ -166,6 +168,11 @@ export interface ChainDriver {
    * chains whose swaps need none (Solana).
    */
   estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  /**
+   * buildSwap leaves the approval out while the allowance covers the buy (SwapBuildOptions.allowance), so the first buy of a batch through
+   * a router can pay for all of them.
+   */
+  readonly sharesApprovals?: boolean;
   /**
    * Network fee (native base units) of one send of `asset` (null: some token, the costlier case) from a wallet to a recipient, at
    * `level`, without building it: what delivering a bought token costs. A token account the recipient lacks is rent, not a fee, and is
@@ -502,6 +509,8 @@ export interface SwapQuote {
   liquidityUsd: number | null;
   /** Estimated fee in native base units if cheaply available. */
   gasEstimate: bigint | null;
+  /** EVM: the gas behind it, where the quote tells it. */
+  swapGas?: bigint;
   /** Driver-specific data needed by buildSwap (path, fee tiers, Jupiter quoteResponse...). JSON-serialisable. */
   payload: unknown;
   /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
@@ -605,6 +614,8 @@ export interface SimulationResult {
   error: string | null;
   /** Estimated fee in native base units. */
   fee: bigint | null;
+  /** EVM: the gas behind it. */
+  gas?: bigint;
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];

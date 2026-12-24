@@ -224,6 +224,8 @@ const BSC_POLL_MS = 750;
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
+  readonly sharesApprovals = true;
+  readonly typicalSwapGas = TYPICAL_SWAP_GAS;
   /** Set on the chains whose blocks are faster than the engine's own tick (1.5 s); a look at one not mined yet is three requests. */
   readonly pollMs?: number;
   /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
@@ -530,6 +532,7 @@ export class EvmDriver implements ChainDriver {
       route: routeLabel(best.route, symbolOf, nativeOut ? this.meta.nativeSymbol : undefined),
       liquidityUsd: null,
       gasEstimate: gasPrice === null ? null : best.gas * gasPrice,
+      swapGas: best.gas,
       payload,
       quotedAt: Date.now(),
     };
@@ -737,7 +740,7 @@ export class EvmDriver implements ChainDriver {
       await this.client.call({ account, to, data, value, blockNumber });
       const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value, blockNumber }), this.feeSnapshot(0)]);
       const { effectiveGasPrice } = feesFor(snapshot, DEFAULT_FEE_LEVEL);
-      return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
+      return { ok: true, error: null, fee: gas * effectiveGasPrice, gas, amountOut: null };
     } catch (err) {
       if (!isExecutionFailure(err)) throw err;
       const error = revertReason(err);

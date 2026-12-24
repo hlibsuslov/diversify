@@ -1,4 +1,5 @@
 import { type Allocation, type BasketItem, CASH, type HoldingStatus, type MaxAssetsPerBuy, ON_TARGET_BPS, type Schedule } from "@diversify/shared";
+import type { LegNeed } from "./fees.ts";
 
 /**
  * Pure planning math for batches: which basket is active, when a schedule fires, and how a pot is
@@ -85,6 +86,8 @@ export interface SplitInput {
    * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
    */
   minLegUsd: number | null;
+  /** Tokens with a smallest leg of their own, where buys share an approval or a route costs more gas (fees.ts legNeeds); it replaces `minLegUsd`. */
+  needs?: ReadonlyMap<string, LegNeed>;
   /** At most this many legs, whatever the rest allows (a batch that also refills gas pays for that swap too). */
   maxLegs?: number;
   /**
@@ -132,6 +135,59 @@ function weightShares(input: SplitInput, batchUsd: number, without?: ReadonlySet
     .slice(0, assetCap(input.maxAssets));
   const sum = top.reduce((s, i) => s + i.weightBps, 0);
   return new Map(top.map((i) => [i.token, (i.weightBps / sum) * batchUsd]));
+}
+
+interface Scored {
+  token: string;
+  score: number;
+}
+
+/**
+ * The smallest leg of each token as they are asked about, largest leg first. `shared`: the first leg of a router sends the approval and
+ * the later ones need only their swap; else every leg pays its own.
+ */
+function minimumOf(min: number, needs: SplitInput["needs"], shared: boolean, opening: "alone" | "opening") {
+  const opened = new Set<string>();
+  return {
+    of: (token: string): number => {
+      const n = needs?.get(token);
+      if (!n) return min;
+      if (!shared || n.router === null) return n.alone;
+      return opened.has(n.router) ? n.after : n[opening];
+    },
+    bought: (token: string): void => {
+      const router = needs?.get(token)?.router;
+      if (router) opened.add(router);
+    },
+  };
+}
+
+/**
+ * Drops the smallest leg under its minimum until every leg left clears its own, as its share is stored: whole bps, rounded down. The legs
+ * then add up to the batch, so there are at most floor(batch / minimum) of them. `raw` is sorted, largest first.
+ */
+function dropSmall(raw: Scored[], batch: number, min: number, needs: SplitInput["needs"]): Scored[] {
+  const clear = (shared: boolean): Scored[] => {
+    let left = raw.filter((r) => (needs?.get(r.token)?.alone ?? min) <= batch);
+    while (left.length > 1) {
+      const sum = left.reduce((s, r) => s + r.score, 0);
+      const minimum = minimumOf(min, needs, shared, "opening");
+      const short = left.map((r) => {
+        const needed = minimum.of(r.token);
+        minimum.bought(r.token);
+        return (Math.floor((r.score / sum) * 10_000) / 10_000) * batch < needed;
+      });
+      const last = short.lastIndexOf(true);
+      if (last < 0) break;
+      left = left.toSpliced(last, 1);
+    }
+    return left;
+  };
+  const alone = clear(false);
+  if (!needs?.size) return alone;
+  // Room for the fee to rise never costs the batch a leg: then each one pays its own approval, as if none were shared.
+  const shared = clear(true);
+  return shared.length >= alone.length ? shared : alone;
 }
 
 /**
@@ -182,16 +238,7 @@ export function splitBatch(input: SplitInput): Leg[] {
   }
   const hold = input.hold === true;
   if (input.maxLegs !== undefined && !hold) raw = raw.slice(0, Math.max(1, input.maxLegs));
-  if (min !== null && !hold) {
-    // Drop the smallest legs until every remaining leg clears the minimum, as its share is stored: whole bps, rounded down.
-    // The legs then add up to the batch, so there are at most floor(batchUsd / minLegUsd) of them.
-    while (raw.length > 1) {
-      const sum = raw.reduce((s, r) => s + r.score, 0);
-      const smallest = raw[raw.length - 1]!;
-      if ((Math.floor((smallest.score / sum) * 10_000) / 10_000) * batch! >= min) break;
-      raw.pop();
-    }
-  }
+  if (min !== null && !hold) raw = dropSmall(raw, batch!, min, input.needs);
   const sum = raw.reduce((s, r) => s + r.score, 0);
   const legs: Leg[] = raw.map((r) => ({
     token: r.token,
@@ -202,20 +249,28 @@ export function splitBatch(input: SplitInput): Leg[] {
   // Rounding remainder goes to the largest leg so shares sum to exactly 10000.
   const remainder = 10_000 - legs.reduce((s, l) => s + l.shareBps, 0);
   if (legs[0]) legs[0].shareBps += remainder;
-  if (hold) {
-    // The largest legs buy, as far as the batch's fee budget goes; a leg below the minimum, or past the budget, keeps its share.
-    // The stablecoin share costs no swap for a stablecoin pot and is never held back for its size.
-    const budget = input.maxLegs === undefined ? Number.POSITIVE_INFINITY : Math.max(1, input.maxLegs);
-    let buying = 0;
-    for (const leg of legs) {
-      if (leg.token === CASH) continue;
-      // `min` is only set with a batch value (see the top of this function), so the batch is known here.
-      const fits = min === null || (leg.shareBps / 10_000) * (batch ?? 0) >= min;
-      if (fits && buying < budget) buying++;
-      else leg.small = true;
-    }
-  }
+  if (hold) flagSmall(legs, batch, min, input);
   return legs;
+}
+
+/** Hold mode: which legs buy nothing now (Leg.small). */
+function flagSmall(legs: Leg[], batch: number | null, min: number | null, input: SplitInput): void {
+  // The largest legs buy, as far as the batch's fee budget goes; a leg below the minimum, or past the budget, keeps its share.
+  // The stablecoin share costs no swap for a stablecoin pot and is never held back for its size.
+  const budget = input.maxLegs === undefined ? Number.POSITIVE_INFINITY : Math.max(1, input.maxLegs);
+  const minimum = min === null ? null : minimumOf(min, input.needs, true, "alone");
+  let buying = 0;
+  for (const leg of legs) {
+    if (leg.token === CASH) continue;
+    // `min` is only set with a batch value (see splitBatch), so the batch is known here.
+    const fits = minimum === null || (leg.shareBps / 10_000) * (batch ?? 0) >= minimum.of(leg.token);
+    if (!fits || buying >= budget) {
+      leg.small = true;
+      continue;
+    }
+    buying++;
+    minimum?.bought(leg.token);
+  }
 }
 
 /**

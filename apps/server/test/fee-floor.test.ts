@@ -782,3 +782,161 @@ describe("execution mode on strategies: new ones adaptive, older ones as they we
     expect(ft.minimum!.reservedUsd).toBeCloseTo(0.9792, 6);
   });
 });
+
+describe("one approval for the buys of a batch through one router", () => {
+  /** The driver leaves the approval out while the allowance covers a buy, as on EVM chains. */
+  const share = (on = true) => {
+    app.chains.mock.sharesApprovals = on;
+  };
+  afterEach(() => {
+    share(false);
+    app.chains.mock.allowances.clear();
+  });
+  /** A swap at $0.0216 and an approval at $0.0072: 150k and 50k gas at 0.1 gwei with ETH at $1,440. */
+  const mainnetFees = () => issueFees(0.0216, 0.0072);
+  const drive = async (legs: ExecutionRow[]) => {
+    const done: ExecutionRow[] = [];
+    for (const e of legs) done.push(await app.executor.drive(e.id));
+    return done;
+  };
+  const labels = (e: ExecutionRow) => e.txs.map((t) => t.label);
+  const planOf = (e: ExecutionRow) => app.store.getBatch(e.batchId!)!.plan;
+
+  /** A strategy whose tokens were all bought once, so the routes of their quotes are known. */
+  async function known(patch: Record<string, unknown> = {}, items?: { token: string; weightBps: number }[]) {
+    share();
+    mainnetFees();
+    const w = await wallet(1000n * E18);
+    const s = await strategy(w, { maxAssetsPerBuy: "auto", ...patch }, items);
+    const first = await deposit(w, mUSD, usd(100));
+    expect(first).toHaveLength((items ?? BASKET).length);
+    const done = await drive(first);
+    expect(done.map((e) => e.status)).toEqual(first.map(() => "confirmed"));
+    // The largest leg approved what the whole batch needed, no more, and the others only swapped.
+    expect(done.map(labels)).toEqual(first.map((_, i) => (i === 0 ? ["approve", "swap"] : ["swap"])));
+    expect([...app.chains.mock.allowances.values()]).toEqual([0n]);
+    return { w, s };
+  }
+
+  it("plans the first batch as before, and later ones with the approval on the largest leg", async () => {
+    const { w } = await known({}, EVEN);
+    // $9.80 over seven even tokens: $1.40 each is under a swap with its own approval ($1.44) and over a swap with room ($1.35), but the
+    // largest leg can't pay the approval: six legs, as before.
+    expect(await deposit(w, mUSD, usd(9.8))).toHaveLength(6);
+    const legs = await deposit(w, mUSD, usd(13));
+    expect(legs).toHaveLength(7);
+    // Seven swaps and one approval, not seven.
+    expect(planOf(legs[0]!).feeEstimateUsd).toBeCloseTo(7 * 0.0216 + 0.0072, 10);
+  });
+
+  it("a leg that only fits without an approval is planned after one that pays it, and all are bought", async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w, s } = await known({}, items);
+    // $4.70: $3.29 and $1.41. The second is under $1.44, and was dropped when each leg counted an approval.
+    const legs = await deposit(w, mUSD, usd(4.7));
+    expect(legs.map(amountUsd)).toEqual([expect.closeTo(3.29, 2), expect.closeTo(1.41, 2)]);
+    // Run by the engine itself: in the order the batch planned them, so the leg that pays the approval goes first.
+    const now = () => legs.map((e) => app.store.getExecution(e.id)!);
+    await vi.waitFor(async () => {
+      await app.executor.tick();
+      expect(now().map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+    }, 10_000);
+    const done = now();
+    expect(done.map(labels)).toEqual([["approve", "swap"], ["swap"]]);
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("a fee that rose by a fifth since the plan still lets every leg through; by a half it returns the money", async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w } = await known({}, items);
+    const legs = await deposit(w, mUSD, usd(4.7));
+    issueFees(0.0216 * 1.2, 0.0072 * 1.2);
+    expect((await drive(legs)).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+    mainnetFees();
+    const again = await deposit(w, mUSD, usd(4.7));
+    expect(again).toHaveLength(2);
+    issueFees(0.0216 * 1.5, 0.0072 * 1.5);
+    const [large, small] = await drive(again);
+    expect(large!.status).toBe("confirmed");
+    expect(small!).toMatchObject({ status: "skipped", txs: [] });
+    expect(small!.error).toMatch(/over the 2% limit/);
+  });
+
+  it("a leg whose route turns out to need an approval of its own is held to the limit with it, and signs nothing", async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w } = await known({}, items);
+    const legs = await deposit(w, mUSD, usd(4.7));
+    await app.executor.drive(legs[0]!.id);
+    app.chains.mock.allowances.clear();
+    const small = await app.executor.drive(legs[1]!.id);
+    expect(small).toMatchObject({ status: "skipped", txs: [] });
+    expect(small.error).toMatch(/over the 2% limit/);
+  });
+
+  it("two routers are two approvals: each router's largest leg has to pay for its own", async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w, s } = await known({}, items);
+    const last = [...app.store.lastSwapRoutes(s.id, w.id)];
+    expect(last).toEqual(expect.arrayContaining([[UNI, { router: "mock" }]]));
+    vi.spyOn(app.store, "lastSwapRoutes").mockReturnValue(new Map([...last, [UNI!, { router: "other" }]]));
+    expect(await deposit(w, mUSD, usd(4.7))).toHaveLength(1);
+  });
+
+  it("a swap seen to use more gas is checked with it and planned with it from then on; less gas lowers nothing", async () => {
+    share();
+    mainnetFees();
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    let gas = 100_000n;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (r) => ({ ...(await quote(r)), swapGas: gas }));
+    const w = await wallet();
+    const s = await strategy(w, {}, [{ token: AAVE!, weightBps: 10_000 }]);
+    const [cheap] = await deposit(w, mUSD, usd(1.5));
+    expect((await app.executor.drive(cheap!.id)).status).toBe("confirmed");
+
+    gas = 300_000n;
+    const [dear] = await deposit(w, mUSD, usd(1.5));
+    const refused = await app.executor.drive(dear!.id);
+    expect(refused).toMatchObject({ status: "skipped", txs: [] });
+    expect(refused.error).toMatch(/fee ~\$0\.04/);
+    // Planned at 300k gas now: $1.50 waits until it is worth such a swap, instead of being tried every five minutes.
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
+    expect(await deposit(w, mUSD, usd(2))).toEqual([]);
+    expect(await waiting(s)).toMatch(/\$2\.00 in the pot, the smallest buy within the 2% fee limit is \$2\.52 \(the route costs more gas/);
+    // The money of the refused buy goes along with the next one: no swap of its own.
+    const [enough] = await deposit(w, mUSD, usd(0.6));
+    expect(amountUsd(enough!)).toBeCloseTo(1.5 + 2.6, 6);
+    expect((await app.executor.drive(enough!.id)).status).toBe("confirmed");
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("the built swap's own gas, when it is more than its quote told, stops the buy before the signature", async () => {
+    share();
+    issueFees(0.0216, 0);
+    const simulate = app.chains.mock.simulate.bind(app.chains.mock);
+    let gas = 100_000n;
+    vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => ({ ...(await simulate(tx, from)), gas }));
+    const w = await wallet();
+    await strategy(w, {}, [{ token: AAVE!, weightBps: 10_000 }]);
+    app.chains.mock.allowances.set(`${w.address.toLowerCase()}:${mUSD.toLowerCase()}`, usd(100));
+    const [cheap] = await deposit(w, mUSD, usd(1.5));
+    expect((await app.executor.drive(cheap!.id)).status).toBe("confirmed");
+    gas = 300_000n;
+    const [dear] = await deposit(w, mUSD, usd(1.5));
+    const refused = await app.executor.drive(dear!.id);
+    expect(refused).toMatchObject({ status: "skipped", txs: [] });
+    expect(refused.error).toMatch(/over the 2% limit/);
+    expect(refused.params.swapRoute).toEqual({ router: "mock", gas: 300_000 });
+  });
+});

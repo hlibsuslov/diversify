@@ -19,7 +19,17 @@ import {
   type SwapQuoteRequest,
   type VaultSupport,
 } from "../chains/types.ts";
-import { marketRetryOf, publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
+import {
+  marketRetryOf,
+  publicExecution,
+  swapRouteOf,
+  type ExecutionPatch,
+  type ExecutionRow,
+  type Store,
+  type SwapRoute,
+  type TxRecord,
+  type WalletRow,
+} from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import type { EventBus } from "../db/events.ts";
@@ -93,6 +103,13 @@ class WaitForWalletError extends Error {
 }
 /** Stopped at the last look before the key was used. */
 class NotSignedError extends Error {}
+
+/** What a buy's fee limit covers besides its own swap: sends of what it buys, and the second swap of a conversion. */
+interface BuyOperation {
+  transfers?: number;
+  swaps?: number;
+}
+const isApproval = (t: { label: string }): boolean => t.label === "approve" || t.label === "permit2-approve";
 
 const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "submitted"];
 const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
@@ -803,7 +820,7 @@ export class Executor {
       vault: wallet.keySource === "contract",
       transfers: plannedTransfers(strategy.destination),
       assetOut,
-      approved: e.txs.some((t) => t.label === "approve" && t.state === "confirmed"),
+      approved: e.txs.some((t) => isApproval(t) && t.state === "confirmed"),
     }).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee + BigInt(e.feeNative ?? "0")).catch(() => null);
     if (feeUsd === null) return null;
@@ -1247,35 +1264,14 @@ export class Executor {
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
-    // An approval that landed in an earlier try is among the fees paid; the next one needs its own only for another venue (seen in `txs`).
-    const approved = e.txs.some((t) => t.label === "approve" && t.state === "confirmed");
-    const guardFees = async (extra: { transfers?: number; swaps?: number; approved?: boolean } = {}) =>
-      this.applyVerdict(
-        e,
-        strategy,
-        await checkFee(
-          { prices: this.prices },
-          {
-            chain: e.chain,
-            driver,
-            level: feeLevel,
-            assetIn: e.assetIn,
-            assetOut,
-            vault: this.store.getWallet(e.walletId)?.keySource === "contract",
-            ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
-            ...(extra.swaps !== undefined ? { swaps: extra.swaps } : {}),
-            approved: extra.approved ?? approved,
-            paid: BigInt(e.feeNative ?? "0"),
-            maxFeePct: maxFeePct!,
-            usdIn: limits.usdIn!,
-            ...(e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? { allowanceUsd: e.params.feeAllowanceUsd } : {}),
-          },
-        ),
-      );
+    // The first look leaves the approval out: whether this buy sends one is only known once it is built, from the allowance read then.
+    const guardFees = (op: BuyOperation, approves = false) =>
+      this.guardFees(e, strategy, driver, { ...op, usdIn: limits.usdIn!, maxFeePct: maxFeePct!, approves, gas: quote.swapGas });
     // A forward sends the output on after the buy: its fee is part of what the strategy's limit covers (as the planner counted it).
     // A conversion pays for itself and for the stock's buy that follows (and its forward, where the strategy forwards): one operation.
-    let operation: { transfers?: number; swaps?: number } =
+    let operation: BuyOperation =
       converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {};
+    this.noteQuote(e, driver, quote);
     if (checkFees) await guardFees(operation);
 
     const refresh = async () => {
@@ -1291,9 +1287,8 @@ export class Executor {
         quote = fresh;
       }
       // What a refusal of this swap would leave out of the next quote (swap-retry.ts): kept before the build, which may be what refuses.
-      this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
+      this.noteQuote(e, driver, quote);
     };
-    this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
     await refresh();
 
     let delivery: DeliveryMode = choice.mode;
@@ -1325,7 +1320,7 @@ export class Executor {
               { executionId: e.id, strategyId: e.strategyId },
             );
             quote = route.quote;
-            this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
+            this.noteQuote(e, driver, quote);
           }
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
@@ -1340,7 +1335,8 @@ export class Executor {
       } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
     }
     this.assertRecipients(e, wallet, txs, delivery);
-    if (checkFees && approved && txs.some((t) => t.label === "approve")) await guardFees({ ...operation, approved: false });
+    // It turned out to send an approval of its own (one of an earlier try is among the fees paid).
+    if (checkFees && txs.some(isApproval)) await guardFees(operation, true);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
     // the account, so it is not part of the fee share above, but it is spent: it has to fit under the same USD caps as the trade.
     const rentNative = txs.reduce((sum, t) => sum + BigInt(t.costs?.rentNative ?? "0"), 0n);
@@ -1562,6 +1558,65 @@ export class Executor {
     this.noteError(e, { limitHit: v.limitHit });
     if (e.kind === "auto_buy" && strategy) this.deferToPot(e, v.reason, v.hold);
     throw new SkipError(v.message);
+  }
+
+  /**
+   * Holds the buy to its fee limit: the owner's share of it, or its part of the batch's fee budget. `approves`: it sends an approval of
+   * its own. A vault's swaps always do, inside themselves.
+   */
+  private async guardFees(
+    e: ExecutionRow,
+    strategy: StrategyRow | null,
+    driver: ChainDriver,
+    i: BuyOperation & { usdIn: number; maxFeePct: number; approves: boolean; gas: bigint | undefined },
+  ): Promise<void> {
+    const vault = this.store.getWallet(e.walletId)?.keySource === "contract";
+    const allowanceUsd = e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? e.params.feeAllowanceUsd : undefined;
+    // Where every swap is sent with its approval, only one that landed in an earlier try is not paid again.
+    const covered = driver.sharesApprovals || e.txs.some((t) => isApproval(t) && t.state === "confirmed");
+    const verdict = await checkFee(
+      { prices: this.prices },
+      {
+        chain: e.chain,
+        driver,
+        level: this.feeLevel(e),
+        assetIn: e.assetIn,
+        assetOut: e.assetOut!,
+        vault,
+        ...(i.transfers !== undefined ? { transfers: i.transfers } : {}),
+        ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
+        // A share of the batch's budget is the same for every buy, whatever its route: the gas of one is not weighed there.
+        ...(i.gas !== undefined && !vault && allowanceUsd === undefined ? { gas: i.gas } : {}),
+        approved: covered && !vault && !i.approves,
+        paid: BigInt(e.feeNative ?? "0"),
+        maxFeePct: i.maxFeePct,
+        usdIn: i.usdIn,
+        ...(allowanceUsd !== undefined ? { allowanceUsd } : {}),
+      },
+    );
+    this.applyVerdict(e, strategy, verdict);
+  }
+
+  /** The venues of the quote (what a refusal leaves out of the next one, swap-retry.ts) and its route, for the next plan (Store.lastSwapRoutes). */
+  private noteQuote(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote): void {
+    const route: SwapRoute = { router: venueOf(quote), ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}) };
+    this.setParams(e, { venues: quote.venues ?? [venueOf(quote)], ...(driver.sharesApprovals ? { swapRoute: route } : {}) });
+  }
+
+  /**
+   * The fee check again, before anything is signed, with the gas the built swap was simulated at when that is more than its quote told:
+   * less never lowers the fee. A swap that follows its own approval goes on (that fee is paid either way); the next plan knows its gas.
+   */
+  private async guardBuiltGas(e: ExecutionRow, driver: ChainDriver, tx: PreparedTx, sim: SimulationResult, first: boolean): Promise<void> {
+    const route = swapRouteOf(e.params);
+    if (!route || tx.label !== "swap" || tx.from !== undefined || sim.gas === undefined) return;
+    const gas = Math.max(Number(sim.gas), route.gas ?? 0);
+    if (gas !== route.gas) this.setParams(e, { swapRoute: { ...route, gas } });
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    const maxFeePct = strategy?.maxFeePct ?? confirmedLimits(e.params)?.maxFeePct ?? null;
+    if (!first || maxFeePct === null || e.usdValue === null || (e.kind !== "auto_buy" && e.kind !== "manual_buy")) return;
+    const sends = e.delivery === "forward" ? { transfers: 1 } : {};
+    await this.guardFees(e, strategy, driver, { ...sends, usdIn: e.usdValue, maxFeePct, approves: false, gas: BigInt(gas) });
   }
 
   /**
@@ -1834,6 +1889,7 @@ export class Executor {
         kind: "slippage",
       });
     }
+    await this.guardBuiltGas(e, driver, tx, sim, index === 0);
     this.assertLiveAllowed(e);
     // Last look before the key is used: the emergency stop may have been switched on while the quote and simulation ran
     // (or, for the swap after its approval, while the approval was mined). The trade goes back to waiting; nothing is signed.

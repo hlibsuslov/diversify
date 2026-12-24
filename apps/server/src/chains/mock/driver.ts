@@ -6,7 +6,7 @@ import {
   type ChainDriver,
   type DetectedDeposit,
   type FeeLevel,
-  type FeeOptions,
+  type SwapBuildOptions,
   type PreparedTx,
   type RiskFlag,
   type ScanResult,
@@ -264,7 +264,25 @@ export class MockDriver implements ChainDriver {
     return { fee: FEE_PER_TX, maxFee: FEE_PER_TX };
   }
 
-  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, _opts?: FeeOptions): Promise<PreparedTx[]> {
+  /** Test hook: swaps leave the approval out while the wallet's allowance covers them, as on EVM chains; by default each sends its own. */
+  sharesApprovals = false;
+  readonly typicalSwapGas = 150_000n;
+  /** What each wallet approved and has not spent, by wallet and token (while sharesApprovals). */
+  readonly allowances = new Map<string, bigint>();
+  private transferRefused(wallet: string, p: Record<string, string>): string | null {
+    if (p.assetOut === MOCK_TOKENS[4]!.address) return "honeypot";
+    return this.allowed(wallet, p.assetIn!) < BigInt(p.amountIn!) ? "allowance" : null;
+  }
+  private allowed(wallet: string, asset: string): bigint | number {
+    return this.sharesApprovals && asset !== NATIVE ? (this.allowances.get(key(wallet, asset)) ?? 0n) : Number.POSITIVE_INFINITY;
+  }
+  private moveAllowance(wallet: string, p: Record<string, string>): void {
+    if (p.type === "approve" && p.amount) this.allowances.set(key(wallet, p.asset!), BigInt(p.amount));
+    const left = p.type === "swap" ? this.allowances.get(key(wallet, p.assetIn!)) : undefined;
+    if (left !== undefined) this.allowances.set(key(wallet, p.assetIn!), left - BigInt(p.amountIn!));
+  }
+
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     this.swapCalls.push({ wallet, recipient, assetOut: quote.assetOut });
     if (recipient.toLowerCase() !== wallet.toLowerCase() && this.directUnsupported.has(quote.assetOut.toLowerCase())) {
       throw new DirectUnsupportedError("the simulated route can't pay a third party");
@@ -292,9 +310,16 @@ export class MockDriver implements ChainDriver {
           ]
         : [];
     if (quote.assetIn === NATIVE) return [...setup, { label: "swap", payload: swap, recipient, ...(setup.length ? { dependsOnPrevious: true } : {}) }];
+    const approved = this.sharesApprovals && this.allowed(wallet, quote.assetIn) >= quote.amountIn;
+    if (approved) return [...setup, { label: "swap", payload: swap, recipient, ...(setup.length ? { dependsOnPrevious: true } : {}) }];
+    const approve = {
+      type: "approve",
+      from: wallet,
+      ...(this.sharesApprovals ? { asset: quote.assetIn, amount: String(opts?.allowance ?? quote.amountIn) } : {}),
+    };
     return [
       ...setup,
-      { label: "approve", payload: { type: "approve", from: wallet }, ...(setup.length ? { dependsOnPrevious: true } : {}) },
+      { label: "approve", payload: approve, ...(setup.length ? { dependsOnPrevious: true } : {}) },
       { label: "swap", payload: swap, dependsOnPrevious: true, recipient },
     ];
   }
@@ -327,8 +352,8 @@ export class MockDriver implements ChainDriver {
       return { ok: false, error: "insufficient lamports for the rent of a new token account", fee: FEE_PER_TX, amountOut: null };
     }
     if (p.type === "swap") {
-      if (p.assetOut === MOCK_TOKENS[4]!.address)
-        return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
+      const refused = this.transferRefused(wallet, p);
+      if (refused) return { ok: false, error: `execution reverted: TRANSFER_FROM_FAILED (${refused})`, fee: FEE_PER_TX, amountOut: null };
       const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!), p.venueDepthUsd ? Number(p.venueDepthUsd) : undefined);
       if (out < BigInt(p.minOut!)) {
         const error = "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT";
@@ -363,6 +388,7 @@ export class MockDriver implements ChainDriver {
       this.debit(from, NATIVE, MOCK_ACCOUNT_RENT); // a deposit locked in the recipient's new account, not a fee
       if (!this.setupNeverLands) this.prepared.add(key(p.recipient!, p.asset!));
     }
+    if (!fail) this.moveAllowance(from, p);
     if (!fail && p.type === "swap") {
       const amountIn = BigInt(p.amountIn!);
       const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn, p.venueDepthUsd ? Number(p.venueDepthUsd) : undefined);

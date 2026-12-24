@@ -21,8 +21,8 @@ export async function deliveryFee(driver: ChainDriver, level: FeeLevel, asset: s
 /**
  * Network fee of one buy paid with `assetIn`, native base units: the swap, plus the approval a token sends first on chains
  * that need one, plus `transfers` sends of the output (`assetOut`; each priced as a transfer, see deliveryFee), about 2.1 times
- * through a vault. Every token-paid buy is counted with its approval: the driver approves each swap's exact amount, so almost
- * every one needs it. The planner and the executor both use it, so a leg planned is a leg let through unless fees rose since.
+ * through a vault. A buy whose approval another one sends (legNeeds), or whose allowance is there, is counted `approved`. The
+ * planner and the executor both use it, so a leg planned is a leg let through unless fees rose since.
  */
 export async function buyFee(
   driver: ChainDriver,
@@ -34,9 +34,12 @@ export async function buyFee(
     assetOut?: string | null /** Swaps the buy signs (a conversion and its buy: 2). */;
     swaps?: number /** Its approval already landed: not paid again. */;
     approved?: boolean;
+    /** Gas this swap was seen to use: more than a typical swap's raises the fee, less never lowers it. */
+    gas?: bigint;
   },
 ): Promise<bigint> {
-  const swap = (await driver.estimateSwapFee(level)) * BigInt(opts.swaps ?? 1);
+  const typical = (await driver.estimateSwapFee(level)) * BigInt(opts.swaps ?? 1);
+  const swap = opts.gas !== undefined && driver.typicalSwapGas && opts.gas > driver.typicalSwapGas ? (typical * opts.gas) / driver.typicalSwapGas : typical;
   const approval = assetIn !== NATIVE && !opts.approved && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level) : 0n;
   const transfers = BigInt(opts.transfers ?? 0);
   const delivery = transfers > 0n ? transfers * (await deliveryFee(driver, level, opts.assetOut ?? null)) : 0n;
@@ -56,6 +59,9 @@ export interface AssetFee {
   usd: number;
   /** Network fee of one buy paid with it, USD. */
   feeUsd: number;
+  /** Of it, the swap itself and the approval before it. Absent: every buy is planned with the whole fee. */
+  swapUsd?: number;
+  approvalUsd?: number;
 }
 
 export interface FeeFloor {
@@ -96,4 +102,86 @@ export function legFloor(assets: AssetFee[], maxFeePct: number): number {
     if (min > 0) fewest = Math.min(fewest, a.usd / min);
   }
   return Number.isFinite(fewest) ? batchUsd / fewest : 0;
+}
+
+/**
+ * How much a plan lets the network fee rise before the buy is made: Ethereum's base fee moves by up to 12.5% a block (EIP-1559), and a
+ * buy that no longer fits its limit goes back to the pot for nothing. The executor still holds every buy to the limit itself.
+ */
+export const PLAN_FEE_ROOM = 1.25;
+
+/** The fee of a buy whose swap costs `feeRatio` times a typical one, USD. */
+export const feeOnRoute = (f: AssetFee, feeRatio = 1): number => f.feeUsd + (f.swapUsd ?? f.feeUsd) * (Math.max(1, feeRatio) - 1);
+
+/** What the last quote for a token showed (Store.lastSwapRoutes), as far as a plan uses it. */
+export interface PlannedRoute {
+  /** Who spends the input token (a router): the buys through one router share an approval. Null: not known, or not shared. */
+  router: string | null;
+  /** The swap's fee over a typical swap's: 1 or more. */
+  feeRatio: number;
+}
+
+/** The smallest leg of one token, USD. */
+export interface LegNeed {
+  router: string | null;
+  /** The leg pays its own approval. */
+  alone: number;
+  /** The same with room for the fee to rise: for the leg whose approval the others of its router use. */
+  opening: number;
+  /** Another leg of the batch sends the approval; with room for the fee to rise, and never more than `alone`. */
+  after: number;
+}
+
+/**
+ * The smallest leg of each token whose last route is known. An allowance belongs to the wallet, the token paid with and the router, and
+ * the executor approves what all open buys need at once (Executor.allowanceTarget): one leg pays the approval, the others only their swap.
+ */
+export function legNeeds(assets: AssetFee[], maxFeePct: number, minTradeUsd: number, routes: ReadonlyMap<string, PlannedRoute>): Map<string, LegNeed> {
+  const need = (feeOf: (f: AssetFee) => number) =>
+    Math.max(
+      minTradeUsd,
+      legFloor(
+        assets.map((f) => ({ ...f, feeUsd: feeOf(f) })),
+        maxFeePct,
+      ),
+    );
+  const out = new Map<string, LegNeed>();
+  for (const [token, { router, feeRatio }] of routes) {
+    const full = (f: AssetFee) => feeOnRoute(f, feeRatio);
+    const alone = need(full);
+    out.set(token, {
+      router,
+      alone,
+      opening: need((f) => full(f) * PLAN_FEE_ROOM),
+      after: Math.min(
+        alone,
+        need((f) => (full(f) - (f.approvalUsd ?? 0)) * PLAN_FEE_ROOM),
+      ),
+    });
+  }
+  return out;
+}
+
+type Needs = ReadonlyMap<string, LegNeed> | undefined;
+const sum = (assets: readonly AssetFee[], of: (f: AssetFee) => number) => assets.reduce((n, f) => n + of(f), 0);
+
+/** Approvals a batch buying `legs` sends per input token: one for each router, and one for each token whose router isn't known. */
+export function approvalsOf(legs: readonly { token: string }[], needs: Needs): number {
+  return new Set(legs.map((l) => needs?.get(l.token)?.router ?? l)).size;
+}
+
+/** Network fee of buying `legs` with every asset of `spend`, USD. */
+export function legsFeeUsd(legs: readonly { token: string }[], spend: readonly AssetFee[], needs: Needs): number {
+  const spared = legs.length - approvalsOf(legs, needs);
+  return legs.length * sum(spend, (f) => f.feeUsd) - spared * sum(spend, (f) => f.approvalUsd ?? 0);
+}
+
+/** The most legs of `batch` whose fees, paid with every asset of `spend`, fit `budgetUsd` (more than zero a leg). */
+export function legsWithin(budgetUsd: number, spend: readonly AssetFee[], batch: { items: readonly { token: string }[]; needs?: Needs }): number {
+  const eachUsd = sum(spend, (f) => f.feeUsd);
+  const alone = Math.floor(budgetUsd / eachUsd + 1e-9);
+  const approvals = batch.needs ? approvalsOf(batch.items, batch.needs) : Number.POSITIVE_INFINITY;
+  if (alone <= approvals) return alone;
+  const approvalUsd = sum(spend, (f) => f.approvalUsd ?? 0);
+  return Math.floor((budgetUsd - approvals * approvalUsd) / (eachUsd - approvalUsd) + 1e-9);
 }

@@ -362,8 +362,10 @@ export async function checkFee(
     transfers?: number;
     /** Swaps the buy needs: 2 for a conversion and the buy of the stock from what it converted. */
     swaps?: number;
-    /** The buy's approval already landed (its fee is in `paid`). */
+    /** It sends no approval: the allowance covers it, or its own already landed (that fee is in `paid`). */
     approved?: boolean;
+    /** Gas the swap was seen to use (buyFee). */
+    gas?: bigint;
     /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
     paid?: bigint;
     maxFeePct: number;
@@ -378,6 +380,7 @@ export async function checkFee(
     assetOut: i.assetOut ?? null,
     ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
     approved: i.approved ?? false,
+    ...(i.gas !== undefined ? { gas: i.gas } : {}),
   }).catch(() => null);
   const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
