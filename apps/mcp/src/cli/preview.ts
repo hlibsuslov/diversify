@@ -88,10 +88,42 @@ export function previewClient(real: DiversifyClient): { api: DiversifyClient; ca
 
 const shown = (v: unknown): string => (v === undefined ? "not set" : safeText(JSON.stringify(v), 100_000));
 
+/** Weights of a basket, token by token: two JSON lists side by side tell nobody what changes. Null: it is not such a list. */
+export function weightLines(from: unknown, to: unknown): string[] | null {
+  const read = (v: unknown) =>
+    Array.isArray(v) && v.length > 0 && v.every((i) => isRecord(i) && typeof i.token === "string" && typeof i.weightBps === "number")
+      ? (v as { token: string; weightBps: number; chain?: string }[])
+      : null;
+  const [was, will] = [read(from), read(to)];
+  if (!was || !will) return null;
+  const key = (i: { token: string; chain?: string }) => `${i.token}${i.chain ? ` on ${i.chain}` : ""}`;
+  const pct = (list: typeof was, k: string) => {
+    const found = list.find((i) => key(i) === k);
+    return found ? `${found.weightBps / 100}%` : "not in it";
+  };
+  // Anything else that differs in an item is not to be missed.
+  const rest = (list: typeof was) => list.map((i) => ({ ...i, weightBps: 0 }));
+  const more = same(rest(was).sort(byToken), rest(will).sort(byToken))
+    ? []
+    : will.map((i) => ({ i, old: was.find((x) => key(x) === key(i)) })).filter(({ i, old }) => old && !same({ ...i, weightBps: 0 }, { ...old, weightBps: 0 }));
+  return [
+    ...[...new Set([...was, ...will].map(key))]
+      .filter((k) => pct(was, k) !== pct(will, k))
+      .map((k) => `${safeText(k, 120)}: ${pct(was, k)} -> ${pct(will, k)}`),
+    ...more.map(({ i, old }) => `${safeText(key(i), 120)}: ${shown(old)} -> ${shown(i)}`),
+  ];
+}
+const byToken = (a: { token: string }, b: { token: string }): number => a.token.localeCompare(b.token);
+
 /** The write for a person: what changes, was -> will be, or the request itself. */
 export function writeText(w: CaughtWrite): string {
   const head = `${w.method} ${safeText(w.path, 300)}`;
   if (w.changes === null) return w.body === undefined ? head : `${head}\n  ${shown(w.body)}`;
   if (w.changes.length === 0) return `${head}\n  nothing would change`;
-  return [head, ...w.changes.map((c) => `  ${c.field}: ${shown(c.from)} -> ${c.reset ? "the engine's default" : shown(c.to)}`)].join("\n");
+  const lines = (c: NonNullable<CaughtWrite["changes"]>[number]) => {
+    const weights = c.reset ? null : weightLines(c.from, c.to);
+    return weights && weights.length > 0 ? [`  ${c.field}:`, ...weights.map((l) => `    ${l}`)] : [one(c)];
+  };
+  return [head, ...w.changes.flatMap(lines)].join("\n");
 }
+const one = (c: NonNullable<CaughtWrite["changes"]>[number]): string => `  ${c.field}: ${shown(c.from)} -> ${c.reset ? "the engine's default" : shown(c.to)}`;

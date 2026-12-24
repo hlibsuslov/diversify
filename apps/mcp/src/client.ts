@@ -193,10 +193,14 @@ export function mapHttpError(status: number, raw: string, retryAfter: string | n
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : null;
   return new DiversifyApiError(err.kind, err.message, err.status, {
     code: body.code,
-    nextAction: body.nextAction ?? defaultNextAction(err.kind, retryAfter),
+    nextAction: body.nextAction ?? (body.code === "no_seed" ? NO_SEED : defaultNextAction(err.kind, retryAfter)),
     nextRetryAt: seconds === null ? null : new Date(Date.now() + seconds * 1000).toISOString(),
   });
 }
+
+/** New strategies get their wallets from it, so an agent meets this refusal while everything else says "ready". */
+const NO_SEED =
+  "Every new wallet comes from the owner's recovery phrase, and there is none yet. Only the owner can create it: in the panel, or with diversify login and diversify create-seed-phrase. Ask them, then repeat this.";
 
 /** What an agent can do about a failure the API gave no advice for. */
 function defaultNextAction(kind: ApiErrorKind, retryAfter: string | null): string | null {

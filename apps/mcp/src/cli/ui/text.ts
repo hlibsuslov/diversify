@@ -145,9 +145,11 @@ export function shimmer(t: Theme, text: string, ms: number): string {
 /** A frame with round corners around lines, `outer` columns wide. */
 export function box(lines: readonly string[], outer: number, paint: Paint, title = ""): string[] {
   const inner = Math.max(1, outer - 4);
-  const head = title ? `─ ${cut(title, inner - 2)} ` : "";
+  const head = title ? cut(title, inner - 2) : "";
+  const rest = `${"─".repeat(Math.max(0, outer - (head ? 5 + width(head) : 2)))}╮`;
   return [
-    paint(`╭${head}${"─".repeat(Math.max(0, outer - 2 - width(head)))}╮`),
+    // A title with colours of its own ends the frame's: it is painted in pieces.
+    head ? paint("╭─ ") + (head.includes("\x1b[3") ? head : paint(head)) + paint(` ${rest}`) : paint(`╭${rest}`),
     ...lines.map((l) => `${paint("│")} ${pad(cut(l, inner), inner)} ${paint("│")}`),
     paint(`╰${"─".repeat(Math.max(0, outer - 2))}╯`),
   ];

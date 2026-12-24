@@ -18,7 +18,8 @@ A self-hosted engine buys tokens (crypto and tokenized stocks) with a share of e
 - Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 the owner has to agree, 4 not signed in or not allowed, 75 try later.
   With \`--json\` the error on stderr is \`{"error":{"code","retryable","nextAction",…}}\`: do what nextAction says, repeat only when retryable is true.
 - Never pass \`--yes\` on your own. Exit code 3 means: run it with \`--dry-run\`, show the owner what would change, get their yes to exactly
-  that, then repeat it with \`--yes\`. One yes covers one command.
+  that, then repeat it with \`--yes\`. One yes covers one command. What asks nothing (a new basket, a strategy that is off, a favourite)
+  still changes the owner's setup: do it when they asked for it.
 - \`diversify status\` says who you are. Signed in as "the owner" you could do anything, which is not permission to: without an explicit
   request in this conversation leave live mode, sends, keys, the vault, the address book and moves between chains alone.
 - Not signed in (exit code 4): ask the owner to run \`diversify login\`, or to give you an API key in DIVERSIFY_API_KEY. Never ask them to type a key or a password into the chat.
@@ -40,9 +41,11 @@ diversify search-tokens --query nvidia --limit 5
 diversify get-token --chain ethereum --address 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599
 diversify import-token --chain ethereum --address 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599
 diversify get-liquidity --tokens '[{"chain":"ethereum","address":"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"}]'
+diversify get-tradability --chain ethereum --tokens 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599 --sizes-usd 10,100,1000,10000
 diversify set-token-favorite --chain ethereum --address 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599 --favorite true
 
-import-token adds a contract the catalog does not know. get-liquidity measures it when it was not measured lately: ask again in a minute.
+import-token adds a contract the catalog does not know. get-liquidity shows what was measured before and
+queues a measurement; get-tradability quotes now, and those four sizes are what the grade and "comfortable up to" are made from.
 A favourite stays in the owner's list. Unknown stays unknown: say "not measured", never a guess.
 
 ## Compose a basket
@@ -50,6 +53,8 @@ A favourite stays in the owner's list. Unknown stays unknown: say "not measured"
 1. The owner chooses what (an asset), the engine where (issuer and chain). For each asset ask for its placement, and take only a token it recommends:
 
 diversify recommend-asset-placement --query NVDA --buy-usd 25
+
+   Nothing is recommended on the simulator's own chain (\`mock\`): its tokens are on no issuer's list. There, and only there, take them from search-tokens.
 
 2. Weights are in hundredths of a percent and add up to exactly 10000. "cash" keeps a share in stablecoins. Small deposits: 3 to 8 tokens.
 3. Show the owner the draft: each asset, its token address and chain, its weight, what is not known. Then create it, which buys nothing by itself:
@@ -64,15 +69,19 @@ diversify update-basket --basket-id BASKET_ID --items @items.json --dry-run
 
 ## Set up a strategy
 
-1. It is always created switched off. Leave the wallet out: the engine gives it one of its own.
+1. It is always created switched off. Leave the wallet out: the engine gives it one of its own. An error \`no_seed\` means there is no recovery
+   phrase to make wallets from: only the owner can create it (\`diversify create-seed-phrase\`), so ask. Do not put the strategy on a wallet
+   another one uses: both would spend every deposit there. \`--max-assets-per-buy\` is 1 by default; "all" buys the whole basket every time.
 
-diversify create-strategy --name "Weekly core" --percent-bps 10000 --allocation '{"mode":"basket","basketId":"BASKET_ID"}' --schedule '{"mode":"interval","every":"week"}'
+diversify create-strategy --name "Weekly core" --percent-bps 10000 --max-assets-per-buy all --allocation '{"mode":"basket","basketId":"BASKET_ID"}' --schedule '{"mode":"interval","every":"week"}'
 
 2. Check it before anybody switches it on: what blocks it, the smallest deposit that works, where to send money.
 
 diversify get-strategy-readiness --strategy-id STRATEGY_ID
 diversify preflight-strategy --strategy-id STRATEGY_ID
 diversify get-deposit-addresses
+
+Wallets of the simulator are not in the last one: list-wallets has them.
 
 3. Tell the owner the plan: basket and weights, schedule, limits, expected fees, the mode, the risks you saw. Only after their yes to it:
 
@@ -82,6 +91,10 @@ Changing a running strategy: \`--dry-run\` first; it prints each field as it is 
 \`diversify emergency-stop --reason "why"\`, need no consent: stopping is always allowed.
 
 ## Buy, and see it through
+
+In TEST trading a deposit can be made up, to try the whole way from money to tokens:
+
+diversify simulate-deposit --wallet-id WALLET_ID --asset 0xdAC17F958D2ee523a2206206994597C13D831ec7 --amount 100 --yes --wait --json
 
 diversify preview-batch --strategy-id STRATEGY_ID
 diversify run-strategy-now --strategy-id STRATEGY_ID --yes --wait --json

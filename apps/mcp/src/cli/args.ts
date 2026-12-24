@@ -296,7 +296,10 @@ export async function parseArgs(
     }
     // Only the name is repeated: the value could be a secret typed in the wrong place.
     if (word.startsWith("-") && word !== "-") {
-      throw usageError(`Unknown option ${option}.${suggestion(option.replace(/^-+/, ""), [...fields.map((f) => f.option.slice(2)), "args"], "--")}`);
+      throw usageError(
+        `Unknown option ${option}.${suggestion(option.replace(/^-+/, ""), [...fields.map((f) => f.option.slice(2)), "args"], "--")}`,
+        `It takes ${[...fields.map((f) => f.option), "--args"].join(", ")}, and what diversify --help lists for every command.`,
+      );
     }
     throw usageError("Unexpected value: this command takes only named options.", "Write --name value; --help lists the options.");
   }

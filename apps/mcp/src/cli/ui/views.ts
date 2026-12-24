@@ -2,6 +2,7 @@ import { UNTRUSTED_NOTE, safeText, usd } from "../../format.ts";
 import { covered } from "../args.ts";
 import { spoken, words } from "./form.ts";
 import type { Who } from "../perform.ts";
+import { weightLines } from "../preview.ts";
 import type { Question } from "../perform.ts";
 import { bar, box, cut, pad, sparkline, width, wrap, type Theme } from "./text.ts";
 import pkg from "../../../package.json" with { type: "json" };
@@ -86,7 +87,12 @@ export function welcome(t: Theme, s: State, sum: Summary | null, columns: number
 }
 
 /** What the tools add for a model; a person sees whose words they are by the « ». */
-export const forPeople = (text: string): string => text.replaceAll(UNTRUSTED_NOTE, "").trimEnd();
+export const forPeople = (text: string): string =>
+  text
+    .replaceAll(UNTRUSTED_NOTE, "")
+    // Said to an agent: a person has the live screen for that.
+    .replace(/ Follow (?:them|it) with list_executions\./g, "")
+    .trimEnd();
 
 interface Holding {
   symbol: string | null;
@@ -189,7 +195,10 @@ export function consentBody(q: Question, args: Record<string, unknown>, names: R
     lines.push(
       ...(q.write.changes.length === 0
         ? ["Nothing would change."]
-        : q.write.changes.map((c) => `${words(c.field)}: ${said(c.field, c.from)} -> ${c.reset ? "the engine's default" : said(c.field, c.to)}`)),
+        : q.write.changes.flatMap((c) => {
+            const weights = c.reset ? null : weightLines(c.from, c.to);
+            return weights?.length ? weights : [`${words(c.field)}: ${said(c.field, c.from)} -> ${c.reset ? "the engine's default" : said(c.field, c.to)}`];
+          })),
     );
   } else lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
   if (detail) lines.push("", ...detail.split("\n"));

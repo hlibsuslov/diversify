@@ -47,6 +47,14 @@ const STRATEGY_DOCS: Record<string, string> = {
     "Deposit wallet the strategy runs on. Leave it out when creating: the engine gives the strategy a free address of its own on the basket's chain, or a new one. Name one only when the human asks for that wallet (list_wallets): if another strategy has it, both share every deposit there. Its chain decides which baskets can be used.",
   triggerAssets:
     'What pays for the buys: token addresses, "*" for any token except the native coin, and "native" for the chain\'s coin (ETH, BNB, SOL). Leave it out and the strategy pays with the wallet chain\'s USDC and USDT (any token on a chain with no listed stablecoin). The native coin on a wallet pays the network fees, so "*" never spends it and "native" should be listed only when the owner asks for it.',
+  retryMinutes:
+    "How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).",
+  feePolicy:
+    'What maxFeePct is held to: "individual" (default): every buy by itself; "portfolio": the batch as a whole, one buy up to maxLegFeePct; "hybrid": portfolio with a maxLegFeePct that you must give.',
+  maxLegFeePct: "With feePolicy portfolio or hybrid: the most one buy's network fee may be of it, % (0.1-50). Null: three times maxFeePct.",
+  unavailableFunds:
+    'The share of a token that can\'t be bought right now: "keep" (default) saves it in the pot for that token, "redistribute" lets the batch spend it on the others.',
+  onClose: 'What closing the strategy proposes for the money left in its pot: "ask" (default), "return_primary" or "keep". Only a suggestion.',
   percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
   allocation:
     'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. ',

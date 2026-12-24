@@ -15,6 +15,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   values picked by name, a question before every change, plan mode, the engine's news.
 - `diversify login`: confirm a code in the panel (Settings > Account > Terminal) and the terminal may do everything the owner can: withdraw,
   trade, live mode, wallets, keys, the vault. Or sign in with an API key, which keeps its scope and never gets the owner's part.
+- `diversify watch`: every buy and send step by step, as it happens, and why it waits. A live screen in a terminal, which also opens by itself
+  after a command that starts a buy; lines or `--jsonl` elsewhere. `--wait` follows what a command started and answers with what came of it.
+- `diversify guide` teaches an AI agent to run the engine from a shell (`--skill`: as a skill file). `commands <words>` finds a command, `--pick`
+  keeps only the fields that are needed.
 - For scripts, every command takes `--json`, `--dry-run`, `--yes` and has fixed exit codes. Stopping never asks.
 
 ### Added (MCP)

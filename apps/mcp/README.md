@@ -33,6 +33,7 @@ Environment:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DIVERSIFY_API_KEY` | required | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
+| `DIVERSIFY_REDUCED_MOTION` | not set | `1`: nothing moves in the `diversify` command. |
 | `DIVERSIFY_URL` | `http://127.0.0.1:8787` | Base URL of the diversify server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
 
 Upgrading from 0.2 (when the project was called accrue): the former names `ACCRUE_API_KEY`, `ACCRUE_URL`, the `accrue-mcp`
@@ -51,6 +52,8 @@ diversify login               # confirm a code in the panel, or --key for an API
 diversify get-overview
 diversify list-executions --status failed --json
 diversify update-basket --basket-id <id> --name "Tech" --dry-run
+diversify watch               # buys and sends step by step, as they happen
+diversify run-strategy-now --strategy-id <id> --wait
 diversify emergency-stop --reason "strange buys"
 diversify commands            # all of them; `diversify help <command>` for one
 ```
@@ -59,6 +62,15 @@ A change asks for `yes`, or takes `--yes` without a terminal; live trading takes
 owner's rights for 12 hours, money included: **so does every program and agent with a shell under the same user**. Give those an API key in
 `DIVERSIFY_API_KEY`, and run `diversify logout` when done. A key can do what its scope allows and never the owner's part; the MCP server takes
 only a key.
+
+**An AI agent with a shell** can work through the same commands instead of the MCP server. Give it a key in `DIVERSIFY_API_KEY` and have it
+read `diversify guide`, or install the guide as a skill:
+
+```sh
+mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
+```
+
+It takes `--json`, `--pick` for the fields it needs, `watch --jsonl` for a stream of changes and `--wait` for the end of what it started.
 
 ### Claude Code
 

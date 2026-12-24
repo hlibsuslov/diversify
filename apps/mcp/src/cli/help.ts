@@ -6,6 +6,11 @@ import { consentLevels } from "./consent.ts";
 import { commandOf } from "./names.ts";
 
 const firstSentence = (text: string): string => /^.*?(?<!\be\.g|\bi\.e)[.:](?=\s|$)/s.exec(text)?.[0].replace(/:$/, ".") ?? text;
+/** The JSON a value has to be, when the sentence that is kept left it out: an agent can't guess it. */
+const shapeOf = (description: string): string => {
+  const found = /\{"[^}]*\}/.exec(description)?.[0];
+  return found && !short(description, 90).includes(found.slice(0, 12)) ? ` E.g. ${found}` : "";
+};
 export const short = (text: string, max: number): string => {
   const line = firstSentence(text).replace(/\s+/g, " ");
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
@@ -58,7 +63,7 @@ export function commandHelp(tool: Command, full: boolean): string {
     (f) =>
       [
         `  ${f.option}${secrets.includes(f.name) ? " <-|@file>" : placeholder(f)}`,
-        `${secrets.includes(f.name) ? "(secret, asked for) " : f.required ? "(required) " : ""}${full ? f.description : short(f.description, 90)}`,
+        `${secrets.includes(f.name) ? "(secret, asked for) " : f.required ? "(required) " : ""}${full ? f.description : short(f.description, 90) + shapeOf(f.description)}`,
       ] as const,
   );
   const width = Math.min(34, Math.max(0, ...rows.map(([left]) => left.length)));

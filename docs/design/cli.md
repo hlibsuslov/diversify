@@ -53,15 +53,47 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
 - `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
 - What a command needs is asked for, one thing at a time, from the schema: names instead of ids, percent instead of basis points, amounts in
   whole units. A command whose `id` can't be picked from a list fails a test.
-- Every change is shown before it is made, with the request itself. Money, and what can't be undone, starts at "No", and what was typed before
+- Every change is shown in words before it is made, wallets by name; `d` shows the request itself (`api`, which has no words, always shows it). Money, and what can't be undone, starts at "No", and what was typed before
   the question appeared does not answer it. A question longer than the window scrolls: the trading mode stays in sight, and a yes counts only
   once the end was shown. Live trading takes the engine's phrase.
 - A part of a rule is changed from what it is now: an object sent in part would set the rest of it back to the defaults.
 - Not asked for, only typed as JSON: a basket item's `alternatives` and other optional parts of a list's items.
+- `/watch` is the live screen (below). A command that starts a buy or a send opens it by itself; what is over stays in the scrollback.
+- Lists people look at most (buys, strategies, wallets, deposits, baskets) are tables; a narrow window loses columns, never the end of a number.
 - Shift+Tab is plan mode: changes are worked out and shown, nothing is sent.
 - Deposits, buys and problems appear as they happen (`/news` turns that off).
 - A secret is shown on the other screen and leaves nothing in the scrollback. The history file keeps only lines that were accepted.
 - No dependency was added: Node's `readline` reads the keys.
+
+### What moves
+
+Owner's decision 2026-12-24: **something moves only while something happens**. A step of a buy under way, a request being answered, a sign-in
+being waited for: a spinner and a light over the words. The prompt, a locked vault, an empty live screen and a buy that only waits (the US
+market, the vault, fees) stand still; a test holds the prompt to it. `DIVERSIFY_REDUCED_MOTION=1` stops the rest, `NO_COLOR` takes the colours.
+
+## Watching
+
+`diversify watch [strategy|id]` follows the engine step by step: quote, check, sign, send, confirm for every transaction, and why it waits.
+In a terminal it is the live screen; in a pipe, a line per step; with `--jsonl`, one JSON object per change (`LiveItem` in
+`apps/mcp/src/cli/live.ts`), the last one `{"type":"end","ending":…}`.
+
+- How things are comes from `GET /api/activity/feed` and `/api/activity/trace/:id`; the event stream (`/api/stream`) only shows a step at once
+  and says when to look again. A lost event costs seconds, never the truth. A reading that began before an event does not take a step back.
+- News is what was not over at the first reading, not what is newer by the clock: the computer's clock and the engine's may differ.
+- `--until-done` ends when nothing followed is under way: 0 all done, 1 something was not, 75 still going at `--timeout` (10 min by default).
+- `--wait` on a command that starts a buy or a send does the same for what it started and adds `outcome` to the answer. The command is sent
+  once; if only the watching fails, its answer is still printed, `outcome.ending` is `unknown` and the code is 75: watch on, do not repeat it.
+- Watching only reads, and leaving it stops nothing.
+
+## For AI agents
+
+An agent with a shell can do with the CLI what it can with the MCP server: the commands are the same tools. What it needs to know comes with it:
+
+- `diversify guide` (`apps/mcp/src/cli/agent-guide.ts`): how to call it, find and follow a token, compose a basket, set a strategy up, see a buy
+  through, and the same rules as the MCP server's. A test runs every line of it through the real schemas. `--full` adds the concepts,
+  `--skill` the header of a skill file: `diversify guide --skill > ~/.claude/skills/diversify/SKILL.md`.
+- `diversify commands <words> --json` is a short list (name, scope, consent, options); `diversify help <command> --json` has one command's schemas.
+- `--pick strategies.id,strategies.name` keeps the fields that are needed. A field that is not there is an error naming those that are.
 
 ## Consent
 
@@ -89,7 +121,7 @@ the table asks.
 | 2 | wrong call: command, option, value |
 | 3 | the owner's consent is missing |
 | 4 | the key is missing, rejected or too narrow |
-| 75 | temporary: engine unreachable, rate limit, vault locked |
+| 75 | temporary: engine unreachable, rate limit, vault locked; `--wait` and `watch --until-done`: still going at the timeout |
 | 130 | Ctrl+C |
 
 They follow the error's `kind` and `retryable`, never its text. Two rules matter to scripts:
@@ -120,9 +152,10 @@ suggestions; a suggestion is never run. A value typed in the wrong place is not 
 |---|---|---|
 | 1 | commands from the registry, consent, exit codes, `--dry-run`, `commands --json` | built |
 | 2 | `login`, `logout`, `status`, the credentials file, the owner's commands, `api`, the interactive mode. Security review done | built |
-| 3 | `--jsonl`, `--csv`, `--pick`, `--ids`, tables, `--wait`, `--timeout`, `events --follow` | |
+| 3 | `watch` (`--jsonl`, `--until-done`), `--wait`, `--timeout`, `--pick`, tables, `guide` with a skill for agents | built |
+| 3b | `--csv`, `--ids` | |
 | 4 | short commands outside the interactive mode, lookup by name, `check` for cron, grouped help | |
-| 5 | completion, `docs/CLI.md` from the registry, a skill for agents | |
+| 5 | completion, `docs/CLI.md` from the registry | |
 | 6 | one-file build in the release, a wrapper in the Docker image | |
 
 `npx @diversify/...` must never appear in the docs: that npm scope belongs to another project, so it would install a stranger's program.

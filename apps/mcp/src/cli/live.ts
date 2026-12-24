@@ -183,6 +183,7 @@ export class Live {
         const leg = item.legs.find((l) => l.executionId === id);
         if (!leg || leg.status === status) continue;
         Object.assign(leg, step);
+        if (item.bought !== null) item.bought = item.legs.filter((l) => l.kind.endsWith("buy") && l.status === "confirmed").length;
         this.#mark(leg);
         this.#on.change?.(item);
       }
