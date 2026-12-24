@@ -39,7 +39,17 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
       tone={live ? "danger" : undefined}
     >
       <SettingsGroup>
-        <SettingsRow label={<ModeIndicator live={live} className="h-7 text-sm" />} help={live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}>
+        <SettingsRow
+          label={<ModeIndicator live={live} className="h-7 text-sm" />}
+          help={
+            <>
+              {live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}
+              {running !== undefined &&
+                total !== undefined &&
+                ` ${t(live ? "settings.mode.strategiesLive" : "settings.mode.strategiesPaper", { running, total })}`}
+            </>
+          }
+        >
           {live ? (
             <Button variant="outline" size="lg" onClick={() => setConfirm("paper")}>
               {t("settings.mode.backToPaper")}
@@ -50,12 +60,6 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
             </Button>
           ) : null}
         </SettingsRow>
-        {running !== undefined && total !== undefined && (
-          <SettingsRow
-            label={t("settings.mode.strategies")}
-            help={live ? t("settings.mode.strategiesLive", { running, total }) : t("settings.mode.strategiesPaper", { running, total })}
-          />
-        )}
         <EmergencyStopRow />
         {!live && settings.liveAllowedByEnv && (
           <SettingsNote>

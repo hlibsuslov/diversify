@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { type HostedClientId, HOSTED_CLIENTS, type HostedInvited, type PublicDoor, type Settings } from "@diversify/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { GlobeIcon, KeyRoundIcon } from "lucide-react";
+import { ChevronRightIcon, GlobeIcon, KeyRoundIcon } from "lucide-react";
 import { CopyButton } from "@/components/common/copy-button";
 import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
@@ -48,18 +48,23 @@ export function HostedApps() {
       ) : (
         <SettingsPanel>
           {!mcpUrl && <Notice icon={GlobeIcon} title={t("settings.hosted.noAddress")} />}
-          <div className="grid gap-2 sm:flex sm:flex-wrap">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-3">
             {mcpUrl &&
               HOSTED_CLIENTS.map((c) => (
-                <Button key={c.id} size="xl" variant="outline" onClick={() => setChoice(c.id)}>
-                  <img src={ICONS[c.id]} alt="" className="size-5 rounded" />
-                  {c.name}
-                </Button>
+                <Tile
+                  key={c.id}
+                  icon={<img src={ICONS[c.id]} alt="" className="size-5 rounded" />}
+                  name={c.name}
+                  how={t("settings.hosted.tileCode")}
+                  onClick={() => setChoice(c.id)}
+                />
               ))}
-            <Button size="xl" variant="outline" onClick={() => setChoice("other")}>
-              <KeyRoundIcon data-icon="inline-start" />
-              {t(mcpUrl ? "settings.hosted.other" : "settings.hosted.makeKey")}
-            </Button>
+            <Tile
+              icon={<KeyRoundIcon className="size-[1.125rem] text-link" aria-hidden="true" />}
+              name={t(mcpUrl ? "settings.hosted.other" : "settings.hosted.makeKey")}
+              how={mcpUrl ? t("settings.hosted.tileKey") : undefined}
+              onClick={() => setChoice("other")}
+            />
           </div>
         </SettingsPanel>
       )}
@@ -70,6 +75,26 @@ export function HostedApps() {
         </DialogContent>
       </Dialog>
     </SettingsSection>
+  );
+}
+
+/** One app as a tile: its mark, its name and what the owner will carry to it (a one-time code, or an address and a key). */
+function Tile({ icon, name, how, onClick }: { icon: ReactNode; name: string; how?: string | undefined; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-16 min-w-0 items-center gap-3 rounded-xl border border-border bg-input/20 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/60"
+    >
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-card ring-1 ring-foreground/10" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium">{name}</span>
+        {how && <span className="text-xs text-muted-foreground">{how}</span>}
+      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
   );
 }
 

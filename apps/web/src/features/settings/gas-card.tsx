@@ -91,7 +91,7 @@ export function GasCard({ settings }: { settings: Settings }) {
         {keys.map((k) => (
           <SettingsRow
             as="li"
-            inline
+            field
             key={k}
             label={<ChainName chain={k} />}
             error={errors[`gas.${k}`]}
@@ -129,7 +129,7 @@ export function GasCard({ settings }: { settings: Settings }) {
         {form.enabled && (
           <SettingsRow
             as="li"
-            inline
+            field
             htmlFor="gas-multiple"
             label={t("settings.form.refillUpTo")}
             help={t("settings.form.refillUpToHelp")}

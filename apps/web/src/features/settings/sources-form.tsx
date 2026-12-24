@@ -38,6 +38,7 @@ import { HelpLink } from "@/features/help/help-link";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection, SettingsSubhead } from "./settings-section";
 import { ChainName } from "./number-field";
 import { ServiceName } from "./service-name";
+import { hostOf } from "./connections-model";
 import { aiHost, checkerExample, explorerExample } from "./sources-model";
 
 const MAX_CUSTOM = 10;
@@ -228,7 +229,7 @@ export function SourcesForm({ settings, chains }: Props) {
               <li key={chain}>
                 <SettingsRow
                   label={<ChainName chain={chain} />}
-                  help={f.preset === "custom" ? undefined : <Example url={explorerExample(f.address, chain, "address")} />}
+                  help={f.preset === "custom" ? undefined : <span className="font-mono">{hostOf(explorerExample(f.address, chain, "address") ?? "")}</span>}
                 >
                   <Select value={f.preset} onValueChange={(v) => setPreset(chain, v)}>
                     <SelectTrigger className="w-full sm:w-56" aria-label={t("settings.sources.explorerFor", { chain: chainName(chain) })}>

@@ -71,9 +71,10 @@ test("account page: opens from the menu, has its own URL and Back returns", asyn
   await expect(main.getByRole("heading", { name: t("account.signInWallets") })).toBeVisible();
   await expect(main.getByText(t("auth.wallets.thisSession"))).toBeVisible();
   await expect(main.getByRole("button", { name: t("account.copyAddress") })).toBeVisible();
-  await expect(main.getByText(t("account.state.paper"))).toBeVisible();
+  // The trading mode and the vault have pages of their own; Account doesn't repeat them.
+  await expect(main.getByText(t("account.state.paper"))).toHaveCount(0);
+  await expect(main.getByRole("button", { name: t("account.lockVault") })).toHaveCount(0);
   await expect(main.getByRole("radiogroup", { name: t("theme.title") }).getByRole("radio", { name: t("theme.system") })).toBeVisible();
-  await expect(main.getByRole("link", { name: t("settings.account.openSecurity") })).toHaveAttribute("href", "/settings/security");
 
   await page.goBack();
   await expectCurrentPage(page, "wallets");

@@ -50,6 +50,9 @@ describe("addresses from before the redesign", () => {
     expect(legacyTarget("/settings", "", "#limits")).toBe("/settings/trading#limits");
     expect(legacyTarget("/settings", "", "#trading-mode")).toBe("/settings/trading#trading-mode");
     expect(legacyTarget("/settings", "", "#gas")).toBe("/settings/trading#gas");
+    // Account no longer repeats the vault: its old anchor leads to Security.
+    expect(legacyTarget("/settings/account", "", "#vault")).toBe("/settings/security#vault-access");
+    expect(legacyTarget("/settings/account", "", "#sessions")).toBeNull();
     expect(legacyTarget("/settings", "", "#stock-buying")).toBe("/settings/buying#stock-buying");
     expect(legacyTarget("/settings", "", "#venues")).toBe("/settings/buying#venues");
   });

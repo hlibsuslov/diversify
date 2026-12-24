@@ -32,7 +32,7 @@ export function usePageMeta(input: StatusInput): Partial<Record<SettingsPageId, 
   const keys = input.keys.state === "ok" ? input.keys.data : null;
   return {
     ...(s && { trading: s.tradingMode === "live" ? t("mode.liveTag") : t("mode.paperTag") }),
-    ...(s && { crossChain: s.crossChain.enabled ? t("settings.crossChain.on") : t("settings.crossChain.off") }),
+    ...(s && { crossChain: t(s.crossChain.enabled ? "settings.shell.short.on" : "settings.shell.short.off") }),
     ...(keys && keys.length > 0 && { integrations: String(keys.length) }),
   };
 }
@@ -55,7 +55,7 @@ function PageLink({ page, meta, tone }: { page: SettingsPageDef; meta?: string |
       }
     >
       <Icon className="size-[1.125rem] shrink-0 group-aria-[current=page]/item:text-primary" aria-hidden="true" />
-      <span className="min-w-0 flex-1 leading-tight">{t(page.label)}</span>
+      <span className="min-w-0 flex-1 truncate leading-tight">{t(page.label)}</span>
       {meta && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{meta}</span>}
       {tone && <ToneDot tone={tone} />}
     </NavLink>

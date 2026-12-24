@@ -61,7 +61,10 @@ export function ConnectByCode() {
     <>
       <form onSubmit={submit} noValidate>
         <Field data-invalid={look.isError || undefined}>
-          <FieldLabel htmlFor="connect-code">{t("settings.connect.code")}</FieldLabel>
+          {/* The step above already names it. */}
+          <FieldLabel htmlFor="connect-code" className="sr-only">
+            {t("settings.connect.code")}
+          </FieldLabel>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="connect-code"

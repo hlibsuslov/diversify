@@ -2,10 +2,18 @@
  * What Settings says about itself: a fault only when the data proves it, the worst first; an optional thing that is not set
  * up is a hint; a request without an answer is "couldn't check", never "fine".
  */
-import type { Settings, TelegramStatus, VaultStatus } from "@diversify/shared";
+import type { ChainStatus, Overview, Settings, TelegramStatus, VaultStatus } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import type { ProviderView } from "../src/hooks/use-providers.ts";
-import { attentionItems, type Fetched, hintItems, pageTones, type StatusInput, uncheckedPages } from "../src/features/settings/settings-status.ts";
+import {
+  attentionItems,
+  checkedChains,
+  type Fetched,
+  hintItems,
+  pageTones,
+  type StatusInput,
+  uncheckedPages,
+} from "../src/features/settings/settings-status.ts";
 import { en } from "../src/lib/i18n/en.ts";
 import { uk } from "../src/lib/i18n/uk.ts";
 
@@ -34,7 +42,12 @@ const vault = (over: Partial<VaultStatus> = {}): VaultStatus => ({
 });
 const providers = (items: Partial<ProviderView["items"][number]>[] = [], restartRequired = false): ProviderView => ({ items, restartRequired }) as ProviderView;
 
+const chain = (key: string, over: Partial<ChainStatus> = {}): ChainStatus =>
+  ({ key, name: key, kind: "evm", enabled: true, healthy: true, lastCheckedAt: "2026-12-24T00:00:00.000Z", ...over }) as ChainStatus;
+const overview = (chains: ChainStatus[] = [chain("ethereum")]): Overview => ({ chains, counts: { strategies: 2, activeStrategies: 1 } }) as Overview;
+
 const input = (over: Partial<StatusInput> = {}): StatusInput => ({
+  overview: got(overview()),
   settings: got(settings()),
   telegram: got(telegram("active")),
   keys: got([]),
@@ -49,6 +62,26 @@ describe("needs attention", () => {
     expect(hintItems(input())).toEqual([]);
     expect(uncheckedPages(input())).toEqual([]);
     expect(pageTones(input())).toEqual({});
+  });
+
+  it("names a node that failed its last check, and only that: no report yet, a network that is off and a test chain say nothing", () => {
+    const chains = [
+      chain("ethereum"),
+      chain("bsc", { name: "BNB Smart Chain", healthy: false }),
+      chain("solana", { healthy: false, lastCheckedAt: null }),
+      chain("sepolia", { healthy: false, enabled: false }),
+      chain("simulator", { healthy: false, kind: "mock" }),
+    ];
+    const state = input({ overview: got(overview(chains)) });
+    expect(attentionItems(state)).toEqual([
+      expect.objectContaining({ id: "node-bsc", severity: "warning", to: "/settings/connections#rpc", params: { chain: "BNB Smart Chain" } }),
+    ]);
+    expect(checkedChains(overview(chains)).map((c) => c.key)).toEqual(["ethereum", "bsc"]);
+    expect(pageTones(state)).toEqual({ connections: "warning" });
+    // Without the overview's answer the nodes are unknown: the page is "couldn't check", and nothing is called a fault.
+    const unknown = input({ overview: { state: "error" } });
+    expect(attentionItems(unknown)).toEqual([]);
+    expect(uncheckedPages(unknown)).toEqual(["connections"]);
   });
 
   it("puts the emergency stop first, whatever else is wrong", () => {

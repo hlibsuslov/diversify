@@ -154,7 +154,7 @@ const db = {
     importedWallets: 1,
   },
   settings: seed.buildSettings(),
-  chains: seed.buildChains(),
+  chains: seed.buildChains(flags.has("nodes-ok")),
   wallets: empty ? ([] as Wallet[]) : seed.buildWallets(),
   balances: empty ? {} : seed.buildBalances(),
   // ?mock=bulk adds a catalog the size of a real synced one (about 9,800 tokens), to try sorting and filtering at scale.
@@ -3057,7 +3057,13 @@ route("POST", "/integrations/telegram/rebind", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   return mockBind();
 });
+// ?mock=tg-save-fails: the first change of a report is refused, the next goes through (a switch says so in its own row).
+let reportSaveFails = flags.has("tg-save-fails");
 route("PATCH", "/integrations/telegram", ({ body }) => {
+  if (reportSaveFails) {
+    reportSaveFails = false;
+    throw new MockHttpError(503, "unavailable", "Couldn't save the report setting");
+  }
   db.telegram = {
     ...db.telegram,
     ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }),

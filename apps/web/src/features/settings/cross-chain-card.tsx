@@ -13,6 +13,7 @@ import { useSearchParams } from "react-router";
 import { ChainLanesDialog } from "./chain-lanes-dialog";
 import { CrossChainPreviewDialog } from "./cross-chain-preview-dialog";
 import { NumberInput } from "./number-field";
+import { RowStatus, trackRow } from "./row-status";
 import { TransferUsage } from "./transfer-usage";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
@@ -83,10 +84,11 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
       icon={RouteIcon}
       title={t("settings.crossChain.title")}
       description={t("settings.crossChain.desc")}
-      badge={<Badge variant={cc.enabled ? "warning" : "neutral"}>{cc.enabled ? t("settings.crossChain.on") : t("settings.crossChain.off")}</Badge>}
+      badge={<Badge variant={cc.enabled ? "success" : "neutral"}>{cc.enabled ? t("settings.crossChain.on") : t("settings.crossChain.off")}</Badge>}
     >
       <SettingsGroup>
         <SettingsRow inline label={t("settings.crossChain.enable")} help={t("settings.crossChain.enableHelp")} htmlFor="cc-enabled">
+          <RowStatus id="cc-enabled" />
           <Switch
             id="cc-enabled"
             checked={cc.enabled}
@@ -94,7 +96,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
             onCheckedChange={(on) =>
               on
                 ? setConfirmOn(true)
-                : mutation.mutateAsync({ enabled: false }).then(
+                : trackRow("cc-enabled", () => mutation.mutateAsync({ enabled: false })).then(
                     () => toast.success(t("settings.crossChain.offToast")),
                     () => undefined,
                   )
@@ -107,6 +109,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
           help={t(cc.enabled || cc.autoLanes ? "settings.crossChain.autoLanesHelp" : "settings.crossChain.autoLanesNeeds")}
           htmlFor="cc-auto-lanes"
         >
+          <RowStatus id="cc-auto-lanes" />
           <Switch
             id="cc-auto-lanes"
             checked={cc.autoLanes}
@@ -114,7 +117,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
             onCheckedChange={(on) =>
               on
                 ? setConfirmLanes(true)
-                : mutation.mutateAsync({ autoLanes: false }).then(
+                : trackRow("cc-auto-lanes", () => mutation.mutateAsync({ autoLanes: false })).then(
                     () => toast.success(t("settings.crossChain.autoLanesOffToast")),
                     () => undefined,
                   )
@@ -122,7 +125,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
           />
         </SettingsRow>
         <SettingsRow
-          inline
+          field
           label={t("settings.crossChain.maxFee")}
           help={
             suggested === null
@@ -134,11 +137,11 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
         >
           <NumberInput id="cc-fee" mode="decimal" value={fee} invalid={Boolean(errors.fee)} suffix="%" onChange={setFee} />
         </SettingsRow>
-        <SettingsRow inline label={t("settings.crossChain.minGain")} help={t("settings.crossChain.minGainHelp")} htmlFor="cc-gain" error={errors.gain}>
+        <SettingsRow field label={t("settings.crossChain.minGain")} help={t("settings.crossChain.minGainHelp")} htmlFor="cc-gain" error={errors.gain}>
           <NumberInput id="cc-gain" mode="decimal" value={gain} invalid={Boolean(errors.gain)} suffix="%" onChange={setGain} />
         </SettingsRow>
         <SettingsRow
-          inline
+          field
           label={t("settings.crossChain.maxInTransit")}
           help={t("settings.crossChain.maxInTransitHelp")}
           htmlFor="cc-in-transit"
@@ -147,7 +150,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
           <NumberInput id="cc-in-transit" mode="decimal" value={inTransit} invalid={Boolean(errors.inTransit)} suffix="USD" onChange={setInTransit} />
         </SettingsRow>
         <SettingsRow
-          inline
+          field
           label={t("settings.crossChain.dailyTransfer")}
           help={t("settings.crossChain.dailyTransferHelp")}
           htmlFor="cc-daily"

@@ -73,6 +73,7 @@ export function LimitsCard({ settings }: { settings: Settings }) {
       <SettingsGroup>
         {FIELDS.map((f) => (
           <SettingsRow
+            field
             key={f.key}
             label={t(f.label)}
             help={<LimitHelp text={t(f.help)} value={form[f.key]} />}

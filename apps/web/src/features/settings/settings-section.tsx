@@ -99,7 +99,13 @@ export function SettingsPage({ page, action, children }: { page: SettingsPageId;
   }, [pathname]);
 
   return (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,46rem)] gap-x-12 xl:grid-cols-[minmax(0,46rem)_12rem]">
+    <div
+      className={cn(
+        "grid w-full min-w-0 gap-x-12",
+        // The overview has no rail and is a board, not a form: it takes the width a form would leave empty.
+        page === "overview" ? "grid-cols-[minmax(0,64rem)]" : "grid-cols-[minmax(0,46rem)] xl:grid-cols-[minmax(0,46rem)_12rem]",
+      )}
+    >
       <div className="flex w-full min-w-0 flex-col gap-6" data-settings-content>
         <header className="flex min-w-0 flex-col gap-1">
           {page !== "overview" && (
@@ -223,6 +229,7 @@ export function SettingsRow({
   help,
   htmlFor,
   inline,
+  field,
   error,
   was,
   id,
@@ -237,31 +244,54 @@ export function SettingsRow({
   /** Id of the control, when the label should be a real <label>. */
   htmlFor?: string;
   inline?: boolean;
+  /** A number or short text field: see the layout below. */
+  field?: boolean;
   error?: string | undefined;
   was?: string | undefined;
   as?: "div" | "li";
   className?: string;
   children?: ReactNode;
 }) {
+  const changed =
+    "data-changed:before:absolute data-changed:before:inset-y-0 data-changed:before:left-0 data-changed:before:w-0.5 data-changed:before:bg-primary";
+  const labelClass = "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium";
+  const name = htmlFor ? (
+    <label htmlFor={htmlFor} className={labelClass}>
+      {label}
+    </label>
+  ) : (
+    <div className={labelClass}>{label}</div>
+  );
+  // A field: the label and the field share the first line on every screen; on a phone the help runs under both at full
+  // width, on a wide screen it stays under the label. One layout for every number in Settings.
+  if (field)
+    return (
+      <Tag
+        id={id}
+        data-changed={was !== undefined || undefined}
+        className={cn(
+          "relative grid scroll-mt-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-4 sm:gap-x-6 sm:px-5",
+          changed,
+          className,
+        )}
+      >
+        <div className="col-start-1 row-start-1 min-w-0">{name}</div>
+        {help && <div className="col-span-2 row-start-2 text-sm text-muted-foreground sm:col-span-1">{help}</div>}
+        <div className={cn("col-start-2 row-start-1 flex flex-col items-end gap-1 sm:flex-row-reverse sm:items-center sm:gap-3", help && "sm:row-span-2")}>
+          {children}
+          {was !== undefined && <span className="text-xs whitespace-nowrap text-muted-foreground">{was}</span>}
+        </div>
+        {error && <FieldError className="col-span-2">{error}</FieldError>}
+      </Tag>
+    );
   return (
     <Tag
       id={id}
       data-changed={was !== undefined || undefined}
-      className={cn(
-        "relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5",
-        "data-changed:before:absolute data-changed:before:inset-y-0 data-changed:before:left-0 data-changed:before:w-0.5 data-changed:before:bg-primary",
-        className,
-      )}
+      className={cn("relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5", changed, className)}
     >
-      {/* A changed row gives some of the label's width to "Was …", so the field stays where it is. */}
-      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : was !== undefined ? "basis-40" : "basis-56")}>
-        {htmlFor ? (
-          <label htmlFor={htmlFor} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-            {label}
-          </label>
-        ) : (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">{label}</div>
-        )}
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : "basis-56")}>
+        {name}
         {help && <div className="text-sm text-muted-foreground">{help}</div>}
       </div>
       {children && (
@@ -322,21 +352,20 @@ export function SettingsSaveBar({
       )}
       aria-label={t("settings.form.unsaved")}
     >
-      {/* A phone has one row for the words and the buttons, so the bar that sticks above the tab bar hides little. */}
-      <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+      {/* On a phone the words get a line of their own, never cut, and the two buttons share the next one. */}
+      <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium max-sm:basis-full">
         <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-        <span className={cn("truncate", scope && "max-sm:hidden")}>{scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}</span>
-        {scope && <span className="truncate sm:hidden">{t("settings.form.unsaved")}</span>}
+        <span className="min-w-0 sm:truncate">{scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}</span>
       </p>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button variant="ghost" size="lg" disabled={pending} onClick={onDiscard}>
+      <div className="flex shrink-0 items-center gap-2 max-sm:order-3 max-sm:grid max-sm:w-full max-sm:grid-cols-2">
+        <Button variant="ghost" size="lg" className="max-sm:bg-foreground/5" disabled={pending} onClick={onDiscard}>
           {t("settings.form.discard")}
         </Button>
         <Button size="lg" loading={pending} onClick={onSave}>
           {t("settings.form.save")}
         </Button>
       </div>
-      {children && <p className="w-full text-xs text-muted-foreground sm:-mt-1.5 sm:pl-3.5">{children}</p>}
+      {children && <p className="w-full text-xs text-muted-foreground max-sm:order-2 max-sm:pl-3.5 sm:-mt-1.5 sm:pl-3.5">{children}</p>}
     </section>
   );
 }

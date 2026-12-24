@@ -39,6 +39,19 @@ function Snippet({ caption, label, text }: { caption: string; label: string; tex
   );
 }
 
+/** One numbered step of the way in: what to do, then the thing to do it with. */
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <li className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 gap-y-2">
+      <span className="grid size-7 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground tabular-nums" aria-hidden="true">
+        {n}
+      </span>
+      <span className="self-center text-sm font-medium">{title}</span>
+      <div className="col-start-2 flex min-w-0 flex-col gap-2 max-sm:col-span-2 max-sm:col-start-1">{children}</div>
+    </li>
+  );
+}
+
 /**
  * How to connect an AI client: one command that asks for the key itself, and (`children`) where its code goes. The panel never writes a live key into a text to copy, so it can't
  * reach the shell history from here.
@@ -64,9 +77,15 @@ export function McpSnippet({ children }: { children?: ReactNode }) {
           ))}
         </SelectContent>
       </Select>
-      <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.commandLabel", { client: name })} text={here} />
-      <p className="text-sm text-muted-foreground">{t("settings.mcp.note")}</p>
-      {children}
+      <ol className="flex flex-col gap-4">
+        <Step n={1} title={t("settings.mcp.step1")}>
+          <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.commandLabel", { client: name })} text={here} />
+        </Step>
+        <Step n={2} title={t("settings.mcp.step2")}>
+          {children}
+          <p className="text-sm text-muted-foreground">{t("settings.mcp.note")}</p>
+        </Step>
+      </ol>
       <ExpandableDetails summary={t("settings.mcp.elsewhere")}>
         <div className="flex flex-col gap-3">
           <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.elsewhereLabel", { client: name })} text={elsewhere} />

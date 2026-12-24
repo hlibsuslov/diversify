@@ -89,7 +89,7 @@ export function AccountMenu() {
               <UserRoundIcon className="size-5" aria-hidden="true" />
               {dot && <span aria-hidden="true" className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", dot)} />}
             </span>
-            <span className={cn("hidden max-w-36 truncate lg:inline", address && "font-mono")} translate={address ? "no" : undefined}>
+            <span className={cn("hidden max-w-36 truncate xl:inline", address && "font-mono")} translate={address ? "no" : undefined}>
               {address ? shortAddress(address) : kind}
             </span>
             <ChevronDownIcon className="size-4 text-muted-foreground" aria-hidden="true" />

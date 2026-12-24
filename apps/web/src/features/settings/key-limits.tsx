@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon, LockKeyholeIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useSetKeyLimit, useSettings } from "@/hooks/use-settings";
 import { formatUsd, normalizeDecimal } from "@/lib/format";
@@ -7,7 +7,7 @@ import { useT } from "@/lib/i18n";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { NumberInput } from "./number-field";
 import { markSaved } from "./saved-marks";
-import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
 const MAX_USD = 1_000_000;
 
@@ -27,6 +27,10 @@ export function KeyLimits() {
     <SettingsSection id="key-limits" icon={GaugeIcon} title={t("settings.shell.keyLimits.title")} description={t("settings.shell.keyLimits.desc")}>
       <LimitForm key={`sends-${keySends.dailyUsd}`} limit="key-sends" saved={keySends.dailyUsd} />
       <LimitForm key={`buys-${keyBuys.dailyUsd}`} limit="key-buys" saved={keyBuys.dailyUsd} />
+      <SettingsNote className="settings-flat py-3">
+        <LockKeyholeIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>{t("settings.shell.keyLimits.raise")}</span>
+      </SettingsNote>
     </SettingsSection>
   );
 }
@@ -61,6 +65,7 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
     <>
       <SettingsGroup>
         <SettingsRow
+          field
           label={t(text.label)}
           help={t(text.help)}
           htmlFor={id}

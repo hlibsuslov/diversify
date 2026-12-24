@@ -15,9 +15,10 @@ test("data sources: explorers show the link they make, a custom one is checked a
   await expect(page.getByRole("heading", { level: 1, name: t("settings.sources.nav") })).toBeVisible();
   const explorers = section(page, "settings.sources.explorersTitle");
 
-  await test.step("each chain names its explorer and shows an example link built from a value that belongs to nobody", async () => {
+  await test.step("each chain names its explorer and the site its links open, not a link of forty zeros", async () => {
     await expect(explorers.getByRole("combobox", { name: t("settings.sources.explorerFor", { chain: ETHEREUM }) })).toContainText("Etherscan");
-    await expect(explorers).toContainText(`${CHAINS.ethereum.explorerAddress.replace("{}", EVM_SAMPLE)}`);
+    await expect(explorers).toContainText(new URL(CHAINS.ethereum.explorerAddress.replace("{}", EVM_SAMPLE)).host);
+    await expect(explorers).not.toContainText(EVM_SAMPLE);
     await expect(explorers.getByRole("link", { name: t("help.learnMore") })).toBeVisible();
   });
 

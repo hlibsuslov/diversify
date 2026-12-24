@@ -71,9 +71,16 @@ test("settings: an address from before the redesign lands on the setting it name
 });
 
 test("settings overview: read-only state; nothing is called a fault unless the data proves it", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings?mock=nodes-ok");
   const attention = page.getByRole("region", { name: t("settings.shell.attention.title") });
+  const strip = content(page).getByRole("region", { name: t("settings.shell.strip.label") });
   await test.step("nothing wrong: no attention block at all, Telegram not connected is only a hint", async () => {
+    // The four things asked first, each a way to its page.
+    await expect(strip.getByRole("link")).toHaveCount(4);
+    await expect(strip).toContainText(t("settings.shell.strip.running", { running: 5, total: 7 }));
+    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.connections")}`) })).toContainText(
+      t("settings.shell.overview.answering", { ok: 3, total: 3 }),
+    );
     const trading = content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.trading")}`) });
     await expect(trading).toContainText("$5,000.00");
     await expect(trading).toContainText(t("strategies.fields.noLimit"));
@@ -82,6 +89,16 @@ test("settings overview: read-only state; nothing is called a fault unless the d
     // Nothing on the overview changes a setting.
     await expect(content(page).getByRole("switch")).toHaveCount(0);
     await expect(content(page).getByRole("textbox")).toHaveCount(0);
+  });
+
+  await test.step("a node that doesn't answer is named, by the health the panel already asks for", async () => {
+    await page.goto("/settings");
+    await expect(attention.getByRole("listitem")).toHaveCount(1);
+    await expect(attention).toContainText(t("settings.shell.attention.nodeDown", { chain: "BNB Smart Chain" }));
+    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.connections")}`) })).toContainText(
+      t("settings.shell.overview.answering", { ok: 2, total: 3 }),
+    );
+    await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.connections") })).toContainText(t("settings.shell.tone.warning"));
   });
 
   await test.step("the emergency stop is on: it is the first thing said, and it leads to its row", async () => {

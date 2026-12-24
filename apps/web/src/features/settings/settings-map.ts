@@ -119,7 +119,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     sections: [
       { id: "identity", label: "settings.account.identityTitle", words: "address wallet адреса" },
       { id: "sign-in-wallets", label: "account.signInWallets", words: "login вхід гаманці" },
-      { id: "vault", label: "settings.account.vaultTitle", words: "lock сховище замок" },
       { id: "appearance", label: "settings.account.appearanceTitle", words: "theme dark light language тема мова" },
       { id: "terminal", label: "settings.terminal.title", words: "cli command line code термінал" },
       { id: "sessions", label: "settings.account.sessionTitle", words: "sign out browsers вийти сеанси" },
@@ -224,6 +223,8 @@ export function legacyTarget(pathname: string, search = "", hash = ""): string |
     return to ? `${to}${search}${hash}` : null;
   }
   if (path === "/settings/advanced") return `${name === "market-data" ? "/settings/sources" : "/settings/deposits"}${search}${hash}`;
+  // Account no longer repeats the trading mode and the vault: their old anchors lead to the pages that own them.
+  if (path === "/settings/account" && name === "vault") return `/settings/security${search}#vault-access`;
   if (path === "/settings/sources" && name === "rpc") return `/settings/connections${search}#rpc`;
   if (path === "/settings/integrations" && name === "integration-telegram") return `/settings/notifications${search}#telegram`;
   if (path === "/settings/integrations" && name === "integration-agents") return `/settings/integrations${search}#api-keys`;

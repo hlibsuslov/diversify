@@ -1,4 +1,4 @@
-import type { Settings, TelegramStatus, VaultStatus } from "@diversify/shared";
+import type { ChainStatus, Overview, Settings, TelegramStatus, VaultStatus } from "@diversify/shared";
 import type { ProviderView } from "@/hooks/use-providers";
 import type { MessageKey } from "@/lib/i18n";
 import type { ApiKey } from "@/lib/types";
@@ -18,6 +18,8 @@ export interface StatusInput {
   keys: Fetched<readonly ApiKey[]>;
   providers: Fetched<ProviderView>;
   vault: Fetched<VaultStatus>;
+  /** `/overview`, which the panel refreshes anyway: each chain's own report of its node, and how many strategies run. */
+  overview: Fetched<Overview>;
 }
 
 export type Severity = "danger" | "warning";
@@ -28,6 +30,8 @@ export interface StatusItem {
   to: string;
   text: MessageKey;
   params?: Record<string, string | number>;
+  /** One quiet line under it: what the fault means for buying. */
+  detail?: MessageKey;
 }
 export interface AttentionItem extends StatusItem {
   severity: Severity;
@@ -39,7 +43,14 @@ function tradingFaults(s: Settings): AttentionItem[] {
   const out: AttentionItem[] = [];
   const live = s.tradingMode === "live";
   if (s.killSwitch)
-    out.push({ id: "stop", severity: "danger", page: "trading", to: "/settings/trading#emergency-stop", text: "settings.shell.attention.stopOn" });
+    out.push({
+      id: "stop",
+      severity: "danger",
+      page: "trading",
+      to: "/settings/trading#emergency-stop",
+      text: "settings.shell.attention.stopOn",
+      detail: "settings.shell.attention.stopDetail",
+    });
   if (s.globalMaxTradeUsd === 0 || s.globalDailyCapUsd === 0)
     out.push({ id: "zero-limit", severity: "warning", page: "trading", to: "/settings/trading#limits", text: "settings.shell.attention.zeroLimit" });
   if (live && s.globalMaxTradeUsd === null && s.globalDailyCapUsd === null)
@@ -81,10 +92,36 @@ function providerFaults(p: ProviderView): AttentionItem[] {
   return out;
 }
 
+/** Real networks that are on. A chain that was never checked has no report yet: it is neither answering nor failing. */
+export const liveChains = (o: Overview): ChainStatus[] => o.chains.filter((c) => c.enabled && c.kind !== "mock");
+export const checkedChains = (o: Overview): ChainStatus[] => liveChains(o).filter((c) => c.lastCheckedAt !== null && c.lastCheckedAt !== undefined);
+
+/** A node that failed its last check, by the chain's own report in `/overview` (the dot on Home reads the same field). */
+function nodeFaults(o: Overview): AttentionItem[] {
+  return checkedChains(o)
+    .filter((c) => !c.healthy)
+    .map((c) => ({
+      id: `node-${c.key}`,
+      severity: "warning" as const,
+      page: "connections" as const,
+      to: "/settings/connections#rpc",
+      text: "settings.shell.attention.nodeDown" as const,
+      params: { chain: c.name },
+      detail: "settings.shell.attention.nodeDetail" as const,
+    }));
+}
+
 function vaultFaults(v: VaultStatus): AttentionItem[] {
   const out: AttentionItem[] = [];
   if (v.initialized && !v.unlocked)
-    out.push({ id: "vault-locked", severity: "warning", page: "security", to: "/settings/security", text: "settings.shell.attention.vaultLocked" });
+    out.push({
+      id: "vault-locked",
+      severity: "warning",
+      page: "security",
+      to: "/settings/security",
+      text: "settings.shell.attention.vaultLocked",
+      detail: "settings.shell.attention.vaultDetail",
+    });
   if (v.hasSeed && !v.seedBackedUp)
     out.push({ id: "seed", severity: "warning", page: "security", to: "/settings/security#recovery", text: "settings.shell.attention.seedNotBackedUp" });
   return out;
@@ -96,6 +133,7 @@ export function attentionItems(input: StatusInput): AttentionItem[] {
   const p = ok(input.providers);
   const tg = ok(input.telegram);
   const v = ok(input.vault);
+  const o = ok(input.overview);
   const all = [
     ...(s ? tradingFaults(s) : []),
     ...(s && p ? venueFaults(s, p) : []),
@@ -111,6 +149,7 @@ export function attentionItems(input: StatusInput): AttentionItem[] {
           },
         ]
       : []),
+    ...(o ? nodeFaults(o) : []),
     ...(p ? providerFaults(p) : []),
   ];
   return [...all.filter((i) => i.severity === "danger"), ...all.filter((i) => i.severity === "warning")];
@@ -133,11 +172,12 @@ const SOURCES: readonly { key: keyof StatusInput; pages: readonly SettingsPageId
   { key: "keys", pages: ["integrations"] },
   { key: "telegram", pages: ["notifications"] },
   { key: "providers", pages: ["connections"] },
+  { key: "overview", pages: ["connections"] },
 ];
 
 /** Pages whose state could not be read: their request failed. Loading is not listed, it is still on its way. */
 export function uncheckedPages(input: StatusInput): SettingsPageId[] {
-  return SOURCES.filter((s) => input[s.key].state === "error").flatMap((s) => s.pages);
+  return [...new Set(SOURCES.filter((s) => input[s.key].state === "error").flatMap((s) => s.pages))];
 }
 
 export type PageTone = Severity | "hint" | "unchecked";

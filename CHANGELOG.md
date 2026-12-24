@@ -33,6 +33,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   Mode & limits, Buying, Cross-chain and Deposits; Integrations is Agents & API keys; Connections is Networks & keys; Security
   is also under Settings. Limits, gas reserve, deposit rules and market data are each saved on their own and show what a
   changed value was. A new API key is made behind "New key". Old links keep working.
+- The Overview names a network node that doesn't answer (the health the panel already asks for), and Account no longer repeats
+  the trading mode and the vault: Mode & limits and Security own them. Amounts are written with "USD" after the number, a key's
+  own limits have a column, and a switch says Saving…, Saved or Couldn't save in its own row.
 
 ### Fixed (command line)
 

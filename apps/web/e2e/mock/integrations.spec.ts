@@ -21,14 +21,23 @@ async function newKey(page: Page) {
 }
 const template = (page: Page, client: string) => page.getByLabel(t("settings.mcp.commandLabel", { client }), { exact: true });
 
-test("integrations: two keys — each with its own access, the last use named on the Overview, never 'online'", async ({ page }) => {
+test("integrations: three keys — each with its own access and limits, the last use named on the Overview, never 'online'", async ({ page }) => {
   await page.goto("/settings/integrations");
   const rows = keysTable(page).getByRole("row");
-  await expect(rows).toHaveCount(3);
-  // Access is per key: one Read and one Control key are not "Admin", and neither says the other's level.
-  await expect(rows.filter({ hasText: "Claude desktop (MCP)" })).toContainText(t("settings.keys.scopeRead"));
+  await expect(rows).toHaveCount(4);
+  // Access is per key: a Read and a Control key are not "Admin", and neither says the other's level.
+  const local = rows.filter({ hasText: "Claude desktop (MCP)" });
+  await expect(local).toContainText(t("settings.keys.scopeRead"));
+  await expect(local).not.toContainText(t("settings.keys.scopeAdmin"));
   await expect(rows.filter({ hasText: "Ops script" })).toContainText(t("settings.keys.scopeControl"));
-  await expect(keysTable(page)).not.toContainText(t("settings.keys.scopeAdmin"));
+  await expect(rows.filter({ hasText: "Ops script" })).not.toContainText(t("settings.keys.scopeAdmin"));
+  // The key made for the internet says so, and its own limits have a column of their own.
+  const remote = rows.filter({ hasText: "Hosted agent" });
+  await expect(remote).toContainText(t("settings.keys.scopeAdmin"));
+  await expect(remote.getByText(t("settings.keys.internet")).filter({ visible: true })).toHaveCount(1);
+  await expect(local.getByText(t("settings.keys.internet"))).toHaveCount(0);
+  await expect(keysTable(page).getByRole("columnheader", { name: t("settings.keys.colOwn") })).toBeVisible();
+  await expect(remote.getByText(t("settings.keys.boundBuy", { usd: "$50.00" }), { exact: false }).filter({ visible: true })).toHaveCount(1);
   await expect(keysTable(page)).toContainText(t("settings.keys.neverUsed"));
 
   await page
@@ -36,7 +45,11 @@ test("integrations: two keys — each with its own access, the last use named on
     .getByRole("link", { name: t("settings.shell.pages.overview") })
     .click();
   const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.integrations")}`) });
-  await expect(card).toContainText(tPlural("settings.shell.overview.keysCount", 2));
+  // One badge per access level with its count; the menu beside it says how many keys there are.
+  for (const scope of ["scopeRead", "scopeControl", "scopeAdmin"] as const) await expect(card).toContainText(`${t(`settings.keys.${scope}`)}×1`);
+  await expect(
+    page.getByRole("navigation", { name: t("settings.nav.label") }).getByRole("link", { name: t("settings.shell.pages.integrations") }),
+  ).toContainText("3");
   await expect(card).toContainText(t("settings.keys.colLastUsed"));
   await expect(card).not.toContainText(/online|connected/i);
 });
@@ -92,7 +105,7 @@ test("integrations: a Read key is created at once, its secret shown once and gon
   await dialog.getByRole("button", { name: t("settings.keys.copied") }).click();
   await expect(dialog).toBeHidden();
 
-  await expect(keysTable(page).getByRole("row")).toHaveCount(4);
+  await expect(keysTable(page).getByRole("row")).toHaveCount(5);
   await expect(keysTable(page)).toContainText("E2E reader");
   await expect(page.locator("body")).not.toContainText(value);
   // The form is back to the level it offers first, and empty.
@@ -124,7 +137,7 @@ test("integrations: an Admin key asks first and lists what it may and may never 
   await expect(page.getByRole("dialog", { name: t("settings.keys.copyTitle") })).toBeVisible();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();
   // One key more than the two there were: the cancelled try made none.
-  await expect(keysTable(page).getByRole("row")).toHaveCount(4);
+  await expect(keysTable(page).getByRole("row")).toHaveCount(5);
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E admin" })).toContainText(t("settings.keys.scopeAdmin"));
 });
 
@@ -194,14 +207,14 @@ test("integrations: revoking names the key and can be cancelled", async ({ page 
   await expect(dialog).toContainText(t("settings.keys.scopeControl"));
   await expect(dialog).toContainText(t("settings.keys.neverUsed"));
   await dialog.getByRole("button", { name: t("common.cancel") }).click();
-  await expect(keysTable(page).getByRole("row")).toHaveCount(3);
+  await expect(keysTable(page).getByRole("row")).toHaveCount(4);
 
   await revoke.click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: t("settings.keys.revokeConfirm") })
     .click();
-  await expect(keysTable(page).getByRole("row")).toHaveCount(2);
+  await expect(keysTable(page).getByRole("row")).toHaveCount(3);
   await expect(keysTable(page)).not.toContainText("Ops script");
 });
 

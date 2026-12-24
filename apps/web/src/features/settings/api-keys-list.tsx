@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { keyRef } from "./integrations-model";
 import { BoundsLine } from "./key-bounds-fields";
 import { InternetBadge, ScopeBadge } from "./scope-badge";
+import { isBounded } from "@diversify/shared";
 import { SURFACE } from "./settings-section";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
@@ -35,7 +36,8 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
           <TableRow className="bg-muted/40 hover:bg-muted/40">
             <TableHead className={`${HEAD} pl-4 sm:pl-5`}>{t("settings.keys.colName")}</TableHead>
             <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colAccess")}</TableHead>
-            <TableHead className={`${HEAD} hidden md:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
+            <TableHead className={`${HEAD} hidden xl:table-cell`}>{t("settings.keys.colOwn")}</TableHead>
+            <TableHead className={`${HEAD} hidden xl:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
             <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colLastUsed")}</TableHead>
             <TableHead className={`${HEAD} w-24 pr-4 sm:pr-5`}>
               <span className="sr-only">{t("settings.keys.colActions")}</span>
@@ -50,12 +52,14 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
                 <span className="block truncate font-mono text-xs text-muted-foreground">
                   acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
                 </span>
-                <BoundsLine bounds={k.bounds} scope={k.scope} />
+                <span className="xl:hidden">
+                  <BoundsLine bounds={k.bounds} scope={k.scope} />
+                </span>
                 <span className="mt-1 flex flex-wrap gap-1 sm:hidden">
                   <ScopeBadge scope={k.scope} />
                   {k.remote && <InternetBadge />}
                 </span>
-                <span className="block truncate text-xs text-muted-foreground sm:hidden">
+                <span className="block text-xs whitespace-normal text-muted-foreground sm:hidden">
                   {t("settings.keys.colLastUsed")}: {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
                 </span>
               </TableCell>
@@ -65,7 +69,10 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
                   {k.remote && <InternetBadge />}
                 </span>
               </TableCell>
-              <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">{formatDateTime(k.createdAt)}</TableCell>
+              <TableCell className="hidden max-w-44 py-3 xl:table-cell">
+                {isBounded(k.bounds) ? <BoundsLine bounds={k.bounds} scope={k.scope} /> : <span className="text-muted-foreground">—</span>}
+              </TableCell>
+              <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums xl:table-cell">{formatDateTime(k.createdAt)}</TableCell>
               <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
                 {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
               </TableCell>

@@ -129,6 +129,23 @@ test("notifications: delivering — reports counted the same on both pages, a us
   });
 });
 
+test("notifications: a report switch says what happened to it in its own row, and a failed save can be tried again", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/503/);
+  await page.goto("/settings/notifications?mock=tg-active,tg-save-fails");
+  const confirmations = page.getByRole("switch", { name: t("settings.telegram.evConfirmations") });
+  const row = reports(page).getByRole("listitem").filter({ has: confirmations });
+  await confirmations.click();
+  // The switch stays where the server has it; the row says so and the error toast is still shown.
+  await expect(row).toContainText(t("settings.shell.row.failed"));
+  await expect(confirmations).not.toBeChecked();
+  await expect(page.getByText("Couldn't save the report setting")).toBeVisible();
+  await row.getByRole("button", { name: t("settings.shell.row.retry") }).click();
+  await expect(row).toContainText(t("settings.shell.row.saved"));
+  await expect(confirmations).toBeChecked();
+  // "Saved" is said for a moment, not kept as a state.
+  await expect(row).not.toContainText(t("settings.shell.row.saved"));
+});
+
 test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();

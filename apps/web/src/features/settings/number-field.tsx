@@ -32,7 +32,7 @@ export function NumberInput({
   onChange: (v: string) => void;
 }) {
   return (
-    <InputGroup size="lg" className="w-32 sm:w-44">
+    <InputGroup size="lg" className="w-36 sm:w-44">
       <InputGroupInput
         id={id}
         aria-label={label}
@@ -49,23 +49,23 @@ export function NumberInput({
   );
 }
 
-/** A USD limit: blank means none, and the placeholder says so. */
+/** A USD limit: blank means none, and the placeholder says so. Money has one look in Settings: the amount, then USD. */
 export function UsdInput({ id, value, invalid, onChange }: { id: string; value: string; invalid: boolean; onChange: (v: string) => void }) {
   const t = useT();
   return (
-    <InputGroup size="lg" className="w-full sm:w-56">
-      <InputGroupAddon>
-        <InputGroupText>$</InputGroupText>
-      </InputGroupAddon>
+    <InputGroup size="lg" className="w-36 sm:w-44">
       <InputGroupInput
         id={id}
         inputMode="decimal"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={t("strategies.fields.noLimit")}
+        placeholder={t("settings.shell.short.noLimit")}
         className="tabular-nums"
         aria-invalid={invalid}
       />
+      <InputGroupAddon align="inline-end">
+        <InputGroupText>USD</InputGroupText>
+      </InputGroupAddon>
     </InputGroup>
   );
 }
