@@ -826,7 +826,7 @@ export class BridgeEngine {
       }
       const att = await adapter.attestation(op2, this.addresses(op2));
       if (att.state === "pending") {
-        const waited = this.now() - Date.parse(op2.updatedAt);
+        const waited = this.inTransitMs(op2, 0);
         return this.wait(op2, "Waiting for Circle's attestation", waited > SLOW_AFTER_MS ? POLL_SLOW_MS : POLL_MS);
       }
       if (att.state === "mismatch") return this.recover(op2, "BRIDGE_PENDING", `Circle's message is not the burn that was planned: ${att.error}`);
@@ -971,6 +971,11 @@ export class BridgeEngine {
     }
   }
 
+  /** How long the money has been under way: since its burn or deposit was confirmed, which set the deadline (afterBurn). `updatedAt` moves with every look. */
+  private inTransitMs(op: BridgeOpRow, unknown: number): number {
+    return op.deadlineAt ? this.now() - (Date.parse(op.deadlineAt) - PHASE_DEADLINE_MS) : unknown;
+  }
+
   // ------------------------------------------------------------------ lane transfers
 
   /** BRIDGE_PENDING of a transfer a solver fills: wait for the fill, or for the refund, as the destination and source wallets show them. */
@@ -981,8 +986,7 @@ export class BridgeEngine {
         if (op.deadlineAt && this.now() > Date.parse(op.deadlineAt)) {
           return this.recover(op, "BRIDGE_PENDING", "Neither the fill nor a refund showed by the deadline; the deposit is mined, so the money is in transit");
         }
-        // Since the deposit was confirmed, which set the deadline (afterBurn); `updatedAt` moves with every look.
-        const waited = op.deadlineAt ? this.now() - (Date.parse(op.deadlineAt) - PHASE_DEADLINE_MS) : QUICK_FOR_MS;
+        const waited = this.inTransitMs(op, QUICK_FOR_MS);
         return this.wait(op, "Waiting for the fill", waited < QUICK_FOR_MS ? QUICK_MS : waited < SLOW_AFTER_MS ? POLL_MS : POLL_SLOW_MS);
       }
       case "arrived":

@@ -19,7 +19,9 @@ export function activeBasket(allocation: Allocation, now: Date): { basketId: str
     const months = (now.getUTCFullYear() - anchor.getUTCFullYear()) * 12 + (now.getUTCMonth() - anchor.getUTCMonth());
     const elapsed = now.getUTCDate() < anchor.getUTCDate() ? months - 1 : months;
     slot = elapsed;
-    nextSwitchAt = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + elapsed + 1, anchor.getUTCDate()));
+    // A month without the anchor's day switches on the 1st of the next one, as `slot` does.
+    const [year, month] = [anchor.getUTCFullYear(), anchor.getUTCMonth() + elapsed + 1];
+    nextSwitchAt = new Date(Math.min(Date.UTC(year, month, anchor.getUTCDate()), Date.UTC(year, month + 1, 1)));
   } else {
     const len = PERIOD_MS[allocation.period];
     const elapsed = Math.floor((now.getTime() - anchor.getTime()) / len);

@@ -659,4 +659,12 @@ describe("rotation", () => {
     expect(activeBasket(monthly, new Date("2026-02-14T00:00:00Z")).basketId).toBe("ai");
     expect(activeBasket(monthly, new Date("2026-02-15T00:00:00Z")).basketId).toBe("memes");
   });
+  it("a rotation that starts on the 31st names the day the basket really changes in a shorter month", () => {
+    const monthly = { ...rotation, period: "month" as const, anchor: "2026-01-31T00:00:00.000Z" };
+    const feb = activeBasket(monthly, new Date("2026-02-15T00:00:00Z"));
+    expect([feb.basketId, feb.nextSwitchAt?.toISOString()]).toEqual(["ai", "2026-03-01T00:00:00.000Z"]);
+    expect(activeBasket(monthly, new Date("2026-02-28T23:59:59Z")).basketId).toBe("ai");
+    const march = activeBasket(monthly, new Date("2026-03-01T00:00:00Z"));
+    expect([march.basketId, march.nextSwitchAt?.toISOString()]).toEqual(["memes", "2026-03-31T00:00:00.000Z"]);
+  });
 });

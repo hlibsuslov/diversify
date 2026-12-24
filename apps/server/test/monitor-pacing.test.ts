@@ -304,6 +304,19 @@ describe("sync status", () => {
     expect(monitor.syncStatus().find((c) => c.chain === "ethereum")?.state).toBe("caught_up");
   });
 
+  it("scans on after a database error at its first look", async () => {
+    const { monitor, driver, store } = harness();
+    const prepare = store.db.prepare.bind(store.db);
+    const broken = vi.spyOn(store.db, "prepare").mockImplementation((sql) => {
+      if (sql.includes("FROM deposits WHERE status = 'pending'")) throw new Error("database is locked");
+      return prepare(sql);
+    });
+    await expect(monitor.tick("ethereum")).rejects.toThrow("database is locked");
+    broken.mockRestore();
+    await monitor.tick("ethereum");
+    expect(driver.scanCalls).toHaveLength(1);
+  });
+
   it("a chain without deposit wallets needs nothing", () => {
     const { store, monitor } = harness();
     store.deleteWallet("w1");

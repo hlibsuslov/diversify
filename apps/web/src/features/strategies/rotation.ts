@@ -2,7 +2,14 @@ export type Period = "day" | "week" | "month";
 
 const DAY = 86_400_000;
 
-const addMonths = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, d.getUTCDate(), d.getUTCHours()));
+/** A month without the day (Feb 31) ends in the 1st of the next one, as the engine switches (engine/allocator.ts). */
+const addMonths = (d: Date, n: number) =>
+  new Date(
+    Math.min(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, d.getUTCDate(), d.getUTCHours()),
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n + 1, 1, d.getUTCHours()),
+    ),
+  );
 
 /** Whole periods elapsed since the anchor; negative while the rotation has not started. */
 export function periodsSince(anchor: Date, now: Date, period: Period): number {

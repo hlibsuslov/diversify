@@ -522,6 +522,25 @@ describe("analyzeToken", () => {
     expect(codes(await driver().analyzeToken(JUP))).toEqual(["holder_concentration", "flagged_suspicious"]);
   });
 
+  it("asks Jupiter again after some hours: a token flagged since is shown as flagged, and what it said stands while it can't be asked", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let audit: object = { topHoldersPercentage: 5, isSus: false };
+    let up = true;
+    const listing = vi.fn(() => (up ? jupiterListing({ audit }) : json({}, 500)));
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(routeFound, listing) });
+    const d = driver();
+    expect(await d.analyzeToken(JUP)).toEqual([]);
+    audit = { topHoldersPercentage: 90, isSus: true };
+    expect(await d.analyzeToken(JUP)).toEqual([]);
+    expect(listing).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 24 * 3_600_000);
+    expect(codes(await d.analyzeToken(JUP))).toEqual(["holder_concentration", "flagged_suspicious"]);
+    up = false;
+    vi.setSystemTime(Date.now() + 24 * 3_600_000);
+    expect(codes(await d.analyzeToken(JUP))).toEqual(["holder_concentration", "flagged_suspicious"]);
+    vi.useRealTimers();
+  });
+
   it("flags an address that is not a mint, and skips the Jupiter checks on devnet", async () => {
     mockNetwork({ rpc: { getAccountInfo: () => rpcContext(null) } });
     expect(codes(await driver().analyzeToken(JUP))).toEqual(["not_a_mint"]);

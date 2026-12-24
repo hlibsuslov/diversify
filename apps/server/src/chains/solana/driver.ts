@@ -119,6 +119,8 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const TOKEN_PROGRAM_IDS: Record<TokenAccountInfo["program"], Address> = { token: TOKEN_PROGRAM_ADDRESS, "token-2022": address(TOKEN_2022_PROGRAM) };
 
+/** Jupiter's word on a token (its name, holders, "suspicious") changes over a token's life: asked again when it is this old. */
+const JUPITER_TOKEN_TTL_MS = 6 * 3_600_000;
 const RPC_TIMEOUT_MS = 30_000;
 const QUOTE_MAX_AGE_MS = 30_000;
 const BASE_FEE_LAMPORTS = 5000n;
@@ -424,7 +426,7 @@ export class SolanaDriver implements ChainDriver {
   private readonly orderVenue: OrderVenue;
   private readonly tokenPrograms = new Map<string, string>();
   private readonly metaCache = new Map<string, TokenMeta>();
-  private readonly jupiterTokens = new Map<string, JupiterToken | null>();
+  private readonly jupiterTokens = new Map<string, { token: JupiterToken | null; until: number }>();
   private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
   /** The last estimate per level, kept past its TTL: what a failed refresh falls back to (see FEE_ESTIMATE_STALE_MS). */
   private readonly lastSwapFee = new Map<FeeLevel, { fee: bigint; at: number }>();
@@ -828,8 +830,8 @@ export class SolanaDriver implements ChainDriver {
       name: listed?.name ?? onChain?.name ?? shortMint(asset),
       decimals: mint.decimals,
     };
-    // A failed Jupiter lookup (undefined) is not cached, so the next call tries again.
-    if (listed !== undefined) this.metaCache.set(asset, meta);
+    // Only a name Jupiter gave is kept for good: a mint it doesn't list yet is asked for again.
+    if (listed) this.metaCache.set(asset, meta);
     return meta;
   }
 
@@ -864,13 +866,14 @@ export class SolanaDriver implements ChainDriver {
   private async lookupJupiterToken(mint: string): Promise<JupiterToken | null | undefined> {
     if (this.chain !== "solana") return null;
     const cached = this.jupiterTokens.get(mint);
-    if (cached !== undefined) return cached;
+    if (cached && Date.now() < cached.until) return cached.token;
     try {
       const token = await this.jupiter.findToken(mint);
-      this.jupiterTokens.set(mint, token);
+      this.jupiterTokens.set(mint, { token, until: Date.now() + JUPITER_TOKEN_TTL_MS });
       return token;
     } catch {
-      return undefined;
+      // What it said last is better than nothing.
+      return cached?.token;
     }
   }
 
@@ -3044,7 +3047,8 @@ function isEndpointRefusal(res: unknown): boolean {
   return (
     code === -32005 ||
     // Seen from rate-limited and overloaded providers ("server is busy"): a refusal of this endpoint, not an answer.
-    error.code === -32020 ||
+    // The same number also says "Transaction … not found" (isPrunedSignature): that one is an answer.
+    (code === -32020 && !msg.includes("not found")) ||
     code === -32029 ||
     code === 429 ||
     // A plan's monthly quota used up (Helius), answered with HTTP 200.

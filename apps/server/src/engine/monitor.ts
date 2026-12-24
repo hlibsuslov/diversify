@@ -385,10 +385,11 @@ export class DepositMonitor {
       Object.assign(state, { behind: false, lag: 0n, caughtUp: true, error: null, errorStreak: 0 });
       return { ok: true, behind: false };
     }
-    this.running.add(chain);
+    // Before the chain counts as running: if this read failed after it, no later tick would scan the chain.
     this.held ??= new Set(
       (this.store.db.prepare("SELECT id FROM deposits WHERE status = 'pending' AND note = ?").all(HELD_NOTE) as { id: string }[]).map((r) => r.id),
     );
+    this.running.add(chain);
     for (const w of wallets) this.attempted.add(w.id);
     let ok = true;
     let behind = false;
