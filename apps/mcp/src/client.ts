@@ -58,6 +58,17 @@ export function loadConfig(
   return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey, deprecatedEnv: deprecated };
 }
 
+/** The engine's address alone, for a server that gets its keys from its clients (MCP over HTTP). */
+export function loadUrl(env: Record<string, string | undefined>): { baseUrl: string; deprecatedEnv: string[] } {
+  try {
+    const { values, deprecated } = resolveEnv(["DIVERSIFY_URL"], env);
+    return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), deprecatedEnv: deprecated };
+  } catch (error) {
+    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    throw error;
+  }
+}
+
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", win32: "Windows", linux: "Linux" };
 /** How the panel's list of sign-ins names a terminal. */
 export const cliUserAgent = (): string => `diversify-cli/${pkg.version} (${SYSTEMS[process.platform] ?? process.platform})`;

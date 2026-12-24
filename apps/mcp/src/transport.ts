@@ -2,7 +2,7 @@ import { PassThrough, type Readable, type Writable } from "node:stream";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 /** The longest a call may keep a closed connection open: over the API client's longest timeout. */
-const DRAIN_MS = 120_000;
+export const DRAIN_MS = 120_000;
 
 /**
  * Stdio that answers what it was asked before it closes. The SDK's transport drops calls still running when stdin ends, so a script
