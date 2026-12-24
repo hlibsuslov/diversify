@@ -3,6 +3,7 @@ import { safeText } from "../format.ts";
 import { GLOBAL_OPTIONS, takeProfile } from "./args.ts";
 import { resolveCredentials, savedProfiles } from "./credentials.ts";
 import { usageError } from "./exit.ts";
+import { mcpWords } from "./mcp-command.ts";
 import { commandOf } from "./names.ts";
 import type { Command } from "./owner-commands.ts";
 import { goesByName, namesFor, readOtherwise } from "./resolve.ts";
@@ -91,6 +92,7 @@ const OWN: readonly Offer[] = [
   ["logout", "Sign out"],
   ["status", "Who you are, the trading mode, the vault"],
   ["watch", "What the engine does now, step by step"],
+  ["mcp", "Connect an AI client"],
   ["apply", "Make the engine as a setup file says"],
   ["profiles", "Sign-ins saved by name"],
   ["guide", "How an AI agent works with it"],
@@ -204,6 +206,11 @@ const profilesFor = async (typed: string, io: Pick<CliIo, "files">): Promise<Off
 /** The names are those of the engine the line is for. */
 async function inProfile(shell: string, words: readonly string[], tools: Command[], io: CliIo): Promise<Offer[]> {
   const { words: rest, profile } = takeProfile(words);
+  if (rest[0] === "mcp" && rest.length > 1)
+    return starts(
+      mcpWords(rest.slice(1, -1), rest.at(-1)!).map((w) => [w] as const),
+      rest.at(-1)!,
+    );
   return complete(shell, rest, tools, profile === null ? io : { env: { ...io.env, DIVERSIFY_PROFILE: profile }, files: io.files, fetch: io.fetch });
 }
 

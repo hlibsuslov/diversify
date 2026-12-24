@@ -1,6 +1,7 @@
 # Local install and tunnels: reaching the panel and MCP from outside
 
-Status: **design, waiting for the owner** (issue #69). Built so far: the `DIVERSIFY_TUNNEL` flag (off by default), which only
+Status: **narrowed by [connect.md](connect.md), 2026-12-24.** Own machines connect without a tunnel: stdio, also over SSH. What remains here is a
+hosted client and the panel on a phone, and that **waits for the owner** (issue #69). Built so far: the `DIVERSIFY_TUNNEL` flag (off by default), which only
 refuses unsafe settings and opens nothing. Everything else here is the plan.
 
 ## Problem

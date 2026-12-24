@@ -1,0 +1,74 @@
+#!/bin/sh
+# diversify: the engine from a terminal, from wherever this checkout is. Link it once:
+#   ln -s "$PWD/bin/diversify" ~/.local/bin/diversify
+# Runs with Node here, or inside the running container when there is no Node for it. DIVERSIFY_RUN=node|docker decides instead;
+# DIVERSIFY_CONTAINER names the container. It installs, updates and downloads nothing.
+set -eu
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd -P)
+
+# A desktop program or ssh starts this with a short PATH.
+PATH=$PATH:/usr/local/bin:/opt/homebrew/bin
+export PATH
+
+has_node() {
+  [ -d "$root/apps/mcp/node_modules" ] || return 1
+  major=$(node -v 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/') || return 1
+  [ "${major:-0}" -ge 24 ]
+}
+
+# The engine runs in one of two services, never both.
+container=
+find_container() {
+  command -v docker >/dev/null 2>&1 || return 1
+  for name in ${DIVERSIFY_CONTAINER:-diversify diversify-on-demand}; do
+    if [ "$(docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; then
+      container=$name
+      return 0
+    fi
+  done
+  return 1
+}
+
+run=${DIVERSIFY_RUN:-}
+case $run in
+  node | docker) ;;
+  '')
+    if has_node; then run=node; elif find_container; then run=docker; fi
+    ;;
+  *)
+    echo "diversify: DIVERSIFY_RUN takes node or docker." >&2
+    exit 2
+    ;;
+esac
+
+if [ "$run" = node ]; then
+  exec node "$root/apps/mcp/src/cli.ts" "$@"
+fi
+
+if [ "$run" = docker ] && { [ -n "$container" ] || find_container; }; then
+  # A terminal only for a person: it would garble the MCP protocol and pipes.
+  tty=
+  if [ -t 0 ] && [ -t 1 ]; then tty=-t; fi
+  # What an AI client's entry has to start: this file, not a path inside the container.
+  DIVERSIFY_LAUNCHER=$root/bin/diversify
+  export DIVERSIFY_LAUNCHER
+  # DIVERSIFY_URL stays out: in there the engine is always at 127.0.0.1:8787.
+  exec docker exec -i $tty -e DIVERSIFY_LAUNCHER -e DIVERSIFY_PROFILE -e DIVERSIFY_API_KEY -e DIVERSIFY_REDUCED_MOTION -e NO_COLOR -e TERM \
+    "$container" node apps/mcp/src/cli.ts "$@"
+fi
+
+cat >&2 <<EOT
+diversify: nothing to run it with. Either
+  start the engine in Docker:   cd $root && docker compose up -d
+  or install for Node 24+:      cd $root && pnpm install
+EOT
+exit 127

@@ -9,7 +9,7 @@ import { t, tPlural } from "../support/i18n.ts";
 
 const keysTable = (page: Page) => page.getByRole("table", { name: t("settings.keys.listLabel") });
 const agents = (page: Page) => page.locator("#integration-agents");
-const template = (page: Page, client: string) => page.getByLabel(t("settings.mcp.commandLabel", { client }));
+const template = (page: Page, client: string) => page.getByLabel(t("settings.mcp.commandLabel", { client }), { exact: true });
 
 test("integrations: two keys — counted per access level, last use named, never 'online'", async ({ page }) => {
   await page.goto("/settings/integrations");
@@ -31,18 +31,19 @@ test("integrations: no keys — not set up, and the next step is a key", async (
   await expect(page.getByLabel(t("settings.keys.name"))).toBeFocused();
 });
 
-test("integrations: the setup template is per client and never holds a key", async ({ page }) => {
+test("integrations: one command per client with nothing to fill in, and templates that never hold a key", async ({ page }) => {
   await page.goto("/settings/integrations");
-  const code = template(page, t("settings.mcp.clientCode"));
-  await expect(code).toContainText("claude mcp add diversify");
-  await expect(code).toContainText("DIVERSIFY_API_KEY=<your key>");
-  await page
-    .getByRole("radiogroup", { name: t("settings.mcp.client") })
-    .getByRole("radio", { name: t("settings.mcp.clientDesktop") })
-    .click();
-  const desktop = template(page, t("settings.mcp.clientDesktop"));
-  await expect(desktop).toContainText('"mcpServers"');
-  await expect(desktop).toContainText('"DIVERSIFY_API_KEY": "<your key>"');
+  await expect(template(page, "Claude Code")).toHaveText("diversify mcp add claude-code");
+  await page.getByRole("combobox", { name: t("settings.mcp.client") }).click();
+  await page.getByRole("option", { name: "Cursor" }).click();
+  await expect(template(page, "Cursor")).toHaveText("diversify mcp add cursor");
+
+  await page.getByText(t("settings.mcp.elsewhere")).click();
+  await expect(page.getByLabel(t("settings.mcp.elsewhereLabel", { client: "Cursor" }))).toContainText("diversify mcp config cursor --via-ssh ");
+  await page.getByText(t("settings.mcp.noCommand")).click();
+  const byHand = page.getByLabel(t("settings.mcp.byHandLabel", { client: "Cursor" }));
+  await expect(byHand).toContainText('"mcpServers"');
+  await expect(byHand).toContainText('"DIVERSIFY_API_KEY": "<your key>"');
 });
 
 test("integrations: a Read key is created at once, its secret shown once and gone after", async ({ page }) => {
@@ -55,8 +56,8 @@ test("integrations: a Read key is created at once, its secret shown once and gon
   const secret = dialog.getByLabel("E2E reader");
   await expect(secret).toHaveValue(/^acr_/);
   const value = await secret.inputValue();
-  // Shown only here: the template next to it still has the placeholder.
-  await expect(template(page, t("settings.mcp.clientCode"))).not.toContainText(value);
+  // Shown only here, never in the texts to copy next to it.
+  await expect(page.locator("#connect")).not.toContainText(value);
   await dialog.getByRole("button", { name: t("settings.keys.copied") }).click();
   await expect(dialog).toBeHidden();
 

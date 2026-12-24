@@ -2,9 +2,18 @@
  * Settings › Integrations: an AI agent is "used", not "connected", and only when a key was really used; access is counted per
  * key, not given to all; the setup templates never carry a key.
  */
-import { NO_KEY_BOUNDS } from "@diversify/shared";
+import { MCP_CLIENTS, NO_KEY_BOUNDS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { agentsState, KEY_PLACEHOLDER, keyRef, keysByScope, lastUsedKey, mcpTemplate, needsConfirmation } from "../src/features/settings/integrations-model.ts";
+import {
+  agentsState,
+  KEY_PLACEHOLDER,
+  keyRef,
+  keysByScope,
+  lastUsedKey,
+  mcpCommands,
+  mcpTemplate,
+  needsConfirmation,
+} from "../src/features/settings/integrations-model.ts";
 import type { ApiKey } from "../src/lib/types.ts";
 
 const key = (over: Partial<ApiKey>): ApiKey => ({
@@ -53,13 +62,17 @@ describe("access by key", () => {
 
 describe("setup templates", () => {
   it("hold the placeholder, never a key, for every client", () => {
-    for (const client of ["claude-code", "claude-desktop"] as const) {
+    for (const client of MCP_CLIENTS) {
       const text = mcpTemplate(client, "https://panel.example.org");
       expect(text).toContain(KEY_PLACEHOLDER);
       expect(text).toContain("DIVERSIFY_URL");
       expect(text).toContain("https://panel.example.org");
       expect(text).not.toMatch(/acr_/);
     }
+  });
+
+  it("the command itself has nothing to fill in", () => {
+    for (const client of MCP_CLIENTS) expect(mcpCommands(client).here).toBe(`diversify mcp add ${client}`);
   });
 
   it("gives Claude Desktop valid JSON with the server entry", () => {

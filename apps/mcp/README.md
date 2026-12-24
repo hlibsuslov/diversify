@@ -20,19 +20,23 @@ Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `r
 
 ## Setup
 
-1. Make sure the server is running and dependencies are installed (`pnpm install` at the repo root). Node 24 or newer runs the `.ts` entry point directly, no build step.
+1. Make sure the engine is running, and put the `diversify` command on your `PATH` once, in the repository: `ln -s "$PWD/bin/diversify" ~/.local/bin/diversify`. It runs with Node 24 or newer (after `pnpm install`, no build step), or inside the engine's container.
 2. In the admin panel open **Settings > API keys** and create a key. Copy the secret when it is shown: it is displayed once. The panel offers `full`; pick a narrower scope for a client that needs less:
    - `read`: every read tool, quotes, previews and token analysis.
    - `control`: also enable or disable strategies, and the emergency stop (only the owner turns it off).
    - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now. What keys spend on buying and funding strategies stays within the daily limit you set next to the keys.
    - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within its own daily limit ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have.
-3. Register the server with your client (below).
+3. `diversify mcp add <client>`: `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `gemini`. It asks for the key once, hidden. Claude Code is connected at once (in this folder; `--scope user`: in every project); for the others it prints what to paste and into which file. Restart the client and ask it to run `get_overview`.
+
+The client's settings then hold a command and no key: the key is in `~/.config/diversify`, in a file only you can read, saved as a profile under the
+client's name (`--profile` names it otherwise). Give every client a key of its own. After Node itself has moved (an upgrade with nvm or Homebrew), run
+`diversify mcp add` again: the entry names the Node it was made with. Revoke a key in the panel; `diversify logout --profile <name>` forgets it here.
 
 Environment:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DIVERSIFY_API_KEY` | required over stdio, not used over HTTP | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
+| `DIVERSIFY_API_KEY` | not set | The key over stdio, when none is saved as a profile; not used over HTTP. Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
 | `DIVERSIFY_REDUCED_MOTION` | not set | `1`: nothing moves in the `diversify` command. |
 | `DIVERSIFY_URL` | `http://127.0.0.1:8787` | Base URL of the diversify server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
 
@@ -46,8 +50,8 @@ The engine from a terminal: the same tools, and everything the owner can do in t
 [docs/design/cli.md](../../docs/design/cli.md)):
 
 ```sh
-diversify() { node /path/to/diversify/apps/mcp/src/cli.ts "$@"; }   # in ~/.bashrc or ~/.zshrc
-source <(diversify completion bash)                                  # or zsh, after compinit; for fish see `diversify completion`
+ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # once, in the repository
+source <(diversify completion bash)                 # or zsh, after compinit; for fish see `diversify completion`
 
 diversify                     # interactive: / for commands, ? for shortcuts
 diversify login               # confirm a code in the panel, or --key for an API key
@@ -97,9 +101,28 @@ mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skill
 
 It takes `--json`, `--pick` for the fields it needs, `watch --jsonl` for a stream of changes and `--wait` for the end of what it started.
 
-### Over stdio
+With Docker and no Node, the launcher runs the command in the `diversify` or `diversify-on-demand` container, whichever is up. Its sign-ins are in the
+volume `diversify-cli`. A file named on the line is looked for in the container, so pipe it: `diversify apply - < setup.json`. `DIVERSIFY_RUN=node` or
+`docker` decides otherwise, `DIVERSIFY_CONTAINER` names another container. There is no launcher for Windows yet.
 
-The client starts the process itself; the key is in the client's configuration. Use an absolute path. The formats below were read on
+### From another machine
+
+The client can be on a laptop and the engine on a server: SSH carries stdio, so no port is opened, nothing is published and the laptop needs nothing of
+diversify. On the server:
+
+```sh
+diversify mcp config claude-code --profile laptop --via-ssh me@server
+```
+
+Paste what it prints on the laptop. It also prints a line for `~/.ssh/authorized_keys` on the server: put before the laptop's public key, it holds that key
+to this one MCP server with this one profile. **Without it the laptop's SSH key can run anything as you**, the owner's sign-in included, so use it for
+every machine but your own. SSH has to work without a password (a key, or an agent); a port or a jump host goes into `~/.ssh/config`.
+
+For the command itself: `ssh -t me@server .local/bin/diversify`.
+
+### By hand, over stdio
+
+For a script, a container or a client `diversify mcp` does not know. The client starts the process itself; the key is in the client's configuration. Use an absolute path. The formats below were read on
 2026-12-24 in the clients' own docs or source through Context7 (Cursor's: a copy of unknown date). Claude Desktop's could not be checked again
 that day. Only Claude Code (2.1.358) was tried with this server: it connects over stdio and over HTTP.
 
@@ -164,7 +187,7 @@ Restart the client. Ask it to run `get_overview` to check the connection.
 One process for many clients, for those that can't start one. Off unless you start it:
 
 ```sh
-DIVERSIFY_URL=http://127.0.0.1:8787 node /path/to/diversify/apps/mcp/src/main.ts --http   # http://127.0.0.1:8788/mcp
+diversify mcp serve --http   # http://127.0.0.1:8788/mcp; with Docker see below
 ```
 
 **Every request carries its client's own key** as `Authorization: Bearer <key>`. The process has no key: `DIVERSIFY_API_KEY` is not used, and a

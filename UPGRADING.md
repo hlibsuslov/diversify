@@ -1,5 +1,11 @@
 # Upgrading
 
+## Unreleased: `bin/diversify` and `diversify mcp`
+
+Nothing to do. MCP clients set up with `DIVERSIFY_API_KEY`, `diversify-mcp` and the shell function from the old README work as before. Docker Compose
+creates one more volume, `diversify-cli`, for the sign-ins of the `diversify` command run in the container. It holds API keys: remove it with
+`docker volume rm diversify-cli` when you retire the machine.
+
 ## Unreleased: bounds of one API key
 
 Database migration **v31** runs at the first start: four empty columns on `api_keys`. Existing keys have no bounds and work as before. To give

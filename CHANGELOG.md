@@ -27,6 +27,18 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - `POST /api/executions/release-all` with a key counted the held buys it released twice toward the daily limit for buying and could refuse what fit.
 
+### Added (connecting)
+
+- `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is asked
+  for once and kept out of the client's settings; no path to fill in ([design](docs/design/connect.md)).
+- An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
+- `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
+- Settings › Integrations shows these commands for six clients instead of a template with placeholders.
+
+### Fixed (command line)
+
+- A key or password pasted the moment the terminal asked for it could stay visible: typing is now hidden before the question shows.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,

@@ -147,8 +147,12 @@ Settings → API keys → создать ключ (`read` — только чт�
 аварийная остановка). Подключение к Claude Code:
 
 ```bash
-claude mcp add diversify --env DIVERSIFY_API_KEY=acr_… -- node /путь/к/diversify/apps/mcp/src/main.ts
+ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # один раз, в папке проекта; с Docker Node не нужен
+diversify mcp add claude-code                       # один раз спросит ключ
+diversify mcp config claude-code --profile laptop --via-ssh me@server   # клиент на другом компьютере: вставьте там то, что напечатает
 ```
+
+Туннель и открытый порт не нужны: другой компьютер подключается по SSH.
 
 Подробности — `apps/mcp/README.md`. Через MCP нельзя управлять ключами, выводить средства, торговать
 вручную или включать LIVE — это сделано намеренно.

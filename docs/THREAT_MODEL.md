@@ -83,6 +83,9 @@ rails that protect funds and keys hold even if that operator is careless, compro
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
+- **An AI client on another machine** starts the MCP server over SSH (`diversify mcp config --via-ssh`), so the engine gets no new listener. An SSH key
+  runs anything as that user unless its line in `authorized_keys` holds it to one command: the program prints that line
+  (`command="… mcp serve --profile x",restrict`) with the entry. The MCP server takes only API keys, never the owner's saved sign-in.
 - **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off, questions to the owner in Telegram and turning the kill
   switch on; turning it off lets money move again, so it is the owner's session only), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
   generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and

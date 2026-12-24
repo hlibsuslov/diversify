@@ -2,6 +2,7 @@ import { Whoami } from "@diversify/shared";
 import { z } from "zod";
 import { ConfigError, createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl } from "../client.ts";
 import { safeText } from "../format.ts";
+import type { Mode } from "../options.ts";
 import { createToolContext, createTools } from "../tools.ts";
 import { ToolError } from "../toolkit.ts";
 import { agentGuide } from "./agent-guide.ts";
@@ -13,6 +14,7 @@ import { forgetCredential, resolveCredentials, savedProfiles, type ConfigFiles, 
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
 import { about, commandHelp, commandList, commandsBrief, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { loginInPanel, loginWithKey } from "./login.ts";
+import { MCP_HELP, mcpCommand } from "./mcp-command.ts";
 import { commandOf, findTool, optionOf, suggestion } from "./names.ts";
 import { bareOf, resolveNames } from "./resolve.ts";
 import { SHORT } from "./short.ts";
@@ -59,6 +61,10 @@ export interface CliIo extends ArgSources {
   onInterrupt?: ((listener: () => void) => () => void) | undefined;
   /** The interactive mode; absent where there is no terminal for it. */
   interactive?: ((commands: Command[], open?: { watch: string | null }) => Promise<number>) | undefined;
+  /** The MCP server on this process's stdin and stdout, or over HTTP; returns once it serves. */
+  serveMcp?: ((mode: Exclude<Mode, { kind: "help" }>) => Promise<void>) | undefined;
+  /** Runs another program in this terminal, without a shell. Its exit code; null: there is no such program. */
+  run?: ((command: string, args: readonly string[]) => Promise<number | null>) | undefined;
   /** The width of the terminal stdout is, for tables. */
   columns?: number | undefined;
   fetch?: typeof fetch;
@@ -75,8 +81,8 @@ const LOGIN_HELP = `login: sign this terminal in
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
-const OWN_COMMANDS = ["login", "logout", "status", "profiles", "watch", "apply", "guide", "help", "commands", "completion", "version"];
-export const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
+const OWN_COMMANDS = ["login", "logout", "status", "profiles", "mcp", "watch", "apply", "guide", "help", "commands", "completion", "version"];
+export const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, mcp: MCP_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
 
 export const allCommands = (): Command[] => [...createTools(), checkCommand(), ...setupCommands(), ...ownerCommands(), apiCommand()];
 
@@ -541,6 +547,7 @@ export function asCliError(error: unknown): CliError {
 const OWN: Record<string, (words: readonly string[], io: CliIo, tools: Command[]) => Promise<number>> = {
   login,
   status,
+  mcp: mcpCommand,
   watch,
   logout: async (words, io) => {
     ownOptions("logout", words, []);

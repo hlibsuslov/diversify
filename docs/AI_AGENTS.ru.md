@@ -28,7 +28,7 @@ flowchart LR
 | Как учится | ресурс `diversify://guide` и готовые сценарии (prompts) | `diversify guide`, есть вариант в виде skill |
 | Чем входит | только API-ключ | API-ключ. Вход владельца (`diversify login`) не для агентов |
 
-Подключение по шагам: [README](../README.md#ai-agents) и [apps/mcp/README.md](../apps/mcp/README.md).
+Подключение одной командой: `diversify mcp add claude-code`; с другого компьютера по SSH, без туннеля и открытых портов. По шагам: [README](../README.md#ai-agents) и [apps/mcp/README.md](../apps/mcp/README.md).
 
 ## Что агент может: права ключа
 

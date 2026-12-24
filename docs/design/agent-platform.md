@@ -116,7 +116,7 @@ asks for proposals, a ledger per key with events, and runs of a real agent befor
 |---|---|---|
 | 1 | Buy more when an asset is under its average price (a multiplier, from a reserve kept in the pot)? | not built |
 | 2 | Wait for cheaper gas on Ethereum, at most how long? | no waiting |
-| 3 | Reach MCP over HTTP from outside the home network? | loopback only; [tunnels.md](tunnels.md) |
+| 3 | Reach MCP over HTTP from outside the home network? | loopback only. Own machines connect over SSH without it ([connect.md](connect.md)); a hosted client still waits for this |
 | 4 | Should a new `admin` or `full` key have bounds by default? | no: offered, not required |
 | 5 | Must the server check the owner's approval before a bounded key enables a strategy or edits an enabled one? | no: a rule for the agent only |
 | 6 | Do scheduled buys of a key's strategies count towards its daily limit? | no (ADR 0009, 0020) |

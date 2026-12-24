@@ -17,6 +17,7 @@ diversify: your engine from the terminal
   diversify run "Weekly mix"                 buy now; a name goes wherever an id does
   diversify watch                            what the engine does now, step by step
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
+  diversify mcp add claude-code              connect an AI client over MCP; also Cursor, VS Code and others, here or over SSH
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
   diversify check                            whether anything needs attention, for cron and agents (exit code 0 or 1)
@@ -47,7 +48,7 @@ Exit codes: 0 done, 1 refused or failed (plan: there are changes; check: somethi
 
 ## The program's own commands
 
-`login`, `logout`, `status`, `profiles`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.
+`login`, `logout`, `status`, `profiles`, `mcp`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.
 
 ```text
 login: sign this terminal in
@@ -58,6 +59,22 @@ login: sign this terminal in
   --url <url>  the engine's address; the last one used, DIVERSIFY_URL or http://127.0.0.1:8787 when left out
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
+```
+
+```text
+mcp: connect an AI client (claude-code, claude-desktop, cursor, vscode, codex, gemini)
+
+  diversify mcp add <client>      register the server; Claude Code at once, for the others it prints what to paste
+  diversify mcp config <client>   only print it
+  diversify mcp serve             the server itself, over stdio: what the client starts
+
+  --profile <name>      the API key to use, by the name it is saved under; the client's name when left out. Asked for when there is none
+  --name <entry>        what the client calls the server (diversify)
+  --scope <scope>       with add claude-code: local (this folder, the default), user (every project) or project
+  --via-ssh <me@host>   with config: for a client on another machine, which starts the server here over SSH. Nothing new listens
+
+The key stays in a file only you can read (~/.config/diversify), never in the client's settings.
+serve also takes --http [host:port], --allow-remote and --allow-host <name>: one server for many clients, each with its own key.
 ```
 
 ```text

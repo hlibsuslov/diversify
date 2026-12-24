@@ -34,6 +34,9 @@ reconcile, offline kill).
 | `login`, in the panel | everything the owner can do | an owner session of 12 hours, a row of its own in Settings > Account |
 | `login --key`, or `DIVERSIFY_API_KEY` | what the key's scope allows, never more | the key |
 
+`diversify mcp serve --profile <name>` works with a key saved this way, and only a key: a profile that holds the owner's sign-in is refused, and
+without a profile the last sign-in is never used instead ([connect.md](connect.md)).
+
 - In the panel: the terminal shows a code and a link; the owner, signed in there, compares the code and confirms with the master password
   (`apps/server/src/api/device-login.ts`, in the manner of RFC 8628). The terminal never sees the password or a wallet's signature.
 - **An API key of any scope still can't turn on live trading, move money between chains, or do anything else that is the owner's.** The server

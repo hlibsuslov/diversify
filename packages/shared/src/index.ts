@@ -51,3 +51,4 @@ export * from "./portfolio.ts";
 export * from "./weights.ts";
 export * from "./basket-check.ts";
 export * from "./setup.ts";
+export * from "./mcp-clients.ts";
