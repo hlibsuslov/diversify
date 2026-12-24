@@ -47,6 +47,7 @@ const READ_TOOLS = [
   "get_capabilities",
   "get_tradability",
   "analyze_basket",
+  "check_basket",
   "get_operation_status",
   "compare_asset_representations",
   "preview_strategy_close",

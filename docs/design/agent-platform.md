@@ -26,7 +26,7 @@ makes an allowed action easier; nothing widens one.
 | Spend by a key | built: `admin`, `full` (ADR 0009), with one daily limit for buying and one for sending, **shared by all keys** |
 | Several agents apart from each other | missing: any `admin` key may edit every strategy and use up the shared limit |
 | Connect a client that can't start a process | missing: MCP speaks stdio only |
-| A basket checked before it is saved | missing: `check_basket` (agent-workbench, PR 8) |
+| A basket checked before it is saved | `check_basket` (agent-workbench, PR 8) |
 | A setup as a file: review, repeat, copy | missing |
 | Flexible timing | hour, day, week, one time of day in UTC; per deposit; by size |
 | Fast buys | Solana measured and parallel (ADR 0015, a switch); Ethereum plans an approval per buy and has no headroom |

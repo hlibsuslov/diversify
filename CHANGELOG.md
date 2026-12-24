@@ -29,6 +29,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (MCP)
 
+- `check_basket` (`POST /api/baskets/check`, scope `read`): whether a basket would save, before it is saved, by the rules of saving and storing
+  nothing. Tokens by address or by ticker; weights given, equal or by market cap, with a stablecoin share, a cap and a floor; per token what the
+  placement rules say, its liquidity, whether its price is believed, halts and look-alikes. What isn't known is said to be unknown.
 - `get_portfolio_history`: how the portfolio did over a period and because of what, by asset, strategy, kind or chain, apart from money added;
   the yearly return from 180 days on. `GET /api/portfolio` takes `groupBy` and `days`.
 

@@ -32,7 +32,7 @@ The gaps the task listed are all there, with these corrections:
 |---|---|
 | Totals of `/api/analytics` | Confirmed, and its per-token rows also counted what had been converted by hand. Fixed in place, not deprecated: the panel's strategy pages read them too. |
 | README tool tables | 34 tools were missing. A test now compares them. |
-| `validateBasket` | A closure inside `routes-strategies.ts` that also **writes** (`catalog.ensure` adds a token) and asks the network. PR 8 moves it out and gives the check a form that stores nothing. |
+| `validateBasket` | Was a closure inside `routes-strategies.ts` that also **writes** (`catalog.ensure` adds a token) and asks the network. PR 8 moved it to `api/basket-rules.ts`; it takes how it reads a token, and `catalog.look` stores nothing. |
 | `rankPlacements` on `mock` | Works: a share with issuer data on `mock` passes the address, halt, chain, issuance, fee and funding rules (tried 2026-12-23). Only the measured liquidity is missing, because the simulator is never measured in the background. See Scenarios. |
 | DefiLlama's pace | `MARKET_BUDGET.history` is 2 requests per 30 s tick, 4 a minute, as the task says. A request holds up to 500 points in all, over up to `LLAMA_BATCH` tokens. |
 | `configFingerprint` | Leaves out schedule and name, takes in the baskets: not usable as the version of an edit. |
@@ -67,9 +67,21 @@ common trading days. Under 60 common returns: `null`, `short_history`. Missing d
 
 ### Checking a basket (PR 8)
 
-`POST /api/baskets/check` and `check_basket` (scope `read`), stores nothing. Weights: `manual`, `equal`, `market_cap`,
-`inverse_volatility`, then cash, cap, floor, and `distribute` (moved to `packages/shared`) to exactly 10000. What passes the check must save:
-both use one `validateBasket`, and a difference between them is a bug.
+Done but for `inverse_volatility`, which needs the price history of PR 6. `POST /api/baskets/check` and `check_basket` (scope `read`) store
+nothing. Contract: `packages/shared/src/basket-check.ts`; the server's part: `apps/server/src/api/basket-check.ts`.
+
+- **What passes must save.** Both go through the `BasketInput` schema and one `validateBasket`; a difference is a bug, and
+  `test/basket-check.test.ts` runs both on the same baskets. The answer's `basket` is what `POST /api/baskets` takes, plus a name.
+- **Items** are tokens by address or assets by ticker. For a ticker the placement rules pick the token at the item's share of `amountUsd`;
+  when none passes every rule there is no token and nothing to save (`no_placement`). An ambiguous ticker answers `409 ambiguous`.
+- **Weights** (`packages/shared/src/weights.ts`): `manual`, `equal`, `market_cap`, then cash, cap and floor, and `distribute` to exactly 10000. Manual
+  weights alone are taken as they are; with a cash share, a cap or a floor they are proportions.
+- **Market cap** is the asset's own: a coin's from CoinGecko, a company's from SEC EDGAR, at most a week old. One that isn't known refuses the
+  mode (`market_cap_unknown`). Funds and metals have none here.
+- **A read key's bounds**: 20 items, 60 checks a minute, at most 10 tokens the catalog doesn't know (read on their chains, each once). It queues no
+  measurement and refreshes no price: what is not stored is unknown, and `get_liquidity` has it measured.
+- **New baskets only.** An edit also meets the conditions of the strategies that buy the basket (wallets, destinations, promises): that check
+  comes with the proposals (PR 10).
 
 ### Versions of edits (PR 9)
 
