@@ -33,10 +33,11 @@ import {
   TokenAccounts,
   TokenPage,
   Wallet,
+  CHAINS,
   normalizeAsset,
   EventCategory,
 } from "@diversify/shared";
-import { DiversifyApiError } from "./client.ts";
+import { DiversifyApiError, type DiversifyClient } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
 import { convertReadTools } from "./convert-tools.ts";
@@ -75,6 +76,7 @@ import {
   tokenAccountsText,
   tokenDetailText,
   tokensText,
+  units,
   usd,
   walletsText,
 } from "./format.ts";
@@ -96,6 +98,7 @@ import {
   strictJson,
   toBaseUnits,
   tokenPath,
+  type AssetResolver,
   type Tool,
   type ToolContext,
 } from "./toolkit.ts";
@@ -109,6 +112,37 @@ function minimumText(m: NonNullable<StrategyReadiness["basketMinimum"]>): string
   if (m.depositUsd === null || m.batchUsd === null) return `Minimum for the whole basket: unknown (${untrusted(m.note ?? "no fee estimate", 200)})`;
   return `To buy all ${m.tokens} tokens in one batch at today's fee: a batch of about $${m.batchUsd.toFixed(2)}, a deposit of about $${m.depositUsd.toFixed(2)} (a guide: routes, liquidity and account deposits can still hold a token back)`;
 }
+
+/** Writes a strategy's amounts for reading: ["20 «mUSD»", "0 «mUSD»"], or plain numbers and a note for an asset the catalog doesn't know. */
+async function amountsOf(strategyId: string, assets: readonly string[], api: DiversifyClient, resolveAssets: AssetResolver) {
+  // Without the strategy's chain they stay in base units.
+  const chain = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy).then(
+    (s) => s.chain,
+    () => null,
+  );
+  const lookup = chain ? await resolveAssets([...new Set(assets)].map((asset) => ({ chain, asset }))) : null;
+  return (asset: string) => {
+    const info = chain && lookup ? lookup(chain, asset) : null;
+    return { text: (amount: string) => (info ? units(amount, info) : amount), note: info ? "" : " (base units)" };
+  };
+}
+
+/** What the tokens wait for, counted by reason. */
+function groupLines(r: StrategyReadiness): string[] {
+  const groups = r.groups.map(
+    (g) =>
+      `${g.count} token(s) ${g.state}${g.kept ? ", their money kept" : ""}${g.nextCheckAt ? `, next check ${g.nextCheckAt}` : ""}: ${g.symbols
+        .slice(0, 12)
+        .map((x) => untrusted(x, 24))
+        .join(", ")}${g.symbols.length > 12 ? ", ..." : ""}`,
+  );
+  return groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : [];
+}
+
+const simulatorNote = (wallets: readonly z.infer<typeof Wallet>[]): string => {
+  const count = wallets.filter((w) => CHAINS[w.chain].kind === "mock").length;
+  return count ? `\n${count} simulator wallet(s) left out: no real money goes there. list_wallets shows them, simulate_deposit tries them.` : "";
+};
 
 function readTools(): Tool[] {
   return [
@@ -259,7 +293,7 @@ function readTools(): Tool[] {
             }),
         );
         const report = depositAddressReport(wallets, strategies, baskets, (id) => gas.get(id) ?? null);
-        return { text: depositAddressesText(report), data: report };
+        return { text: `${depositAddressesText(report)}${simulatorNote(wallets)}`, data: report };
       },
     }),
 
@@ -531,8 +565,10 @@ function readTools(): Tool[] {
         "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating (including a buy too small for the price check, with the size that passes), awaiting_session (a stock outside its policy's session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again and, where known, the premium found against the limit. For a basket with stocks, stockWindow says when the strategy's pricing policy lets the next stock buy run (now, checked against the share price or at the DEX price, or the first minute it may). Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
-      async run({ strategyId }, { api }) {
+      async run({ strategyId }, { api, resolveAssets }) {
         const r = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/readiness`, StrategyReadiness, { timeoutMs: 60_000 });
+        const paid = [...r.funds, ...r.assets.flatMap((a) => a.kept)].map((f) => f.asset);
+        const named = await amountsOf(strategyId, paid, api, resolveAssets);
         const lines = r.assets.map((a) => {
           const name = a.symbol ? untrusted(a.symbol, 24) : a.token;
           const bits = [
@@ -549,28 +585,26 @@ function readTools(): Tool[] {
             a.minimum?.reason
               ? `minimum: ${untrusted(a.minimum.reason, 200)}${a.minimum.technicalUsd !== null ? ` (technical $${a.minimum.technicalUsd.toFixed(4)})` : ""}`
               : null,
-            a.kept.length ? `kept in the pot for it: ${a.kept.map((k) => `${k.amount} of ${k.asset}`).join(", ")} (base units)` : null,
+            a.kept.length
+              ? `kept in the pot for it: ${a.kept.map((k) => `${named(k.asset).text(k.amount)} of ${k.asset}${named(k.asset).note}`).join(", ")}`
+              : null,
             a.reference
               ? `reference $${a.reference.priceUsd.toFixed(2)} from ${a.reference.source} (quoted ${a.reference.quoteTime ?? "time unknown"}, fetched ${a.reference.fetchedAt})`
               : null,
           ].filter((b) => b !== null);
           return `- ${bits.join("; ")}`;
         });
-        const funds = r.funds.map((f) => `${f.asset}: available ${f.available}, reserved ${f.reserved} (base units)`);
-        const groups = r.groups.map(
-          (g) =>
-            `${g.count} token(s) ${g.state}${g.kept ? ", their money kept" : ""}${g.nextCheckAt ? `, next check ${g.nextCheckAt}` : ""}: ${g.symbols
-              .slice(0, 12)
-              .map((x) => untrusted(x, 24))
-              .join(", ")}${g.symbols.length > 12 ? ", ..." : ""}`,
-        );
+        const funds = r.funds.map((f) => {
+          const { text, note } = named(f.asset);
+          return `${f.asset}: available ${text(f.available)}, reserved ${text(f.reserved)}${note}`;
+        });
         return {
           text: [
             `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
             ...(r.stockWindow ? [stockWindowText(r.stockWindow)] : []),
             ...(r.basketMinimum ? [minimumText(r.basketMinimum)] : []),
             ...funds,
-            ...(groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : []),
+            ...groupLines(r),
             ...lines,
           ].join("\n"),
           data: { readiness: r },
@@ -698,7 +732,7 @@ function readTools(): Tool[] {
       name: "set_strategy_enabled",
       title: "Enable or disable a strategy",
       description:
-        "Turn one strategy on or off. Requires an API key with the control scope. Enabling lets the strategy spend future deposits (real money when the engine is in live mode; check get_overview). Disabling stops new buys but does not cancel executions already in flight. Enable only after the human explicitly approved this strategy.",
+        "Turn one strategy on or off. Requires an API key with the control scope. Once on, it spends new deposits and those it missed while off whose money is still untouched on the wallet, so it can buy at once (real money when the engine is in live mode; check get_overview). Disabling stops new buys but does not cancel executions already in flight. Enable only after the human explicitly approved this strategy.",
       inputSchema: {
         strategyId: idField("Strategy"),
         enabled: z.boolean().describe("true to enable, false to disable."),
@@ -717,6 +751,7 @@ function readTools(): Tool[] {
               overview.tradingMode === "live"
                 ? " The engine is in LIVE mode: this strategy can now spend real funds."
                 : " The engine is in paper mode: trades are simulated.";
+            if (strategy.success && strategy.data.state.potUsd) warning += ` Its pot holds ${usd(strategy.data.state.potUsd)} already.`;
             if (overview.killSwitch) warning += " The kill switch is ON, so nothing trades until it is switched off.";
           } catch {
             // The strategy is already enabled; the mode note is only a courtesy.

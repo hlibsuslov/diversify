@@ -6,7 +6,20 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createToolContext, createTools, registerTools } from "../src/tools.ts";
 import { registerPrompts } from "../src/prompts.ts";
-import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";
+import {
+  USDC,
+  WETH,
+  basketFixture,
+  executionFixture,
+  fakeApi,
+  noted,
+  overviewFixture,
+  strategyFixture,
+  textOf,
+  tokenFixture,
+  tool,
+  walletFixture,
+} from "./helpers.ts";
 
 const usdcToken = tokenFixture();
 
@@ -642,39 +655,9 @@ describe("read tool handlers", () => {
       simulated: false,
       detectedAt: "2026-01-01T00:00:00.000Z",
     };
-    const execution = {
-      id: "e1",
-      kind: "auto_buy",
-      mode: "paper",
-      status: "confirmed",
-      chain: "ethereum",
-      walletId: "w1",
-      depositId: "d1",
-      strategyId: "s1",
-      batchId: "bt1",
-      parentId: null,
-      assetIn: "native",
-      assetOut: USDC.toLowerCase(),
-      amountIn: "125000000000000000",
-      expectedOut: "375000000",
-      minOut: "371000000",
-      actualOut: "374000000",
-      toAddress: null,
-      dex: "uniswap-v3",
-      route: null,
-      priceImpactBps: 3,
-      usdValue: 375,
-      txHash: null,
-      feeNative: null,
-      feeUsd: null,
-      error: null,
-      attempts: 1,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
     const { api, calls } = fakeApi({
       "GET /api/deposits": { body: { items: [deposit], total: 41 } },
-      "GET /api/executions": { body: { items: [execution], total: 7 } },
+      "GET /api/executions": { body: { items: [executionFixture], total: 7 } },
       [`GET /api/tokens/ethereum/${USDC.toLowerCase()}`]: { body: usdcToken },
     });
     const ctx = createToolContext(api);

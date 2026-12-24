@@ -364,6 +364,22 @@ export function toBaseUnits(input: { amount?: string | undefined; amountBaseUnit
   return base;
 }
 
+/** An amount of free wallet money: base units unless `unit` says otherwise, or "max". `chainOf` is asked only when it has to be converted. */
+export async function payAmount(
+  { amount, unit }: { amount: string; unit: "base" | "token" },
+  asset: string,
+  chainOf: () => Promise<ChainKey>,
+  resolveAssets: AssetResolver,
+): Promise<string> {
+  if (amount === "max") return amount;
+  if (unit === "base") {
+    if (amount.includes(".")) throw new ToolError(`${amount} is not a whole number of base units.`, 'Pass unit "token" for an amount in whole tokens.');
+    return amount;
+  }
+  const chain = await chainOf();
+  return toBaseUnits({ amount }, (await resolveAssets([{ chain, asset }]))(chain, asset), asset);
+}
+
 /** The server pages deposits and executions as { items, total }; a bare array is accepted too. */
 export const pageOf = <T extends z.ZodType>(item: T) =>
   z
@@ -380,9 +396,22 @@ export const amountFields = {
   amountBaseUnits: BaseUnits.optional().describe("Exact amount as an integer in base units (wei, lamports, token units). Use this or amount."),
 };
 
+/** What payAmount reads. */
+export const payAmountFields = {
+  amount: z
+    .string()
+    .regex(/^(\d+(\.\d+)?|max)$/)
+    .describe('Base units of the asset (or whole tokens with unit "token"), or "max" for all of it free on the wallet.'),
+  unit: z.enum(["base", "token"]).default("base").describe('How amount is written: "token" reads "50" as 50 USDC, "base" (default) as 0.00005.'),
+};
+
 export const assetField = (what: string) =>
   z.string().min(1).max(64).describe(`${what}: the string "native" for the chain's coin (ETH, BNB, SOL) or a token contract/mint address.`);
 
 export const idField = (what: string) => z.string().min(1).max(100).describe(`${what} id as returned by the list tools.`);
 
-export const addressField = z.string().min(20).max(64).describe("Token contract or mint address.");
+export const addressField = z
+  .string()
+  .min(20, "must be the token's address, not its symbol: search_tokens finds it")
+  .max(64)
+  .describe("Token contract or mint address.");

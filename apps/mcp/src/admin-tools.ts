@@ -6,6 +6,7 @@ import {
   BasketInput,
   ChainKey,
   Deposit,
+  Execution,
   Overview,
   Settings,
   SettingsPatch,
@@ -32,6 +33,7 @@ import {
   findWallet,
   idField,
   issuesText,
+  pageOf,
   toBaseUnits,
   tokenPath,
   type Shape,
@@ -131,6 +133,41 @@ const unverifiedText = (b: z.infer<typeof Basket>): string =>
   b.unverified?.length
     ? `\nWARNING: no trusted source confirms the address of ${b.unverified.map((u) => `${untrusted(u.symbol, 24)} on ${u.chain} (${u.token})`).join(", ")}. A look-alike can carry any symbol: tell the owner.`
     : "";
+
+/** Only for names in a text about something already saved: never a reason to fail. */
+const basketNames = (api: DiversifyClient) => api.get("/api/baskets", z.array(Basket)).catch(() => []);
+
+/** Where a new strategy's money goes: the server chose the wallet, and the next steps need its address. */
+async function depositText(api: DiversifyClient, s: z.infer<typeof Strategy>): Promise<string> {
+  const own = async () => findWallet(api, s.walletId).then((w) => [{ chain: w.chain, walletId: w.id, address: w.address }]);
+  const places = s.lanes.length ? s.lanes : await own().catch(() => []);
+  const where = places.map((p) => `${p.address} on ${p.chain} [wallet ${p.walletId}]`).join(", ");
+  return `\n${where ? `Deposits go to ${where}` : `Its wallet is ${s.walletId}`}. Next: agree the plan with the human, then set_strategy_enabled.`;
+}
+
+/** Why a deposit went into no pot, when it did not. */
+async function idleText(api: DiversifyClient, walletId: string): Promise<string> {
+  const strategies = await api.get("/api/strategies", z.array(Strategy)).catch(() => null);
+  const own = strategies?.filter((s) => s.lifecycle !== "archived" && (s.walletId === walletId || s.lanes.some((l) => l.walletId === walletId)));
+  if (!own || own.some((s) => s.enabled)) return "";
+  return own.length
+    ? ` Its strategy is off (${own.map((s) => s.id).join(", ")}), so no pot took it: turn it on (set_strategy_enabled), then simulate the deposit again.`
+    : " No strategy uses this wallet, so no pot took it.";
+}
+
+/** The mode a batch runs in; it is queued already, so not knowing is no failure. */
+const modeText = (api: DiversifyClient) =>
+  api.get("/api/overview", Overview).then(
+    (o) => ` Engine mode: ${o.tradingMode.toUpperCase()}.`,
+    () => "",
+  );
+
+/** The executions a run just queued: the newest ones of the strategy. */
+async function queuedText(api: DiversifyClient, strategyId: string, count: number): Promise<{ text: string; ids: string[] }> {
+  const page = await api.get("/api/executions", pageOf(Execution), { query: { strategyId, limit: Math.min(count, 100) } }).catch(() => null);
+  const ids = page?.items.map((e) => e.id) ?? [];
+  return { ids, text: ids.length ? ` Newest: ${ids.slice(0, 10).join(", ")}.` : "" };
+}
 
 async function currentBasket(api: DiversifyClient, id: string) {
   const baskets = await api.get("/api/baskets", z.array(Basket));
@@ -235,7 +272,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, [])}`
+            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, await basketNames(api))}${await depositText(api, strategy.data)}`
             : "Strategy created disabled.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
@@ -261,7 +298,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}`
+            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, await basketNames(api))}`
             : "Strategy updated.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
@@ -299,15 +336,11 @@ export function adminTools(): Tool[] {
         const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), {
           timeoutMs: 90_000,
         });
-        let mode = "";
-        try {
-          mode = ` Engine mode: ${(await api.get("/api/overview", Overview)).tradingMode.toUpperCase()}.`;
-        } catch {
-          // The batch is already queued; the mode note is only a courtesy.
-        }
+        const mode = await modeText(api);
+        const queued = await queuedText(api, strategyId, result.executions);
         return {
-          text: `Strategy ${untrusted(strategy.name, 60)}: ${result.executions} execution(s) queued.${mode} Follow them with list_executions.`,
-          data: { strategyId, executions: result.executions },
+          text: `Strategy ${untrusted(strategy.name, 60)}: ${result.executions} execution(s) queued.${mode}${queued.text} Follow them with list_executions, strategyId ${strategyId}.`,
+          data: { strategyId, executions: result.executions, executionIds: queued.ids },
         };
       },
     }),
@@ -447,7 +480,7 @@ export function adminTools(): Tool[] {
         const result = await api.post("/api/deposits/simulate", { walletId: a.walletId, asset, amount }, z.unknown(), { timeoutMs: 45_000 });
         const deposit = Deposit.safeParse(result);
         return {
-          text: `Simulated deposit of ${units(amount, info)} recorded on ${untrusted(wallet.label, 40)} (${wallet.chain}). It is paper-only.${deposit.success ? ` [id ${deposit.data.id}]` : ""}`,
+          text: `Simulated deposit of ${units(amount, info)} recorded on ${untrusted(wallet.label, 40)} (${wallet.chain}). It is paper-only.${deposit.success ? ` [id ${deposit.data.id}]` : ""}${await idleText(api, wallet.id)}`,
           data: { deposit: deposit.success ? deposit.data : result },
         };
       },

@@ -39,6 +39,7 @@ import {
   type Wallet,
 } from "@diversify/shared";
 import type { z } from "zod";
+import { NO_SEED } from "./client.ts";
 
 /** A failure's public code as an agent should say it: the plain title first, the code after ("No route for this token (DVF-BUY-001)"). */
 export function errorLabel(code: string | null | undefined): string {
@@ -151,6 +152,7 @@ export function overviewText(o: Overview): string {
     `Last 24h: ${o.counts.deposits24h} deposits, ${o.counts.executions24h} executions (${o.counts.failed24h} failed), volume ${usd(o.volume24hUsd)}, fees ${usd(o.fees24hUsd)}`,
     `Executions held: ${o.counts.held} | in flight: ${o.counts.inFlight}`,
   ];
+  if (!o.vault.hasSeed) out.push(`No recovery phrase yet, so no strategy can get a wallet. ${NO_SEED}`);
   return out.join("\n");
 }
 
@@ -417,7 +419,7 @@ function planText(title: string, p: PlanText, chain: ChainKey, lookup: AssetLook
   const head = `${title}: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
   const d = p.delivery;
   const delivery = d
-    ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
+    ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted)${d.plan === "direct" ? `; no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `; forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
     : "";
   const costs = p.costs ? `\n${costsText(p.costs, chain)}` : "";
   return `${head}${delivery}${costs}\n${lines(

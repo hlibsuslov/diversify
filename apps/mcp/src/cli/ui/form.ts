@@ -150,7 +150,9 @@ export async function complete(ui: Asker, command: Command, given: Record<string
       fields
         .filter(
           (f) =>
-            !f.required && args[f.name] === undefined && !["amount", "amountBaseUnits", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
+            !f.required &&
+            args[f.name] === undefined &&
+            !["amount", "amountBaseUnits", "unit", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
         )
         // What a basket is about comes before its description.
         .sort((a, b) => Number(hasWeights(json.properties![b.name]!)) - Number(hasWeights(json.properties![a.name]!)));
