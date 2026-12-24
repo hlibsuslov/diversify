@@ -503,6 +503,7 @@
   "slippageBps",
   "smallerSlice",
   "swapFailure",
+  "swapRoute",
   "unbackedAmount",
   "undeliveredSeen",
   "venues",

@@ -4530,6 +4530,33 @@
      ],
      "type": "object"
     },
+    "fees": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "boughtUsd": {
+         "type": "number"
+        },
+        "paidUsd": {
+         "type": "number"
+        },
+        "pct": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "paidUsd",
+        "boughtUsd",
+        "pct"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "health": {
      "enum": [
       "completed",
