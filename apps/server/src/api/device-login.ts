@@ -71,6 +71,13 @@ export class DeviceLogins {
     return true;
   }
 
+  /** "Sign out everywhere else" covers a terminal that was let in but has not asked again yet. How many there were. */
+  withdrawApprovals(): number {
+    const granted = [...this.pending].filter(([, p]) => p.by !== null);
+    for (const [k] of granted) this.pending.delete(k);
+    return granted.length;
+  }
+
   /** The terminal's question. An answer is given once. */
   take(deviceCode: string): { status: "pending" | "expired" } | { status: "approved"; by: Principal; name: string } {
     this.forgetExpired();
