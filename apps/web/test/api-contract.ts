@@ -507,7 +507,7 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [{ path: "/settings/kill-switch", body: { on: true, reason: "Contract test" } }],
   },
 
-  // ---------- wallets (routes-trading.ts, routes-keys.ts, routes-strategies.ts) ----------
+  // ---------- wallets (routes-trading.ts, routes-keys.ts, routes-gas.ts) ----------
   "GET /wallets": { declared: "z.array(Wallet)", schema: z.array(Wallet), samples: () => [{ path: "/wallets" }] },
   "POST /wallets": {
     declared: "Wallet",
@@ -707,7 +707,7 @@ export const ROUTES: Record<string, RouteContract> = {
     },
   },
 
-  // ---------- baskets and strategies (routes-strategies.ts) ----------
+  // ---------- baskets and strategies (routes-baskets.ts, routes-strategies.ts and what it registers) ----------
   "GET /baskets": { declared: "z.array(Basket)", schema: z.array(Basket), samples: () => [{ path: "/baskets" }] },
   "POST /baskets": {
     declared: "Basket",
@@ -1040,7 +1040,7 @@ export const ROUTES: Record<string, RouteContract> = {
     ],
   },
 
-  // ---------- analytics, events, API keys (routes-strategies.ts, routes-admin.ts) ----------
+  // ---------- analytics, events, API keys (routes-analytics.ts, routes-admin.ts) ----------
   "GET /analytics": {
     declared: "Analytics",
     schema: Analytics,

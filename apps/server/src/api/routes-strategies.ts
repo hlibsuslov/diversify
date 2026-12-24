@@ -39,11 +39,12 @@ import { registerBasketRoutes } from "./routes-baskets.ts";
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
 
-/** Baskets (what to buy), strategies (when and how), gas health and portfolio analytics. */
+/**
+ * Strategies (when and how to buy), and the routes around them in the order they are registered: baskets (routes-baskets.ts), a deposit's
+ * split, closing, replanning, pricing, the pot's money, the batch before it happens, gas and analytics.
+ */
 export function registerStrategyRoutes(r: ZodApi, app: App): void {
   registerBasketRoutes(r, app);
-
-  // ---------------- strategies ----------------
 
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map((s) => view(app, s))));
 
@@ -263,12 +264,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   registerLifecycleRoutes(r, app, async (id) => view(app, strategyOr404(app, id)));
   registerReplanRoutes(r, app);
   registerPricingRoutes(r, app);
-
   registerStrategyFundingRoutes(r, app);
-
   registerBatchPreviewRoutes(r, app);
-
   registerGasRoutes(r, app);
-
   registerAnalyticsRoutes(r, app);
 }
