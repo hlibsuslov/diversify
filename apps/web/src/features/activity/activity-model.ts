@@ -42,10 +42,6 @@ export interface Lookups {
   party: (chain: ChainKey, address: string) => Party;
 }
 
-export function partyLabel(party: Party): string | null {
-  return party.kind === "unknown" ? null : party.label;
-}
-
 // ---------------------------------------------------------------- technical details
 
 /** One on-chain transaction behind an entry, for the collapsed technical part of the details. */

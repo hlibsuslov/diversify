@@ -16,7 +16,7 @@ import { lifecycleOf } from "../engine/lifecycle.ts";
 import { stockWindow } from "../engine/pricing-policy.ts";
 import { configVersion, isStaleBuy, replanStrategy, staleReservations } from "../engine/replan.ts";
 import { potAmount } from "../engine/settlement.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 
 /**
  * A strategy's money and plans, and replanning it on its current configuration:

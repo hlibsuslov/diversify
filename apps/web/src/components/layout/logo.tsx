@@ -13,9 +13,6 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
-/** Full brand name: "hlixli" mark plus the product word. */
-export const BRAND = { name: "hlixli", product: "Autobuy" } as const;
-
 /** The animated hlixli logo used while the app loads. Black lines on a transparent background, inverted in dark mode. */
 export function BrandLoader({ className }: { className?: string }) {
   return <img src="/brand-loop.webp" alt="" aria-hidden="true" draggable={false} className={cn("w-[min(70vw,320px)] select-none dark:invert", className)} />;

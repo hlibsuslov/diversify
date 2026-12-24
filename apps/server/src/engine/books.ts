@@ -4,7 +4,7 @@ import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { listBridgeOps } from "../db/bridge-store.ts";
 import { publicExecution, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { BridgeEngine } from "./bridge.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { MAX_ATTEMPTS, type Executor } from "./executor.ts";
 import { neverLanded } from "./landing.ts";
 import { releaseClosedPot } from "./lifecycle.ts";

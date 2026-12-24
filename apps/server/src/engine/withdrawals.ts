@@ -1,6 +1,6 @@
 import { type Execution, NATIVE } from "@diversify/shared";
 import type { CreditRow, Store, WalletRow } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
 
@@ -119,7 +119,7 @@ export function queueWithdrawal(
     /** The fee reserve and the part of it strategies' coin pays (with committed or committedFee). */
     feeTake?: { reserve: bigint; short: bigint };
     audit?: Record<string, unknown>;
-    /** The coin its network fee needs: counted as in flight until it ends (api/residuals.ts). */
+    /** The coin its network fee needs: counted as in flight until it ends (engine/residuals.ts). */
     feeReserve?: bigint;
     /** Asked for by an API key (ADR 0009). */
     keySend?: KeySend;

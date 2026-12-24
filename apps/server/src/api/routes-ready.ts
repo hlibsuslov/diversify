@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../app.ts";
-import type { ZodApi } from "./http.ts";
+import type { ZodApi } from "./request.ts";
 
 const Ready = z.object({
   mode: z.enum(["always", "on_demand"]),

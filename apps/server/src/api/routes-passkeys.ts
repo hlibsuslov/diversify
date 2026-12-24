@@ -3,8 +3,8 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { PasskeyError, Passkeys } from "../vault/passkeys.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
-import { vaultStatus } from "./routes-keys.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
+import { vaultStatus } from "./vault-status.ts";
 
 /**
  * Vault unlock with a device-bound passkey (docs/adr/0001-passkey-unlock.md). Everything is under /api/vault/,

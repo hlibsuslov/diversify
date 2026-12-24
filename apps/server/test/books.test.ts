@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CASH, NATIVE, REPAIR_CONFIRMATION, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
-import { walletResiduals } from "../src/api/residuals.ts";
+import { walletResiduals } from "../src/engine/residuals.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";

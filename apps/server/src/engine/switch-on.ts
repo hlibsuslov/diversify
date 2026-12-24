@@ -1,7 +1,7 @@
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { walletTurn } from "../lib/wallet-turn.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { isClosed } from "./lifecycle.ts";
 import type { DepositMonitor } from "./monitor.ts";
 import { creditMissedDeposits, missedDeposits, overAllocations, type OverAllocation } from "./planner.ts";

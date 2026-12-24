@@ -262,7 +262,7 @@ describe("closed market policy and corporate actions", () => {
 
   it("around an announced multiplier change a stock buy waits: the shares per token are unsure", async () => {
     const { TokenCatalog } = await import("../src/tokens/catalog.ts");
-    const { EventBus } = await import("../src/engine/events.ts");
+    const { EventBus } = await import("../src/db/events.ts");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(SESSION);
     try {

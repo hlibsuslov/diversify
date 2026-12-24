@@ -12,7 +12,7 @@ import {
   type TokenMarket,
   type Witness,
 } from "@diversify/shared";
-import { STABLECOINS } from "../../engine/prices.ts";
+import { STABLECOINS } from "../../chains/coins.ts";
 import { chunk, cleanText, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
 import type { TokenSeed } from "./tokenLists.ts";
 

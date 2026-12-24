@@ -40,7 +40,8 @@ import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrateg
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
-import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
+import { firstInvalidSettingsSection, sectionLabel, type StrategySettingsSection } from "./strategy-sections";
+import { StrategySettingsPanels } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import type { SuggestedSetting } from "./suggested-setting";
 import { activeBasketOf } from "./basket-mix";

@@ -32,7 +32,7 @@ import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
 const MAX_SIZES_PER_ASSESSMENT = 60;
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
 
 /**

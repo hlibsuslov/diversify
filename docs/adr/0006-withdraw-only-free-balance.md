@@ -12,7 +12,7 @@
 
 A wallet holds money of several owners in the books: deposits credited to strategies (their pots), money owed to a strategy's lane
 on another chain, open buys and lane transfers, and what no strategy claims (left-overs, unassigned deposits, gas). `walletResiduals`
-(`api/residuals.ts`) already works this out per asset, and convert, transfer requests and manual bridges spend only its `free` part.
+(`engine/residuals.ts`) already works this out per asset, and convert, transfer requests and manual bridges spend only its `free` part.
 A withdrawal did not: it sent any amount up to the balance, so one Send of "everything" took strategies' money and owed-to-lane
 money out of the wallet while their credits stayed open. Their next batch or lane transfer then planned money that was gone.
 
@@ -55,7 +55,7 @@ money out of the wallet while their credits stayed open. Their next batch or lan
    coin paid is reserved too. Reconciliation lists it with the uncertain buys; the owner checks it on an explorer and repairs it:
    `expiredVerified` (nothing was sent, also for a contract wallet's withdrawal whose first transaction landed) returns the
    credits once through `settleUnspent`; `sentVerified` keeps them taken (`withdraw-sent:<execution>`) and ends the hold.
-9. One function says what is free: `walletResiduals` (`api/residuals.ts`). Withdrawals, convert, transfer requests, bridges
+9. One function says what is free: `walletResiduals` (`engine/residuals.ts`). Withdrawals, convert, transfer requests, bridges
    (unclamped, so an over-claimed wallet stays short), fundings and one-time runs (`fundingSources`, less the gas reserve) all read
    it, so what counts as claimed can't drift between them.
    A queued withdrawal, transfer or conversion also counts the coin it was let in on for its network fee (`params.feeReserve`) until

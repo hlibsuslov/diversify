@@ -6,7 +6,7 @@ import { openDb } from "../../src/db/db.ts";
 import { Store, type WalletRow } from "../../src/db/store.ts";
 import { BridgeEngine } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
-import { EventBus } from "../../src/engine/events.ts";
+import { EventBus } from "../../src/db/events.ts";
 import { laneClaims } from "../../src/engine/lane-claims.ts";
 import { AMOUNT, DST_KEY, DST_WALLET, SRC_KEY, SRC_WALLET, TABLE, burnMessage } from "./helpers.ts";
 

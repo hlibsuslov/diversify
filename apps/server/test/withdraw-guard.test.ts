@@ -19,7 +19,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { fundingSources } from "../src/api/funding.ts";
-import { walletResiduals } from "../src/api/residuals.ts";
+import { walletResiduals } from "../src/engine/residuals.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";

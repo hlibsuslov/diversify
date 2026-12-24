@@ -44,4 +44,3 @@ export function useBasketFacts(basket: Basket) {
     usersKnown: strategies.data !== undefined,
   };
 }
-export type BasketFactsView = ReturnType<typeof useBasketFacts>;

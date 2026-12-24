@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { OctagonXIcon, PlayIcon } from "lucide-react";
+import { PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Notice } from "@/components/common/notice";
 import { Button } from "@/components/ui/button";
@@ -71,27 +71,6 @@ export function useKillSwitchDialog() {
     </ConfirmDialog>
   );
   return { on, openDialog: () => setTarget(!on), dialog, ready: Boolean(data) };
-}
-
-export function KillSwitchButton() {
-  const { on, openDialog, dialog, ready } = useKillSwitchDialog();
-  const t = useT();
-  return (
-    <>
-      <Button
-        variant={on ? "outline" : "destructive"}
-        size="lg"
-        disabled={!ready}
-        onClick={openDialog}
-        aria-label={on ? t("killSwitch.resumeConfirm") : t("killSwitch.stopTitle")}
-        className="shrink-0"
-      >
-        {on ? <PlayIcon data-icon="inline-start" /> : <OctagonXIcon data-icon="inline-start" />}
-        <span className="hidden sm:inline">{on ? t("killSwitch.resume") : t("killSwitch.stopTitle")}</span>
-      </Button>
-      {dialog}
-    </>
-  );
 }
 
 export function KillBanner() {

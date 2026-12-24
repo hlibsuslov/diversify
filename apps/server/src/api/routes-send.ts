@@ -28,7 +28,7 @@ import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { inAddressBook, isOwnWallet } from "../engine/address-book.ts";
 import { asHttp, modeOf, spendersNote } from "./convert-preview.ts";
 import { walletTurn } from "./funding.ts";
-import { HttpError, requireSender, type ZodApi } from "./http.ts";
+import { HttpError, requireSender, type ZodApi } from "./request.ts";
 import { roomOf } from "./routes-trading.ts";
 
 /**

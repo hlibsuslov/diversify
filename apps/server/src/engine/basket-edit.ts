@@ -1,6 +1,6 @@
 import type { ChainKey } from "@diversify/shared";
 import { publicExecution, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { basketKeepsCash, basketTokens } from "./planner.ts";
 import { settleUnspent } from "./settlement.ts";
 

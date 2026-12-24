@@ -13,7 +13,7 @@ import { redactSecrets } from "../lib/redact.ts";
 import { assertRead, assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
-import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, isOwner, requireAdmin, type ZodApi } from "./request.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
 import { takeFromScanGap } from "../engine/scan-gaps.ts";

@@ -22,7 +22,8 @@ import type { ChainDriver } from "../chains/types.ts";
 import { publicWallet, type WalletRow } from "../db/store.ts";
 import { VaultError, walletAad, type VaultErrorCode } from "../vault/vault.ts";
 import { deriveNext, WALLET_POOL_STATUS, WalletPoolError } from "../engine/wallet-pool.ts";
-import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
+import { vaultStatus } from "./vault-status.ts";
 import { registerPasskeyRoutes } from "./routes-passkeys.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -39,19 +40,6 @@ const VAULT_ERROR_STATUS: Record<VaultErrorCode, number> = {
   bad_mnemonic: 400,
   bad_backup: 400,
 };
-
-export function vaultStatus(app: App): VaultStatus {
-  const wallets = app.store.listWallets();
-  return {
-    initialized: app.vault.initialized,
-    unlocked: app.vault.unlocked,
-    autoUnlock: app.autoUnlocked,
-    hasSeed: app.vault.hasSeed,
-    seedBackedUp: app.vault.seedBackedUp,
-    derivedWallets: wallets.filter((w) => w.keySource === "seed").length,
-    importedWallets: wallets.filter((w) => w.keySource === "standalone").length,
-  };
-}
 
 export function registerKeyRoutes(r: ZodApi, app: App): void {
   const driver = (chain: WalletCreate["chain"]): ChainDriver => {

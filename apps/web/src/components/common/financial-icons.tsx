@@ -28,18 +28,6 @@ function FinanceIcon({ size = 24, className, children, ...props }: IconProps) {
   );
 }
 
-/** Receive: a wallet with an arrow coming in. */
-export function WalletReceiveIcon(props: IconProps) {
-  return (
-    <FinanceIcon {...props}>
-      <path d="M20 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-      <path d="M20 13h-3.5a1.5 1.5 0 0 0 0 3H20" />
-      <path d="m21 3-8 8" />
-      <path d="M13 5v6h6" />
-    </FinanceIcon>
-  );
-}
-
 /** Delivery: what was bought goes on from the wallet to another one. */
 export function WalletForwardIcon(props: IconProps) {
   return (

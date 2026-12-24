@@ -4,7 +4,7 @@ import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
-import type { PricingCheck } from "./pricing-policy.ts";
+import type { PricingCheck } from "../tokens/pricing-check.ts";
 import type { PriceService } from "./prices.ts";
 
 /**

@@ -5,7 +5,7 @@ import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { TelegramApiError } from "../notify/telegram.ts";
 import { VaultError, VaultLockedError } from "../vault/vault.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
 /** Token checks and test sends reach Telegram: a few a minute is plenty. */

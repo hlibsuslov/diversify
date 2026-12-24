@@ -20,7 +20,7 @@ import {
 import type { App } from "../app.ts";
 import { PriceDaysStore } from "../db/price-days-store.ts";
 import { NOT_CONVERSION, type Store } from "../db/store.ts";
-import { isStable, WRAPPED_NATIVE } from "./prices.ts";
+import { isStable, WRAPPED_NATIVE } from "../chains/coins.ts";
 
 /** Gathers what the portfolio is computed from (packages/shared/src/portfolio.ts): the confirmed buys and the prices. Reads only. */
 

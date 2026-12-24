@@ -4,7 +4,7 @@ import { getBridgeOp, insertLaneApproval, lanesHashOf, policyHashOf, transitionB
 import type { Store } from "../db/store.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { LANE_QUOTE_MAX_AGE_MS, relayMoveOf } from "./bridge-relay.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { gasUsdOf, originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { laneCapRefusal } from "./lane-funder.ts";
 

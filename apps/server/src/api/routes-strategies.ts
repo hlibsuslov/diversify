@@ -59,7 +59,7 @@ import type { App } from "../app.ts";
 import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
-import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { placementToken } from "../engine/placement.ts";

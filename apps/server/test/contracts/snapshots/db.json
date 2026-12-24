@@ -1,0 +1,565 @@
+{
+ "version": 30,
+ "schema": [
+  {
+   "type": "index",
+   "name": "basket_revisions_basket",
+   "sql": "CREATE INDEX basket_revisions_basket ON basket_revisions (basket_id, id DESC)"
+  },
+  {
+   "type": "index",
+   "name": "batches_strategy",
+   "sql": "CREATE INDEX batches_strategy ON batches (strategy_id, created_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_created",
+   "sql": "CREATE INDEX bridge_ops_created ON bridge_ops (created_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_lane",
+   "sql": "CREATE INDEX bridge_ops_lane ON bridge_ops (created_at) WHERE kind = 'lane'"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_lane_payout",
+   "sql": "CREATE UNIQUE INDEX bridge_ops_lane_payout ON bridge_ops (LOWER(dest_tx_hash)) WHERE kind = 'lane' AND dest_tx_hash IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_message",
+   "sql": "CREATE UNIQUE INDEX bridge_ops_message ON bridge_ops (message_hash) WHERE message_hash IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_source_tx",
+   "sql": "CREATE UNIQUE INDEX bridge_ops_source_tx ON bridge_ops (source_tx_hash) WHERE source_tx_hash IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_state",
+   "sql": "CREATE INDEX bridge_ops_state ON bridge_ops (state, next_check_at)"
+  },
+  {
+   "type": "index",
+   "name": "bridge_ops_strategy",
+   "sql": "CREATE INDEX bridge_ops_strategy ON bridge_ops (strategy_id) WHERE strategy_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_batch",
+   "sql": "CREATE INDEX credits_batch ON credits (batch_id) WHERE batch_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_converted",
+   "sql": "CREATE UNIQUE INDEX credits_converted ON credits (converted_from) WHERE converted_from IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_deposit",
+   "sql": "CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id, IFNULL(reserved_for_lane, '')) WHERE deposit_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_open",
+   "sql": "CREATE INDEX credits_open ON credits (strategy_id) WHERE batch_id IS NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_reserved",
+   "sql": "CREATE INDEX credits_reserved ON credits (strategy_id, reserved_for) WHERE batch_id IS NULL AND reserved_for IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_returned",
+   "sql": "CREATE UNIQUE INDEX credits_returned ON credits (source_execution_id) WHERE source_execution_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "credits_transferred",
+   "sql": "CREATE UNIQUE INDEX credits_transferred ON credits (transferred_from) WHERE transferred_from IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "deposits_detected",
+   "sql": "CREATE INDEX deposits_detected ON deposits (detected_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "deposits_wallet",
+   "sql": "CREATE INDEX deposits_wallet ON deposits (wallet_id, detected_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "events_group",
+   "sql": "CREATE INDEX events_group ON events (group_key, id) WHERE group_key IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "events_level",
+   "sql": "CREATE INDEX events_level ON events (level, id)"
+  },
+  {
+   "type": "index",
+   "name": "events_type",
+   "sql": "CREATE INDEX events_type ON events (type, id)"
+  },
+  {
+   "type": "index",
+   "name": "executions_acquired",
+   "sql": "CREATE INDEX executions_acquired ON executions (strategy_id, asset_out, actual_out, usd_value) WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_batch_leg",
+   "sql": "CREATE UNIQUE INDEX executions_batch_leg ON executions (batch_id, asset_in, asset_out, kind) WHERE batch_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_cash",
+   "sql": "CREATE INDEX executions_cash ON executions (strategy_id) WHERE kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1"
+  },
+  {
+   "type": "index",
+   "name": "executions_created",
+   "sql": "CREATE INDEX executions_created ON executions (created_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "executions_deposit_strategy",
+   "sql": "CREATE UNIQUE INDEX executions_deposit_strategy ON executions (deposit_id, strategy_id, kind) WHERE deposit_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_kind",
+   "sql": "CREATE INDEX executions_kind ON executions (kind, created_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "executions_not_before",
+   "sql": "CREATE INDEX executions_not_before ON executions (not_before) WHERE not_before IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_parent_kind",
+   "sql": "CREATE UNIQUE INDEX executions_parent_kind ON executions (parent_id, kind) WHERE parent_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_status",
+   "sql": "CREATE INDEX executions_status ON executions (status, next_attempt_at)"
+  },
+  {
+   "type": "index",
+   "name": "executions_strategy",
+   "sql": "CREATE INDEX executions_strategy ON executions (strategy_id, created_at DESC) WHERE strategy_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_tx_hash",
+   "sql": "CREATE INDEX executions_tx_hash ON executions (tx_hash) WHERE tx_hash IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_unbatched",
+   "sql": "CREATE INDEX executions_unbatched ON executions (created_at DESC) WHERE batch_id IS NULL"
+  },
+  {
+   "type": "index",
+   "name": "key_funding_created",
+   "sql": "CREATE INDEX key_funding_created ON key_funding (created_at)"
+  },
+  {
+   "type": "index",
+   "name": "market_checks_dex",
+   "sql": "CREATE INDEX market_checks_dex ON market_checks (dex_at)"
+  },
+  {
+   "type": "index",
+   "name": "runs_strategy",
+   "sql": "CREATE INDEX runs_strategy ON runs (strategy_id, created_at DESC)"
+  },
+  {
+   "type": "index",
+   "name": "strategy_lanes_wallet",
+   "sql": "CREATE INDEX strategy_lanes_wallet ON strategy_lanes (wallet_id)"
+  },
+  {
+   "type": "index",
+   "name": "tokens_class",
+   "sql": "CREATE INDEX tokens_class ON tokens (asset_class, chain)"
+  },
+  {
+   "type": "index",
+   "name": "tokens_coingecko",
+   "sql": "CREATE INDEX tokens_coingecko ON tokens (coingecko_id) WHERE coingecko_id IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "tokens_favorite",
+   "sql": "CREATE INDEX tokens_favorite ON tokens (chain, address) WHERE favorite = 1"
+  },
+  {
+   "type": "index",
+   "name": "tokens_liquidity",
+   "sql": "CREATE INDEX tokens_liquidity ON tokens (chain, liquidity_usd DESC)"
+  },
+  {
+   "type": "index",
+   "name": "tokens_rank",
+   "sql": "CREATE INDEX tokens_rank ON tokens (mcap_rank) WHERE mcap_rank IS NOT NULL"
+  },
+  {
+   "type": "index",
+   "name": "tokens_symbol",
+   "sql": "CREATE INDEX tokens_symbol ON tokens (symbol COLLATE NOCASE)"
+  },
+  {
+   "type": "index",
+   "name": "wallet_leases_exclusive",
+   "sql": "CREATE UNIQUE INDEX wallet_leases_exclusive ON wallet_leases (wallet_id) WHERE released_at IS NULL AND shared = 0"
+  },
+  {
+   "type": "index",
+   "name": "wallet_leases_open",
+   "sql": "CREATE UNIQUE INDEX wallet_leases_open ON wallet_leases (strategy_id, wallet_id) WHERE released_at IS NULL"
+  },
+  {
+   "type": "index",
+   "name": "wallet_leases_wallet",
+   "sql": "CREATE INDEX wallet_leases_wallet ON wallet_leases (wallet_id)"
+  },
+  {
+   "type": "index",
+   "name": "wallets_hd",
+   "sql": "CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL"
+  },
+  {
+   "type": "table",
+   "name": "api_keys",
+   "sql": "CREATE TABLE api_keys ( id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT )"
+  },
+  {
+   "type": "table",
+   "name": "asset_status",
+   "sql": "CREATE TABLE asset_status ( chain TEXT NOT NULL, asset TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('available', 'unavailable')), reason_code TEXT, reason TEXT, error_class TEXT, failures INTEGER NOT NULL DEFAULT 0, next_check_at INTEGER NOT NULL DEFAULT 0, last_failure_at TEXT, last_success_at TEXT, updated_at TEXT NOT NULL, detail TEXT, PRIMARY KEY (chain, asset) )"
+  },
+  {
+   "type": "table",
+   "name": "basket_revisions",
+   "sql": "CREATE TABLE basket_revisions ( id INTEGER PRIMARY KEY AUTOINCREMENT, basket_id TEXT NOT NULL REFERENCES baskets(id) ON DELETE CASCADE, chain TEXT NOT NULL, at TEXT NOT NULL, items_before TEXT NOT NULL, items_after TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "baskets",
+   "sql": "CREATE TABLE baskets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "batches",
+   "sql": "CREATE TABLE batches ( id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, basket_id TEXT, total_usd REAL, plan TEXT NOT NULL, created_at TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "bridge_ops",
+   "sql": "CREATE TABLE bridge_ops ( id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('PLANNED', 'APPROVED', 'SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'REQUOTE_REQUIRED', 'DESTINATION_EXECUTION', 'SETTLED', 'DELIVERED', 'RECOVERY_REQUIRED', 'FAILED')), adapter TEXT NOT NULL, source_chain TEXT NOT NULL, dest_chain TEXT NOT NULL, source_wallet_id TEXT NOT NULL, dest_wallet_id TEXT NOT NULL, recipient TEXT NOT NULL, source_asset TEXT NOT NULL, dest_asset TEXT NOT NULL, amount TEXT NOT NULL, plan TEXT NOT NULL, plan_hash TEXT NOT NULL, received_amount TEXT, source_txs TEXT NOT NULL DEFAULT '[]', dest_txs TEXT NOT NULL DEFAULT '[]', source_tx_hash TEXT, message TEXT, attested_message TEXT, attestation TEXT, message_hash TEXT, nonce TEXT, dest_tx_hash TEXT, buy_execution_id TEXT, deadline_at TEXT, note TEXT, error TEXT, resume_state TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_check_at INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL, approved_by TEXT, approved_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , kind TEXT NOT NULL DEFAULT 'manual', strategy_id TEXT, provider TEXT, policy_hash TEXT, usd_value REAL, mode TEXT NOT NULL DEFAULT 'live')"
+  },
+  {
+   "type": "table",
+   "name": "company_shares",
+   "sql": "CREATE TABLE company_shares ( ticker TEXT PRIMARY KEY, shares REAL, as_of TEXT, checked_at INTEGER NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "credits",
+   "sql": "CREATE TABLE credits ( id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL, source_execution_id TEXT, asset TEXT NOT NULL, amount TEXT NOT NULL, note TEXT, batch_id TEXT, created_at TEXT NOT NULL , simulated INTEGER NOT NULL DEFAULT 0, reserved_for TEXT, source_batch_id TEXT, source_strategy_id TEXT, converted_from TEXT, reserved_for_lane TEXT, transferred_from TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "cursors",
+   "sql": "CREATE TABLE cursors ( wallet_id TEXT PRIMARY KEY REFERENCES wallets(id) ON DELETE CASCADE, cursor TEXT NOT NULL, updated_at TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "deposits",
+   "sql": "CREATE TABLE deposits ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, tx_hash TEXT NOT NULL, log_index INTEGER NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, from_address TEXT, block_number TEXT NOT NULL, block_time INTEGER, status TEXT NOT NULL, note TEXT, usd_value REAL, simulated INTEGER NOT NULL DEFAULT 0, detected_at TEXT NOT NULL, UNIQUE (chain, wallet_id, tx_hash, log_index) )"
+  },
+  {
+   "type": "table",
+   "name": "events",
+   "sql": "CREATE TABLE events ( id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, level TEXT NOT NULL, type TEXT NOT NULL, message TEXT NOT NULL, data TEXT , count INTEGER NOT NULL DEFAULT 1, last_ts TEXT, group_key TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "executions",
+   "sql": "CREATE TABLE executions ( id TEXT PRIMARY KEY, kind TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL, strategy_id TEXT REFERENCES strategies(id) ON DELETE SET NULL, parent_id TEXT REFERENCES executions(id) ON DELETE SET NULL, asset_in TEXT NOT NULL, asset_out TEXT, amount_in TEXT NOT NULL, expected_out TEXT, min_out TEXT, actual_out TEXT, to_address TEXT, dex TEXT, route TEXT, price_impact_bps INTEGER, usd_value REAL, params TEXT, quote TEXT, txs TEXT NOT NULL DEFAULT '[]', tx_hash TEXT, fee_native TEXT, fee_usd REAL, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL, delivery TEXT, not_before TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "hd_indexes",
+   "sql": "CREATE TABLE hd_indexes ( chain TEXT NOT NULL, hd_index INTEGER NOT NULL, PRIMARY KEY (chain, hd_index) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "key_funding",
+   "sql": "CREATE TABLE key_funding ( credit_id TEXT PRIMARY KEY, key_id TEXT NOT NULL, mode TEXT NOT NULL, usd REAL NOT NULL, created_at TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "lane_approvals",
+   "sql": "CREATE TABLE lane_approvals ( strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, lanes_hash TEXT NOT NULL, policy_hash TEXT NOT NULL, op_id TEXT NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY (strategy_id, lanes_hash, policy_hash) )"
+  },
+  {
+   "type": "table",
+   "name": "liquidity_due",
+   "sql": "CREATE TABLE liquidity_due ( chain TEXT NOT NULL, token TEXT NOT NULL, priority INTEGER NOT NULL, stock INTEGER NOT NULL DEFAULT 0, sizes TEXT NOT NULL DEFAULT '[]', missing TEXT, attempts INTEGER NOT NULL DEFAULT 0, cooldowns INTEGER NOT NULL DEFAULT 0, not_before INTEGER NOT NULL DEFAULT 0, cooldown_until INTEGER NOT NULL DEFAULT 0, queued_at INTEGER NOT NULL, PRIMARY KEY (chain, token) )"
+  },
+  {
+   "type": "table",
+   "name": "market_checks",
+   "sql": "CREATE TABLE market_checks ( chain TEXT NOT NULL, address TEXT NOT NULL, dex_at INTEGER NOT NULL, PRIMARY KEY (chain, address) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "price_days",
+   "sql": "CREATE TABLE price_days ( chain TEXT NOT NULL, address TEXT NOT NULL, day TEXT NOT NULL, price_usd REAL NOT NULL, source TEXT NOT NULL, PRIMARY KEY (chain, address, day) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "price_days_asked",
+   "sql": "CREATE TABLE price_days_asked ( chain TEXT NOT NULL, address TEXT NOT NULL, from_day TEXT NOT NULL, to_day TEXT NOT NULL, PRIMARY KEY (chain, address) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "price_witnesses",
+   "sql": "CREATE TABLE price_witnesses ( chain TEXT NOT NULL, address TEXT NOT NULL, price_usd REAL, as_of INTEGER NOT NULL, asked_at INTEGER NOT NULL, PRIMARY KEY (chain, address) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "runs",
+   "sql": "CREATE TABLE runs ( id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, status TEXT NOT NULL CHECK (status IN ('planned', 'confirmed', 'executing', 'done', 'expired', 'superseded')), plan TEXT NOT NULL, plan_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_by TEXT NOT NULL, confirmed_by TEXT, batch_id TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )"
+  },
+  {
+   "type": "table",
+   "name": "sessions",
+   "sql": "CREATE TABLE sessions ( token_hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, address TEXT NOT NULL, kind TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER, last_seen_at INTEGER, user_agent TEXT )"
+  },
+  {
+   "type": "table",
+   "name": "settings",
+   "sql": "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "sqlite_sequence",
+   "sql": "CREATE TABLE sqlite_sequence(name,seq)"
+  },
+  {
+   "type": "table",
+   "name": "strategies",
+   "sql": "CREATE TABLE strategies ( id TEXT PRIMARY KEY, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, chain TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , lifecycle TEXT NOT NULL DEFAULT 'open' CHECK (lifecycle IN ('open', 'closing', 'archived')), close_plan TEXT, closed_at TEXT, lane_transfers INTEGER NOT NULL DEFAULT 1)"
+  },
+  {
+   "type": "table",
+   "name": "strategy_lanes",
+   "sql": "CREATE TABLE strategy_lanes ( strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id), PRIMARY KEY (strategy_id, chain) )"
+  },
+  {
+   "type": "table",
+   "name": "token_logos",
+   "sql": "CREATE TABLE token_logos ( chain TEXT NOT NULL, address TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (chain, address, source) ) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "tokens",
+   "sql": "CREATE TABLE tokens ( chain TEXT NOT NULL, address TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT NOT NULL, decimals INTEGER NOT NULL, logo_url TEXT, sources TEXT NOT NULL DEFAULT '[]', verified INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL DEFAULT '[]', market TEXT, risk TEXT, liquidity_usd REAL, volume24h_usd REAL, market_cap_usd REAL, change24h REAL, risk_level TEXT, updated_at TEXT NOT NULL, asset_class TEXT NOT NULL DEFAULT 'crypto', stock TEXT, mcap_rank INTEGER, coingecko_id TEXT, quote TEXT, market_checked_at TEXT, price_usd REAL, PRIMARY KEY (chain, address) )"
+  },
+  {
+   "type": "table",
+   "name": "wallet_leases",
+   "sql": "CREATE TABLE wallet_leases ( id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE, shared INTEGER NOT NULL DEFAULT 0, leased_at TEXT NOT NULL, leased_height INTEGER, released_at TEXT )"
+  },
+  {
+   "type": "table",
+   "name": "wallets",
+   "sql": "CREATE TABLE wallets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('deposit','vault')), secret BLOB, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, key_source TEXT NOT NULL DEFAULT 'standalone', derivation_path TEXT, hd_index INTEGER, vault TEXT, UNIQUE (chain, address) )"
+  },
+  {
+   "type": "table",
+   "name": "watchlist",
+   "sql": "CREATE TABLE watchlist ( chain TEXT NOT NULL, address TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (chain, address) )"
+  }
+ ],
+ "settings": [
+  "addressBook",
+  "admins",
+  "benchmark:*:*",
+  "books:last",
+  "cooldown:*",
+  "cooldown:*:*",
+  "funds.directory",
+  "funds.triedAt",
+  "lane-waits:*",
+  "liquidity-budget",
+  "liquidity-pace:*:*:*",
+  "market.coingeckoSweptAt",
+  "market.edgarCiks",
+  "no-gas-warned:*:*",
+  "op:*",
+  "owed:*",
+  "owner.questions",
+  "planver:*",
+  "pot-wait:*",
+  "primary:*",
+  "probe:*",
+  "providers",
+  "refaction:*",
+  "refmult:*",
+  "refnext:*",
+  "refnight:*:*:*",
+  "refprice:*:*",
+  "refratio:*",
+  "refsession:*:*:*",
+  "replan:*:*",
+  "route-avoid:*:*",
+  "scan-gaps",
+  "selfcheck",
+  "settings",
+  "switch-on.pick-ups",
+  "telegram",
+  "telegram.chat",
+  "telegram.offset",
+  "telegram.summaryDay",
+  "telegram.vaultLock",
+  "tokens.ranksSyncedAt",
+  "tokens.ranksTop",
+  "tokens.sourceTries",
+  "tokens.stocksMissed",
+  "tokens.stocksRefused",
+  "tokens.stocksShort",
+  "tokens.stocksSyncedAt",
+  "tokens.stocksTriedAt",
+  "tokens.told",
+  "tradability:*:*",
+  "transferreq:*",
+  "vault",
+  "vault.passkeys",
+  "vault.seed",
+  "vault.seedBackedUp"
+ ],
+ "params": [
+  "accounts",
+  "address",
+  "apiBuy",
+  "apiSend",
+  "bridgeOpId",
+  "carries",
+  "cash",
+  "chain",
+  "chat_id",
+  "committed",
+  "committedFee",
+  "convertFor",
+  "convertVia",
+  "delivery",
+  "dex",
+  "errorCode",
+  "errorDetail",
+  "feeAllowanceUsd",
+  "feeLevel",
+  "feeReserve",
+  "feeTake",
+  "floorIn",
+  "floorOut",
+  "forced",
+  "forwardAsked",
+  "groupId",
+  "id",
+  "idempotencyKey",
+  "kind",
+  "legToken",
+  "limitHit",
+  "marketRetry",
+  "maxFeePct",
+  "maxPremiumPct",
+  "maxPriceImpactBps",
+  "note",
+  "operation",
+  "outMeasured",
+  "plannedUsd",
+  "potAmountIn",
+  "remaining",
+  "requotes",
+  "rpcWaitSince",
+  "rpcWaits",
+  "runAlone",
+  "runId",
+  "runMode",
+  "simulated",
+  "sliceUsd",
+  "slicedToken",
+  "slippageBps",
+  "smallerSlice",
+  "swapFailure",
+  "unbackedAmount",
+  "undeliveredSeen",
+  "venues",
+  "waitingFor"
+ ],
+ "plan": [
+  "action",
+  "allocationFingerprint",
+  "amount",
+  "asset",
+  "basketId",
+  "basketItems",
+  "bounds",
+  "buy",
+  "cashKeptUsd",
+  "configFingerprint",
+  "configuration",
+  "costs",
+  "credits",
+  "data",
+  "expiresAt",
+  "feeBudgetUsd",
+  "feeEstimateUsd",
+  "feeReserves",
+  "gasTopUp",
+  "held",
+  "lane",
+  "legs",
+  "maxFee",
+  "maxFeeNative",
+  "maxWaitSec",
+  "minFinalityThreshold",
+  "minReceive",
+  "minimums",
+  "mode",
+  "owed",
+  "pot",
+  "potUsd",
+  "preflight",
+  "recipient",
+  "rentWaits",
+  "reserved",
+  "setAside",
+  "short",
+  "simulated",
+  "small",
+  "strategyId",
+  "substitutes",
+  "success",
+  "target",
+  "to",
+  "totalUsd",
+  "transfers",
+  "venueHolds",
+  "view",
+  "waitForOpen",
+  "waits",
+  "walletId"
+ ]
+}

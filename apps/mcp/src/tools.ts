@@ -99,7 +99,7 @@ import {
   type ToolContext,
 } from "./toolkit.ts";
 
-export { createToolContext, type Tool, type ToolContext, type ToolOutput } from "./toolkit.ts";
+export { createToolContext, type Tool, type ToolContext } from "./toolkit.ts";
 export { ToolError } from "./toolkit.ts";
 
 /** Read-only inspection tools plus the control-scope safety tools. */

@@ -146,7 +146,7 @@ export interface ChainStable {
 /**
  * The dollar stablecoins a strategy pays with by default: the chain's USDC and USDT (the simulator's mUSD). The native
  * coin is never on this list: on a strategy's wallet it pays the network fees. Sources match the server's chain config
- * (apps/server/src/chains/evm/dexes.ts and engine/prices.ts); testnets without a verifiable stablecoin have none.
+ * (apps/server/src/chains/evm/dexes.ts and chains/coins.ts); testnets without a verifiable stablecoin have none.
  */
 export const CHAIN_STABLES: Record<ChainKey, readonly ChainStable[]> = {
   ethereum: [

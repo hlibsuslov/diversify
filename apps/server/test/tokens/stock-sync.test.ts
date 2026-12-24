@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainRegistry } from "../../src/chains/registry.ts";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
-import { EventBus } from "../../src/engine/events.ts";
+import { EventBus } from "../../src/db/events.ts";
 import { TokenCatalog } from "../../src/tokens/catalog.ts";
 import { json, mockFetch } from "./mockFetch.ts";
 

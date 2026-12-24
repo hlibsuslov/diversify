@@ -1,27 +1,18 @@
-import { type ChainKey, isLookalike } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ErrorAbout, PlacementMatch } from "@diversify/shared";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "@fastify/type-provider-zod";
-import Fastify, {
-  type FastifyBaseLogger,
-  type FastifyInstance,
-  type FastifyReply,
-  type FastifyRequest,
-  type RawReplyDefaultExpression,
-  type RawRequestDefaultExpression,
-  type RawServerDefault,
-} from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
+import { clearSessionCookie, configures, HttpError, setSessionCookie } from "./request.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
 import { registerIconRoutes } from "./routes-icons.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
@@ -43,36 +34,6 @@ import { registerProviderRoutes } from "./routes-providers.ts";
 import { registerConvertRoutes } from "./routes-convert.ts";
 import { registerSendRoutes } from "./routes-send.ts";
 import { registerCrossChainRoutes } from "./routes-crosschain.ts";
-
-declare module "fastify" {
-  interface FastifyRequest {
-    principal: Principal | null;
-  }
-}
-
-export type ZodApi = FastifyInstance<RawServerDefault, RawRequestDefaultExpression, RawReplyDefaultExpression, FastifyBaseLogger, ZodTypeProvider>;
-export class HttpError extends Error {
-  status: number;
-  code: string;
-  /** What the caller (a person or an agent) can do about it, when there is something to do. */
-  nextAction: string | null;
-  about: ErrorAbout | null;
-  /** What an ambiguous request may mean (a placement by symbol). */
-  candidates?: PlacementMatch[] | undefined;
-  constructor(status: number, code: string, message: string, nextAction: string | null = null, about: ErrorAbout | null = null) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.nextAction = nextAction;
-    this.about = about;
-  }
-}
-
-/** Nothing new is bought as a known copy of a real token, whoever asks. Selling one stays possible. */
-export function assertNotLookalike(chain: ChainKey, address: string): void {
-  if (isLookalike(chain, address))
-    throw new HttpError(400, "lookalike", `${address} is a known copy with the name of a real token, not the issuer's own`, "Pick the issuer's token.");
-}
 
 const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/auth/challenge", "/api/auth/verify", "/api/auth/logout"]);
 
@@ -155,20 +116,6 @@ const READ_POSTS: RegExp[] = [
 function oneLine(text: string, max: number): string {
   return text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?").slice(0, max);
 }
-
-/**
- * An API key below admin (read, control) sees only its own rows of these: what other keys called and moved, and the owner's settings changes
- * (which name keys, wallets and addresses), are not its business. An admin key and the owner see every row.
- */
-const OWN_ROWS_ONLY = ["owner.answer", "apikey.audit", "withdraw.apikey", "fund.apikey", "settings.audit"];
-
-export function eventVisibleTo(principal: Principal | null, event: { type: string; data: unknown }): boolean {
-  if (!OWN_ROWS_ONLY.includes(event.type) || principal?.kind !== "apikey" || configures(principal.scope)) return true;
-  return (event.data as { keyId?: unknown } | null)?.keyId === principal.keyId;
-}
-
-/** The scopes that may configure: admin and everything above it. */
-const configures = (scope: Principal["scope"]): boolean => scope === "admin" || scope === "full";
 
 /** A request that changes nothing: what every key scope may send, and what the API-key audit leaves out. */
 export function isReadRequest(method: string, path: string): boolean {
@@ -370,45 +317,4 @@ function sameOrigin(req: FastifyRequest): boolean {
   } catch {
     return false;
   }
-}
-
-export function requireAdmin(req: FastifyRequest): void {
-  if (!req.principal || !configures(req.principal.scope)) throw new HttpError(403, "forbidden", "Owner session required");
-}
-
-/** Whether this is the owner's own session (a wallet sign-in, or the local no-login mode), never an API key of any scope. */
-export function isOwner(req: FastifyRequest): boolean {
-  return req.principal !== null && req.principal.kind !== "apikey" && req.principal.scope === "admin";
-}
-
-/**
- * For the few changes that decide where money goes (a strategy's destination address and delivery policy, a manual buy paid
- * to another address). An agent's API key can configure a strategy, but only the owner can point it somewhere else.
- */
-export function requireOwner(req: FastifyRequest, what: string): void {
-  if (!isOwner(req)) throw new HttpError(403, "owner_required", `Owner session required: ${what}. An API key can't do this, whatever its scope.`);
-}
-
-/** A `full` API key, checked again in the route like every other money right. The owner has the panel's own dialog. */
-export function requireSender(req: FastifyRequest): { keyId: string; keyName: string } {
-  const p = req.principal;
-  if (p?.kind !== "apikey" || p.scope !== "full" || !p.keyId) {
-    throw new HttpError(403, "forbidden", "This needs an API key with the full scope. The owner sends from the panel (Wallets, Send).");
-  }
-  return { keyId: p.keyId, keyName: p.keyName ?? p.keyId };
-}
-
-export function setSessionCookie(app: App, reply: FastifyReply, token: string): void {
-  reply.setCookie(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: app.config.cookieSecure,
-    path: "/",
-    maxAge: app.config.sessionHours * 3600,
-  });
-}
-
-/** Removes a session cookie (the current or the former one), with the attributes it was set with. */
-export function clearSessionCookie(app: App, reply: FastifyReply, name: string): void {
-  reply.clearCookie(name, { httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/" });
 }

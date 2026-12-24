@@ -1,26 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ArrowRightLeftIcon,
-  CalendarIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  CircleAlertIcon,
-  CoinsIcon,
-  DatabaseIcon,
-  LayersIcon,
-  RotateCcwIcon,
-  SettingsIcon,
-  ShieldIcon,
-  SlidersHorizontalIcon,
-  WalletIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CircleAlertIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldLabel } from "@/components/ui/field";
 import { Progress } from "@/components/ui/progress";
 import type { Strategy } from "@diversify/shared";
 import { Switch } from "@/components/ui/switch";
 import { HelpLink } from "@/features/help/help-link";
-import { type MessageKey, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { FeeLevelField } from "./advanced-settings";
 import { baselineOf, customizedKeys, DETAIL_FIELDS, type DetailKey } from "./details-model";
@@ -33,30 +19,12 @@ import { LaneTransfersSwitch } from "./lane-switch";
 import { StepSource } from "./step-source";
 import { StepTiming } from "./step-speed";
 import { StepStocks } from "./step-stocks";
-import type { DraftErrors, StrategyDraft } from "./strategy-draft";
+import type { StrategyDraft } from "./strategy-draft";
 import { StrategyNameField, type StrategyFieldsProps } from "./strategy-fields";
 import { StrategyReview } from "./strategy-review";
+import { SECTIONS, sectionFields, sectionKeys, sectionLabel, type StrategySettingsSection } from "./strategy-sections";
 import { OPTIONAL_GROUPS, stepState, WIZARD_STEPS, wizardPosition, type StepState } from "./wizard-model";
 
-const SECTIONS = {
-  general: { label: "strategies.form.general", icon: SettingsIcon, fields: SECTION_FIELDS.name },
-  source: { label: "strategies.source.title", icon: DatabaseIcon, fields: SECTION_FIELDS.source },
-  allocation: { label: "strategies.allocation.title", icon: LayersIcon, fields: SECTION_FIELDS.allocation },
-  timing: { label: "strategies.timing.label", icon: CalendarIcon, fields: [...DETAIL_FIELDS.schedule, ...SECTION_FIELDS.stocks] },
-  destination: { label: "strategies.destination.title", icon: WalletIcon, fields: SECTION_FIELDS.destination },
-  costs: { label: "strategies.advanced.costs", icon: CoinsIcon, fields: DETAIL_FIELDS.costs },
-  batch: { label: "strategies.advanced.batch", icon: LayersIcon, fields: DETAIL_FIELDS.batch },
-  protection: { label: "strategies.advanced.protection", icon: ShieldIcon, fields: DETAIL_FIELDS.protection },
-  venue: { label: "strategies.advanced.venue", icon: ArrowRightLeftIcon, fields: DETAIL_FIELDS.venue },
-  limits: { label: "strategies.advanced.limits", icon: SlidersHorizontalIcon, fields: DETAIL_FIELDS.limits },
-} as const;
-
-type SettingsGroup = keyof typeof SECTIONS;
-/** A settings group, or the Review step a new strategy ends on (docs/design/strategy-wizard.md). */
-export type StrategySettingsSection = SettingsGroup | "review";
-const sectionKeys = Object.keys(SECTIONS) as SettingsGroup[];
-/** The fields a section edits: Review edits none. */
-export const sectionFields = (key: StrategySettingsSection): readonly (keyof StrategyDraft)[] => (key === "review" ? [] : SECTIONS[key].fields);
 const RESET_GROUP: Partial<Record<StrategySettingsSection, DetailKey>> = {
   timing: "schedule",
   destination: "delivery",
@@ -66,17 +34,6 @@ const RESET_GROUP: Partial<Record<StrategySettingsSection, DetailKey>> = {
   venue: "venue",
   limits: "limits",
 };
-
-export function firstInvalidSettingsSection(errors: DraftErrors): SettingsGroup | undefined {
-  return sectionKeys.find((key) => SECTIONS[key].fields.some((field) => Boolean(errors[field])));
-}
-
-/** A section's title. A new strategy names its first step after what it holds, the name. */
-export function sectionLabel(key: StrategySettingsSection, wizard: boolean): MessageKey {
-  if (key === "review") return "strategies.wizard.review";
-  if (key === "general" && wizard) return "strategies.wizard.name";
-  return SECTIONS[key].label;
-}
 
 type Props = StrategyFieldsProps & {
   /** The saved strategy, for the switches saved at once (not part of the draft); absent while one is being created. */

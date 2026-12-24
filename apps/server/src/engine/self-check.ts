@@ -1,6 +1,6 @@
 import { type AssetKind, type ChainKey, type Placement, TokenQuery } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import type { LiquidityWatch } from "./liquidity-watch.ts";
 import { PRIORITY } from "./liquidity-watch.ts";
 import { type PlacementDeps, previewPlacement } from "./placement.ts";

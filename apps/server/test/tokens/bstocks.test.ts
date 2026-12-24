@@ -5,7 +5,7 @@ import type { ChainKey } from "@diversify/shared";
 import type { ChainRegistry } from "../../src/chains/registry.ts";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
-import { EventBus } from "../../src/engine/events.ts";
+import { EventBus } from "../../src/db/events.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks, parseBStocks } from "../../src/tokens/providers/bstocks.ts";
 import { isTrustedIssuer, TokenCatalog } from "../../src/tokens/catalog.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";

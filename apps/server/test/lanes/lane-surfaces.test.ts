@@ -1,7 +1,7 @@
 import { diffBasket, type Strategy, type StrategyReadiness } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analytics } from "../../src/api/routes-strategies.ts";
-import { walletResiduals } from "../../src/api/residuals.ts";
+import { walletResiduals } from "../../src/engine/residuals.ts";
 import { returnRemovedLegs } from "../../src/engine/basket-edit.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile } from "../../src/engine/reconcile.ts";

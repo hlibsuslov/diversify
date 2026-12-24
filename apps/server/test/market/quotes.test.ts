@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainKey, MarketQuote } from "@diversify/shared";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
-import { EventBus } from "../../src/engine/events.ts";
+import { EventBus } from "../../src/db/events.ts";
 import { MarketDataService } from "../../src/market/service.ts";
 import type { ChainRegistry } from "../../src/chains/registry.ts";
 import { QUOTES_SWEPT_KEY, TokenCatalog } from "../../src/tokens/catalog.ts";

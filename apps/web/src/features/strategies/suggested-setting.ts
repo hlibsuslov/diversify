@@ -2,7 +2,7 @@ import { addressFamily, ChainKey, FIX_SETTINGS, FixSetting, fixSettingsOf, fixVa
 import { bpsToPct } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
-import type { StrategySettingsSection } from "./strategy-settings-panels";
+import type { StrategySettingsSection } from "./strategy-sections";
 
 /** Where each setting a suggestion may open lives in the form. Only limits: a link never prefills a wallet or a destination. */
 const PLACES = {

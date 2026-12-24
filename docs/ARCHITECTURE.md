@@ -61,6 +61,10 @@ Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter toke
 and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
 
+Imports in the server go downwards only: `api` and `notify` use `engine`; `engine` uses `tokens`, `market`, `chains`, `vault`, `db` and
+`lib`, and none of these knows `engine` or `api`. Within `api`, `http.ts` puts the routes together and decides which key may call which;
+`request.ts` holds what every route needs of a request. A test keeps it so (`apps/server/test/code-rules`).
+
 ### Inside the engine
 
 ```mermaid

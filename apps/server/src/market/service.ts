@@ -2,7 +2,7 @@ import type { ChainKey, TokenMarket } from "@diversify/shared";
 import { errorMessage } from "../chains/registry.ts";
 import { MarketStore, type TokenRef } from "../db/market-store.ts";
 import type { Store } from "../db/store.ts";
-import type { EventBus } from "../engine/events.ts";
+import type { EventBus } from "../db/events.ts";
 import { Breaker } from "../lib/backoff.ts";
 import { QUOTES_SWEPT_KEY } from "../tokens/catalog.ts";
 import { fetchCoinGeckoQuotes, type CoinGeckoOptions } from "../tokens/providers/coingecko.ts";

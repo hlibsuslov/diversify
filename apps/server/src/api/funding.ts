@@ -10,8 +10,8 @@ import { scanGaps } from "../engine/scan-gaps.ts";
 import { walletClaims } from "../engine/wallet-claims.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { modeOf } from "./convert-preview.ts";
-import { HttpError } from "./http.ts";
-import { walletResiduals } from "./residuals.ts";
+import { HttpError } from "./request.ts";
+import { walletResiduals } from "../engine/residuals.ts";
 
 /** The trading mode a request started in (read before its first await) still holds when it queues: a switch in between was not confirmed. */
 export function assertSameMode(app: App, mode: "paper" | "live"): void {
@@ -59,7 +59,7 @@ export function auditKeyFunding(
 
 /**
  * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The
- * free amount is the wallet's residual (api/residuals.ts, the same one withdrawals and bridges read), less the gas reserve of the coin.
+ * free amount is the wallet's residual (engine/residuals.ts, the same one withdrawals and bridges read), less the gas reserve of the coin.
  *
  * An asset whose deposits are still being read is `unread`, with nothing available; the others can be used. `spending` is the one
  * asset about to be used, which is refused then; null lists them all.

@@ -20,7 +20,7 @@ import { formatClock, normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { isLaneTransfer } from "./transfer-model";
-import { RouteName } from "./transfer-row";
+import { RouteName } from "./route-name";
 import { SignedAmount } from "./feed-parts";
 
 type Outcome = "arrived" | "refunded" | "not_sent" | "lost";

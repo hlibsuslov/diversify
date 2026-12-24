@@ -47,7 +47,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   denial-of-service. Every restored key must derive the address it is filed under (EVM, Solana and simulator
   chains); one mismatch refuses the whole backup and nothing is written.
 
-### Authentication and authorization (`api/http.ts`, `api/auth.ts`)
+### Authentication and authorization (`api/http.ts`, `api/request.ts`, `api/auth.ts`)
 
 - Binds to `127.0.0.1` by default; Docker publishes on loopback only. `DIVERSIFY_AUTH=none` is refused unless the host
   is loopback. A tunnel's connector arrives on loopback too, so `DIVERSIFY_TUNNEL=true` (the owner says one publishes the

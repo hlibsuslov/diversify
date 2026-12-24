@@ -23,7 +23,7 @@ import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
 import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
-import type { EventBus } from "./events.ts";
+import type { EventBus } from "../db/events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
 import { isRelayChain } from "./bridge-relay.ts";
@@ -42,7 +42,8 @@ import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
-import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
+import { isStable, STABLECOINS } from "../chains/coins.ts";
+import type { PriceService } from "./prices.ts";
 import { venueMinimum } from "./venue-minimum.ts";
 
 interface PotGroup {

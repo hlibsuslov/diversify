@@ -154,7 +154,7 @@ it.
    enabled fee tiers), and the viem chain in `chains/evm/client.ts`. Every address must be checked against the
    official source and on-chain as the comment at the top of `dexes.ts` requires. Router addresses are pinned in
    code on purpose: they move real money.
-5. **Market data and pricing**: `engine/prices.ts` (`WRAPPED_NATIVE`, `STABLECOINS`),
+5. **Market data and pricing**: `chains/coins.ts` (`WRAPPED_NATIVE`, `STABLECOINS`),
    `tokens/providers/dexscreener.ts`, `tokens/providers/coingecko.ts` (`CHAIN_BY_PLATFORM`),
    `tokens/providers/tokenLists.ts`, `tokens/icons.ts`, and `api/routes-vaults.ts` (`WRAPPED`) for vault chains.
 6. **Panel** `apps/web`: `components/common/chain-icon.tsx`, `lib/chains.ts`, `dev/mock-data.ts`.

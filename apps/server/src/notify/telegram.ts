@@ -17,7 +17,7 @@ import type { Config } from "../config.ts";
 import { getBridgeOp } from "../db/bridge-store.ts";
 import type { ExecutionRow } from "../db/store.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
-import type { EventBus } from "../engine/events.ts";
+import type { EventBus } from "../db/events.ts";
 import { mismatchKey, stuckKey, TOLD_BY_ITSELF } from "../engine/books.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { pickUpMissed, switchOn } from "../engine/switch-on.ts";

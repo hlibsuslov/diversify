@@ -5,8 +5,6 @@ import { tNow } from "@/lib/i18n";
 /** Index = JS weekday (0 is Sunday); the ids select the weekday messages. */
 export const WEEKDAY_IDS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
-export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
-
 /** "Every day at 03:00 UTC", "Every Monday at 03:00 UTC". */
 export function intervalPhrase(every: "hour" | "day" | "week", atUtc: string, weekday: number): string {
   if (every === "hour") return tNow("strategies.schedule.hourly");
