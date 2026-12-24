@@ -316,7 +316,7 @@ export class BotViews {
     const count = (sql: string) => Number((db.prepare(sql).get() as { n: number }).n);
     return {
       buys: count(
-        "SELECT COUNT(*) n FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status IN ('pending','quoted','simulated','signed','submitted')",
+        "SELECT COUNT(*) n FROM executions WHERE +kind IN ('auto_buy','manual_buy') AND status IN ('pending','quoted','simulated','signed','submitted')",
       ),
       transfers: count(
         "SELECT COUNT(*) n FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('PLANNED','REQUOTE_REQUIRED','RECOVERY_REQUIRED','DELIVERED','FAILED')",

@@ -1626,7 +1626,9 @@ export class BatchScheduler {
   private async gasTopUp(s: StrategyRow, pot: Map<string, bigint>, legs: number, fees: AssetFee[], rent = 0n): Promise<GasRefill | null> {
     const settings = this.store.getSettings();
     if (!settings.gasTopUp.enabled) return null;
-    const tokenAssets = [...pot.entries()].filter(([a]) => a !== NATIVE).sort((a, b) => (a[1] > b[1] ? -1 : 1));
+    // By value: base units of coins with different decimals say nothing of each other ($7 of an 18-decimal coin outnumbers $1000 of USDC).
+    const usdOf = (asset: string) => fees.find((f) => f.asset === asset)?.usd ?? 0;
+    const tokenAssets = [...pot.entries()].filter(([a]) => a !== NATIVE).sort((a, b) => usdOf(b[0]) - usdOf(a[0]) || (a[1] > b[1] ? -1 : 1));
     const largest = tokenAssets[0];
     if (!largest) return null; // native pots pay their own gas
     const wallet = this.store.getWallet(s.walletId)!;

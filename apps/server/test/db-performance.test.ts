@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
 import { runMaintenance } from "../src/db/maintenance.ts";
 import { Store } from "../src/db/store.ts";
+import { reconcileStrategy } from "../src/engine/reconcile.ts";
+import { unsettledBuys } from "../src/engine/settlement.ts";
 
 const NEW_INDEXES = [
   "executions_strategy",
@@ -77,7 +79,7 @@ function plansOf(fn: () => unknown): string[] {
   const original = db.prepare.bind(db);
   db.prepare = ((sql: string) => {
     const stmt = original(sql);
-    for (const method of ["get", "all", "run"] as const) {
+    for (const method of ["get", "all", "run", "iterate"] as const) {
       const f = stmt[method].bind(stmt) as (...a: unknown[]) => unknown;
       (stmt as unknown as Record<string, unknown>)[method] = (...a: unknown[]) => (seen.push({ sql, args: a }), f(...a));
     }
@@ -264,6 +266,27 @@ describe("hot queries use an index", () => {
     // buy's) whole history through an index bounded by strategy or kind alone
     expect(plans.join("\n")).toContain("executions_not_before (not_before>? AND not_before<?)");
     expect(plans.join("\n")).not.toMatch(/USING INDEX executions_(strategy|kind) \((strategy_id|kind)=\?\)$/m);
+  });
+
+  it("the few open or failed buys are found by status, never by reading every buy of their kind", () => {
+    const failed = addExecution({ status: "failed" });
+    db.prepare("UPDATE executions SET txs = ? WHERE id = ?").run(JSON.stringify([{ label: "swap", state: "expired", signed: { hash: "0x1" } }]), failed);
+    const plans = plansOf(() => (store.openBuysFrom(walletId, "USDC", "none"), unsettledBuys(store), unsettledBuys(store, walletId)));
+    expect(plans.join("\n")).toContain("executions_status (status=?)");
+    expect(plans.join("\n")).not.toContain("executions_kind");
+    expect(store.openBuysFrom(walletId, "USDC", "none")).toHaveLength(1);
+    expect(unsettledBuys(store, walletId).map((e) => e.id)).toEqual([failed]);
+  });
+
+  it("the books read a strategy's history in a fixed number of queries, however long it is", async () => {
+    const queries = () => plansOf(() => reconcileStrategy(store, strategyId)).length;
+    const before = queries();
+    for (let i = 0; i < 100; i++) {
+      const batchId = `b${i}`;
+      db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES (?, ?, '{}', ?)").run(batchId, strategyId, new Date().toISOString());
+      addExecution({ batchId });
+    }
+    expect(queries()).toBe(before);
   });
 
   it("per-token holdings of a strategy read the covering index only", () => {

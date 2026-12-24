@@ -124,10 +124,10 @@ export interface RepairResult {
 export const ACTIVE = new Set(["pending", "quoted", "simulated", "signed", "submitted", "held"]);
 const TERMINAL_UNCONFIRMED = new Set(["failed", "skipped", "cancelled"]);
 
-function audit(store: Store, e: ExecutionRow): LegAudit {
+function audit(e: Omit<ExecutionRow, "quote">, returnedCredit: string): LegAudit {
   const planned = potAmount(e);
   const unbacked = unbackedAmount(e);
-  const returned = BigInt(store.returnedCredit(e.id)?.amount ?? "0");
+  const returned = BigInt(returnedCredit);
   // Money already returned after the owner verified an expired swap: the swap stays on the record, but nothing is in doubt any more.
   const spend = spendState(e, { expiredVerified: returned > 0n });
   const held = planned - unbacked - returned;
@@ -164,6 +164,8 @@ function audit(store: Store, e: ExecutionRow): LegAudit {
     createdAt: e.createdAt,
   };
 }
+
+const returnedOf = (store: Store, e: ExecutionRow): string => store.returnedCredit(e.id)?.amount ?? "0";
 
 interface Bucket {
   deposited: bigint;
@@ -279,18 +281,11 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     else b.consumed += amount;
   }
 
-  const legs = (
-    store.db
-      .prepare("SELECT id FROM executions WHERE strategy_id = ? AND kind IN ('auto_buy', 'gas_topup') AND parent_id IS NULL ORDER BY created_at")
-      .all(strategyId) as { id: string }[]
-  )
-    .map((r) => store.getExecution(r.id)!)
-    .filter((e) => isPotFunded(e) && e.params.simulated !== true);
   const orphans: LegAudit[] = [];
   const uncertain: LegAudit[] = [];
-  const plannedByBatch = new Map<string, Map<string, bigint>>();
-  for (const e of legs) {
-    const a = audit(store, e);
+  for (const { buy: e, returned } of store.potBuys(strategyId)) {
+    if (e.params.simulated === true) continue;
+    const a = audit(e, returned);
     const b = bucket(e.assetIn);
     b.spent += BigInt(a.spent);
     b.inFlight += BigInt(a.inFlight);
@@ -299,11 +294,6 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     b.returned += BigInt(a.returned);
     if (BigInt(a.orphaned) > 0n) orphans.push(a);
     if (a.uncertain) uncertain.push(a);
-    if (e.batchId) {
-      const m = plannedByBatch.get(e.batchId) ?? new Map<string, bigint>();
-      m.set(e.assetIn, (m.get(e.assetIn) ?? 0n) + potAmount(e));
-      plannedByBatch.set(e.batchId, m);
-    }
   }
 
   // A withdrawal that took this strategy's credits and ended unconfirmed without giving them back (ADR 0006): repaired like a buy,
@@ -315,7 +305,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     const e = store.getExecution(id)!;
     const spend = spendState(e);
     const a = {
-      ...audit(store, e),
+      ...audit(e, returnedOf(store, e)),
       strategyId,
       planned: (committedOf(e) ?? committedFeeOf(e))?.amount ?? "0",
       returned: "0",
@@ -328,11 +318,9 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   }
 
   // What each batch consumed and did not hand to a buy: the stablecoin share kept as cash, worked out exactly as the batch split it.
-  const batches = store.db.prepare("SELECT id FROM batches WHERE strategy_id = ?").all(strategyId) as { id: string }[];
-  for (const { id } of batches) {
-    const batch = store.getBatch(id);
-    if (!batch || batch.plan.simulated) continue;
-    for (const [asset, amount] of batchCashKept(batch.plan, s.chain)) bucket(asset).cashKept += amount;
+  for (const plan of store.plansOfStrategy(strategyId)) {
+    if (plan.simulated) continue;
+    for (const [asset, amount] of batchCashKept(plan, s.chain)) bucket(asset).cashKept += amount;
   }
 
   let balanced = true;
@@ -390,35 +378,42 @@ function walletClaims(store: Store): Map<string, { walletId: string; asset: stri
   for (const c of credits) add(c.wallet_id, c.asset, BigInt(c.amount), true);
   for (const e of [...store.executionsByStatus([...ACTIVE] as ExecutionStatus[]), ...unsettledBuys(store)]) {
     if (!isPotFunded(e) || e.params.simulated === true) continue;
-    add(e.walletId, e.assetIn, BigInt(audit(store, e).inFlight), ACTIVE.has(e.status) && !e.txs.some((t) => t.label === "swap"));
+    add(e.walletId, e.assetIn, BigInt(audit(e, returnedOf(store, e)).inFlight), ACTIVE.has(e.status) && !e.txs.some((t) => t.label === "swap"));
   }
   return claims;
 }
 
-/** The books of every strategy, and (with `chains`) whether each wallet holds what its pots claim. */
-export async function reconcile(store: Store, chains?: ChainRegistry): Promise<ReconciliationReport> {
-  const strategies = store
-    .listStrategies()
-    .map((s) => reconcileStrategy(store, s.id))
-    .filter((r): r is StrategyReconciliation => r !== null);
+/** Whether each wallet holds what its pots claim. */
+async function checkWallets(store: Store, chains: ChainRegistry): Promise<WalletCheck[]> {
   const wallets: WalletCheck[] = [];
-  if (chains) {
-    for (const before of walletClaims(store).values()) {
-      if (before.claimed === 0n) continue;
-      const wallet = store.getWallet(before.walletId);
-      if (!wallet) continue;
-      const c = { walletId: wallet.id, chain: wallet.chain, asset: before.asset, claimed: before.claimed.toString() };
-      try {
-        const balance = await chains.get(wallet.chain).getBalance(wallet.address, before.asset);
-        // Read again after the balance: a buy that settled or a deposit credited meanwhile must not look like missing money.
-        const after = walletClaims(store).get(`${wallet.id}:${before.asset}`)?.sure ?? 0n;
-        const sure = after < before.sure ? after : before.sure;
-        wallets.push({ ...c, balance: balance.toString(), shortfall: (sure > balance ? sure - balance : 0n).toString(), error: null });
-      } catch (err) {
-        wallets.push({ ...c, balance: null, shortfall: null, error: redactSecrets(err instanceof Error ? err.message : String(err)) });
-      }
+  for (const before of walletClaims(store).values()) {
+    if (before.claimed === 0n) continue;
+    const wallet = store.getWallet(before.walletId);
+    if (!wallet) continue;
+    const c = { walletId: wallet.id, chain: wallet.chain, asset: before.asset, claimed: before.claimed.toString() };
+    try {
+      const balance = await chains.get(wallet.chain).getBalance(wallet.address, before.asset);
+      // Read again after the balance: a buy that settled or a deposit credited meanwhile must not look like missing money.
+      const after = walletClaims(store).get(`${wallet.id}:${before.asset}`)?.sure ?? 0n;
+      const sure = after < before.sure ? after : before.sure;
+      wallets.push({ ...c, balance: balance.toString(), shortfall: (sure > balance ? sure - balance : 0n).toString(), error: null });
+    } catch (err) {
+      wallets.push({ ...c, balance: null, shortfall: null, error: redactSecrets(err instanceof Error ? err.message : String(err)) });
     }
   }
+  return wallets;
+}
+
+/** The books of every strategy, and (with `chains`) whether each wallet holds what its pots claim. */
+export async function reconcile(store: Store, chains?: ChainRegistry): Promise<ReconciliationReport> {
+  const strategies: StrategyReconciliation[] = [];
+  // Each strategy is read in one synchronous go, so its own books are of one moment; between two of them the engine's other work goes on.
+  for (const s of store.listStrategies()) {
+    const r = reconcileStrategy(store, s.id);
+    if (r) strategies.push(r);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const wallets = chains ? await checkWallets(store, chains) : [];
   const balanced = strategies.every((s) => s.balanced) && wallets.every((w) => w.shortfall === null || w.shortfall === "0");
   return { generatedAt: new Date().toISOString(), strategies, wallets, balanced };
 }

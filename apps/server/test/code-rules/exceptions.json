@@ -136,7 +136,7 @@
     "apps/server/src/engine/monitor.ts runTick": 50,
     "apps/server/src/engine/monitor.ts scanWallet": 30,
     "apps/server/src/engine/monitor.ts syncStatus": 26,
-    "apps/server/src/engine/reconcile.ts reconcileStrategy": 55,
+    "apps/server/src/engine/reconcile.ts reconcileStrategy": 52,
     "apps/server/src/engine/reconcile.ts repairOrphans": 49,
     "apps/server/src/engine/scheduler.ts fitRent": 27,
     "apps/server/src/engine/scheduler.ts plan.legs.forEach((leg, i) => {": 30,
