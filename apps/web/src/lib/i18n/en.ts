@@ -1913,7 +1913,7 @@ export const en = {
       provider_down: {
         label: "Service unavailable",
         meaning: "A venue or node didn't answer. This says nothing about the token.",
-        todo: "It is tried again by itself. If it lasts, check Connections.",
+        todo: "It is tried again by itself. If it lasts, check Networks & keys.",
       },
       halted: { label: "Halted", meaning: "The issuer halted trading of this token.", todo: "Its money is kept until trading resumes." },
       restricted: { label: "Restricted", meaning: "This token can't be traded from this wallet.", todo: "Pick another issuer for it." },
@@ -3354,7 +3354,6 @@ export const en = {
     },
     connections: {
       backToBuying: "Back to Buying",
-      nav: "Connections",
       description: "Optional: your own RPC endpoints and service keys.",
       restartTitle: "Saved. Restart Diversify to apply.",
       loading: "Loading connections",
@@ -3574,7 +3573,7 @@ export const en = {
       apiKey: "API key",
       keySet: "Set",
       keyMissing: "Not set",
-      setUpKey: "Set up key in Connections",
+      setUpKey: "Set up key in Networks & keys",
       waitingForKey: "Has no effect until its key is set.",
       state: { off: "Off", on: "Allowed", onWaitingForKey: "Allowed, no key" },
     },
@@ -4527,7 +4526,7 @@ export const en = {
         s1: "Pick an RPC provider that serves the chain you need: Solana, Ethereum or BNB Smart Chain.",
         s2: "Create an account there and a new endpoint for that chain's mainnet.",
         s3: "Copy the endpoint's HTTPS URL. If it holds a key, it stays on this server.",
-        s4: "In Settings › Connections, open the chain's RPC endpoints, paste the URL and press Add.",
+        s4: "In Settings › Networks & keys, open the chain's RPC endpoints, paste the URL and press Add.",
         s5: "Press Test all, then Save. Add a second endpoint as a backup.",
       },
       serviceKeys: {
@@ -4536,7 +4535,7 @@ export const en = {
         s1: "Open the provider's developer site (links below).",
         s2: "Sign up and create an API key. A free tier is enough to start.",
         s3: "Copy the key.",
-        s4: "In Settings › Connections › Service keys, press Set up, paste the key, test it and press Save key.",
+        s4: "In Settings › Networks & keys › Service keys, press Set up, paste the key, test it and press Save key.",
         s5: "Paste only provider API keys there, never a wallet key or a recovery phrase.",
       },
       telegram: {
@@ -4552,7 +4551,7 @@ export const en = {
       aiAgents: {
         title: "Connect an AI agent",
         summary: "Let Claude or another MCP client work with Diversify.",
-        s1: "In Settings › Integrations, create an API key. Read only looks; Control and Admin can act.",
+        s1: "In Settings › Agents & API keys, press New key. Read only looks; Control and Admin can act.",
         s2: "Copy the key when it is shown: it appears only once. Keep it out of shared files.",
         s3: "Under Connect an AI client, pick the client and copy the command.",
         s4: "Run it in a terminal on the computer that runs Diversify, and type the key when asked.",
@@ -4590,7 +4589,7 @@ export const en = {
         title: "Gas reserve and Low gas",
         summary: "The coin each wallet keeps to pay network fees.",
         s1: "Each wallet keeps some of its network's coin (ETH, BNB, SOL) for fees. Strategies never spend it.",
-        s2: "Low gas shows when the wallet holds less coin than its reserve. Set the reserve per network in Settings › Trading.",
+        s2: "Low gas shows when the wallet holds less coin than its reserve. Set the reserve per network in Settings › Mode & limits.",
         s3: "The swap count is the coin balance divided by today's fee of one swap at economy speed, rounded down.",
         s4: "It is an estimate, not a promise: fees move with the network, and faster speeds cost more. When the fee can't be read, no count is shown.",
         s5: "To top up, press Receive on the wallet and send the network's coin to its address.",

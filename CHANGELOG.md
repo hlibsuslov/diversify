@@ -27,6 +27,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
 - Settings › Integrations shows these commands for six clients instead of a template with placeholders.
 
+### Changed (panel)
+
+- Settings has a sidebar (an index on phones), an Overview of where things stand and a search (`/` or Ctrl+K). Trading is now
+  Mode & limits, Buying, Cross-chain and Deposits; Integrations is Agents & API keys; Connections is Networks & keys; Security
+  is also under Settings. Limits, gas reserve, deposit rules and market data are each saved on their own and show what a
+  changed value was. A new API key is made behind "New key". Old links keep working.
+
 ### Fixed (command line)
 
 - A key or password pasted the moment the terminal asked for it could stay visible: typing is now hidden before the question shows.

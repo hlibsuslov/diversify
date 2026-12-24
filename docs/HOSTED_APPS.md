@@ -32,7 +32,7 @@ page named Business, Enterprise and Edu, other pages of theirs name Plus and Pro
 - Whatever the app reads, its maker sees: balances, strategies, history. Give `Read` if you only want to ask questions.
 - An app may act without asking you first, depending on its own settings. Count on the key's limits, not on its questions.
 
-Stop it at any time: revoke the key in *Settings › Integrations*, or stop the containers (below).
+Stop it at any time: revoke the key in *Settings › Agents & API keys*, or stop the containers (below).
 
 ## 1. Settings for all ways
 
@@ -74,7 +74,7 @@ Nothing is published: a small client of OpenAI's calls out from your machine. Op
 1. [platform.openai.com](https://platform.openai.com) → organization settings → *Tunnels*: create a tunnel, linked to your organization **and** your ChatGPT
    workspace. Copy its id.
 2. Make a restricted API key with *Tunnels: Read + Use*.
-3. In diversify: *Settings › Integrations › Apps on the internet › Create a key*.
+3. In diversify: *Settings › Agents & API keys › Apps on the internet › Create a key*.
 4. Both secrets as files only the tunnel's user can read:
 
    ```sh

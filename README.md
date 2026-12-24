@@ -144,14 +144,14 @@ the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself;
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/settings-dark.png">
         <img alt="Trading settings: paper or live mode, spending limits and gas reserve" src="docs/media/framed/settings.png">
       </picture>
-      <p align="center"><sub><b>Settings</b>: trading mode, limits and gas reserve</sub></p>
+      <p align="center"><sub><b>Settings › Mode &amp; limits</b>: trading mode, limits and gas reserve</sub></p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/integrations-dark.png">
-        <img alt="Integrations settings: Telegram, AI agents over MCP and API keys" src="docs/media/framed/integrations.png">
+        <img alt="Agents and API keys: the keys, their shared limits and connecting an AI client" src="docs/media/framed/integrations.png">
       </picture>
-      <p align="center"><sub><b>Integrations</b>: Telegram, AI agents and API keys</sub></p>
+      <p align="center"><sub><b>Agents &amp; API keys</b>: keys, their limits and AI clients</sub></p>
     </td>
   </tr>
 </table>

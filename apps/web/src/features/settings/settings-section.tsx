@@ -31,6 +31,7 @@
  * - Don't promise what the engine does not guarantee ("used only when…", not "always picks the best").
  * - Every string through i18n (en + uk); addresses, tickers and env names stay as they are, in `font-mono`.
  */
+import { formatClock } from "@/lib/format";
 import { useEffect, useId, useRef, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { Link, useLocation } from "react-router";
 import { CheckIcon, ChevronLeftIcon } from "lucide-react";
@@ -252,7 +253,8 @@ export function SettingsRow({
         className,
       )}
     >
-      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : "basis-56")}>
+      {/* A changed row gives some of the label's width to "Was …", so the field stays where it is. */}
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : was !== undefined ? "basis-40" : "basis-56")}>
         {htmlFor ? (
           <label htmlFor={htmlFor} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
             {label}
@@ -316,18 +318,17 @@ export function SettingsSaveBar({
     <section
       className={cn(
         FOOT,
-        "sticky bottom-20 z-20 flex-wrap justify-between gap-x-4 gap-y-2 bg-[color-mix(in_srgb,var(--primary)_9%,var(--card))] py-3 md:bottom-0",
+        "sticky bottom-20 z-20 flex-wrap justify-between gap-x-3 gap-y-1.5 bg-[color-mix(in_srgb,var(--primary)_9%,var(--card))] py-2.5 sm:gap-x-4 sm:py-3 md:bottom-0",
       )}
       aria-label={t("settings.form.unsaved")}
     >
-      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-          {scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}
-        </p>
-        {children && <p className="pl-3.5 text-xs text-muted-foreground">{children}</p>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-end">
+      {/* A phone has one row for the words and the buttons, so the bar that sticks above the tab bar hides little. */}
+      <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+        <span className={cn("truncate", scope && "max-sm:hidden")}>{scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}</span>
+        {scope && <span className="truncate sm:hidden">{t("settings.form.unsaved")}</span>}
+      </p>
+      <div className="flex shrink-0 items-center gap-2">
         <Button variant="ghost" size="lg" disabled={pending} onClick={onDiscard}>
           {t("settings.form.discard")}
         </Button>
@@ -335,6 +336,7 @@ export function SettingsSaveBar({
           {t("settings.form.save")}
         </Button>
       </div>
+      {children && <p className="w-full text-xs text-muted-foreground sm:-mt-1.5 sm:pl-3.5">{children}</p>}
     </section>
   );
 }
@@ -343,7 +345,8 @@ export function SettingsSaveBar({
 const FOOT =
   "settings-flat flex items-center rounded-2xl px-4 shadow-xs ring-1 ring-foreground/10 sm:px-5 in-data-card:rounded-none in-data-card:shadow-none in-data-card:ring-0 in-data-card:border-t in-data-card:border-border/70";
 
-const formatTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** In the panel's own clock (24 hours, the chosen language), like every other time on screen. */
+const formatTime = (at: number) => formatClock(new Date(at).toISOString());
 
 /** After a failed validation, put focus on the first field marked invalid (once React has rendered the errors). */
 export function focusFirstInvalid(root: ParentNode = document) {

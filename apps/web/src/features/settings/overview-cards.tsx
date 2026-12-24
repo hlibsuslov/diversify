@@ -43,11 +43,12 @@ function StatusCard<T>({ page, source, tone, lines }: { page: SettingsPageId; so
       ) : source.state === "error" ? (
         <span className="text-sm text-muted-foreground">{t("settings.shell.tone.unchecked")}</span>
       ) : (
-        <span className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-sm">
+        <span className="flex flex-col gap-1.5 text-sm">
           {lines(source.data).map(([label, value]) => (
-            <span key={label} className="contents">
-              <span className="text-muted-foreground">{label}</span>
-              <span className="min-w-0 truncate text-right font-medium tabular-nums">{value}</span>
+            // The value is what the line is for: a long name gives way before it does.
+            <span key={label} className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 truncate text-muted-foreground">{label}</span>
+              <span className="max-w-[70%] shrink-0 truncate text-right font-medium tabular-nums">{value}</span>
             </span>
           ))}
         </span>
@@ -63,7 +64,7 @@ export function OverviewCards({ input, tones, className }: { input: StatusInput;
   const onOff = (on: boolean) => t(on ? "settings.shell.stop.on" : "settings.shell.stop.off");
   const tg = { active: "tgActive", off: "tgOff", waiting_for_start: "tgWaiting", error: "tgError" } as const;
   return (
-    <div className={cn("grid gap-4 sm:grid-cols-2", className)}>
+    <div className={cn("grid gap-4 xl:grid-cols-2", className)}>
       <StatusCard
         page="trading"
         source={input.settings}

@@ -2,7 +2,7 @@
 // (1440x900 viewport, device scale 2). Frame them afterwards with `py -3 scripts/frame-screenshots.py`.
 //
 //   pnpm --filter @diversify/web dev:mock                      # in one terminal
-//   node apps/web/scripts/capture-screens.mjs [base-url]       # default http://localhost:5173
+//   node apps/web/scripts/capture-screens.mjs [base-url] [name…]   # default http://localhost:5173, every shot
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "@playwright/test";
@@ -27,7 +27,7 @@ const SHOTS = [
     open: (page) => page.locator("main button[aria-expanded=false]").filter({ hasText: "15 USDC deposit" }).first().click(),
   },
   { name: "wallets", path: "/wallets" },
-  { name: "settings", path: "/settings" },
+  { name: "settings", path: "/settings/trading" },
   { name: "integrations", path: "/settings/integrations" },
 ];
 
@@ -51,8 +51,9 @@ async function settle(page) {
 
 const browser = await chromium.launch();
 await mkdir(OUT, { recursive: true });
+const only = process.argv.slice(3);
 for (const theme of ["light", "dark"]) {
-  for (const shot of SHOTS) {
+  for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     // A fresh context per shot: the mock starts over on every load, so each page shows the seeded data.
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme });
     await context.addInitScript((t) => {
