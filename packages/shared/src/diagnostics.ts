@@ -309,6 +309,14 @@ export const StrategyReadiness = z.object({
 });
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
 
+/** What would refuse this caller's next buy or send although it has the right to it, and who can change that. */
+export const WhoamiBlocker = z.object({
+  code: z.enum(["vault_not_set_up", "vault_locked", "kill_switch", "live_off_on_server", "buy_limit_used", "send_limit_used"]),
+  message: z.string(),
+  nextAction: z.string(),
+});
+export type WhoamiBlocker = z.infer<typeof WhoamiBlocker>;
+
 /**
  * What the caller may do, so an agent can tell before it asks. `transfer` and `withdraw` (anywhere, any amount) are the owner's
  * session's alone; `send` is a full key's bounded right (ADR 0009), and no existing key is ever granted it by an upgrade.
@@ -341,6 +349,8 @@ export const Whoami = z.object({
   vaultUnlocked: z.boolean(),
   tradingMode: z.enum(["paper", "live"]),
   killSwitch: z.boolean(),
+  /** Empty when nothing is in the way, for a caller that can't trade, and from a server older than it. */
+  blockers: z.array(WhoamiBlocker).default([]),
 });
 export type Whoami = z.infer<typeof Whoami>;
 

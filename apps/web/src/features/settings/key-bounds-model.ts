@@ -1,4 +1,4 @@
-import { type KeyBounds, type KeyBoundsInput, NO_KEY_BOUNDS } from "@diversify/shared";
+import { type KeyBounds, type KeyBoundsInput, NO_KEY_BOUNDS, type Settings } from "@diversify/shared";
 import { normalizeDecimal } from "@/lib/format";
 import type { ApiKeyScope } from "@/lib/types";
 
@@ -53,5 +53,18 @@ export function changeOf(draft: BoundsDraft, before: KeyBounds = NO_KEY_BOUNDS, 
 
 /** Which bounds mean something for a key of this scope: one that can't buy or send has no limit for it. */
 export const boundsFor = (scope: ApiKeyScope) => ({ strategies: scope !== "read", buy: scope === "admin" || scope === "full", send: scope === "full" });
+
+/** A key given by a code starts with limits of its own as high as the shared ones: each agent has its own count, and one number to lower. */
+export const sharedAsOwn = (s: Pick<Settings, "keyBuys" | "keySends">): BoundsDraft => ({
+  ...NO_BOUNDS_DRAFT,
+  buy: String(s.keyBuys.dailyUsd),
+  send: String(s.keySends.dailyUsd),
+});
+
+/** As `changeOf` for a new key, without the bounds that mean nothing for its scope. */
+export function chosenBounds(draft: BoundsDraft, scope: ApiKeyScope): ReturnType<typeof changeOf> {
+  const means = boundsFor(scope);
+  return changeOf({ ...draft, ...(!means.strategies && { strategies: null }), ...(!means.buy && { buy: "" }), ...(!means.send && { send: "" }) });
+}
 
 export const isExpired = (b: KeyBounds, now = Date.now()): boolean => b.expiresAt !== null && !(Date.parse(b.expiresAt) > now);

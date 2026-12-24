@@ -21,12 +21,16 @@ Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `r
 ## Setup
 
 1. Make sure the engine is running, and put the `diversify` command on your `PATH` once, in the repository: `ln -s "$PWD/bin/diversify" ~/.local/bin/diversify`. It runs with Node 24 or newer (after `pnpm install`, no build step), or inside the engine's container.
-2. In the admin panel open **Settings > API keys** and create a key. Copy the secret when it is shown: it is displayed once. The panel offers `full`; pick a narrower scope for a client that needs less:
+2. `diversify agent setup <client>`: `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `gemini`. It shows a code and a link to the panel; compare the code there, choose the access and approve. Nobody copies a key. It asks for `full` unless `--access` says less:
    - `read`: every read tool, quotes, previews and token analysis.
    - `control`: also enable or disable strategies, and the emergency stop (only the owner turns it off).
    - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now. What keys spend on buying and funding strategies stays within the daily limit you set next to the keys.
-   - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within its own daily limit ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have.
-3. `diversify mcp add <client>`: `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `gemini`. It asks for the key once, hidden. Claude Code is connected at once (in this folder; `--scope user`: in every project); for the others it prints what to paste and into which file. Restart the client and ask it to run `get_overview`.
+   - `full`: also send a wallet's free balance, as it is or converted, to your own wallets or the address book, within its own daily limit ([ADR 0009](../../docs/adr/0009-full-api-key-scope.md)). Existing keys keep the scope they have. A `full` key takes the master password.
+3. Claude Code is connected at once, in every project, and gets the guide as a skill; for the others it prints what to paste and into which file. It also prints the rule that lets Claude Code use the tools without asking each time; adding it is your choice. Restart the client and ask it to run `get_overview`.
+
+Step by step instead: `diversify connect` (the key only), `diversify mcp add <client>` (the key and the tools), `diversify login --key` (a key made in **Settings > API keys** and typed in).
+
+**From an agent's shell**, where nobody types: `diversify connect --json` prints the code and the link at once and waits 50 seconds. Not approved yet is exit code 75: run it again, the code stays the same for ten minutes. What stands in the way of a buy (a locked vault, the emergency stop, a used-up limit) is in `diversify status` and `get_permissions`.
 
 The client's settings then hold a command and no key: the key is in `~/.config/diversify`, in a file only you can read, saved as a profile under the
 client's name (`--profile` names it otherwise). Give every client a key of its own. After Node itself has moved (an upgrade with nvm or Homebrew), run
@@ -93,11 +97,7 @@ owner's rights for 12 hours, money included: **so does every program and agent w
 only a key.
 
 **An AI agent with a shell** can work through the same commands instead of the MCP server. Give it a key in `DIVERSIFY_API_KEY` and have it
-read `diversify guide`, or install the guide as a skill:
-
-```sh
-mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
-```
+read `diversify guide`; `diversify agent setup claude-code` installs the guide as a skill.
 
 It takes `--json`, `--pick` for the fields it needs, `watch --jsonl` for a stream of changes and `--wait` for the end of what it started.
 

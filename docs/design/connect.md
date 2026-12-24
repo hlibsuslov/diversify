@@ -1,6 +1,6 @@
 # Connect: reaching the engine from a terminal, an agent or another machine
 
-Status: **steps 1, 2, 3, 5 and 6 are built, 2026-12-24**; step 4 (pairing) waits for the owner's yes; "Later" waits for the decisions at the
+Status: **steps 1 to 6 are built, 2026-12-24** (step 4 after the owner's yes, as changed by [agent-access.md](agent-access.md)); "Later" waits for the decisions at the
 end. What was built otherwise than written, and what was checked, is under [As built](#as-built). It replaces the plan part of [tunnels.md](tunnels.md) for everything but hosted clients and the phone
 (see [What happens to tunnels.md](#what-happens-to-tunnelsmd)). The money rules of `AGENTS.md`, the key scopes (ADR 0009) and bounds
 (ADR 0020) are not touched by any step.
@@ -457,6 +457,9 @@ No decision needed for the commands; the code field arrives with step 4.
 - An unusual `DIVERSIFY_CONFIG_DIR` or `XDG_CONFIG_HOME` goes into the entry, or the client would not find the key.
 - In a container there is no `claude` to run, so `mcp add claude-code` prints the line instead.
 - The panel lists the clients in a select: six do not fit a row on a phone.
+- Step 4: the option is `--access` (`--scope` is Claude Code's own), and `full` is what is asked for by default. The request outlives the command
+  (`pending.json`); without a terminal the wait is 50 seconds and ends with exit code 75. The key's own daily limits are filled in with the shared
+  ones, to be lowered. A code typed on the wrong page of the panel is taken to the right one.
 
 Checked by hand on Linux: `claude mcp add` and `claude mcp list` ("Connected"); a real `sshd` with the printed `authorized_keys` line, where a request for
 another command still got the MCP server; the launcher against a container with a read-only root and no capabilities, whose new volume belonged to `node`
@@ -496,7 +499,7 @@ default changes: the engine still binds `127.0.0.1`, MCP over HTTP is still off 
 
 | # | Question | Recommendation | Until answered |
 |---|---|---|---|
-| A | May a client get its API key by pairing (a code in the terminal, approved in the panel with scope and bounds), on today's loopback listener? It adds a second way for a key to come into being. No money rule changes: only the owner approves, `full` takes the master password, bounds apply. tunnels.md had put pairing behind your approval, so it is asked. | Yes, with the password for `full` only, as key creation today. Say if every scope should take it. | Steps 1, 2, 3, 5 are built; a key is made in the panel and typed once into `diversify login --key --profile <name>`. |
+| A | May a client get its API key by pairing (a code in the terminal, approved in the panel with scope and bounds), on today's loopback listener? It adds a second way for a key to come into being. No money rule changes: only the owner approves, `full` takes the master password, bounds apply. tunnels.md had put pairing behind your approval, so it is asked. | Yes, with the password for `full` only, as key creation today. Say if every scope should take it. | **Answered 2026-12-24: yes.** Built, the password for `full` only. |
 | 1 | May MCP be reached from outside the home network (`agent-platform.md`, decision 3)? | Only the MCP endpoint, only through a path whose TLS ends on the box, keys up to `control`, bounded and with an end. First try the three answers that need no endpoint. | Nothing listens beyond loopback. `--max-scope` may be built. |
 | 2 | Publish the client to npm and the MCP registry? | Yes, after steps 1 to 4 have been used for a while; an account with 2FA and provenance. | The launcher from the checkout. |
 | 3 | The panel on a phone through a private network (tunnels.md, phase 3)? | Yes, Tailscale Serve as tunnels.md says; never a public tunnel for the panel. | Telegram; the loopback panel. |

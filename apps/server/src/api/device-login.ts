@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import type { DeviceLoginRequest, DeviceLoginStarted } from "@diversify/shared";
+import type { ApiKeyScope, DeviceGrant, DeviceLoginRequest, DeviceLoginStarted, KeyBounds } from "@diversify/shared";
 import { dropFromBusiest, network, sha256, type Principal } from "./auth.ts";
 
 const TTL_MS = 10 * 60_000;
@@ -9,7 +9,17 @@ const INTERVAL_S = 2;
 /** No vowels (no words) and nothing that looks like something else when read off a screen. */
 const LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
-interface Pending {
+/** The key the owner chose to give, whatever was asked for. */
+export interface GrantedKey {
+  name: string;
+  scope: ApiKeyScope;
+  bounds: KeyBounds;
+}
+interface Asks {
+  grant: DeviceGrant;
+  scope?: ApiKeyScope | undefined;
+}
+interface Pending extends Asks {
   userCode: string;
   name: string;
   ip: string;
@@ -18,20 +28,26 @@ interface Pending {
   expires: number;
   /** The owner who confirmed it. */
   by: Principal | null;
+  key: GrantedKey | null;
 }
+type Taken =
+  | { status: "pending" | "expired" }
+  /** `key` for a terminal that asked for one, else it gets a session. */
+  | { status: "approved"; by: Principal; name: string; key: GrantedKey | null };
 
 const letters = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
 
 /**
  * Signing in a terminal (the flow of RFC 8628): the terminal shows a short code, the owner types it in the panel and confirms with
- * the master password, and the terminal gets an owner session of its own. The terminal never sees the wallet or the password.
+ * the master password, and the terminal gets an owner session of its own, or the API key it asked for. It never sees the wallet or the
+ * password.
  * In memory only: a restart forgets what was pending, and the terminal asks again.
  */
 export class DeviceLogins {
-  /** By the hash of the terminal's secret; the short code alone gets nobody a session. */
+  /** By the hash of the terminal's secret; the short code alone gets nobody anything. */
   private pending = new Map<string, Pending>();
 
-  start(name: string, ip: string): DeviceLoginStarted {
+  start(name: string, ip: string, asks: Asks = { grant: "session" }): DeviceLoginStarted {
     this.forgetExpired();
     if (this.pending.size >= MAX_PENDING) dropFromBusiest(this.pending);
     const deviceCode = randomBytes(32).toString("base64url");
@@ -42,6 +58,8 @@ export class DeviceLogins {
     // It stands in the question the owner answers, so it can only be a name: no spaces or quotes to write a sentence with.
     const clean = name.replace(/[^\p{L}\p{N}@._-]/gu, "").slice(0, 40);
     this.pending.set(sha256(deviceCode), {
+      grant: asks.grant,
+      scope: asks.scope,
       userCode,
       name: clean || "a terminal",
       ip,
@@ -49,6 +67,7 @@ export class DeviceLogins {
       startedAt: now,
       expires: now + TTL_MS,
       by: null,
+      key: null,
     });
     return {
       deviceCode,
@@ -61,13 +80,16 @@ export class DeviceLogins {
   /** What the owner is about to let in, or null when the code is unknown, expired or answered. */
   request(userCode: string): DeviceLoginRequest | null {
     const p = this.find(userCode);
-    return p && p.by === null ? { name: p.name, ip: p.ip, startedAt: new Date(p.startedAt).toISOString() } : null;
+    if (!p || p.by !== null) return null;
+    return { name: p.name, ip: p.ip, startedAt: new Date(p.startedAt).toISOString(), grant: p.grant, ...(p.scope && { scope: p.scope }) };
   }
 
-  approve(userCode: string, by: Principal): boolean {
+  /** False when there is nothing (any more) to confirm, or when it asked for the other kind of access. */
+  approve(userCode: string, by: Principal, key: GrantedKey | null = null): boolean {
     const p = this.find(userCode);
-    if (!p || p.by !== null) return false;
+    if (!p || p.by !== null || (p.grant === "key") !== (key !== null)) return false;
     p.by = by;
+    p.key = key;
     return true;
   }
 
@@ -79,14 +101,14 @@ export class DeviceLogins {
   }
 
   /** The terminal's question. An answer is given once. */
-  take(deviceCode: string): { status: "pending" | "expired" } | { status: "approved"; by: Principal; name: string } {
+  take(deviceCode: string): Taken {
     this.forgetExpired();
     const key = sha256(deviceCode);
     const p = this.pending.get(key);
     if (!p) return { status: "expired" };
     if (p.by === null) return { status: "pending" };
     this.pending.delete(key);
-    return { status: "approved", by: p.by, name: p.name };
+    return { status: "approved", by: p.by, name: p.name, key: p.key };
   }
 
   private find(userCode: string): Pending | undefined {

@@ -401,15 +401,26 @@ let mockSessions: AuthSession[] = [
   expiresAt: hoursFromNow(12 + (start as number)),
   current: i === 0,
 }));
-/** A terminal waits with this code. */
-const MOCK_TERMINAL = "BCDF-GHJK";
-const isMockTerminal = (code: unknown) => String(code).replace(/[\s-]/g, "").toUpperCase() === MOCK_TERMINAL.replace("-", "");
+/** A terminal waits to sign in with the first code, an agent for a key with the second. */
+const MOCK_TERMINAL = "BCDFGHJK";
+const MOCK_AGENT = "KLMNPQRS";
+const typedCode = (code: unknown) => String(code).replace(/[\s-]/g, "").toUpperCase();
 route("POST", "/auth/device/lookup", ({ body }) => {
-  if (!isMockTerminal(body.userCode)) throw new MockHttpError(404, "unknown_code", "That code is wrong or has expired: run diversify login again");
-  return { name: "owner@laptop", ip: "192.168.1.20", startedAt: new Date().toISOString() };
+  const code = typedCode(body.userCode);
+  const about = { ip: "192.168.1.20", startedAt: new Date(Date.now() - 60_000).toISOString() };
+  if (code === MOCK_AGENT) return { name: "claude-code@laptop", ...about, grant: "key", scope: "full" };
+  if (code !== MOCK_TERMINAL) throw new MockHttpError(404, "unknown_code", "That code is wrong or has expired: run the command in the terminal again");
+  return { name: "owner@laptop", ...about, grant: "session" };
 });
 route("POST", "/auth/device/approve", ({ body }) => {
+  if (body.key?.scope === "full" && !body.password)
+    throw new MockHttpError(400, "password_required", "Enter the master password to give a terminal a full API key");
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
+  if (body.key) {
+    const { name, scope, bounds } = body.key;
+    db.apiKeys.unshift({ id: seed.newId("k"), name, scope, createdAt: hoursFromNow(0), lastUsedAt: null, bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}) });
+    return { ok: true };
+  }
   mockSessions = [
     ...mockSessions,
     {

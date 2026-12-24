@@ -160,6 +160,9 @@ const simulatorNote = (wallets: readonly z.infer<typeof Wallet>[]): string => {
   return count ? `\n${count} simulator wallet(s) left out: no real money goes there. list_wallets shows them, simulate_deposit tries them.` : "";
 };
 
+/** What is in the way although the right is there, for the owner to change. */
+const blockersText = (blockers: Whoami["blockers"]): string => blockers.map((b) => ` In the way: ${safeText(`${b.message} ${b.nextAction}`, 400)}`).join("");
+
 /** What the owner holds this one key to (ADR 0020), beside its scope and the limits all keys share. */
 function boundsText(b: Whoami["bounds"]): string {
   if (!b) return "";
@@ -193,7 +196,7 @@ function readTools(): Tool[] {
       name: "get_permissions",
       title: "What this connection may do",
       description:
-        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade (within the owner's daily limit for buying by keys, with what is left of it), send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). `bounds`, when the owner set any: the only strategies this key may change or run (one it creates joins them), its own daily limits on top of the shared ones (scheduled buys of its strategies are not counted), and when it ends. A key held to strategies also changes no settings, tokens or benchmarks, adds no wallets, and uses free money only from wallets that its strategies alone have ever had. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
+        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade (within the owner's daily limit for buying by keys, with what is left of it), send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). `bounds`, when the owner set any: the only strategies this key may change or run (one it creates joins them), its own daily limits on top of the shared ones (scheduled buys of its strategies are not counted), and when it ends. A key held to strategies also changes no settings, tokens or benchmarks, adds no wallets, and uses free money only from wallets that its strategies alone have ever had. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop. `blockers` is what would refuse a buy or a send right now although you have the right to it, each with who can change it: tell the owner before you plan a buy.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api, onScope }) {
@@ -208,7 +211,7 @@ function readTools(): Tool[] {
         const buys = w.buyLimit
           ? ` May still spend ${usd(w.buyLimit.remainingUsd)} of ${usd(w.buyLimit.dailyUsd)} on buying and funding strategies in 24 hours.`
           : "";
-        return { text: `Connected as ${who}. ${allowed}.${buys}${limit}${boundsText(w.bounds)} ${state}`, data: w };
+        return { text: `Connected as ${who}. ${allowed}.${buys}${limit}${boundsText(w.bounds)} ${state}${blockersText(w.blockers)}`, data: w };
       },
     }),
 

@@ -33,10 +33,10 @@ test("integrations: no keys — not set up, and the next step is a key", async (
 
 test("integrations: one command per client with nothing to fill in, and templates that never hold a key", async ({ page }) => {
   await page.goto("/settings/integrations");
-  await expect(template(page, "Claude Code")).toHaveText("diversify mcp add claude-code");
+  await expect(template(page, "Claude Code")).toHaveText("diversify agent setup claude-code");
   await page.getByRole("combobox", { name: t("settings.mcp.client") }).click();
   await page.getByRole("option", { name: "Cursor" }).click();
-  await expect(template(page, "Cursor")).toHaveText("diversify mcp add cursor");
+  await expect(template(page, "Cursor")).toHaveText("diversify agent setup cursor");
 
   await page.getByText(t("settings.mcp.elsewhere")).click();
   await expect(page.getByLabel(t("settings.mcp.elsewhereLabel", { client: "Cursor" }))).toContainText("diversify mcp config cursor --via-ssh ");
@@ -222,4 +222,55 @@ test("integrations: a key's own limits are set when it is made, shown in the lis
   await confirm.getByRole("button", { name: t("settings.form.save") }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(row).not.toContainText("$20.00");
+});
+
+test("integrations: an agent's code gives it a key: who asks, full access as asked, its limits, one approval", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/40[14]/);
+  await page.goto("/settings/integrations#connect=KLMN-PQRS");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(t("settings.connect.title", { name: "claude-code@laptop" }));
+  await expect(dialog).toContainText("KLMN-PQRS");
+  await expect(dialog).toContainText("192.168.1.20");
+  // The link is used up: reloading asks nothing again.
+  await expect(page).not.toHaveURL(/KLMN/);
+  await expect(dialog.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog).toContainText(t("settings.connect.paper"));
+  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$500.00" }));
+  await dialog.getByText(t("settings.connect.limits")).click();
+  await dialog.getByLabel(t("settings.keys.ownBuy")).fill("50");
+  const approve = dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true });
+  await expect(approve).toBeDisabled();
+  const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  await password.fill("wrong");
+  await approve.click();
+  await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await password.fill("Correct-Horse-Battery-9");
+  await approve.click();
+  await expect(dialog).toBeHidden();
+  const row = keysTable(page).getByRole("row").filter({ hasText: "claude-code@laptop" });
+  await expect(row).toContainText(t("settings.keys.scopeFull"));
+  await expect(row).toContainText("$50");
+});
+
+test("integrations: a code typed on the wrong page goes to the right one; less access takes no password", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/404/);
+  await page.goto("/settings/account");
+  const typed = (label: string, code: string) => page.getByLabel(label).fill(code);
+  await typed(t("settings.terminal.code"), "klmnpqrs");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("claude-code@laptop");
+  await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await expect(dialog.getByLabel(t("auth.vault.masterPassword"))).toHaveCount(0);
+  await dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(keysTable(page)).toContainText("claude-code@laptop");
+
+  await typed(t("settings.connect.code"), "ZZZZ-ZZZZ");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(t("settings.connect.unknownCode"))).toBeVisible();
+  await typed(t("settings.connect.code"), "BCDF-GHJK");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/settings\/account/);
+  await expect(page.getByLabel(t("settings.terminal.code"))).toHaveValue("BCDF-GHJK");
 });

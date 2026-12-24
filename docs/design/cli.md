@@ -32,6 +32,7 @@ reconcile, offline kill).
 | How | Rights | Kept |
 |---|---|---|
 | `login`, in the panel | everything the owner can do | an owner session of 12 hours, a row of its own in Settings > Account |
+| `connect` | what the owner approved for the key, never more | the key |
 | `login --key`, or `DIVERSIFY_API_KEY` | what the key's scope allows, never more | the key |
 
 `diversify mcp serve --profile <name>` works with a key saved this way, and only a key: a profile that holds the owner's sign-in is refused, and
@@ -39,6 +40,9 @@ without a profile the last sign-in is never used instead ([connect.md](connect.m
 
 - In the panel: the terminal shows a code and a link; the owner, signed in there, compares the code and confirms with the master password
   (`apps/server/src/api/device-login.ts`, in the manner of RFC 8628). The terminal never sees the password or a wallet's signature.
+- `connect` is the same exchange for an API key: the owner chooses its access and limits in the approval, and only a `full` key takes the password. The
+  request is kept in `pending.json` beside the credentials (0600), so a command that was stopped goes on with the same code. Without a terminal it waits
+  50 seconds and ends with 75 (not approved yet). `agent setup <client>` adds the MCP entry and the skill ([agent-access.md](agent-access.md)).
 - **An API key of any scope still can't turn on live trading, move money between chains, or do anything else that is the owner's.** The server
   decides that, not the CLI; the CLI only leaves such commands out of the menu.
 - An open vault is not a sign-in. It means nobody is asked for the master password; who may ask the engine for anything is still checked,

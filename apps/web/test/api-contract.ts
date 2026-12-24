@@ -231,7 +231,10 @@ export const ROUTES: Record<string, RouteContract> = {
   "POST /auth/device/lookup": {
     declared: "DeviceLoginRequest",
     schema: DeviceLoginRequest,
-    samples: () => [{ path: "/auth/device/lookup", body: { userCode: "BCDF-GHJK" } }],
+    samples: () => [
+      { path: "/auth/device/lookup", body: { userCode: "BCDF-GHJK" } },
+      { path: "/auth/device/lookup", body: { userCode: "KLMN-PQRS" } },
+    ],
   },
   "POST /auth/device/approve": {
     declared: "Ok",

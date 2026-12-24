@@ -72,7 +72,7 @@ describe("setup templates", () => {
   });
 
   it("the command itself has nothing to fill in", () => {
-    for (const client of MCP_CLIENTS) expect(mcpCommands(client).here).toBe(`diversify mcp add ${client}`);
+    for (const client of MCP_CLIENTS) expect(mcpCommands(client).here).toBe(`diversify agent setup ${client}`);
   });
 
   it("gives Claude Desktop valid JSON with the server entry", () => {

@@ -35,9 +35,9 @@ export const KEY_PLACEHOLDER = "<your key>";
 export const PATH_PLACEHOLDER = "/path/to/diversify/apps/mcp/src/main.ts";
 export const HOST_PLACEHOLDER = "me@this-computer";
 
-/** What connects a client: `add` on this computer, `config` prints the entry for one that runs on another. */
+/** What connects a client: `agent setup` on this computer (the key, the tools and the skill), `config` prints the entry for one that runs on another. */
 export const mcpCommands = (client: McpClientId): { here: string; elsewhere: string } => ({
-  here: `diversify mcp add ${client}`,
+  here: `diversify agent setup ${client}`,
   elsewhere: `diversify mcp config ${client} --via-ssh ${HOST_PLACEHOLDER}`,
 });
 

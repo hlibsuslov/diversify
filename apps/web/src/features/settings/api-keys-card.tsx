@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { KeyRoundIcon, ShieldAlertIcon } from "lucide-react";
+import { KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -21,24 +20,8 @@ import { KeyBoundsFields } from "./key-bounds-fields";
 import { type BoundsErrors, changeOf, NO_BOUNDS_DRAFT } from "./key-bounds-model";
 import { KeyLimits } from "./key-limits";
 import { ScopeBadge, SCOPES } from "./scope-badge";
+import { ScopeField, ScopeRights } from "./scope-field";
 import { SettingsPanel, SettingsSection } from "./settings-section";
-
-/** What a level may do, and (for Admin and Full) what it never may: said before the key exists. */
-function ScopeRights({ scope }: { scope: ApiKeyScope }) {
-  const t = useT();
-  const s = SCOPES.find((x) => x.value === scope) ?? SCOPES[0]!;
-  return (
-    <span className="flex flex-col gap-1.5 text-sm">
-      <span className="text-muted-foreground">{t(s.can)}</span>
-      {s.never && (
-        <span className="flex items-start gap-2 text-foreground/80">
-          <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-          <span>{t(s.never)}</span>
-        </span>
-      )}
-    </span>
-  );
-}
 
 /**
  * API keys for scripts and MCP clients. Full access is offered first: only the owner can create a key, and what it may send is bounded on
@@ -102,26 +85,7 @@ export function ApiKeysCard() {
             />
             <FieldDescription>{t("settings.keys.nameHelp")}</FieldDescription>
           </Field>
-          <Field>
-            <FieldLabel id="key-scope-label">{t("settings.keys.access")}</FieldLabel>
-            <SegmentedControl
-              aria-labelledby="key-scope-label"
-              value={scope}
-              onValueChange={(v) => setScope(v as ApiKeyScope)}
-              width="full"
-              className="sm:w-fit"
-            >
-              {SCOPES.map((s) => (
-                <SegmentedControlItem key={s.value} value={s.value}>
-                  <s.icon aria-hidden="true" className="max-sm:hidden" />
-                  {t(s.label)}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            <div aria-live="polite">
-              <ScopeRights scope={scope} />
-            </div>
-          </Field>
+          <ScopeField id="key-scope" scope={scope} onChange={setScope} />
           <ExpandableDetails summary={t("settings.keys.boundsOptional")}>
             <KeyBoundsFields id="new-key" scope={scope} value={bounds} errors={errors} onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))} />
           </ExpandableDetails>

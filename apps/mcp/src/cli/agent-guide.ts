@@ -23,8 +23,8 @@ A self-hosted engine buys tokens (crypto and tokenized stocks) with a share of e
   still changes the owner's setup: do it when they asked for it.
 - \`diversify status\` says who you are. Signed in as "the owner" you could do anything, which is not permission to: without an explicit
   request in this conversation leave live mode, sends, keys, the vault, the address book and moves between chains alone.
-- Not signed in (exit code 4): ask the owner to run \`diversify login\`, or to give you an API key in DIVERSIFY_API_KEY
-  or as a profile of your own (\`diversify login --key --profile NAME\`, then \`--profile NAME\` or DIVERSIFY_PROFILE). Never ask them to type a key or a password into the chat.
+- Not signed in (exit code 4): ask for a key of your own. \`diversify connect --json\` prints a link and a code: give the owner both. Exit code 75
+  means not approved yet: run it again, the code stays. Then add \`--profile agent\` to every command, or set DIVERSIFY_PROFILE. Never ask for a key or a password in the chat.
 
 ## First look
 
@@ -150,10 +150,15 @@ const RULES = `
 ${AGENT_RULES.map((r, i) => `${i + 1}. ${r}`).join("\n")}
 `;
 
+/** How a skill file is known to be this program's own, so that it may be replaced. */
+export const SKILL_MARK = "<!-- Written by diversify guide --skill; diversify agent setup replaces it. -->";
+
 const FRONT = `---
 name: diversify
 description: Run the owner's diversify engine from the shell with the \`diversify\` command. Use for its portfolio, baskets, strategies, tokens and contracts, buys and errors, to set up or change automatic buying, and to follow a buy while it happens.
 ---
+
+${SKILL_MARK}
 
 `;
 

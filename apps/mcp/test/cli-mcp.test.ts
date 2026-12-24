@@ -25,7 +25,9 @@ function saved(): ConfigFiles {
   saveCredential(files, AWAY, { kind: "key", key: "acr_far" }, "far");
   return files;
 }
-const engine = (async () => {
+/** Any key is good; it runs without sign-in, so nobody can be asked for a key by a code (cli-connect.test.ts has one that can). */
+const engine = (async (input: string | URL | Request) => {
+  if (String(input).endsWith("/api/auth/device/start")) return Response.json({ error: "no_sign_in", message: "nothing to log in to" }, { status: 409 });
   const permissions = { read: true, control: false, manageStrategies: false, trade: false, transfer: false, withdraw: false };
   return Response.json({ kind: "apikey", scope: "read", permissions, vaultUnlocked: true, tradingMode: "paper", killSwitch: false });
 }) as unknown as typeof fetch;

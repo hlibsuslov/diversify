@@ -345,8 +345,11 @@ daily limits under the shared ones and to an end date: in *Settings → API keys
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
 ```bash
-# Claude Code over MCP: asks for the key once, keeps it out of Claude's settings. Also claude-desktop, cursor, vscode, codex, gemini
-diversify mcp add claude-code
+# Shows a code. Approve it in the panel, and Claude Code has a key, the tools and the skill. Also claude-desktop, cursor, vscode, codex, gemini
+diversify agent setup claude-code
+
+# Only a key, for a script or an agent with a shell: the same code and approval
+diversify connect
 
 # The client is on another machine: run this here, paste what it prints there. SSH carries it, nothing new listens
 diversify mcp config claude-code --profile laptop --via-ssh me@server
@@ -354,9 +357,6 @@ diversify mcp config claude-code --profile laptop --via-ssh me@server
 # Several agents or clients at once: one MCP server over HTTP, each with its own key
 diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
 claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
-
-# An agent with a shell: the guide as a skill
-mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
 ```
 
 A new strategy is created switched off. Every write of a key is in the log, names from outside are marked as data, and errors

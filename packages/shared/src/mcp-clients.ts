@@ -66,6 +66,12 @@ export function mcpClientEntry(client: McpClientId, launch: McpLaunch, name = "d
   return JSON.stringify({ [client === "vscode" ? "servers" : "mcpServers"]: { [name]: entry } }, null, 2);
 }
 
+/**
+ * The client's own rule that lets it call every tool of the entry without asking; null: not known for this client. Claude Code's from
+ * https://code.claude.com/docs/en/permissions.md, read 2026-12-24.
+ */
+export const mcpAllowRule = (client: McpClientId, name = "diversify"): string | null => (client === "claude-code" ? `mcp__${name}__*` : null);
+
 /** The launch as one line for a POSIX shell; its environment goes along through `env`. */
 const remoteLine = ({ command, args, env }: McpLaunch): string => {
   const vars = Object.entries(env ?? {}).map(([k, v]) => `${k}=${v}`);

@@ -34,7 +34,9 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify run "Weekly mix"                 buy now; a name goes wherever an id does
   diversify watch                            what the engine does now, step by step
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
-  diversify mcp add claude-code              connect an AI client over MCP; also Cursor, VS Code and others, here or over SSH
+  diversify agent setup claude-code          give an AI agent all it needs: a key you approve, the tools, the skill
+  diversify connect                          only the key: approved in the panel by a code, never typed or shown
+  diversify mcp add claude-code              only the tools over MCP; also Cursor, VS Code and others, here or over SSH
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
   diversify check                            whether anything needs attention, for cron and agents (exit code 0 or 1)

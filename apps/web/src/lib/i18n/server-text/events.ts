@@ -480,6 +480,7 @@ export const EVENTS: ServerTextTable = [
   ["API key '{key}' puts wallet money into {strategy}", "API-ключ «{key}» додає гроші з гаманця до «{strategy}»"],
   ["API key '{key}' sends from {wallet} to {to:short}", "API-ключ «{key}» надсилає з {wallet} на {to}"],
   ["API key '{key}' created ({scope})", "API-ключ «{key}» створено ({scope})"],
+  ["API key '{key}' was not given to the terminal: {why:say}", "API-ключ «{key}» не передано терміналу: {why}"],
   ["Bounds of API key '{key}' changed", "Обмеження API-ключа «{key}» змінено", "Limits of the API key '{key}' changed"],
   ["API key '{key}' revoked ({scope})", "API-ключ «{key}» відкликано ({scope})"],
 
@@ -489,6 +490,7 @@ export const EVENTS: ServerTextTable = [
   ["add a sign-in wallet", "додати гаманець для входу"],
   ["remove a sign-in wallet", "прибрати гаманець для входу"],
   ["let a terminal in", "впустити термінал"],
+  ["give a terminal a full API key", "дати терміналу API-ключ із повним доступом"],
   ["A terminal signed in as the owner", "Термінал увійшов як власник"],
   ["end a newer session", "завершити новіший сеанс"],
   ["raise the limit for {_} by API keys", "підняти ліміт API-ключів", "raise the limit of API keys"],

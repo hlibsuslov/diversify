@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // `diversify`: the same tools as the MCP server, as shell commands (docs/design/cli.md).
 import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -111,9 +112,16 @@ const io: CliIo = {
     const { serveMcp } = await import("./serve.ts");
     await serveMcp(mode, io.env, io.files);
   },
-  run: (command, args) =>
+  textFile: {
+    read: (path) => (existsSync(path) ? readFileSync(path, "utf8") : null),
+    write: (path, content) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content);
+    },
+  },
+  run: (command, args, quiet = false) =>
     new Promise((done, failed) => {
-      const child = spawn(command, args, { stdio: "inherit" });
+      const child = spawn(command, args, { stdio: quiet ? "ignore" : "inherit" });
       child.on("error", (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? done(null) : failed(error)));
       child.on("exit", (code) => done(code ?? EXIT.failed));
     }),

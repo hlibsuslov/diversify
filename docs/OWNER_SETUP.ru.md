@@ -96,10 +96,9 @@
 
 ## Шаг 8. ИИ-агент (MCP), по желанию
 
-1. Settings → API keys: создайте ключ с минимально нужными правами (read для анализа, admin для настройки).
-   Вывод средств агенту недоступен ни при каких правах.
-2. На сервере: `diversify mcp add claude-code` (или `claude-desktop`, `cursor`, `vscode`, `codex`, `gemini`) и введите ключ. Клиент на другом
-   компьютере: `diversify mcp config <клиент> --via-ssh me@server`, подробнее в [apps/mcp/README.md](../apps/mcp/README.md).
+1. На сервере: `diversify agent setup claude-code` (или `claude-desktop`, `cursor`, `vscode`, `codex`, `gemini`). Команда покажет код и ссылку.
+2. В панели сверьте код, выберите доступ (`read` для анализа, `admin` для настройки и покупок, `full` ещё для отправки на ваши кошельки и адреса из
+   вашей книги) и подтвердите. Клиент на другом компьютере: `diversify mcp config <клиент> --via-ssh me@server`, подробнее в [apps/mcp/README.md](../apps/mcp/README.md).
 
 ## Шаг 9. Регулярные проверки
 

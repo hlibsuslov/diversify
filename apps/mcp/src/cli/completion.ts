@@ -3,6 +3,7 @@ import { safeText } from "../format.ts";
 import { GLOBAL_OPTIONS, takeProfile } from "./args.ts";
 import { resolveCredentials, savedProfiles } from "./credentials.ts";
 import { usageError } from "./exit.ts";
+import { agentWords } from "./agent-command.ts";
 import { mcpWords } from "./mcp-command.ts";
 import { commandOf } from "./names.ts";
 import type { Command } from "./owner-commands.ts";
@@ -89,6 +90,8 @@ export function completionScript(words: readonly string[]): string {
 type Offer = readonly [value: string, note?: string];
 const OWN: readonly Offer[] = [
   ["login", "Sign in"],
+  ["connect", "Ask the owner for an API key"],
+  ["agent", "Give an AI agent all it needs"],
   ["logout", "Sign out"],
   ["status", "Who you are, the trading mode, the vault"],
   ["watch", "What the engine does now, step by step"],
@@ -103,6 +106,7 @@ const OWN: readonly Offer[] = [
 ];
 const OWN_OPTIONS: Record<string, readonly string[]> = {
   login: ["--panel", "--key", "--url", "--profile"],
+  connect: ["--profile", "--access", "--url", "--timeout", "--cancel", "--allow-plain-http", "--json"],
   status: ["--json"],
   profiles: ["--json"],
   watch: ["--jsonl", "--until-done", "--timeout"],
@@ -206,9 +210,10 @@ const profilesFor = async (typed: string, io: Pick<CliIo, "files">): Promise<Off
 /** The names are those of the engine the line is for. */
 async function inProfile(shell: string, words: readonly string[], tools: Command[], io: CliIo): Promise<Offer[]> {
   const { words: rest, profile } = takeProfile(words);
-  if (rest[0] === "mcp" && rest.length > 1)
+  const wordsOf = rest[0] === "mcp" ? mcpWords : rest[0] === "agent" ? agentWords : null;
+  if (wordsOf && rest.length > 1)
     return starts(
-      mcpWords(rest.slice(1, -1), rest.at(-1)!).map((w) => [w] as const),
+      wordsOf(rest.slice(1, -1), rest.at(-1)!).map((w) => [w] as const),
       rest.at(-1)!,
     );
   return complete(shell, rest, tools, profile === null ? io : { env: { ...io.env, DIVERSIFY_PROFILE: profile }, files: io.files, fetch: io.fetch });

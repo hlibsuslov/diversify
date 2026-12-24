@@ -29,8 +29,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (connecting)
 
-- `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is asked
-  for once and kept out of the client's settings; no path to fill in ([design](docs/design/connect.md)).
+- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
+  Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
+- `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).
+- `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is
+  kept out of the client's settings; no path to fill in ([design](docs/design/connect.md)).
+- `get_permissions`, `diversify status` and `GET /api/whoami` (`blockers`) say what would stop a buy or a send now: a locked vault, the emergency stop,
+  real trading not allowed on the server, a used-up daily limit.
 - An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
 - `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
 - Settings › Integrations shows these commands for six clients instead of a template with placeholders.

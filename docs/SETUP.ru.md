@@ -143,12 +143,11 @@ pnpm typecheck
 
 ## 6. MCP
 
-Settings → API keys → создать ключ (`read` — только чтение, `control` — ещё вкл/выкл стратегий и
-аварийная остановка). Подключение к Claude Code:
+Команда покажет код; подтвердите его в панели (Settings → Integrations) и выберите доступ. Подключение к Claude Code:
 
 ```bash
 ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # один раз, в папке проекта; с Docker Node не нужен
-diversify mcp add claude-code                       # один раз спросит ключ
+diversify agent setup claude-code                   # покажет код, ключ копировать не нужно
 diversify mcp config claude-code --profile laptop --via-ssh me@server   # клиент на другом компьютере: вставьте там то, что напечатает
 ```
 

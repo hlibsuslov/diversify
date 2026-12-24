@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { MCP_CLIENT_FILES, MCP_CLIENT_NAMES, MCP_CLIENTS, type McpClientId } from "@diversify/shared";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -40,10 +40,10 @@ function Snippet({ caption, label, text }: { caption: string; label: string; tex
 }
 
 /**
- * How to connect an AI client: one command that asks for the key itself. The panel never writes a live key into a text to copy, so it can't
+ * How to connect an AI client: one command that asks for the key itself, and (`children`) where its code goes. The panel never writes a live key into a text to copy, so it can't
  * reach the shell history from here.
  */
-export function McpSnippet() {
+export function McpSnippet({ children }: { children?: ReactNode }) {
   const t = useT();
   const [client, setClient] = useState<McpClientId>("claude-code");
   const name = MCP_CLIENT_NAMES[client];
@@ -66,6 +66,7 @@ export function McpSnippet() {
       </Select>
       <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.commandLabel", { client: name })} text={here} />
       <p className="text-sm text-muted-foreground">{t("settings.mcp.note")}</p>
+      {children}
       <ExpandableDetails summary={t("settings.mcp.elsewhere")}>
         <div className="flex flex-col gap-3">
           <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.elsewhereLabel", { client: name })} text={elsewhere} />

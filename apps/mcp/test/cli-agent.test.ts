@@ -80,6 +80,8 @@ describe("the guide for agents", () => {
       "help",
       "commands",
       "version",
+      "connect",
+      "agent",
     ]);
     for (const [, name] of agentGuide({ full: false, skill: false }).matchAll(/`diversify ([a-z-]+)/g)) expect(names).toContain(name);
   });
