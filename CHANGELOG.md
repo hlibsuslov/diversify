@@ -9,6 +9,30 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+The first stable release under the name diversify. It includes both release candidates, described below in the changelog.
+
+**In short**
+
+- **Run by AI agents.** Every tool over MCP (stdio or HTTP) and in the terminal, with a key for each agent: its strategies, its daily limits
+  for buying and sending, its end date.
+- **`diversify` in a terminal**: buys followed step by step, a setup as a file (`export-setup`, `plan`, `apply`), `check` for cron.
+- **Choose what to buy, not where**: the engine picks the issuer's token and the chain by address, liquidity and cost. One strategy can buy on
+  several chains; only USDT and USDC move between them.
+- **Schedules by the calendar**: weekdays, several times a day, every Nth day or week, a time zone.
+- **Small pots buy**, with fewer refusals over network fees, and a refused buy's money returns to its pot once.
+- **A portfolio**: what you hold, what it cost and what it made. The Telegram bot shows it too.
+
+**Before you update**
+
+- From 0.2.x: follow [UPGRADING.md](UPGRADING.md) first, or Docker starts with an empty data volume.
+- Make a backup. The database moves to schema v31 at the first start; the engine keeps a copy beside it, and an older version refuses the new one.
+- Update the server, the MCP server and the command line together.
+- API keys of any scope, existing ones included, buy and fund for at most $500 per rolling 24 hours together until you change it.
+- MCP tools refuse arguments they don't have instead of ignoring them.
+- Paper mode stays the default. Try your setup there before you turn on live trading.
+
 ### Added (strategies)
 
 - A strategy can buy on several weekdays and at several times a day, every Nth day or week, on days of the month, and in a time zone with its
@@ -1130,7 +1154,8 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.0
 [0.3.0-rc.2]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.1...v0.3.0-rc.2
 [0.3.0-rc.1]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...v0.2.0

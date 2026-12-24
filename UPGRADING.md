@@ -1,13 +1,13 @@
 # Upgrading
 
-## Unreleased: bounds of one API key
+## 0.3.0-rc.2 → 0.3.0: bounds of one API key
 
 Database migration **v31** runs at the first start: four empty columns on `api_keys`. Existing keys have no bounds and work as before. To give
 several agents a part each, make a key for every one and set its limits in Settings › API keys. An older version refuses a
 v31 database, so going back means restoring the copy made before the update. The copy brings back every key as it was then, without limits,
 keys revoked since included: after restoring it and before agents reconnect, revoke each key that was given limits or revoked after the update.
 
-## Unreleased: one profit everywhere, strict tool arguments
+## 0.3.0-rc.2 → 0.3.0: one profit everywhere, strict tool arguments
 
 No migration and no configuration change.
 
@@ -25,7 +25,7 @@ No migration and no configuration change.
 - **An MCP tool refuses an argument it does not have** (`validation_error`, with the ones it takes) instead of ignoring it. An agent that sent
   extra fields has to stop sending them.
 
-## Unreleased: protection modes, books check, full API scope
+## 0.3.0-rc.2 → 0.3.0: protection modes, books check, full API scope
 
 Database migrations **v23** to **v26** run at the first start (market data, the liquidity queue, sign-in sessions, funding by API keys). They only add;
 sessions, API keys and their scopes stay as they were. No configuration change is needed.
@@ -36,7 +36,7 @@ sessions, API keys and their scopes stay as they were. No configuration change i
   panel beside the send limit.
 - The vault is locked after the restart, as always: buys wait until it is unlocked.
 
-## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
+## 0.3.0-rc.2 → 0.3.0: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
 Database migrations **v11** to **v16** run at the first start. All only add (v16: table `bridge_ops`, empty until the owner turns on cross-chain; v15: table `token_logos`, filled from the logos already stored, and an index on `tokens.coingecko_id`; v14: `events.count`, `events.last_ts`,
 `events.group_key`; earlier: columns `credits.simulated`,
