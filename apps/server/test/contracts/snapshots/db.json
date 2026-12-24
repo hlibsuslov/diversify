@@ -1,5 +1,5 @@
 {
- "version": 30,
+ "version": 31,
  "schema": [
   {
    "type": "index",
@@ -239,7 +239,7 @@
   {
    "type": "table",
    "name": "api_keys",
-   "sql": "CREATE TABLE api_keys ( id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT )"
+   "sql": "CREATE TABLE api_keys ( id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT , strategies TEXT, daily_buy_usd REAL, daily_send_usd REAL, expires_at TEXT)"
   },
   {
    "type": "table",

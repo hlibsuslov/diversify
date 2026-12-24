@@ -1068,6 +1068,16 @@
    "read": false
   },
   {
+   "route": "PATCH /api/api-keys/:id",
+   "params": "DELETE /api/address-book/:id params",
+   "body": "PATCH /api/api-keys/:id body",
+   "response": {
+    "200": "PATCH /api/api-keys/:id 200"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PATCH /api/integrations/telegram",
    "body": "PATCH /api/integrations/telegram body",
    "response": {
@@ -1352,6 +1362,24 @@
    "body": "POST /api/baskets/:id/tradability body",
    "response": {
     "200": "GET /api/operations/:id 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
+   "route": "POST /api/baskets/check",
+   "body": "POST /api/baskets/check body",
+   "response": {
+    "200": "POST /api/baskets/check 200"
+   },
+   "rateLimit": {
+    "max": 60,
+    "timeWindow": "1 minute"
    },
    "keys": [
     "read",
@@ -6526,6 +6554,67 @@
    "items": {
     "additionalProperties": false,
     "properties": {
+     "bounds": {
+      "additionalProperties": false,
+      "default": {
+       "dailyBuyUsd": null,
+       "dailySendUsd": null,
+       "expiresAt": null,
+       "strategies": null
+      },
+      "properties": {
+       "dailyBuyUsd": {
+        "anyOf": [
+         {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "dailySendUsd": {
+        "anyOf": [
+         {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "expiresAt": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "strategies": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "strategies",
+       "dailyBuyUsd",
+       "dailySendUsd",
+       "expiresAt"
+      ],
+      "type": "object"
+     },
      "createdAt": {
       "type": "string"
      },
@@ -6557,7 +6646,8 @@
      "name",
      "scope",
      "createdAt",
-     "lastUsedAt"
+     "lastUsedAt",
+     "bounds"
     ],
     "type": "object"
    },
@@ -15091,6 +15181,18 @@
             "boughtAs": {
              "type": "string"
             },
+            "chain": {
+             "enum": [
+              "ethereum",
+              "bsc",
+              "solana",
+              "sepolia",
+              "bsc-testnet",
+              "solana-devnet",
+              "mock"
+             ],
+             "type": "string"
+            },
             "hold": {
              "additionalProperties": false,
              "properties": {
@@ -15419,6 +15521,18 @@
              "pattern": "^\\d+$",
              "type": "string"
             },
+            "chain": {
+             "enum": [
+              "ethereum",
+              "bsc",
+              "solana",
+              "sepolia",
+              "bsc-testnet",
+              "solana-devnet",
+              "mock"
+             ],
+             "type": "string"
+            },
             "reserved": {
              "pattern": "^\\d+$",
              "type": "string"
@@ -15478,6 +15592,56 @@
             "symbols",
             "kept",
             "nextCheckAt"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "needsGas": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "address": {
+             "type": "string"
+            },
+            "chain": {
+             "enum": [
+              "ethereum",
+              "bsc",
+              "solana",
+              "sepolia",
+              "bsc-testnet",
+              "solana-devnet",
+              "mock"
+             ],
+             "type": "string"
+            },
+            "held": {
+             "pattern": "^\\d+$",
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "nextAction": {
+             "type": "string"
+            },
+            "send": {
+             "pattern": "^\\d+$",
+             "type": "string"
+            },
+            "walletId": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "chain",
+            "walletId",
+            "address",
+            "held",
+            "send",
+            "message",
+            "nextAction"
            ],
            "type": "object"
           },
@@ -16288,6 +16452,18 @@
            "boughtAs": {
             "type": "string"
            },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
            "hold": {
             "additionalProperties": false,
             "properties": {
@@ -16616,6 +16792,18 @@
             "pattern": "^\\d+$",
             "type": "string"
            },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
            "reserved": {
             "pattern": "^\\d+$",
             "type": "string"
@@ -16675,6 +16863,56 @@
            "symbols",
            "kept",
            "nextCheckAt"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "needsGas": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "address": {
+            "type": "string"
+           },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
+           "held": {
+            "pattern": "^\\d+$",
+            "type": "string"
+           },
+           "message": {
+            "type": "string"
+           },
+           "nextAction": {
+            "type": "string"
+           },
+           "send": {
+            "pattern": "^\\d+$",
+            "type": "string"
+           },
+           "walletId": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "chain",
+           "walletId",
+           "address",
+           "held",
+           "send",
+           "message",
+           "nextAction"
           ],
           "type": "object"
          },
@@ -17909,6 +18147,85 @@
        {
         "additionalProperties": false,
         "properties": {
+         "anchorDate": {
+          "description": "\"YYYY-MM-DD\", what everyN is counted from, in both directions: a day it runs on, or any day of a week (Monday to Sunday) it runs in. Not a start date.",
+          "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
+          "type": "string",
+          "x-refinements": 1
+         },
+         "every": {
+          "enum": [
+           "day",
+           "week",
+           "month"
+          ],
+          "type": "string"
+         },
+         "everyN": {
+          "description": "With every \"day\" or \"week\": only every Nth one (up to 365 days or 52 weeks). Needs anchorDate.",
+          "maximum": 365,
+          "minimum": 1,
+          "type": "integer"
+         },
+         "mode": {
+          "const": "calendar",
+          "type": "string"
+         },
+         "monthDays": {
+          "description": "With every \"month\", required: 1 to 31. In a shorter month a day it doesn't have is its last day, so 31 is the last day of every month.",
+          "items": {
+           "maximum": 31,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "maxItems": 31,
+          "minItems": 1,
+          "type": "array",
+          "x-refinements": 1
+         },
+         "timeZone": {
+          "default": "UTC",
+          "description": "An IANA name, for example \"Europe/Kyiv\" (UTC when left out). Daylight saving is followed.",
+          "maxLength": 64,
+          "type": "string",
+          "x-refinements": 1
+         },
+         "times": {
+          "description": "Times of day by the clock of timeZone, \"HH:MM\", 1 to 24 of them.",
+          "items": {
+           "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+           "type": "string"
+          },
+          "maxItems": 24,
+          "minItems": 1,
+          "type": "array",
+          "x-refinements": 1
+         },
+         "weekdays": {
+          "description": "With every \"week\", required: the days, 0 = Sunday to 6 = Saturday.",
+          "items": {
+           "maximum": 6,
+           "minimum": 0,
+           "type": "integer"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "type": "array",
+          "x-refinements": 1
+         }
+        },
+        "required": [
+         "mode",
+         "every",
+         "times",
+         "timeZone"
+        ],
+        "type": "object",
+        "x-refinements": 1
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
          "minBatchUsd": {
           "exclusiveMinimum": 0,
           "type": "number"
@@ -18289,6 +18606,13 @@
          "null"
         ]
        },
+       "nextRuns": {
+        "default": [],
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
        "pot": {
         "items": {
          "additionalProperties": false,
@@ -18507,6 +18831,7 @@
        "activeBasketId",
        "nextBasketAt",
        "nextRunAt",
+       "nextRuns",
        "lastBatchAt",
        "waitingReason",
        "stockWaits",
@@ -19153,6 +19478,85 @@
       {
        "additionalProperties": false,
        "properties": {
+        "anchorDate": {
+         "description": "\"YYYY-MM-DD\", what everyN is counted from, in both directions: a day it runs on, or any day of a week (Monday to Sunday) it runs in. Not a start date.",
+         "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
+         "type": "string",
+         "x-refinements": 1
+        },
+        "every": {
+         "enum": [
+          "day",
+          "week",
+          "month"
+         ],
+         "type": "string"
+        },
+        "everyN": {
+         "description": "With every \"day\" or \"week\": only every Nth one (up to 365 days or 52 weeks). Needs anchorDate.",
+         "maximum": 365,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "mode": {
+         "const": "calendar",
+         "type": "string"
+        },
+        "monthDays": {
+         "description": "With every \"month\", required: 1 to 31. In a shorter month a day it doesn't have is its last day, so 31 is the last day of every month.",
+         "items": {
+          "maximum": 31,
+          "minimum": 1,
+          "type": "integer"
+         },
+         "maxItems": 31,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "timeZone": {
+         "default": "UTC",
+         "description": "An IANA name, for example \"Europe/Kyiv\" (UTC when left out). Daylight saving is followed.",
+         "maxLength": 64,
+         "type": "string",
+         "x-refinements": 1
+        },
+        "times": {
+         "description": "Times of day by the clock of timeZone, \"HH:MM\", 1 to 24 of them.",
+         "items": {
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "type": "string"
+         },
+         "maxItems": 24,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "weekdays": {
+         "description": "With every \"week\", required: the days, 0 = Sunday to 6 = Saturday.",
+         "items": {
+          "maximum": 6,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "maxItems": 7,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        }
+       },
+       "required": [
+        "mode",
+        "every",
+        "times",
+        "timeZone"
+       ],
+       "type": "object",
+       "x-refinements": 1
+      },
+      {
+       "additionalProperties": false,
+       "properties": {
         "minBatchUsd": {
          "exclusiveMinimum": 0,
          "type": "number"
@@ -19533,6 +19937,13 @@
         "null"
        ]
       },
+      "nextRuns": {
+       "default": [],
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
       "pot": {
        "items": {
         "additionalProperties": false,
@@ -19751,6 +20162,7 @@
       "activeBasketId",
       "nextBasketAt",
       "nextRunAt",
+      "nextRuns",
       "lastBatchAt",
       "waitingReason",
       "stockWaits",
@@ -20857,6 +21269,18 @@
          "boughtAs": {
           "type": "string"
          },
+         "chain": {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
          "hold": {
           "additionalProperties": false,
           "properties": {
@@ -21185,6 +21609,18 @@
           "pattern": "^\\d+$",
           "type": "string"
          },
+         "chain": {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
          "reserved": {
           "pattern": "^\\d+$",
           "type": "string"
@@ -21244,6 +21680,56 @@
          "symbols",
          "kept",
          "nextCheckAt"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "needsGas": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "address": {
+          "type": "string"
+         },
+         "chain": {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
+         "held": {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         "message": {
+          "type": "string"
+         },
+         "nextAction": {
+          "type": "string"
+         },
+         "send": {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         "walletId": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "chain",
+         "walletId",
+         "address",
+         "held",
+         "send",
+         "message",
+         "nextAction"
         ],
         "type": "object"
        },
@@ -21386,6 +21872,18 @@
       "additionalProperties": false,
       "properties": {
        "boughtAs": {
+        "type": "string"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
         "type": "string"
        },
        "hold": {
@@ -21716,6 +22214,18 @@
         "pattern": "^\\d+$",
         "type": "string"
        },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
        "reserved": {
         "pattern": "^\\d+$",
         "type": "string"
@@ -21775,6 +22285,56 @@
        "symbols",
        "kept",
        "nextCheckAt"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "needsGas": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "held": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "nextAction": {
+        "type": "string"
+       },
+       "send": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "walletId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "chain",
+       "walletId",
+       "address",
+       "held",
+       "send",
+       "message",
+       "nextAction"
       ],
       "type": "object"
      },
@@ -24725,6 +25285,125 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "bounds": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "buyLimit": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "dailyUsd": {
+             "type": "number"
+            },
+            "remainingUsd": {
+             "type": "number"
+            },
+            "usedUsd": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "dailyUsd",
+            "usedUsd",
+            "remainingUsd"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "dailyBuyUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "dailySendUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "expiresAt": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "sendLimit": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "dailyUsd": {
+             "type": "number"
+            },
+            "remainingUsd": {
+             "type": "number"
+            },
+            "usedUsd": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "dailyUsd",
+            "usedUsd",
+            "remainingUsd"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "strategies": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "required": [
+        "strategies",
+        "dailyBuyUsd",
+        "dailySendUsd",
+        "expiresAt",
+        "buyLimit",
+        "sendLimit"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "buyLimit": {
      "anyOf": [
       {
@@ -24854,6 +25533,7 @@
     "permissions",
     "sendLimit",
     "buyLimit",
+    "bounds",
     "vaultUnlocked",
     "tradingMode",
     "killSwitch"
@@ -25632,6 +26312,180 @@
    ],
    "type": "object"
   },
+  "PATCH /api/api-keys/:id body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "bounds": {
+     "additionalProperties": false,
+     "properties": {
+      "dailyBuyUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "dailySendUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "expiresAt": {
+       "anyOf": [
+        {
+         "format": "date-time",
+         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "strategies": {
+       "anyOf": [
+        {
+         "items": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+         },
+         "maxItems": 500,
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "type": "object"
+    },
+    "password": {
+     "maxLength": 1024,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "bounds"
+   ],
+   "type": "object"
+  },
+  "PATCH /api/api-keys/:id 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "bounds": {
+     "additionalProperties": false,
+     "default": {
+      "dailyBuyUsd": null,
+      "dailySendUsd": null,
+      "expiresAt": null,
+      "strategies": null
+     },
+     "properties": {
+      "dailyBuyUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "dailySendUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "expiresAt": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "strategies": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "strategies",
+      "dailyBuyUsd",
+      "dailySendUsd",
+      "expiresAt"
+     ],
+     "type": "object"
+    },
+    "createdAt": {
+     "type": "string"
+    },
+    "id": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "lastUsedAt": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "scope": {
+     "enum": [
+      "read",
+      "control",
+      "admin",
+      "full"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "name",
+    "scope",
+    "createdAt",
+    "lastUsedAt",
+    "bounds"
+   ],
+   "type": "object"
+  },
   "PATCH /api/integrations/telegram body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "properties": {
@@ -26368,6 +27222,64 @@
   "POST /api/api-keys body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "properties": {
+    "bounds": {
+     "additionalProperties": false,
+     "properties": {
+      "dailyBuyUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "dailySendUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "expiresAt": {
+       "anyOf": [
+        {
+         "format": "date-time",
+         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "strategies": {
+       "anyOf": [
+        {
+         "items": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+         },
+         "maxItems": 500,
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "type": "object"
+    },
     "name": {
      "maxLength": 64,
      "minLength": 1,
@@ -26398,6 +27310,67 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "bounds": {
+     "additionalProperties": false,
+     "default": {
+      "dailyBuyUsd": null,
+      "dailySendUsd": null,
+      "expiresAt": null,
+      "strategies": null
+     },
+     "properties": {
+      "dailyBuyUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "dailySendUsd": {
+       "anyOf": [
+        {
+         "maximum": 1000000,
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "expiresAt": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "strategies": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "strategies",
+      "dailyBuyUsd",
+      "dailySendUsd",
+      "expiresAt"
+     ],
+     "type": "object"
+    },
     "createdAt": {
      "type": "string"
     },
@@ -26433,6 +27406,7 @@
     "scope",
     "createdAt",
     "lastUsedAt",
+    "bounds",
     "secret"
    ],
    "type": "object"
@@ -27554,6 +28528,721 @@
    },
    "required": [
     "amountUsd"
+   ],
+   "type": "object"
+  },
+  "POST /api/baskets/check body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "description": "A basket as it would be saved, by address or by asset, with its weights given or worked out. Read-only.",
+   "properties": {
+    "amountUsd": {
+     "exclusiveMinimum": 0,
+     "maximum": 1000000,
+     "type": "number"
+    },
+    "chain": {
+     "enum": [
+      "ethereum",
+      "bsc",
+      "solana",
+      "sepolia",
+      "bsc-testnet",
+      "solana-devnet",
+      "mock"
+     ],
+     "type": "string"
+    },
+    "deposit": {
+     "additionalProperties": false,
+     "properties": {
+      "chain": {
+       "enum": [
+        "ethereum",
+        "bsc",
+        "solana",
+        "sepolia",
+        "bsc-testnet",
+        "solana-devnet",
+        "mock"
+       ],
+       "type": "string"
+      },
+      "coin": {
+       "enum": [
+        "USDT",
+        "USDC"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "chain",
+      "coin"
+     ],
+     "type": "object"
+    },
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "alternatives": {
+        "items": {
+         "minLength": 20,
+         "type": "string"
+        },
+        "maxItems": 5,
+        "type": "array"
+       },
+       "asset": {
+        "maxLength": 40,
+        "minLength": 1,
+        "type": "string"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "kind": {
+        "enum": [
+         "crypto",
+         "stock",
+         "etf",
+         "commodity"
+        ],
+        "type": "string"
+       },
+       "token": {
+        "anyOf": [
+         {
+          "const": "cash",
+          "type": "string"
+         },
+         {
+          "minLength": 20,
+          "type": "string"
+         }
+        ]
+       },
+       "weightBps": {
+        "maximum": 10000,
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "type": "object",
+      "x-refinements": 3
+     },
+     "maxItems": 20,
+     "minItems": 1,
+     "type": "array"
+    },
+    "weights": {
+     "additionalProperties": false,
+     "default": {},
+     "properties": {
+      "capBps": {
+       "maximum": 10000,
+       "minimum": 1,
+       "type": "integer"
+      },
+      "cashBps": {
+       "default": 0,
+       "maximum": 9999,
+       "minimum": 0,
+       "type": "integer"
+      },
+      "floorBps": {
+       "maximum": 10000,
+       "minimum": 1,
+       "type": "integer"
+      },
+      "mode": {
+       "default": "manual",
+       "enum": [
+        "manual",
+        "equal",
+        "market_cap"
+       ],
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "chain",
+    "items",
+    "amountUsd"
+   ],
+   "type": "object",
+   "x-refinements": 1
+  },
+  "POST /api/baskets/check 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "basket": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "chain": {
+         "enum": [
+          "ethereum",
+          "bsc",
+          "solana",
+          "sepolia",
+          "bsc-testnet",
+          "solana-devnet",
+          "mock"
+         ],
+         "type": "string"
+        },
+        "items": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "alternatives": {
+            "items": {
+             "minLength": 20,
+             "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+           },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
+           "token": {
+            "anyOf": [
+             {
+              "const": "cash",
+              "type": "string"
+             },
+             {
+              "minLength": 20,
+              "type": "string"
+             }
+            ]
+           },
+           "weightBps": {
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+           }
+          },
+          "required": [
+           "token",
+           "weightBps"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "chain",
+        "items"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "checkedAt": {
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "asked": {
+        "type": "string"
+       },
+       "buyUsd": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "chain": {
+        "anyOf": [
+         {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "halted": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "hold": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "enum": [
+             "lookalike",
+             "foreign_listing"
+            ],
+            "type": "string"
+           },
+           "reason": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "reason"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "kind": {
+        "anyOf": [
+         {
+          "enum": [
+           "crypto",
+           "stock",
+           "etf",
+           "commodity"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "liquidity": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "checkedAt": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "comfortableUsd": {
+            "type": [
+             "number",
+             "null"
+            ]
+           },
+           "grade": {
+            "enum": [
+             "deep",
+             "ok",
+             "thin",
+             "none",
+             "closed",
+             "unknown"
+            ],
+            "type": "string"
+           },
+           "reason": {
+            "type": [
+             "string",
+             "null"
+            ]
+           }
+          },
+          "required": [
+           "grade",
+           "reason",
+           "comfortableUsd",
+           "checkedAt"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "marketCap": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "asOf": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "reason": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "source": {
+            "anyOf": [
+             {
+              "enum": [
+               "coingecko",
+               "dexscreener",
+               "defillama",
+               "jupiter",
+               "xstocks",
+               "pyth",
+               "sec-edgar",
+               "simulator"
+              ],
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "usd": {
+            "type": [
+             "number",
+             "null"
+            ]
+           }
+          },
+          "required": [
+           "usd",
+           "reason",
+           "source",
+           "asOf"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "placement": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "best": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "chain": {
+                "enum": [
+                 "ethereum",
+                 "bsc",
+                 "solana",
+                 "sepolia",
+                 "bsc-testnet",
+                 "solana-devnet",
+                 "mock"
+                ],
+                "type": "string"
+               },
+               "costPct": {
+                "type": [
+                 "number",
+                 "null"
+                ]
+               },
+               "issuer": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "symbol": {
+                "type": "string"
+               },
+               "token": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "chain",
+               "token",
+               "symbol",
+               "issuer",
+               "costPct"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reason": {
+            "type": "string"
+           },
+           "state": {
+            "anyOf": [
+             {
+              "enum": [
+               "best",
+               "fine",
+               "fails",
+               "unmeasured"
+              ],
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "state",
+           "reason",
+           "best"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "price": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "reason": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "status": {
+            "anyOf": [
+             {
+              "enum": [
+               "confirmed",
+               "pool_only",
+               "conflict",
+               "unproven"
+              ],
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "usd": {
+            "type": [
+             "number",
+             "null"
+            ]
+           }
+          },
+          "required": [
+           "status",
+           "reason",
+           "usd"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "symbol": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "token": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "underlying": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "verified": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "weightBps": {
+        "anyOf": [
+         {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "asked",
+       "chain",
+       "token",
+       "reason",
+       "symbol",
+       "name",
+       "kind",
+       "underlying",
+       "weightBps",
+       "buyUsd",
+       "placement",
+       "liquidity",
+       "price",
+       "halted",
+       "hold",
+       "verified",
+       "marketCap"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "notes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "refusal": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "nextAction": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "code",
+        "message",
+        "nextAction"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "saves": {
+     "type": "boolean"
+    },
+    "unverified": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "symbol": {
+        "type": "string"
+       },
+       "token": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "chain",
+       "token",
+       "symbol"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "checkedAt",
+    "saves",
+    "refusal",
+    "basket",
+    "items",
+    "unverified",
+    "notes"
    ],
    "type": "object"
   },
@@ -32856,9 +34545,6 @@
      "type": "integer"
     },
     "schedule": {
-     "default": {
-      "mode": "per_deposit"
-     },
      "oneOf": [
       {
        "properties": {
@@ -32903,6 +34589,84 @@
         "every"
        ],
        "type": "object"
+      },
+      {
+       "additionalProperties": false,
+       "properties": {
+        "anchorDate": {
+         "description": "\"YYYY-MM-DD\", what everyN is counted from, in both directions: a day it runs on, or any day of a week (Monday to Sunday) it runs in. Not a start date.",
+         "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
+         "type": "string",
+         "x-refinements": 1
+        },
+        "every": {
+         "enum": [
+          "day",
+          "week",
+          "month"
+         ],
+         "type": "string"
+        },
+        "everyN": {
+         "description": "With every \"day\" or \"week\": only every Nth one (up to 365 days or 52 weeks). Needs anchorDate.",
+         "maximum": 365,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "mode": {
+         "const": "calendar",
+         "type": "string"
+        },
+        "monthDays": {
+         "description": "With every \"month\", required: 1 to 31. In a shorter month a day it doesn't have is its last day, so 31 is the last day of every month.",
+         "items": {
+          "maximum": 31,
+          "minimum": 1,
+          "type": "integer"
+         },
+         "maxItems": 31,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "timeZone": {
+         "default": "UTC",
+         "description": "An IANA name, for example \"Europe/Kyiv\" (UTC when left out). Daylight saving is followed.",
+         "maxLength": 64,
+         "type": "string",
+         "x-refinements": 1
+        },
+        "times": {
+         "description": "Times of day by the clock of timeZone, \"HH:MM\", 1 to 24 of them.",
+         "items": {
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "type": "string"
+         },
+         "maxItems": 24,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "weekdays": {
+         "description": "With every \"week\", required: the days, 0 = Sunday to 6 = Saturday.",
+         "items": {
+          "maximum": 6,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "maxItems": 7,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        }
+       },
+       "required": [
+        "mode",
+        "every",
+        "times"
+       ],
+       "type": "object",
+       "x-refinements": 1
       },
       {
        "properties": {
@@ -33747,6 +35511,85 @@
         {
          "additionalProperties": false,
          "properties": {
+          "anchorDate": {
+           "description": "\"YYYY-MM-DD\", what everyN is counted from, in both directions: a day it runs on, or any day of a week (Monday to Sunday) it runs in. Not a start date.",
+           "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
+           "type": "string",
+           "x-refinements": 1
+          },
+          "every": {
+           "enum": [
+            "day",
+            "week",
+            "month"
+           ],
+           "type": "string"
+          },
+          "everyN": {
+           "description": "With every \"day\" or \"week\": only every Nth one (up to 365 days or 52 weeks). Needs anchorDate.",
+           "maximum": 365,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "mode": {
+           "const": "calendar",
+           "type": "string"
+          },
+          "monthDays": {
+           "description": "With every \"month\", required: 1 to 31. In a shorter month a day it doesn't have is its last day, so 31 is the last day of every month.",
+           "items": {
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+           },
+           "maxItems": 31,
+           "minItems": 1,
+           "type": "array",
+           "x-refinements": 1
+          },
+          "timeZone": {
+           "default": "UTC",
+           "description": "An IANA name, for example \"Europe/Kyiv\" (UTC when left out). Daylight saving is followed.",
+           "maxLength": 64,
+           "type": "string",
+           "x-refinements": 1
+          },
+          "times": {
+           "description": "Times of day by the clock of timeZone, \"HH:MM\", 1 to 24 of them.",
+           "items": {
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "type": "string"
+           },
+           "maxItems": 24,
+           "minItems": 1,
+           "type": "array",
+           "x-refinements": 1
+          },
+          "weekdays": {
+           "description": "With every \"week\", required: the days, 0 = Sunday to 6 = Saturday.",
+           "items": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+           },
+           "maxItems": 7,
+           "minItems": 1,
+           "type": "array",
+           "x-refinements": 1
+          }
+         },
+         "required": [
+          "mode",
+          "every",
+          "times",
+          "timeZone"
+         ],
+         "type": "object",
+         "x-refinements": 1
+        },
+        {
+         "additionalProperties": false,
+         "properties": {
           "minBatchUsd": {
            "exclusiveMinimum": 0,
            "type": "number"
@@ -34127,6 +35970,13 @@
           "null"
          ]
         },
+        "nextRuns": {
+         "default": [],
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
         "pot": {
          "items": {
           "additionalProperties": false,
@@ -34345,6 +36195,7 @@
         "activeBasketId",
         "nextBasketAt",
         "nextRunAt",
+        "nextRuns",
         "lastBatchAt",
         "waitingReason",
         "stockWaits",
@@ -39278,9 +41129,6 @@
      "type": "integer"
     },
     "schedule": {
-     "default": {
-      "mode": "per_deposit"
-     },
      "oneOf": [
       {
        "properties": {
@@ -39325,6 +41173,84 @@
         "every"
        ],
        "type": "object"
+      },
+      {
+       "additionalProperties": false,
+       "properties": {
+        "anchorDate": {
+         "description": "\"YYYY-MM-DD\", what everyN is counted from, in both directions: a day it runs on, or any day of a week (Monday to Sunday) it runs in. Not a start date.",
+         "pattern": "^20\\d{2}-\\d{2}-\\d{2}$",
+         "type": "string",
+         "x-refinements": 1
+        },
+        "every": {
+         "enum": [
+          "day",
+          "week",
+          "month"
+         ],
+         "type": "string"
+        },
+        "everyN": {
+         "description": "With every \"day\" or \"week\": only every Nth one (up to 365 days or 52 weeks). Needs anchorDate.",
+         "maximum": 365,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "mode": {
+         "const": "calendar",
+         "type": "string"
+        },
+        "monthDays": {
+         "description": "With every \"month\", required: 1 to 31. In a shorter month a day it doesn't have is its last day, so 31 is the last day of every month.",
+         "items": {
+          "maximum": 31,
+          "minimum": 1,
+          "type": "integer"
+         },
+         "maxItems": 31,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "timeZone": {
+         "default": "UTC",
+         "description": "An IANA name, for example \"Europe/Kyiv\" (UTC when left out). Daylight saving is followed.",
+         "maxLength": 64,
+         "type": "string",
+         "x-refinements": 1
+        },
+        "times": {
+         "description": "Times of day by the clock of timeZone, \"HH:MM\", 1 to 24 of them.",
+         "items": {
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "type": "string"
+         },
+         "maxItems": 24,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        },
+        "weekdays": {
+         "description": "With every \"week\", required: the days, 0 = Sunday to 6 = Saturday.",
+         "items": {
+          "maximum": 6,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "maxItems": 7,
+         "minItems": 1,
+         "type": "array",
+         "x-refinements": 1
+        }
+       },
+       "required": [
+        "mode",
+        "every",
+        "times"
+       ],
+       "type": "object",
+       "x-refinements": 1
       },
       {
        "properties": {

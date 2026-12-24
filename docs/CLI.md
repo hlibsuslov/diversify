@@ -26,7 +26,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 171 commands, or those about something
+  diversify commands [words]                 all 173 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -156,7 +156,7 @@ List strategies. Auto-buy strategies with their basket or rotation, schedule, re
 
 ### get-strategy
 
-Strategy details. One strategy in full, including its live state.
+Strategy details. One strategy in full, with its live state.
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
 
@@ -275,6 +275,7 @@ Check whether a strategy can run now. Everything that decides whether a strategy
 State and report of a one-time run. A one-time run's status (planned, confirmed, executing, done, expired, superseded), its bounds and plan, and once it executes the report.
 
 - `--run-id <text>` (required): Run id as returned by the list tools.
+- `--wait-seconds <number>`: Wait up to this long for the report to be done (0 to 45, default 0).
 
 ### preview-convert
 
@@ -360,6 +361,16 @@ Browse assets by kind and theme. What can be bought here, by kind (crypto, stock
 What closing a strategy would do. Before close\_strategy.
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
+
+### check-basket
+
+Check a basket before saving it. Runs exactly the rules create\_basket runs, and saves nothing.
+
+- `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>` (required): The basket's own chain.
+- `--items <json>` (required)
+- `--weights <json>`: Manual weights alone must add up to 10000; with cashBps, capBps or floorBps they are proportions.
+- `--amount-usd <number>` (required): One typical batch over the whole basket, USD.
+- `--deposit <json>`: Where the money lands.
 
 ### preview-cross-chain-route
 
@@ -635,7 +646,7 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
 - `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
-- `--schedule <json>`: When the pot is spent.
+- `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
@@ -670,7 +681,7 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
 - `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
-- `--schedule <json>`: When the pot is spent.
+- `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
@@ -754,7 +765,8 @@ Put wallet money into a strategy's pot. Adds money already on the strategy's wal
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
 - `--asset <text>` (required): What to add.
-- `--amount <text>` (required): Base units, or "max" for everything available.
+- `--amount <text>` (required): Base units of the asset (or whole tokens with unit "token"), or "max" for all of it free on the wallet.
+- `--unit <base|token>`: How amount is written.
 - `--run-now`: true.
 
 ### manage-execution
@@ -770,7 +782,8 @@ Plan a one-time run. Plans one batch of a strategy's basket from money already f
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
 - `--asset <text>` (required): What pays.
-- `--amount <text>` (required): Base units of the asset, or "max" for everything of it free on the wallet.
+- `--amount <text>` (required): Base units of the asset (or whole tokens with unit "token"), or "max" for all of it free on the wallet.
+- `--unit <base|token>`: How amount is written.
 - `--wallet-id <text>`: Only for a strategy with a basket on several chains.
 
 ### confirm-run
@@ -1162,10 +1175,25 @@ API keys. API keys. For people also `keys`.
 
 ### create-api-key
 
-Create an API key. Create an API key. It asks for consent. For people also `new-key`.
+Create an API key. Create an API key, with bounds of its own if you give any. It asks for consent. For people also `new-key`.
 
 - `--name <text>` (required): What it is for.
 - `--scope <read|control|admin|full>` (required): What it may do.
+- `--strategies <a,b,…>`: Ids of the only strategies it may change, fund or run; one it creates joins them.
+- `--daily-buy-usd <number>`: Its own limit for buying, USD in any 24 hours, under the one all keys share.
+- `--daily-send-usd <number>`: Its own limit for sends, USD in any 24 hours.
+- `--expires-at <text>`: When it ends, as 2027-03-01T00:00:00Z.
+- `--password <-|@file>` (secret)
+
+### set-key-bounds
+
+Bounds of one API key. Change what one API key is held to. It asks for consent.
+
+- `--id <text>` (required): API key id as returned by the list tools.
+- `--strategies <a,b,…>`: Ids of the only strategies it may change, fund or run; one it creates joins them.
+- `--daily-buy-usd <number>`: Its own limit for buying, USD in any 24 hours, under the one all keys share.
+- `--daily-send-usd <number>`: Its own limit for sends, USD in any 24 hours.
+- `--expires-at <text>`: When it ends, as 2027-03-01T00:00:00Z.
 - `--password <-|@file>` (secret)
 
 ### revoke-api-key

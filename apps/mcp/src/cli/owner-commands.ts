@@ -244,6 +244,56 @@ async function baseUnits(
   return toBaseUnits(args, lookup(wallet.chain, asset), asset);
 }
 
+/** API keys: who else gets in, and what each may spend. */
+function keyCommands(): Command[] {
+  return [
+    command({ name: "list_api_keys", title: "API keys", route: "GET /api/api-keys" }),
+    command({
+      name: "create_api_key",
+      title: "Create an API key",
+      about: "Create an API key, with bounds of its own if you give any. It is shown once. A full key needs the master password.",
+      route: "POST /api/api-keys",
+      input: {
+        name: ApiKeyCreate.shape.name.describe("What it is for."),
+        scope: ApiKeyCreate.shape.scope.describe("What it may do."),
+        ...bounds,
+        password: passwordIfAsked,
+      },
+      body: ({ name, scope, password, ...own }) => ({ name, scope, password, ...(Object.keys(own).length > 0 && { bounds: own }) }),
+      secrets: ["password"],
+      needs: (a) => (a.scope === "full" ? ["password"] : []),
+      reveals: true,
+    }),
+    command({
+      name: "set_key_bounds",
+      title: "Bounds of one API key",
+      about: "Change what one API key is held to. What you leave out stays; null takes a bound off. Widening a full key needs the master password.",
+      route: "PATCH /api/api-keys/:id",
+      input: { id: idField("API key"), ...bounds, password: passwordIfAsked },
+      secrets: ["password"],
+      body: ({ id: _, password, ...own }) => ({ bounds: own, password }),
+      done: "Saved.",
+    }),
+    command({ name: "revoke_api_key", title: "Revoke an API key", route: "DELETE /api/api-keys/:id", input: { id: idField("API key") }, done: "Revoked." }),
+    command({
+      name: "set_key_send_limit",
+      title: "Daily limit for what keys may send",
+      route: "PATCH /api/settings/key-sends",
+      input: { dailyUsd: z.number().min(0).max(1_000_000).describe("USD in any 24 hours, all keys together; 0 stops them."), password: passwordIfAsked },
+      secrets: ["password"],
+      done: "Saved.",
+    }),
+    command({
+      name: "set_key_buy_limit",
+      title: "Daily limit for what keys may buy",
+      route: "PATCH /api/settings/key-buys",
+      input: { dailyUsd: z.number().min(0).max(1_000_000).describe("USD in any 24 hours, all keys together; 0 stops them."), password: passwordIfAsked },
+      secrets: ["password"],
+      done: "Saved.",
+    }),
+  ];
+}
+
 export function ownerCommands(): Command[] {
   return [
     // ---------- vault ----------
@@ -647,50 +697,7 @@ export function ownerCommands(): Command[] {
     }),
 
     // ---------- access ----------
-    command({ name: "list_api_keys", title: "API keys", route: "GET /api/api-keys" }),
-    command({
-      name: "create_api_key",
-      title: "Create an API key",
-      about: "Create an API key, with bounds of its own if you give any. It is shown once. A full key needs the master password.",
-      route: "POST /api/api-keys",
-      input: {
-        name: ApiKeyCreate.shape.name.describe("What it is for."),
-        scope: ApiKeyCreate.shape.scope.describe("What it may do."),
-        ...bounds,
-        password: passwordIfAsked,
-      },
-      body: ({ name, scope, password, ...own }) => ({ name, scope, password, ...(Object.keys(own).length > 0 && { bounds: own }) }),
-      secrets: ["password"],
-      needs: (a) => (a.scope === "full" ? ["password"] : []),
-      reveals: true,
-    }),
-    command({
-      name: "set_key_bounds",
-      title: "Bounds of one API key",
-      about: "Change what one API key is held to. What you leave out stays; null takes a bound off. Widening a full key needs the master password.",
-      route: "PATCH /api/api-keys/:id",
-      input: { id: idField("API key"), ...bounds, password: passwordIfAsked },
-      secrets: ["password"],
-      body: ({ id: _, password, ...own }) => ({ bounds: own, password }),
-      done: "Saved.",
-    }),
-    command({ name: "revoke_api_key", title: "Revoke an API key", route: "DELETE /api/api-keys/:id", input: { id: idField("API key") }, done: "Revoked." }),
-    command({
-      name: "set_key_send_limit",
-      title: "Daily limit for what keys may send",
-      route: "PATCH /api/settings/key-sends",
-      input: { dailyUsd: z.number().min(0).max(1_000_000).describe("USD in any 24 hours, all keys together; 0 stops them."), password: passwordIfAsked },
-      secrets: ["password"],
-      done: "Saved.",
-    }),
-    command({
-      name: "set_key_buy_limit",
-      title: "Daily limit for what keys may buy",
-      route: "PATCH /api/settings/key-buys",
-      input: { dailyUsd: z.number().min(0).max(1_000_000).describe("USD in any 24 hours, all keys together; 0 stops them."), password: passwordIfAsked },
-      secrets: ["password"],
-      done: "Saved.",
-    }),
+    ...keyCommands(),
     command({ name: "list_sign_in_wallets", title: "Wallets that can sign in", route: "GET /api/auth/admins" }),
     command({
       name: "request_sign_in_wallet",
