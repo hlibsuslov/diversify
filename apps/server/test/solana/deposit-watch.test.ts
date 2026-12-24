@@ -125,7 +125,11 @@ async function start(withWatch: boolean, tokenAccounts = 3): Promise<World> {
 const note = (line: string) => process.env.SPEED_OUT && appendFileSync(process.env.SPEED_OUT, `${line}\n`);
 async function untilFound(w: World): Promise<number> {
   const from = Date.now();
-  while (w.deposits() === 0 && Date.now() - from < MINUTE) await vi.advanceTimersByTimeAsync(100);
+  while (w.deposits() === 0 && Date.now() - from < MINUTE) {
+    await vi.advanceTimersByTimeAsync(100);
+    // Answers come by real turns of the event loop: without one the clock runs ahead of them, on a busy machine by seconds.
+    for (let turn = 0; turn < 3; turn++) await new Promise((done) => setImmediate(done));
+  }
   return Date.now() - from;
 }
 
