@@ -359,6 +359,10 @@ mode, moves between chains, new recipients, a strategy's destination, API keys a
 claude mcp add diversify --env DIVERSIFY_URL=http://127.0.0.1:8787 --env DIVERSIFY_API_KEY=<your key> \
   -- node /path/to/diversify/apps/mcp/src/main.ts
 
+# Several agents or clients at once: one MCP server over HTTP, each with its own key
+node /path/to/diversify/apps/mcp/src/main.ts --http      # http://127.0.0.1:8788/mcp; docker compose --profile mcp also starts it
+claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
+
 # An agent with a shell: the guide as a skill
 mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
 ```

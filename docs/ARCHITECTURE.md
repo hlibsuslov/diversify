@@ -11,7 +11,7 @@
 ```mermaid
 flowchart LR
     web["apps/web<br>React panel"]
-    mcp["apps/mcp<br>MCP server (stdio)"]
+    mcp["apps/mcp<br>MCP server (stdio, HTTP)"]
     shared["packages/shared<br>zod contracts"]
     subgraph server["apps/server"]
         api["api<br>Fastify, sign-in, API keys"]

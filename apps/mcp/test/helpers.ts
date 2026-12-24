@@ -175,6 +175,37 @@ export function strategyFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+export const executionFixture = {
+  id: "e1",
+  kind: "auto_buy",
+  mode: "paper",
+  status: "confirmed",
+  chain: "ethereum",
+  walletId: "w1",
+  depositId: "d1",
+  strategyId: "s1",
+  batchId: "bt1",
+  parentId: null,
+  assetIn: "native",
+  assetOut: USDC.toLowerCase(),
+  amountIn: "125000000000000000",
+  expectedOut: "375000000",
+  minOut: "371000000",
+  actualOut: "374000000",
+  toAddress: null,
+  dex: "uniswap-v3",
+  route: null,
+  priceImpactBps: 3,
+  usdValue: 375,
+  txHash: null,
+  feeNative: null,
+  feeUsd: null,
+  error: null,
+  attempts: 1,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
 export const sendConfirmation = {
   walletId: "w1",
   asset: USDC.toLowerCase(),

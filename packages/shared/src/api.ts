@@ -587,7 +587,7 @@ export function destinationAddresses(destination: Destination): string[] {
 export const MAX_ALTERNATIVES = 5;
 
 export const BasketItem = z.object({
-  token: z.union([z.literal("cash"), z.string().min(20)]),
+  token: z.union([z.literal("cash"), z.string().min(20, "must be the token's address, not its symbol")]),
   weightBps: z.number().int().min(1).max(10_000),
   /**
    * The chain this token is on when it is not the basket's own (chain lanes, docs/CHAIN_LANES.md). Left out: the basket's chain, so

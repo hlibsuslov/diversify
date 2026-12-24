@@ -58,6 +58,17 @@ export function loadConfig(
   return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey, deprecatedEnv: deprecated };
 }
 
+/** The engine's address alone, for a server that gets its keys from its clients (MCP over HTTP). */
+export function loadUrl(env: Record<string, string | undefined>): { baseUrl: string; deprecatedEnv: string[] } {
+  try {
+    const { values, deprecated } = resolveEnv(["DIVERSIFY_URL"], env);
+    return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), deprecatedEnv: deprecated };
+  } catch (error) {
+    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    throw error;
+  }
+}
+
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", win32: "Windows", linux: "Linux" };
 /** How the panel's list of sign-ins names a terminal. */
 export const cliUserAgent = (): string => `diversify-cli/${pkg.version} (${SYSTEMS[process.platform] ?? process.platform})`;
@@ -193,14 +204,25 @@ export function mapHttpError(status: number, raw: string, retryAfter: string | n
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : null;
   return new DiversifyApiError(err.kind, err.message, err.status, {
     code: body.code,
-    nextAction: body.nextAction ?? (body.code === "no_seed" ? NO_SEED : defaultNextAction(err.kind, retryAfter)),
+    nextAction: body.nextAction ?? (body.code ? NEXT_BY_CODE[body.code] : undefined) ?? defaultNextAction(err.kind, retryAfter),
     nextRetryAt: seconds === null ? null : new Date(Date.now() + seconds * 1000).toISOString(),
   });
 }
 
 /** New strategies get their wallets from it, so an agent meets this refusal while everything else says "ready". */
-const NO_SEED =
+export const NO_SEED =
   "Every new wallet comes from the owner's recovery phrase, and there is none yet. Only the owner can create it: in the panel, or with diversify login and diversify create-seed-phrase. Ask them, then repeat this.";
+
+/** What to do about a refusal the engine names but gives no advice for, by its code. */
+const NEXT_BY_CODE: Record<string, string> = {
+  no_seed: NO_SEED,
+  kill_switch: "Only the owner can turn the emergency stop off (the panel or Telegram). Tell them; repeating this changes nothing until then.",
+  strategy_disabled: "Turn it on with set_strategy_enabled once the owner agreed, or buy once without that: prepare_run.",
+  nothing_to_do: "get_strategy_readiness says what each token waits for; get_strategy_funding shows wallet money fund_strategy can add to the pot.",
+  returned_to_pot: "Leave this execution. get_strategy_readiness says when its token is tried again; run_strategy_now spends the pot now.",
+  in_use: "Give the strategies that use it another one (list_strategies, update_strategy) first. One that is closed keeps its own for its history.",
+  live_disabled: "Only the owner can allow live trading on the server. Paper mode works without it.",
+};
 
 /** What an agent can do about a failure the API gave no advice for. */
 function defaultNextAction(kind: ApiErrorKind, retryAfter: string | null): string | null {

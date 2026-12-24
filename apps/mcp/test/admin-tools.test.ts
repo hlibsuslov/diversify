@@ -2,7 +2,20 @@ import { CHAIN_STABLES, defaultSources, Strategy } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { scheduleText } from "../src/format.ts";
 import { createToolContext } from "../src/tools.ts";
-import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";
+import {
+  USDC,
+  WETH,
+  basketFixture,
+  executionFixture,
+  fakeApi,
+  noted,
+  overviewFixture,
+  strategyFixture,
+  textOf,
+  tokenFixture,
+  tool,
+  walletFixture,
+} from "./helpers.ts";
 
 const items = [
   { token: USDC, weightBps: 6000 },
@@ -103,7 +116,6 @@ describe("strategies", () => {
       schedule: { mode: "per_deposit" },
       maxFeePct: 2,
       feeLevel: "economy",
-      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2 },
       destination: { mode: "hold" },
     });
     expect(textOf(result)).toContain("Strategy created DISABLED [id s1]");
@@ -111,6 +123,9 @@ describe("strategies", () => {
     const body = calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
     expect(body).not.toHaveProperty("catchUpBps");
     expect(body).not.toHaveProperty("rebalance");
+    // Hours nobody named would be taken for a pricing policy, in place of the owner's default (apps/server/test/agent-tools.test.ts).
+    expect(body).not.toHaveProperty("stockRules");
+    expect(body).not.toHaveProperty("pricingPolicy");
   });
 
   it("create_strategy passes the catch-up speed, and the older rebalance, on to the server", async () => {
@@ -142,10 +157,10 @@ describe("strategies", () => {
     expect(calls.filter((c) => c.method === "PUT")[2]?.body).toMatchObject({ catchUpBps: 10_000 });
   });
 
-  it("create_strategy keeps the payment assets it is given and does not look the wallet up", async () => {
+  it("create_strategy keeps the payment assets it is given and looks nothing up before it creates", async () => {
     const { api, calls } = fakeApi({ "POST /api/strategies": { body: strategyFixture() } });
     await tool("create_strategy").call({ ...input, triggerAssets: ["*", "native"] }, createToolContext(api));
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/strategies"]);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/strategies", "GET /api/baskets", "GET /api/wallets"]);
     expect(calls[0]?.body).toMatchObject({ triggerAssets: ["*", "native"] });
   });
 
@@ -304,6 +319,7 @@ describe("strategies", () => {
       "GET /api/strategies/s1": { body: strategyFixture() },
       "POST /api/strategies/s1/run-now": { body: { executions: 2 } },
       "GET /api/overview": { body: overviewFixture },
+      "GET /api/executions": { body: { items: [executionFixture, { ...executionFixture, id: "e2" }], total: 9 } },
     });
     const ctx = createToolContext(api);
 
@@ -313,7 +329,11 @@ describe("strategies", () => {
     expect(calls).toHaveLength(0);
 
     const ok = await tool("run_strategy_now").call({ strategyId: "s1", confirm: true }, ctx);
-    expect(textOf(ok)).toBe(noted("Strategy «Weekly blue chips»: 2 execution(s) queued. Engine mode: PAPER. Follow them with list_executions."));
+    expect(textOf(ok)).toBe(
+      noted("Strategy «Weekly blue chips»: 2 execution(s) queued. Engine mode: PAPER. Newest: e1, e2. Follow them with list_executions, strategyId s1."),
+    );
+    expect(ok.structuredContent).toMatchObject({ executions: 2, executionIds: ["e1", "e2"] });
+    expect(calls.at(-1)).toMatchObject({ path: "/api/executions", query: { strategyId: "s1", limit: "2" } });
   });
 
   it("run_strategy_now surfaces a kill switch refusal", async () => {

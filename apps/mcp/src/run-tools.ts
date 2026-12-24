@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { CHAINS, NATIVE, Preflight, Run, type Run as RunT } from "@diversify/shared";
-import { costsText, untrusted, usd } from "./format.ts";
-import { ADDS, READ_ONLY, SAFE_WRITE, SPENDS, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
+import { CHAINS, NATIVE, Preflight, Run, Strategy, type Run as RunT } from "@diversify/shared";
+import { costsText, units, untrusted, usd } from "./format.ts";
+import { ADDS, READ_ONLY, SAFE_WRITE, SPENDS, ToolError, defineTool, findWallet, idField, payAmount, payAmountFields, type Tool } from "./toolkit.ts";
 
 /**
  * One-time runs for agents: check, plan, get the human's yes, execute, follow. Each step answers with everything the next one
@@ -9,11 +9,17 @@ import { ADDS, READ_ONLY, SAFE_WRITE, SPENDS, ToolError, defineTool, idField, ty
  */
 
 function blockersText(p: z.infer<typeof Preflight>): string {
-  return p.blockers.length ? p.blockers.map((b) => `- ${b.code}: ${untrusted(b.message, 200)}. Next: ${b.nextAction}`).join("\n") : "No blocker.";
+  return p.blockers.length
+    ? p.blockers.map((b) => `- ${b.code}: ${untrusted(b.message, 200)}. Next: ${b.nextAction}`).join("\n")
+    : "No blocker to a one-time run (prepare_run), which works with the strategy on or off.";
 }
 
+type Funding = z.infer<typeof Preflight>["funding"][number];
+/** An amount as a person reads it; the base units are what the tools take. */
+const inUnits = (amount: string, f: Funding) => units(amount, { symbol: untrusted(f.symbol, 16), decimals: f.decimals });
+
 export function preflightText(p: z.infer<typeof Preflight>): string {
-  const free = p.funding.map((f) => `${f.symbol ? untrusted(f.symbol, 16) : f.asset} ${f.available} base units free (${usd(f.availableUsd)})`);
+  const free = p.funding.map((f) => `${inUnits(f.available, f)} = ${f.available} base units free (${usd(f.availableUsd)})`);
   const states = new Map<string, number>();
   for (const a of p.readiness.assets) states.set(a.state, (states.get(a.state) ?? 0) + 1);
   return [
@@ -22,7 +28,7 @@ export function preflightText(p: z.infer<typeof Preflight>): string {
           `Strategy with lanes: this is the ${CHAINS[p.chain].name} lane, paying from wallet ${p.wallet.id}. Wallets of the lanes: ${p.lanes.map((l) => `${CHAINS[l.chain].name} ${l.walletId}`).join("; ")}.`,
         ]
       : []),
-    `Mode ${p.tradingMode.toUpperCase()}${p.signs ? " (buys are signed)" : " (paper: nothing is signed)"}, emergency stop ${p.killSwitch ? "ON" : "off"}, vault ${p.vaultUnlocked ? "unlocked" : "LOCKED"}, chain ${p.chainHealthy ? "healthy" : `not healthy${p.chainError ? `: ${untrusted(p.chainError, 160)}` : ""}`}.`,
+    `Mode ${p.tradingMode.toUpperCase()}${CHAINS[p.chain].kind === "mock" ? " (simulator: test funds only)" : p.signs ? " (buys are signed)" : " (paper: nothing is signed)"}, emergency stop ${p.killSwitch ? "ON" : "off"}, vault ${p.vaultUnlocked ? "unlocked" : "LOCKED"}, chain ${p.chainHealthy ? "healthy" : `not healthy${p.chainError ? `: ${untrusted(p.chainError, 160)}` : ""}`}.`,
     `Free on the wallet: ${free.length ? free.join("; ") : "nothing"}.`,
     `Basket tokens: ${[...states].map(([s, n]) => `${n} ${s}`).join(", ")}.`,
     ...(p.allocation ? [`Batch size: ${p.allocation.note} (limited by ${p.allocation.limitedBy}).`] : []),
@@ -30,30 +36,33 @@ export function preflightText(p: z.infer<typeof Preflight>): string {
   ].join("\n");
 }
 
+/** One planned buy, or the share kept for a token that can't be bought. */
+function plannedLeg(l: RunT["legs"][number]): string {
+  const name = l.symbol ? untrusted(l.symbol, 24) : l.token;
+  const action = l.action === "kept" ? "KEPT" : l.check && !l.check.ok ? `buy (executor would hold it back: ${l.check.code})` : "buy";
+  return `- ${action} ${name}: ${l.amountIn} base units (${usd(l.usdValue)})${l.priceImpactBps !== null ? `, impact ${(l.priceImpactBps / 100).toFixed(2)}%` : ""}${l.reason ? `; ${untrusted(l.reason, 200)}` : ""}`;
+}
+
+/** What a run did: its sums, then each buy. */
+function reportLines(rep: NonNullable<RunT["report"]>, paid: Funding | undefined): string[] {
+  return [
+    `Report: ${rep.confirmed} confirmed, spent ${rep.spent}, returned to the pot ${rep.returnedToPot}, in flight ${rep.inFlight} (base units${paid ? `; ${inUnits(rep.spent, paid)} spent` : ""}), fees ${usd(rep.feesUsd)}${rep.done ? "" : ". Still running: call get_run_status again."}`,
+    ...rep.legs.map((l) => {
+      const name = l.symbol ? untrusted(l.symbol, 24) : (l.token ?? "?");
+      return `- ${name}: ${l.status}${l.txHash ? ` tx ${l.txHash}` : ""}${l.status !== "confirmed" && l.error ? `; ${untrusted(l.error, 200)}` : ""}`;
+    }),
+  ];
+}
+
 export function runText(r: RunT): string {
+  const paid = r.preflight.funding.find((f) => f.asset === r.bounds.asset);
   const lines = [
     `Run ${r.id}: ${r.status.toUpperCase()}${r.error ? ` (${untrusted(r.error, 200)})` : ""}`,
-    `Bounds: ${r.bounds.amount} base units of ${r.bounds.asset === NATIVE ? "the chain's coin" : r.bounds.asset}, ${r.bounds.tokens.length} token(s), network fees at most ${r.bounds.maxFeesUsd === null ? "n/a" : usd(r.bounds.maxFeesUsd)}, mode ${r.bounds.mode.toUpperCase()}, valid until ${r.bounds.expiresAt}.`,
+    `Bounds: ${paid ? `${inUnits(r.bounds.amount, paid)} = ` : ""}${r.bounds.amount} base units of ${r.bounds.asset === NATIVE ? "the chain's coin" : r.bounds.asset}, ${r.bounds.tokens.length} token(s), network fees at most ${r.bounds.maxFeesUsd === null ? "n/a" : usd(r.bounds.maxFeesUsd)}, mode ${r.bounds.mode.toUpperCase()}, valid until ${r.bounds.expiresAt}.`,
     `planHash: ${r.planHash}`,
     ...(r.costs ? [costsText(r.costs, r.preflight.chain)] : []),
   ];
-  if (!r.report) {
-    for (const l of r.legs) {
-      const name = l.symbol ? untrusted(l.symbol, 24) : l.token;
-      lines.push(
-        `- ${l.action === "kept" ? "KEPT" : l.check && !l.check.ok ? `buy (executor would hold it back: ${l.check.code})` : "buy"} ${name}: ${l.amountIn} base units (${usd(l.usdValue)})${l.priceImpactBps !== null ? `, impact ${(l.priceImpactBps / 100).toFixed(2)}%` : ""}${l.reason ? `; ${untrusted(l.reason, 200)}` : ""}`,
-      );
-    }
-  } else {
-    const rep = r.report;
-    lines.push(
-      `Report: ${rep.confirmed} confirmed, spent ${rep.spent}, returned to the pot ${rep.returnedToPot}, in flight ${rep.inFlight} (base units), fees ${usd(rep.feesUsd)}${rep.done ? "" : ". Still running: call get_run_status again."}`,
-    );
-    for (const l of rep.legs) {
-      const name = l.symbol ? untrusted(l.symbol, 24) : (l.token ?? "?");
-      lines.push(`- ${name}: ${l.status}${l.txHash ? ` tx ${l.txHash}` : ""}${l.status !== "confirmed" && l.error ? `; ${untrusted(l.error, 200)}` : ""}`);
-    }
-  }
+  lines.push(...(r.report ? reportLines(r.report, paid) : r.legs.map(plannedLeg)));
   return lines.join("\n");
 }
 
@@ -68,8 +77,11 @@ const walletField = idField("Wallet")
     "Only for a strategy with a basket on several chains: the wallet of one of its lanes (preflight lists them), to read or run that lane. Left out: the strategy's own wallet.",
   );
 
+/** How often a waiting get_run_status looks again. */
+const LOOK_EVERY_MS = 2_000;
+
 /** Read-only: the check before a run and the state of runs. */
-export function runReadTools(): Tool[] {
+export function runReadTools(sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Tool[] {
   return [
     defineTool({
       name: "preflight_strategy",
@@ -88,11 +100,20 @@ export function runReadTools(): Tool[] {
       name: "get_run_status",
       title: "State and report of a one-time run",
       description:
-        "A one-time run's status (planned, confirmed, executing, done, expired, superseded), its bounds and plan, and once it executes the report: each buy with its status, transaction hash and the reason one was skipped, what was spent, what went back to the strategy's pot (kept for the tokens that couldn't be bought) and what is still in flight. Call it until report.done is true.",
-      inputSchema: { runId: idField("Run") },
+        "A one-time run's status (planned, confirmed, executing, done, expired, superseded), its bounds and plan, and once it executes the report: each buy with its status, transaction hash and the reason one was skipped, what was spent, what went back to the strategy's pot (kept for the tokens that couldn't be bought) and what is still in flight. Call it until report.done is true; waitSeconds waits for that.",
+      inputSchema: {
+        runId: idField("Run"),
+        waitSeconds: z.number().int().min(0).max(45).default(0).describe("Wait up to this long for the report to be done (0 to 45, default 0)."),
+      },
       annotations: READ_ONLY,
-      async run({ runId }, { api }) {
-        const r = await api.get(`/api/runs/${encodeURIComponent(runId)}`, Run);
+      async run({ runId, waitSeconds }, { api }) {
+        const read = () => api.get(`/api/runs/${encodeURIComponent(runId)}`, Run);
+        let r = await read();
+        // Only a run under way changes by itself; one that waits for a confirmation is answered at once.
+        for (let waited = 0; r.status === "executing" && waited < waitSeconds * 1000; waited += LOOK_EVERY_MS) {
+          await sleep(LOOK_EVERY_MS);
+          r = await read();
+        }
         return { text: runText(r), data: { run: r } };
       },
     }),
@@ -110,14 +131,14 @@ export function runAdminTools(): Tool[] {
       inputSchema: {
         strategyId: idField("Strategy"),
         asset: assetField,
-        amount: z
-          .string()
-          .regex(/^(\d+|max)$/)
-          .describe('Base units of the asset, or "max" for everything of it free on the wallet.'),
+        ...payAmountFields,
         walletId: walletField,
       },
       annotations: ADDS,
-      async run({ strategyId, asset, amount, walletId }, { api }) {
+      async run({ strategyId, asset, walletId, ...given }, { api, resolveAssets }) {
+        const chainOf = async () =>
+          (walletId ? await findWallet(api, walletId) : await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy)).chain;
+        const amount = await payAmount(given, asset, chainOf, resolveAssets);
         const r = await api.post("/api/runs", { strategyId, asset, amount, ...(walletId ? { walletId } : {}) }, Run, { timeoutMs: 120_000 });
         return {
           text: `${runText(r)}\nNext: show this plan to the human; if they agree, confirm_run with runId ${r.id} and planHash ${r.planHash}${r.bounds.mode === "live" ? " and acknowledgeLive true (LIVE: real funds)" : ""}.`,
@@ -155,7 +176,7 @@ export function runAdminTools(): Tool[] {
       async run({ runId }, { api }) {
         const r = await api.post(`/api/runs/${encodeURIComponent(runId)}/execute`, {}, Run, { timeoutMs: 120_000 });
         if (r.status !== "executing" && r.status !== "done") throw new ToolError(`The run is ${r.status}.`, "Read it with get_run_status.");
-        return { text: `${runText(r)}\nNext: get_run_status with runId ${r.id} until the report is done.`, data: { run: r } };
+        return { text: `${runText(r)}\nNext: get_run_status with runId ${r.id} and waitSeconds 45 until the report is done.`, data: { run: r } };
       },
     }),
   ];

@@ -6,6 +6,7 @@ import {
   Execution,
   FundingSource,
   Portfolio,
+  Strategy,
   StrategyFundResult,
   StrategyPerformance,
   Wallet,
@@ -21,8 +22,8 @@ import {
   yearlyReturn,
   YearlyReturn,
 } from "@diversify/shared";
-import { failureText, modeNote, pct, shortAddress, untrusted, usd } from "./format.ts";
-import { ADDS, READ_ONLY, SPENDS, assetField, defineTool, idField, type Tool } from "./toolkit.ts";
+import { failureText, modeNote, pct, shortAddress, units, untrusted, usd } from "./format.ts";
+import { ADDS, READ_ONLY, SPENDS, assetField, defineTool, idField, payAmount, payAmountFields, type Tool } from "./toolkit.ts";
 
 /** What is owned, what it cost, and the money that can still be put to work. */
 
@@ -386,18 +387,21 @@ export function portfolioAdminTools(): Tool[] {
       inputSchema: {
         strategyId: idField("Strategy"),
         asset: assetField("What to add"),
-        amount: z
-          .string()
-          .regex(/^(\d+|max)$/)
-          .describe('Base units, or "max" for everything available.'),
+        ...payAmountFields,
         runNow: z.boolean().default(false).describe("true: spend the pot right away. false (default): the strategy's schedule decides."),
       },
       outputSchema: { strategyId: z.string(), ...StrategyFundResult.shape },
       annotations: SPENDS,
-      async run({ strategyId, ...body }, { api }) {
+      async run({ strategyId, amount, unit, ...rest }, { api, resolveAssets }) {
+        const chainOf = async () => (await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy)).chain;
+        const body = { ...rest, amount: await payAmount({ amount, unit }, rest.asset, chainOf, resolveAssets) };
         const r = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/fund`, body, StrategyFundResult, { timeoutMs: 90_000 });
+        // The money is in the pot already: its name is only a courtesy.
+        const added = await chainOf()
+          .then(async (chain) => `${units(r.added, (await resolveAssets([{ chain, asset: rest.asset }]))(chain, rest.asset))} = `)
+          .catch(() => "");
         return {
-          text: `Added ${r.added} base units to the pot; ${r.executions} buy(s) queued.${r.waitingReason ? ` Waiting: ${untrusted(r.waitingReason, 400)}` : ""}`,
+          text: `Added ${added}${r.added} base units to the pot; ${r.executions} buy(s) queued.${r.waitingReason ? ` Waiting: ${untrusted(r.waitingReason, 400)}` : ""}`,
           data: { strategyId, ...r },
         };
       },
