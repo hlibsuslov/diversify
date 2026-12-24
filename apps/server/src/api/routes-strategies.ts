@@ -117,183 +117,701 @@ const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
 type BatchPreviewDelivery = NonNullable<z.infer<typeof BatchPreview>["delivery"]>;
 
-/** Baskets (what to buy), strategies (when and how), gas health and portfolio analytics. */
-export function registerStrategyRoutes(r: ZodApi, app: App): void {
-  const strategyOr404 = (id: string): StrategyRow => {
-    const s = app.store.getStrategy(id);
-    if (!s) throw new HttpError(404, "not_found", "Strategy not found");
-    return s;
-  };
+function strategyOr404(app: App, id: string): StrategyRow {
+  const s = app.store.getStrategy(id);
+  if (!s) throw new HttpError(404, "not_found", "Strategy not found");
+  return s;
+}
 
-  // ---------------- baskets ----------------
-
-  /** `before`: the basket as saved, whose tokens stay whatever their listing: this check is about what is added. */
-  const validateBasket = async (input: BasketInput, before: Pick<Basket, "chain" | "items"> | null = null): Promise<BasketInput> => {
-    if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
-    const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
-    const paired = new Set((before?.items ?? []).flatMap((i) => (i.alternatives ?? []).map((a) => `${i.chain ?? before!.chain}:${i.token}>${a}`)));
-    const items = [];
-    const listed = new Set<string>();
-    for (const item of input.items) {
-      if (item.token === CASH) {
-        items.push(item);
-        continue;
-      }
-      // An item names its chain only when it is not the basket's own, so a basket on one chain is stored as it always was.
-      const chain = item.chain ?? input.chain;
-      if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server`);
-      const d = app.chains.get(chain);
-      if (item.token === NATIVE || !d.isValidAddress(item.token)) throw new HttpError(400, "bad_token", `Invalid token address: ${item.token}`);
-      const token = normalizeAsset(chain, item.token);
-      await app.catalog.ensure(chain, token).catch((err) => {
-        throw new HttpError(400, "bad_token", `Can't read token ${item.token}: ${(err as Error).message}`);
+/** `before`: the basket as saved, whose tokens stay whatever their listing: this check is about what is added. */
+async function validateBasket(app: App, input: BasketInput, before: Pick<Basket, "chain" | "items"> | null = null): Promise<BasketInput> {
+  if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
+  const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
+  const paired = new Set((before?.items ?? []).flatMap((i) => (i.alternatives ?? []).map((a) => `${i.chain ?? before!.chain}:${i.token}>${a}`)));
+  const items = [];
+  const listed = new Set<string>();
+  for (const item of input.items) {
+    if (item.token === CASH) {
+      items.push(item);
+      continue;
+    }
+    // An item names its chain only when it is not the basket's own, so a basket on one chain is stored as it always was.
+    const chain = item.chain ?? input.chain;
+    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server`);
+    const d = app.chains.get(chain);
+    if (item.token === NATIVE || !d.isValidAddress(item.token)) throw new HttpError(400, "bad_token", `Invalid token address: ${item.token}`);
+    const token = normalizeAsset(chain, item.token);
+    await app.catalog.ensure(chain, token).catch((err) => {
+      throw new HttpError(400, "bad_token", `Can't read token ${item.token}: ${(err as Error).message}`);
+    });
+    // Logical baskets: the owner's own list of other tokens for the same thing, each a real token of the item's chain.
+    const alternatives: string[] = [];
+    for (const alt of item.alternatives ?? []) {
+      if (alt === NATIVE || alt === CASH || !d.isValidAddress(alt)) throw new HttpError(400, "bad_token", `Invalid alternative token address: ${alt}`);
+      const normal = normalizeAsset(chain, alt);
+      await app.catalog.ensure(chain, normal).catch((err) => {
+        throw new HttpError(400, "bad_token", `Can't read token ${alt}: ${(err as Error).message}`);
       });
-      // Logical baskets: the owner's own list of other tokens for the same thing, each a real token of the item's chain.
-      const alternatives: string[] = [];
-      for (const alt of item.alternatives ?? []) {
-        if (alt === NATIVE || alt === CASH || !d.isValidAddress(alt)) throw new HttpError(400, "bad_token", `Invalid alternative token address: ${alt}`);
-        const normal = normalizeAsset(chain, alt);
-        await app.catalog.ensure(chain, normal).catch((err) => {
-          throw new HttpError(400, "bad_token", `Can't read token ${alt}: ${(err as Error).message}`);
-        });
-        alternatives.push(normal);
-      }
-      // The same token twice, one naming the basket's chain and one not, is only seen once the chain is filled in.
-      for (const t of [token, ...alternatives]) {
-        if (listed.has(`${chain}:${t}`)) throw new HttpError(400, "bad_token", `A token can be listed once, as an item or as one alternative: ${t}`);
-        listed.add(`${chain}:${t}`);
-        const row = app.store.getToken(chain, t)!;
-        const saved = had.has(`${chain}:${t}`);
-        const hold = basketHold(row);
-        if (hold && (!saved || hold.code === "lookalike"))
-          throw new HttpError(
-            400,
-            hold.code,
-            saved ? `${row.symbol} (${t}) can't stay in a basket: ${hold.reason}` : `${row.symbol} (${t}) can't be added to a basket: ${hold.reason}`,
-            saved ? "Remove it from the basket, then save." : undefined,
-          );
-      }
-      const own = app.store.getToken(chain, token)!;
-      for (const a of alternatives) {
-        const alt = app.store.getToken(chain, a)!;
-        if ((own.stock || alt.stock) && !sameShare(own, alt) && !paired.has(`${chain}:${token}>${a}`))
-          throw new HttpError(400, "other_share", `${alt.symbol} can't be an alternative of ${own.symbol}: it is not a token of the same share`);
-      }
-      items.push({ token, weightBps: item.weightBps, ...(chain !== input.chain ? { chain } : {}), ...(alternatives.length ? { alternatives } : {}) });
+      alternatives.push(normal);
     }
-    return { ...input, items };
-  };
-
-  /** Tokens of a saved basket that no trusted source confirms (placement rule 1): the owner may hold them, and is told. */
-  const unverifiedIn = (b: Basket) =>
-    b.items
-      .flatMap((i) => (i.token === CASH ? [] : [i.token, ...(i.alternatives ?? [])].map((token) => ({ chain: i.chain ?? b.chain, token }))))
-      .flatMap((ref) => {
-        const t = CHAINS[ref.chain].testnet ? null : app.store.getToken(ref.chain, ref.token);
-        return t && !placementToken(t).verified ? [{ ...ref, symbol: t.symbol }] : [];
-      });
-  /** The saved basket as answered, its unverified tokens named; the ones just added are also written down as a warning. */
-  const savedAnswer = (b: Basket, before: Pick<Basket, "chain" | "items"> | null): Basket => {
-    const unverified = unverifiedIn(b);
-    const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
-    const added = unverified.filter((u) => !had.has(`${u.chain}:${u.token}`));
-    if (added.length > 0)
-      app.bus.log(
-        "warn",
-        "baskets",
-        `Basket '${b.name}' has tokens whose address is not verified: ${added.map((u) => `${u.symbol} on ${CHAINS[u.chain].name}`).join(", ")}`,
-        { basketId: b.id, tokens: added },
-      );
-    return { ...b, ...(unverified.length ? { unverified } : {}) };
-  };
-
-  /**
-   * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
-   * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
-   */
-  const ensureLanes = (s: StrategyRow, facts: LeaseFacts): void => {
-    const lanes = app.store.lanesOf(s).length;
-    if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
-    try {
-      ensureLaneWallets(app, s, facts);
-    } catch (err) {
-      throw toHttp(err);
-    }
-  };
-
-  const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
-
-  const logMovesOff = (req: FastifyRequest, s: StrategyRow): void =>
-    app.bus.log(
-      "warn",
-      "strategy.lane_transfers",
-      `'${s.name}' now buys on several chains: its moves between chains were turned off; the owner can turn them on`,
-      {
-        by: req.principal?.address ?? "local",
-        ip: req.ip,
-        strategyId: s.id,
-        before: true,
-        after: false,
-        reason: "second_chain",
-      },
-    );
-
-  /**
-   * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
-   * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
-   * of its chains. An address kept for a family it doesn't buy on yet (so that a token of that family can be added to the basket) is
-   * checked as far as it can be: valid, and in the book on a chain this server runs. The strategy's own family is `address`, never
-   * listed in `family`, and its own chain keeps the checks of validateStrategy. Throws an HttpError 400.
-   */
-  const assertDeliveryFamilies = (s: Pick<StrategyRow, "chain" | "allocation" | "destination">): void => {
-    const d = s.destination;
-    if (d.mode !== "forward") return;
-    const chains = strategyChains(app.store, s);
-    const home = addressFamily(s.chain);
-    if (home && d.family?.[home] !== undefined)
-      throw new HttpError(400, "bad_destination", "The strategy's own address is `address`: `family` lists the other chain families only");
-    for (const family of ["evm", "solana"] as const) {
-      const address = d.family?.[family];
-      if (address === undefined || chains.some((c) => addressFamily(c) === family)) continue;
-      const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
-      const name = family === "solana" ? "Solana" : "an EVM chain";
-      if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
-      if (!running.some((c) => app.chains.get(c).isValidAddress(address)))
-        throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
-      if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
-    }
-    for (const chain of chains) {
-      if (chain === s.chain) continue;
-      const address = destinationOn(d, s.chain, chain);
-      if (!address) {
-        const names = chains.filter((c) => addressFamily(c) === addressFamily(chain)).map((c) => CHAINS[c].name);
+    // The same token twice, one naming the basket's chain and one not, is only seen once the chain is filled in.
+    for (const t of [token, ...alternatives]) {
+      if (listed.has(`${chain}:${t}`)) throw new HttpError(400, "bad_token", `A token can be listed once, as an item or as one alternative: ${t}`);
+      listed.add(`${chain}:${t}`);
+      const row = app.store.getToken(chain, t)!;
+      const saved = had.has(`${chain}:${t}`);
+      const hold = basketHold(row);
+      if (hold && (!saved || hold.code === "lookalike"))
         throw new HttpError(
           400,
-          "bad_destination",
-          `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${names.join(" and ")}`,
-          "Add the address in the destination settings, or set the destination to hold.",
-          { missingAddressOn: chain },
+          hold.code,
+          saved ? `${row.symbol} (${t}) can't stay in a basket: ${hold.reason}` : `${row.symbol} (${t}) can't be added to a basket: ${hold.reason}`,
+          saved ? "Remove it from the basket, then save." : undefined,
         );
-      }
-      // A lane can outlive its chain being turned off here: its address is checked all the same, without the chain's driver, so
-      // turning the chain back on can't leave its buys waiting on an address the executor refuses.
-      const valid = app.chains.enabled(chain)
-        ? app.chains.get(chain).isValidAddress(address)
-        : addressFamily(chain) === "solana"
-          ? isValidSolanaAddress(address)
-          : isAddress(address);
-      if (!valid) throw new HttpError(400, "bad_destination", `Invalid destination address for ${CHAINS[chain].name}`);
-      assertInAddressBook(app.store, chain, address);
     }
+    const own = app.store.getToken(chain, token)!;
+    for (const a of alternatives) {
+      const alt = app.store.getToken(chain, a)!;
+      if ((own.stock || alt.stock) && !sameShare(own, alt) && !paired.has(`${chain}:${token}>${a}`))
+        throw new HttpError(400, "other_share", `${alt.symbol} can't be an alternative of ${own.symbol}: it is not a token of the same share`);
+    }
+    items.push({ token, weightBps: item.weightBps, ...(chain !== input.chain ? { chain } : {}), ...(alternatives.length ? { alternatives } : {}) });
+  }
+  return { ...input, items };
+}
+
+/** Tokens of a saved basket that no trusted source confirms (placement rule 1): the owner may hold them, and is told. */
+const unverifiedIn = (app: App, b: Basket) =>
+  b.items
+    .flatMap((i) => (i.token === CASH ? [] : [i.token, ...(i.alternatives ?? [])].map((token) => ({ chain: i.chain ?? b.chain, token }))))
+    .flatMap((ref) => {
+      const t = CHAINS[ref.chain].testnet ? null : app.store.getToken(ref.chain, ref.token);
+      return t && !placementToken(t).verified ? [{ ...ref, symbol: t.symbol }] : [];
+    });
+
+/** The saved basket as answered, its unverified tokens named; the ones just added are also written down as a warning. */
+function savedAnswer(app: App, b: Basket, before: Pick<Basket, "chain" | "items"> | null): Basket {
+  const unverified = unverifiedIn(app, b);
+  const had = new Set((before?.items ?? []).flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? before!.chain}:${t}`)));
+  const added = unverified.filter((u) => !had.has(`${u.chain}:${u.token}`));
+  if (added.length > 0)
+    app.bus.log(
+      "warn",
+      "baskets",
+      `Basket '${b.name}' has tokens whose address is not verified: ${added.map((u) => `${u.symbol} on ${CHAINS[u.chain].name}`).join(", ")}`,
+      { basketId: b.id, tokens: added },
+    );
+  return { ...b, ...(unverified.length ? { unverified } : {}) };
+}
+
+/**
+ * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
+ * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
+ */
+function ensureLanes(app: App, s: StrategyRow, facts: LeaseFacts): void {
+  const lanes = app.store.lanesOf(s).length;
+  if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
+  try {
+    ensureLaneWallets(app, s, facts);
+  } catch (err) {
+    throw toHttp(err);
+  }
+}
+
+const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
+
+const logMovesOff = (app: App, req: FastifyRequest, s: StrategyRow): void =>
+  app.bus.log(
+    "warn",
+    "strategy.lane_transfers",
+    `'${s.name}' now buys on several chains: its moves between chains were turned off; the owner can turn them on`,
+    {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      strategyId: s.id,
+      before: true,
+      after: false,
+      reason: "second_chain",
+    },
+  );
+
+/**
+ * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
+ * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
+ * of its chains. An address kept for a family it doesn't buy on yet (so that a token of that family can be added to the basket) is
+ * checked as far as it can be: valid, and in the book on a chain this server runs. The strategy's own family is `address`, never
+ * listed in `family`, and its own chain keeps the checks of validateStrategy. Throws an HttpError 400.
+ */
+function assertDeliveryFamilies(app: App, s: Pick<StrategyRow, "chain" | "allocation" | "destination">): void {
+  const d = s.destination;
+  if (d.mode !== "forward") return;
+  const chains = strategyChains(app.store, s);
+  const home = addressFamily(s.chain);
+  if (home && d.family?.[home] !== undefined)
+    throw new HttpError(400, "bad_destination", "The strategy's own address is `address`: `family` lists the other chain families only");
+  for (const family of ["evm", "solana"] as const) {
+    const address = d.family?.[family];
+    if (address === undefined || chains.some((c) => addressFamily(c) === family)) continue;
+    const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
+    const name = family === "solana" ? "Solana" : "an EVM chain";
+    if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
+    if (!running.some((c) => app.chains.get(c).isValidAddress(address))) throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
+    if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
+  }
+  for (const chain of chains) {
+    if (chain === s.chain) continue;
+    const address = destinationOn(d, s.chain, chain);
+    if (!address) {
+      const names = chains.filter((c) => addressFamily(c) === addressFamily(chain)).map((c) => CHAINS[c].name);
+      throw new HttpError(
+        400,
+        "bad_destination",
+        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${names.join(" and ")}`,
+        "Add the address in the destination settings, or set the destination to hold.",
+        { missingAddressOn: chain },
+      );
+    }
+    // A lane can outlive its chain being turned off here: its address is checked all the same, without the chain's driver, so
+    // turning the chain back on can't leave its buys waiting on an address the executor refuses.
+    const valid = app.chains.enabled(chain)
+      ? app.chains.get(chain).isValidAddress(address)
+      : addressFamily(chain) === "solana"
+        ? isValidSolanaAddress(address)
+        : isAddress(address);
+    if (!valid) throw new HttpError(400, "bad_destination", `Invalid destination address for ${CHAINS[chain].name}`);
+    assertInAddressBook(app.store, chain, address);
+  }
+}
+
+/** The alternatives of every item, as one comparable string. */
+const alternativesOf = (items: BasketItem[]): string =>
+  JSON.stringify(
+    items
+      .map((i) => [i.token.toLowerCase(), (i.alternatives ?? []).map((a) => a.toLowerCase())] as const)
+      // The order of the items is the owner's layout; the order of one item's alternatives is its priority and counts.
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+
+/** "removed AAA, BBB; added CCC; AAA 20% → 30%" for the log. */
+function describeDiff(app: App, chain: ChainKey, diff: BasketDiff): string {
+  const name = (token: string) => (token === CASH ? "stablecoins" : (app.store.getToken(chain, token)?.symbol ?? `${token.slice(0, 6)}…`));
+  const pct = (bps: number) => `${bps / 100}%`;
+  return [
+    diff.removed.length ? `removed ${diff.removed.map((i) => name(i.token)).join(", ")}` : "",
+    diff.added.length ? `added ${diff.added.map((i) => `${name(i.token)} ${pct(i.weightBps)}`).join(", ")}` : "",
+    diff.reweighted.length ? `weights ${diff.reweighted.map((i) => `${name(i.token)} ${pct(i.fromBps)} → ${pct(i.toBps)}`).join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+const usedBy = (app: App, basketId: string) =>
+  app.store.listStrategies().filter((s) => (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)));
+
+/** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
+const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
+
+/** The chain a strategy runs on: its wallet's, or, before it is given one, its basket's. */
+function chainFor(app: App, input: Omit<StrategyInput, "walletId"> & { walletId?: string }): ChainKey {
+  if (input.walletId === undefined) {
+    const id = input.allocation.mode === "basket" ? input.allocation.basketId : input.allocation.basketIds[0]!;
+    const b = app.store.getBasket(id);
+    if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
+    return b.chain;
+  }
+  const w = app.store.getWallet(input.walletId);
+  if (!w) throw new HttpError(404, "not_found", "Wallet not found");
+  return w.chain;
+}
+
+function assertWallet(app: App, walletId: string, existing?: StrategyRow): void {
+  const w = app.store.getWallet(walletId)!;
+  if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
+  // A wallet that is a chain of another strategy's lanes is that strategy's: it splits and credits every deposit there by its own
+  // basket (lane-wallets.ts never hands such a wallet out twice), so a second strategy on it would be credited the same deposit.
+  const laneOwner = openLeases(app.store.db, w.id)
+    .map((l) => app.store.getStrategy(l.strategyId)!)
+    .find((x) => x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
+  if (laneOwner)
+    throw new HttpError(
+      409,
+      "lane_wallet_taken",
+      `This wallet is a chain of the strategy '${laneOwner.name}', which has a basket on several chains: its deposits there belong to it`,
+      "Use another wallet for this strategy.",
+    );
+}
+
+function validateStrategy(app: App, input: Omit<StrategyInput, "walletId"> & { walletId?: string }, existing?: StrategyRow): ChainKey {
+  const chain = chainFor(app, input);
+  if (input.walletId !== undefined) assertWallet(app, input.walletId, existing);
+  const d = app.chains.get(chain);
+  const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
+  for (const id of basketIds) {
+    const b = app.store.getBasket(id);
+    if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
+    if (b.chain !== chain)
+      throw new HttpError(
+        400,
+        "bad_basket",
+        input.walletId === undefined
+          ? `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the first one on ${CHAINS[chain].name}`
+          : `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the wallet on ${CHAINS[chain].name}`,
+      );
+    // A strategy that already buys the basket can still be edited, paused above all.
+    if (!existing || !basketIdsOf(existing.allocation).includes(id))
+      for (const i of b.items) for (const t of [i.token, ...(i.alternatives ?? [])]) assertNotLookalike(itemChain(i, b), t);
+  }
+  for (const t of input.triggerAssets)
+    if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
+  if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
+    throw new HttpError(400, "bad_destination", "Invalid destination address");
+  if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);
+  assertDeliveryFamilies(app, { chain, allocation: input.allocation, destination: input.destination });
+  if (input.dex !== "auto" && !CHAINS[chain].dexes.includes(input.dex))
+    throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[chain].name}`);
+  if (input.feePolicy === "hybrid" && input.maxLegFeePct === null)
+    throw new HttpError(
+      400,
+      "bad_fee_policy",
+      "A hybrid fee policy needs the most one buy's fee may be of it (maxLegFeePct)",
+      "Set maxLegFeePct, or use portfolio.",
+    );
+  if (input.feePolicy !== "individual" && input.maxLegFeePct !== null && input.maxLegFeePct < input.maxFeePct)
+    throw new HttpError(
+      400,
+      "bad_fee_policy",
+      "maxLegFeePct is below maxFeePct: no buy could use the shared budget",
+      "Set maxLegFeePct at or above maxFeePct.",
+    );
+  if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
+    throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+  // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
+  // A strategy saved before policies existed keeps saving as it is (an edit of its name must not fail on it): the check applies to new
+  // strategies and to an edit that changes the policy or the premium limit.
+  // The policy named (a new strategy gets the owner's default filled in before it is checked). The older two-field form alone
+  // (tradingHours, closedMarket) is read as it always was.
+  const policy = input.pricingPolicy;
+  const pricingUnchanged = existing !== undefined && existing.pricingPolicy === policy && existing.stockRules.maxPremiumPct === input.stockRules.maxPremiumPct;
+  if (!pricingUnchanged && policy && needsPremiumLimit(policy) && input.stockRules.maxPremiumPct === null)
+    throw new HttpError(
+      400,
+      "bad_stock_rules",
+      `The pricing policy ${policy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
+      "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
+    );
+  return chain;
+}
+
+const describeDestination = (d: StrategyInput["destination"]): string =>
+  d.mode === "hold" ? "stays on the wallet" : [`${d.address} (${d.delivery})`, ...Object.values(d.family ?? {})].join(", ");
+
+/**
+ * Where bought tokens go, and how, is the owner's decision: an agent's API key may configure a strategy but never point it at
+ * another address or change its delivery policy, not even by editing an enabled strategy. A new strategy starts on "hold".
+ */
+function assertDestinationAllowed(req: FastifyRequest, chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void {
+  if (isOwner(req)) return;
+  if (!sameDestination(chain, before, after))
+    throw new HttpError(
+      403,
+      "owner_required",
+      "Owner session required: only the owner can change a strategy's destination address or delivery policy. An API key can't, whatever its scope.",
+    );
+}
+
+const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({
+  ...s,
+  triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
+});
+
+/**
+ * Enabled strategies on one wallet may not take more than 100% of the same asset together. `before` is what was already promised:
+ * strategies saved before this rule keep running, and an edit that doesn't take more than they did is still saved.
+ */
+function assertNotOverAllocated(app: App, s: StrategyRow, before: Promised = { over: [], basket: [] }): void {
+  if (!s.enabled) return;
+  const worse = overAllocations(app.store, s, before.basket).find(
+    (o) => !before.over.some((b) => b.walletId === o.walletId && b.asset === o.asset && b.percentBps >= o.percentBps),
+  );
+  if (worse) throw overAllocated(worse);
+}
+
+/** What a strategy takes too much of before an edit, and its basket then: a token that leaves it is a coin the strategy takes from now on. */
+type Promised = { over: OverAllocation[]; basket: string[] };
+
+function promisedBy(app: App, s: StrategyRow): Promised {
+  const basket = [...basketTokens(app.store, s)];
+  return { over: s.enabled ? overAllocations(app.store, s, basket) : [], basket };
+}
+
+const overAllocated = (o: OverAllocation) =>
+  new HttpError(
+    409,
+    "over_allocated",
+    `Together with ${o.others.map((x) => x.name).join(", ")} this strategy would take ${o.percentBps / 100}% of the same deposits on this wallet`,
+    "Lower the shares to 100% together, or turn one of the strategies off.",
+  );
+
+/** The wallet the pool gives a new strategy (engine/wallet-pool.ts), called in the transaction that creates it. */
+function freeWallet(app: App, chain: ChainKey, allocation: StrategyInput["allocation"], facts: LeaseFacts): string {
+  try {
+    return takeWallet(
+      app,
+      chain,
+      strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
+      facts.holding,
+    ).id;
+  } catch (err) {
+    throw toHttp(err);
+  }
+}
+
+const chainOf = (app: App, walletId: string, s: StrategyRow): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
+
+async function view(app: App, s: StrategyRow): Promise<Strategy> {
+  const laneRows = app.store.lanesOf(s);
+  // Each credit is on a wallet of a chain: a strategy with lanes has a pot on each, and an asset is priced on its own chain.
+  const chainOf = (walletId: string): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
+  const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
+  for (const c of app.store.openCredits(s.id)) {
+    const chain = chainOf(c.walletId);
+    const k = `${chain}:${c.asset}`;
+    const cur = byAsset.get(k) ?? { chain, asset: c.asset, amount: 0n };
+    byAsset.set(k, { ...cur, amount: cur.amount + BigInt(c.amount) });
+  }
+  const pot: StrategyState["pot"] = [];
+  let potUsd: number | null = 0;
+  for (const { chain, asset: assetId, amount } of byAsset.values()) {
+    const usd = await app.prices.valueUsd(chain, assetId, amount).catch(() => null);
+    potUsd = usd === null || potUsd === null ? null : potUsd + usd;
+    const meta = assetId === NATIVE ? { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals } : app.store.getToken(chain, assetId);
+    pot.push({
+      asset: assetId,
+      symbol: meta?.symbol ?? null,
+      decimals: meta?.decimals ?? null,
+      amount: amount.toString(),
+      usdValue: usd,
+      ...(laneRows.length ? { chain } : {}),
+    });
+  }
+  const lanes = laneRows.map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
+  const laneState = laneRows.length
+    ? await laneStates(
+        app,
+        s,
+        laneRows.map((l) => l.chain),
+      )
+    : [];
+  const ownWait = laneRows.length || !pot.length ? null : app.scheduler.potWait(s);
+  const over = new Map<string, number>();
+  if (s.enabled) for (const o of overAllocations(app.store, s)) over.set(o.walletId, Math.max(over.get(o.walletId) ?? 0, o.percentBps));
+  return {
+    ...s,
+    lanes,
+    overAllocated: [...over].map(([walletId, percentBps]) => ({ walletId, percentBps })),
+    lifecycle: lifecycleOf(app.store, s),
+    state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState, topUp: topUpOf(app, s, s.chain, s.walletId, ownWait) },
   };
+}
+
+/** The deposit that ends a pot's wait for its size, in the coin the pot holds most of (one it takes, when it holds none). */
+function topUpOf(app: App, s: StrategyRow, chain: ChainKey, walletId: string, note: WaitNote | null): TopUp | null {
+  if (!note || note.oneToken || (note.wait.code !== "size" && note.wait.code !== "pot")) return null;
+  const { haveUsd, needUsd } = note.wait;
+  if (haveUsd === null || needUsd === null) return null;
+  const held = (coin: StableCoin): number =>
+    app.store
+      .openCredits(s.id)
+      .filter((c) => c.walletId === walletId && c.reservedForLane === null && !c.simulated && c.asset === laneCoinAddress(chain, coin))
+      .reduce((sum, c) => sum + Number(c.amount), 0);
+  const coins = [...StableCoin.options].filter((c) => laneCoinAddress(chain, c)).sort((a, b) => held(b) - held(a));
+  for (const coin of coins) {
+    const topUp = topUpFor(app.store, s, chain, coin, { haveUsd, needUsd });
+    if (topUp) return topUp;
+  }
+  return null;
+}
+
+/**
+ * Per lane: what the lane can spend (its wallet's credits not owed elsewhere, priced on its chain) and what is owed to it from
+ * deposits that landed on another chain, each with the amount it would take to move at the owner's limit (the cheapest known
+ * route; no route runs yet, so it only says what it would take).
+ */
+async function laneStates(app: App, s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> {
+  const settings = app.store.getSettings();
+  const routes = laneRoutes((chain) => app.chains.enabled(chain), LANE_RUNNABLE);
+  const credits = app.store.openCredits(s.id);
+  const moving = app.store.inTransitCredits(s.id);
+  // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
+  const proposed = app.store.inTransitCredits(s.id, ["PLANNED"]);
+  const waits = await groupWaits(app, s, Date.now());
+  const out: StrategyState["lanes"] = [];
+  // A sum of credits priced each on its own chain: null when any of them has no price.
+  const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
+    let total: number | null = 0;
+    for (const c of list) {
+      const v = await app.prices.valueUsd(chainOf(app, c.walletId, s), c.asset, BigInt(c.amount)).catch(() => null);
+      total = v === null || total === null ? null : total + v;
+    }
+    return total;
+  };
+  for (const chain of chains) {
+    const lane = app.store.lanesOf(s).find((l) => l.chain === chain);
+    const usd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === null));
+    const cashUsd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === CASH));
+    const inTransitUsd = await sum(moving.filter((c) => c.toChain === chain));
+    // Owed to this lane: credits on other lanes' wallets reserved for it, per source chain and coin.
+    const owed = new Map<string, LaneOwed>();
+    for (const c of credits) {
+      if (c.reservedForLane !== chain) continue;
+      const from = chainOf(app, c.walletId, s);
+      const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(from, k) === c.asset);
+      const v = await app.prices.valueUsd(from, c.asset, BigInt(c.amount)).catch(() => null);
+      if (!coin || v === null) continue;
+      const k = `${from}:${coin}`;
+      owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
+    }
+    const maxFeePct = settings.crossChain.maxBridgeFeePct;
+    const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
+    const view = lane ? laneView(s, lane) : null;
+    // Why each row waits is the funder's own answer (engine/lane-waits.ts); real money's where test money is owed the same way.
+    const noteOf = (from: LaneOwed["from"]): WaitNote | null => {
+      const asset = laneCoinAddress(from.chain, from.coin);
+      const of = waits.filter((x) => x.group.toChain === chain && x.group.asset === asset && chainOf(app, x.group.walletId, s) === from.chain);
+      return (of.find((x) => !x.group.simulated) ?? of[0])?.note ?? null;
+    };
+    const rowNote = (from: LaneOwed["from"]) => {
+      const note = noteOf(from);
+      return note && { reason: note.reason, wait: note.wait };
+    };
+    const potEmpty = !credits.some((c) => c.walletId === lane?.walletId && c.reservedForLane === null);
+    const waiting = await sum(proposed.filter((c) => c.toChain === chain));
+    const potNote = view && !potEmpty && s.lifecycle === "active" ? app.scheduler.potWait(view) : null;
+    // Owed money that waits for this pot counts in it already, so it leaves less to send. Nothing is asked for while money is on its way.
+    const coming = waits.find((x) => x.group.toChain === chain && !x.group.simulated && x.note.wait.code === "pot")?.note ?? null;
+    out.push({
+      chain,
+      topUp: lane && !inTransitUsd ? topUpOf(app, s, chain, lane.walletId, coming ?? potNote) : null,
+      potUsd: usd,
+      cashUsd,
+      inTransitUsd,
+      potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (potNote?.wait ?? null),
+      owed: [
+        ...(waiting
+          ? (() => {
+              const first = proposed.find((c) => c.toChain === chain);
+              const from = first ? chainOf(app, first.walletId, s) : chain;
+              const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
+              return [
+                {
+                  from: { chain: from, coin },
+                  toChain: chain,
+                  usd: waiting,
+                  minTransferUsd: waiting,
+                  reason: "Waits for your approval of its first move",
+                  wait: waitRecord("approval", { haveUsd: waiting }),
+                },
+              ];
+            })()
+          : []),
+        ...plan.waits.map((w) => ({ ...w, ...rowNote(w.from) })),
+        ...plan.transfers.map((t) => ({
+          from: t.from,
+          toChain: chain,
+          usd: t.usd,
+          // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
+          minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
+          ...(rowNote(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
+        })),
+      ],
+    });
+  }
+  return out;
+}
+
+/** A plan's buys on the lane `s` (its chain, wallet and destination) as the executor would meet them: quoted and checked, with their costs and delivery. */
+async function checkedPlan(app: App, s: StrategyRow, plan: BatchPlan) {
+  const w = app.store.getWallet(s.walletId)!;
+  const planned = plannedDelivery(s, w);
+  // The executor's own checks on each quote (buy-checks.ts), and what the batch costs in the chain's coin.
+  const checked = await checkBuys(app, s, w, plan);
+  const legs: z.infer<typeof BatchPreview>["legs"] = [];
+  for (const b of checked) {
+    legs.push({
+      assetIn: b.assetIn,
+      assetOut: b.token,
+      symbolOut: app.store.getToken(s.chain, b.token)?.symbol ?? null,
+      amountIn: b.amount.toString(),
+      usdValue: b.usdValue,
+      targetWeightBps: b.leg.targetWeightBps,
+      currentWeightBps: b.leg.currentWeightBps,
+      quote: b.quote,
+      error: b.kept
+        ? plan.small?.includes(b.leg.token) || plan.minimums?.has(b.leg.token)
+          ? b.check.reason
+          : "Kept in the pot for this token: it can't be bought right now"
+        : b.error,
+      check: b.check,
+      ...(b.quote && planned.mode === "direct"
+        ? { directBlocked: await directBlocked(app, s, w, planned.to, { assetIn: b.assetIn, assetOut: b.token, amountIn: b.amount }) }
+        : {}),
+    });
+  }
+  const costs = await batchCosts(
+    app,
+    s,
+    checked.filter((b) => !b.kept && b.check.code !== "session_wait").map((b) => ({ assetIn: b.assetIn, token: b.token })),
+  ).catch(() => null);
+  return { legs, costs, delivery: await previewDelivery(app, s, w, legs.length, plan.feeEstimateUsd) };
+}
+
+/**
+ * The strategy's other lanes, each planned as the scheduler plans it: on its own wallet and chain, from what that wallet can
+ * spend (money owed to another lane is not spendable where it landed), quoted and checked on that chain, delivered to its
+ * family's address. A lane that can't plan says why and what it waits for. Empty for a strategy on one chain.
+ */
+async function remoteLanePreviews(app: App, s: StrategyRow, state: StrategyPlanState): Promise<BatchLanePreview[]> {
+  const remote = laneViews(app.store, s).filter(isRemoteLane);
+  if (remote.length === 0) return [];
+  const waits = await laneStates(
+    app,
+    s,
+    remote.map((v) => v.chain),
+  );
+  const out: BatchLanePreview[] = [];
+  for (const v of remote) {
+    const lane = state.lanes?.find((l) => l.chain === v.chain);
+    const plan = await app.scheduler.preview(v);
+    const head = {
+      chain: v.chain,
+      walletId: v.walletId,
+      wait: waits.find((l) => l.chain === v.chain)?.potWait ?? null,
+      blockingReasons: lane?.blockingReasons ?? [],
+      nextCheckAt: lane?.nextCheckAt ?? null,
+      owed: waits.find((l) => l.chain === v.chain)?.owed ?? [],
+    };
+    if (typeof plan === "string") {
+      out.push({
+        ...head,
+        totalUsd: lane?.totalUsd ?? 0,
+        feeEstimateUsd: null,
+        legs: [],
+        costs: null,
+        status: !lane || lane.totalUsd === 0 || lane.funds.length === 0 ? "empty" : "waiting",
+        waitingReason: lane?.waitingReason ?? plan,
+      });
+      continue;
+    }
+    out.push({
+      ...head,
+      totalUsd: plan.totalUsd,
+      feeEstimateUsd: plan.feeEstimateUsd,
+      ...(await checkedPlan(app, v, plan)),
+      status: lane?.canExecuteNow ? "ready" : "waiting",
+      waitingReason: lane?.waitingReason ?? null,
+    });
+  }
+  return out;
+}
+
+/**
+ * The batch a split preview is worked out for, USD: the real pot (at least the smallest batch the schedule spends), or
+ * with an empty pot the average of the latest batches, else that smallest batch. Null when none of them is known.
+ */
+async function nextBatchUsd(app: App, s: StrategyRow): Promise<number | null> {
+  let pot = 0;
+  // The strategy's own chain's lane: its credits not owed elsewhere.
+  const credits = app.store.lanesOf(s).length ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id);
+  for (const c of credits) {
+    if (c.depositId && app.store.getDeposit(c.depositId)?.simulated) continue;
+    const usd = await app.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
+    if (usd === null) return null;
+    pot += usd;
+  }
+  const smallest = Math.max(s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0, s.minBatchUsd ?? 0);
+  if (pot > 0) return Math.max(pot, smallest);
+  return app.store.averageBatchUsd(s.id, 10) ?? (smallest > 0 ? smallest : null);
+}
+
+/**
+ * Where the batch's output goes and what that costs in transactions. Reads only: the plan is what the engine tries first
+ * (it can still fall back, by the owner's policy, when a route can't deliver directly).
+ */
+function plannedDelivery(s: StrategyRow, w: WalletRow) {
+  const to = s.destination.mode === "forward" ? s.destination.address : null;
+  const policy = s.destination.mode === "forward" ? s.destination.delivery : null;
+  const { mode } = chooseDelivery(
+    { kind: "auto_buy", toAddress: to, chain: s.chain, params: policy ? { delivery: policy } : {} },
+    w,
+    w.keySource === "contract",
+  );
+  return { to, policy, mode };
+}
+
+/**
+ * Why a leg of a direct plan can't be paid to the recipient straight away, or null. The same route the engine would take (a V3
+ * route that can't pay is tried again through V2), asked of the driver without signing anything. Solana is left out: its swap is
+ * built and simulated by Jupiter, which a preview should not trigger for every leg.
+ */
+async function directBlocked(
+  app: App,
+  s: StrategyRow,
+  w: WalletRow,
+  to: string | null,
+  leg: { assetIn: string; assetOut: string; amountIn: bigint },
+): Promise<string | null> {
+  if (!to || CHAINS[s.chain].kind === "solana") return null;
+  const driver = app.chains.get(s.chain);
+  const request = { ...leg, slippageBps: s.slippageBps, wallet: w.address };
+  try {
+    const quote = await driver.quote({ ...request, dexes: s.dex === "auto" ? undefined : [s.dex] });
+    await buildDirectRoute(driver, quote, {
+      wallet: w.address,
+      recipient: to,
+      quoteRequest: request,
+      pinned: s.dex !== "auto",
+      accept: (alt) => alt.priceImpactBps === null || alt.priceImpactBps <= s.maxPriceImpactBps,
+    });
+    return null;
+  } catch (err) {
+    return err instanceof DirectUnsupportedError ? err.reason : null;
+  }
+}
+
+async function previewDelivery(app: App, s: StrategyRow, w: WalletRow, legCount: number, swapFeeUsd: number | null): Promise<BatchPreviewDelivery> {
+  const { to, policy, mode } = plannedDelivery(s, w);
+  const label = to ? (addressBook(app.store).find((e) => e.chain === s.chain && sameAddress(s.chain, e.address, to))?.label ?? null) : null;
+  // One more transfer costs at most about what a swap does; it is only paid on the forward path.
+  const perTransfer = await app.chains
+    .get(s.chain)
+    .estimateSwapFee(s.feeLevel as FeeLevel)
+    .catch(() => null);
+  const perTransferUsd = perTransfer === null ? null : await app.prices.valueUsd(s.chain, NATIVE, perTransfer).catch(() => null);
+  return {
+    chain: s.chain,
+    source: w.address,
+    recipient: to,
+    recipientLabel: label,
+    policy,
+    plan: mode,
+    swapFeeUsd,
+    forwardFeeUsd: to && perTransferUsd !== null ? perTransferUsd * legCount : null,
+    transactions: legCount * (mode === "forward" ? 2 : 1),
+    setupTransactions: accountSetupTransactions(s.chain, mode, legCount),
+  };
+}
+
+/** Baskets (what to buy), strategies (when and how), gas health and portfolio analytics. */
+export function registerStrategyRoutes(r: ZodApi, app: App): void {
+  // ---------------- baskets ----------------
 
   r.get("/api/baskets", { schema: { response: { 200: z.array(Basket) } } }, async () => app.store.listBaskets());
 
   r.post("/api/baskets", { schema: { body: BasketInput, response: { 200: Basket } } }, async (req) => {
     requireAdmin(req);
-    const b = app.store.saveBasket(null, await validateBasket(req.body));
+    const b = app.store.saveBasket(null, await validateBasket(app, req.body));
     app.bus.log("info", "baskets", `Basket '${b.name}' created (${b.items.length} tokens)`);
-    return savedAnswer(b, null);
+    return savedAnswer(app, b, null);
   });
 
   r.put("/api/baskets/:id", { schema: { params: IdParam, body: BasketInput, response: { 200: Basket } } }, async (req) => {
@@ -301,12 +819,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const editable = (): Basket => {
       const b = app.store.getBasket(req.params.id);
       if (!b) throw new HttpError(404, "not_found", "Basket not found");
-      if (b.chain !== req.body.chain && usedBy(b.id).length)
-        throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change", null, { strategies: namesOf(usedBy(b.id)) });
+      if (b.chain !== req.body.chain && usedBy(app, b.id).length)
+        throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change", null, { strategies: namesOf(usedBy(app, b.id)) });
       return b;
     };
     const seen = editable();
-    const checked = await validateBasket(req.body, seen);
+    const checked = await validateBasket(app, req.body, seen);
     const facts = await leaseFacts(
       app,
       basketChains(checked).filter((c) => !basketChains(seen).includes(c)),
@@ -314,23 +832,23 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // Read again: it may have been edited, deleted or taken into use while the network answered. Nothing waits from here to the commit.
     const existing = editable();
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
-    for (const s of usedBy(existing.id)) configVersion(app.store, s);
+    for (const s of usedBy(app, existing.id)) configVersion(app.store, s);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
     const { saved, movesOff } = app.store.transaction(() => {
-      const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
-      const promised = new Map(usedBy(req.params.id).map((s) => [s.id, promisedBy(s)]));
+      const chainsBefore = new Map(usedBy(app, req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
+      const promised = new Map(usedBy(app, req.params.id).map((s) => [s.id, promisedBy(app, s)]));
       const movesOff: StrategyRow[] = [];
       const b = app.store.saveBasket(req.params.id, checked);
-      for (const s of usedBy(b.id)) {
+      for (const s of usedBy(app, b.id)) {
         // A closed strategy buys nothing more: no wallet is made for it (a locked vault would refuse the edit for a strategy that is gone),
         // and what it owes its lanes goes with its pot.
         if (isClosed(s)) continue;
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
         try {
-          assertDeliveryFamilies(s);
-          ensureLanes(s, facts);
+          assertDeliveryFamilies(app, s);
+          ensureLanes(app, s, facts);
           // A strategy takes no token of its own basket: one that left the basket is a coin it takes from now on.
-          assertNotOverAllocated(s, promised.get(s.id));
+          assertNotOverAllocated(app, s, promised.get(s.id));
         } catch (err) {
           // The basket is being saved, so the refusal says which strategy it comes from.
           if (err instanceof HttpError) err.about = { ...err.about, strategies: namesOf([s]) };
@@ -342,7 +860,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       }
       return { saved: b, movesOff };
     });
-    for (const s of movesOff) logMovesOff(req, s);
+    for (const s of movesOff) logMovesOff(app, req, s);
     const diff = diffBasket(saved.chain, existing.items, saved.items);
     // A change of an item's alternatives changes what plans are made of, though no token or weight of the basket moved.
     const alternativesChanged = alternativesOf(existing.items) !== alternativesOf(saved.items);
@@ -350,13 +868,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       // The strategies keep what they bought (statistics come from their trades). Buys not signed yet for a token that left are
       // undone first (with that reason); then every other plan made with the old tokens or weights is retired too, and the next
       // batch splits the pot by the basket as it is now.
-      const users = usedBy(saved.id);
+      const users = usedBy(app, saved.id);
       const returned = users.reduce((n, s) => n + returnRemovedLegs(app.store, app.bus, s).length, 0);
       for (const s of users) replanAfterChange(app, s, `basket '${saved.name}' changed`);
       app.bus.log(
         "info",
         "baskets",
-        `Basket '${saved.name}' changed: ${[describeDiff(saved.chain, diff), alternativesChanged ? "alternatives changed" : ""].filter(Boolean).join("; ")}${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`,
+        `Basket '${saved.name}' changed: ${[describeDiff(app, saved.chain, diff), alternativesChanged ? "alternatives changed" : ""].filter(Boolean).join("; ")}${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`,
         {
           basketId: saved.id,
           strategyIds: users.map((s) => s.id),
@@ -368,362 +886,22 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
       if (returned) void app.scheduler.tick();
     }
-    return { ...savedAnswer(saved, existing), ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
+    return { ...savedAnswer(app, saved, existing), ...(movesOff.length ? { movesTurnedOff: movesOff.map((s) => ({ strategyId: s.id, name: s.name })) } : {}) };
   });
-
-  /** The alternatives of every item, as one comparable string. */
-  const alternativesOf = (items: BasketItem[]): string =>
-    JSON.stringify(
-      items
-        .map((i) => [i.token.toLowerCase(), (i.alternatives ?? []).map((a) => a.toLowerCase())] as const)
-        // The order of the items is the owner's layout; the order of one item's alternatives is its priority and counts.
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    );
-
-  /** "removed AAA, BBB; added CCC; AAA 20% → 30%" for the log. */
-  const describeDiff = (chain: ChainKey, diff: BasketDiff): string => {
-    const name = (token: string) => (token === CASH ? "stablecoins" : (app.store.getToken(chain, token)?.symbol ?? `${token.slice(0, 6)}…`));
-    const pct = (bps: number) => `${bps / 100}%`;
-    return [
-      diff.removed.length ? `removed ${diff.removed.map((i) => name(i.token)).join(", ")}` : "",
-      diff.added.length ? `added ${diff.added.map((i) => `${name(i.token)} ${pct(i.weightBps)}`).join(", ")}` : "",
-      diff.reweighted.length ? `weights ${diff.reweighted.map((i) => `${name(i.token)} ${pct(i.fromBps)} → ${pct(i.toBps)}`).join(", ")}` : "",
-    ]
-      .filter(Boolean)
-      .join("; ");
-  };
 
   r.delete("/api/baskets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    const users = usedBy(req.params.id);
+    const users = usedBy(app, req.params.id);
     if (users.length) throw new HttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`);
     app.store.deleteBasket(req.params.id);
     return { ok: true as const };
   });
 
-  const usedBy = (basketId: string) =>
-    app.store.listStrategies().filter((s) => (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)));
-
   // ---------------- strategies ----------------
 
-  /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
-  const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
+  r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map((s) => view(app, s))));
 
-  /** The chain a strategy runs on: its wallet's, or, before it is given one, its basket's. */
-  const chainFor = (input: Omit<StrategyInput, "walletId"> & { walletId?: string }): ChainKey => {
-    if (input.walletId === undefined) {
-      const id = input.allocation.mode === "basket" ? input.allocation.basketId : input.allocation.basketIds[0]!;
-      const b = app.store.getBasket(id);
-      if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
-      return b.chain;
-    }
-    const w = app.store.getWallet(input.walletId);
-    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
-    return w.chain;
-  };
-
-  const assertWallet = (walletId: string, existing?: StrategyRow): void => {
-    const w = app.store.getWallet(walletId)!;
-    if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
-    // A wallet that is a chain of another strategy's lanes is that strategy's: it splits and credits every deposit there by its own
-    // basket (lane-wallets.ts never hands such a wallet out twice), so a second strategy on it would be credited the same deposit.
-    const laneOwner = openLeases(app.store.db, w.id)
-      .map((l) => app.store.getStrategy(l.strategyId)!)
-      .find((x) => x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
-    if (laneOwner)
-      throw new HttpError(
-        409,
-        "lane_wallet_taken",
-        `This wallet is a chain of the strategy '${laneOwner.name}', which has a basket on several chains: its deposits there belong to it`,
-        "Use another wallet for this strategy.",
-      );
-  };
-
-  const validateStrategy = (input: Omit<StrategyInput, "walletId"> & { walletId?: string }, existing?: StrategyRow): ChainKey => {
-    const chain = chainFor(input);
-    if (input.walletId !== undefined) assertWallet(input.walletId, existing);
-    const d = app.chains.get(chain);
-    const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
-    for (const id of basketIds) {
-      const b = app.store.getBasket(id);
-      if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
-      if (b.chain !== chain)
-        throw new HttpError(
-          400,
-          "bad_basket",
-          input.walletId === undefined
-            ? `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the first one on ${CHAINS[chain].name}`
-            : `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the wallet on ${CHAINS[chain].name}`,
-        );
-      // A strategy that already buys the basket can still be edited, paused above all.
-      if (!existing || !basketIdsOf(existing.allocation).includes(id))
-        for (const i of b.items) for (const t of [i.token, ...(i.alternatives ?? [])]) assertNotLookalike(itemChain(i, b), t);
-    }
-    for (const t of input.triggerAssets)
-      if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
-    if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
-      throw new HttpError(400, "bad_destination", "Invalid destination address");
-    if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);
-    assertDeliveryFamilies({ chain, allocation: input.allocation, destination: input.destination });
-    if (input.dex !== "auto" && !CHAINS[chain].dexes.includes(input.dex))
-      throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[chain].name}`);
-    if (input.feePolicy === "hybrid" && input.maxLegFeePct === null)
-      throw new HttpError(
-        400,
-        "bad_fee_policy",
-        "A hybrid fee policy needs the most one buy's fee may be of it (maxLegFeePct)",
-        "Set maxLegFeePct, or use portfolio.",
-      );
-    if (input.feePolicy !== "individual" && input.maxLegFeePct !== null && input.maxLegFeePct < input.maxFeePct)
-      throw new HttpError(
-        400,
-        "bad_fee_policy",
-        "maxLegFeePct is below maxFeePct: no buy could use the shared budget",
-        "Set maxLegFeePct at or above maxFeePct.",
-      );
-    if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
-      throw new HttpError(400, "bad_limits", "Min trade is above max trade");
-    // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
-    // A strategy saved before policies existed keeps saving as it is (an edit of its name must not fail on it): the check applies to new
-    // strategies and to an edit that changes the policy or the premium limit.
-    // The policy named (a new strategy gets the owner's default filled in before it is checked). The older two-field form alone
-    // (tradingHours, closedMarket) is read as it always was.
-    const policy = input.pricingPolicy;
-    const pricingUnchanged =
-      existing !== undefined && existing.pricingPolicy === policy && existing.stockRules.maxPremiumPct === input.stockRules.maxPremiumPct;
-    if (!pricingUnchanged && policy && needsPremiumLimit(policy) && input.stockRules.maxPremiumPct === null)
-      throw new HttpError(
-        400,
-        "bad_stock_rules",
-        `The pricing policy ${policy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
-        "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
-      );
-    return chain;
-  };
-  const describeDestination = (d: StrategyInput["destination"]): string =>
-    d.mode === "hold" ? "stays on the wallet" : [`${d.address} (${d.delivery})`, ...Object.values(d.family ?? {})].join(", ");
-  /**
-   * Where bought tokens go, and how, is the owner's decision: an agent's API key may configure a strategy but never point it at
-   * another address or change its delivery policy, not even by editing an enabled strategy. A new strategy starts on "hold".
-   */
-  const assertDestinationAllowed = (req: FastifyRequest, chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void => {
-    if (isOwner(req)) return;
-    if (!sameDestination(chain, before, after))
-      throw new HttpError(
-        403,
-        "owner_required",
-        "Owner session required: only the owner can change a strategy's destination address or delivery policy. An API key can't, whatever its scope.",
-      );
-  };
-  const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({
-    ...s,
-    triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
-  });
-
-  /**
-   * Enabled strategies on one wallet may not take more than 100% of the same asset together. `before` is what was already promised:
-   * strategies saved before this rule keep running, and an edit that doesn't take more than they did is still saved.
-   */
-  const assertNotOverAllocated = (s: StrategyRow, before: Promised = { over: [], basket: [] }): void => {
-    if (!s.enabled) return;
-    const worse = overAllocations(app.store, s, before.basket).find(
-      (o) => !before.over.some((b) => b.walletId === o.walletId && b.asset === o.asset && b.percentBps >= o.percentBps),
-    );
-    if (worse) throw overAllocated(worse);
-  };
-  /** What a strategy takes too much of before an edit, and its basket then: a token that leaves it is a coin the strategy takes from now on. */
-  type Promised = { over: OverAllocation[]; basket: string[] };
-  const promisedBy = (s: StrategyRow): Promised => {
-    const basket = [...basketTokens(app.store, s)];
-    return { over: s.enabled ? overAllocations(app.store, s, basket) : [], basket };
-  };
-  const overAllocated = (o: OverAllocation) =>
-    new HttpError(
-      409,
-      "over_allocated",
-      `Together with ${o.others.map((x) => x.name).join(", ")} this strategy would take ${o.percentBps / 100}% of the same deposits on this wallet`,
-      "Lower the shares to 100% together, or turn one of the strategies off.",
-    );
-
-  /** The wallet the pool gives a new strategy (engine/wallet-pool.ts), called in the transaction that creates it. */
-  const freeWallet = (chain: ChainKey, allocation: StrategyInput["allocation"], facts: LeaseFacts): string => {
-    try {
-      return takeWallet(
-        app,
-        chain,
-        strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
-        facts.holding,
-      ).id;
-    } catch (err) {
-      throw toHttp(err);
-    }
-  };
-
-  const chainOf = (walletId: string, s: StrategyRow): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
-
-  const view = async (s: StrategyRow): Promise<Strategy> => {
-    const laneRows = app.store.lanesOf(s);
-    // Each credit is on a wallet of a chain: a strategy with lanes has a pot on each, and an asset is priced on its own chain.
-    const chainOf = (walletId: string): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
-    const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
-    for (const c of app.store.openCredits(s.id)) {
-      const chain = chainOf(c.walletId);
-      const k = `${chain}:${c.asset}`;
-      const cur = byAsset.get(k) ?? { chain, asset: c.asset, amount: 0n };
-      byAsset.set(k, { ...cur, amount: cur.amount + BigInt(c.amount) });
-    }
-    const pot: StrategyState["pot"] = [];
-    let potUsd: number | null = 0;
-    for (const { chain, asset: assetId, amount } of byAsset.values()) {
-      const usd = await app.prices.valueUsd(chain, assetId, amount).catch(() => null);
-      potUsd = usd === null || potUsd === null ? null : potUsd + usd;
-      const meta = assetId === NATIVE ? { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals } : app.store.getToken(chain, assetId);
-      pot.push({
-        asset: assetId,
-        symbol: meta?.symbol ?? null,
-        decimals: meta?.decimals ?? null,
-        amount: amount.toString(),
-        usdValue: usd,
-        ...(laneRows.length ? { chain } : {}),
-      });
-    }
-    const lanes = laneRows.map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
-    const laneState = laneRows.length
-      ? await laneStates(
-          s,
-          laneRows.map((l) => l.chain),
-        )
-      : [];
-    const ownWait = laneRows.length || !pot.length ? null : app.scheduler.potWait(s);
-    const over = new Map<string, number>();
-    if (s.enabled) for (const o of overAllocations(app.store, s)) over.set(o.walletId, Math.max(over.get(o.walletId) ?? 0, o.percentBps));
-    return {
-      ...s,
-      lanes,
-      overAllocated: [...over].map(([walletId, percentBps]) => ({ walletId, percentBps })),
-      lifecycle: lifecycleOf(app.store, s),
-      state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState, topUp: topUpOf(s, s.chain, s.walletId, ownWait) },
-    };
-  };
-
-  /** The deposit that ends a pot's wait for its size, in the coin the pot holds most of (one it takes, when it holds none). */
-  const topUpOf = (s: StrategyRow, chain: ChainKey, walletId: string, note: WaitNote | null): TopUp | null => {
-    if (!note || note.oneToken || (note.wait.code !== "size" && note.wait.code !== "pot")) return null;
-    const { haveUsd, needUsd } = note.wait;
-    if (haveUsd === null || needUsd === null) return null;
-    const held = (coin: StableCoin): number =>
-      app.store
-        .openCredits(s.id)
-        .filter((c) => c.walletId === walletId && c.reservedForLane === null && !c.simulated && c.asset === laneCoinAddress(chain, coin))
-        .reduce((sum, c) => sum + Number(c.amount), 0);
-    const coins = [...StableCoin.options].filter((c) => laneCoinAddress(chain, c)).sort((a, b) => held(b) - held(a));
-    for (const coin of coins) {
-      const topUp = topUpFor(app.store, s, chain, coin, { haveUsd, needUsd });
-      if (topUp) return topUp;
-    }
-    return null;
-  };
-
-  /**
-   * Per lane: what the lane can spend (its wallet's credits not owed elsewhere, priced on its chain) and what is owed to it from
-   * deposits that landed on another chain, each with the amount it would take to move at the owner's limit (the cheapest known
-   * route; no route runs yet, so it only says what it would take).
-   */
-  const laneStates = async (s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> => {
-    const settings = app.store.getSettings();
-    const routes = laneRoutes((chain) => app.chains.enabled(chain), LANE_RUNNABLE);
-    const credits = app.store.openCredits(s.id);
-    const moving = app.store.inTransitCredits(s.id);
-    // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
-    const proposed = app.store.inTransitCredits(s.id, ["PLANNED"]);
-    const waits = await groupWaits(app, s, Date.now());
-    const out: StrategyState["lanes"] = [];
-    // A sum of credits priced each on its own chain: null when any of them has no price.
-    const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
-      let total: number | null = 0;
-      for (const c of list) {
-        const v = await app.prices.valueUsd(chainOf(c.walletId, s), c.asset, BigInt(c.amount)).catch(() => null);
-        total = v === null || total === null ? null : total + v;
-      }
-      return total;
-    };
-    for (const chain of chains) {
-      const lane = app.store.lanesOf(s).find((l) => l.chain === chain);
-      const usd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === null));
-      const cashUsd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === CASH));
-      const inTransitUsd = await sum(moving.filter((c) => c.toChain === chain));
-      // Owed to this lane: credits on other lanes' wallets reserved for it, per source chain and coin.
-      const owed = new Map<string, LaneOwed>();
-      for (const c of credits) {
-        if (c.reservedForLane !== chain) continue;
-        const from = chainOf(c.walletId, s);
-        const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(from, k) === c.asset);
-        const v = await app.prices.valueUsd(from, c.asset, BigInt(c.amount)).catch(() => null);
-        if (!coin || v === null) continue;
-        const k = `${from}:${coin}`;
-        owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
-      }
-      const maxFeePct = settings.crossChain.maxBridgeFeePct;
-      const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
-      const view = lane ? laneView(s, lane) : null;
-      // Why each row waits is the funder's own answer (engine/lane-waits.ts); real money's where test money is owed the same way.
-      const noteOf = (from: LaneOwed["from"]): WaitNote | null => {
-        const asset = laneCoinAddress(from.chain, from.coin);
-        const of = waits.filter((x) => x.group.toChain === chain && x.group.asset === asset && chainOf(x.group.walletId, s) === from.chain);
-        return (of.find((x) => !x.group.simulated) ?? of[0])?.note ?? null;
-      };
-      const rowNote = (from: LaneOwed["from"]) => {
-        const note = noteOf(from);
-        return note && { reason: note.reason, wait: note.wait };
-      };
-      const potEmpty = !credits.some((c) => c.walletId === lane?.walletId && c.reservedForLane === null);
-      const waiting = await sum(proposed.filter((c) => c.toChain === chain));
-      const potNote = view && !potEmpty && s.lifecycle === "active" ? app.scheduler.potWait(view) : null;
-      // Owed money that waits for this pot counts in it already, so it leaves less to send. Nothing is asked for while money is on its way.
-      const coming = waits.find((x) => x.group.toChain === chain && !x.group.simulated && x.note.wait.code === "pot")?.note ?? null;
-      out.push({
-        chain,
-        topUp: lane && !inTransitUsd ? topUpOf(s, chain, lane.walletId, coming ?? potNote) : null,
-        potUsd: usd,
-        cashUsd,
-        inTransitUsd,
-        potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (potNote?.wait ?? null),
-        owed: [
-          ...(waiting
-            ? (() => {
-                const first = proposed.find((c) => c.toChain === chain);
-                const from = first ? chainOf(first.walletId, s) : chain;
-                const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
-                return [
-                  {
-                    from: { chain: from, coin },
-                    toChain: chain,
-                    usd: waiting,
-                    minTransferUsd: waiting,
-                    reason: "Waits for your approval of its first move",
-                    wait: waitRecord("approval", { haveUsd: waiting }),
-                  },
-                ];
-              })()
-            : []),
-          ...plan.waits.map((w) => ({ ...w, ...rowNote(w.from) })),
-          ...plan.transfers.map((t) => ({
-            from: t.from,
-            toChain: chain,
-            usd: t.usd,
-            // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
-            minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
-            ...(rowNote(t.from) ?? { reason: "No route this engine can run yet; it stays here", wait: waitRecord("noRoute", { haveUsd: t.usd }) }),
-          })),
-        ],
-      });
-    }
-    return out;
-  };
-
-  r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
-
-  r.get("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Strategy } } }, async (req) => view(strategyOr404(req.params.id)));
+  r.get("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Strategy } } }, async (req) => view(app, strategyOr404(app, req.params.id)));
 
   /**
    * What became of a deposit, strategy by strategy: the part bought or waiting for the next buy where it landed, the stablecoin share
@@ -756,6 +934,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const here = lane ? laneView(s, lane) : s;
       const states = lanes.length
         ? await laneStates(
+            app,
             s,
             lanes.map((l) => l.chain),
           )
@@ -805,12 +984,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const { laneTransfers, shareWallet, ...given } = req.body;
       if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
       const body = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
-      const facts = await leaseFacts(app, strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation }));
+      const facts = await leaseFacts(app, strategyChains(app.store, { chain: chainFor(app, body), allocation: body.allocation }));
       // Nothing waits from here to the commit: the wallet that is free now is still free when it is leased.
-      const chain = validateStrategy(body);
+      const chain = validateStrategy(app, body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
       const s = app.store.transaction(() => {
-        const walletId = body.walletId ?? freeWallet(chain, body.allocation, facts);
+        const walletId = body.walletId ?? freeWallet(app, chain, body.allocation, facts);
         if (shareWallet === false && openLeases(app.store.db, walletId).length > 0)
           throw new HttpError(409, "wallet_in_use", "Another strategy has this wallet now", "Leave the choice to the engine, or share the wallet.");
         const saved = app.store.saveStrategy(
@@ -820,8 +999,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           laneTransfers,
           facts.from.get(chain),
         );
-        ensureLanes(saved, facts);
-        assertNotOverAllocated(saved);
+        ensureLanes(app, saved, facts);
+        assertNotOverAllocated(app, saved);
         return saved;
       });
       app.bus.log(
@@ -829,20 +1008,20 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "strategies",
         `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"}${laneTransfers ? ", moves between chains on" : ""})`,
       );
-      return view(s);
+      return view(app, s);
     },
   );
 
   r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);
     const editable = (): StrategyRow => {
-      const s = strategyOr404(req.params.id);
+      const s = strategyOr404(app, req.params.id);
       if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
       return s;
     };
     const seen = editable();
     const leased = [seen.chain, ...app.store.lanesOf(seen).map((l) => l.chain)];
-    const wanted = strategyChains(app.store, { chain: chainFor(req.body), allocation: req.body.allocation });
+    const wanted = strategyChains(app.store, { chain: chainFor(app, req.body), allocation: req.body.allocation });
     const facts = await leaseFacts(
       app,
       wanted.filter((c) => req.body.walletId !== seen.walletId || !leased.includes(c)),
@@ -855,7 +1034,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       req.body.stockRules.tradingHours !== existing.stockRules.tradingHours || req.body.stockRules.closedMarket !== existing.stockRules.closedMarket;
     const { pricingPolicy: echoed, ...unpolicied } = req.body;
     const body: StrategyInput = rulesEdited && echoed === existing.pricingPolicy ? unpolicied : req.body;
-    const chain = validateStrategy(body, existing);
+    const chain = validateStrategy(app, body, existing);
     assertDestinationAllowed(req, chain, existing.destination, body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
     if (body.walletId !== existing.walletId && (existing.destination.mode === "forward" || body.destination.mode === "forward")) {
@@ -886,16 +1065,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const s = app.store.transaction(() => {
       editable();
       const chainsBefore = strategyChains(app.store, existing);
-      const promised = promisedBy(existing);
+      const promised = promisedBy(app, existing);
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }), undefined, facts.from.get(chain));
-      ensureLanes(saved, facts);
-      assertNotOverAllocated(saved, promised);
+      ensureLanes(app, saved, facts);
+      assertNotOverAllocated(app, saved, promised);
       if (saved.enabled && !existing.enabled) expectPickUp(app.store, saved.id);
       movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);
       if (!movesOff) releaseStrandedReservations(app.store, saved);
       return app.store.getStrategy(saved.id)!;
     });
-    if (movesOff) logMovesOff(req, s);
+    if (movesOff) logMovesOff(app, req, s);
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
@@ -924,7 +1103,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
     releaseStaleHolds(app, existing, s);
     if (s.enabled && !existing.enabled) await pickUpMissed(app, s.id);
-    return { ...(await view(app.store.getStrategy(s.id)!)), ...(movesOff ? { movesTurnedOff: [{ strategyId: s.id, name: s.name }] } : {}) };
+    return { ...(await view(app, app.store.getStrategy(s.id)!)), ...(movesOff ? { movesTurnedOff: [{ strategyId: s.id, name: s.name }] } : {}) };
   });
 
   /** Edits of the baskets a strategy buys, newest first: the story behind holdings that differ from today's targets. */
@@ -938,14 +1117,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       },
     },
     async (req) => {
-      const s = strategyOr404(req.params.id);
+      const s = strategyOr404(app, req.params.id);
       return app.store.basketChanges(basketIdsOf(s.allocation), s.chain, req.query.limit);
     },
   );
 
   // strict: enabling or disabling is all this takes. A body that also carries a destination is refused, never silently half-applied.
   r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.strictObject({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
-    const s = strategyOr404(req.params.id);
+    const s = strategyOr404(app, req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
     const turnsOn = req.body.enabled && !s.enabled;
     const refused = turnsOn ? switchOn(app.store, s) : null;
@@ -953,7 +1132,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!turnsOn) app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
     if (turnsOn) await pickUpMissed(app, s.id);
-    return view(app.store.getStrategy(s.id)!);
+    return view(app, app.store.getStrategy(s.id)!);
   });
 
   // "Moves between chains" for one strategy (ADR 0005): the owner's switch, like the global ones; never an API key of any scope.
@@ -962,7 +1141,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     { schema: { params: IdParam, body: z.strictObject({ on: z.boolean() }), response: { 200: Strategy } } },
     async (req) => {
       requireOwner(req, "switching a strategy's moves between chains");
-      const s = strategyOr404(req.params.id);
+      const s = strategyOr404(app, req.params.id);
       if (s.laneTransfers !== req.body.on) {
         const { freed } = switchLaneTransfers(app.store, s.id, req.body.on);
         app.bus.log("warn", "strategy.lane_transfers", `Moves between chains of '${s.name}' turned ${req.body.on ? "ON" : "off"}`, {
@@ -974,13 +1153,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           freed,
         });
       }
-      return view(app.store.getStrategy(s.id)!);
+      return view(app, app.store.getStrategy(s.id)!);
     },
   );
 
   r.delete("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    const s = strategyOr404(req.params.id);
+    const s = strategyOr404(app, req.params.id);
     // Deleting would take its credits, batches and runs with it (ON DELETE CASCADE): a strategy money went through is closed instead.
     if (app.store.strategyHasHistory(s.id)) {
       throw new HttpError(
@@ -994,7 +1173,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     return { ok: true as const };
   });
 
-  registerLifecycleRoutes(r, app, async (id) => view(strategyOr404(id)));
+  registerLifecycleRoutes(r, app, async (id) => view(app, strategyOr404(app, id)));
   registerReplanRoutes(r, app);
   registerPricingRoutes(r, app);
 
@@ -1002,7 +1181,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {
     requireAdmin(req);
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
-    const s = strategyOr404(req.params.id);
+    const s = strategyOr404(app, req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
     const ids = await app.scheduler.run(s, forcedBy(req), keyBuyer(app, req));
     if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
@@ -1013,14 +1192,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   // ---------------- spend money already on the wallet ----------------
 
   r.get("/api/strategies/:id/funding", { schema: { params: IdParam, response: { 200: z.array(FundingSource) } } }, async (req) =>
-    fundingSources(app, strategyOr404(req.params.id)),
+    fundingSources(app, strategyOr404(app, req.params.id)),
   );
 
   r.post("/api/strategies/:id/fund", { schema: { params: IdParam, body: StrategyFund, response: { 200: StrategyFundResult } } }, async (req) => {
     requireAdmin(req);
     const settings = app.store.getSettings();
     if (settings.killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
-    const s = strategyOr404(req.params.id);
+    const s = strategyOr404(app, req.params.id);
     if (!s.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
     const w = app.store.getWallet(s.walletId)!;
     const asset = req.body.asset === NATIVE ? NATIVE : normalizeAsset(w.chain, req.body.asset);
@@ -1036,7 +1215,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
       app.store.transaction(() => {
         // Checked again: the balance and the price were waited for, and a closed strategy's wallet may be another's by now.
-        const current = strategyOr404(s.id);
+        const current = strategyOr404(app, s.id);
         if (isClosed(current)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
         if (!current.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
         if (current.walletId !== w.id) throw new HttpError(409, "strategy_changed", "The strategy moved to another wallet; nothing was added", "Try again.");
@@ -1071,92 +1250,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     return { added: amount.toString(), executions, waitingReason: executions ? null : (refused ?? app.scheduler.state(after).waitingReason ?? null) };
   });
 
-  /** A plan's buys on the lane `s` (its chain, wallet and destination) as the executor would meet them: quoted and checked, with their costs and delivery. */
-  const checkedPlan = async (s: StrategyRow, plan: BatchPlan) => {
-    const w = app.store.getWallet(s.walletId)!;
-    const planned = plannedDelivery(s, w);
-    // The executor's own checks on each quote (buy-checks.ts), and what the batch costs in the chain's coin.
-    const checked = await checkBuys(app, s, w, plan);
-    const legs: z.infer<typeof BatchPreview>["legs"] = [];
-    for (const b of checked) {
-      legs.push({
-        assetIn: b.assetIn,
-        assetOut: b.token,
-        symbolOut: app.store.getToken(s.chain, b.token)?.symbol ?? null,
-        amountIn: b.amount.toString(),
-        usdValue: b.usdValue,
-        targetWeightBps: b.leg.targetWeightBps,
-        currentWeightBps: b.leg.currentWeightBps,
-        quote: b.quote,
-        error: b.kept
-          ? plan.small?.includes(b.leg.token) || plan.minimums?.has(b.leg.token)
-            ? b.check.reason
-            : "Kept in the pot for this token: it can't be bought right now"
-          : b.error,
-        check: b.check,
-        ...(b.quote && planned.mode === "direct"
-          ? { directBlocked: await directBlocked(s, w, planned.to, { assetIn: b.assetIn, assetOut: b.token, amountIn: b.amount }) }
-          : {}),
-      });
-    }
-    const costs = await batchCosts(
-      app,
-      s,
-      checked.filter((b) => !b.kept && b.check.code !== "session_wait").map((b) => ({ assetIn: b.assetIn, token: b.token })),
-    ).catch(() => null);
-    return { legs, costs, delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd) };
-  };
-
-  /**
-   * The strategy's other lanes, each planned as the scheduler plans it: on its own wallet and chain, from what that wallet can
-   * spend (money owed to another lane is not spendable where it landed), quoted and checked on that chain, delivered to its
-   * family's address. A lane that can't plan says why and what it waits for. Empty for a strategy on one chain.
-   */
-  const remoteLanePreviews = async (s: StrategyRow, state: StrategyPlanState): Promise<BatchLanePreview[]> => {
-    const remote = laneViews(app.store, s).filter(isRemoteLane);
-    if (remote.length === 0) return [];
-    const waits = await laneStates(
-      s,
-      remote.map((v) => v.chain),
-    );
-    const out: BatchLanePreview[] = [];
-    for (const v of remote) {
-      const lane = state.lanes?.find((l) => l.chain === v.chain);
-      const plan = await app.scheduler.preview(v);
-      const head = {
-        chain: v.chain,
-        walletId: v.walletId,
-        wait: waits.find((l) => l.chain === v.chain)?.potWait ?? null,
-        blockingReasons: lane?.blockingReasons ?? [],
-        nextCheckAt: lane?.nextCheckAt ?? null,
-        owed: waits.find((l) => l.chain === v.chain)?.owed ?? [],
-      };
-      if (typeof plan === "string") {
-        out.push({
-          ...head,
-          totalUsd: lane?.totalUsd ?? 0,
-          feeEstimateUsd: null,
-          legs: [],
-          costs: null,
-          status: !lane || lane.totalUsd === 0 || lane.funds.length === 0 ? "empty" : "waiting",
-          waitingReason: lane?.waitingReason ?? plan,
-        });
-        continue;
-      }
-      out.push({
-        ...head,
-        totalUsd: plan.totalUsd,
-        feeEstimateUsd: plan.feeEstimateUsd,
-        ...(await checkedPlan(v, plan)),
-        status: lane?.canExecuteNow ? "ready" : "waiting",
-        waitingReason: lane?.waitingReason ?? null,
-      });
-    }
-    return out;
-  };
-
   r.post("/api/strategies/:id/preview", { schema: { params: IdParam, response: { 200: BatchPreview } } }, async (req) => {
-    const s = strategyOr404(req.params.id);
+    const s = strategyOr404(app, req.params.id);
     const plan = await app.scheduler.preview(s);
     // Waiting is a normal state, not an error: the preview says why and when it is checked again (and shows the plan where
     // there is one). Only a strategy with no basket to plan from has nothing to show.
@@ -1170,7 +1265,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (typeof plan === "string") {
       const basketId = app.scheduler.state(s).activeBasketId;
       if (!basketId || !app.store.getBasket(basketId)) throw new HttpError(409, "nothing_to_preview", plan, "Give the strategy a basket.");
-      const lanes = await remoteLanePreviews(s, state);
+      const lanes = await remoteLanePreviews(app, s, state);
       return {
         basketId,
         totalUsd: state.totalUsd,
@@ -1183,12 +1278,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         ...(lanes.length ? { lanes } : {}),
       };
     }
-    const lanes = await remoteLanePreviews(s, state);
+    const lanes = await remoteLanePreviews(app, s, state);
     return {
       basketId: plan.basketId,
       totalUsd: plan.totalUsd,
       feeEstimateUsd: plan.feeEstimateUsd,
-      ...(await checkedPlan(s, plan)),
+      ...(await checkedPlan(app, s, plan)),
       ...status,
       status: state.canExecuteNow ? ("ready" as const) : ("waiting" as const),
       ...(lanes.length ? { lanes } : {}),
@@ -1204,7 +1299,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     "/api/strategies/:id/next-split",
     { schema: { params: IdParam, body: SplitPreviewRequest, response: { 200: SplitPreview } } },
     async (req): Promise<SplitPreview> => {
-      const s = strategyOr404(req.params.id);
+      const s = strategyOr404(app, req.params.id);
       const proposed = req.body.basket;
       if (proposed && !basketIdsOf(s.allocation).includes(proposed.id)) throw new HttpError(400, "bad_basket", "The strategy does not buy this basket");
       const basketId = proposed?.id ?? app.scheduler.state(s).activeBasketId;
@@ -1230,7 +1325,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         s.allocation,
         items.map((i) => i.token),
       );
-      const batchUsd = await nextBatchUsd(s);
+      const batchUsd = await nextBatchUsd(app, s);
       const split = nextSplit({
         items,
         catchUpBps: s.catchUpBps,
@@ -1250,92 +1345,6 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       };
     },
   );
-
-  /**
-   * The batch a split preview is worked out for, USD: the real pot (at least the smallest batch the schedule spends), or
-   * with an empty pot the average of the latest batches, else that smallest batch. Null when none of them is known.
-   */
-  const nextBatchUsd = async (s: StrategyRow): Promise<number | null> => {
-    let pot = 0;
-    // The strategy's own chain's lane: its credits not owed elsewhere.
-    const credits = app.store.lanesOf(s).length ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id);
-    for (const c of credits) {
-      if (c.depositId && app.store.getDeposit(c.depositId)?.simulated) continue;
-      const usd = await app.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
-      if (usd === null) return null;
-      pot += usd;
-    }
-    const smallest = Math.max(s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0, s.minBatchUsd ?? 0);
-    if (pot > 0) return Math.max(pot, smallest);
-    return app.store.averageBatchUsd(s.id, 10) ?? (smallest > 0 ? smallest : null);
-  };
-
-  /**
-   * Where the batch's output goes and what that costs in transactions. Reads only: the plan is what the engine tries first
-   * (it can still fall back, by the owner's policy, when a route can't deliver directly).
-   */
-  const plannedDelivery = (s: StrategyRow, w: WalletRow) => {
-    const to = s.destination.mode === "forward" ? s.destination.address : null;
-    const policy = s.destination.mode === "forward" ? s.destination.delivery : null;
-    const { mode } = chooseDelivery(
-      { kind: "auto_buy", toAddress: to, chain: s.chain, params: policy ? { delivery: policy } : {} },
-      w,
-      w.keySource === "contract",
-    );
-    return { to, policy, mode };
-  };
-
-  /**
-   * Why a leg of a direct plan can't be paid to the recipient straight away, or null. The same route the engine would take (a V3
-   * route that can't pay is tried again through V2), asked of the driver without signing anything. Solana is left out: its swap is
-   * built and simulated by Jupiter, which a preview should not trigger for every leg.
-   */
-  const directBlocked = async (
-    s: StrategyRow,
-    w: WalletRow,
-    to: string | null,
-    leg: { assetIn: string; assetOut: string; amountIn: bigint },
-  ): Promise<string | null> => {
-    if (!to || CHAINS[s.chain].kind === "solana") return null;
-    const driver = app.chains.get(s.chain);
-    const request = { ...leg, slippageBps: s.slippageBps, wallet: w.address };
-    try {
-      const quote = await driver.quote({ ...request, dexes: s.dex === "auto" ? undefined : [s.dex] });
-      await buildDirectRoute(driver, quote, {
-        wallet: w.address,
-        recipient: to,
-        quoteRequest: request,
-        pinned: s.dex !== "auto",
-        accept: (alt) => alt.priceImpactBps === null || alt.priceImpactBps <= s.maxPriceImpactBps,
-      });
-      return null;
-    } catch (err) {
-      return err instanceof DirectUnsupportedError ? err.reason : null;
-    }
-  };
-
-  const previewDelivery = async (s: StrategyRow, w: WalletRow, legCount: number, swapFeeUsd: number | null): Promise<BatchPreviewDelivery> => {
-    const { to, policy, mode } = plannedDelivery(s, w);
-    const label = to ? (addressBook(app.store).find((e) => e.chain === s.chain && sameAddress(s.chain, e.address, to))?.label ?? null) : null;
-    // One more transfer costs at most about what a swap does; it is only paid on the forward path.
-    const perTransfer = await app.chains
-      .get(s.chain)
-      .estimateSwapFee(s.feeLevel as FeeLevel)
-      .catch(() => null);
-    const perTransferUsd = perTransfer === null ? null : await app.prices.valueUsd(s.chain, NATIVE, perTransfer).catch(() => null);
-    return {
-      chain: s.chain,
-      source: w.address,
-      recipient: to,
-      recipientLabel: label,
-      policy,
-      plan: mode,
-      swapFeeUsd,
-      forwardFeeUsd: to && perTransferUsd !== null ? perTransferUsd * legCount : null,
-      transactions: legCount * (mode === "forward" ? 2 : 1),
-      setupTransactions: accountSetupTransactions(s.chain, mode, legCount),
-    };
-  };
 
   // ---------------- gas ----------------
 
