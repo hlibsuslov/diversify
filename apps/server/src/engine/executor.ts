@@ -110,6 +110,9 @@ interface BuyOperation {
   swaps?: number;
 }
 const isApproval = (t: { label: string }): boolean => t.label === "approve" || t.label === "permit2-approve";
+/** A buy may go without an approval of its own. Where every swap is sent with one, only when it landed in an earlier try. */
+const approvalCovered = (e: ExecutionRow, driver: ChainDriver): boolean =>
+  driver.sharesApprovals === true || e.txs.some((t) => isApproval(t) && t.state === "confirmed");
 
 const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "submitted"];
 const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
@@ -1271,7 +1274,8 @@ export class Executor {
     // A conversion pays for itself and for the stock's buy that follows (and its forward, where the strategy forwards): one operation.
     let operation: BuyOperation =
       converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {};
-    this.noteQuote(e, driver, quote);
+    // Before the check: a route too dear for this buy is what the next plan has to know.
+    this.noteRoute(e, driver, quote);
     if (checkFees) await guardFees(operation);
 
     const refresh = async () => {
@@ -1289,6 +1293,7 @@ export class Executor {
       // What a refusal of this swap would leave out of the next quote (swap-retry.ts): kept before the build, which may be what refuses.
       this.noteQuote(e, driver, quote);
     };
+    this.noteQuote(e, driver, quote);
     await refresh();
 
     let delivery: DeliveryMode = choice.mode;
@@ -1336,7 +1341,7 @@ export class Executor {
     }
     this.assertRecipients(e, wallet, txs, delivery);
     // It turned out to send an approval of its own (one of an earlier try is among the fees paid).
-    if (checkFees && txs.some(isApproval)) await guardFees(operation, true);
+    if (checkFees && approvalCovered(e, driver) && txs.some(isApproval)) await guardFees(operation, true);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
     // the account, so it is not part of the fee share above, but it is spent: it has to fit under the same USD caps as the trade.
     const rentNative = txs.reduce((sum, t) => sum + BigInt(t.costs?.rentNative ?? "0"), 0n);
@@ -1572,8 +1577,6 @@ export class Executor {
   ): Promise<void> {
     const vault = this.store.getWallet(e.walletId)?.keySource === "contract";
     const allowanceUsd = e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? e.params.feeAllowanceUsd : undefined;
-    // Where every swap is sent with its approval, only one that landed in an earlier try is not paid again.
-    const covered = driver.sharesApprovals || e.txs.some((t) => isApproval(t) && t.state === "confirmed");
     const verdict = await checkFee(
       { prices: this.prices },
       {
@@ -1587,7 +1590,7 @@ export class Executor {
         ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
         // A share of the batch's budget is the same for every buy, whatever its route: the gas of one is not weighed there.
         ...(i.gas !== undefined && !vault && allowanceUsd === undefined ? { gas: i.gas } : {}),
-        approved: covered && !vault && !i.approves,
+        approved: approvalCovered(e, driver) && !vault && !i.approves,
         paid: BigInt(e.feeNative ?? "0"),
         maxFeePct: i.maxFeePct,
         usdIn: i.usdIn,
@@ -1597,10 +1600,17 @@ export class Executor {
     this.applyVerdict(e, strategy, verdict);
   }
 
-  /** The venues of the quote (what a refusal leaves out of the next one, swap-retry.ts) and its route, for the next plan (Store.lastSwapRoutes). */
+  /** The venues of the quote (what a refusal leaves out of the next one, swap-retry.ts) and its route. */
   private noteQuote(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote): void {
+    this.setParams(e, { venues: quote.venues ?? [venueOf(quote)] });
+    this.noteRoute(e, driver, quote);
+  }
+
+  /** The route of the quote, for the next plan (Store.lastSwapRoutes). */
+  private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote): void {
+    if (!driver.sharesApprovals) return;
     const route: SwapRoute = { router: venueOf(quote), ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}) };
-    this.setParams(e, { venues: quote.venues ?? [venueOf(quote)], ...(driver.sharesApprovals ? { swapRoute: route } : {}) });
+    this.setParams(e, { swapRoute: route });
   }
 
   /**
