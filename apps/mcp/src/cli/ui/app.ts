@@ -16,7 +16,7 @@ import type { Command } from "../owner-commands.ts";
 import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
 import { pick } from "../output.ts";
 import { writeText } from "../preview.ts";
-import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, withPreset, type CliIo, type NewFile } from "../run.ts";
+import { asCliError, logout, openNew, prepareArgs, rightsText, textOf, withPreset, wordsFor, type CliIo, type NewFile } from "../run.ts";
 import { entriesFor, findEntry, type Entry, type Hint, type Own } from "./catalogue.ts";
 import { splitLine } from "../words.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
@@ -855,7 +855,7 @@ class App {
     const t = this.#t;
     const secrets = command.owner?.secrets ?? [];
     const { flags, args: read } = await parseArgs(
-      command.name === "api" ? apiWords(words) : words,
+      wordsFor(command, words),
       command.inputSchema,
       { readFile: this.#io.readFile, readStdin: () => Promise.reject(usageError("There is no stdin here: use @file, or type it when asked.")) },
       { secrets, files: command.owner?.files ?? [], bare: bareOf(command) },

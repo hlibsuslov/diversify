@@ -91,6 +91,7 @@ const OWN: readonly Offer[] = [
   ["logout", "Sign out"],
   ["status", "Who you are, the trading mode, the vault"],
   ["watch", "What the engine does now, step by step"],
+  ["apply", "Make the engine as a setup file says"],
   ["guide", "How an AI agent works with it"],
   ["help", "One command and its options"],
   ["commands", "All commands"],
@@ -104,7 +105,11 @@ const OWN_OPTIONS: Record<string, readonly string[]> = {
   guide: ["--full", "--skill"],
   commands: ["--json", "--full"],
   help: ["--full", "--json"],
+  apply: ["--plan-hash", "--dry-run", "--yes", "--json", "--no-input"],
 };
+/** Whether a file stands where the cursor is: after --out, and as the first word of plan and apply. */
+const isFile = (before: readonly string[], current: string): boolean =>
+  ["--out", "--file"].includes(before.at(-1)!) || (["plan", "apply"].includes(before[0]!) && before.length === 1 && !current.startsWith("-"));
 /** The shell waits at every Tab: a slow engine gives no names rather than a stuck line. */
 const PATIENCE_MS = 1_500;
 
@@ -135,8 +140,7 @@ export async function complete(shell: string, words: readonly string[], tools: C
   // The full names, over a hundred, once a letter says which.
   if (name === undefined) return starts([...short, ...OWN, ...(current === "" ? [] : full)], current);
   if (current.includes("=")) return [];
-  const last = before.at(-1)!;
-  if (last === "--out") return [[":files"]];
+  if (isFile(before, current)) return [[":files"]];
   if (name === "completion")
     return before.length === 1
       ? starts(

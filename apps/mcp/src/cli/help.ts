@@ -36,6 +36,9 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
+  diversify export-setup > setup.json        baskets and strategies as a file to edit
+  diversify plan setup.json                  what the file would change (apply makes the changes)
+
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API

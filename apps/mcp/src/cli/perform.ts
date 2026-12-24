@@ -54,7 +54,7 @@ export async function askWho(api: DiversifyClient): Promise<Who | null> {
   }
 }
 
-function refuseAccess(command: Command, who: Who | null, credentials: Credentials): void {
+export function refuseAccess(command: Command, who: Who | null, credentials: Credentials): void {
   const name = commandOf(command.name);
   if (credentials.source === "none" && who === null) return;
   if (command.owner?.ownerOnly && credentials.apiKey)

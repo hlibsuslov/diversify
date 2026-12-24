@@ -5,7 +5,8 @@ import { safeText } from "../format.ts";
 import { createToolContext, createTools } from "../tools.ts";
 import { ToolError } from "../toolkit.ts";
 import { agentGuide } from "./agent-guide.ts";
-import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources } from "./args.ts";
+import { apply, APPLY_HELP } from "./apply.ts";
+import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources, type GlobalFlags } from "./args.ts";
 import { answerShell, completionScript, COMPLETION_HELP } from "./completion.ts";
 import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
@@ -20,6 +21,7 @@ import { gravity, phraseFor } from "./consent.ts";
 import { targetOf } from "./live.ts";
 import { pick, pickPaths } from "./output.ts";
 import { writeText } from "./preview.ts";
+import { fileWords, outWords, setupCommands } from "./setup-commands.ts";
 import { cannotWait, exitOf, followLive, idsIn, parseDuration, startedBy, targetFor, wellFor, WATCH_HELP, watchLines, watchOptions } from "./watch.ts";
 import { changeLines, type LiveItem } from "./live.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -70,9 +72,10 @@ const LOGIN_HELP = `login: sign this terminal in
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
-const OWN_COMMANDS = ["login", "logout", "status", "watch", "guide", "help", "commands", "completion", "version"];
+const OWN_COMMANDS = ["login", "logout", "status", "watch", "apply", "guide", "help", "commands", "completion", "version"];
+const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
 
-export const allCommands = (): Command[] => [...createTools(), ...ownerCommands(), apiCommand()];
+export const allCommands = (): Command[] => [...createTools(), ...setupCommands(), ...ownerCommands(), apiCommand()];
 
 /** An engine nobody trusts yet may answer anything: its words keep their lines and nothing else. */
 const plainLines = (text: string): string => text.replace(/[^\P{C}\n]/gu, " ");
@@ -105,9 +108,7 @@ function offlineCommand(name: string, words: readonly string[], tools: Command[]
     if (flags.includes("--json")) printJson(io, flags.includes("--full") ? commandsJson(found) : commandsBrief(found));
     else if (found.length === 0) io.err("No command is about that. diversify commands lists them all.\n");
     else io.out(commandList(found));
-  } else if (rest[0] === "login") io.out(LOGIN_HELP);
-  else if (rest[0] === "watch") io.out(WATCH_HELP);
-  else if (rest[0] === "completion") io.out(COMPLETION_HELP);
+  } else if (Object.hasOwn(OWN_HELP, rest[0] ?? "")) io.out(OWN_HELP[rest[0]!]!);
   else if (flags.includes("--json") && rest[0] !== undefined && !OWN_COMMANDS.includes(rest[0]))
     printJson(io, (commandsJson([known(rest[0], tools)]).commands as unknown[])[0]);
   else if (rest[0] === undefined || OWN_COMMANDS.includes(rest[0])) io.out(mainHelp(tools.length));
@@ -257,7 +258,7 @@ export function withPreset(typed: Record<string, unknown>, preset: Record<string
 export const questionText = (q: Question): string => [q.write ? writeText(q.write) : commandOf(q.command.name), ...gravity(q)].join("\n");
 
 /** `api GET /api/overview`: its two values may be given without their options. */
-export function apiWords(words: readonly string[]): string[] {
+function apiWords(words: readonly string[]): string[] {
   const plain: string[] = [];
   let i = 0;
   while (i < words.length && i < 2 && !words[i]!.startsWith("-")) plain.push(words[i++]!);
@@ -265,9 +266,65 @@ export function apiWords(words: readonly string[]): string[] {
   return [...(method ? ["--method", method.toUpperCase()] : []), ...(path ? ["--path", path] : []), ...words.slice(i)];
 }
 
+/** Commands whose first words stand without their options. */
+const WORDS: Record<string, (words: readonly string[]) => string[]> = { api: apiWords, plan: fileWords, export_setup: outWords };
+export const wordsFor = (tool: Command, words: readonly string[]): readonly string[] => WORDS[tool.name]?.(words) ?? words;
+
+/** The person at the terminal, asked line by line. `names`: what the ids stand for; an id says nothing to a person. */
+function personAt(
+  io: CliIo,
+  c: Credentials,
+  tool: Command,
+  args: Record<string, unknown>,
+  names: Record<string, string>,
+  onYes?: () => Promise<void> | undefined,
+): Person {
+  return {
+    agrees: async (q) => {
+      const { whatIsApproved } = await import("./ui/sources.ts");
+      const about = await whatIsApproved(createClient(c, io.fetch), tool, args);
+      if (about) io.err(`${about}\n`);
+      for (const [field, name] of Object.entries(names)) io.err(`${optionOf(field.replace(/Id$/, "")).replaceAll("-", " ")}: ${name}\n`);
+      io.err(`${questionText(q)}\n`);
+      const answer = (await io.ask(q.phrase ? `Do it? Type: ${q.phrase}\n> ` : "Do it? Type yes: ")).trim();
+      const yes = q.phrase ? answer === q.phrase : answer.toLowerCase() === "yes";
+      if (yes) await onYes?.();
+      return yes;
+    },
+    secret: (label) => io.askSecret(`${label}: `),
+  };
+}
+
+/** The answer where it was asked for: a file, or stdout as JSON or text. */
+async function deliver(
+  io: CliIo,
+  c: Credentials,
+  tool: Command,
+  flags: GlobalFlags,
+  result: ToolResult,
+  data: Record<string, unknown> | undefined,
+  file: NewFile | null,
+): Promise<void> {
+  let answer: unknown = data;
+  if (flags.pick !== null)
+    try {
+      answer = pick(data, flags.pick);
+    } catch (error) {
+      if (tool.annotations.readOnlyHint) throw error;
+      // It is done and stays done: a wrong field must not read as a wrong call, or somebody repeats it.
+      const { message, info } = asCliError(error);
+      io.err(`Done, not to be repeated. ${message}${info.nextAction ? ` ${info.nextAction}` : ""}\nThe whole answer:\n`);
+    }
+  if (file) {
+    file.save(`${jsonText(answer, 2)}\n`);
+    io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
+  } else if (flags.json || flags.pick !== null) printJson(io, answer);
+  else io.out(`${await humanText(io, tool, result, c)}\n`);
+}
+
 async function runTool(tool: Command, words: readonly string[], io: CliIo, onJson: () => void, preset: Record<string, unknown> = {}): Promise<number> {
   const secrets = tool.owner?.secrets ?? [];
-  const { flags, args: typed } = await parseArgs(tool.name === "api" ? apiWords(words) : words, tool.inputSchema, io, {
+  const { flags, args: typed } = await parseArgs(wordsFor(tool, words), tool.inputSchema, io, {
     secrets,
     files: tool.owner?.files ?? [],
     bare: bareOf(tool),
@@ -302,21 +359,7 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     return EXIT.ok;
   }
   let mark: (() => Promise<void>) | null = null;
-  const person: Person = {
-    agrees: async (q) => {
-      const { whatIsApproved } = await import("./ui/sources.ts");
-      const about = await whatIsApproved(createClient(c, io.fetch), tool, args);
-      if (about) io.err(`${about}\n`);
-      // Agreed to by name: an id says nothing to a person.
-      for (const [field, name] of Object.entries(names)) io.err(`${optionOf(field.replace(/Id$/, "")).replaceAll("-", " ")}: ${name}\n`);
-      io.err(`${questionText(q)}\n`);
-      const answer = (await io.ask(q.phrase ? `Do it? Type: ${q.phrase}\n> ` : "Do it? Type yes: ")).trim();
-      const yes = q.phrase ? answer === q.phrase : answer.toLowerCase() === "yes";
-      if (yes) await mark?.();
-      return yes;
-    },
-    secret: (label) => io.askSecret(`${label}: `),
-  };
+  const person = personAt(io, c, tool, args, names, () => mark?.());
   const file = flags.out === null ? null : openNew(io, flags.out);
   try {
     const call = async () =>
@@ -332,22 +375,9 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     } else {
       result = await call();
       data = result.structuredContent as Record<string, unknown>;
+      exit = tool.exit?.(data) ?? EXIT.ok;
     }
-    let answer: unknown = data;
-    if (flags.pick !== null)
-      try {
-        answer = pick(data, flags.pick);
-      } catch (error) {
-        if (tool.annotations.readOnlyHint) throw error;
-        // It is done and stays done: a wrong field must not read as a wrong call, or somebody repeats it.
-        const { message, info } = asCliError(error);
-        io.err(`Done, not to be repeated. ${message}${info.nextAction ? ` ${info.nextAction}` : ""}\nThe whole answer:\n`);
-      }
-    if (file) {
-      file.save(`${jsonText(answer, 2)}\n`);
-      io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
-    } else if (flags.json || flags.pick !== null) printJson(io, answer);
-    else io.out(`${await humanText(io, tool, result, c)}\n`);
+    await deliver(io, c, tool, flags, result, data, file);
     return exit;
   } catch (error) {
     file?.discard();
@@ -466,6 +496,35 @@ export function asCliError(error: unknown): CliError {
   return new CliError(EXIT.failed, "unexpected", `Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
 }
 
+/** The CLI's own commands that need the engine or the saved sign-in. */
+const OWN: Record<string, (words: readonly string[], io: CliIo, tools: Command[]) => Promise<number>> = {
+  login,
+  status,
+  watch,
+  logout: async (words, io) => {
+    ownOptions("logout", words, []);
+    const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true);
+    await logout(io, c);
+    io.err(`Signed out of ${c.baseUrl}.\n`);
+    return EXIT.ok;
+  },
+  apply: (words, io) =>
+    apply(words, io, {
+      credentials: () => credentialsOf(io),
+      asCliError,
+      prepare: prepareArgs,
+      personFor: (c, command, args) => personAt(io, c, command, args, {}),
+    }),
+  __complete: async (words, io, tools) => {
+    await answerShell(words, tools, io);
+    return EXIT.ok;
+  },
+  completion: async (words, io) => {
+    io.out(completionScript(words));
+    return EXIT.ok;
+  },
+};
+
 /** One command line to one exit code. Data goes to stdout, everything else to stderr. */
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   // Known before parsing too: a wrong call with --json still answers in JSON.
@@ -479,24 +538,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       return EXIT.ok;
     }
     if (first === "--version") return offlineCommand("version", rest, tools, io);
-    if (first === "login") return await login(rest, io);
-    if (first === "logout") {
-      ownOptions("logout", rest, []);
-      const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true);
-      await logout(io, c);
-      io.err(`Signed out of ${c.baseUrl}.\n`);
-      return EXIT.ok;
-    }
-    if (first === "status") return await status(rest, io);
-    if (first === "watch") return await watch(rest, io, tools);
-    if (first === "__complete") {
-      await answerShell(rest, tools, io);
-      return EXIT.ok;
-    }
-    if (first === "completion") {
-      io.out(completionScript(rest));
-      return EXIT.ok;
-    }
+    if (Object.hasOwn(OWN, first)) return await OWN[first]!(rest, io, tools);
     if (OWN_COMMANDS.includes(first)) return offlineCommand(first, rest, tools, io);
     if (first.startsWith("-")) {
       const option = first.split("=")[0]!;

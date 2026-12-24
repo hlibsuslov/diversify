@@ -73,7 +73,11 @@ export interface OwnerExtras {
   /** The request as it would go out, without its secrets. */
   preview: (args: Record<string, unknown>, ctx: ToolContext) => Promise<Request>;
 }
-export type Command = Tool & { owner?: OwnerExtras };
+export type Command = Tool & {
+  owner?: OwnerExtras;
+  /** For a command whose answer is itself a yes or a no (plan, check): the exit code that says it. */
+  exit?: (data: Record<string, unknown>) => number;
+};
 
 export interface Request {
   method: Method;
