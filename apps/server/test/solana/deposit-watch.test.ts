@@ -96,7 +96,9 @@ async function start(withWatch: boolean, tokenAccounts = 3): Promise<World> {
         ),
     },
   });
-  vi.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  // The same run every time: where in a block it starts and how long a retry waits decide which of the nodes answers.
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.useFakeTimers({ now: Math.ceil(Date.now() / MINUTE) * MINUTE, toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const watch = new DepositWatch({ store: app.store, chains: app.chains, monitor: app.monitor });
   app.monitor.start();
   if (withWatch) watch.start();
@@ -127,7 +129,7 @@ async function untilFound(w: World): Promise<number> {
   const from = Date.now();
   while (w.deposits() === 0 && Date.now() - from < MINUTE) {
     await vi.advanceTimersByTimeAsync(100);
-    // Answers come by real turns of the event loop: without one the clock runs ahead of them, on a busy machine by seconds.
+    // Answers come by real turns of the event loop, the clock doesn't wait for them.
     for (let turn = 0; turn < 3; turn++) await new Promise((done) => setImmediate(done));
   }
   return Date.now() - from;
