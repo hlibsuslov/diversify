@@ -1,3 +1,4 @@
+import type { KeyBoundsInput } from "@diversify/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -13,7 +14,17 @@ export function useCreateApiKey({ silent = false } = {}) {
   return useMutation({
     gcTime: 0,
     meta: { silent },
-    mutationFn: (v: { name: string; scope: ApiKeyScope; password?: string }) => api.post<ApiKeyCreated>("/api-keys", v),
+    mutationFn: (v: { name: string; scope: ApiKeyScope; bounds?: KeyBoundsInput; password?: string }) => api.post<ApiKeyCreated>("/api-keys", v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
+  });
+}
+
+export function useSetKeyBounds({ silent = false } = {}) {
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    meta: { silent },
+    mutationFn: ({ id, ...body }: { id: string; bounds: KeyBoundsInput; password?: string }) => api.patch<ApiKey>(`/api-keys/${id}`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });
 }

@@ -12,6 +12,7 @@ import {
   AddressBookIconUpdate,
   Analytics,
   ApiKey,
+  ApiKeyBoundsChange,
   AssetCatalog,
   AssetRepresentationGroup,
   ApiKeyCreate,
@@ -1070,7 +1071,17 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/api-keys", body: { name: "Agent", scope: "read" } },
       { path: "/api-keys", body: { name: "Sender", scope: "full", password: "contract test password" } },
+      { path: "/api-keys", body: { name: "Bounded", scope: "admin", bounds: { strategies: [], dailyBuyUsd: 50 } } },
     ],
+  },
+  "PATCH /api-keys/:id": {
+    declared: "ApiKey",
+    schema: ApiKey,
+    input: ApiKeyBoundsChange,
+    samples: async (_s, call) => {
+      const keys = await call("GET", "/api-keys");
+      return [{ path: `/api-keys/${pick(keys.body as ApiKeyRow[], "API key").id}`, body: { bounds: { dailyBuyUsd: 25, expiresAt: null } } }];
+    },
   },
   "DELETE /api-keys/:id": {
     declared: "Ok",

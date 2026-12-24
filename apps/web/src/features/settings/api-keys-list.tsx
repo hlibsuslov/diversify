@@ -1,0 +1,94 @@
+import { KeyRoundIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ErrorState } from "@/components/common/states";
+import { useApiKeys } from "@/hooks/use-api-keys";
+import { formatDateTime, timeAgo } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import type { ApiKey } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { keyRef } from "./integrations-model";
+import { BoundsLine } from "./key-bounds-fields";
+import { ScopeBadge } from "./scope-badge";
+import { SURFACE } from "./settings-section";
+
+const HEAD = "h-10 text-xs font-medium text-muted-foreground";
+
+/** The keys there are, masked, each with its access and what it is held to. */
+export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void; onRevoke: (k: ApiKey) => void }) {
+  const t = useT();
+  const keys = useApiKeys();
+  return keys.isPending ? (
+    <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.keys.loading")} />
+  ) : keys.isError ? (
+    <ErrorState error={keys.error} onRetry={() => void keys.refetch()} className="rounded-2xl" />
+  ) : keys.data.length === 0 ? (
+    <div className={cn(SURFACE, "flex items-center gap-3 px-5 py-4 text-sm text-muted-foreground")}>
+      <KeyRoundIcon className="size-4 shrink-0" aria-hidden="true" />
+      {t("settings.keys.none")}
+    </div>
+  ) : (
+    <div className={SURFACE}>
+      <Table aria-label={t("settings.keys.listLabel")}>
+        <TableHeader>
+          <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead className={`${HEAD} pl-4 sm:pl-5`}>{t("settings.keys.colName")}</TableHead>
+            <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colAccess")}</TableHead>
+            <TableHead className={`${HEAD} hidden md:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
+            <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colLastUsed")}</TableHead>
+            <TableHead className={`${HEAD} w-24 pr-4 sm:pr-5`}>
+              <span className="sr-only">{t("settings.keys.colActions")}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {keys.data.map((k) => (
+            <TableRow key={k.id}>
+              <TableCell className="max-w-0 min-w-32 py-3 pl-4 sm:pl-5">
+                <span className="block truncate font-medium">{k.name}</span>
+                <span className="block truncate font-mono text-xs text-muted-foreground">
+                  acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
+                </span>
+                <BoundsLine bounds={k.bounds} scope={k.scope} />
+                <span className="mt-1 block sm:hidden">
+                  <ScopeBadge scope={k.scope} />
+                </span>
+                <span className="block truncate text-xs text-muted-foreground sm:hidden">
+                  {t("settings.keys.colLastUsed")}: {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
+                </span>
+              </TableCell>
+              <TableCell className="hidden py-3 sm:table-cell">
+                <ScopeBadge scope={k.scope} />
+              </TableCell>
+              <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">{formatDateTime(k.createdAt)}</TableCell>
+              <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
+                {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
+              </TableCell>
+              <TableCell className="py-2 pr-3 text-right whitespace-nowrap sm:pr-4">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground"
+                  aria-label={t("settings.keys.boundsAria", { name: k.name })}
+                  onClick={() => onEdit(k)}
+                >
+                  <PencilIcon />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-destructive"
+                  aria-label={t("settings.keys.revokeAria", { name: k.name })}
+                  onClick={() => onRevoke(k)}
+                >
+                  <Trash2Icon />
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}

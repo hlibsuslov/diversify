@@ -1,4 +1,7 @@
 import type { FastifyRequest } from "fastify";
+import type { App } from "../app.ts";
+import { errorMessage } from "../chains/registry.ts";
+import { HttpError } from "../lib/http-error.ts";
 import { VaultError } from "../vault/vault.ts";
 
 const MAX_WRONG = 5;
@@ -54,4 +57,18 @@ function caller(req: FastifyRequest): string {
 /** Whose requests a rate limit counts: a signed-in browser's own, else the address's. */
 export function limitKey(req: FastifyRequest): string {
   return req.principal?.sessionId ? `session:${req.principal.sessionId}` : req.ip;
+}
+
+/** What the session alone must not do. Before there is a vault there is no password, and nothing to protect with it. */
+export async function confirmMasterPassword(app: App, req: FastifyRequest, password: string | undefined, action: string): Promise<void> {
+  if (!app.vault.initialized) return;
+  if (!password) throw new HttpError(400, "password_required", `Enter the master password to ${action}`);
+  await app.passwords.check(
+    req,
+    () => app.vault.verifyPassword(password),
+    (err) => {
+      app.bus.log("warn", "auth.refused", `Refused to ${action}: wrong master password`, { by: req.principal?.address ?? null, ip: req.ip });
+      return new HttpError(401, "wrong_password", errorMessage(err));
+    },
+  );
 }

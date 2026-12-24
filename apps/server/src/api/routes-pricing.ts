@@ -5,6 +5,7 @@ import { REFERENCE_HOLDS } from "../engine/asset-health.ts";
 import { representations } from "../engine/execution-mode.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { configFingerprint } from "../engine/replan.ts";
+import { keyReach } from "./key-reach.ts";
 import { requireAdmin, type ZodApi } from "./request.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 
@@ -71,8 +72,11 @@ export function registerPricingRoutes(r: ZodApi, app: App): void {
   r.post("/api/strategies/pricing-policy", { schema: { body: PricingPolicyApply, response: { 200: PricingPolicyApplyResult } } }, async (req) => {
     const { policy, strategyIds, dryRun } = req.body;
     if (!dryRun) requireAdmin(req);
+    const reach = keyReach(app, req);
     const wanted = strategyIds ? new Set(strategyIds) : null;
-    const targets = app.store.listStrategies().filter((s) => !isClosed(s) && (wanted ? wanted.has(s.id) : holdsStocks(app, s)));
+    const targets = app.store
+      .listStrategies()
+      .filter((s) => !isClosed(s) && (reach?.strategy(s.id) ?? true) && (wanted ? wanted.has(s.id) : holdsStocks(app, s)));
     const unsigned = app.store.executionsByStatus([...UNSIGNED]).filter((e) => e.kind === "auto_buy");
     const unsignedOf = (s: StrategyRow) => unsigned.filter((e) => e.strategyId === s.id).length;
     const rows = targets.map((s) => ({

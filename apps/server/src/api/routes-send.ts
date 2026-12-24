@@ -22,12 +22,22 @@ import {
   type ResolvedRecipient,
 } from "../engine/convert.ts";
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
-import { assertKeyBuyLimit, buyLimitProblem, fundsStrategy, keyBuyLimit, KeyBuyLimitError } from "../engine/key-buys.ts";
-import { assertKeySendLimit, keyOperationId, keySendLimit, keySendOf, KeySendLimitError, limitProblem, requestPrint } from "../engine/key-sends.ts";
+import { assertKeyBuyLimit, buyProblem, fundsStrategy, KeyBuyLimitError } from "../engine/key-buys.ts";
+import {
+  assertKeySendLimit,
+  keyOperationId,
+  keySendLimit,
+  keySendOf,
+  KeySendLimitError,
+  requestPrint,
+  sendProblem,
+  tightestSendLimit,
+} from "../engine/key-sends.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { inAddressBook, isOwnWallet } from "../engine/address-book.ts";
 import { asHttp, modeOf, spendersNote } from "./convert-preview.ts";
 import { walletTurn } from "./funding.ts";
+import { keyTransaction } from "./key-reach.ts";
 import { HttpError, requireSender, type ZodApi } from "./request.ts";
 import { roomOf } from "./routes-trading.ts";
 
@@ -129,7 +139,7 @@ export function auditKeySend(
   });
 }
 
-async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "asset" | "amount" | "to">) {
+async function planSend(app: App, keyId: string, w: WalletRow, req: Pick<SendPreviewRequest, "asset" | "amount" | "to">) {
   const { chain } = w;
   const d = app.chains.get(chain);
   if (req.asset !== NATIVE && !d.isValidAddress(req.asset)) {
@@ -147,7 +157,7 @@ async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "a
   });
   const amountUsd = await app.prices.limitValueUsd(chain, asset, amount).catch(() => null);
   const feeUsd = await app.prices.limitValueUsd(chain, NATIVE, fee).catch(() => null);
-  const limit = keySendLimit(app.store, mode);
+  const limit = tightestSendLimit(app.store, keyId, mode);
 
   const blockers: { code: string; message: string; nextAction: string }[] = [];
   const block = (code: string, message: string, nextAction: string) => blockers.push({ code, message, nextAction });
@@ -170,9 +180,9 @@ async function planSend(app: App, w: WalletRow, req: Pick<SendPreviewRequest, "a
   if (amountUsd === null || feeUsd === null) {
     block("price_unknown", "No current USD price for this asset or its network fee: the daily limit can't be checked", "The owner sends it from the panel.");
   } else {
-    const over = limitProblem(limit, amountUsd + feeUsd);
+    const over = sendProblem(app.store, keyId, mode, amountUsd + feeUsd);
     if (over) block("send_limit", over, new KeySendLimitError().nextAction);
-    const overBuys = fundsStrategy(app.store, chain, to.address, asset, amount) && buyLimitProblem(keyBuyLimit(app.store, mode), amountUsd);
+    const overBuys = fundsStrategy(app.store, keyId, chain, to.address, asset, amount) && buyProblem(app.store, { keyId, mode }, amountUsd);
     if (overBuys) block("buy_limit", overBuys, new KeyBuyLimitError(overBuys).nextAction);
   }
   return { asset, to, mode, signs, room, amount, fee, amountUsd, feeUsd, limit, blockers };
@@ -182,7 +192,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
   r.post("/api/send/preview", { config: LIMIT, schema: { body: SendPreviewRequest, response: { 200: SendPreview } } }, async (req) => {
     const { keyId } = requireSender(req);
     const w = keySource(app, req.body.walletId);
-    const p = await planSend(app, w, req.body);
+    const p = await planSend(app, keyId, w, req.body);
     const [symbol, decimals] = await Promise.all([app.catalog.symbol(w.chain, p.asset), app.catalog.decimals(w.chain, p.asset)]);
     const expiresAt = new Date(Date.now() + CONVERT_PLAN_TTL_MS).toISOString();
     const ready = p.blockers.length === 0;
@@ -229,7 +239,12 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
     const w = keySource(app, plan.walletId);
     const groupId = keyOperationId(keyId, idempotencyKey);
     const request = requestPrint([w.id, plan.asset, plan.amount, plan.recipient]);
-    const answer = (e: ExecutionRow, repeated: boolean) => ({ groupId, repeated, execution: publicExecution(e), limit: keySendLimit(app.store, plan.mode) });
+    const answer = (e: ExecutionRow, repeated: boolean) => ({
+      groupId,
+      repeated,
+      execution: publicExecution(e),
+      limit: tightestSendLimit(app.store, keyId, plan.mode),
+    });
 
     // The same send again (a retry after a timeout), even with a plan that has expired since: what it created, nothing new.
     const existing = (): ExecutionRow | null => {
@@ -261,7 +276,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
       const changed = (why: string): never => {
         throw new HttpError(409, "plan_changed", `The previewed send no longer holds: ${why}`, "Preview again.");
       };
-      const now = await planSend(app, w, { asset: plan.asset, amount: plan.amount, to: plan.to });
+      const now = await planSend(app, keyId, w, { asset: plan.asset, amount: plan.amount, to: plan.to });
       if (now.to.address !== plan.recipient) changed("the recipient is now a different address");
       if (now.mode !== plan.mode) changed(`trading mode is now ${now.mode}`);
       const [blocker] = now.blockers;
@@ -273,14 +288,14 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
       const usd = now.amountUsd! + now.feeUsd!;
       try {
         // One transaction: the cap is read, the withdrawal queued and the audit row written together, or none of it.
-        return app.store.transaction(() => {
+        return keyTransaction(app, req, () => {
           const raced = existing();
           if (raced) return { id: raced.id, repeated: true };
-          assertKeySendLimit(app.store, plan.mode, usd);
+          assertKeySendLimit(app.store, keyId, plan.mode, usd);
           // It becomes a strategy's deposit: a funding, so it counts toward the limit for buying as well.
-          const funds = fundsStrategy(app.store, w.chain, now.to.address, now.asset, BigInt(plan.amount));
+          const funds = fundsStrategy(app.store, keyId, w.chain, now.to.address, now.asset, BigInt(plan.amount));
           const keyBuy = funds ? { keyId, usd: now.amountUsd!, mode: plan.mode } : undefined;
-          if (keyBuy) assertKeyBuyLimit(app.store, keyBuy.mode, keyBuy.usd);
+          if (keyBuy) assertKeyBuyLimit(app.store, keyBuy, keyBuy.usd);
           const q = queueWithdrawal(app.store, app.bus, w, {
             asset: now.asset,
             amount: plan.amount,

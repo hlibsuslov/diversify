@@ -1,7 +1,8 @@
-import { type ChainKey, DEFAULT_KEY_BUYS, type Execution, type KeySendLimit, normalizeAsset } from "@diversify/shared";
+import { type ChainKey, DEFAULT_KEY_BUYS, type Execution, isBounded, type KeySendLimit, normalizeAsset } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store } from "../db/store.ts";
+import { getKey, hasExpired, keyEnded } from "./key-bounds.ts";
 import { isClosed } from "./lifecycle.ts";
-import { takesDeposit } from "./planner.ts";
+import { takesDeposit, walletsOf } from "./planner.ts";
 
 /**
  * What API keys of any scope spend on buying (ADR 0009), apart from what they send. Two things count: free money a key puts into a
@@ -53,45 +54,79 @@ const endedUnsigned = (e: Pick<ExecutionRow, "status" | "txs">): boolean => ["fa
  */
 export function keyBuyLimit(store: Store, mode: Execution["mode"], except = ""): KeySendLimit {
   const { dailyUsd } = store.getSettings().keyBuys ?? DEFAULT_KEY_BUYS;
+  return left(dailyUsd, usedUsd(store, mode, except));
+}
+
+/** The same for one key and its own part of the limit (ADR 0020); null for a key without one. */
+export function ownBuyLimit(store: Store, { keyId, mode }: KeyBuyer, except = ""): KeySendLimit | null {
+  const dailyUsd = getKey(store, keyId)?.bounds.dailyBuyUsd ?? null;
+  return dailyUsd === null ? null : left(dailyUsd, usedUsd(store, mode, except, keyId));
+}
+
+const left = (dailyUsd: number, usedUsd: number): KeySendLimit => ({ dailyUsd, usedUsd, remainingUsd: Math.max(0, dailyUsd - usedUsd) });
+
+/** `keyId`: only what this key started. */
+function usedUsd(store: Store, mode: Execution["mode"], except: string, keyId: string | null = null): number {
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
   const { used } = store.db
     .prepare(
       `SELECT (SELECT COALESCE(SUM(json_extract(e.params, '$.apiBuy.usd')), 0) FROM executions e
-                WHERE e.kind IN ${COUNTED} AND json_extract(e.params, '$.apiBuy.keyId') IS NOT NULL AND e.id != ?
+                WHERE e.kind IN ${COUNTED} AND json_extract(e.params, '$.apiBuy.keyId') = COALESCE(?, json_extract(e.params, '$.apiBuy.keyId')) AND e.id != ?
                   AND (json_extract(e.params, '$.apiBuy.mode') = ? OR e.mode = 'live' AND ? = 'live'
                        OR (json_extract(e.params, '$.runMode') IS NULL AND e.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))
                   AND NOT (e.status IN ('failed', 'skipped', 'cancelled') AND json_array_length(e.txs) = 0)
                   AND (e.updated_at >= ? OR e.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))
-            + (SELECT COALESCE(SUM(usd), 0) FROM key_funding WHERE mode = ? AND created_at >= ?) AS used`,
+            + (SELECT COALESCE(SUM(usd), 0) FROM key_funding WHERE mode = ? AND created_at >= ? AND key_id = COALESCE(?, key_id)) AS used`,
     )
-    .get(except, mode, mode, since, mode, since) as { used: number };
-  return { dailyUsd, usedUsd: used, remainingUsd: Math.max(0, dailyUsd - used) };
+    .get(keyId, except, mode, mode, since, mode, since, keyId) as { used: number };
+  return used;
 }
 
-export function buyLimitProblem(limit: KeySendLimit, usd: number): string | null {
-  if (limit.dailyUsd === 0 && usd === 0) return "API keys may not buy: the daily limit for buying by API keys is $0.00 in 24 hours";
-  // Written so that a value that is not a number is refused too. Nothing new to count (money a key's funding counted) passes any other limit.
-  if (usd === 0 || (usd > 0 && limit.usedUsd + usd <= limit.dailyUsd)) return null;
+/** Why this key may not spend this now, by the limit all keys share or by its own; null when both leave room. */
+export function buyProblem(store: Store, buyer: KeyBuyer, usd: number, except?: string): string | null {
+  const shared = buyLimitProblem(keyBuyLimit(store, buyer.mode, except), usd);
+  const own = shared === null ? ownBuyLimit(store, buyer, except) : null;
+  if (!own || fits(own, usd)) return shared;
+  return `This would spend $${usd.toFixed(2)}; this key's own daily limit for buying is $${own.dailyUsd.toFixed(2)} in 24 hours and $${own.remainingUsd.toFixed(2)} of it is left`;
+}
+
+// Written so that a value that is not a number doesn't fit. Nothing new to count (money a key's funding counted) fits any limit but $0.
+const fits = (limit: KeySendLimit, usd: number): boolean => (usd === 0 ? limit.dailyUsd !== 0 : usd > 0 && limit.usedUsd + usd <= limit.dailyUsd);
+
+function buyLimitProblem(limit: KeySendLimit, usd: number): string | null {
+  if (fits(limit, usd)) return null;
+  if (usd === 0) return "API keys may not buy: the daily limit for buying by API keys is $0.00 in 24 hours";
   return `This would spend $${usd.toFixed(2)}; the daily limit for buying by API keys is $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
 }
 
-/** Whether money that arrives there becomes a strategy's: one that is off counts too, since a key can turn it on and it then takes the deposit. */
-export function fundsStrategy(store: Store, chain: ChainKey, address: string, asset: string, amount: bigint): boolean {
+/**
+ * Whether money that arrives there becomes a strategy's: one that is off counts too, since a key can turn it on and it then takes the
+ * deposit. From a key with bounds (ADR 0020) all that goes to a strategy's wallet does: it could name the coin in the strategy afterwards.
+ */
+export function fundsStrategy(store: Store, keyId: string, chain: ChainKey, address: string, asset: string, amount: bigint): boolean {
   const wallets = store.listWallets().filter((w) => w.chain === chain && normalizeAsset(chain, w.address) === normalizeAsset(chain, address));
   if (wallets.length === 0) return false;
+  const open = store.listStrategies().filter((s) => !isClosed(s));
+  const key = getKey(store, keyId);
+  if (key && isBounded(key.bounds)) return open.some((s) => wallets.some((w) => walletsOf(store, s).includes(w.id)));
   const arrives = { status: "confirmed" as const, asset: normalizeAsset(chain, asset), amount: amount.toString() };
-  return store.listStrategies().some((s) => !isClosed(s) && wallets.some((w) => takesDeposit(store, s, w, arrives)));
+  return open.some((s) => wallets.some((w) => takesDeposit(store, s, w, arrives)));
 }
 
-/** Call it in the transaction that queues the buy, or with no await before it: two at once can't both take the last of the limit. */
-export function assertKeyBuyLimit(store: Store, mode: Execution["mode"], usd: number, except?: string): void {
-  const problem = buyLimitProblem(keyBuyLimit(store, mode, except), usd);
+/**
+ * Call it in the transaction that queues the buy, or with no await before it: two at once can't both take the last of a limit. A key that
+ * was revoked or expired while the request was worked on is refused here too: its own limit went with it.
+ */
+export function assertKeyBuyLimit(store: Store, buyer: KeyBuyer, usd: number, except?: string): void {
+  const key = getKey(store, buyer.keyId);
+  if (!key || hasExpired(key.bounds)) throw keyEnded();
+  const problem = buyProblem(store, buyer, usd, except);
   if (problem) throw new KeyBuyLimitError(problem);
 }
 
 /** Counts a key's funding, in the transaction that adds the credit. */
 export function countKeyFunding(store: Store, creditId: string, buy: KeyBuy): void {
-  assertKeyBuyLimit(store, buy.mode, buy.usd);
+  assertKeyBuyLimit(store, buy, buy.usd);
   store.db
     .prepare("INSERT INTO key_funding (credit_id, key_id, mode, usd, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(creditId, buy.keyId, buy.mode, buy.usd, new Date().toISOString());
@@ -176,6 +211,21 @@ export function setKeyBuy(store: Store, id: string, buy: KeyBuy | null): void {
     store.db.prepare("UPDATE executions SET params = json_remove(params, '$.apiBuy') WHERE id = ?").run(id);
     return;
   }
-  assertKeyBuyLimit(store, buy.mode, buy.usd, id);
+  assertKeyBuyLimit(store, buy, buy.usd, id);
   store.db.prepare("UPDATE executions SET params = json_set(params, '$.apiBuy', json(?)) WHERE id = ?").run(JSON.stringify(buy), id);
+}
+
+/** Several started again at once: what they counted before makes room for what they count now, and all of them fit or nothing changes. */
+export function recountKeyBuys(store: Store, buys: ReadonlyMap<string, KeyBuy>): void {
+  store.transaction(() => {
+    for (const id of buys.keys()) setKeyBuy(store, id, null);
+    const all = [...buys.values()];
+    if (all[0])
+      assertKeyBuyLimit(
+        store,
+        all[0],
+        all.reduce((sum, b) => sum + b.usd, 0),
+      );
+    for (const [id, buy] of buys) setKeyBuy(store, id, buy);
+  });
 }

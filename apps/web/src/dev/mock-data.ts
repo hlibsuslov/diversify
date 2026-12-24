@@ -37,6 +37,7 @@ import {
   type TradabilityStatus,
   type Wallet,
   waitRecord,
+  NO_KEY_BOUNDS,
 } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
@@ -2183,8 +2184,8 @@ export function buildEvents(): EventEntry[] {
 
 export function buildApiKeys(): ApiKey[] {
   return [
-    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR) },
-    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null },
+    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR), bounds: NO_KEY_BOUNDS },
+    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS },
   ];
 }
 

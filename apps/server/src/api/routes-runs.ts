@@ -13,6 +13,7 @@ import { redactSecrets } from "../lib/redact.ts";
 import { assertRead, assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
+import { keyTransaction } from "./key-reach.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./request.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -522,7 +523,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       const key = keyBuyer(app, req);
       const usd = key ? await keyBuyUsd(app, w.chain, view.bounds.asset, amount) : 0;
       const commit = () =>
-        app.store.transaction(() => {
+        keyTransaction(app, req, () => {
           // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
           if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
           assertStillFree(app, w, source!);

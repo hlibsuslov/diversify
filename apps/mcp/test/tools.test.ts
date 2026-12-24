@@ -325,6 +325,37 @@ describe("read tool handlers", () => {
     expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
   });
 
+  it("get_permissions says what the owner holds this one key to", async () => {
+    const whoami = {
+      kind: "apikey",
+      scope: "full",
+      permissions: { read: true, control: true, manageStrategies: true, trade: true, transfer: false, withdraw: false, send: true },
+      vaultUnlocked: true,
+      tradingMode: "live",
+      killSwitch: false,
+      buyLimit: { dailyUsd: 500, usedUsd: 100, remainingUsd: 400 },
+      sendLimit: { dailyUsd: 500, usedUsd: 0, remainingUsd: 500 },
+      bounds: {
+        strategies: ["s1"],
+        dailyBuyUsd: 50,
+        dailySendUsd: null,
+        expiresAt: "2027-01-31T00:00:00.000Z",
+        buyLimit: { dailyUsd: 50, usedUsd: 20, remainingUsd: 30 },
+        sendLimit: null,
+      },
+    };
+    const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
+    const result = await tool("get_permissions").call({}, createToolContext(api));
+    expect(textOf(result)).toContain(
+      "This key alone, may change only strategies s1 and ones it creates, for buying $30.00 left of its own $50.00 in 24 hours, ends 2027-01-31T00:00:00.000Z.",
+    );
+    expect(textOf(result)).toContain("Scheduled buys of its strategies are not counted.");
+    expect(textOf(result)).toContain(
+      "changes no settings, tokens or benchmarks, adds no wallets, and spends free money only from wallets that its strategies alone",
+    );
+    expect(result.structuredContent).toMatchObject({ bounds: { strategies: ["s1"], buyLimit: { remainingUsd: 30 } } });
+  });
+
   it("get_overview summarises mode, kill switch and unhealthy chains", async () => {
     const { api } = fakeApi({ "GET /api/overview": { body: overviewFixture } });
     const result = await tool("get_overview").call({}, createToolContext(api));

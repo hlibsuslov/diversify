@@ -1,5 +1,6 @@
 import {
   applyBps,
+  type Basket,
   CASH,
   cashBps,
   type ChainKey,
@@ -65,7 +66,7 @@ export interface OverAllocation {
  */
 export function overAllocations(store: Store, s: StrategyRow, also: readonly string[] = []): OverAllocation[] {
   const out: OverAllocation[] = [];
-  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
+  for (const walletId of walletsOf(store, s)) {
     const wallet = store.getWallet(walletId);
     const others = store.enabledStrategiesForWallet(walletId).filter((o) => o.id !== s.id);
     if (!wallet || others.length === 0) continue;
@@ -82,6 +83,29 @@ export function overAllocations(store: Store, s: StrategyRow, also: readonly str
   }
   return out;
 }
+
+/**
+ * Whether a strategy takes more of what arrives on its wallets after an edit: a larger share, or a coin it took nothing of. `coins`: the
+ * only ones the edit can have changed that for, on a chain; left out, all that either of the two names.
+ */
+export function takesMore(store: Store, before: StrategyRow, after: StrategyRow, coins?: (chain: ChainKey) => Iterable<string>): boolean {
+  if (after.percentBps > before.percentBps) return true;
+  const named = (chain: ChainKey): string[] => [
+    "*", // a coin nobody names
+    NATIVE,
+    ...after.triggerAssets.filter((t) => t !== "*").map((t) => normalizeAsset(after.chain, t)),
+    ...StableCoin.options.flatMap((coin) => laneCoinAddress(chain, coin) ?? []),
+    ...basketTokens(store, before),
+  ];
+  return walletsOf(store, after).some((id) => {
+    const wallet = store.getWallet(id);
+    const takes = (s: StrategyRow, asset: string) => wallet !== null && takesDeposit(store, s, wallet, { status: "confirmed", asset, amount: "10000" });
+    return wallet !== null && [...(coins ?? named)(wallet.chain)].some((asset) => takes(after, asset) && !takes(before, asset));
+  });
+}
+
+/** Every wallet a strategy takes deposits on: its own and those of its lanes. */
+export const walletsOf = (store: Store, s: StrategyRow): string[] => [...new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])];
 
 /** What a strategy on one chain takes of a deposit; null when it takes none of it. */
 function singleChainShareOf(store: Store, s: StrategyRow, deposit: Pick<DepositRow, "status" | "asset" | "amount">): bigint | null {
@@ -255,7 +279,7 @@ export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, 
   const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
   const out: { wallet: WalletRow; deposit: DepositRow }[] = [];
   // A strategy with lanes takes deposits on the wallet of every lane.
-  for (const walletId of new Set([s.walletId, ...store.lanesOf(s).map((l) => l.walletId)])) {
+  for (const walletId of walletsOf(store, s)) {
     const wallet = store.getWallet(walletId);
     if (!wallet || wallet.role !== "deposit") continue;
     const ids = store.db
@@ -343,14 +367,21 @@ export function basketTokens(store: Store, s: { allocation: { mode: string; bask
   for (const id of ids) {
     const basket = store.getBasket(id);
     if (!basket) continue;
-    for (const item of basket.items) {
-      if (item.token === CASH) continue;
-      const chain = itemChain(item, basket);
-      if (lane && chain !== lane) continue;
-      out.add(normalizeAsset(chain, item.token));
-      // Logical baskets: the alternatives are bought for the item, so they are as much the basket's as the item's own token.
-      for (const alt of item.alternatives ?? []) out.add(normalizeAsset(chain, alt));
-    }
+    for (const token of tokensOf(basket, lane)) out.add(token);
+  }
+  return out;
+}
+
+/** The same of one basket, saved or not. */
+export function tokensOf(basket: Pick<Basket, "chain" | "items">, lane?: ChainKey): Set<string> {
+  const out = new Set<string>();
+  for (const item of basket.items) {
+    if (item.token === CASH) continue;
+    const chain = itemChain(item, basket);
+    if (lane && chain !== lane) continue;
+    out.add(normalizeAsset(chain, item.token));
+    // Logical baskets: the alternatives are bought for the item, so they are as much the basket's as the item's own token.
+    for (const alt of item.alternatives ?? []) out.add(normalizeAsset(chain, alt));
   }
   return out;
 }

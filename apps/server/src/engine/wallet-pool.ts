@@ -121,6 +121,8 @@ export function freeWallets(store: Store, chain: ChainKey): WalletRow[] {
     .sort((a, b) => a.hdIndex! - b.hdIndex!);
 }
 
+const offered = (store: Store, chain: ChainKey, { mayTake }: LeaseFacts): WalletRow[] => freeWallets(store, chain).filter((w) => mayTake?.(w.id) ?? true);
+
 /** What a wallet is to the strategies, as the panel shows it. */
 export function walletUse(store: Store, w: WalletRow): WalletUse {
   const named = (id: string) => ({ id, name: store.getStrategy(id)?.name ?? "" });
@@ -211,9 +213,10 @@ function newWallet(app: App, chain: ChainKey, prefer?: number): WalletRow {
  * The wallet of a new strategy on its own chain: an account free on every chain it needs, so that they share one where possible, else one
  * free here, else a new one. Each time one without money left on it goes first, then the lowest account.
  */
-export function takeWallet(app: App, chain: ChainKey, otherChains: readonly ChainKey[], holding: LeaseFacts["holding"]): WalletRow {
-  const free = freeWallets(app.store, chain);
-  const others = otherChains.map((c) => new Map(freeWallets(app.store, c).map((w) => [w.hdIndex, w.id])));
+export function takeWallet(app: App, chain: ChainKey, otherChains: readonly ChainKey[], facts: LeaseFacts): WalletRow {
+  const { holding } = facts;
+  const free = offered(app.store, chain, facts);
+  const others = otherChains.map((c) => new Map(offered(app.store, c, facts).map((w) => [w.hdIndex, w.id])));
   const empty = (w: WalletRow) => !holding.has(w.id);
   const shared = free.filter((w) => others.every((o) => o.has(w.hdIndex)));
   return (
@@ -222,9 +225,9 @@ export function takeWallet(app: App, chain: ChainKey, otherChains: readonly Chai
 }
 
 /** The wallet of a lane: the strategy's own account when it is free on this chain, else the lowest free (one without money first), else a new one. */
-export function takeLaneWallet(app: App, chain: ChainKey, index: number, holding: LeaseFacts["holding"]): WalletRow {
-  const free = freeWallets(app.store, chain);
-  const empty = free.filter((w) => !holding.has(w.id));
+export function takeLaneWallet(app: App, chain: ChainKey, index: number, facts: LeaseFacts): WalletRow {
+  const free = offered(app.store, chain, facts);
+  const empty = free.filter((w) => !facts.holding.has(w.id));
   const own = (w: WalletRow) => w.hdIndex === index;
   return empty.find(own) ?? empty[0] ?? free.find(own) ?? free[0] ?? newWallet(app, chain, index);
 }
@@ -235,10 +238,15 @@ export interface LeaseFacts {
   from: ReadonlyMap<ChainKey, bigint>;
   /** Free wallets known to have tokens worth something left on them. The fee coin doesn't count: it pays the next strategy's fees. */
   holding: ReadonlySet<string>;
+  /**
+   * For an API key held to its own strategies (ADR 0020): which free wallets it may be given. Money left on one by anybody else would
+   * become money it may spend, so it gets one only its strategies had, or a new one.
+   */
+  mayTake?: (walletId: string) => boolean;
 }
 
 /** Everything else is read again after this: the strategy, the basket and the free wallets may have changed while it waited. */
-export async function leaseFacts(app: App, chains: readonly ChainKey[]): Promise<LeaseFacts> {
+export async function leaseFacts(app: App, chains: readonly ChainKey[], mayTake: (walletId: string) => boolean = () => true): Promise<LeaseFacts> {
   const from = new Map<ChainKey, bigint>();
   const holding = new Set<string>();
   // A wallet never scanned starts at the head by itself, so a chain with none scanned isn't asked.
@@ -261,7 +269,7 @@ export async function leaseFacts(app: App, chains: readonly ChainKey[]): Promise
   // A question that fails or is late is left unanswered; the answers are copied, so a late one changes nothing.
   await Promise.race([Promise.allSettled(questions.map((ask) => ask())), late]);
   clearTimeout(timer);
-  return { from: new Map(from), holding: new Set(holding) };
+  return { from: new Map(from), holding: new Set(holding), mayTake };
 }
 
 /** Whether a token the wallet ever received or bought is still on it and worth something. */

@@ -17,6 +17,16 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   read a strategy with a calendar: update it too.
 - The next run is shown while the schedule is edited, by your clock and by the schedule's. API: `state.nextRuns`, the next five times.
 
+### Added (API keys)
+
+- Bounds of one key ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)): only chosen strategies (and those it creates), its own daily limits for buying
+  and for sends under the shared ones, and an end. Set in Settings › API keys or with `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
+  `get_permissions` tell an agent its bounds and what is left today. Keys that exist have none and work as before.
+
+### Fixed (API keys)
+
+- `POST /api/executions/release-all` with a key counted the held buys it released twice toward the daily limit for buying and could refuse what fit.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,

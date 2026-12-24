@@ -7,6 +7,7 @@ import type { WalletRow } from "../db/store.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { assertSameMode, walletTurn } from "./funding.ts";
+import { assertKeyReach } from "./key-reach.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { transferFeeReserve } from "./fee-reserve.ts";
 import { walletResiduals } from "../engine/residuals.ts";
@@ -123,6 +124,7 @@ export function registerTransferRequestRoutes(r: ZodApi, app: App): void {
       throw new HttpError(429, "too_many_requests", `${MAX_PENDING} transfer requests already wait for the owner`, "Wait for the owner to decide on them.");
     }
     const { from, to, assets } = await checkTransfer(app, req.body);
+    assertKeyReach(app, req); // the balances were waited for
     const now = Date.now();
     const p = req.principal!;
     const t: TransferRequest = {
