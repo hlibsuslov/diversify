@@ -355,11 +355,11 @@ export function planSetup(file: SetupFile, state: SetupState): SetupPlan {
     ...strategies.pairs.flatMap(({ want, has }) => step("strategy", want, has, strategyChanges(want, has, chainOf(want, has), state))).sort(byShare),
     ...switches(true),
   ];
-  const touched = (kind: SetupKind, name: string) => steps.some((s) => s.kind === kind && s.name === name);
+  const touched = new Set(steps.map((s) => s.id));
   const unchanged = [
     ...baskets.pairs.flatMap(({ has }) => (has ? [refOf("basket", has)] : [])),
     ...strategies.pairs.flatMap(({ has }) => (has ? [refOf("strategy", has)] : [])),
-  ].filter((r) => !touched(r.kind, r.name));
+  ].filter((r) => !touched.has(r.id));
   return { steps, unchanged, notInFile, notes: notesOf(steps, notInFile, state), problems };
 }
 

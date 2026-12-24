@@ -149,6 +149,8 @@ export class Live {
   readonly #told = new Set<string>();
   /** Somebody else's: what went on already when the thing we follow was started. */
   readonly #others = new Set<string>();
+  /** Where the first reading's page ended: what is over and older than that is history, not news, when it comes into sight. */
+  #floor: string | null = null;
   #resting = false;
   readonly #since = new Map<string, { status: string; at: number }>();
   /** What the stream said last of a transaction, and when: a reading that began before that is older than it. */
@@ -260,14 +262,18 @@ export class Live {
     const { strategyId, ids } = this.#target;
     const feed = async (limit: number) => {
       const query = new URLSearchParams({ limit: String(limit), ...(strategyId && { strategyId }) });
-      return (await this.#api.get(`/api/activity/feed?${query}`, Feed)).items.filter((i) => this.#mine(i));
+      const { items } = await this.#api.get(`/api/activity/feed?${query}`, Feed);
+      if (!this.#ready) this.#floor = items.at(-1)?.at ?? null;
+      return items.filter((i) => this.#mine(i));
     };
     let wanted = await feed(FEED);
     const found = new Set(wanted.map(keyOf));
     // A batch can be read by its id; a single transaction or a move is only in the feed, further down.
     const lost = () => [...this.#items.keys()].filter((key) => !key.startsWith("batch:") && !found.has(key));
     if (lost().length > 0 || (!this.#ready && ids && wanted.length === 0)) {
-      wanted = await feed(WHOLE_FEED);
+      const whole = await feed(WHOLE_FEED);
+      // Further down, only what is followed already is looked for: the rest was there before us.
+      wanted = this.#ready ? [...wanted, ...whole.filter((i) => !found.has(keyOf(i)) && this.#items.has(keyOf(i)))] : whole;
       for (const item of wanted) found.add(keyOf(item));
     }
     const now: LiveItem[] = [];
@@ -279,6 +285,8 @@ export class Live {
         if (overAlready(item)) continue;
         this.#told.delete(key);
       }
+      const past = this.#ready && this.#floor !== null && item.at < this.#floor && !this.#items.has(key);
+      if (past && !this.#target.ids && overAlready(item)) continue;
       if (overAlready(item) && !this.#ready && !this.#target.ids) {
         this.#told.add(key);
         if (!this.last && item.kind === "batch") this.last = await this.#batch(item.batch.id, item.batch);

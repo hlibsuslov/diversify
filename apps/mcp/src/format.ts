@@ -106,7 +106,7 @@ export function usd(value: number | null | undefined): string {
   if (abs >= 1 || abs === 0) return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const decimals = Math.min(12, Math.max(4, 3 - Math.floor(Math.log10(abs))));
   const trimmed = value.toFixed(decimals).replace(/0+$/, "");
-  return `$${/\.\d$/.test(trimmed) ? `${trimmed}0` : trimmed}`;
+  return `$${trimmed.replace(/\.\d?$/, (end) => end.padEnd(3, "0"))}`;
 }
 
 export function pct(value: number | null | undefined): string {
