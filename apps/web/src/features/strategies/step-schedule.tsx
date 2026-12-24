@@ -1,11 +1,11 @@
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ToggleGroup } from "@/components/ui/toggle-group";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { InfoHint } from "@/components/common/hint";
 import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { UsdField } from "./step-fields";
-import { describedBy, SettingRow, SegmentItem } from "./strategy-ui";
+import { describedBy, SettingRow } from "./strategy-ui";
 import { WEEKDAY_IDS } from "./strategy-words";
 
 interface Props {
@@ -31,24 +31,16 @@ export function ScheduleFields({ draft, errors, onChange }: Props) {
         help={t(MODE_COPY[draft.scheduleMode])}
         layout="stack"
       >
-        <ToggleGroup
-          type="single"
-          variant="outline"
+        <SegmentedControl
           value={draft.scheduleMode}
-          onValueChange={(v) => v && onChange({ scheduleMode: v as StrategyDraft["scheduleMode"] })}
+          onValueChange={(v) => onChange({ scheduleMode: v as StrategyDraft["scheduleMode"] })}
           aria-labelledby="schedule-label"
-          className="w-full"
+          width="full"
         >
-          <SegmentItem value="per_deposit" className="flex-1 px-1.5">
-            {t("strategies.scheduleForm.eachDeposit")}
-          </SegmentItem>
-          <SegmentItem value="interval" className="flex-1 px-1.5">
-            {t("strategies.scheduleForm.onClock")}
-          </SegmentItem>
-          <SegmentItem value="threshold" className="flex-1 px-1.5">
-            {t("strategies.scheduleForm.atAmount")}
-          </SegmentItem>
-        </ToggleGroup>
+          <SegmentedControlItem value="per_deposit">{t("strategies.scheduleForm.eachDeposit")}</SegmentedControlItem>
+          <SegmentedControlItem value="interval">{t("strategies.scheduleForm.onClock")}</SegmentedControlItem>
+          <SegmentedControlItem value="threshold">{t("strategies.scheduleForm.atAmount")}</SegmentedControlItem>
+        </SegmentedControl>
       </SettingRow>
 
       {draft.scheduleMode === "interval" && (

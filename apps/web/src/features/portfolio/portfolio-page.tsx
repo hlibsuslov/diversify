@@ -84,7 +84,14 @@ function Summary({ portfolio }: { portfolio: Portfolio }) {
       </div>
       <div className="flex flex-col gap-4 border-t pt-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <SegmentedControl size="sm" value={view} onValueChange={(v) => setView(v as ChartView)} aria-label={t("portfolio.viewLabel")}>
+          <SegmentedControl
+            size="sm"
+            width="full"
+            className="sm:w-fit"
+            value={view}
+            onValueChange={(v) => setView(v as ChartView)}
+            aria-label={t("portfolio.viewLabel")}
+          >
             <SegmentedControlItem value="value">{t("portfolio.worth")}</SegmentedControlItem>
             <SegmentedControlItem value="profit">{t("portfolio.profit")}</SegmentedControlItem>
           </SegmentedControl>
@@ -98,7 +105,14 @@ function Summary({ portfolio }: { portfolio: Portfolio }) {
               </>
             )}
           </p>
-          <SegmentedControl size="sm" value={range} onValueChange={(v) => setRange(v as Range)} aria-label={t("portfolio.rangeLabel")}>
+          <SegmentedControl
+            size="sm"
+            width="full"
+            className="sm:w-fit"
+            value={range}
+            onValueChange={(v) => setRange(v as Range)}
+            aria-label={t("portfolio.rangeLabel")}
+          >
             {RANGES.map((r) => (
               <SegmentedControlItem key={r} value={r}>
                 {t(`portfolio.ranges.${r}`)}
@@ -196,7 +210,8 @@ export default function PortfolioPage() {
                 value={q.data.mode}
                 onValueChange={(v) => setParam({ mode: v, strategy: null })}
                 aria-label={t("portfolio.modeLabel")}
-                className="sm:ml-auto"
+                width="full"
+                className="sm:ml-auto sm:w-fit"
               >
                 <SegmentedControlItem value="live">{t("portfolio.live")}</SegmentedControlItem>
                 <SegmentedControlItem value="paper">{t("portfolio.paper")}</SegmentedControlItem>

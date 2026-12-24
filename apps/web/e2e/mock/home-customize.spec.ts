@@ -40,7 +40,7 @@ test("customize: reorder by keyboard, resize, hide and bring back; Done saves an
   const deposits = dialog.locator('[data-tile="deposits"]');
   await deposits.getByRole("radio", { name: t("home.customize.wide") }).click();
   await expect(deposits).toHaveAttribute("data-place", "full");
-  await expect(deposits.getByRole("radio", { name: t("home.customize.wide") })).toHaveAttribute("data-selected", "");
+  await expect(deposits.getByRole("radio", { name: t("home.customize.wide") })).toBeChecked();
 
   // Hidden blocks wait in the catalog and come back once.
   await dialog.getByRole("button", { name: t("home.customize.hide", { name: name("holdings") }) }).click();

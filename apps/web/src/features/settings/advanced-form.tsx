@@ -362,11 +362,11 @@ function ConfirmationRow({
         error={error}
       >
         <SegmentedControl
-          role="radiogroup"
           aria-label={t("settings.advancedForm.levelFor", { chain: name })}
           value={level}
           onValueChange={(v) => onChange(String(confirmationsForLevel(Number.isNaN(n) ? saved : n, v as SolanaLevel)))}
-          className="w-full sm:w-auto"
+          width="full"
+          className="sm:w-fit"
         >
           {(["confirmed", "finalized"] as const).map((l) => (
             <SegmentedControlItem key={l} value={l}>

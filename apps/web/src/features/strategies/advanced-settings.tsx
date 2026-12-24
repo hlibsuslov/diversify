@@ -10,14 +10,14 @@ export function FeeLevelField({ draft, onChange }: { draft: StrategyDraft; onCha
   return (
     <SettingRow label={<span id="fee-level-label">{t("strategies.fee.label")}</span>} help={feeBlurb(draft.feeLevel)} layout="stack">
       <SegmentedControl
-        role="radiogroup"
         aria-labelledby="fee-level-label"
         value={draft.feeLevel}
         onValueChange={(id) => onChange({ feeLevel: id as FeeId })}
-        className="w-full sm:w-fit"
+        width="full"
+        className="sm:w-fit"
       >
         {FEE_ORDER.map((id) => (
-          <SegmentedControlItem key={id} value={id} className="sm:min-w-24">
+          <SegmentedControlItem key={id} value={id}>
             {feeLabel(id)}
           </SegmentedControlItem>
         ))}

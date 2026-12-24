@@ -47,10 +47,15 @@ value and flip it when the request succeeds, so the thumb never runs ahead of th
 
 ## SegmentedControl
 
-`<SegmentedControl value onValueChange size="lg">` with `<SegmentedControlItem value>`: one choice out of 2–4 short options
-that switch a mode or view (Single / Multiple / All, 7D / 30D). Radio semantics, arrow keys, can't be cleared. Default 40;
-`sm` 32 / `default` 36 for toolbars. Add `className="w-full"` to stretch the segments on phones. Multi-select filters and
-chips stay on `ToggleGroup`.
+`<SegmentedControl value onValueChange>` with `<SegmentedControlItem value>`: one choice out of a few short options that switch
+a mode or view (Value / Profit, 7D / 30D). The only look for such a switch: a tinted track without a border, a tile without a
+shadow that glides to the choice. Radio semantics, arrow keys, can't be cleared; `disabled` on the control or on a segment.
+
+- `size`: `sm` 32 over a chart or table, `default` 36 beside a default select, `lg` 40 in forms (the default).
+- `width`: `content` (the default) or `full`; `width="full" className="sm:w-fit"` fills the row on phones only.
+- A row too long for its container scrolls inside itself. Don't set heights, padding or colours on a segment.
+- Radio items of a menu wear the same look through `segmentedTrack`, `segment` and `SegmentedIndicator` (account menu).
+- Not for: page or dialog sections (`Tabs variant="line"`), filters with several values and wrapping chips (`ToggleGroup`).
 
 ## Close, clear, remove
 

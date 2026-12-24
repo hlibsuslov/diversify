@@ -7,7 +7,7 @@ import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/co
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { useConfirmSeedBackup, useCreateSeed, useRevealSeed } from "@/hooks/use-vault";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { WordGrid } from "./word-grid";
@@ -128,21 +128,10 @@ export function SeedFlow({ mode, phrase, onClose, inline = false, onBackedUp, on
           {mode === "create" && (
             <Field>
               <FieldLabel id="words-label">{t("wallets.security.seed.length")}</FieldLabel>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                value={count}
-                onValueChange={(v) => v && setCount(v as "12" | "24")}
-                aria-labelledby="words-label"
-                className="w-full"
-              >
-                <ToggleGroupItem value="12" className="flex-1">
-                  {t("wallets.security.seed.words12")}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="24" className="flex-1">
-                  {t("wallets.security.seed.words24")}
-                </ToggleGroupItem>
-              </ToggleGroup>
+              <SegmentedControl value={count} onValueChange={(v) => setCount(v as "12" | "24")} aria-labelledby="words-label" width="full">
+                <SegmentedControlItem value="12">{t("wallets.security.seed.words12")}</SegmentedControlItem>
+                <SegmentedControlItem value="24">{t("wallets.security.seed.words24")}</SegmentedControlItem>
+              </SegmentedControl>
               <FieldDescription>{t("wallets.security.seed.lengthHelp")}</FieldDescription>
             </Field>
           )}

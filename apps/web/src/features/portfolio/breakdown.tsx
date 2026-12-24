@@ -52,7 +52,7 @@ export function Breakdown({ portfolio, onStrategy }: { portfolio: Portfolio; onS
     <section aria-labelledby="portfolio-split" className="flex min-w-0 flex-col gap-4">
       <SectionHead id="portfolio-split" title={t("portfolio.split.title")} />
       <Surface className="flex flex-col gap-5 p-5">
-        <SegmentedControl size="sm" value={view} onValueChange={(v) => setView(v as View)} aria-label={t("portfolio.split.label")} className="w-full">
+        <SegmentedControl size="sm" value={view} onValueChange={(v) => setView(v as View)} aria-label={t("portfolio.split.label")} width="full">
           {views.map((v) => (
             <SegmentedControlItem key={v} value={v}>
               {t(`portfolio.split.${v}`)}

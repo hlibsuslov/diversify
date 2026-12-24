@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { CHAINS, type ChainKey } from "@diversify/shared";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { CHAIN_KEYS, MAINNET_KEYS } from "@/lib/chains";
@@ -60,34 +61,20 @@ export function BasketChainField({
         <span id={`${id}-label`} className="shrink-0 text-sm font-medium max-sm:order-1">
           {t("baskets.dialog.baseNetwork")}
         </span>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          spacing={2}
-          className="min-w-0 flex-1 flex-wrap max-sm:order-3 max-sm:grid max-sm:basis-full max-sm:grid-cols-2"
+        <SegmentedControl
+          size="default"
+          width="full"
+          className="max-sm:order-3 sm:w-fit"
           aria-labelledby={`${id}-label`}
           value={testnet ? "" : chain}
-          onValueChange={(value) => value && onChange(value as ChainKey)}
+          onValueChange={(value) => onChange(value as ChainKey)}
         >
           {MAINNET_KEYS.map((key) => (
-            <ToggleGroupItem
-              key={key}
-              value={key}
-              className="h-10 min-w-0 grow justify-start gap-2 rounded-lg border border-input px-3 font-normal whitespace-nowrap data-[state=on]:border-primary data-[state=on]:bg-primary/5 data-[state=on]:font-medium data-[state=on]:text-foreground sm:grow-0 sm:justify-center sm:px-5"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded border",
-                  key === chain ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                )}
-              >
-                {key === chain && <CheckIcon className="size-3" />}
-              </span>
+            <SegmentedControlItem key={key} value={key}>
               <ChainLabel chain={key} short />
-            </ToggleGroupItem>
+            </SegmentedControlItem>
           ))}
-        </ToggleGroup>
+        </SegmentedControl>
         <button
           type="button"
           aria-expanded={showTests}

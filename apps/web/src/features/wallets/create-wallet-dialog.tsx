@@ -9,9 +9,9 @@ import { Notice } from "@/components/common/notice";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
 import { Link } from "react-router";
@@ -103,21 +103,21 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
           <DialogTitle>{t("wallets.create.add")}</DialogTitle>
           <DialogDescription>{t(MODE_HELP[mode])}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate autoComplete="off">
-          <Tabs
+        <form onSubmit={(e) => void submit(e)} className="flex min-w-0 flex-col gap-5" noValidate autoComplete="off">
+          <SegmentedControl
+            width="full"
+            aria-label={t("wallets.create.add")}
             value={mode}
             onValueChange={(v) => {
               setMode(v as Mode);
               setError(null);
             }}
           >
-            <TabsList className="w-full">
-              <TabsTrigger value="derive">{t("wallets.create.tabDerive")}</TabsTrigger>
-              <TabsTrigger value="generate">{t("wallets.create.tabGenerate")}</TabsTrigger>
-              <TabsTrigger value="import">{t("wallets.create.tabImport")}</TabsTrigger>
-              <TabsTrigger value="watch">{t("wallets.create.tabWatch")}</TabsTrigger>
-            </TabsList>
-          </Tabs>
+            <SegmentedControlItem value="derive">{t("wallets.create.tabDerive")}</SegmentedControlItem>
+            <SegmentedControlItem value="generate">{t("wallets.create.tabGenerate")}</SegmentedControlItem>
+            <SegmentedControlItem value="import">{t("wallets.create.tabImport")}</SegmentedControlItem>
+            <SegmentedControlItem value="watch">{t("wallets.create.tabWatch")}</SegmentedControlItem>
+          </SegmentedControl>
           {mode === "derive" && !hasSeed && (
             <Notice
               title={t("wallets.create.noPhrase")}
@@ -131,7 +131,7 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             />
           )}
           <FieldGroup>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="wallet-chain">{t("wallets.chainLabel")}</FieldLabel>
                 <Select value={chain} onValueChange={(v) => setChain(v as ChainKey)}>

@@ -119,18 +119,10 @@ export function AssetTable({ rows, portfolio, scope }: { rows: AssetRow[]; portf
         className="flex-wrap"
         action={
           kinds.length > 1 ? (
-            <SegmentedControl
-              size="sm"
-              value={shownKind}
-              onValueChange={(v) => setKind(v as PortfolioKind | "all")}
-              aria-label={t("portfolio.kindLabel")}
-              className="max-w-full overflow-x-auto"
-            >
-              <SegmentedControlItem value="all" className="flex-none">
-                {t("portfolio.kinds.all")}
-              </SegmentedControlItem>
+            <SegmentedControl size="sm" value={shownKind} onValueChange={(v) => setKind(v as PortfolioKind | "all")} aria-label={t("portfolio.kindLabel")}>
+              <SegmentedControlItem value="all">{t("portfolio.kinds.all")}</SegmentedControlItem>
               {kinds.map((k) => (
-                <SegmentedControlItem key={k} value={k} className="flex-none">
+                <SegmentedControlItem key={k} value={k}>
                   {t(`portfolio.kinds.${k}`)}
                 </SegmentedControlItem>
               ))}

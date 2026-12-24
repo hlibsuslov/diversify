@@ -37,7 +37,6 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
       title={t("strategies.destination.title")}
       aside={
         <SegmentedControl
-          role="radiogroup"
           size="default"
           aria-label={t("strategies.destination.aria")}
           value={draft.destMode}

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useImportToken, useInfiniteTokens, useToken, useTokensOnChains } from "@/hooks/use-tokens";
@@ -439,33 +440,21 @@ function Picker({
         {acrossNetworks && (
           <div className="flex min-w-0 items-center gap-3 text-sm">
             <span className="shrink-0 text-muted-foreground max-sm:sr-only">{t("pickers.dialog.colNetwork")}</span>
-            <div className="min-w-0 overflow-x-auto [scrollbar-width:none] max-sm:w-full">
-              <ToggleGroup
-                type="single"
-                size="sm"
-                spacing={1}
-                value={network}
-                onValueChange={(value) => value && setNetwork(value as ChainKey | "all")}
-                aria-label={t("pickers.dialog.colNetwork")}
-                className="max-sm:w-full max-sm:justify-between max-sm:gap-0"
-              >
-                <ToggleGroupItem
-                  value="all"
-                  className="gap-2 bg-transparent px-2 font-normal text-muted-foreground max-sm:gap-1 max-sm:px-1 max-sm:text-xs data-[state=on]:bg-transparent data-[state=on]:text-primary"
-                >
-                  {t("baskets.page.allChains")}
-                </ToggleGroupItem>
-                {MAINNET_KEYS.map((key) => (
-                  <ToggleGroupItem
-                    key={key}
-                    value={key}
-                    className="gap-2 bg-transparent px-2 font-normal text-muted-foreground max-sm:gap-1 max-sm:px-1 max-sm:text-xs data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-primary"
-                  >
-                    <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </div>
+            <SegmentedControl
+              size="sm"
+              width="full"
+              className="sm:w-fit"
+              value={network}
+              onValueChange={(value) => setNetwork(value as ChainKey | "all")}
+              aria-label={t("pickers.dialog.colNetwork")}
+            >
+              <SegmentedControlItem value="all">{t("baskets.page.allChains")}</SegmentedControlItem>
+              {MAINNET_KEYS.map((key) => (
+                <SegmentedControlItem key={key} value={key}>
+                  <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
           </div>
         )}
         <div className="flex items-center gap-3">

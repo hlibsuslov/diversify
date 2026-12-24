@@ -1,11 +1,10 @@
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { CheckIcon } from "lucide-react";
 
 /** Any icon drawn like lucide's: our own money icons included. */
 export type IconComponent = ComponentType<{ className?: string }>;
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { FieldError, FieldLabel } from "@/components/ui/field";
-import { ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
 /** Small muted title above a block of content. */
@@ -206,8 +205,3 @@ export function SettingRow({ id, label, labelExtra, help, error, layout = "side"
 /** The ids a control should reference so screen readers read the help and the error with it. */
 export const describedBy = (id: string, hasError: boolean, hasHelp: boolean): string | undefined =>
   hasError ? `${id}-error` : hasHelp ? `${id}-help` : undefined;
-
-/** An option of a segmented control. The library's selected style is primary on a primary tint, which is too faint in dark mode. */
-export function SegmentItem({ className, ...props }: ComponentProps<typeof ToggleGroupItem>) {
-  return <ToggleGroupItem className={cn("dark:data-[state=on]:text-foreground", className)} {...props} />;
-}
