@@ -81,4 +81,4 @@ it("the MCP server: tools, resources and prompts for each key scope", async () =
   const names = Object.fromEntries([read!, control!, admin!, full!].map((s, i) => [SCOPES[i], s.tools.map((t) => t.name)]));
   // The order of the tools is part of it: an agent reads the list from the top. A list of names compares in order.
   expectContract("mcp", { toolsByScope: names, ...full! });
-});
+}, 30_000); // starts four real processes

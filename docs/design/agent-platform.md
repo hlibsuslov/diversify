@@ -103,6 +103,9 @@ A failing server test is named in the CI log (the blob reporter hides it); the c
 Proposals (agent-workbench PR 9 to 12, now ADR 0018), history of any asset and comparison (PR 6, 7), history check (PR 13, 14, ADR 0019),
 webhooks for agents that sleep between events, waves C to E of the refactoring, OAuth for hosted clients that can't send a key.
 
+An analysis of what is missing beyond this plan (2026-12-24, in Russian): [2026-12-24-ai-agents.ru.md](../research/2026-12-24-ai-agents.ru.md). It
+asks for proposals, a ledger per key with events, and runs of a real agent before anything else on this list.
+
 ## Decisions for the owner
 
 | # | Question | Until answered |
