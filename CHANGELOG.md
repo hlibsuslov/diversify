@@ -9,6 +9,33 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Command line and MCP: an amount with a comma is refused.** `diversify withdraw --amount 0,25` sent 25. Write a decimal point and no thousands
+  separators: `0.25`, `1250.5`. `1,000`, which was read as 1000, is refused too.
+- A transfer request rejected, lapsed or stopped by the emergency stop while its approval waited for the network fee is no longer sent.
+- The gas refill sells the token worth the most dollars, not the one with the most base units.
+- A queue of more than 200 due operations no longer hides the ones behind them.
+- A failed database read at the start of a deposit scan no longer stops the scans of that chain until a restart.
+- A monthly rotation anchored on the 29th to 31st switches on the 1st after a month without that day; it skipped into the month after.
+- How long a transfer between chains has been waiting is counted from its sending, not from the last look at it.
+- Solana: an endpoint's "not found" is an answer, not a refusal of the endpoint; token names from Jupiter are kept for six hours.
+- Telegram: a request that is never answered ends after 15 seconds (45 with a picture) instead of holding all later alerts for up to 5 minutes, and
+  removing or changing the bot no longer waits up to a minute after a failed poll.
+- The panel shows a strategy's pot as it changes; it stayed as it was until the window got the focus back or the page was reloaded.
+- The panel catches up on what it missed while its live connection was down, and opens a new one when a proxy refused it.
+- One failed check of the session or the vault no longer replaces an open page and what was typed on it.
+- After an update, a tab that was open reloads itself instead of going blank; a page that breaks says so in its place.
+- `diversify watch` no longer announces old operations as new, or ends with exit code 1 for them. `diversify plan` lists what changes only once.
+
+### Changed
+
+- The panel asks for fresh data at most once a second during a batch: one deposit with three buys made the Wallets page send 484 requests, now 30.
+- The panel's files are sent compressed and kept by the browser: the first load of Home is 0.85 MB instead of 2.4 MB.
+- With years of history the check of the books no longer holds up the engine: [docs/PERFORMANCE.md](docs/PERFORMANCE.md), "Long histories".
+- A price that is due is asked for once, however many pages and strategies need it.
+- An API key's "last used" is written at most once a minute. A missing file under `/assets/` answers 404 instead of the page.
+
 ## [0.3.0] - 2026-12-24
 
 The first stable release under the name diversify. It includes both release candidates, described below in the changelog.
