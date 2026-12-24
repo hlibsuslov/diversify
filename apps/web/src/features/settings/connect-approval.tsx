@@ -46,11 +46,12 @@ export function ConnectByCode() {
 
   // The link only asks who is there: nothing is given before the owner says so.
   const { mutate } = look;
-  const looked = useRef("");
+  const looked = useRef<string | null>(null);
   useEffect(() => {
     const linked = codeFromHash(hash, "connect");
-    if (!linked || looked.current === linked) return;
+    if (looked.current === linked) return;
     looked.current = linked;
+    if (!linked) return;
     setCode(linked);
     mutate(linked);
     void navigate({ hash: "connect" }, { replace: true });

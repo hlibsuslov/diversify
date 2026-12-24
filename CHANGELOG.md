@@ -9,6 +9,47 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (connecting)
+
+- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
+  Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
+- `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).
+- `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is
+  kept out of the client's settings; no path to fill in ([design](docs/design/connect.md)).
+- `get_permissions`, `diversify status` and `GET /api/whoami` (`blockers`) say what would stop a buy or a send now: a locked vault, the emergency stop,
+  real trading not allowed on the server, a used-up daily limit.
+- An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
+- `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
+- Settings › Integrations shows these commands for six clients instead of a template with placeholders.
+
+### Fixed (command line)
+
+- A key or password pasted the moment the terminal asked for it could stay visible: typing is now hidden before the question shows.
+
+## [0.3.0] - 2026-12-24
+
+The first stable release under the name diversify. It includes both release candidates, described below in the changelog.
+
+**In short**
+
+- **Run by AI agents.** Every tool over MCP (stdio or HTTP) and in the terminal, with a key for each agent: its strategies, its daily limits
+  for buying and sending, its end date.
+- **`diversify` in a terminal**: buys followed step by step, a setup as a file (`export-setup`, `plan`, `apply`), `check` for cron.
+- **Choose what to buy, not where**: the engine picks the issuer's token and the chain by address, liquidity and cost. One strategy can buy on
+  several chains; only USDT and USDC move between them.
+- **Schedules by the calendar**: weekdays, several times a day, every Nth day or week, a time zone.
+- **Small pots buy**, with fewer refusals over network fees, and a refused buy's money returns to its pot once.
+- **A portfolio**: what you hold, what it cost and what it made. The Telegram bot shows it too.
+
+**Before you update**
+
+- From 0.2.x: follow [UPGRADING.md](UPGRADING.md) first, or Docker starts with an empty data volume.
+- Make a backup. The database moves to schema v31 at the first start; the engine keeps a copy beside it, and an older version refuses the new one.
+- Update the server, the MCP server and the command line together.
+- API keys of any scope, existing ones included, buy and fund for at most $500 per rolling 24 hours together until you change it.
+- MCP tools refuse arguments they don't have instead of ignoring them.
+- Paper mode stays the default. Try your setup there before you turn on live trading.
+
 ### Added (strategies)
 
 - A strategy can buy on several weekdays and at several times a day, every Nth day or week, on days of the month, and in a time zone with its
@@ -26,23 +67,6 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed (API keys)
 
 - `POST /api/executions/release-all` with a key counted the held buys it released twice toward the daily limit for buying and could refuse what fit.
-
-### Added (connecting)
-
-- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
-  Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
-- `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).
-- `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is
-  kept out of the client's settings; no path to fill in ([design](docs/design/connect.md)).
-- `get_permissions`, `diversify status` and `GET /api/whoami` (`blockers`) say what would stop a buy or a send now: a locked vault, the emergency stop,
-  real trading not allowed on the server, a used-up daily limit.
-- An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
-- `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
-- Settings › Integrations shows these commands for six clients instead of a template with placeholders.
-
-### Fixed (command line)
-
-- A key or password pasted the moment the terminal asked for it could stay visible: typing is now hidden before the question shows.
 
 ### Added (command line)
 
@@ -1147,7 +1171,8 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.0
 [0.3.0-rc.2]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.1...v0.3.0-rc.2
 [0.3.0-rc.1]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...v0.2.0
