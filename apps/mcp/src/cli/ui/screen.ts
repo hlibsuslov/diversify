@@ -89,6 +89,19 @@ export class Screen {
       return;
     }
     const above = said.map((l) => `${cut(coloursOnly(l), this.width)}\r\n`).join("");
+    // A moving part changes a few lines of many: only those are written, so nothing flickers where 2026 is unknown.
+    const before = this.#shown;
+    if (said.length === 0 && before.length > 0 && this.#columns === this.#tty.size().columns) {
+      const up = this.#at;
+      const painted = this.#paint(view);
+      if (this.#shown.length === before.length) {
+        const place = painted.slice(this.#shown.join("\r\n").length);
+        const rows = this.#shown.map((l, i) => (l === before[i] ? "" : `\r${l}\x1b[K`)).join("\n");
+        this.#tty.write(`\x1b[?2026h\x1b[?25l\r${up > 0 ? `\x1b[${up}A` : ""}${rows}${place}\x1b[?2026l`);
+        return;
+      }
+      [this.#shown, this.#at] = [before, up];
+    }
     // 2026: the terminal shows the frame at once, without a half-drawn one in between. Others ignore it.
     this.#tty.write(`\x1b[?2026h\x1b[?25l${this.#home()}${above}${this.#paint(view)}\x1b[?2026l`);
   }

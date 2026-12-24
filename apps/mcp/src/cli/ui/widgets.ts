@@ -220,14 +220,11 @@ export function spinner(t: Theme, what: () => string, o: { stop: () => void; sin
   return {
     view: () => {
       const ms = Date.now() - since;
-      return {
-        lines: [
-          "",
-          `${t.accent(t.motion ? FRAMES[Math.floor(ms / 120) % FRAMES.length]! : "✳")} ${shimmer(t, `${what()}…`, ms)} ${t.dim(`(${Math.floor(ms / 1000)}s · esc to interrupt)`)}`,
-          ...(o.foot?.() ?? []),
-          "",
-        ],
-      };
+      const said = [
+        `${t.accent(t.motion ? FRAMES[Math.floor(ms / 120) % FRAMES.length]! : "✳")} ${shimmer(t, `${what()}…`, ms)} ${t.dim(`(${Math.floor(ms / 1000)}s · esc to interrupt)`)}`,
+        ...(o.foot?.() ?? []),
+      ];
+      return { lines: ["", ...said, ""] };
     },
     key(k) {
       if (leaves(k)) o.stop();

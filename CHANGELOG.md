@@ -19,6 +19,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   after a command that starts a buy; lines or `--jsonl` elsewhere. `--wait` follows what a command started and answers with what came of it.
 - `diversify guide` teaches an AI agent to run the engine from a shell (`--skill`: as a skill file). `commands <words>` finds a command, `--pick`
   keeps only the fields that are needed.
+- The brand's mascot on the first screen, while signing in and beside a buy: it does what the engine does, and stands still when nothing happens.
 - For scripts, every command takes `--json`, `--dry-run`, `--yes` and has fixed exit codes. Stopping never asks.
 
 ### Added (MCP)

@@ -22,6 +22,7 @@ export function terminal(columns = 90, rows = 30) {
     if (/^\d*A$/.test(code)) row = Math.max(top(), row - n);
     else if (/^\d*C$/.test(code)) col = Math.min(size.columns - 1, col + n);
     else if (code === "H") [row, col] = [top(), 0];
+    else if (code === "K") lines[row] = lines[row]!.slice(0, col);
     else if (code === "J") {
       lines[row] = lines[row]!.slice(0, col);
       lines.length = row + 1;

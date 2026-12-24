@@ -85,6 +85,8 @@ export interface Theme {
   good: Paint;
   bad: Paint;
   warn: Paint;
+  /** The mascot's own colour, #68C9F5. */
+  brand: Paint;
   /** What the person typed, set apart in the transcript. */
   echo: Paint;
   colour: boolean;
@@ -104,7 +106,10 @@ export function theme(env: Record<string, string | undefined>): Theme {
   const colour = !env.NO_COLOR;
   const rich = /256|truecolor|24bit/.test(`${env.TERM ?? ""} ${env.COLORTERM ?? ""}`);
   const ink = (rich_: number, basic: number): Paint => (colour ? style(rich ? `38;5;${rich_}` : String(basic), "39") : plain);
+  // True colour only where the terminal says it has it: others would show some other colour, or none.
+  const exact = /^(?:truecolor|24bit)$/.test(env.COLORTERM ?? "") || /direct/.test(env.TERM ?? "");
   return {
+    brand: colour && exact ? style("38;2;104;201;245", "39") : ink(81, 96),
     accent: ink(111, 94),
     dim: style("2", "22"),
     bold: style("1", "22"),

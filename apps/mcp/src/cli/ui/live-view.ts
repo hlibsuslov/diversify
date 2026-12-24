@@ -1,6 +1,7 @@
 import { usd } from "../../format.ts";
 import { duration, isOver, received, STEPS, stepsDone, stepWord, summaryLine, waitText, type LiveItem, type LiveLeg } from "../live.ts";
 import type { Key, View } from "./screen.ts";
+import { beside, MASCOT, mascot, type Mood } from "./mascot.ts";
 import { bar, box, cut, pad, shimmer, SPIN, width, wrap, type Theme } from "./text.ts";
 import { done, type Widget } from "./widgets.ts";
 
@@ -13,6 +14,10 @@ export interface Scene {
   away: boolean;
   /** What is followed, when it is not everything. */
   about: string | null;
+  /** What has just ended, for the moment it is celebrated or mourned. */
+  over?: LiveItem | null;
+  /** When the mascot's present mood began. */
+  moodSince?: (mood: Mood) => number;
 }
 
 /** The step a transaction is at, as a line of five stops: behind, here, ahead. */
@@ -97,27 +102,71 @@ export function itemView(t: Theme, item: LiveItem, scene: Pick<Scene, "since">, 
   return box([...lines, ...(lines.length > 0 ? [""] : []), ...progress], outer, paint, title.join(t.dim(" · ")));
 }
 
+/** What the mascot does: the step of the transaction that moved last, or how things stand. */
+export function moodOf(s: Pick<Scene, "going" | "away" | "over" | "since">): Mood {
+  if (s.away) return "away";
+  if (s.over) return s.over.state === "done" ? "happy" : s.over.state === "partial" ? "partial" : "sad";
+  const busy = s.going.filter((i) => i.state === "going");
+  if (busy.length === 0) return s.going.length > 0 ? "wait" : "rest";
+  const steps: Partial<Record<LiveLeg["status"], Mood>> = { pending: "look", quoted: "check", simulated: "sign", signed: "send", submitted: "confirm" };
+  const [leg] = busy
+    .flatMap((i) => i.legs)
+    .filter((l) => steps[l.status])
+    .sort((a, b) => (s.since(b.executionId) ?? 0) - (s.since(a.executionId) ?? 0));
+  return leg ? steps[leg.status]! : "confirm";
+}
+
+const DOING: Partial<Record<Mood, string>> = {
+  look: "Getting a price",
+  check: "Checking the quote",
+  sign: "Signing",
+  send: "Sending",
+  confirm: "Waiting for the network",
+  wait: "Waiting",
+  away: "The engine does not answer, trying again",
+  happy: "Done",
+  partial: "Partly done",
+  sad: "It did not work",
+};
+
+function greeting(t: Theme, s: Scene, mood: Mood, now: number): string[] {
+  const word = DOING[mood] ?? "";
+  if (s.over) return [s.over.state === "done" ? t.good(word) : t.warn(word), t.dim(summaryLine(s.over))];
+  const n = s.going.length;
+  if (n === 0 && !s.away)
+    return [t.dim("Nothing is being bought. A new buy shows up here by itself."), ...(s.last ? [t.dim(`Last: ${summaryLine(s.last)}`)] : [])];
+  const moves = s.going.some((i) => i.state === "going") && !s.away;
+  return [moves ? shimmer(t, word, now) : t.dim(word), ...(n > 0 ? [t.dim(`${n} under way`)] : [])];
+}
+
 /** Everything under way, the oldest first; what does not fit is counted. */
 export function liveView(t: Theme, s: Scene, columns: number, rows: number, now: number): string[] {
   const pulse = t.motion && !s.away && s.going.some((i) => i.state === "going") && Math.floor(now / 700) % 2 === 1 ? t.dim("●") : t.good("●");
   const head = `${s.away ? t.warn("○") : pulse} ${t.bold("Live")}${s.about ? ` ${t.dim(cut(s.about, 40))}` : ""}${s.away ? t.warn("  the engine does not answer, trying again") : ""}`;
   const foot = t.dim("  Esc leaves; nothing stops by that");
-  const lines = ["", head, ""];
+  const mood = moodOf(s);
+  const views = s.going.map((item) => itemView(t, item, s, columns, now));
+  const fitting = (above: number): number => {
+    let used = 0;
+    const n = views.findIndex((v, i) => {
+      used += v.length;
+      return i > 0 && used > rows - above - 3;
+    });
+    return n < 0 ? views.length : n;
+  };
+  const [plain, tall] = [3, MASCOT.height + 2];
+  // The mascot leaves first where there is little room: what is bought matters more.
+  const art = columns >= 60 && tall + (views[0]?.length ?? 0) + 2 <= rows && fitting(tall) === fitting(plain);
+  const lines = art ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), [head, ...greeting(t, s, mood, now)], columns), ""] : ["", head, ""];
+  if (s.over) return lines;
   if (s.going.length === 0) {
-    lines.push(`  ${t.dim("Nothing is being bought right now. A new buy shows up here by itself.")}`);
+    if (art) return [...lines, foot];
+    lines.push(`  ${t.dim("Nothing is being bought. A new buy shows up here by itself.")}`);
     if (s.last) lines.push("", ...wrap(`Last: ${summaryLine(s.last)}`, columns - 4).map((l) => `  ${t.dim(l)}`));
     return [...lines, "", foot];
   }
-  const room = rows - lines.length - 3;
-  let used = 0;
-  let shown = 0;
-  for (const item of s.going) {
-    const view = itemView(t, item, s, columns, now);
-    if (shown > 0 && used + view.length > room) break;
-    lines.push(...view);
-    used += view.length;
-    shown++;
-  }
+  const shown = fitting(lines.length);
+  lines.push(...views.slice(0, shown).flat());
   if (shown < s.going.length) lines.push(t.dim(`  and ${s.going.length - shown} more under way`));
   return [...lines, foot];
 }

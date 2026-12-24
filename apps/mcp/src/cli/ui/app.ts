@@ -22,10 +22,11 @@ import { listen } from "../stream.ts";
 import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type Target } from "../live.ts";
 import { exitOf, followLive, startedBy, targetFor, wellFor } from "../watch.ts";
 import { newsOf } from "./news.ts";
-import { itemView, liveWidget } from "./live-view.ts";
+import { itemView, liveView, liveWidget, moodOf, type Scene } from "./live-view.ts";
+import { lengthOf, moodClock, type Mood } from "./mascot.ts";
 import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
-import { Screen, type Key, type Tty } from "./screen.ts";
+import { Screen, type Key, type Tty, type View } from "./screen.ts";
 import { mentions, sourceOf, whatIsApproved, type Choice } from "./sources.ts";
 import { safeLines, SPIN, theme, wrap, type Theme } from "./text.ts";
 import { choice, pager, question, spinner, type Widget } from "./widgets.ts";
@@ -38,7 +39,7 @@ import {
   portfolioView,
   SHORTCUTS,
   statusText,
-  welcome,
+  header,
   type State,
   type Summary,
 } from "./views.ts";
@@ -91,6 +92,11 @@ class App {
   #address: string | null = null;
   #plan = false;
   #news = true;
+  /** The greeting is up: until the first command. `mood`: what the mascot does for a moment; null, how things stand. */
+  #home: { mood: Mood | null; since: number } | null = null;
+  #sum: Summary | null = null;
+  /** Somebody has just signed in. */
+  #greet = false;
   /** Transactions the stream told of that are not over: counted beside the prompt. */
   readonly #underWay = new Set<string>();
   /** What the live screen up now tells of. */
@@ -137,6 +143,7 @@ class App {
   // ---------- the screen ----------
 
   #key(k: Key): void {
+    if (this.#home?.mood === "hello") this.#home.mood = null;
     const top = this.#stack.at(-1);
     // Typed while something else is under way: kept for the next line, as a shell does.
     if (!top || (top.waiting && !(k.name === "escape" || k.ctrl || k.name === "return"))) this.#ahead.push(k);
@@ -149,13 +156,25 @@ class App {
     this.#draw();
   }
 
+  /** The widget that has the keys, under the greeting while nothing was asked yet and both fit. */
+  #compose(widget: Widget<unknown>): View {
+    const { width: columns, height: rows } = this.#screen;
+    if (this.#home && !this.#screen.away) {
+      const { mood, since } = this.#home;
+      const above = header(this.#t, this.#state, this.#sum, columns, mood ?? undefined, Date.now() - since);
+      const { lines, cursor } = widget.view(columns, rows - above.length);
+      if (above.length + lines.length < rows) return { lines: [...above, ...lines], ...(cursor && { cursor: { ...cursor, row: cursor.row + above.length } }) };
+    }
+    return widget.view(columns, rows);
+  }
+
   #draw(): void {
     const top = this.#stack.at(-1);
     if (!top) return;
     // Said while the other screen is up: kept for the first one.
     const said = this.#screen.away ? [] : this.#said;
     if (!this.#screen.away) this.#said = [];
-    this.#screen.draw(top.widget.view(this.#screen.width, this.#screen.height), said);
+    this.#screen.draw(this.#compose(top.widget), said);
   }
 
   #show<T>(widget: Widget<T>): Promise<T> {
@@ -206,12 +225,15 @@ class App {
     foot?: () => string[],
     keys?: (k: Key) => void,
     leave = false,
+    mood?: Mood,
   ): Promise<T> {
     const stop = new AbortController();
     const real = this.#io.fetch ?? fetch;
     const fetch_ = ((url: string | URL, init?: RequestInit) =>
       real(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal })) as typeof fetch;
     const widget = spinner(this.#t, () => what, { stop: () => stop.abort(), ...(foot && { foot }), ...(keys && { keys }) });
+    const home = this.#home;
+    if (mood) this.#home = { mood, since: Date.now() };
     const entry = { widget: widget as Widget<unknown>, end: () => {}, waiting: true };
     this.#stack.push(entry);
     this.#draw();
@@ -227,6 +249,7 @@ class App {
       throw error;
     } finally {
       this.#stack.splice(this.#stack.indexOf(entry), 1);
+      if (mood) this.#home = home;
     }
   }
 
@@ -246,7 +269,9 @@ class App {
   async #onlyWatch(what: string | null): Promise<number> {
     for (;;) {
       this.#connect();
-      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? null : Promise.reject(e)));
+      const problem = await this.#busy("Connecting", (f) => this.#probe(f), undefined, undefined, false, "connect").catch((e: unknown) =>
+        e instanceof Interrupted ? null : Promise.reject(e),
+      );
       if (problem === "signin") {
         if (await this.#login()) continue;
         return EXIT.access;
@@ -282,6 +307,8 @@ class App {
     const leave = new AbortController();
     let live: Live | null = null;
     let entry: Layer | null = null;
+    let last: LiveItem | null = null;
+    const moodSince = moodClock();
     const first: Layer = {
       widget: spinner(this.#t, () => "Looking at what goes on", { stop: () => leave.abort() }) as Widget<unknown>,
       end: () => {},
@@ -293,6 +320,7 @@ class App {
     this.#stack.push(first);
     this.#draw();
     const over = (item: LiveItem) => {
+      if (item.type !== "deposit") last = item;
       if (item.type === "deposit") this.#say(`${this.#t.good("●")} ${summaryLine(item)}`);
       else this.#say("", ...itemView(this.#t, item, { since: live!.since }, this.#screen.width, Date.now()));
     };
@@ -325,6 +353,7 @@ class App {
               since: live!.since,
               away: live!.problem !== null,
               about: o.about ?? null,
+              moodSince,
             })) as Widget<unknown>,
             end: () => leave.abort(),
           };
@@ -333,6 +362,10 @@ class App {
           return narrower;
         },
       });
+      if (last && (ending === "done" || ending === "not_done")) {
+        const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: last, moodSince };
+        await this.#moment((lengthOf(moodOf(scene)) ?? 0) + 600, (columns, rows) => liveView(this.#t, scene, columns, rows, Date.now()));
+      }
       if (ending === "nothing") this.#say(this.#t.dim("  ⎿  Nothing was started that could be watched."));
       return exitOf(ending);
     } finally {
@@ -340,6 +373,23 @@ class App {
       this.#watching = null;
       if (entry && this.#stack.includes(entry)) this.#stack.splice(this.#stack.indexOf(entry), 1);
     }
+  }
+
+  /** A moment for something that has just happened. Any key goes on at once, and what is typed is kept for the next line. */
+  async #moment(ms: number, lines: (columns: number, rows: number) => string[]): Promise<void> {
+    if (!this.#t.motion) return;
+    await new Promise<void>((next) => {
+      const stack = this.#stack;
+      const end = (): undefined => {
+        clearTimeout(timer);
+        if (stack.includes(entry)) stack.splice(stack.indexOf(entry), 1);
+        next();
+      };
+      const timer = setTimeout(end, ms);
+      const entry: Layer = { widget: { view: (columns, rows) => ({ lines: lines(columns, rows) }), key: end }, end, waiting: true };
+      stack.push(entry);
+      this.#draw();
+    });
   }
 
   // ---------- the engine ----------
@@ -358,6 +408,7 @@ class App {
   }
 
   async #start(): Promise<void> {
+    this.#home = { mood: null, since: 0 };
     for (;;) {
       try {
         this.#connect();
@@ -368,10 +419,13 @@ class App {
         this.#say(this.#t.bad(error.message));
       }
       for (const w of this.#credentials.warnings) this.#say(this.#t.warn(w));
-      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? "off" : Promise.reject(e)));
+      const problem = await this.#busy("Connecting", (f) => this.#probe(f), undefined, undefined, false, "connect").catch((e: unknown) =>
+        e instanceof Interrupted ? "off" : Promise.reject(e),
+      );
       await this.#refreshAfter(problem);
       if (problem === "signin") {
-        this.#say(...welcome(this.#t, { ...this.#state, problem: "Not signed in" }, null, this.#screen.width));
+        this.#state.problem = "Not signed in";
+        this.#sum = null;
         if (await this.#login()) continue;
         return;
       }
@@ -394,11 +448,13 @@ class App {
           await this.#askAddress();
           continue;
         }
-        this.#say(...welcome(this.#t, this.#state, null, this.#screen.width));
+        this.#sum = null;
         return;
       }
-      const sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
-      this.#say(...welcome(this.#t, this.#state, sum, this.#screen.width));
+      this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
+      // The mascot waves once to whoever has just signed in, then stands: the prompt is there already.
+      if (this.#greet) this.#home = { mood: "hello", since: Date.now() };
+      this.#greet = false;
       this.#followNews();
       return;
     }
@@ -467,7 +523,7 @@ class App {
       ...(pending ? [`${n(pending, "transfer")} to approve: /approve-transfer`] : []),
       ...(overview?.counts.held ? [`${n(overview.counts.held, "buy")} on hold: /release-held-buys`] : []),
       ...(overview?.counts.failed24h ? [`${n(overview.counts.failed24h, "failure")} today: /problems`] : []),
-      ...(overview?.vault.hasSeed && !overview.vault.seedBackedUp ? ["The recovery phrase is not backed up: /reveal-seed-phrase"] : []),
+      ...(overview?.vault.hasSeed && !overview.vault.seedBackedUp ? ["Phrase not backed up: /reveal-seed-phrase"] : []),
     ];
     return {
       walletsUsd: money?.walletsUsd ?? null,
@@ -504,6 +560,8 @@ class App {
           // The live screen tells it itself, and better.
         } else if (this.#news && !(this.#watching && news.of && covers(this.#watching, news.of))) {
           const mark = this.#t[news.tone];
+          // Something happens: no longer an empty start.
+          this.#home = null;
           const lines = wrap(news.line, this.#screen.width - 8);
           this.#say(...lines.map((l, i) => (i === 0 ? `${mark("●")} ${this.#t.dim(new Date().toTimeString().slice(0, 5))} ${l}` : `        ${l}`)));
         }
@@ -590,6 +648,8 @@ class App {
               note = " · sent to the clipboard";
             }
           },
+          false,
+          "login",
         );
         this.#answer(
           t.good,
@@ -604,6 +664,7 @@ class App {
     }
     this.#connect();
     await this.#refresh();
+    this.#greet = true;
     if (this.#state.who?.kind === "owner" && !this.#state.who.vaultUnlocked) await this.#offerUnlock();
     return true;
   }
@@ -685,6 +746,7 @@ class App {
 
   async #line(line: string): Promise<"leave" | undefined> {
     const text = line.trim();
+    this.#home = null;
     const [first, ...rest] = wrap(safeLines(text), this.#screen.width - 4);
     this.#say("", this.#t.echo(`❯ ${first} `), ...rest.map((l) => this.#t.echo(`  ${l} `)));
     this.#remember(text, false);
@@ -934,7 +996,8 @@ class App {
         return "leave";
       case "clear":
         this.#screen.clear();
-        this.#say(...welcome(t, this.#state, null, this.#screen.width));
+        this.#home = { mood: null, since: 0 };
+        this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
         return undefined;
       case "news":
         this.#news = !this.#news;
@@ -966,18 +1029,22 @@ class App {
         return undefined;
       }
       case "status": {
-        await this.#busy("Asking the engine", () => this.#refresh());
+        const sum = await this.#busy("Asking the engine", async (f) => {
+          await this.#refresh();
+          return this.#state.who && this.#summary(f).catch(() => null);
+        });
         const { who } = this.#state;
         this.#answer(
           who ? t.good : t.bad,
           "Status",
           [
-            `Engine      ${this.#state.url}`,
+            `Engine         ${this.#state.url}`,
             ...(who
               ? [
-                  `Signed in   ${rightsText(who)}${this.#credentials.address ? `, ${safeText(this.#credentials.address, 100)}` : ""}`,
-                  `Trading     ${modeText(t, who)}`,
-                  `Vault       ${who.vaultUnlocked ? "open" : "locked"}`,
+                  `Signed in      ${rightsText(who)}${this.#credentials.address ? `, ${safeText(this.#credentials.address, 100)}` : ""}`,
+                  `Trading        ${modeText(t, who)}`,
+                  `Vault          ${who.vaultUnlocked ? "open" : "locked"}`,
+                  ...(sum?.waiting ?? []).map((w, i) => (i === 0 ? "Waits for you" : "").padEnd(15) + w),
                 ]
               : [this.#state.problem ?? "no answer"]),
           ],

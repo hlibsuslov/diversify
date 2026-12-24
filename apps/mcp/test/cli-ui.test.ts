@@ -213,9 +213,20 @@ describe("news", () => {
 });
 
 describe("the interactive mode", () => {
+  it("the greeting is there until something is asked, and comes back with /clear", async () => {
+    const a = await app();
+    expect(a.window()).toMatch(/Diversify v\d/);
+    await a.type("/sta");
+    expect(a.window()).toMatch(/Diversify v\d/);
+    await a.enter("tus");
+    expect(a.text()).toContain("Signed in");
+    expect(a.text()).not.toMatch(/Diversify v\d/);
+    await a.enter("/clear");
+    expect(a.window()).toMatch(/Diversify v\d/);
+  });
   it("greets, says the mode and who it is, and leaves on Ctrl+C twice", async () => {
     const a = await app();
-    expect(a.text()).toContain("signed in as the owner");
+    expect(a.text()).toContain("owner");
     expect(a.window()).toContain("TEST · vault open · owner");
     await a.key("c", { ctrl: true });
     expect(a.window()).toContain("Press Ctrl+C again to leave");
@@ -362,7 +373,7 @@ describe("the interactive mode", () => {
     await until("BCDF-GHJK");
     expect(a.window()).toContain("BCDF-GHJK");
     confirmed = true;
-    await until("Your money");
+    await until("Signed in as the owner");
     expect(a.text()).toContain("Signed in as the owner");
     expect(a.files["credentials.json"]).toContain(session);
     expect(a.raw()).not.toContain(session);
@@ -564,14 +575,14 @@ describe("watching in the interactive mode", () => {
     const e = engine();
     const a = await app({}, { fetch: e.fetch });
     await a.enter("/watch");
-    await until(a, "Nothing is being bought right now.");
+    await until(a, "Nothing is being bought.");
     e.batch("b1", [buy()]);
     await until(a, "getting a quote");
     e.step("x1", { status: "submitted" });
     await until(a, "confirming");
     e.step("x1", bought);
     await until(a, "0.00037 mBTC");
-    await until(a, "Nothing is being bought right now.");
+    await until(a, "Nothing is being bought.");
     await a.key("escape");
     expect(a.text()).toContain("0.00037 mBTC");
     expect(a.window()).not.toContain("Esc leaves");
@@ -603,7 +614,7 @@ describe("watching in the interactive mode", () => {
   });
   it("diversify watch opens it at once and goes back to the shell", async () => {
     const a = await app({}, { fetch: engine().fetch, open: { watch: "weekly mix" } });
-    await until(a, "Nothing is being bought right now.");
+    await until(a, "Nothing is being bought.");
     await a.key("escape");
     await a.settled();
     expect(a.code()).toBe(0);

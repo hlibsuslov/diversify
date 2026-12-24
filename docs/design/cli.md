@@ -65,10 +65,34 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
 - A secret is shown on the other screen and leaves nothing in the scrollback. The history file keeps only lines that were accepted.
 - No dependency was added: Node's `readline` reads the keys.
 
+### The first screen
+
+The mascot beside the name, the money in one line, the most urgent thing that waits: five rows of the 24 a laptop's terminal opens with
+(owner's decision 2026-12-24). It is redrawn together with the prompt, so it is gone with the first command or the first news and leaves
+nothing in the scrollback; `/clear` brings it back. Mode, vault, rights and address are under the prompt, always. Where the prompt or the menu
+needs the rows, the greeting makes room.
+
+### The mascot
+
+One component, `apps/mcp/src/cli/ui/mascot.ts`: `mascot(theme, mood, ms)` gives four lines of eight columns for any screen. The brand's
+drawing has 16×7 cells; the terminal shows it at exactly half that size with quarter blocks, so the proportions are the same, and a test
+compares the two. Colour `#68C9F5` where the terminal has true colour, the nearest one elsewhere. Only eyes, tentacles, arms and a small mark beside
+it move; the moods are in `mascot-clips.ts`.
+
+| When | What it does |
+|---|---|
+| Connecting | swims |
+| A sign-in is waited for; done | looks around and waves; hops and waves once |
+| A buy: price, quote, signature, sending, network | looks for it, squints, writes, shoots up, drums its tentacles |
+| All bought; a part; nothing | dances; one arm up and a raised brow; a worried look |
+| Prompt, vault locked, buying stopped, not signed in, no answer, a buy that only waits | stands still, each with its own face |
+
+It leaves first where a window is small: the buys matter more.
+
 ### What moves
 
 Owner's decision 2026-12-24: **something moves only while something happens**. A step of a buy under way, a request being answered, a sign-in
-being waited for: a spinner and a light over the words. The prompt, a locked vault, an empty live screen and a buy that only waits (the US
+being waited for: a spinner and a light over the words. The mascot follows the same rule. The prompt, a locked vault, an empty live screen and a buy that only waits (the US
 market, the vault, fees) stand still; a test holds the prompt to it. `DIVERSIFY_REDUCED_MOTION=1` stops the rest, `NO_COLOR` takes the colours.
 
 ## Watching

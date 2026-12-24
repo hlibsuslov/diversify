@@ -4,7 +4,8 @@ import { spoken, words } from "./form.ts";
 import type { Who } from "../perform.ts";
 import { weightLines } from "../preview.ts";
 import type { Question } from "../perform.ts";
-import { bar, box, cut, pad, sparkline, width, wrap, type Theme } from "./text.ts";
+import { bar, cut, pad, sparkline, width, wrap, type Theme } from "./text.ts";
+import { beside, MASCOT, mascot, type Mood } from "./mascot.ts";
 import pkg from "../../../package.json" with { type: "json" };
 
 /** What the welcome box and the line under the prompt are drawn from; null is "not known", never zero. */
@@ -43,47 +44,42 @@ export interface Summary {
 
 const signed = (t: Theme, n: number): string => (n >= 0 ? t.good(`+${usd(n)}`) : t.bad(`-${usd(-n)}`));
 
-export function welcome(t: Theme, s: State, sum: Summary | null, columns: number): string[] {
-  const outer = Math.min(columns, 100);
-  const inner = outer - 4;
-  const left = [
-    "",
-    t.bold(s.who ? "Welcome back" : "Welcome"),
-    "",
-    ...(s.who
-      ? [
-          `${modeText(t, s.who)} ${s.who.tradingMode === "live" ? "real money" : "trading, nothing real is spent"}`,
-          t.dim(`Vault ${s.who.vaultUnlocked ? "open" : "locked"} · ${s.who.kind === "owner" ? "signed in as the owner" : `${s.who.scope} key`}`),
-        ]
-      : [t.dim(s.problem ?? "Not signed in: /login")]),
-    t.dim(host(s.url)),
-    "",
-  ];
-  const money = sum
+/** How things stand, on the mascot's face. None of these moves: at the prompt a command is waited for. */
+export function moodOfState(s: State): Mood {
+  if (!s.who) return s.problem && !/not signed in/i.test(s.problem) ? "away" : "guest";
+  if (s.who.killSwitch) return "alarm";
+  return s.who.vaultUnlocked ? "rest" : "sleep";
+}
+
+/**
+ * What is seen before the first command: the mascot and four lines, no frame. A laptop's terminal has 24 rows, and this is a greeting, not
+ * a fixture: the app takes it away once something is asked (docs/design/cli.md, "The first screen").
+ */
+export function header(t: Theme, s: State, sum: Summary | null, columns: number, mood: Mood = moodOfState(s), ms = 0): string[] {
+  const dot = t.dim(" · ");
+  const room = Math.max(20, columns - MASCOT.width - 4);
+  const parts = sum
     ? [
-        t.accent(t.bold("Your money")),
-        `In wallets   ${sum.walletsUsd === null ? t.dim("not known yet") : t.bold(usd(sum.walletsUsd))}`,
+        ...(sum.walletsUsd === null ? [] : [`${t.bold(usd(sum.walletsUsd))} in wallets`]),
         ...(sum.investedUsd
           ? [
-              `Bought       ${sum.valueUsd === null ? t.dim("no price") : usd(sum.valueUsd)}${sum.pnlUsd === null ? "" : `  ${signed(t, sum.pnlUsd)}`}${sum.paper ? t.dim("  test") : ""}`,
+              `${sum.valueUsd === null ? t.dim("no price for what was") : t.bold(usd(sum.valueUsd))} bought${sum.pnlUsd === null ? "" : ` ${signed(t, sum.pnlUsd)}`}${sum.paper ? t.dim(" test") : ""}`,
             ]
           : []),
-        ...(sum.strategies === null ? [] : [`Strategies   ${sum.strategiesOn} of ${sum.strategies} on`]),
-        "",
-        t.accent(t.bold(sum.waiting.length > 0 ? "Waits for you" : "Tips")),
-        ...(sum.waiting.length > 0 ? sum.waiting.slice(0, 3) : ["Type / for commands, ? for shortcuts", "Shift+Tab: see what would happen, send nothing"]),
+        ...(sum.strategies === null ? [] : [`${sum.strategiesOn} of ${sum.strategies} strategies on`]),
       ]
-    : [t.accent(t.bold("Tips")), "Type / for commands, ? for shortcuts", "/login to sign in, /status to check"];
-  const title = `▂▅█ ${t.bold("diversify")} ${t.dim(`v${pkg.version}`)}`;
-  if (inner < 70) return box([...left.slice(1, -1), "", ...money], outer, t.accent, title);
-  const wide = Math.floor(inner * 0.42);
-  const rows = Math.max(left.length, money.length);
-  return box(
-    Array.from({ length: rows }, (_, i) => `${pad(cut(left[i] ?? "", wide), wide)} ${t.accent("│")} ${money[i] ?? ""}`),
-    outer,
-    t.accent,
-    title,
-  );
+    : [];
+  // A sum is never cut in the middle: what does not fit is left out, the last first.
+  while (parts.length > 1 && width(parts.join(dot)) > room) parts.pop();
+  const money = parts.join(dot);
+  const [first, ...rest] = sum?.waiting ?? [];
+  const next = first ? `${t.warn("›")} ${first}${rest.length > 0 ? t.dim(` · ${rest.length} more: /status`) : ""}` : "";
+  // Mode, vault, rights and address are under the prompt all the time: said here only while there is no prompt to say them.
+  const about = s.who ? [money, next].filter(Boolean) : [`${s.problem ?? "Connecting"}${dot}${t.dim(host(s.url))}`];
+  const lines = [`${t.bold("Diversify")} ${t.dim(`v${pkg.version}`)}`, ...(about.length > 0 ? about : [t.dim("Type / for commands")])];
+  // Level with the face: the first row is the tip of the head. Where there is no room for the mascot, no gap for it either.
+  const art = mascot(t, mood, ms);
+  return ["", ...beside(art, columns - MASCOT.width - 4 < 24 ? lines : ["", ...lines], columns)];
 }
 
 /** What the tools add for a model; a person sees whose words they are by the « ». */
