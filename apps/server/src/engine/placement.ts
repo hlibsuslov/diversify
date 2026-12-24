@@ -81,7 +81,7 @@ export interface PlacementToken {
   issuer: string | null;
 }
 
-interface Resolved {
+export interface ResolvedAsset {
   kind: AssetKind;
   underlying: string | null;
   name: string | null;
@@ -103,10 +103,10 @@ export function placementToken(t: Token): PlacementToken {
 }
 
 /** A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native). */
-function resolveCommodity(store: Store, commodity: string): Resolved {
-  const tokens: Resolved["tokens"] = [];
+function resolveCommodity(store: Store, commodity: string): ResolvedAsset {
+  const tokens: ResolvedAsset["tokens"] = [];
   const seen = new Set<string>();
-  const add = (r: Resolved["tokens"][number]) => {
+  const add = (r: ResolvedAsset["tokens"][number]) => {
     const key = `${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -133,7 +133,8 @@ function resolveCommodity(store: Store, commodity: string): Resolved {
   return { kind: "commodity", underlying: commodity, name: COMMODITY_TOKENS.find((c) => c.underlying === commodity)?.name ?? null, tokens };
 }
 
-function resolve(store: Store, req: PlacementRequest): Resolved {
+/** What an asset is and every token of it in the catalog. Throws a PlacementError: `ambiguous`, `not_found` or `not_in_catalog`. */
+export function resolveAsset(store: Store, req: Pick<PlacementRequest, "query" | "kind" | "chain" | "token">): ResolvedAsset {
   const pinned = req.chain && req.token ? commodityToken(req.chain, req.token) : null;
   if (pinned) return resolveCommodity(store, pinned.underlying);
 
@@ -158,7 +159,7 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
  * without one, a symbol that is both is answered with what it may mean, never with one of them. Stocks and funds share one set of
  * tickers, so either kind finds both.
  */
-function resolveSymbol(store: Store, q: string, kind: AssetKind | undefined): Resolved {
+function resolveSymbol(store: Store, q: string, kind: AssetKind | undefined): ResolvedAsset {
   const asked = q.toUpperCase();
   const wants = (...kinds: AssetKind[]) => kind === undefined || kinds.includes(kind);
   const commodity = wants("commodity") ? COMMODITY_ALIASES[asked] : undefined;
@@ -248,6 +249,17 @@ export async function networkFees(
   return networkFeeUsd;
 }
 
+/** What bringing one buy's money to each chain costs, % of it; 0 everywhere when where it lands isn't said. */
+export function fundingPcts(
+  routes: ReturnType<typeof laneRoutes>,
+  chains: readonly ChainKey[],
+  deposit: PlacementRequest["deposit"],
+  buyUsd: number,
+  maxFeePct: number,
+): PlacementContext["fundingPct"] {
+  return Object.fromEntries(chains.map((chain) => [chain, deposit ? fundingPctOf(routes, deposit, chain, buyUsd, maxFeePct) : 0]));
+}
+
 /** One asset's tokens as the placement rules rank them, by what is stored about each. Reads only. */
 export function rankTokens(deps: Reads, tokens: readonly PlacementToken[], ctx: PlacementContext): RankedPlacement[] {
   const candidates: PlacementCandidate[] = tokens.map(({ token: t, native, verified, issuer }) => ({
@@ -294,18 +306,14 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
   const terms = buyTerms(deps.store, req.strategyId);
   const maxFeePct = req.maxFeePct ?? terms.maxFeePct;
-  const resolved = resolve(deps.store, req);
+  const resolved = resolveAsset(deps.store, req);
   const notes: string[] = [];
 
   const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
   const networkFeeUsd = await networkFees(deps, chains, terms);
 
   const routes = laneRoutes((c) => deps.chains.enabled(c));
-  const fundingPct: Partial<Record<ChainKey, number | null>> = {};
-  for (const chain of chains) {
-    if (!req.deposit) fundingPct[chain] = 0;
-    else fundingPct[chain] = fundingPctOf(routes, req.deposit, chain, req.buyUsd, settings.crossChain.maxBridgeFeePct);
-  }
+  const fundingPct = fundingPcts(routes, chains, req.deposit, req.buyUsd, settings.crossChain.maxBridgeFeePct);
   if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
   else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))
     notes.push("Moving money between chains is priced, not run by this engine yet: buying on another chain needs a deposit there.");

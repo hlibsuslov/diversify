@@ -25,6 +25,7 @@ import {
   type Tradability,
   type Witness,
   witnessesOf,
+  readableTokenName,
 } from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
@@ -742,21 +743,39 @@ export class TokenCatalog {
     const addr = normalizeAsset(chain, address);
     const existing = this.store.getToken(chain, addr);
     if (existing) return existing;
-    const driver = this.chains.get(chain);
-    if (!driver.isValidAddress(addr)) throw new Error(`Invalid token address for ${CHAINS[chain].name}`);
-    const meta = await driver.getTokenMeta(addr);
-    this.store.upsertTokenSeed({
-      chain,
-      address: addr,
-      symbol: meta.symbol,
-      name: meta.name,
-      decimals: meta.decimals,
-      logoUrl: null,
-      source: "onchain",
-      verified: false,
-      tags: [],
-    });
+    this.store.upsertTokenSeed(await this.readSeed(chain, addr));
     return this.store.getToken(chain, addr)!;
+  }
+
+  /** The token as `ensure` would return it, stored nowhere: for a check that must not change anything. */
+  async look(chain: ChainKey, address: string): Promise<Token> {
+    const addr = normalizeAsset(chain, address);
+    const existing = this.store.getToken(chain, addr);
+    if (existing) return existing;
+    const { source, ...seed } = await this.readSeed(chain, addr);
+    return {
+      ...seed,
+      name: readableTokenName(seed.symbol, seed.name),
+      sources: [source],
+      assetClass: "crypto",
+      stock: null,
+      favorite: false,
+      market: null,
+      risk: null,
+      rank: null,
+      coingeckoId: null,
+      quote: null,
+      marketCheckedAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  /** What the chain itself says about a token the catalog doesn't know. */
+  private async readSeed(chain: ChainKey, address: string) {
+    const driver = this.chains.get(chain);
+    if (!driver.isValidAddress(address)) throw new Error(`Invalid token address for ${CHAINS[chain].name}`);
+    const { symbol, name, decimals } = await driver.getTokenMeta(address);
+    return { chain, address, symbol, name, decimals, logoUrl: null, source: "onchain", verified: false, tags: [] };
   }
 
   async decimals(chain: ChainKey, asset: string): Promise<number> {
