@@ -44,12 +44,9 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
   for (const [i, v] of views.entries()) parts.push(await one(v, i === 0 ? primaryPlan : undefined));
   const [first] = parts;
   if (!first) return one(s, primaryPlan);
-  const funds = new Map<string, { asset: string; available: bigint; reserved: bigint }>();
-  for (const f of parts.flatMap((p) => p.funds)) {
-    const cur = funds.get(f.asset) ?? { asset: f.asset, available: 0n, reserved: 0n };
-    funds.set(f.asset, { asset: f.asset, available: cur.available + BigInt(f.available), reserved: cur.reserved + BigInt(f.reserved) });
-  }
-  const assets = parts.flatMap((p) => p.assets);
+  // Each lane's part keeps its chain: the same asset string ("native") is another coin there.
+  const funds = parts.flatMap((p, i) => p.funds.map((f) => ({ chain: views[i]!.chain, ...f })));
+  const assets = parts.flatMap((p, i) => p.assets.map((a) => ({ ...a, chain: views[i]!.chain })));
   // A pot waits as a whole only when every lane waits.
   const reasons = parts.map((p, i) => (p.potReason === null ? null : i === 0 ? p.potReason : `${views[i]?.chain}: ${p.potReason}`));
   // A lane's batch is its share of a deposit: the deposit that makes every lane buy is the largest of them.
@@ -67,7 +64,7 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
     ...first,
     strategyId: s.id,
     potReason: reasons.every((r) => r !== null) ? reasons.join("; ") : null,
-    funds: [...funds.values()].map((f) => ({ asset: f.asset, available: f.available.toString(), reserved: f.reserved.toString() })),
+    funds,
     assets,
     groups: waitingGroups(assets),
     ...(minimums.length

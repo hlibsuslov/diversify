@@ -113,16 +113,25 @@ function minimumText(m: NonNullable<StrategyReadiness["basketMinimum"]>): string
   return `To buy all ${m.tokens} tokens in one batch at today's fee: a batch of about $${m.batchUsd.toFixed(2)}, a deposit of about $${m.depositUsd.toFixed(2)} (a guide: routes, liquidity and account deposits can still hold a token back)`;
 }
 
-/** Writes a strategy's amounts for reading: ["20 «mUSD»", "0 «mUSD»"], or plain numbers and a note for an asset the catalog doesn't know. */
-async function amountsOf(strategyId: string, assets: readonly string[], api: DiversifyClient, resolveAssets: AssetResolver) {
-  // Without the strategy's chain they stay in base units.
-  const chain = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy).then(
-    (s) => s.chain,
+const keptText = (k: { asset: string; amount: string }, as: { text: (amount: string) => string; note: string }): string =>
+  `${as.text(k.amount)} of ${k.asset}${as.note}`;
+
+type Held = { chain?: ChainKey | undefined; asset: string };
+/**
+ * Writes a strategy's amounts for reading: ["20 «mUSD»", "0 «mUSD»"], or plain numbers and a note for an asset the catalog doesn't know.
+ * `native` is another coin on every chain, so of a strategy with lanes only an amount that says its chain is converted.
+ */
+async function amountsOf(strategyId: string, held: readonly Held[], api: DiversifyClient, resolveAssets: AssetResolver) {
+  const home = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy).then(
+    (s) => (s.lanes.length === 0 ? s.chain : null),
     () => null,
   );
-  const lookup = chain ? await resolveAssets([...new Set(assets)].map((asset) => ({ chain, asset }))) : null;
-  return (asset: string) => {
-    const info = chain && lookup ? lookup(chain, asset) : null;
+  const chainOf = (h: Held) => h.chain ?? home;
+  const known = held.flatMap((h) => (chainOf(h) ? [{ chain: chainOf(h)!, asset: h.asset }] : []));
+  const lookup = await resolveAssets(known);
+  return (h: Held) => {
+    const chain = chainOf(h);
+    const info = chain ? lookup(chain, h.asset) : null;
     return { text: (amount: string) => (info ? units(amount, info) : amount), note: info ? "" : " (base units)" };
   };
 }
@@ -567,7 +576,7 @@ function readTools(): Tool[] {
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
         const r = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/readiness`, StrategyReadiness, { timeoutMs: 60_000 });
-        const paid = [...r.funds, ...r.assets.flatMap((a) => a.kept)].map((f) => f.asset);
+        const paid: Held[] = [...r.funds, ...r.assets.flatMap((a) => a.kept.map((k) => ({ ...k, chain: a.chain })))];
         const named = await amountsOf(strategyId, paid, api, resolveAssets);
         const lines = r.assets.map((a) => {
           const name = a.symbol ? untrusted(a.symbol, 24) : a.token;
@@ -585,9 +594,7 @@ function readTools(): Tool[] {
             a.minimum?.reason
               ? `minimum: ${untrusted(a.minimum.reason, 200)}${a.minimum.technicalUsd !== null ? ` (technical $${a.minimum.technicalUsd.toFixed(4)})` : ""}`
               : null,
-            a.kept.length
-              ? `kept in the pot for it: ${a.kept.map((k) => `${named(k.asset).text(k.amount)} of ${k.asset}${named(k.asset).note}`).join(", ")}`
-              : null,
+            a.kept.length ? `kept in the pot for it: ${a.kept.map((k) => keptText(k, named({ ...k, chain: a.chain }))).join(", ")}` : null,
             a.reference
               ? `reference $${a.reference.priceUsd.toFixed(2)} from ${a.reference.source} (quoted ${a.reference.quoteTime ?? "time unknown"}, fetched ${a.reference.fetchedAt})`
               : null,
@@ -595,8 +602,8 @@ function readTools(): Tool[] {
           return `- ${bits.join("; ")}`;
         });
         const funds = r.funds.map((f) => {
-          const { text, note } = named(f.asset);
-          return `${f.asset}: available ${text(f.available)}, reserved ${text(f.reserved)}${note}`;
+          const { text, note } = named(f);
+          return `${f.chain ? `${f.chain} ` : ""}${f.asset}: available ${text(f.available)}, reserved ${text(f.reserved)}${note}`;
         });
         return {
           text: [

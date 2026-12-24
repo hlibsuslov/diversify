@@ -165,6 +165,23 @@ describe("answers name what the next step needs", () => {
     expect(await send([strategyFixture({ enabled: true })])).not.toContain("no pot took it");
   });
 
+  it("get_strategy_readiness converts nothing of a strategy with lanes that doesn't say its chain (an older engine)", async () => {
+    const lanes = ["ethereum", "solana"].map((chain) => ({ chain, walletId: `w-${chain}`, address: "a" }));
+    const readiness = {
+      strategyId: "s1",
+      potReason: null,
+      funds: [{ asset: "native", available: "10000000000000000", reserved: "0" }],
+      assets: [],
+      groups: [],
+    };
+    const { api } = fakeApi({
+      "GET /api/strategies/s1": { body: strategyFixture({ chain: "solana", lanes }) },
+      "GET /api/strategies/s1/readiness": { body: readiness },
+    });
+    const text = textOf(await tool("get_strategy_readiness").call({ strategyId: "s1" }, createToolContext(api)));
+    expect(text).toContain("native: available 10000000000000000, reserved 0 (base units)");
+  });
+
   it("get_strategy_readiness gives the pot in the token's own units", async () => {
     const readiness = { strategyId: "s1", potReason: null, funds: [{ asset: USDC, available: "20000000", reserved: "500000" }], assets: [], groups: [] };
     const { api } = fakeApi({ ...strategy, ...usdc, "GET /api/strategies/s1/readiness": { body: readiness } });

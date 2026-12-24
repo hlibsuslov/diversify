@@ -206,6 +206,8 @@ export type AssetMinimum = z.infer<typeof AssetMinimum>;
 
 export const AssetReadiness = z.object({
   token: z.string(),
+  /** Of a strategy with lanes: the lane it is bought on, whose coins `kept` and `rentNative` are in. Absent on one chain, and from older servers. */
+  chain: ChainKey.optional(),
   symbol: z.string().nullable(),
   weightBps: z.number().int(),
   state: AssetReadinessState,
@@ -258,8 +260,11 @@ export const StrategyReadiness = z.object({
   stockWindow: StockBuyWindow.nullable().optional(),
   /** Why the pot waits as a whole (schedule, minimum batch, fee floor), or null when a batch would be planned now. */
   potReason: z.string().nullable(),
-  /** Per input asset: what the pot holds (available) and what open buys hold (reserved). */
-  funds: z.array(z.object({ asset: z.string(), available: BaseUnits, reserved: BaseUnits })),
+  /**
+   * Per input asset: what the pot holds (available) and what open buys hold (reserved). Of a strategy with lanes also per chain, which
+   * it then names: "native" is another coin on each. Without `chain` on such a strategy (an older server) the amounts can't be told.
+   */
+  funds: z.array(z.object({ chain: ChainKey.optional(), asset: z.string(), available: BaseUnits, reserved: BaseUnits })),
   assets: z.array(AssetReadiness),
   /**
    * The tokens that wait, one line per reason ("12 tokens wait for the market session, their money kept, next check 15:30"),
