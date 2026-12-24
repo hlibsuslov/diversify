@@ -15,6 +15,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   and for sends under the shared ones, and an end. Set in Settings › API keys or with `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
   `get_permissions` tell an agent its bounds and what is left today. Keys that exist have none and work as before.
 
+### Fixed (API keys)
+
+- `POST /api/executions/release-all` with a key counted the held buys it released twice toward the daily limit for buying and could refuse what fit.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,

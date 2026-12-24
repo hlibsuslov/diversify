@@ -102,7 +102,8 @@ and for sends (under the shared ones) and to an end. An agent misled by text it 
 - **Shared things** (settings, tokens, a new wallet) and baskets that another strategy uses, a closed one included, are out of reach.
 - **Wallets.** What a strategy bought lies on its wallet as free money, so a key spends free money only from a wallet that its own strategies
   alone have or ever had, and sends nothing to a wallet another strategy has. The pool gives its new strategies no wallet others used.
-- **Checked twice** when a route waits for the network: before it, and in the step that writes. Bounds are read from the database every time.
+  Nor may it turn a strategy on, raise its share or widen the coins it takes on such a wallet: that is the same money by another way.
+- **Checked twice** when a route waits for the network: before it, and in the step that writes or queues. A key revoked meanwhile is refused there. Bounds are read from the database every time.
 - **An end** is checked like a revocation: at sign-in, before the write, before every signature of a send and before every message of `/api/stream`.
 - **Only the owner** sets bounds. Giving a `full` key more takes the master password; each change is in the log with what was before.
 - Turning the emergency stop on is never refused by a bound.
