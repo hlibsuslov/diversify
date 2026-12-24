@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // `diversify`: the same tools as the MCP server, as shell commands (docs/design/cli.md).
-import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,7 +22,6 @@ function deviceName(): string {
 /** A line typed without showing it. Ctrl+C leaves the program, Ctrl+D gives up. */
 function readHidden(question: string): Promise<string | null> {
   const { stdin, stderr } = process;
-  stderr.write(question);
   return new Promise((done) => {
     let typed = "";
     const finish = (value: string | null) => {
@@ -44,7 +45,9 @@ function readHidden(question: string): Promise<string | null> {
         else if (c >= " ") typed += c;
       }
     };
+    // Hidden before it is asked for: what is pasted the moment the question shows must not show too.
     stdin.setRawMode(true);
+    stderr.write(question);
     stdin.resume();
     stdin.on("data", onData);
   });
@@ -103,6 +106,25 @@ const io: CliIo = {
   wait: (ms) => sleep(ms),
   readFile: (path) => readFileSync(path, "utf8"),
   readStdin: () => text(process.stdin),
+  serveMcp: async (mode) => {
+    // Over HTTP the server has its own way to stop.
+    if (mode.kind === "http") process.off("SIGINT", interrupted);
+    const { serveMcp } = await import("./serve.ts");
+    await serveMcp(mode, io.env, io.files);
+  },
+  textFile: {
+    read: (path) => (existsSync(path) ? readFileSync(path, "utf8") : null),
+    write: (path, content) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content);
+    },
+  },
+  run: (command, args, quiet = false) =>
+    new Promise((done, failed) => {
+      const child = spawn(command, args, { stdio: quiet ? "ignore" : "inherit" });
+      child.on("error", (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? done(null) : failed(error)));
+      child.on("exit", (code) => done(code ?? EXIT.failed));
+    }),
   // Closing the input (Ctrl+D) is not a yes.
   ask: async (question) => {
     const lines = createInterface({ input: process.stdin, output: process.stderr });

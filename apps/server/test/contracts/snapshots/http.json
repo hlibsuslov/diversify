@@ -25312,6 +25312,38 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "blockers": {
+     "default": [],
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "code": {
+        "enum": [
+         "vault_not_set_up",
+         "vault_locked",
+         "kill_switch",
+         "live_off_on_server",
+         "buy_limit_used",
+         "send_limit_used"
+        ],
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "nextAction": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "nextAction"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
     "bounds": {
      "anyOf": [
       {
@@ -25563,7 +25595,8 @@
     "bounds",
     "vaultUnlocked",
     "tradingMode",
-    "killSwitch"
+    "killSwitch",
+    "blockers"
    ],
    "type": "object"
   },
@@ -28057,6 +28090,88 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "key": {
+     "additionalProperties": false,
+     "properties": {
+      "bounds": {
+       "additionalProperties": false,
+       "properties": {
+        "dailyBuyUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "dailySendUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "expiresAt": {
+         "anyOf": [
+          {
+           "format": "date-time",
+           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "strategies": {
+         "anyOf": [
+          {
+           "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+           },
+           "maxItems": 500,
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "type": "object"
+      },
+      "name": {
+       "maxLength": 64,
+       "minLength": 1,
+       "type": "string"
+      },
+      "scope": {
+       "enum": [
+        "read",
+        "control",
+        "admin",
+        "full"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "scope"
+     ],
+     "type": "object"
+    },
     "password": {
      "maxLength": 1024,
      "minLength": 1,
@@ -28092,10 +28207,27 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "grant": {
+     "default": "session",
+     "enum": [
+      "session",
+      "key"
+     ],
+     "type": "string"
+    },
     "ip": {
      "type": "string"
     },
     "name": {
+     "type": "string"
+    },
+    "scope": {
+     "enum": [
+      "read",
+      "control",
+      "admin",
+      "full"
+     ],
      "type": "string"
     },
     "startedAt": {
@@ -28105,7 +28237,8 @@
    "required": [
     "name",
     "ip",
-    "startedAt"
+    "startedAt",
+    "grant"
    ],
    "type": "object"
   },
@@ -28113,8 +28246,24 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "grant": {
+     "enum": [
+      "session",
+      "key"
+     ],
+     "type": "string"
+    },
     "name": {
      "maxLength": 100,
+     "type": "string"
+    },
+    "scope": {
+     "enum": [
+      "read",
+      "control",
+      "admin",
+      "full"
+     ],
      "type": "string"
     }
    },
@@ -28204,6 +28353,42 @@
       "token",
       "address",
       "expiresAt"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "key": {
+       "type": "string"
+      },
+      "keyId": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "scope": {
+       "enum": [
+        "read",
+        "control",
+        "admin",
+        "full"
+       ],
+       "type": "string"
+      },
+      "status": {
+       "const": "approved_key",
+       "type": "string"
+      }
+     },
+     "required": [
+      "status",
+      "key",
+      "keyId",
+      "name",
+      "scope"
      ],
      "type": "object"
     }

@@ -15,6 +15,9 @@
 #       docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 #   Details and measurements: docs/PERFORMANCE.md
 #
+# The `diversify` command, without Node on this machine: ln -s "$PWD/bin/diversify" ~/.local/bin/diversify
+#   diversify mcp add claude-code                                    connects an AI client; nothing below is needed for that
+#
 # MCP over HTTP for AI agents on this machine (service `mcp`, off unless you ask; docs in apps/mcp/README.md): add
 # DIVERSIFY_ALLOWED_HOSTS=diversify to .env, the name it calls the engine by, then
 #   docker compose --profile mcp up -d --build                       http://127.0.0.1:8788/mcp
@@ -44,6 +47,8 @@ services:
     #   - master_password
     volumes:
       - diversify-data:/data
+      # Sign-ins and agents' keys of the `diversify` command run in here (bin/diversify). Apart from /data, so a backup of it has none.
+      - diversify-cli:/home/node/.config/diversify
     read_only: true
     tmpfs:
       - /tmp
@@ -106,6 +111,8 @@ volumes:
   # of a 0.2.x installation instead of copying it (UPGRADING.md, option B), set DIVERSIFY_DATA_VOLUME in .env.
   diversify-data:
     name: ${DIVERSIFY_DATA_VOLUME:-diversify-data}
+  diversify-cli:
+    name: ${DIVERSIFY_CLI_VOLUME:-diversify-cli}
 
 # secrets:
 #   master_password:

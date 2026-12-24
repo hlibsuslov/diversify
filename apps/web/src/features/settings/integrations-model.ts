@@ -1,3 +1,4 @@
+import { mcpClientEntry, type McpClientId } from "@diversify/shared";
 import type { ApiKey, ApiKeyScope } from "@/lib/types";
 
 /**
@@ -29,23 +30,17 @@ export const needsConfirmation = (scope: ApiKeyScope) => scope !== "read";
 /** A short, safe reference to a key: the start of its id (never anything of the secret). */
 export const keyRef = (k: Pick<ApiKey, "id">) => k.id.replace(/-/g, "").slice(0, 8);
 
-export type McpClient = "claude-code" | "claude-desktop";
-
 /** Stands where the key goes. The panel never puts a real key into a command: it would end up in the shell history. */
 export const KEY_PLACEHOLDER = "<your key>";
 export const PATH_PLACEHOLDER = "/path/to/diversify/apps/mcp/src/main.ts";
+export const HOST_PLACEHOLDER = "me@this-computer";
 
-/**
- * The setup for each client, as apps/mcp/README.md documents it. Only a template: the key is always the placeholder, so copying
- * it can leak nothing and never creates a key.
- */
-export function mcpTemplate(client: McpClient, url: string): string {
-  if (client === "claude-code") {
-    return `claude mcp add diversify \\\n  --env DIVERSIFY_URL=${url} \\\n  --env DIVERSIFY_API_KEY=${KEY_PLACEHOLDER} \\\n  -- node ${PATH_PLACEHOLDER}`;
-  }
-  return JSON.stringify(
-    { mcpServers: { diversify: { command: "node", args: [PATH_PLACEHOLDER], env: { DIVERSIFY_URL: url, DIVERSIFY_API_KEY: KEY_PLACEHOLDER } } } },
-    null,
-    2,
-  );
-}
+/** What connects a client: `agent setup` on this computer (the key, the tools and the skill), `config` prints the entry for one that runs on another. */
+export const mcpCommands = (client: McpClientId): { here: string; elsewhere: string } => ({
+  here: `diversify agent setup ${client}`,
+  elsewhere: `diversify mcp config ${client} --via-ssh ${HOST_PLACEHOLDER}`,
+});
+
+/** The entry by hand, for where the `diversify` command is not. Only a template: copying it can leak nothing and never creates a key. */
+export const mcpTemplate = (client: McpClientId, url: string): string =>
+  mcpClientEntry(client, { command: "node", args: [PATH_PLACEHOLDER], env: { DIVERSIFY_URL: url, DIVERSIFY_API_KEY: KEY_PLACEHOLDER } });

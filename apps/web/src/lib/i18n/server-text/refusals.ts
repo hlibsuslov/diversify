@@ -99,7 +99,10 @@ export const REFUSALS: ServerTextTable = [
   ["Unsupported Media Type{_}", "Сервер не приймає такий формат даних", "The server does not accept this kind of data"],
 
   // ---- sign-in
-  ["That code is wrong or has expired: run diversify login again", "Код неправильний або застарів: запустіть diversify login ще раз"],
+  ["That code is wrong or has expired: run the command in the terminal again", "Код неправильний або застарів: запустіть команду в терміналі ще раз"],
+  ["This terminal asks for an API key, not to sign in", "Цей термінал просить API-ключ, а не вхід"],
+  ["This terminal asks to sign in, not for an API key", "Цей термінал просить вхід, а не API-ключ"],
+  ["Only a key has a scope: ask for the grant 'key'", "Рівень доступу має лише ключ"],
   ["This engine runs without sign-in: there is nothing to log in to", "Цей сервер працює без входу: входити нікуди"],
   ["This engine has no owner yet: sign in to the panel first", "На цьому сервері ще немає власника: спершу увійдіть у панель"],
   ["Sign in with a wallet to manage sign-in wallets", "Щоб керувати гаманцями для входу, увійдіть гаманцем"],

@@ -98,6 +98,30 @@ export function resolveCredentials(env: Record<string, string | undefined>, file
   return { ...as, source: "none", warnings: [] };
 }
 
+const SAVE_ONE = (profile: string) => `diversify login --key --profile ${profile}`;
+
+/**
+ * The key an MCP server over stdio works with: DIVERSIFY_API_KEY, or the one saved under the profile asked for. Never the owner's sign-in,
+ * and without a profile never whatever was saved last: a client must not become whoever signed in at this terminal.
+ */
+export function mcpKey(
+  env: Record<string, string | undefined>,
+  files: ConfigFiles,
+): ClientConfig & { apiKey: string; deprecatedEnv: string[]; profile: string | null } {
+  const keyed = env.DIVERSIFY_API_KEY !== undefined || env.ACCRUE_API_KEY !== undefined;
+  if (keyed || env.DIVERSIFY_PROFILE === undefined) {
+    if (keyed && env.DIVERSIFY_PROFILE !== undefined) throw new ConfigError("DIVERSIFY_API_KEY and a profile are both set. Unset one of them.");
+    const hint = `Pass it in the MCP server's environment, or save it once (${SAVE_ONE("<name>")}) and start with diversify mcp serve --profile <name>.`;
+    return { ...loadConfig(env, hint), profile: null };
+  }
+  const { baseUrl, apiKey, source, profile } = resolveCredentials(env, files);
+  if (source === "session")
+    throw new ConfigError(`The profile ${profile} is the owner's sign-in. The MCP server takes only an API key: ${SAVE_ONE("<another name>")}`, "key");
+  if (apiKey === undefined || profile === null)
+    throw new ConfigError(`No API key is saved as the profile ${profile} for ${baseUrl}: ${SAVE_ONE(profile ?? "<name>")}`, "key");
+  return { baseUrl, apiKey, deprecatedEnv: [], profile };
+}
+
 /** The profiles there are: where each goes and what kind of sign-in it is. Never the key. */
 export const savedProfiles = (files: ConfigFiles): { name: string; engine: string; signedInBy: SavedCredential["kind"] }[] =>
   Object.entries(load(files).profiles ?? {}).map(([name, p]) => ({ name, engine: p.url, signedInBy: p.credential.kind }));

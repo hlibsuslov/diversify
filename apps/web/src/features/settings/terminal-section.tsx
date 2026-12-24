@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DeviceLoginRequest } from "@diversify/shared";
 import { SquareTerminalIcon } from "lucide-react";
@@ -12,22 +13,21 @@ import { SESSIONS_KEY } from "@/hooks/use-session";
 import { api, ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { SettingsPanel, SettingsSection } from "./settings-section";
-
-/** The code from the link `diversify login` prints (`/settings/account#terminal=BCDF-GHJK`), or null. */
-export const terminalCodeFromHash = (hash: string): string | null => /^#terminal=([A-Z]{4}-[A-Z]{4})$/i.exec(hash)?.[1]?.toUpperCase() ?? null;
+import { codeFromHash, pageFor } from "./terminal-code";
 
 /** Lets a terminal in as the owner: its code, then who asks, then the master password. */
 export function TerminalSection() {
   const t = useT();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const vault = useVault();
   const section = useRef<HTMLDivElement>(null);
-  const [code, setCode] = useState(() => terminalCodeFromHash(window.location.hash) ?? "");
+  const [code, setCode] = useState(() => codeFromHash(window.location.hash, "terminal") ?? "");
   const [asking, setAsking] = useState<(DeviceLoginRequest & { userCode: string }) | null>(null);
 
   // A filled-in code never confirms itself: the owner compares it with the terminal and presses the button.
   useEffect(() => {
-    if (!terminalCodeFromHash(window.location.hash)) return;
+    if (!codeFromHash(window.location.hash, "terminal")) return;
     history.replaceState(history.state, "", window.location.pathname + window.location.search);
     section.current?.scrollIntoView({ block: "center" });
     section.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -36,7 +36,10 @@ export function TerminalSection() {
   const look = useMutation({
     meta: { silent: true },
     mutationFn: (userCode: string) => api.post<DeviceLoginRequest>("/auth/device/lookup", { userCode }),
-    onSuccess: (found, userCode) => setAsking({ ...found, userCode }),
+    onSuccess: (found, userCode) => {
+      if (found.grant === "key") void navigate(pageFor("key", userCode));
+      else setAsking({ ...found, userCode });
+    },
   });
   const letIn = async (password?: string) => {
     await api.post("/auth/device/approve", { userCode: asking!.userCode, ...(password && { password }) });

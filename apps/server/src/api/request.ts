@@ -84,3 +84,10 @@ export function setSessionCookie(app: App, reply: FastifyReply, token: string): 
 export function clearSessionCookie(app: App, reply: FastifyReply, name: string): void {
   reply.clearCookie(name, { httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/" });
 }
+
+/** Linking wallets needs a wallet sign-in: an API key or the no-login local mode has no wallet to compare against. */
+export function walletSession(req: FastifyRequest): Principal {
+  const p = req.principal;
+  if (!p || (p.kind !== "evm" && p.kind !== "solana") || !p.address) throw new HttpError(403, "forbidden", "Sign in with a wallet to manage sign-in wallets");
+  return p;
+}

@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { Client, type ClientOptions } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -47,6 +51,37 @@ async function start(options: ClientOptions) {
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [MAIN], env, stderr: "ignore" }));
   return client;
 }
+
+describe("diversify mcp serve", () => {
+  it("serves with the key saved under a profile, and stdout carries the protocol alone", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "mcp-serve-"));
+    const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+    const profiles = { bot: { url, credential: { kind: "key", key: "k" } } };
+    writeFileSync(join(folder, "credentials.json"), JSON.stringify({ version: 1, current: null, engines: {}, profiles }), { mode: 0o600 });
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const env = { PATH: process.env.PATH ?? "", DIVERSIFY_CONFIG_DIR: folder };
+    const ask = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "0" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_overview", arguments: {} } },
+    ];
+    try {
+      const child = spawn(process.execPath, [cli, "mcp", "serve", "--profile", "bot"], { env, stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.end(ask.map((m) => `${JSON.stringify(m)}\n`).join(""));
+      const [out, err, code] = await Promise.all([text(child.stdout), text(child.stderr), new Promise((done) => child.on("exit", done))]);
+      const answers = out
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(answers.map((a) => a.id)).toEqual([1, 2]);
+      expect(answers[1].result.structuredContent).toMatchObject({ tradingMode: "paper" });
+      expect(err).toContain("with a read key (profile bot)");
+      expect(code).toBe(0);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("both protocol versions over stdio", () => {
   it.each<[string, ClientOptions, string]>([

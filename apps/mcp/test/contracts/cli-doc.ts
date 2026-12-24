@@ -70,7 +70,7 @@ export function cliDoc(commands: readonly Command[], ownHelp: Record<string, str
     block(mainHelp(commands.length)),
     "## The program's own commands",
     "",
-    "`login`, `logout`, `status`, `profiles`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.",
+    "`login`, `logout`, `status`, `profiles`, `mcp`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.",
     "",
     ...Object.values(ownHelp).map(block),
     ...groups.flatMap((g) => [`## ${g.title}`, "", `${g.about}`, "", ...g.in.map(command)]),

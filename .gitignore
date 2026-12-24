@@ -26,6 +26,7 @@ __pycache__/
 *.pyc
 target/
 bin/
+!/bin/
 obj/
 
 # Playwright output (apps/web)

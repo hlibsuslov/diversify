@@ -6,7 +6,7 @@ const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 export const USAGE = `diversify-mcp: the diversify MCP server.
 
-  diversify-mcp                       over stdio, with the API key in DIVERSIFY_API_KEY
+  diversify-mcp                       over stdio, with the API key in DIVERSIFY_API_KEY or saved under DIVERSIFY_PROFILE
   diversify-mcp --http [host:port]    over Streamable HTTP at http://127.0.0.1:${DEFAULT_HTTP_PORT}/mcp; every client sends its own API key
 
   --allow-remote       with --http: listen on an address other machines can reach
@@ -42,8 +42,8 @@ function withValue(argv: string[]): string[] {
   return argv.flatMap((arg, i) => (arg === "--http" && (argv[i + 1] === undefined || argv[i + 1]!.startsWith("-")) ? ["--http="] : [arg]));
 }
 
-/** What the command line asks for. HTTP only when it says so, and beyond this machine only when it says that too. */
-export function parseMode(argv: string[]): Mode {
+/** What the command line asks for. HTTP only when it says so, and beyond this machine only when it says that too. `help`: where to read on. */
+export function parseMode(argv: string[], help = "diversify-mcp --help"): Mode {
   let values: { http?: string; "allow-remote"?: boolean; "allow-host"?: string[]; help?: boolean };
   try {
     ({ values } = parseArgs({
@@ -56,7 +56,7 @@ export function parseMode(argv: string[]): Mode {
       },
     }));
   } catch (error) {
-    throw new ConfigError(`${error instanceof Error ? error.message : String(error)} (diversify-mcp --help)`);
+    throw new ConfigError(`${error instanceof Error ? error.message : String(error)} (${help})`);
   }
   if (values.help) return { kind: "help" };
   if (values.http === undefined) {
