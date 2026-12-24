@@ -17,6 +17,9 @@ diversify: your engine from the terminal
   diversify run "Weekly mix"                 buy now; a name goes wherever an id does
   diversify watch                            what the engine does now, step by step
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
+  diversify agent setup claude-code          give an AI agent all it needs: a key you approve, the tools, the skill
+  diversify connect                          only the key: approved in the panel by a code, never typed or shown
+  diversify mcp add claude-code              only the tools over MCP; also Cursor, VS Code and others, here or over SSH
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
   diversify check                            whether anything needs attention, for cron and agents (exit code 0 or 1)
@@ -47,7 +50,7 @@ Exit codes: 0 done, 1 refused or failed (plan: there are changes; check: somethi
 
 ## The program's own commands
 
-`login`, `logout`, `status`, `profiles`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.
+`login`, `logout`, `status`, `profiles`, `mcp`, `watch`, `apply`, `guide`, `help`, `commands`, `completion`, `version`.
 
 ```text
 login: sign this terminal in
@@ -58,6 +61,61 @@ login: sign this terminal in
   --url <url>  the engine's address; the last one used, DIVERSIFY_URL or http://127.0.0.1:8787 when left out
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
+```
+
+```text
+connect: ask the owner for an API key; nobody types or copies it
+
+  Shows a code and a link. The owner compares the code in the panel, chooses the access and its limits, and approves.
+  The key is saved here in a file only you can read, and never shown.
+
+  --profile <name>    save it under this name (agent). Then: --profile <name>, or DIVERSIFY_PROFILE
+  --access <level>    the access to ask for: read, control, admin or full (full). The owner decides
+  --url <url>         the engine's address; the last one used, DIVERSIFY_URL or http://127.0.0.1:8787 when left out
+  --timeout <time>    stop waiting after this long, like 50s or 5m. The code stays good for 10 minutes: run the command again to go on
+                      waiting. Without a terminal it is 50s
+  --cancel            forget the code that is waiting
+  --allow-plain-http  send the key unencrypted to an engine on another machine
+  --json              one JSON object per line: first the code and the link, then the result
+
+Exit codes: 0 connected, 75 not approved yet (run it again), 4 the code expired.
+```
+
+```text
+agent: give an AI agent all it needs, in one command
+
+  diversify agent setup <client>   claude-code, claude-desktop, cursor, vscode, codex, gemini
+
+  1. asks the owner for an API key by a code, when the profile has none that works
+  2. registers the MCP server with the client (Claude Code; for the others it prints what to paste)
+  3. writes the skill that teaches the agent the diversify command (Claude Code)
+  4. prints the rule that lets the client call the tools without asking at each one, and what is in the way of a buy
+
+  --access <level>    the access to ask for: read, control, admin or full (full). The owner decides
+  --profile <name>    the name the key is saved under; the client's when left out
+  --name <entry>      what the client calls the server (diversify)
+  --scope <scope>     Claude Code's: user (every project, the default), local (this folder) or project
+  --skill-dir <dir>   where skills are kept (~/.claude/skills); --no-skill writes none
+
+Safe to run again: what is done already stays. Exit code 75: the owner has not approved yet, run it again.
+```
+
+```text
+mcp: connect an AI client (claude-code, claude-desktop, cursor, vscode, codex, gemini)
+
+  diversify mcp add <client>      register the server; Claude Code at once, for the others it prints what to paste
+  diversify mcp config <client>   only print it
+  diversify mcp serve             the server itself, over stdio: what the client starts
+
+  --profile <name>      the API key to use, by the name it is saved under; the client's name when left out. Without one the owner is asked
+                        for a key by a code, in the panel
+  --access <level>      the access to ask for then: read, control, admin or full (full)
+  --name <entry>        what the client calls the server (diversify)
+  --scope <scope>       with add claude-code: local (this folder, the default), user (every project) or project
+  --via-ssh <me@host>   with config: for a client on another machine, which starts the server here over SSH. Nothing new listens
+
+The key stays in a file only you can read (~/.config/diversify), never in the client's settings.
+serve also takes --http [host:port], --allow-remote and --allow-host <name>: one server for many clients, each with its own key.
 ```
 
 ```text

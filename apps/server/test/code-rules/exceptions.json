@@ -16,7 +16,7 @@
   "complexity": {
     "apps/mcp/src/cli/args.ts parseArgs": 98,
     "apps/mcp/src/cli/completion.ts complete": 37,
-    "apps/mcp/src/cli/live.ts #readOnce(): Promise<void> {": 31,
+    "apps/mcp/src/cli/live.ts #readOnce(): Promise<void> {": 26,
     "apps/mcp/src/cli/perform.ts perform": 34,
     "apps/mcp/src/cli/run.ts offlineCommand": 30,
     "apps/mcp/src/cli/stream.ts listen": 32,

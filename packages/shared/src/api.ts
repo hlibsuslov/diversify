@@ -73,10 +73,30 @@ export const AuthSession = z.object({
 });
 export type AuthSession = z.infer<typeof AuthSession>;
 
-/** Signing in a terminal (`diversify login`): it shows a code, the owner confirms it in the panel, it gets an owner session. */
-export const DeviceLoginStart = z.strictObject({ name: z.string().max(100) });
+/**
+ * What an API key (for the MCP server, the CLI and scripts) may do.
+ * read:    everything readable, quotes and token analysis.
+ * control: + enable/disable strategies, emergency stop / resume.
+ * admin:   + configure baskets, strategies, tokens, settings, derive wallets, simulate deposits,
+ *          run batches.
+ * full:    + send a wallet's free balance (as it is, or converted into one asset) to the owner's own wallets or the address
+ *          book, within the owner's daily cap (ADR 0009).
+ * Never, whatever the scope: reveal keys or the phrase, vault password/backup, live mode, moving money between chains, the
+ * address book, or any destination outside it.
+ */
+export const ApiKeyScope = z.enum(["read", "control", "admin", "full"]);
+export type ApiKeyScope = z.infer<typeof ApiKeyScope>;
+
+/**
+ * Letting a terminal in: it shows a code, the owner confirms it in the panel, and it gets what it asked for. `session`: the owner's own
+ * session (`diversify login`). `key`: an API key made for it (`diversify connect`), with the access and bounds the owner chose.
+ */
+export const DeviceGrant = z.enum(["session", "key"]);
+export type DeviceGrant = z.infer<typeof DeviceGrant>;
+/** `scope`: the access a key is asked for; the owner decides. Without `grant` it asks for a session, as before there were keys. */
+export const DeviceLoginStart = z.strictObject({ name: z.string().max(100), grant: DeviceGrant.optional(), scope: ApiKeyScope.optional() });
 export const DeviceLoginStarted = z.object({
-  /** The terminal's secret: who holds it gets the session. Never shown. */
+  /** The terminal's secret: who holds it gets the session or the key. Never shown. */
   deviceCode: z.string(),
   /** What the terminal shows and the owner types in the panel. Opens nothing by itself. */
   userCode: z.string(),
@@ -88,15 +108,31 @@ export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).m
 export const DeviceLoginResult = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["pending", "expired"]) }),
   z.object({ status: z.literal("approved"), token: z.string(), address: z.string(), expiresAt: Iso }),
+  z.object({ status: z.literal("approved_key"), key: z.string(), keyId: Id, name: z.string(), scope: ApiKeyScope }),
 ]);
 export type DeviceLoginResult = z.infer<typeof DeviceLoginResult>;
 const UserCode = z.string().min(8).max(20);
 export const DeviceLoginCode = z.strictObject({ userCode: UserCode });
 /** What asks to be let in. `name` is the terminal's own word for itself, untrusted. */
-export const DeviceLoginRequest = z.object({ name: z.string(), ip: z.string(), startedAt: Iso });
+export const DeviceLoginRequest = z.object({
+  name: z.string(),
+  ip: z.string(),
+  startedAt: Iso,
+  /** A server older than keys by code only gives sessions. */
+  grant: DeviceGrant.default("session"),
+  scope: ApiKeyScope.optional(),
+});
 export type DeviceLoginRequest = z.infer<typeof DeviceLoginRequest>;
-/** `password` (the master password) is required once a vault exists: a stolen session must not make itself another one. */
-export const DeviceLoginApprove = z.strictObject({ userCode: UserCode, password: z.string().min(1).max(1024).optional() });
+/**
+ * `key`: what the owner gives a terminal that asked for a key, whatever it asked for. `password` (the master password) is required for a
+ * session once a vault exists, and for a `full` key: a stolen session must not make itself another one, or a right that outlives it.
+ */
+export const DeviceLoginApprove = z.strictObject({
+  userCode: UserCode,
+  password: z.string().min(1).max(1024).optional(),
+  key: z.strictObject({ name: z.string().min(1).max(64), scope: ApiKeyScope, bounds: KeyBoundsInput.optional() }).optional(),
+});
+export type DeviceLoginApprove = z.infer<typeof DeviceLoginApprove>;
 
 // ---------- Vault (encrypted key storage) ----------
 
@@ -1839,21 +1875,6 @@ export type StreamEvent =
   | { type: "move"; move: BridgeOp }
   | { type: "event"; event: EventEntry }
   | { type: "state"; tradingMode: "paper" | "live"; killSwitch: boolean };
-
-// ---------- API keys (for the MCP server and scripts) ----------
-
-/**
- * read:    everything readable, quotes and token analysis.
- * control: + enable/disable strategies, emergency stop / resume.
- * admin:   + configure baskets, strategies, tokens, settings, derive wallets, simulate deposits,
- *          run batches.
- * full:    + send a wallet's free balance (as it is, or converted into one asset) to the owner's own wallets or the address
- *          book, within the owner's daily cap (ADR 0009).
- * Never, whatever the scope: reveal keys or the phrase, vault password/backup, live mode, moving money between chains, the
- * address book, or any destination outside it.
- */
-export const ApiKeyScope = z.enum(["read", "control", "admin", "full"]);
-export type ApiKeyScope = z.infer<typeof ApiKeyScope>;
 
 // ---------- Address book (the only places funds may be sent) ----------
 

@@ -24,7 +24,8 @@ RUN pnpm install --prod --frozen-lockfile --filter "@diversify/server..." --filt
  && find node_modules -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.map" \) -delete
 
 FROM node:26-slim AS runtime
-RUN mkdir /data && chown node:node /data
+# The second folder is where `diversify` keeps its sign-ins: a volume of its own (docker-compose.yml) takes the owner from here.
+RUN mkdir -p /data /home/node/.config/diversify && chown -R node:node /data /home/node/.config && chmod 700 /home/node/.config/diversify
 WORKDIR /app
 ENV NODE_ENV=production DIVERSIFY_HOST=0.0.0.0 DIVERSIFY_DATA_DIR=/data
 COPY --from=deps /app ./

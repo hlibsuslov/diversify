@@ -174,7 +174,12 @@ code: that wallet becomes the owner. Then set the master password (it encrypts t
 back up the recovery phrase.
 
 The panel is published on `127.0.0.1` only. Reach it from another machine through an SSH tunnel or a private
-network (Tailscale, WireGuard); never expose the port to the internet.
+network (Tailscale, WireGuard); never expose the port to the internet. AI agents and the terminal need neither:
+[they connect over SSH](#ai-agents).
+
+```bash
+ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # the terminal command; with Docker it needs no Node here
+```
 
 ### Only when needed (laptop)
 
@@ -290,11 +295,11 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 ## Terminal
 
 `diversify` is the engine from a terminal: every MCP tool as a command, and after signing in everything the owner can do in the
-panel. It is part of this repository and needs Node 24 and `pnpm install`, no build:
+panel. It is part of this repository and runs inside the engine's container, or with Node 24 and `pnpm install`, no build:
 
 ```bash
-diversify() { node /path/to/diversify/apps/mcp/src/cli.ts "$@"; }   # in ~/.bashrc or ~/.zshrc
-source <(diversify completion bash)                                  # Tab for commands, options and names (also zsh, fish)
+ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # once, in this folder; ~/.local/bin has to be on your PATH
+source <(diversify completion bash)                 # Tab for commands, options and names (also zsh, fish)
 
 diversify login                          # shows a code; confirm it in the panel with the master password
 diversify                                # stays open: / for commands, a question before every change
@@ -340,16 +345,18 @@ daily limits under the shared ones and to an end date: in *Settings → API keys
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
 ```bash
-# Claude Code over MCP
-claude mcp add diversify --env DIVERSIFY_URL=http://127.0.0.1:8787 --env DIVERSIFY_API_KEY=<your key> \
-  -- node /path/to/diversify/apps/mcp/src/main.ts
+# Shows a code. Approve it in the panel, and Claude Code has a key, the tools and the skill. Also claude-desktop, cursor, vscode, codex, gemini
+diversify agent setup claude-code
+
+# Only a key, for a script or an agent with a shell: the same code and approval
+diversify connect
+
+# The client is on another machine: run this here, paste what it prints there. SSH carries it, nothing new listens
+diversify mcp config claude-code --profile laptop --via-ssh me@server
 
 # Several agents or clients at once: one MCP server over HTTP, each with its own key
-node /path/to/diversify/apps/mcp/src/main.ts --http      # http://127.0.0.1:8788/mcp; docker compose --profile mcp also starts it
+diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
 claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
-
-# An agent with a shell: the guide as a skill
-mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
 ```
 
 A new strategy is created switched off. Every write of a key is in the log, names from outside are marked as data, and errors

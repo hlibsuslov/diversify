@@ -4,6 +4,7 @@ import { useApiKeys } from "@/hooks/use-api-keys";
 import { useTelegram } from "@/hooks/use-telegram";
 import { useT } from "@/lib/i18n";
 import { ApiKeysCard } from "./api-keys-card";
+import { ConnectByCode } from "./connect-approval";
 import { AgentsIntegration, TelegramIntegration } from "./integrations-cards";
 import { HelpLink } from "@/features/help/help-link";
 import { McpSnippet } from "./mcp-snippet";
@@ -28,7 +29,9 @@ export default function IntegrationsSection() {
         <AgentsIntegration />
       </div>
       <SettingsSection id="connect" icon="/services/claude.png" title={t("settings.mcpTitle")} action={<HelpLink topic="ai-agents" label="help.learnMore" />}>
-        <McpSnippet />
+        <McpSnippet>
+          <ConnectByCode />
+        </McpSnippet>
       </SettingsSection>
       <ApiKeysCard />
     </SettingsPage>

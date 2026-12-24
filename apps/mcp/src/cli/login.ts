@@ -1,8 +1,9 @@
-import { DeviceLoginResult, DeviceLoginStarted, Whoami } from "@diversify/shared";
+import { type ApiKeyScope, DeviceLoginResult, DeviceLoginStarted, Whoami } from "@diversify/shared";
 import { cliUserAgent, createClient, DiversifyApiError } from "../client.ts";
 import { z } from "zod";
 import { checkWritable, saveCredential, savedSession, type ConfigFiles } from "./credentials.ts";
 import { CliError, EXIT } from "./exit.ts";
+import { forgetRequest, keepRequest, pendingRequest } from "./pending.ts";
 
 export interface PanelLogin {
   userCode: string;
@@ -12,11 +13,8 @@ export interface PanelLogin {
   expiresAt: string;
 }
 
-/**
- * Signs this terminal in as the owner: `show` gets the code, the owner confirms it in the panel with the master password, and the
- * session is saved. `cancelled` ends the wait.
- */
-export async function loginInPanel(o: {
+/** What asking the owner by a code takes, whatever is asked for. */
+interface Asking {
   baseUrl: string;
   name: string;
   files: ConfigFiles;
@@ -26,35 +24,48 @@ export async function loginInPanel(o: {
   show: (login: PanelLogin) => void;
   wait: (ms: number) => Promise<void>;
   cancelled?: () => boolean;
-}): Promise<{ address: string; expiresAt: string }> {
-  const api = createClient({ baseUrl: o.baseUrl, userAgent: cliUserAgent() }, o.fetch);
+}
+type Answer = Extract<DeviceLoginResult, { status: "approved" | "approved_key" }>;
+
+/** Asks the engine for a code. `tooOld`: what to do with an engine that can't. */
+async function begin(o: Asking, asks: { grant: "key"; scope: ApiKeyScope } | null, tooOld: string): Promise<DeviceLoginStarted> {
   checkWritable(o.files);
-  const end = (session: string) =>
-    createClient({ baseUrl: o.baseUrl, session, userAgent: cliUserAgent() }, o.fetch)
-      .post("/api/auth/logout", {}, z.unknown())
-      .catch(() => {});
-  let started: DeviceLoginStarted;
   try {
-    started = await api.post("/api/auth/device/start", { name: o.name.slice(0, 100) }, DeviceLoginStarted);
+    return await createClient({ baseUrl: o.baseUrl, userAgent: cliUserAgent() }, o.fetch).post(
+      "/api/auth/device/start",
+      { name: o.name.slice(0, 100), ...asks },
+      DeviceLoginStarted,
+    );
   } catch (error) {
-    if (error instanceof DiversifyApiError && error.status === 404)
-      throw new CliError(
-        EXIT.failed,
-        "server_too_old",
-        "This engine is older than this command and can't sign a terminal in.",
-        "Update the engine, or sign in with an API key.",
-      );
+    // 400: it knows codes, and not this kind of request.
+    if (error instanceof DiversifyApiError && (error.status === 404 || (error.status === 400 && asks)))
+      throw new CliError(EXIT.failed, "server_too_old", "This engine is older than this command and can't let a terminal in this way.", tooOld);
     throw error;
   }
-  o.show({ userCode: started.userCode, url: `${o.baseUrl}/settings/account#terminal=${started.userCode}`, expiresAt: started.expiresAt });
-  const until = Date.parse(started.expiresAt);
+}
+
+const linkTo = (o: Asking, page: string, userCode: string): string => `${o.baseUrl}${page}=${userCode}`;
+
+/** Waits until the owner confirms the code. Null: `patience` ran out and it can still be confirmed. */
+async function collect(
+  o: Asking,
+  request: Pick<DeviceLoginStarted, "deviceCode" | "expiresAt" | "intervalSeconds">,
+  words: { lost: [string, string]; expired: string; cancelled: string },
+  patience: number | null = null,
+): Promise<Answer | null> {
+  const api = createClient({ baseUrl: o.baseUrl, userAgent: cliUserAgent() }, o.fetch);
+  const until = Date.parse(request.expiresAt);
+  const since = Date.now();
+  let waited = 0;
   let lost = false;
   while (Date.now() < until) {
-    await o.wait(started.intervalSeconds * 1000);
-    if (o.cancelled?.()) throw new CliError(EXIT.interrupted, "cancelled", "Sign-in cancelled.");
+    if (patience !== null && Math.max(waited, Date.now() - since) >= patience) return null;
+    await o.wait(request.intervalSeconds * 1000);
+    waited += request.intervalSeconds * 1000;
+    if (o.cancelled?.()) throw new CliError(EXIT.interrupted, "cancelled", words.cancelled);
     let answer: DeviceLoginResult;
     try {
-      answer = await api.post("/api/auth/device/token", { deviceCode: started.deviceCode }, DeviceLoginResult);
+      answer = await api.post("/api/auth/device/token", { deviceCode: request.deviceCode }, DeviceLoginResult);
     } catch (error) {
       // The engine restarting or a slow answer: ask again until the code expires.
       if (error instanceof DiversifyApiError && error.retryable) {
@@ -63,26 +74,93 @@ export async function loginInPanel(o: {
       }
       throw error;
     }
-    if (answer.status === "approved") {
-      const former = savedSession(o.files, o.baseUrl, o.profile);
-      try {
-        saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt }, o.profile);
-      } catch (error) {
-        await end(answer.token);
-        throw error;
-      }
-      // The one it replaces would stay open with nobody to end it.
-      if (former) await end(former);
-      return { address: answer.address, expiresAt: answer.expiresAt };
-    }
     if (answer.status === "expired") break;
+    if (answer.status === "approved" || answer.status === "approved_key") return answer;
   }
-  throw new CliError(
-    EXIT.access,
-    "login_expired",
-    lost ? "The code is no longer valid. If you confirmed it, its session is open and the answer was lost." : "The code expired before it was confirmed.",
-    lost ? "End it in the panel (Settings > Account), then sign in again." : "Run diversify login again.",
-  );
+  const [message, next] = lost ? words.lost : ["The code expired before it was confirmed.", words.expired];
+  throw new CliError(EXIT.access, "login_expired", message, next);
+}
+
+const endSession = (o: Asking, session: string) =>
+  createClient({ baseUrl: o.baseUrl, session, userAgent: cliUserAgent() }, o.fetch)
+    .post("/api/auth/logout", {}, z.unknown())
+    .catch(() => {});
+
+const notWhatWasAsked = () => new CliError(EXIT.failed, "protocol", "The engine gave something else than was asked for. Nothing was saved.");
+
+/**
+ * Signs this terminal in as the owner: `show` gets the code, the owner confirms it in the panel with the master password, and the
+ * session is saved. `cancelled` ends the wait.
+ */
+export async function loginInPanel(o: Asking): Promise<{ address: string; expiresAt: string }> {
+  const started = await begin(o, null, "Update the engine, or sign in with an API key.");
+  o.show({ userCode: started.userCode, url: linkTo(o, "/settings/account#terminal", started.userCode), expiresAt: started.expiresAt });
+  const answer = await collect(o, started, {
+    lost: [
+      "The code is no longer valid. If you confirmed it, its session is open and the answer was lost.",
+      "End it in the panel (Settings > Account), then sign in again.",
+    ],
+    expired: "Run diversify login again.",
+    cancelled: "Sign-in cancelled.",
+  });
+  if (answer?.status !== "approved") throw notWhatWasAsked();
+  const former = savedSession(o.files, o.baseUrl, o.profile);
+  try {
+    saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt }, o.profile);
+  } catch (error) {
+    await endSession(o, answer.token);
+    throw error;
+  }
+  // The one it replaces would stay open with nobody to end it.
+  if (former) await endSession(o, former);
+  return { address: answer.address, expiresAt: answer.expiresAt };
+}
+
+/**
+ * Asks the owner for an API key by a code and saves it under the profile. It is never shown, here or in the panel. The request is kept
+ * on disk while it waits: an agent's shell ends a command long before a person has read the message, and the next one takes it up again.
+ * Null: nobody confirmed it within `patience`, milliseconds.
+ */
+export async function pairKey(o: Asking & { profile: string; scope: ApiKeyScope; patience: number | null }): Promise<{ scope: string } | null> {
+  let request = pendingRequest(o.files, o.baseUrl, o.profile);
+  if (!request) {
+    const started = await begin(
+      o,
+      { grant: "key", scope: o.scope },
+      `Update the engine, or make a key in the panel and run diversify login --key --profile ${o.profile}.`,
+    );
+    request = { ...started, scope: o.scope };
+    keepRequest(o.files, o.baseUrl, o.profile, request);
+  }
+  o.show({ userCode: request.userCode, url: linkTo(o, "/settings/integrations#connect", request.userCode), expiresAt: request.expiresAt });
+  let answer: Answer | null;
+  try {
+    answer = await collect(
+      o,
+      request,
+      {
+        lost: [
+          "The code is no longer valid. If you approved it, the key was made and the answer was lost.",
+          "Revoke it in the panel (Settings > Integrations), then run the command again for a new code.",
+        ],
+        expired: "Run the command again for a new code.",
+        cancelled: "Stopped waiting. Run the command again to go on.",
+      },
+      o.patience,
+    );
+  } catch (error) {
+    if (error instanceof CliError && error.info.code === "login_expired") forgetRequest(o.files, o.baseUrl, o.profile);
+    throw error;
+  }
+  if (answer === null) return null;
+  forgetRequest(o.files, o.baseUrl, o.profile);
+  if (answer.status !== "approved_key") {
+    await endSession(o, answer.token);
+    throw notWhatWasAsked();
+  }
+  // Saved before it is used: the engine gives it once.
+  saveCredential(o.files, o.baseUrl, { kind: "key", key: answer.key }, o.profile);
+  return { scope: answer.scope };
 }
 
 /** Signs this terminal in with an API key: checked with the engine before it is saved. */
