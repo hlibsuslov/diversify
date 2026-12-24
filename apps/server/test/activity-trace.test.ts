@@ -106,6 +106,17 @@ afterEach(async () => {
 });
 
 describe("activity trace: deposit → batch → buys → forwards", () => {
+  it("calls a deposit on the simulator chain simulated, in the answer that makes it and in the list, and still spends it there", async () => {
+    const w = await setupWallet();
+    await strategy(w.id);
+    const made = await call<{ id: string; simulated: boolean }>("POST", "/api/deposits/simulate", { walletId: w.id, asset: mUSD, amount: usd(100).toString() });
+    expect(made.body.simulated).toBe(true);
+    const list = await call<{ items: { id: string; simulated: boolean }[] }>("GET", "/api/deposits");
+    expect(list.body.items.find((d) => d.id === made.body.id)?.simulated).toBe(true);
+    // To the engine the simulator's money is real on its chain: the buys are signed and settled there.
+    expect(app.store.getDeposit(made.body.id)?.simulated).toBe(false);
+  });
+
   it("carries the median time of the batch's buys and forwards, step by step", async () => {
     const w = await setupWallet();
     await addDestination();
@@ -143,7 +154,7 @@ describe("activity trace: deposit → batch → buys → forwards", () => {
 
     expect(t.sources).toHaveLength(1);
     expect(t.sources[0]).toMatchObject({ kind: "deposit", asset: mUSD, amount: usd(100).toString() });
-    expect(t.sources[0]!.deposit).toMatchObject({ txHash, asset: mUSD, symbol: "mUSD", simulated: false });
+    expect(t.sources[0]!.deposit).toMatchObject({ txHash, asset: mUSD, symbol: "mUSD", simulated: true });
     expect(t.sources[0]!.usdValue).toBeCloseTo(100, 1);
 
     expect(t.batch).toMatchObject({
