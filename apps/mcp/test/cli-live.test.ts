@@ -4,7 +4,7 @@ import { changeLines, Live, LiveItem, targetOf, waitText } from "../src/cli/live
 import { runCli, type CliIo } from "../src/cli/run.ts";
 import { itemView, liveView } from "../src/cli/ui/live-view.ts";
 import { shimmer, theme, width } from "../src/cli/ui/text.ts";
-import { followLive, idsIn, parseDuration, startedBy, watchOptions } from "../src/cli/watch.ts";
+import { followLive, idsIn, parseDuration, startedBy, targetFor, watchOptions } from "../src/cli/watch.ts";
 import { bought, buy, liveEngine, STRATEGY } from "./live-engine.ts";
 
 const config = { baseUrl: "http://127.0.0.1:1", apiKey: "k" };
@@ -249,8 +249,77 @@ describe("--wait", () => {
       "GET /api/activity/feed": () => ({ status: 500, body: {} }),
     });
     const r = await run(["manage-execution", "--execution-id", "x1", "--action", "retry", "--yes", "--wait", "--json"], e);
-    expect(r.code).toBe(75);
+    // Not 75: whoever repeats on that would do it twice.
+    expect(r.code).toBe(5);
     expect(JSON.parse(r.out)).toMatchObject({ action: "retry", outcome: { ending: "unknown" } });
+  });
+  const go = (then: () => void) => ({
+    ...start(() => liveEngine(), {}),
+    [`POST /api/strategies/${STRATEGY}/run-now`]: () => (then(), { body: { executions: 1 } }),
+  });
+  const now = ["run-strategy-now", "--strategy-id", STRATEGY, "--yes"];
+  it("a field that is not there never looks like a call that did nothing", async () => {
+    const e: Engine = liveEngine(go(() => {}));
+    const r = await run([...now, "--pick", "batchId"], e);
+    expect([r.code, JSON.parse(r.out)]).toMatchObject([0, { executions: 1 }]);
+    expect(r.err).toContain("not to be repeated");
+    expect((await run([...now, "--pick", ","], e)).code).toBe(2);
+    expect(e.calls.filter((c) => c.startsWith("POST"))).toHaveLength(1);
+  });
+  it("still going at the timeout is not an invitation to repeat it", async () => {
+    const e: Engine = liveEngine(go(() => e.batch("b1", [buy()])));
+    const r = await run([...now, "--wait", "--timeout", "1s", "--json"], e);
+    expect(r.code).toBe(5);
+    expect(JSON.parse(r.out)).toMatchObject({ outcome: { ending: "timeout" } });
+  });
+  it("interrupted, it still says what was accepted", async () => {
+    let interrupt: (() => void) | undefined;
+    const e: Engine = liveEngine(go(() => e.batch("b1", [buy()])));
+    const going = run([...now, "--wait", "--json"], e, {
+      onInterrupt: (l) => {
+        interrupt = l;
+        return () => {};
+      },
+    });
+    await vi.waitFor(() => expect(e.streams.size).toBe(1));
+    interrupt!();
+    const r = await going;
+    expect([r.code, JSON.parse(r.out)]).toMatchObject([130, { executions: 1, outcome: { ending: "stopped" } }]);
+    expect(r.err).toContain("Accepted");
+  });
+  it("what went on before is not this command's", async () => {
+    const e: Engine = liveEngine(
+      go(() => {
+        e.batch("mine", [buy({ id: "m1", batchId: "mine" })]);
+        setTimeout(() => e.step("o1", { status: "failed", error: "No route" }), 40);
+        setTimeout(() => e.step("m1", bought), 160);
+      }),
+    );
+    e.batch("other", [buy({ id: "o1", batchId: "other" })]);
+    e.batch("waits", [buy({ id: "w1", batchId: "waits" })]).wait = { reason: "market_closed", until: null, token: null };
+    const r = await run([...now, "--wait", "--json"], e);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).outcome.operations.map((o: LiveItem) => o.id)).toEqual(["mine"]);
+  });
+  it("a deposit is followed by the buys made with it, not by whatever is bought", async () => {
+    const e = liveEngine();
+    const { end, items } = follow(e, {
+      expect: true,
+      start: async () => {
+        e.batch("other", [buy({ id: "o1", batchId: "other", status: "failed" })]);
+        e.batch("mine", [buy({ id: "m1", batchId: "mine" })]).deposit = "d1";
+        setTimeout(() => e.step("m1", bought), 60);
+        return targetFor({}, { deposit: { id: "d1", status: "confirmed" } });
+      },
+    });
+    expect(await end).toMatchObject({ ending: "done", over: [{ id: "mine" }] });
+    expect(new Set(items.map((i) => i.id))).toEqual(new Set(["mine"]));
+  });
+  it("a retry is judged by its own buy, and told once", async () => {
+    const e: Engine = liveEngine({ ...go(() => {}), "POST /api/executions/x1/retry": () => ({ body: buy() }) });
+    e.batch("b1", [buy(bought), buy({ id: "x2", status: "failed", error: "No route" })]);
+    const r = await run(["manage-execution", "--execution-id", "x1", "--action", "retry", "--yes", "--wait", "--json"], e);
+    expect([r.code, JSON.parse(r.out).outcome.operations.map((o: LiveItem) => o.id)]).toEqual([0, ["b1"]]);
   });
   it("knows what starts something, and the ids in an answer", () => {
     expect(startedBy({ name: "fund_strategy" }, { runNow: true })).toBe("before");
@@ -258,6 +327,74 @@ describe("--wait", () => {
     expect(startedBy({ name: "manage_execution" }, { action: "cancel" })).toBeNull();
     expect(idsIn({ run: { batchId: "b", runId: "r" }, groupId: "g" })).toEqual(["b", "g"]);
     expect(idsIn(buy({ id: "e", batchId: null }))).toEqual(["e"]);
+  });
+});
+
+describe("what a reading may miss", () => {
+  const reader = (f: typeof fetch) => new Live(createClient(config, f), {});
+  it("a sign-in that ended ends the watching", async () => {
+    const e = liveEngine();
+    e.batch("b1", [buy()]);
+    let ended = false;
+    const f = (async (u: string, i?: RequestInit) => (ended ? new Response("{}", { status: 401 }) : e.fetch(u, i))) as typeof fetch;
+    const going = run(["watch", "--until-done"], e, { fetch: f });
+    await vi.waitFor(() => expect(e.streams.size).toBe(1));
+    ended = true;
+    e.step("x1", { status: "quoted" });
+    const r = await going;
+    expect(r.code).toBe(4);
+  });
+  it("what the engine lists no longer does not stay for ever", async () => {
+    const e = liveEngine();
+    e.single(buy({ id: "s1", kind: "withdraw", batchId: null }));
+    let gone = false;
+    const live = reader((async (u: string, i?: RequestInit) =>
+      gone && String(u).includes("/feed") ? new Response(JSON.stringify({ items: [], total: 0 })) : e.fetch(u, i)) as typeof fetch);
+    await live.read();
+    expect(live.going).toHaveLength(1);
+    gone = true;
+    await live.read();
+    expect([live.going, live.last?.state]).toEqual([[], "stopped"]);
+    live.stop();
+  });
+  it("a send that waits for the vault waits, and says for what", async () => {
+    const e = liveEngine();
+    e.single(buy({ id: "s1", kind: "withdraw", batchId: null, error: "Waiting for the vault to be unlocked" }));
+    const live = reader(e.fetch);
+    await live.read();
+    expect(live.going[0]).toMatchObject({ state: "waiting", wait: { reason: "vault" } });
+    live.stop();
+  });
+  it("money a strategy moves itself, or that has not arrived, is no deposit", async () => {
+    const deposit = {
+      id: "d1",
+      walletId: "w1",
+      chain: "mock",
+      asset: "native",
+      symbol: "mUSD",
+      decimals: 6,
+      amount: "5000000",
+      usdValue: 5,
+      txHash: "0x1",
+      logIndex: 0,
+      blockNumber: "1",
+      fromAddress: null,
+
+      status: "confirmed",
+      simulated: true,
+      detectedAt: "2026-12-24T00:12:56.520Z",
+    };
+    let now: object[] = [];
+    const e = liveEngine({
+      "GET /api/activity/feed": () => ({ body: { items: now.map((d) => ({ kind: "deposit", at: deposit.detectedAt, deposit: d })), total: now.length } }),
+    });
+    const seen: string[] = [];
+    const live = new Live(createClient(config, e.fetch), {}, { change: (i) => seen.push(i.id) });
+    await live.read();
+    now = [{ ...deposit, id: "lane", lane: { moveId: null } }, { ...deposit, id: "early", status: "pending" }, deposit];
+    await live.read();
+    expect(seen).toEqual(["d1"]);
+    live.stop();
   });
 });
 
@@ -322,6 +459,13 @@ describe("the live screen", () => {
       .replace(/\x1b\[\d+m/g, "");
     for (const part of ["LIVE", "confirming 5s", "at least 0.1", "1 of 2 bought"]) expect(text).toContain(part);
   });
+  it("a long name is cut, real money never is", () => {
+    for (const columns of [40, 60, 79]) {
+      const head = itemView(theme({ NO_COLOR: "1" }), item({ title: "x".repeat(60), chain: "ethereum" }), scene, columns, 0)[0]!;
+      expect(head).toContain("LIVE");
+      expect(head).toContain("ethereum");
+    }
+  });
   it("stands still with DIVERSIFY_REDUCED_MOTION", () => {
     const t = theme({ TERM: "xterm-256color", DIVERSIFY_REDUCED_MOTION: "1" });
     const at = (now: number) => itemView(t, item({ finishedAt: "2026-12-24T00:00:09Z", state: "partial" }), { since: () => now }, 100, now);
@@ -332,7 +476,7 @@ describe("the live screen", () => {
     const moving = theme({ TERM: "xterm-256color" });
     const view = (going: LiveItem[], now: number) =>
       liveView(moving, { ...scene, going, since: () => null }, 100, 24, now).filter((l) => !l.includes(" of 2 bought"));
-    const waiting = item({ state: "waiting", wait: { reason: "vault", until: null, token: null } });
+    const waiting = item({ state: "waiting", wait: { reason: "market_closed", until: null, token: "0xa" } });
     for (const now of [80, 400, 777, 1_460]) {
       expect(view([], now)).toEqual(view([], 0));
       expect(view([waiting], now)).toEqual(view([waiting], 0));

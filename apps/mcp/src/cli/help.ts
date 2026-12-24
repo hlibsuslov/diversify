@@ -51,7 +51,7 @@ Options for every command:
   --no-input    never ask, even in a terminal
 
 DIVERSIFY_API_KEY, when set, is used instead of the sign-in, with DIVERSIFY_URL for the engine's address.
-Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 75 try later.
+Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 5 accepted and still going, 75 try later.
 `;
 
 export function commandHelp(tool: Command, full: boolean): string {

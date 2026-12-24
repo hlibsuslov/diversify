@@ -15,7 +15,7 @@ A self-hosted engine buys tokens (crypto and tokenized stocks) with a share of e
 - Ask only for the fields you need: \`--pick strategies.id,strategies.name\`. A wrong field answers with the ones there are.
 - Find a command with \`diversify commands <words>\`, then its options with \`diversify help <command>\` (\`--json\`: its schemas). Do not guess names.
 - Objects and lists are JSON: \`--items '[…]'\`, \`--items @file.json\`, or everything at once with \`--args '{…}'\`.
-- Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 the owner has to agree, 4 not signed in or not allowed, 75 try later.
+- Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 the owner has to agree, 4 not signed in or not allowed, 5 accepted and still going (never repeat it), 75 try later.
   With \`--json\` the error on stderr is \`{"error":{"code","retryable","nextAction",…}}\`: do what nextAction says, repeat only when retryable is true.
 - Never pass \`--yes\` on your own. Exit code 3 means: run it with \`--dry-run\`, show the owner what would change, get their yes to exactly
   that, then repeat it with \`--yes\`. One yes covers one command. What asks nothing (a new basket, a strategy that is off, a favourite)
@@ -100,7 +100,7 @@ diversify preview-batch --strategy-id STRATEGY_ID
 diversify run-strategy-now --strategy-id STRATEGY_ID --yes --wait --json
 
 \`--wait\` follows what the command started to its end: progress on stderr, then the result with \`outcome\` (what was bought, for how much,
-what failed and why). Exit code 1: something was not bought. 75: still going when the time was up (\`--timeout 10m\`), so watch on:
+what failed and why). Exit code 1: something was not bought. 5: accepted, still going when the time was up (\`--timeout 10m\`), so watch on:
 
 diversify watch STRATEGY_ID --until-done --jsonl
 diversify watch --jsonl --timeout 60s

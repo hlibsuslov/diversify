@@ -4,7 +4,10 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Client, type ClientOptions } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Each test starts the whole server as a process of its own: seconds, more when the computer is busy.
+vi.setConfig({ testTimeout: 20_000 });
 import { createTools } from "../src/tools.ts";
 import { overviewFixture } from "./helpers.ts";
 

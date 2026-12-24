@@ -89,7 +89,13 @@ export interface Target {
   strategyId?: string | undefined;
   /** Ids of batches, transactions, moves, or of transfers sent together. */
   ids?: readonly string[] | undefined;
+  /** Only batches bought with this deposit's money. */
+  depositId?: string | undefined;
 }
+
+/** Whether whoever follows `target` hears of this from there. */
+export const covers = (t: Target, of: { ids: readonly string[]; strategyId: string | null }): boolean =>
+  t.ids ? of.ids.some((id) => t.ids!.includes(id)) : t.strategyId ? of.strategyId === t.strategyId : t.depositId === undefined;
 
 const Feed = ActivityFeedPage;
 const Event = z.discriminatedUnion("type", [
@@ -101,6 +107,8 @@ const Event = z.discriminatedUnion("type", [
 const HEALTH: Record<string, LiveState> = { completed: "done", in_progress: "going", partial: "partial", failed: "failed", stopped: "stopped" };
 const BUSY: ReadonlySet<string> = new Set(["buying", "confirming", "delivering"]);
 const FEED = 50;
+/** As much as the feed gives at once: asked for only when something is missing among the newest. */
+const WHOLE_FEED = 500;
 const KEPT = 300;
 const plain = (s: string | null, max = 200): string | null => (s === null ? null : safeText(s.replace(/[«»]/g, ""), max));
 
@@ -134,11 +142,14 @@ const KINDS: Record<string, string> = {
 export class Live {
   readonly #api: DiversifyClient;
   readonly #resolve: AssetResolver;
-  readonly #target: Target;
+  #target: Target;
   readonly #on: { change?: (item: LiveItem) => void; over?: (item: LiveItem) => void; settled?: () => void };
   readonly #items = new Map<string, LiveItem>();
   /** Over before we looked, or already told: not news. */
   readonly #told = new Set<string>();
+  /** Somebody else's: what went on already when the thing we follow was started. */
+  readonly #others = new Set<string>();
+  #resting = false;
   readonly #since = new Map<string, { status: string; at: number }>();
   /** What the stream said last of a transaction, and when: a reading that began before that is older than it. */
   readonly #heard = new Map<string, { at: number; step: Pick<LiveLeg, "status" | "error" | "txHash"> }>();
@@ -188,12 +199,28 @@ export class Live {
         this.#on.change?.(item);
       }
     }
-    this.look(120);
+    // A reading under way may have asked before this happened.
+    if (this.#reading) this.#again = true;
+    else this.look(120);
+  }
+
+  /** Sets aside all that goes on now: what is begun next is told from it. No reading by itself until `begin`. */
+  setAside(): void {
+    for (const key of this.#items.keys()) this.#others.add(key);
+    this.#items.clear();
+    this.#resting = true;
+    if (this.#timer) clearTimeout(this.#timer);
+  }
+
+  /** From here on what is new is ours, as far as `target` narrows it. */
+  begin(target?: Target): void {
+    this.#resting = false;
+    if (target) this.#target = target;
   }
 
   /** Reads soon; many calls make one reading. */
   look(ms: number): void {
-    if (this.#stopped) return;
+    if (this.#stopped || this.#resting) return;
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.read(), ms);
   }
@@ -221,7 +248,7 @@ export class Live {
       .finally(() => {
         this.#reading = null;
         // Waits end and prices move without an event: looked at again by itself, seldom while nothing goes on.
-        this.look(this.#again ? 50 : this.#items.size > 0 ? 3_000 : 15_000);
+        this.look(this.#again ? 50 : this.going.some((i) => i.state === "going") ? 3_000 : 15_000);
         this.#again = false;
       });
     await this.#reading;
@@ -230,14 +257,23 @@ export class Live {
 
   async #readOnce(): Promise<void> {
     this.#readingSince = performance.now();
-    const query = new URLSearchParams({ limit: String(FEED), ...(this.#target.strategyId && { strategyId: this.#target.strategyId }) });
-    const feed = await this.#api.get(`/api/activity/feed?${query}`, Feed);
-    const wanted = feed.items.filter((i) => this.#mine(i));
-    const found = new Set<string>();
+    const { strategyId, ids } = this.#target;
+    const feed = async (limit: number) => {
+      const query = new URLSearchParams({ limit: String(limit), ...(strategyId && { strategyId }) });
+      return (await this.#api.get(`/api/activity/feed?${query}`, Feed)).items.filter((i) => this.#mine(i));
+    };
+    let wanted = await feed(FEED);
+    const found = new Set(wanted.map(keyOf));
+    // A batch can be read by its id; a single transaction or a move is only in the feed, further down.
+    const lost = () => [...this.#items.keys()].filter((key) => !key.startsWith("batch:") && !found.has(key));
+    if (lost().length > 0 || (!this.#ready && ids && wanted.length === 0)) {
+      wanted = await feed(WHOLE_FEED);
+      for (const item of wanted) found.add(keyOf(item));
+    }
     const now: LiveItem[] = [];
     for (const item of wanted) {
       const key = keyOf(item);
-      found.add(key);
+      if (this.#others.has(key)) continue;
       if (this.#told.has(key)) {
         // Over, and started again: a buy the owner retried.
         if (overAlready(item)) continue;
@@ -248,18 +284,31 @@ export class Live {
         if (!this.last && item.kind === "batch") this.last = await this.#batch(item.batch.id, item.batch);
         continue;
       }
-      now.push(await this.#item(item));
+      const read = await this.#item(item);
+      if (read) now.push(read);
+      else this.#others.add(key);
     }
     // Asked for by its id, or going since long ago: no longer among the newest, still followed to its end.
     const older = [...this.#items.keys(), ...(this.#ready ? [] : (this.#target.ids ?? []).map((id) => `batch:${id}`))].filter(
       (key) => key.startsWith("batch:") && !found.has(key) && !this.#told.has(key),
     );
+    for (const key of lost()) {
+      const item = this.#items.get(key)!;
+      now.push({
+        ...item,
+        state: "stopped",
+        finishedAt: new Date().toISOString(),
+        wait: null,
+        error: "The engine lists it no longer: it was declined or cancelled.",
+      });
+    }
     for (const key of older) {
       const item = await this.#batch(key.slice(6), null).catch((error: unknown) => {
         if (error instanceof DiversifyApiError && error.status === 404) return null;
         throw error;
       });
-      if (item) now.push(item);
+      // An id can be a transaction's: its batch may be here already, or over and told.
+      if (item && !now.some((x) => x.type === "batch" && x.id === item.id) && !this.#told.has(`batch:${item.id}`)) now.push(item);
     }
     this.#ready = true;
     for (const item of now) this.#put(item);
@@ -277,6 +326,7 @@ export class Live {
     }
     for (const leg of item.legs) this.#mark(leg);
     if (isOver(item)) {
+      for (const leg of item.legs) this.#since.delete(leg.executionId);
       this.#items.delete(key);
       this.#told.add(key);
       if (this.#told.size > KEPT) this.#told.delete(this.#told.values().next().value!);
@@ -295,6 +345,8 @@ export class Live {
 
   #mine(i: ActivityFeedItem): boolean {
     const { ids, strategyId } = this.#target;
+    // Money a strategy moves between its own chains is no deposit (Deposit.lane); one the chain has not confirmed has not arrived.
+    if (i.kind === "deposit" && (i.deposit.lane || i.deposit.status !== "confirmed")) return false;
     if (!ids) return true;
     // Money arriving belongs to nobody's id; a strategy's own is in its batch.
     if (i.kind === "deposit") return ids.includes(i.deposit.id);
@@ -303,7 +355,7 @@ export class Live {
     return [i.execution.id, i.execution.groupId, i.execution.parentId].some((id) => id && ids.includes(id));
   }
 
-  async #item(i: ActivityFeedItem): Promise<LiveItem> {
+  async #item(i: ActivityFeedItem): Promise<LiveItem | null> {
     if (i.kind === "batch") return this.#batch(i.batch.id, i.batch);
     if (i.kind === "deposit") return depositItem(i.deposit);
     if (i.kind === "move") return moveItem(i.move);
@@ -311,6 +363,7 @@ export class Live {
     const asset = e.assetOut ?? e.assetIn;
     const lookup = await this.#resolve([{ chain: e.chain, asset }]);
     const leg = legOf(e, lookup(e.chain, asset));
+    const wait = waitOf(e);
     return {
       type: "transaction",
       id: e.id,
@@ -319,28 +372,23 @@ export class Live {
       chain: e.chain,
       mode: e.mode,
       state:
-        e.status === "confirmed"
-          ? "done"
-          : e.status === "failed"
-            ? "failed"
-            : TERMINAL_STATUSES.includes(e.status)
-              ? "stopped"
-              : e.status === "held"
-                ? "waiting"
-                : "going",
+        e.status === "confirmed" ? "done" : e.status === "failed" ? "failed" : TERMINAL_STATUSES.includes(e.status) ? "stopped" : wait ? "waiting" : "going",
       usdValue: e.usdValue,
       startedAt: e.createdAt,
       finishedAt: TERMINAL_STATUSES.includes(e.status) ? e.updatedAt : null,
       bought: null,
       total: null,
-      wait: e.status === "held" ? { reason: "kill_switch", until: null, token: null } : null,
+      wait,
       error: leg.error,
       legs: [leg],
     };
   }
 
-  async #batch(id: string, summary: BatchSummary | null): Promise<LiveItem> {
+  /** Null: not bought with the deposit that is followed. */
+  async #batch(id: string, summary: BatchSummary | null): Promise<LiveItem | null> {
     const t = await this.#api.get(`/api/activity/trace/${encodeURIComponent(id)}`, ActivityTrace);
+    const { depositId } = this.#target;
+    if (depositId && !t.sources.some((s) => s.deposit?.id === depositId)) return null;
     const own = t.legs.map((l) => l.execution);
     const forwards = t.legs.flatMap((l) => (l.delivery.execution ? [l.delivery.execution] : []));
     const { chain } = t.batch;
@@ -348,7 +396,13 @@ export class Live {
     const progress = summary?.progress ?? batchProgress({ createdAt: t.batch.createdAt, legs: own, forwards });
     // What was read a moment later wins: the feed may still say "going" for what the trace has as over.
     const health = HEALTH[t.health]!;
-    const wait = health === "going" || progress.wait?.reason === "liquidity_slice" ? progress.wait : null;
+    let wait: LiveItem["wait"] = health === "going" || progress.wait?.reason === "liquidity_slice" ? progress.wait : null;
+    // Only the feed knows when a step is tried next. Without it (an old batch) the steps' own words say whether they wait.
+    if (!summary?.progress && wait && BUSY.has(wait.reason)) {
+      const open = [...own, ...forwards].filter((e) => !TERMINAL_STATUSES.includes(e.status));
+      const waits = open.map(waitOf);
+      if (waits.length > 0 && waits.every((w) => w !== null)) wait = waits[0]!;
+    }
     return {
       type: "batch",
       id: t.batch.id,
@@ -378,6 +432,17 @@ export class Live {
       ],
     };
   }
+}
+
+/** Why a transaction by itself stands still: the executor writes it on the row. Null: it is being worked on, or over. */
+export function waitOf(e: Pick<Execution, "status" | "error" | "kind"> & Partial<Pick<Execution, "retry" | "errorCode">>): LiveItem["wait"] {
+  if (e.status === "held") return { reason: "kill_switch", until: null, token: null };
+  const until = e.retry?.nextAt ?? null;
+  if (TERMINAL_STATUSES.includes(e.status) || !(/^Waiting for /.test(e.error ?? "") || (until && Date.parse(until) > Date.now()))) return null;
+  // A time ahead makes batchProgress read the reason; the moment itself is shown only when the engine named it.
+  const leg = { kind: e.kind, status: e.status, error: e.error, errorCode: e.errorCode ?? null, assetOut: null, updatedAt: "" };
+  const { wait } = batchProgress({ createdAt: "", legs: [{ ...leg, retryAt: until ?? new Date(Date.now() + 60_000).toISOString() }] });
+  return wait && !BUSY.has(wait.reason) ? { ...wait, until, token: null } : null;
 }
 
 const keyOf = (i: ActivityFeedItem): string =>

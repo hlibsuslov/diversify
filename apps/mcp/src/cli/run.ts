@@ -15,9 +15,9 @@ import { apiCommand, ownerCommands, type Command } from "./owner-commands.ts";
 import { askWho, isOwner, perform, previewOf, type Person, type Question, type ToolResult, type Who } from "./perform.ts";
 import { gravity, phraseFor } from "./consent.ts";
 import { targetOf } from "./live.ts";
-import { pick } from "./output.ts";
+import { pick, pickPaths } from "./output.ts";
 import { writeText } from "./preview.ts";
-import { cannotWait, exitOf, followLive, parseDuration, startedBy, targetFor, WATCH_HELP, watchLines, watchOptions } from "./watch.ts";
+import { cannotWait, exitOf, followLive, idsIn, parseDuration, startedBy, targetFor, wellFor, WATCH_HELP, watchLines, watchOptions } from "./watch.ts";
 import { changeLines, type LiveItem } from "./live.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -48,6 +48,8 @@ export interface CliIo extends ArgSources {
   /** What this terminal calls itself in the panel. */
   deviceName: string;
   wait(ms: number): Promise<void>;
+  /** Ctrl+C while something is waited for ends the wait, not the program; answers with how to undo that. */
+  onInterrupt?: ((listener: () => void) => () => void) | undefined;
   /** The interactive mode; absent where there is no terminal for it. */
   interactive?: ((commands: Command[], open?: { watch: string | null }) => Promise<number>) | undefined;
   /** The width of the terminal stdout is, for tables. */
@@ -266,7 +268,10 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
   if (flags.wait && !waits) throw cannotWait(commandOf(tool.name));
   if (flags.timeout !== null && !flags.wait) throw usageError("--timeout goes with --wait.");
   const timeout = flags.timeout === null ? 600_000 : parseDuration(flags.timeout, "--timeout");
-  if (flags.pick !== null) onJson();
+  if (flags.pick !== null) {
+    onJson();
+    pickPaths(flags.pick);
+  }
 
   const c = credentialsOf(io);
   if (flags.dryRun) {
@@ -275,11 +280,17 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     else io.out(write ? `Not sent (--dry-run):\n${writeText(write)}\n` : "Nothing would be sent.\n");
     return EXIT.ok;
   }
+  let mark: (() => Promise<void>) | null = null;
   const person: Person = {
     agrees: async (q) => {
+      const { whatIsApproved } = await import("./ui/sources.ts");
+      const about = await whatIsApproved(createClient(c, io.fetch), tool, args);
+      if (about) io.err(`${about}\n`);
       io.err(`${questionText(q)}\n`);
       const answer = (await io.ask(q.phrase ? `Do it? Type: ${q.phrase}\n> ` : "Do it? Type yes: ")).trim();
-      return q.phrase ? answer === q.phrase : answer.toLowerCase() === "yes";
+      const yes = q.phrase ? answer === q.phrase : answer.toLowerCase() === "yes";
+      if (yes) await mark?.();
+      return yes;
     },
     secret: (label) => io.askSecret(`${label}: `),
   };
@@ -291,12 +302,24 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     let data: Record<string, unknown> | undefined;
     let exit: number = EXIT.ok;
     if (waits) {
-      ({ result, exit, data } = await waitFor(io, c, args, waits, timeout, call));
+      ({ result, exit, data } = await waitFor(io, c, tool, args, waits, timeout, (m) => {
+        mark = m ?? null;
+        return call();
+      }));
     } else {
       result = await call();
       data = result.structuredContent as Record<string, unknown>;
     }
-    const answer = flags.pick === null ? data : pick(data, flags.pick);
+    let answer: unknown = data;
+    if (flags.pick !== null)
+      try {
+        answer = pick(data, flags.pick);
+      } catch (error) {
+        if (tool.annotations.readOnlyHint) throw error;
+        // It is done and stays done: a wrong field must not read as a wrong call, or somebody repeats it.
+        const { message, info } = asCliError(error);
+        io.err(`Done, not to be repeated. ${message}${info.nextAction ? ` ${info.nextAction}` : ""}\nThe whole answer:\n`);
+      }
     if (file) {
       file.save(`${jsonText(answer, 2)}\n`);
       io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
@@ -321,13 +344,26 @@ async function humanText(io: CliIo, tool: Command, result: ToolResult, c: Creden
 async function waitFor(
   io: CliIo,
   c: Credentials,
+  tool: Command,
   args: Record<string, unknown>,
   waits: "before" | "after",
   timeout: number,
-  call: () => Promise<ToolResult>,
+  call: (mark?: () => Promise<void>) => Promise<ToolResult>,
 ): Promise<{ result: ToolResult; exit: number; data: Record<string, unknown> }> {
   const api = createClient(c, io.fetch);
-  let result: ToolResult | null = waits === "after" ? await call() : null;
+  // Said at once: whoever stops waiting still knows that it went through.
+  const accepted = (r: ToolResult) => {
+    const ids = idsIn(r.structuredContent);
+    io.err(`Accepted${ids.length > 0 ? `: ${safeText(ids.join(", "), 400)}` : ""}. Following it.\n`);
+    return r;
+  };
+  let result: ToolResult | null = waits === "after" ? accepted(await call()) : null;
+  const stop = new AbortController();
+  let off: (() => void) | undefined;
+  const interruptible = () => {
+    off = io.onInterrupt?.(() => stop.abort());
+  };
+  if (result) interruptible();
   const seen = new Map<string, LiveItem>();
   let followed: Awaited<ReturnType<typeof followLive>>;
   try {
@@ -339,14 +375,18 @@ async function waitFor(
       until: "over",
       expect: true,
       timeout,
+      signal: stop.signal,
+      well: wellFor(tool, args),
       onProblem: () => io.err("The engine does not answer; still trying.\n"),
       onChange: (item) => {
-        for (const line of changeLines(seen.get(item.id), item)) io.err(`${line}\n`);
+        for (const line of changeLines(seen.get(item.id), item)) io.err(`${safeText(line, 600)}\n`);
         seen.set(item.id, structuredClone(item));
       },
       ...(result === null && {
-        start: async () => {
-          result = await call();
+        start: async (mark: () => Promise<void>) => {
+          result = accepted(await call(mark));
+          interruptible();
+          return targetFor(args, result.structuredContent);
         },
       }),
     });
@@ -354,13 +394,16 @@ async function waitFor(
     // The command itself went through: only the watching did not, and the answer must not be lost with it.
     if (result === null) throw error;
     io.err(`Could not follow it: ${plainLines(asCliError(error).message)}\n`);
-    return { result, exit: EXIT.retry, data: { ...((result as ToolResult).structuredContent as object), outcome: { ending: "unknown", operations: [] } } };
+    return { result, exit: EXIT.going, data: { ...((result as ToolResult).structuredContent as object), outcome: { ending: "unknown", operations: [] } } };
+  } finally {
+    off?.();
   }
   if (followed.ending === "nothing") io.err("It started nothing that could be followed.\n");
   if (followed.ending === "timeout") io.err("Still going. diversify watch follows it on.\n");
   return {
     result: result!,
-    exit: exitOf(followed.ending),
+    // Not "try later": the same call again would do it twice.
+    exit: followed.ending === "timeout" ? EXIT.going : exitOf(followed.ending),
     data: { ...(result!.structuredContent as object), outcome: { ending: followed.ending, operations: followed.over } },
   };
 }

@@ -194,7 +194,11 @@ describe("news", () => {
   const execution = { id: "e1", kind: "auto_buy", mode: "paper", status: "failed", chain: "mock", usdValue: 5, error: "No route" };
   it("says each thing once, and test as test", () => {
     const seen = new Set<string>();
-    expect(newsOf({ type: "execution", execution }, seen)).toEqual({ line: "Buy $5.00 on mock failed: No route (test)", tone: "bad" });
+    expect(newsOf({ type: "execution", execution }, seen)).toEqual({
+      line: "Buy $5.00 on mock failed: No route (test)",
+      tone: "bad",
+      of: { ids: ["e1"], strategyId: null },
+    });
     expect(newsOf({ type: "execution", execution }, seen)).toBeNull();
     expect(newsOf({ type: "event", event: { level: "error", message: "No route" } }, seen)).toBeNull();
     expect(newsOf({ type: "execution", execution: { ...execution, status: "pending" } }, seen)).toBeNull();
@@ -604,6 +608,23 @@ describe("watching in the interactive mode", () => {
     await a.settled();
     expect(a.code()).toBe(0);
   });
+  it("what is wrong with its words is said before it leaves", async () => {
+    const a = await app({}, { fetch: engine().fetch, open: { watch: "nobody" } });
+    for (let i = 0; i < 100 && a.code() === undefined; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(a.code()).toBe(2);
+    expect(a.text()).toContain("No strategy, batch or transaction like that.");
+  });
+  it("Esc leaves while the engine has not answered yet", async () => {
+    const e = engine();
+    const a = await app({}, { fetch: e.fetch });
+    await until(a, "? for shortcuts");
+    const open = e.hold();
+    await a.enter("/watch");
+    await until(a, "Looking at what goes on");
+    await a.key("escape");
+    await until(a, "? for shortcuts");
+    open();
+  });
   it("nothing moves while a command is awaited", async () => {
     const a = await app({}, { env: { DIVERSIFY_REDUCED_MOTION: "", TERM: "xterm-256color" }, fetch: engine().fetch });
     await until(a, "? for shortcuts");
@@ -620,6 +641,50 @@ describe("answers and questions people can read", () => {
     await a.enter("/list-wallets");
     expect(a.window()).toMatch(/Wallet +Network +Address/);
     expect(a.window()).toMatch(/Main +ethereum +0xaaaa/);
+  });
+  it("an address is never cut, however narrow the window", async () => {
+    const address = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV7";
+    const a = await app({ "GET /api/wallets": { body: [{ ...wallet, chain: "solana", address }] } }, { size: [60, 30] });
+    await a.enter("/list-wallets");
+    expect(a.window()).toContain(address);
+  });
+  it("approving by an id shows what is approved, or approves nothing", async () => {
+    const request = {
+      id: "tr1",
+      fromWalletId: "w1",
+      toWalletId: "w2",
+      toAddress: TO,
+      chain: "ethereum",
+      assets: [{ asset: "native", amount: "500000000000000000" }],
+      note: null,
+      status: "pending",
+      requestedBy: "agent",
+      createdAt: "2026-12-24T00:00:00Z",
+      expiresAt: "2999-01-01T00:00:00Z",
+      decidedAt: null,
+      groupId: null,
+    };
+    const routes = { "GET /api/transfer-requests": { body: [request] }, "POST /api/transfer-requests/tr1/approve": { body: {} } };
+    const a = await app(routes);
+    await a.enter("/approve-transfer --id tr1");
+    expect(a.window()).toContain(TO);
+    expect(a.window()).toContain("500000000000000000");
+    await a.key("escape");
+    await a.enter("/approve-transfer --id other");
+    expect(a.window()).toContain("There is no such request waiting");
+    expect(a.writes()).toEqual([]);
+  });
+  it("what a request holds beside what was typed is in the question", async () => {
+    const a = await app({ "GET /api/wallets/w1/balances": { body: [balance] } });
+    await a.enter(`/trade --wallet-id w1 --asset-in native --asset-out ${TO} --amount 1`);
+    expect(a.window()).toMatch(/slippage/i);
+    await a.key("escape");
+    expect(a.writes()).toEqual([]);
+  });
+  it("a command that is done says so even when its answer can't be shown as asked", async () => {
+    const a = await app({ "POST /api/settings/kill-switch": { body: { killSwitch: false } }, "GET /api/overview": { body: overviewFixture } });
+    await a.enter("/resume --yes --pick nothing.like.it");
+    expect(a.window()).toContain("not to be repeated");
   });
   it("a wallet typed by its id is named, and the request itself waits behind d", async () => {
     const a = await app({ "GET /api/address-book": { body: [] }, "POST /api/withdraw": { body: {} } });

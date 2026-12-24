@@ -272,7 +272,15 @@ describe("consent", () => {
     expect(script).toMatchObject({ code: 3, out: "", calls: [] });
     expect(script.err).toContain("moves money");
     const live = { ...whoami("full").body, tradingMode: "live" };
-    const no = await cli(command, { "GET /api/whoami": { body: live }, "GET /api/strategies/s1": { body: strategyFixture() } }, { canAsk: true });
+    const no = await cli(
+      command,
+      {
+        "GET /api/whoami": { body: live },
+        "GET /api/strategies/s1": { body: strategyFixture() },
+        "GET /api/runs": { body: [{ id: "r1", state: "confirmed", amount: "25" }] },
+      },
+      { canAsk: true },
+    );
     expect(no).toMatchObject({ code: 3, writes: [] });
     expect(no.err).toContain("REAL MONEY");
     expect(

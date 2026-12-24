@@ -44,11 +44,29 @@ export const buy = (over: Record<string, unknown> = {}) => ({
   outMeasured: true,
   ...over,
 });
+const DEPOSIT = {
+  walletId: "w1",
+  chain: "mock",
+  asset: "native",
+  symbol: "mUSD",
+  decimals: 6,
+  amount: "5000000",
+  usdValue: 5,
+  txHash: "0x1",
+  logIndex: 0,
+  blockNumber: "1",
+  fromAddress: null,
+
+  status: "confirmed",
+  simulated: true,
+  detectedAt: AT,
+};
 type Buy = ReturnType<typeof buy>;
 
 /** An engine of a few buys whose steps a test takes one by one: feed, trace and event stream as the real one answers them. */
 export function liveEngine(routes: Record<string, (body: unknown) => { status?: number; body: unknown }> = {}) {
-  const batches: { id: string; name: string; buys: Buy[]; wait: { reason: string; until: string | null; token: string | null } | null }[] = [];
+  const batches: { id: string; name: string; buys: Buy[]; wait: { reason: string; until: string | null; token: string | null } | null; deposit?: string }[] =
+    [];
   const singles: Buy[] = [];
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const calls: string[] = [];
@@ -151,7 +169,21 @@ export function liveEngine(routes: Record<string, (body: unknown) => { status?: 
           totalUsd: 60,
           plan: { legs: [], gasTopUp: null, cashKeptUsd: 0, feeEstimateUsd: null },
         },
-        sources: [],
+        sources: batch.deposit
+          ? [
+              {
+                id: "c1",
+                kind: "deposit",
+                at: AT,
+                asset: "native",
+                amount: "1",
+                usdValue: 1,
+                deposit: { ...DEPOSIT, id: batch.deposit },
+                returnedFrom: null,
+                reason: null,
+              },
+            ]
+          : [],
         legs: batch.buys.map((execution) => ({
           execution,
           priceUsd: null,

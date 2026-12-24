@@ -57,7 +57,15 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 });
 // Nobody reads the warnings any more: the command itself, an emergency stop above all, still goes on.
 process.stderr.on("error", () => {});
-process.on("SIGINT", () => process.exit(EXIT.interrupted));
+// The first Ctrl+C ends a wait, so that the answer of what was already sent is still written; the next one ends the program.
+let waiting: (() => void) | null = null;
+const interrupted = () => {
+  const stop = waiting;
+  waiting = null;
+  if (stop) stop();
+  else process.exit(EXIT.interrupted);
+};
+process.on("SIGINT", interrupted);
 
 const io: CliIo = {
   env: process.env,
@@ -82,6 +90,15 @@ const io: CliIo = {
   },
   inIsTerminal: process.stdin.isTTY === true,
   columns: process.stdout.columns,
+  onInterrupt: (listener) => {
+    waiting = listener;
+    // A program that starts this one stops it with SIGTERM when its own time is up.
+    process.on("SIGTERM", interrupted);
+    return () => {
+      waiting = null;
+      process.off("SIGTERM", interrupted);
+    };
+  },
   deviceName: deviceName(),
   wait: (ms) => sleep(ms),
   readFile: (path) => readFileSync(path, "utf8"),

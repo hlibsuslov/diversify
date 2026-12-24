@@ -58,7 +58,7 @@ function legLines(t: Theme, item: LiveItem, leg: LiveLeg, scene: Scene, columns:
       : waits
         ? t.warn(waits)
         : busy
-          ? `${shimmer(t, stepWord(leg), now)}${since === null ? "" : t.dim(` ${Math.floor((now - since) / 1000)}s`)}`
+          ? `${moves ? shimmer(t, stepWord(leg), now) : t.dim(stepWord(leg))}${since === null ? "" : t.dim(` ${Math.floor((now - since) / 1000)}s`)}`
           : leg.status === "failed"
             ? t.bad(stepWord(leg))
             : t.dim(stepWord(leg));
@@ -90,8 +90,11 @@ export function itemView(t: Theme, item: LiveItem, scene: Pick<Scene, "since">, 
       ]
     : [t.dim(took), ...(wait ? wrap(wait, inner).map((l) => t.warn(l)) : [])];
   const mode = item.mode === "live" ? t.bad(t.bold("LIVE")) : t.good("TEST");
-  const title = [t.bold(item.title), item.chain, mode, ...(item.usdValue === null ? [] : [t.bold(usd(item.usdValue))])].join(t.dim(" · "));
-  return box([...lines, ...(lines.length > 0 ? [""] : []), ...progress], outer, paint, title);
+  // Real or test comes first: a long name is cut, that never is.
+  const title = [mode, t.bold(item.title), item.chain, ...(item.usdValue === null ? [] : [t.bold(usd(item.usdValue))])];
+  const name = Math.max(12, inner - 2 - width(title.filter((_, i) => i !== 1).join(" · ")) - 3);
+  title[1] = t.bold(cut(item.title, name));
+  return box([...lines, ...(lines.length > 0 ? [""] : []), ...progress], outer, paint, title.join(t.dim(" · ")));
 }
 
 /** Everything under way, the oldest first; what does not fit is counted. */

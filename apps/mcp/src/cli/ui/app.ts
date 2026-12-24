@@ -1,4 +1,4 @@
-import { ExecutionStatus, Overview, Strategy, TERMINAL_STATUSES, TransferRequest } from "@diversify/shared";
+import { Execution, Overview, Strategy, TERMINAL_STATUSES, TransferRequest } from "@diversify/shared";
 import { z } from "zod";
 import { createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl, type DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
@@ -19,14 +19,14 @@ import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf,
 import { entriesFor, findEntry, splitLine, type Entry, type Hint, type Own } from "./catalogue.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
 import { listen } from "../stream.ts";
-import { summaryLine, targetOf, type Live, type LiveItem, type Target } from "../live.ts";
-import { exitOf, followLive, startedBy, targetFor } from "../watch.ts";
+import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type Target } from "../live.ts";
+import { exitOf, followLive, startedBy, targetFor, wellFor } from "../watch.ts";
 import { newsOf } from "./news.ts";
 import { itemView, liveWidget } from "./live-view.ts";
 import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
 import { Screen, type Key, type Tty } from "./screen.ts";
-import { mentions, sourceOf, type Choice } from "./sources.ts";
+import { mentions, sourceOf, whatIsApproved, type Choice } from "./sources.ts";
 import { safeLines, SPIN, theme, wrap, type Theme } from "./text.ts";
 import { choice, pager, question, spinner, type Widget } from "./widgets.ts";
 import {
@@ -52,7 +52,10 @@ const clock = (ms: number): string => {
 const HISTORY = "history.json";
 const MOST_HISTORY = 500;
 
-const Moving = z.object({ type: z.literal("execution"), execution: z.object({ id: z.string(), status: ExecutionStatus }) });
+const Moving = z.object({
+  type: z.literal("execution"),
+  execution: Execution.pick({ id: true, status: true, kind: true, error: true, retry: true, errorCode: true }),
+});
 
 /** Something on the screen, and who waits for its answer. */
 interface Layer {
@@ -90,7 +93,8 @@ class App {
   #news = true;
   /** Transactions the stream told of that are not over: counted beside the prompt. */
   readonly #underWay = new Set<string>();
-  #watching = false;
+  /** What the live screen up now tells of. */
+  #watching: Target | null = null;
   #following: AbortController | null = null;
   #last: Answer | null = null;
   #entries: Entry[] = [];
@@ -124,6 +128,8 @@ class App {
       offKey();
       offResize();
       this.#following?.abort();
+      // Said last, with nothing on the screen any more to redraw.
+      if (this.#said.length > 0) this.#screen.draw({ lines: [] }, this.#said.splice(0));
       this.#screen.close();
     }
   }
@@ -240,11 +246,12 @@ class App {
   async #onlyWatch(what: string | null): Promise<number> {
     for (;;) {
       this.#connect();
-      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? "off" : Promise.reject(e)));
+      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? null : Promise.reject(e)));
       if (problem === "signin") {
         if (await this.#login()) continue;
         return EXIT.access;
       }
+      if (problem === null) return EXIT.interrupted;
       break;
     }
     try {
@@ -262,10 +269,29 @@ class App {
   }
 
   /** The live screen over the prompt. What ends goes into the scrollback as it ended. */
-  async #follow(target: Target, o: { until: "over" | "stopped"; about?: string | null; start?: () => Promise<unknown>; expect?: boolean }): Promise<number> {
+  async #follow(
+    target: Target,
+    o: {
+      until: "over" | "stopped";
+      about?: string | null;
+      start?: (mark: () => Promise<void>) => Promise<Target | undefined>;
+      expect?: boolean;
+      well?: (item: LiveItem) => boolean;
+    },
+  ): Promise<number> {
     const leave = new AbortController();
     let live: Live | null = null;
     let entry: Layer | null = null;
+    const first: Layer = {
+      widget: spinner(this.#t, () => "Looking at what goes on", { stop: () => leave.abort() }) as Widget<unknown>,
+      end: () => {},
+      waiting: true,
+    };
+    const settled = () => {
+      if (this.#stack.includes(first)) this.#stack.splice(this.#stack.indexOf(first), 1);
+    };
+    this.#stack.push(first);
+    this.#draw();
     const over = (item: LiveItem) => {
       if (item.type === "deposit") this.#say(`${this.#t.good("●")} ${summaryLine(item)}`);
       else this.#say("", ...itemView(this.#t, item, { since: live!.since }, this.#screen.width, Date.now()));
@@ -287,9 +313,11 @@ class App {
           if (item.finishedAt !== null && !["going", "waiting"].includes(item.state)) over(item);
           this.#draw();
         },
-        start: async () => {
-          await o.start?.();
-          this.#watching = true;
+        ...(o.well && { well: o.well }),
+        start: async (mark) => {
+          settled();
+          const narrower = await o.start?.(mark);
+          this.#watching = target;
           entry = {
             widget: liveWidget(this.#t, () => ({
               going: live!.going,
@@ -302,12 +330,14 @@ class App {
           };
           this.#stack.push(entry);
           this.#draw();
+          return narrower;
         },
       });
       if (ending === "nothing") this.#say(this.#t.dim("  ⎿  Nothing was started that could be watched."));
       return exitOf(ending);
     } finally {
-      this.#watching = false;
+      settled();
+      this.#watching = null;
       if (entry && this.#stack.includes(entry)) this.#stack.splice(this.#stack.indexOf(entry), 1);
     }
   }
@@ -464,14 +494,15 @@ class App {
       on: (raw) => {
         const x = Moving.safeParse(raw);
         if (x.success)
-          this.#underWay[TERMINAL_STATUSES.includes(x.data.execution.status) || x.data.execution.status === "held" ? "delete" : "add"](x.data.execution.id);
+          // What waits (for the market, the vault, coins for fees) is not under way.
+          this.#underWay[TERMINAL_STATUSES.includes(x.data.execution.status) || waitOf(x.data.execution) ? "delete" : "add"](x.data.execution.id);
         const news = newsOf(raw, seen);
         if (!news) return;
         if ("state" in news) {
           if (this.#state.who) this.#state = { ...this.#state, who: { ...this.#state.who, ...news.state } };
           this.#draw();
           // The live screen tells it itself, and better.
-        } else if (this.#news && !this.#watching) {
+        } else if (this.#news && !(this.#watching && news.of && covers(this.#watching, news.of))) {
           const mark = this.#t[news.tone];
           const lines = wrap(news.line, this.#screen.width - 8);
           this.#say(...lines.map((l, i) => (i === 0 ? `${mark("●")} ${this.#t.dim(new Date().toTimeString().slice(0, 5))} ${l}` : `        ${l}`)));
@@ -709,15 +740,18 @@ class App {
     }
     const { args, names, detail } = await complete(this.#asker, command, { ...typed, ...preset });
     prepareArgs(command, args);
+    // What starts something is followed here in any case.
+    if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
     if ((this.#plan || flags.dryRun) && !command.annotations.readOnlyHint) {
       const write = await this.#busy("Working out what would be sent", (f) => previewOf(command, args, createClient(this.#credentials, f)));
       this.#answer(t.warn, `${command.title}: not sent`, wrap(write ? writeText(write) : "Nothing would be sent.", this.#room));
       return;
     }
+    let mark: (() => Promise<void>) | null = null;
     const person: Person = {
       agrees: async (q) => {
         await this.#nameThem(command, args, names);
-        const body = consentBody(q, args, names, detail);
+        const body = consentBody(q, args, names, detail ?? (await whatIsApproved(this.#api, command, args)));
         const fixed = gravity(q);
         if (q.phrase) {
           const said = await this.#show(
@@ -729,6 +763,7 @@ class App {
               check: (v) => (v.trim() === q.phrase ? null : "Those are not the words."),
             }),
           );
+          if (said !== null) await mark?.();
           return said !== null;
         }
         const answer = await this.#show(
@@ -745,6 +780,7 @@ class App {
             ],
           }),
         );
+        if (answer === true) await mark?.();
         return answer === true;
       },
       secret: (label) =>
@@ -760,8 +796,20 @@ class App {
     const starts = startedBy(command, args);
     let told = false;
     const tell = async () => {
+      try {
+        await this.#tell(command, result, flags, file);
+      } catch (error) {
+        if (command.annotations.readOnlyHint) throw error;
+        // It is done and stays done, whatever became of the way it was to be shown.
+        const { message, info } = asCliError(error);
+        const said = [message, info.nextAction ?? "", "", ...jsonText(result.structuredContent, 2).split("\n")];
+        this.#answer(
+          t.warn,
+          `${command.title}: done, not to be repeated`,
+          said.flatMap((l) => wrap(safeLines(l), this.#room)),
+        );
+      }
       told = true;
-      await this.#tell(command, result, flags, file);
     };
     try {
       if (starts === "before") {
@@ -771,13 +819,20 @@ class App {
           await this.#follow(targetFor(args), {
             until: "over",
             expect: true,
-            start: async () => {
+            start: async (m) => {
               called = true;
+              mark = m;
               await call();
               await tell();
               if ((result.structuredContent as { executions?: number } | undefined)?.executions === 0) throw new Idle();
+              return targetFor(args, result.structuredContent);
             },
           });
+          if (!called) {
+            file?.discard();
+            this.#answer(t.dim, command.title, ["Not sent."], false);
+            return;
+          }
         } catch (error) {
           if (called && !told) throw error;
           if (!called) await call();
@@ -792,7 +847,9 @@ class App {
     if (starts === "after") {
       const target = targetFor(args, result.structuredContent);
       if (target.ids || target.strategyId)
-        await this.#follow(target, { until: "over", expect: true }).catch(() => this.#say(t.dim("  ⎿  It can't be followed now: /watch")));
+        await this.#follow(target, { until: "over", expect: true, well: wellFor(command, args) }).catch(() =>
+          this.#say(t.dim("  ⎿  It can't be followed now: /watch")),
+        );
     }
     const back = this.#state.who === null;
     if (!command.annotations.readOnlyHint) this.#names.clear();

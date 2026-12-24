@@ -3,7 +3,7 @@ import { safeText, scheduleText, usd } from "../../format.ts";
 import type { AssetResolver } from "../../toolkit.ts";
 import type { Command } from "../owner-commands.ts";
 import type { ToolResult } from "../perform.ts";
-import { cut, pad, width, type Theme } from "./text.ts";
+import { cut, pad, width, wrap, type Theme } from "./text.ts";
 
 export interface Column<R> {
   head: string;
@@ -102,7 +102,7 @@ export async function tableView(t: Theme, command: Pick<Command, "name">, result
       const failed = rows.filter((e) => e.error && e.status !== "confirmed").slice(0, 3);
       return [
         ...out,
-        ...(failed.length > 0 ? ["", ...failed.map((e) => `${mark(t, e)} ${when(e.createdAt)} ${safeText(e.error!, 200)}`)] : []),
+        ...(failed.length > 0 ? ["", ...failed.flatMap((e) => wrap(`${mark(t, e)} ${when(e.createdAt)} ${safeText(e.error!, 400)}`, room))] : []),
         ...more(rows.length, data.total),
       ];
     }
@@ -126,7 +126,7 @@ export async function tableView(t: Theme, command: Pick<Command, "name">, result
     case "list_wallets": {
       const rows = list<Wallet>("wallets");
       if (rows.length === 0) return ["No wallet yet."];
-      return table(
+      const lines = table(
         t,
         rows,
         [
@@ -137,6 +137,12 @@ export async function tableView(t: Theme, command: Pick<Command, "name">, result
         ],
         room,
       );
+      if (lines.every((l) => width(l) <= room)) return lines;
+      // An address is never cut: half of one is worse than none.
+      return rows.flatMap((w) => [
+        `${t.bold(safeText(w.label, 40))} ${t.dim(`${w.chain}${w.enabled ? "" : ", off"}`)}`,
+        ...wrap(safeText(w.address, 100), room - 2).map((l) => `  ${l}`),
+      ]);
     }
     case "list_deposits": {
       const rows = list<Deposit>("deposits");

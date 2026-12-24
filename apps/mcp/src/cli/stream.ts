@@ -48,8 +48,13 @@ export async function listen(
     if (o.signal.aborted) return;
     o.lost?.("away");
     await new Promise<void>((next) => {
-      const timer = setTimeout(next, wait);
-      o.signal.addEventListener("abort", () => (clearTimeout(timer), next()), { once: true });
+      const now = () => {
+        clearTimeout(timer);
+        o.signal.removeEventListener("abort", now);
+        next();
+      };
+      const timer = setTimeout(now, wait);
+      o.signal.addEventListener("abort", now);
     });
     wait = Math.min(60_000, wait * 2);
   }

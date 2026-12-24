@@ -9,6 +9,8 @@ export const EXIT = {
   consent: 3,
   /** The key is missing, rejected or too narrow. */
   access: 4,
+  /** --wait: the change was accepted and goes on, or its end could not be seen. Repeating it would do it twice. */
+  going: 5,
   /** Temporary (sysexits EX_TEMPFAIL): the same call may work later. */
   retry: 75,
   interrupted: 130,

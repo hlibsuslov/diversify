@@ -188,7 +188,6 @@ export function consentBody(q: Question, args: Record<string, unknown>, names: R
     ([k, v]) => v !== undefined && k !== "confirm" && k !== "idempotencyKey" && !secrets.includes(k),
   );
   const label = (k: string) => words(k.replace(/Id$/, ""));
-  const column = Math.max(0, ...own.map(([k]) => width(label(k))));
   const lines: string[] = [];
   if (q.write?.changes) {
     const said = (field: string, v: unknown) => (v === undefined ? "not set" : spoken(field, v));
@@ -200,7 +199,21 @@ export function consentBody(q: Question, args: Record<string, unknown>, names: R
             return weights?.length ? weights : [`${words(c.field)}: ${said(c.field, c.from)} -> ${c.reset ? "the engine's default" : said(c.field, c.to)}`];
           })),
     );
-  } else lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
+  } else {
+    // What the request holds beside what was typed (a slippage limit, the exchange): the owner agrees to that too.
+    const typed = new Set(own.flatMap(([, v]) => (typeof v === "object" ? [] : [String(v)])));
+    const body = q.write?.body;
+    const added = Object.entries((typeof body === "object" && body !== null && !Array.isArray(body) ? covered(body) : {}) as Record<string, unknown>).filter(
+      ([k, v]) =>
+        !(k in args) &&
+        !["confirm", "idempotencyKey", "clientRequestId", "planHash", ...secrets].includes(k) &&
+        ["string", "number", "boolean"].includes(typeof v) &&
+        !typed.has(String(v)),
+    );
+    const column = Math.max(0, ...[...own, ...added].map(([k]) => width(label(k))));
+    lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
+    if (added.length > 0) lines.push(q.command.name === "api" ? "" : "Set by itself:", ...added.map(([k, v]) => `${pad(label(k), column)}  ${spoken(k, v)}`));
+  }
   if (detail) lines.push("", ...detail.split("\n"));
   return lines;
 }

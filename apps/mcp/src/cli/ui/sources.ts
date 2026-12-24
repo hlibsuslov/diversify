@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
 import type { Command } from "../owner-commands.ts";
+import { CliError, EXIT } from "../exit.ts";
 import { valueText } from "../owner-commands.ts";
 
 /** Something to pick instead of typing its id. Its texts are other people's data, already safe to print. */
@@ -89,6 +90,30 @@ async function walletOf(api: DiversifyClient, args: Record<string, unknown>): Pr
   if (typeof args.walletId === "string") return args.walletId;
   if (typeof args.strategyId !== "string") return null;
   return (await api.get("/api/strategies", z.array(Named))).find((s) => s.id === args.strategyId)?.walletId ?? null;
+}
+
+const APPROVALS: Record<string, readonly [field: string, load: Load]> = {
+  approve_transfer: ["id", requests],
+  approve_bridge: ["id", bridges],
+  execute_run: ["runId", runs],
+};
+/**
+ * What an approval by its id is an approval of: amounts, assets, the address. Money is not agreed to by an id alone, so what can't be
+ * read can't be approved. Null: not an approval.
+ */
+export async function whatIsApproved(api: DiversifyClient, command: Pick<Command, "name">, args: Record<string, unknown>): Promise<string | null> {
+  const known = APPROVALS[command.name];
+  if (!known) return null;
+  const [field, load] = known;
+  const found = (await load(api, args)).find((c) => c.value === args[field]);
+  if (!found?.detail)
+    throw new CliError(
+      EXIT.failed,
+      "not_shown",
+      "There is no such request waiting, so there is nothing to show you and nothing was approved.",
+      "Look at what waits, then use its id.",
+    );
+  return [`${found.label}${found.note ? ` (${found.note})` : ""}`, found.detail].join("\n");
 }
 
 /** The decimals of an asset on that wallet, or null when they are not known. */

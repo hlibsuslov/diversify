@@ -82,7 +82,9 @@ In a terminal it is the live screen; in a pipe, a line per step; with `--jsonl`,
 - News is what was not over at the first reading, not what is newer by the clock: the computer's clock and the engine's may differ.
 - `--until-done` ends when nothing followed is under way: 0 all done, 1 something was not, 75 still going at `--timeout` (10 min by default).
 - `--wait` on a command that starts a buy or a send does the same for what it started and adds `outcome` to the answer. The command is sent
-  once; if only the watching fails, its answer is still printed, `outcome.ending` is `unknown` and the code is 75: watch on, do not repeat it.
+  once; if only the watching fails, its answer is still printed, `outcome.ending` is `unknown` and the code is 5: watch on, do not repeat it.
+  Operations that went on before the command are not its own: they are set aside when the owner has agreed. A deposit is followed by the
+  batches bought with it, a retry by its own buy. Ctrl+C ends the waiting; the answer is still printed (`outcome.ending` `stopped`, 130).
 - Watching only reads, and leaving it stops nothing.
 
 ## For AI agents
@@ -121,7 +123,8 @@ the table asks.
 | 2 | wrong call: command, option, value |
 | 3 | the owner's consent is missing |
 | 4 | the key is missing, rejected or too narrow |
-| 75 | temporary: engine unreachable, rate limit, vault locked; `--wait` and `watch --until-done`: still going at the timeout |
+| 5 | `--wait`: accepted, but still going at `--timeout`, or its end could not be seen. The same call again would do it twice |
+| 75 | temporary: engine unreachable, rate limit, vault locked; `watch --until-done`: still going at the timeout |
 | 130 | Ctrl+C |
 
 They follow the error's `kind` and `retryable`, never its text. Two rules matter to scripts:

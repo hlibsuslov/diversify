@@ -20,6 +20,9 @@ const Event = z.discriminatedUnion("type", [
     type: z.literal("execution"),
     execution: z.object({
       id: z.string(),
+      batchId: z.string().nullish(),
+      groupId: z.string().nullish(),
+      strategyId: z.string().nullish(),
       kind: z.string(),
       mode: z.enum(["paper", "live"]),
       status: ExecutionStatus,
@@ -31,7 +34,9 @@ const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), event: z.object({ level: z.string(), message: z.string() }) }),
 ]);
 
-export type News = { state: { tradingMode: "paper" | "live"; killSwitch: boolean } } | { line: string; tone: "good" | "bad" | "warn" };
+export type News =
+  | { state: { tradingMode: "paper" | "live"; killSwitch: boolean } }
+  | { line: string; tone: "good" | "bad" | "warn"; of?: { ids: string[]; strategyId: string | null } };
 
 /** What of the engine's stream a person wants to see while doing something else: money arriving, buys ending, trouble. */
 export function newsOf(raw: unknown, seen: Set<string>): News | null {
@@ -54,6 +59,7 @@ export function newsOf(raw: unknown, seen: Set<string>): News | null {
       return {
         line: `Deposit${worth(e.deposit.usdValue)}${e.deposit.symbol ? ` in ${safeText(e.deposit.symbol, 20)}` : ""} on ${safeText(e.deposit.chain, 20)}${e.deposit.simulated ? " (test)" : ""}`,
         tone: "good",
+        of: { ids: [e.deposit.id], strategyId: null },
       };
     case "execution": {
       const x = e.execution;
@@ -65,6 +71,7 @@ export function newsOf(raw: unknown, seen: Set<string>): News | null {
       return {
         line: `${what}${worth(x.usdValue)} on ${safeText(x.chain, 20)} ${how}${x.mode === "paper" ? " (test)" : ""}`,
         tone: x.status === "confirmed" ? "good" : "bad",
+        of: { ids: [x.id, x.batchId, x.groupId].filter((i) => typeof i === "string"), strategyId: x.strategyId ?? null },
       };
     }
     case "event":

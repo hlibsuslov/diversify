@@ -21,11 +21,7 @@ function at(value: unknown, path: readonly string[]): unknown {
  * the same list stay together, a row each: {"strategies":[{"id":…,"name":…}]}. A field that is not there is an error that names those that are.
  */
 export function pick(value: unknown, wanted: string): Record<string, unknown> {
-  const paths = wanted
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (paths.length === 0) throw usageError("--pick takes fields: --pick a,b.c");
+  const paths = pickPaths(wanted);
   for (const p of paths) {
     const parts = p.split(".");
     if (at(value, parts) !== undefined) continue;
@@ -41,6 +37,16 @@ export function pick(value: unknown, wanted: string): Record<string, unknown> {
     value,
     paths.map((p) => p.split(".")),
   ) as Record<string, unknown>;
+}
+
+/** The fields asked for. Checked by itself before a call: whether they are there is known only from its answer. */
+export function pickPaths(wanted: string): string[] {
+  const paths = wanted
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paths.length === 0) throw usageError("--pick takes fields: --pick a,b.c");
+  return paths;
 }
 
 function build(value: unknown, paths: readonly (readonly string[])[]): unknown {

@@ -1,4 +1,4 @@
-import type { ClientConfig, DiversifyClient } from "../client.ts";
+import { DiversifyApiError, type ClientConfig, type DiversifyClient } from "../client.ts";
 import { safeText } from "../format.ts";
 import { type CliError, EXIT, jsonText, usageError } from "./exit.ts";
 import { changeLines, isOver, Live, type LiveItem, type Target } from "./live.ts";
@@ -70,63 +70,88 @@ export async function followLive(o: {
   fetch: typeof fetch;
   target: Target;
   until: "over" | "stopped";
+  /** Whether what ended ended well; by default when all of it is done. */
+  well?: (item: LiveItem) => boolean;
   expect?: boolean;
   timeout: number | null;
   signal?: AbortSignal | undefined;
   onLive?: (live: Live) => void;
   onChange?: (item: LiveItem) => void;
   onProblem?: (problem: unknown) => void;
-  start?: () => Promise<unknown>;
+  /** `mark`: called when the go-ahead is given, sets aside what others began meanwhile. May answer with a narrower target. */
+  start?: (mark: () => Promise<void>) => Promise<Target | undefined>;
   /** How long to wait for something to appear. */
   grace?: number;
 }): Promise<Followed> {
-  const over: LiveItem[] = [];
+  // By its id: a buy that failed and was retried counts as it ended last.
+  const over = new Map<string, LiveItem>();
+  const well = o.well ?? ((i: LiveItem) => i.state === "done");
   const stop = new AbortController();
   const signal = o.signal ? AbortSignal.any([o.signal, stop.signal]) : stop.signal;
   let end!: (e: Ending) => void;
-  const ended = new Promise<Ending>((r) => {
+  let fail!: (problem: unknown) => void;
+  const ended = new Promise<Ending>((r, no) => {
     end = r;
+    fail = no;
   });
+  // Nobody waits for it yet when the first reading fails.
+  ended.catch(() => {});
   let started = o.start === undefined;
   let deadline = Number.POSITIVE_INFINITY;
   let told = false;
   const check = () => {
     if (live.problem) {
+      // A sign-in that ended does not come back by itself.
+      if (live.problem instanceof DiversifyApiError && [401, 403].includes(live.problem.status ?? 0)) return fail(live.problem);
       if (!told) o.onProblem?.(live.problem);
       told = true;
       return;
     }
     told = false;
     if (o.until === "stopped" || !started || live.going.length > 0) return;
-    if (over.length > 0) end(over.every((i) => i.state === "done") ? "done" : "not_done");
+    if (over.size > 0) end([...over.values()].every(well) ? "done" : "not_done");
     else if (!o.expect || Date.now() >= deadline) end("nothing");
   };
   const live: Live = new Live(o.api, o.target, {
-    change: (item) => o.onChange?.(item),
+    // Before the start all that moves is somebody else's.
+    change: (item) => {
+      if (started) o.onChange?.(item);
+    },
     over: (item) => {
-      if (item.type !== "deposit") over.push(item);
+      if (started && o.until === "over" && item.type !== "deposit") over.set(`${item.type}:${item.id}`, item);
     },
     settled: check,
   });
   o.onLive?.(live);
   // The first reading is waited for: a wrong key or a dead engine is an error, not an empty screen.
-  await live.read();
-  if (live.problem) {
+  if (o.signal?.aborted) return { ending: "stopped", over: [] };
+  o.signal?.addEventListener("abort", () => end("stopped"), { once: true, signal: stop.signal });
+  const left = await Promise.race([live.read().then(() => false), ended.then((e) => e === "stopped")]);
+  if (left || live.problem) {
     live.stop();
+    stop.abort();
+    if (left) return { ending: "stopped", over: [] };
     throw live.problem;
   }
   const timers: ReturnType<typeof setTimeout>[] = [];
   try {
-    await o.start?.();
-    started = true;
+    if (o.start) {
+      live.setAside();
+      const narrower = await o.start(async () => {
+        // Three seconds at most: somebody has just said yes.
+        await Promise.race([live.read(), new Promise((r) => timers.push(setTimeout(r, 3_000)))]);
+        live.setAside();
+      });
+      live.begin(narrower);
+      started = true;
+    }
     deadline = Date.now() + (o.grace ?? 15_000);
     if (o.timeout !== null) timers.push(setTimeout(() => end("timeout"), o.timeout));
     if (o.expect) timers.push(setTimeout(() => live.look(0), (o.grace ?? 15_000) + 20));
-    o.signal?.addEventListener("abort", () => end("stopped"), { once: true });
-    if (o.signal?.aborted) end("stopped");
     void listen(o.config, { fetch: o.fetch, signal, on: (m) => live.event(m) });
     await live.read();
-    return { ending: await ended, over };
+    const ending = await ended;
+    return { ending, over: [...over.values()] };
   } finally {
     for (const t of timers) clearTimeout(t);
     live.stop();
@@ -209,9 +234,20 @@ export function idsIn(answer: unknown): string[] {
 export function targetFor(args: Record<string, unknown>, answer?: unknown): Target {
   const ids = answer === undefined ? [] : idsIn(answer);
   if (ids.length > 0) return { ids };
+  // Money that has only arrived is bought with later: by its deposit the buy is told from everybody else's.
+  const deposit = (answer as { deposit?: { id?: unknown } } | undefined)?.deposit?.id;
+  if (typeof deposit === "string") return { depositId: deposit };
   const run = (answer as { run?: { strategyId?: unknown } } | undefined)?.run;
   const strategyId = args.strategyId ?? run?.strategyId;
   return typeof strategyId === "string" ? { strategyId } : {};
+}
+
+/** A retry is about one buy: another of its batch that failed before is not its failure. */
+export function wellFor(command: Pick<Command, "name">, args: Record<string, unknown>): (item: LiveItem) => boolean {
+  return (item) => {
+    const leg = command.name === "manage_execution" ? item.legs.find((l) => l.executionId === args.executionId) : undefined;
+    return leg ? leg.status === "confirmed" : item.state === "done";
+  };
 }
 
 export const cannotWait = (command: string): CliError =>
