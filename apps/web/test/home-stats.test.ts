@@ -2,13 +2,20 @@
  * Home's "Status and numbers": the same figures the block always showed, from the same server data, plus the edge
  * cases it used to get wrong (nothing tried, a failure hidden by rounding).
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Analytics, Strategy } from "@diversify/shared";
+import type { Analytics, Portfolio, Strategy } from "@diversify/shared";
+import { HoldingsMix } from "../src/features/home/holdings-mix.tsx";
+import { I18nProvider } from "../src/lib/i18n/provider.tsx";
 import { setLocale } from "../src/lib/i18n/index.ts";
 import {
   boughtSeries,
   feePerBuySeries,
   formatFeeCents,
+  heldTokens,
   orderStrategies,
   periodDeposits,
   periodStats,
@@ -159,5 +166,70 @@ describe("money from the strategy's own other chain", () => {
       { status: "pending" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: null } },
     ];
     expect(periodDeposits({ items, total: 3 }, Date.now())).toMatchObject({ count: 1, usd: 5 });
+  });
+});
+
+describe("what is held", () => {
+  const position = (over: Partial<Portfolio["positions"][number]>): Portfolio["positions"][number] => ({
+    assetId: "crypto:BTC",
+    strategyId: "s1",
+    chain: "ethereum",
+    address: "0xb7c",
+    quantity: 1,
+    costUsd: 10,
+    valueUsd: 10,
+    boughtUsd: 10,
+    realizedUsd: 0,
+    feesUsd: 0,
+    buys: 1,
+    firstBuyAt: "2026-01-01T00:00:00Z",
+    lastBuyAt: "2026-01-01T00:00:00Z",
+    ...over,
+  });
+  const portfolio: Portfolio = {
+    generatedAt: "2026-12-24T00:00:00Z",
+    mode: "live",
+    buys: { live: 4, paper: 0 },
+    strategies: [{ id: "s1", name: "Weekly", archived: false }],
+    assets: [
+      {
+        id: "crypto:BTC",
+        kind: "crypto",
+        symbol: "BTC",
+        name: "Bitcoin",
+        tokens: [
+          { chain: "ethereum", address: "0xb7c", symbol: "WBTC" },
+          { chain: "solana", address: "cbbtc", symbol: "cbBTC" },
+        ],
+        stale: false,
+        estimated: false,
+      },
+    ],
+    // Bought almost a year ago, by hand too, and on another chain than the strategy's own.
+    positions: [
+      position({}),
+      position({ strategyId: null, valueUsd: 5 }),
+      position({ chain: "solana", address: "cbbtc", valueUsd: 25 }),
+      position({ valueUsd: 0 }),
+    ],
+    series: [],
+    skipped: 0,
+  };
+
+  it("adds up a token's positions, old and made by hand, each on its own chain", () => {
+    expect(heldTokens(portfolio)).toEqual([
+      { chain: "solana", token: "cbbtc", symbol: "cbBTC", value: 25 },
+      { chain: "ethereum", token: "0xb7c", symbol: "WBTC", value: 15 },
+    ]);
+  });
+
+  it("is what Home shows, not the buys of the last 30 days", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } } });
+    client.setQueryData(["analytics", "portfolio", {}], portfolio);
+    client.setQueryData(["analytics", { range: "30d", includePaper: true }], analytics([], null));
+    const tree = createElement(QueryClientProvider, { client }, createElement(I18nProvider, null, createElement(HoldingsMix)));
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, tree));
+    expect(html).toContain("cbBTC");
+    expect(html).toContain("WBTC");
   });
 });
