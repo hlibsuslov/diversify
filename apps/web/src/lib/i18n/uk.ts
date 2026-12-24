@@ -4054,6 +4054,7 @@ export const uk: typeof en = {
         gas: "з поповненням газу",
         cash: "{amount} залишено в стейблкоїнах",
         fee: "орієнтовна комісія {amount}",
+        feePaid: "комісії {amount} ({pct})",
         stablecoins: "Стейблкоїни",
         test: "тест",
       },

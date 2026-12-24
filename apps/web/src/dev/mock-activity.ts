@@ -3,6 +3,7 @@
  * activity endpoints over them. The shared rules (batch health, delivery state) are the server's own.
  */
 import {
+  batchFees,
   batchHealth,
   batchProgress,
   batchTiming,
@@ -609,6 +610,7 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
     const w = walletOf(s?.walletId ?? "");
     const chain = s?.chain ?? "ethereum";
     const legs = batchExecutions(b);
+    const forwards = legs.map((e) => forwardOf(e.id)).filter((e): e is Execution => e !== null);
     return {
       batch: {
         id: b.id,
@@ -643,12 +645,9 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
         const human = out && meta ? Number(BigInt(out) / 10n ** BigInt(Math.max(0, meta.decimals - 6))) / 1e6 : 0;
         return { execution: e, priceUsd: e.usdValue !== null && human > 0 ? e.usdValue / human : null, delivery: deliveryOf(b, e) };
       }),
-      health: batchHealth([...legs, ...legs.map((e) => forwardOf(e.id)).filter((e): e is Execution => e !== null)]),
-      timing: mockTiming(
-        chain,
-        legs,
-        legs.map((e) => forwardOf(e.id)).filter((e): e is Execution => e !== null),
-      ),
+      health: batchHealth([...legs, ...forwards]),
+      timing: mockTiming(chain, legs, forwards),
+      fees: batchFees(legs, forwards),
     };
   }
 

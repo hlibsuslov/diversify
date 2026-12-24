@@ -266,7 +266,11 @@ function BatchInfo({ trace }: { trace: ActivityTrace }) {
   const facts = [
     trace.legs.some((l) => l.execution.kind === "gas_topup") ? t("activity.trace.plan.gas") : null,
     plan.cashKeptUsd > 0 ? t("activity.trace.plan.cash", { amount: formatUsd(plan.cashKeptUsd) }) : null,
-    plan.feeEstimateUsd !== null ? t("activity.trace.plan.fee", { amount: formatUsd(plan.feeEstimateUsd) }) : null,
+    trace.fees
+      ? t("activity.trace.plan.feePaid", { amount: formatUsd(trace.fees.paidUsd), pct: formatPct(trace.fees.pct, { digits: 1 }) })
+      : plan.feeEstimateUsd !== null
+        ? t("activity.trace.plan.fee", { amount: formatUsd(plan.feeEstimateUsd) })
+        : null,
     batch.simulated ? t("activity.trace.plan.test") : null,
   ].filter((f): f is string => f !== null);
   return (

@@ -119,6 +119,14 @@ export const TraceBatch = z.object({
 });
 export type TraceBatch = z.infer<typeof TraceBatch>;
 
+/** Network fees a batch really paid: everything it sent (approvals, failed tries, the gas refill and forwards included) against what it bought. */
+export const BatchFees = z.object({
+  paidUsd: z.number(),
+  boughtUsd: z.number(),
+  pct: z.number(),
+});
+export type BatchFees = z.infer<typeof BatchFees>;
+
 export const ActivityTrace = z.object({
   batch: TraceBatch,
   sources: z.array(TraceSource),
@@ -126,6 +134,8 @@ export const ActivityTrace = z.object({
   health: BatchHealth,
   /** Where the time of its buys and transfers went (buy-timing.ts); null before any of them was measured. Absent from older servers. */
   timing: BatchTiming.nullable().optional(),
+  /** Null before a buy confirmed, and while the fee of one isn't known (a paper buy pays none). Absent from older servers. */
+  fees: BatchFees.nullable().optional(),
 });
 export type ActivityTrace = z.infer<typeof ActivityTrace>;
 
@@ -282,4 +292,16 @@ export function legDelivery(
   if (bought === "ok") return { ...base, state: "kept", reason: null };
   if (nothingBought) return { ...base, state: "cancelled", reason: buyReason };
   return { ...base, state: "waiting", reason: null };
+}
+
+/** See BatchFees; `forwards`: the transfers that followed the batch's buys. */
+export function batchFees(
+  executions: readonly Pick<Execution, "kind" | "status" | "feeUsd" | "usdValue">[],
+  forwards: readonly Pick<Execution, "feeUsd">[],
+): BatchFees | null {
+  const buys = executions.filter((e) => e.kind === "auto_buy" && e.status === "confirmed");
+  if (buys.length === 0 || buys.some((e) => e.feeUsd === null || e.usdValue === null)) return null;
+  const paidUsd = [...executions, ...forwards].reduce((n, e) => n + (e.feeUsd ?? 0), 0);
+  const boughtUsd = buys.reduce((n, e) => n + (e.usdValue ?? 0), 0);
+  return boughtUsd > 0 ? { paidUsd, boughtUsd, pct: (100 * paidUsd) / boughtUsd } : null;
 }
