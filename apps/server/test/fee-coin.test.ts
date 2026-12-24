@@ -89,6 +89,15 @@ describe("a wallet without coin for network fees", () => {
     for (const e of done) expect(e).toMatchObject({ status: "skipped", dvfCode: "DVF-FND-002" });
   });
 
+  it("the pot is not called ready to buy during the pause after refused buys", async () => {
+    await deposit(mUSD, 100_000_000n);
+    expect((await readiness()).potReason).toBeNull();
+    await buy();
+    const planned = (await buy()).length; // the refused money, then the pause
+    expect(await buy()).toHaveLength(planned);
+    expect((await readiness()).potReason).toMatch(/^Paused until \d\d:\d\d UTC: /);
+  });
+
   it("is not named once the asked amount is there, and the buy goes through", async () => {
     await deposit(mUSD, 100_000_000n);
     const short = (await readiness()).needsGas![0]!;

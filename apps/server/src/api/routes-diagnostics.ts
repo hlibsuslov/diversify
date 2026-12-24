@@ -38,7 +38,9 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
       await app.scheduler.tokenMinimums(v).catch(() => null),
       coverage,
     );
-    return withoutFeeCoin(read, await missingFeeCoin(app.store, app.chains, v));
+    // A batch that could be planned still waits out the pause after a round that got nowhere.
+    const potReason = read.potReason ?? app.scheduler.cooldown(v)?.reason ?? null;
+    return withoutFeeCoin({ ...read, potReason }, await missingFeeCoin(app.store, app.chains, v));
   };
   const views = laneViews(app.store, s);
   if (views.length === 0) return one(s, primaryPlan);
