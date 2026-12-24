@@ -13,6 +13,7 @@ export const FORMS: ServerTextTable = [
     "Токен може бути в кошику лише раз: сам або як запасний",
     "A token can be in the basket once, on its own or as an alternative",
   ],
+  ["must be the token's address, not its symbol", "Потрібна адреса токена, а не його символ", "It has to be the token's address, not its symbol"],
   ["Must be above 0", "Має бути більше нуля", "It has to be above zero"],
   ["The gas reserve must be above 0", "Запас на комісії має бути більшим за нуль", "The fee reserve has to be above zero"],
   ["Looks like not a bot token from @BotFather", "Це не схоже на токен бота від @BotFather", "This doesn't look like a bot token from @BotFather"],
