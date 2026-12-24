@@ -204,6 +204,11 @@ const providers = list(
   (p) => p.label,
   (p) => (p.source === "none" ? "not set" : `set in ${String(p.source)}`),
 );
+const apiKeys = list(
+  "/api/api-keys",
+  (k) => k.name,
+  (k) => k.scope,
+);
 /** What `id` means to each command; test/cli-ui.test.ts fails for one that is missing. */
 const IDS: Record<string, Load> = {
   delete_passkey: list(
@@ -228,11 +233,8 @@ const IDS: Record<string, Load> = {
   resume_bridge: bridges,
   requote_bridge: bridges,
   resolve_bridge: bridges,
-  revoke_api_key: list(
-    "/api/api-keys",
-    (k) => k.name,
-    (k) => k.scope,
-  ),
+  revoke_api_key: apiKeys,
+  set_key_bounds: apiKeys,
   end_session: list(
     "/api/auth/sessions",
     (s) => s.userAgent ?? "unknown browser",

@@ -257,6 +257,25 @@ describe("the owner's commands", () => {
     // Given up at the password: nothing is sent.
     expect(await cli(fresh, money, { answers: ["yes"] })).toMatchObject({ code: 3, writes: [] });
   });
+  it("bounds of one key: only what is named is sent, null takes one off", async () => {
+    const id = "5b1e0000-0000-4000-8000-0000000000c1";
+    const engine = {
+      "GET /api/whoami": owner({ tradingMode: "paper" }),
+      "POST /api/api-keys": { body: { id, secret: "acr_x" } },
+      [`PATCH /api/api-keys/${id}`]: { body: { id } },
+    };
+    const sent = async (argv: string[]) => (await cli([...argv, "--yes"], engine)).writes.map((w) => w.body);
+    const make = ["create-api-key", "--name", "Bot", "--scope", "admin"];
+    expect(await sent(make)).toEqual([{ name: "Bot", scope: "admin" }]);
+    expect(await sent([...make, "--strategies", "s1", "--strategies", "s2", "--daily-buy-usd", "20"])).toEqual([
+      { name: "Bot", scope: "admin", bounds: { strategies: ["s1", "s2"], dailyBuyUsd: 20 } },
+    ]);
+    expect(await sent([...make, "--strategies", "[]"])).toEqual([{ name: "Bot", scope: "admin", bounds: { strategies: [] } }]);
+    const change = ["set-key-bounds", "--id", id];
+    expect(await sent([...change, "--daily-buy-usd", "0", "--expires-at", "null"])).toEqual([{ bounds: { dailyBuyUsd: 0, expiresAt: null } }]);
+    expect(await sent([...change, "--strategies", "null"])).toEqual([{ bounds: { strategies: null } }]);
+    expect((await cli([...change, "--strategies", "s1", "--strategies", "null", "--yes"], engine)).err).toContain("null or a list");
+  });
   it("live trading takes its phrase, and --yes is not enough", async () => {
     const live = ["set-trading-mode", "--mode", "live"];
     const routes = { "GET /api/whoami": owner(), "POST /api/settings/trading-mode": { body: {} } };

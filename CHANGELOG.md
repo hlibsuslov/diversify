@@ -20,7 +20,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Added (API keys)
 
 - Bounds of one key ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)): only chosen strategies (and those it creates), its own daily limits for buying
-  and for sends under the shared ones, and an end. Set in Settings › API keys or with `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
+  and for sends under the shared ones, and an end. Set in Settings › API keys, with `diversify create-api-key` and `set-key-bounds`, or `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
   `get_permissions` tell an agent its bounds and what is left today. Keys that exist have none and work as before.
 
 ### Fixed (API keys)
