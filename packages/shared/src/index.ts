@@ -7,6 +7,7 @@ export * from "./lookalikes.ts";
 export * from "./funds.ts";
 export { FUNDS_AS_OF } from "./funds-snapshot.ts";
 export * from "./api.ts";
+export * from "./schedule.ts";
 export * from "./destination-icon.ts";
 export * from "./sources.ts";
 export * from "./source-health.ts";

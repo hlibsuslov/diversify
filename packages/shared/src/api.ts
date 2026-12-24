@@ -6,6 +6,7 @@ import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
+import { Schedule, ScheduleInput } from "./schedule.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
@@ -667,28 +668,6 @@ export const Allocation = z.discriminatedUnion("mode", [
 ]);
 export type Allocation = z.infer<typeof Allocation>;
 
-/**
- * When accumulated deposits are spent. Every deposit first lands in the strategy's pot;
- * per_deposit spends it right away, interval spends it on a clock, threshold once it is big enough.
- * minBatchUsd and maxFeePct below apply to all modes.
- */
-export const Schedule = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("per_deposit") }),
-  z.object({
-    mode: z.literal("interval"),
-    every: z.enum(["hour", "day", "week"]),
-    /** "HH:MM" UTC for day/week. */
-    atUtc: z
-      .string()
-      .regex(/^\d{2}:\d{2}$/)
-      .default("12:00"),
-    /** 0 = Sunday … 6 = Saturday, for week. */
-    weekday: z.number().int().min(0).max(6).default(1),
-  }),
-  z.object({ mode: z.literal("threshold"), minBatchUsd: z.number().positive() }),
-]);
-export type Schedule = z.infer<typeof Schedule>;
-
 export const FeeLevel = z.enum(["economy", "standard", "fast"]);
 export type FeeLevel = z.infer<typeof FeeLevel>;
 
@@ -779,7 +758,7 @@ export const StrategyInput = z.object({
   maxAssetsPerBuy: MaxAssetsPerBuy.default(1),
   /** Left out: a new strategy starts on "adaptive", an edit keeps the strategy's mode. */
   executionMode: ExecutionMode.optional(),
-  schedule: Schedule.default({ mode: "per_deposit" }),
+  schedule: ScheduleInput.default({ mode: "per_deposit" }),
   /** Don't spend the pot until it holds at least this much. */
   minBatchUsd: Usd.default(null),
   /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
@@ -883,8 +862,10 @@ export const StrategyState = z.object({
   activeBasketId: Id.nullable(),
   /** Next rotation switch (rotation only). */
   nextBasketAt: Iso.nullable(),
-  /** Next scheduled spend (interval only). */
+  /** Next scheduled spend (interval and calendar). In the past: the run is due and spends the pot as soon as there is money. */
   nextRunAt: Iso.nullable(),
+  /** The next few times of the schedule from now on. Empty without a clock, and from older servers. */
+  nextRuns: z.array(Iso).default([]),
   lastBatchAt: Iso.nullable(),
   /** Why the pot is waiting, if it is ("fee $0.84 > 2% of $12.10"). */
   waitingReason: z.string().nullable(),
@@ -953,6 +934,7 @@ export const Strategy = StrategyInput.extend({
   id: Id,
   lifecycle: StrategyLifecycle,
   closedAt: Iso.nullable(),
+  schedule: Schedule.default({ mode: "per_deposit" }),
   chain: ChainKey,
   /** Always both: the speed, and its older form for clients that only know that. */
   rebalance: Rebalance,

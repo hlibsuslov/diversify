@@ -41,6 +41,32 @@ export const FORMS: ServerTextTable = [
     "Для власного помічника потрібна адреса з {prompt}",
     "A custom assistant needs an address with {prompt}",
   ],
+  // A schedule on several days and times (ADR 0021)
+  ['Expected a time as "HH:MM"', "Вкажіть час, наприклад 09:00", "Use a time like 09:00"],
+  ["The same time is listed twice", "Той самий час указано двічі", "The same time is there twice"],
+  ['Unknown time zone: use an IANA name such as "Europe/Kyiv"', "Невідомий часовий пояс", "Unknown time zone"],
+  ["The same weekday is listed twice", "Той самий день тижня вказано двічі", "The same weekday is there twice"],
+  ["The same day is listed twice", "Той самий день указано двічі", "The same day is there twice"],
+  ['Expected a date as "YYYY-MM-DD"', "Вкажіть дату", "Give a date"],
+  ["There is no such date", "Такої дати немає"],
+  ['every "week" needs weekdays (0 = Sunday to 6 = Saturday)', "Оберіть дні тижня", "Pick the days of the week"],
+  ['weekdays go with every "week"', "Дні тижня вибирають лише для тижня", "Days of the week go with a weekly schedule"],
+  ['every "month" needs monthDays (1 to 31; 31 is the last day of any month)', "Оберіть дні місяця", "Pick the days of the month"],
+  ['monthDays go with every "month"', "Дні місяця вибирають лише для місяця", "Days of the month go with a monthly schedule"],
+  ['everyN goes with every "day" or "week"', "Повторювати через кілька можна лише дні або тижні", "Only days and weeks can be skipped between buys"],
+  ["At most every {n:num} weeks", "Не рідше ніж раз на {n} тижнів"],
+  ["everyN needs anchorDate, a date to count from", "Оберіть дату, від якої вести відлік", "Choose a date to count from"],
+  [
+    "anchorDate is only what everyN above 1 is counted from, not a start date",
+    "Дата відліку потрібна лише для кожного другого дня чи тижня або рідше",
+    "A date to count from goes only with every second day or week, or fewer",
+  ],
+  [
+    '{field} goes with mode "calendar"',
+    "Поле {field} є лише в розкладу з кількома днями й годинами",
+    "{field} belongs to a schedule with several days and times",
+  ],
+  ["This schedule never runs", "Цей розклад ніколи не спрацює"],
 
   // ---- a refused request: "body/items/0/weightBps <what is wrong>"
   ["body/{field} {why:say}", "{why} (поле {field})", "{why} (field {field})"],

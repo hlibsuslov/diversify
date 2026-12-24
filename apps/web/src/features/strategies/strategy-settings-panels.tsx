@@ -350,7 +350,7 @@ function SettingsPanelBody({
         <>
           <StepTiming draft={draft} onChange={onChange}>
             <div className="flex flex-col gap-4 border-t border-border/70 pt-4">
-              <ScheduleFields {...fields} />
+              <ScheduleFields {...fields} strategy={props.strategy} />
             </div>
           </StepTiming>
           {(stocks.hasStocks || SECTION_FIELDS.stocks.some((field) => errors[field])) && (

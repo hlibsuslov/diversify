@@ -211,7 +211,7 @@
     "apps/web/src/features/strategies/fund-dialog.tsx submit": 26,
     "apps/web/src/features/strategies/strategy-dialog.tsx Editor": 152,
     "apps/web/src/features/strategies/strategy-dialog.tsx submit": 39,
-    "apps/web/src/features/strategies/strategy-draft.ts buildInput": 74,
+    "apps/web/src/features/strategies/strategy-draft.ts buildInput": 70,
     "apps/web/src/features/strategies/strategy-list-page.tsx StrategyListPage": 46,
     "apps/web/src/features/strategies/strategy-overview.tsx StrategySummary": 30,
     "apps/web/src/features/strategies/strategy-performance.tsx StrategyPerformance": 41,

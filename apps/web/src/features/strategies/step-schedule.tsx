@@ -1,14 +1,23 @@
+import type { ReactNode } from "react";
+import type { Strategy } from "@diversify/shared";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { InfoHint } from "@/components/common/hint";
+import { useNow } from "@/hooks/use-market";
 import { useT } from "@/lib/i18n";
-import type { DraftErrors, StrategyDraft } from "./strategy-draft";
+import { toCalendar } from "./calendar-draft";
+import { previewRun } from "./run-time";
+import { CalendarFields } from "./step-calendar";
+import { type DraftErrors, scheduleOf, type StrategyDraft } from "./strategy-draft";
 import { UsdField } from "./step-fields";
 import { describedBy, SettingRow } from "./strategy-ui";
 import { WEEKDAY_IDS } from "./strategy-words";
 
 interface Props {
+  /** The saved strategy: a time that passed since its last buy is due at once. */
+  strategy?: Strategy | undefined;
   draft: StrategyDraft;
   errors: DraftErrors;
   onChange: (patch: Partial<StrategyDraft>) => void;
@@ -17,12 +26,28 @@ interface Props {
 const MODE_COPY = {
   per_deposit: "strategies.scheduleForm.copyPerDeposit",
   interval: "strategies.scheduleForm.copyInterval",
+  calendar: "strategies.scheduleForm.copyInterval",
   threshold: "strategies.scheduleForm.copyThreshold",
 } as const;
 
-/** When the pot is spent. */
-export function ScheduleFields({ draft, errors, onChange }: Props) {
+/** The next run in the viewer's time and the schedule's, or that one is due; beside it `children`, the way to the other form. */
+function NextRun({ strategy, draft, children }: Pick<Props, "strategy" | "draft"> & { children: ReactNode }) {
   const t = useT();
+  const now = useNow();
+  const run = previewRun(scheduleOf(draft), now, strategy?.enabled ? (strategy.state.lastBatchAt ?? strategy.createdAt) : null);
+  const when = run && (run.zone ? t("strategies.calendar.nextIn", { when: run.when, zone: run.zone }) : t("strategies.calendar.next", { when: run.when }));
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+      <p className="text-muted-foreground tabular-nums">{run?.due ? `${t("strategies.calendar.due")} ${when}` : when}</p>
+      {children}
+    </div>
+  );
+}
+
+/** When the pot is spent. */
+export function ScheduleFields({ strategy, draft, errors, onChange }: Props) {
+  const t = useT();
+  const calendar = draft.scheduleMode === "calendar";
   return (
     <>
       <SettingRow
@@ -32,7 +57,7 @@ export function ScheduleFields({ draft, errors, onChange }: Props) {
         layout="stack"
       >
         <SegmentedControl
-          value={draft.scheduleMode}
+          value={calendar ? "interval" : draft.scheduleMode}
           onValueChange={(v) => onChange({ scheduleMode: v as StrategyDraft["scheduleMode"] })}
           aria-labelledby="schedule-label"
           width="full"
@@ -90,6 +115,23 @@ export function ScheduleFields({ draft, errors, onChange }: Props) {
               />
             </SettingRow>
           )}
+          <NextRun strategy={strategy} draft={draft}>
+            {draft.every !== "hour" && (
+              <Button type="button" variant="link" className="h-auto p-0" onClick={() => onChange(toCalendar(draft))}>
+                {t("strategies.calendar.more")}
+              </Button>
+            )}
+          </NextRun>
+        </>
+      )}
+      {calendar && (
+        <>
+          <CalendarFields draft={draft} errors={errors} onChange={onChange} />
+          <NextRun strategy={strategy} draft={draft}>
+            <Button type="button" variant="link" className="h-auto p-0" onClick={() => onChange({ scheduleMode: "interval" })}>
+              {t("strategies.calendar.less")}
+            </Button>
+          </NextRun>
         </>
       )}
       {draft.scheduleMode === "threshold" && (
