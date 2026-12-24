@@ -29,6 +29,7 @@ const SILENT: Record<string, string> = {
   "apps/server/src/api/basket-check.ts": "a basket check's answer, which only an agent reads",
   "packages/shared/src/weights.ts": "part of a basket check's answer, which only an agent reads",
   "packages/shared/src/setup.ts": "setup files, which only the command line reads",
+  "packages/shared/src/mcp-clients.ts": "names of AI clients, and faults only the command line can cause",
   "packages/shared/src/token-search.ts": "company names",
   "packages/shared/src/funds-snapshot.ts": "fund names",
   "packages/shared/src/asset-rows.ts": "keys",
