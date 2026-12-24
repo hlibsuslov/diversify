@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 912" width="840" height="912" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="The path of one buy">
+<defs><marker id="head-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#6CA0FF"/></marker><marker id="head-mute" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9BA4AE"/></marker><marker id="head-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#E3B341"/></marker><marker id="head-good" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#56D364"/></marker></defs>
+<path d="M826 720 L826 48 Q826 36 814 36 L506 36" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7" marker-end="url(#head-warn)"/>
+<text x="812" y="64" font-size="15.5" fill="#E3B341" text-anchor="end">back to the pot, which buys again by itself</text>
+<path d="M24 36 L24 860" fill="none" stroke="#6CA0FF" stroke-width="3" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<circle cx="24" cy="36" r="13" fill="#6CA0FF"/><text x="24" y="41" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">1</text>
+<text x="58" y="33" font-size="20" fill="#E6EDF3" font-weight="600">Deposit</text>
+<text x="58" y="57" font-size="16" fill="#9BA4AE">credited to the strategy's pot, once</text>
+<circle cx="24" cy="116" r="13" fill="#6CA0FF"/><text x="24" y="121" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">2</text>
+<text x="58" y="113" font-size="20" fill="#E6EDF3" font-weight="600">Time to buy</text>
+<text x="58" y="137" font-size="16" fill="#9BA4AE">on each deposit, at a pot size, or on a schedule</text>
+<circle cx="24" cy="196" r="13" fill="#6CA0FF"/><text x="24" y="201" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">3</text>
+<text x="58" y="193" font-size="20" fill="#E6EDF3" font-weight="600">Plan</text>
+<text x="58" y="217" font-size="16" fill="#9BA4AE">the pot split by weights, one buy per token</text>
+<circle cx="24" cy="276" r="13" fill="#6CA0FF"/><text x="24" y="281" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">4</text>
+<text x="58" y="273" font-size="20" fill="#E6EDF3" font-weight="600">Money</text>
+<text x="58" y="297" font-size="16" fill="#9BA4AE">balance, gas reserve, your USD limits</text>
+<rect x="500" y="248" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 277) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="272" font-size="15.5" fill="#E6EDF3">No gas or a spent limit: the</text>
+<text x="546" y="292" font-size="15.5" fill="#E6EDF3">strategy pauses</text>
+<path d="M800 276 L826 276" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="356" r="13" fill="#6CA0FF"/><text x="24" y="361" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">5</text>
+<text x="58" y="353" font-size="20" fill="#E6EDF3" font-weight="600">Price</text>
+<text x="58" y="377" font-size="16" fill="#9BA4AE">an independent price, impact, liquidity, stock rules</text>
+<rect x="500" y="328" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 357) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="352" font-size="15.5" fill="#E6EDF3">Only this token waits, the rest</text>
+<text x="546" y="372" font-size="15.5" fill="#E6EDF3">goes on</text>
+<path d="M800 356 L826 356" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="436" r="13" fill="#6CA0FF"/><text x="24" y="441" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">6</text>
+<text x="58" y="433" font-size="20" fill="#E6EDF3" font-weight="600">Fee</text>
+<text x="58" y="457" font-size="16" fill="#9BA4AE">network fee within the share you allow</text>
+<rect x="500" y="408" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 437) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="432" font-size="15.5" fill="#E6EDF3">Too dear now: the strategy</text>
+<text x="546" y="452" font-size="15.5" fill="#E6EDF3">pauses</text>
+<path d="M800 436 L826 436" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="516" r="13" fill="#6CA0FF"/><text x="24" y="521" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">7</text>
+<text x="58" y="513" font-size="20" fill="#E6EDF3" font-weight="600">Delivery</text>
+<text x="58" y="537" font-size="16" fill="#9BA4AE">can the swap pay your wallet itself?</text>
+<rect x="500" y="488" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 517) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="512" font-size="15.5" fill="#E6EDF3">Neither directly nor by a</text>
+<text x="546" y="532" font-size="15.5" fill="#E6EDF3">transfer you allow: it waits</text>
+<path d="M800 516 L826 516" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="596" r="13" fill="#6CA0FF"/><text x="24" y="601" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">8</text>
+<text x="58" y="593" font-size="20" fill="#E6EDF3" font-weight="600">Simulation</text>
+<text x="58" y="617" font-size="16" fill="#9BA4AE">must give at least the minimum output</text>
+<rect x="500" y="568" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 597) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="592" font-size="15.5" fill="#E6EDF3">Fails again and again: the</text>
+<text x="546" y="612" font-size="15.5" fill="#E6EDF3">token is set aside</text>
+<path d="M800 596 L826 596" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="720" r="13" fill="#6CA0FF"/><text x="24" y="725" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">9</text>
+<text x="58" y="717" font-size="20" fill="#E6EDF3" font-weight="600">Last look</text>
+<text x="58" y="741" font-size="16" fill="#9BA4AE">live mode, emergency stop, recipient</text>
+<rect x="500" y="692" width="296" height="58" rx="12" fill="#2C2413" stroke="#6B5520" stroke-width="1.5"/>
+<g transform="translate(525 721) scale(0.55)" fill="none" stroke="#E3B341" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-10 -13 L-10 13 M10 -13 L10 13" stroke-width="5"/></g>
+<text x="546" y="716" font-size="15.5" fill="#E6EDF3">Live mode off: back to the pot.</text>
+<text x="546" y="736" font-size="15.5" fill="#E6EDF3">Emergency stop: waits</text>
+<path d="M800 720 L826 720" fill="none" stroke="#E3B341" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+<circle cx="24" cy="800" r="13" fill="#6CA0FF"/><text x="24" y="805" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">10</text>
+<text x="58" y="797" font-size="20" fill="#E6EDF3" font-weight="600">Sign, store, send</text>
+<text x="58" y="821" font-size="16" fill="#9BA4AE">sent again if needed, never signed twice</text>
+<circle cx="24" cy="880" r="13" fill="#56D364"/><text x="24" y="885" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">11</text>
+<text x="58" y="877" font-size="20" fill="#E6EDF3" font-weight="600">Confirmed</text>
+<text x="58" y="901" font-size="16" fill="#9BA4AE">in your wallet, or on the strategy's address</text>
+<rect x="58" y="648" width="430" height="34" rx="17" fill="#17264A" stroke="#6CA0FF" stroke-width="1"/>
+<text x="273" y="670" font-size="15.5" fill="#6CA0FF" font-weight="600" text-anchor="middle">Paper mode ends here: recorded, nothing is signed</text>
+</svg>

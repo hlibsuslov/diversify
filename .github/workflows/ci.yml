@@ -65,6 +65,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Formatting and lint (Biome, biome.jsonc): fails on unformatted files and on lint errors.
       - run: pnpm ci:lint
+      # The README's pictures are drawn by code (scripts/diagrams): stale ones fail here.
+      - run: pnpm diagrams --check
       - run: pnpm -r typecheck
 
   # Server tests with coverage, in seven parts. Each part's results and coverage go to a blob report; the coverage job below

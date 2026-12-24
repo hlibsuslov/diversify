@@ -66,5 +66,7 @@ Rules change only with the owner's decision: a new ADR, then the code, then this
   the pure function decides.
 - Facts about the outside world (fees, addresses, liquidity) carry their date and source, in the code comment and in the doc;
   a measured fixture backs a fitted model.
+- The README's pictures are code (`scripts/diagrams`, one module each). A change to what they show (chains, key scopes, the steps and checks
+  of a buy, the live switches) changes them in the same commit: `pnpm diagrams`, then look at both themes. CI fails when they are stale.
 - Panel copy is short (one line where one line does): the owner prefers less text and a clear hierarchy.
 - Conversation with the owner is in Russian; code, commits and docs in English.

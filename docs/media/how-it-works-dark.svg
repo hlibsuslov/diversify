@@ -1,47 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 650" width="1260" height="650" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img">
-<defs><marker id="head-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#4C8DFF"/></marker><marker id="head-mute" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9198A1"/></marker></defs>
-<rect width="1260" height="650" fill="#0D1117"/>
-<rect x="30" y="40" width="356" height="220" rx="18" fill="#161B22" stroke="#30363D" stroke-width="2"/>
-<circle cx="60" cy="70" r="15" fill="#4C8DFF"/>
-<text x="60" y="76" text-anchor="middle" font-size="17" font-weight="700" fill="#0D1117">1</text>
-<g transform="translate(208.0 108)" fill="none" stroke="#4C8DFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M0 -26 V6 M-11 -5 L0 6 L11 -5"/><path d="M-24 2 V20 H24 V2"/></g>
-<text x="208.0" y="192" text-anchor="middle" font-size="35" font-weight="600" fill="#E6EDF3">Deposit</text>
-<text x="208.0" y="230" text-anchor="middle" font-size="21" fill="#9198A1">any coin or token</text>
-<rect x="452" y="40" width="356" height="220" rx="18" fill="#161B22" stroke="#30363D" stroke-width="2"/>
-<circle cx="482" cy="70" r="15" fill="#4C8DFF"/>
-<text x="482" y="76" text-anchor="middle" font-size="17" font-weight="700" fill="#0D1117">2</text>
-<g transform="translate(630.0 108)" fill="none" stroke="#4C8DFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="-24" y="-24" width="16" height="16" rx="3"/><rect x="-18" y="-18" width="4" height="4" fill="#4C8DFF" stroke="none"/><rect x="8" y="-24" width="16" height="16" rx="3"/><rect x="14" y="-18" width="4" height="4" fill="#4C8DFF" stroke="none"/><rect x="-24" y="8" width="16" height="16" rx="3"/><rect x="-18" y="14" width="4" height="4" fill="#4C8DFF" stroke="none"/><rect x="6" y="6" width="5" height="5" fill="#4C8DFF" stroke="none"/><rect x="16" y="12" width="5" height="5" fill="#4C8DFF" stroke="none"/><rect x="8" y="18" width="5" height="5" fill="#4C8DFF" stroke="none"/><rect x="19" y="21" width="5" height="5" fill="#4C8DFF" stroke="none"/></g>
-<text x="630.0" y="192" text-anchor="middle" font-size="35" font-weight="600" fill="#E6EDF3">Strategy (A)</text>
-<text x="630.0" y="230" text-anchor="middle" font-size="21" fill="#9198A1">own address · signs</text>
-<rect x="874" y="40" width="356" height="220" rx="18" fill="#161B22" stroke="#30363D" stroke-width="2"/>
-<circle cx="904" cy="70" r="15" fill="#4C8DFF"/>
-<text x="904" y="76" text-anchor="middle" font-size="17" font-weight="700" fill="#0D1117">3</text>
-<g transform="translate(1052.0 108)" fill="none" stroke="#4C8DFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M18.0 0.0 L23.5 4.7 L22.2 9.2 L15.0 10.0 L12.7 12.7 L13.3 20.0 L9.2 22.2 L3.5 17.7 L0.0 18.0 L-4.7 23.5 L-9.2 22.2 L-10.0 15.0 L-12.7 12.7 L-20.0 13.3 L-22.2 9.2 L-17.7 3.5 L-18.0 0.0 L-23.5 -4.7 L-22.2 -9.2 L-15.0 -10.0 L-12.7 -12.7 L-13.3 -20.0 L-9.2 -22.2 L-3.5 -17.7 L-0.0 -18.0 L4.7 -23.5 L9.2 -22.2 L10.0 -15.0 L12.7 -12.7 L20.0 -13.3 L22.2 -9.2 L17.7 -3.5 Z"/><circle r="7"/></g>
-<text x="1052.0" y="192" text-anchor="middle" font-size="35" font-weight="600" fill="#E6EDF3">Engine</text>
-<text x="1052.0" y="230" text-anchor="middle" font-size="21" fill="#9198A1">plan · batch · checks</text>
-<rect x="874" y="380" width="356" height="220" rx="18" fill="#161B22" stroke="#30363D" stroke-width="2"/>
-<circle cx="904" cy="410" r="15" fill="#4C8DFF"/>
-<text x="904" y="416" text-anchor="middle" font-size="17" font-weight="700" fill="#0D1117">4</text>
-<g transform="translate(1052.0 448)" fill="none" stroke="#4C8DFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M-22 -9 H20 M12 -17 L20 -9 L12 -1"/><path d="M22 9 H-20 M-12 1 L-20 9 L-12 17"/></g>
-<text x="1052.0" y="532" text-anchor="middle" font-size="35" font-weight="600" fill="#E6EDF3">DEX swap</text>
-<text x="1052.0" y="570" text-anchor="middle" font-size="21" fill="#9198A1">PancakeSwap · Uniswap · Jupiter</text>
-<rect x="30" y="380" width="356" height="220" rx="18" fill="#161B22" stroke="#4C8DFF" stroke-width="2.5"/>
-<circle cx="60" cy="410" r="15" fill="#4C8DFF"/>
-<text x="60" y="416" text-anchor="middle" font-size="17" font-weight="700" fill="#0D1117">5</text>
-<g transform="translate(208.0 448)" fill="none" stroke="#4C8DFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="-25" y="-17" width="50" height="36" rx="6"/><path d="M-19 -17 L12 -26 L15 -17"/><rect x="8" y="-4" width="17" height="11" rx="3"/></g>
-<text x="208.0" y="532" text-anchor="middle" font-size="35" font-weight="600" fill="#E6EDF3">Your wallet (B)</text>
-<text x="208.0" y="570" text-anchor="middle" font-size="21" fill="#9198A1">cold wallet · address book</text>
-<path d="M398 150.0 L440 150.0" stroke="#4C8DFF" stroke-width="3.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
-<path d="M820 150.0 L862 150.0" stroke="#4C8DFF" stroke-width="3.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
-<path d="M1052.0 272 L1052.0 368" stroke="#4C8DFF" stroke-width="3.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
-<path d="M862 490.0 L398 490.0" stroke="#4C8DFF" stroke-width="4.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
-<text x="630.0" y="476.0" text-anchor="middle" font-size="19" font-weight="600" fill="#4C8DFF">paid by the swap</text>
-<rect x="575.3" y="392.0" width="109.4" height="40" rx="20" fill="#0D1117" stroke="#9198A1" stroke-width="2"/>
-<text x="630.0" y="419" text-anchor="middle" font-size="20" font-weight="500" fill="#E6EDF3">Keep on A</text>
-<path d="M862 412 L708.0 412" stroke="#9198A1" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-mute)"/>
-<rect x="522.3" y="548.0" width="215.4" height="40" rx="20" fill="#0D1117" stroke="#9198A1" stroke-width="2" stroke-dasharray="6 5"/>
-<text x="630.0" y="575" text-anchor="middle" font-size="20" font-weight="500" fill="#E6EDF3">buy to A → transfer</text>
-<path d="M862 568 L757.0 568" stroke="#9198A1" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 7" marker-end="url(#head-mute)"/>
-<path d="M503.0 568 L398 568" stroke="#9198A1" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 7" marker-end="url(#head-mute)"/>
-<text x="630.0" y="616" text-anchor="middle" font-size="19" font-weight="400" fill="#9198A1">fallback · one more transaction</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 805" width="840" height="805" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="How diversify works">
+<defs><marker id="head-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#6CA0FF"/></marker><marker id="head-mute" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9BA4AE"/></marker><marker id="head-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#E3B341"/></marker><marker id="head-good" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#56D364"/></marker></defs>
+<rect x="1" y="1" width="266" height="122" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<g transform="translate(39 40) scale(1)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cy="-8" r="8"/><path d="M-15 17 C-15 5 15 5 15 17"/></g>
+<text x="71" y="47" font-size="21" fill="#E6EDF3" font-weight="600">You</text>
+<text x="21" y="82" font-size="16" fill="#E6EDF3">panel · terminal</text>
+<text x="21" y="106" font-size="16" fill="#9BA4AE">everything, live mode too</text>
+<path d="M134 129 L134 152" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="287" y="1" width="266" height="122" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<g transform="translate(325 40) scale(1)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="-15" y="-9" width="30" height="24" rx="7"/><path d="M0 -9 V-16"/><circle cy="-18" r="2"/><path d="M-6 1 V5 M6 1 V5 M-20 1 V6 M20 1 V6"/></g>
+<text x="357" y="47" font-size="21" fill="#E6EDF3" font-weight="600">AI agents</text>
+<text x="307" y="82" font-size="16" fill="#E6EDF3">MCP · terminal</text>
+<text x="307" y="106" font-size="16" fill="#9BA4AE">what their key allows</text>
+<path d="M420 129 L420 152" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="573" y="1" width="266" height="122" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<g transform="translate(611 40) scale(1)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-18 1 L18 -15 L9 17 L-3 8 Z"/><path d="M18 -15 L-3 8 V16 L3 12"/></g>
+<text x="643" y="47" font-size="21" fill="#E6EDF3" font-weight="600">Telegram</text>
+<text x="593" y="82" font-size="16" fill="#E6EDF3">bot</text>
+<text x="593" y="106" font-size="16" fill="#9BA4AE">news, answers, stop</text>
+<path d="M706 129 L706 152" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="1" y="158" width="838" height="62" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<text x="22" y="195" font-size="18" fill="#E6EDF3" font-weight="600">The same rules for all</text>
+<rect x="332.0" y="175" width="53.8" height="28" rx="14" fill="#17264A"/><text x="358.9" y="193.9" font-size="14" fill="#6CA0FF" font-weight="600" text-anchor="middle">read</text><rect x="393.8" y="175" width="72.9" height="28" rx="14" fill="#17264A"/><text x="430.2" y="193.9" font-size="14" fill="#6CA0FF" font-weight="600" text-anchor="middle">control</text><rect x="474.7" y="175" width="65.5" height="28" rx="14" fill="#17264A"/><text x="507.4" y="193.9" font-size="14" fill="#6CA0FF" font-weight="600" text-anchor="middle">admin</text><rect x="548.1" y="175" width="45.7" height="28" rx="14" fill="#17264A"/><text x="571.0" y="193.9" font-size="14" fill="#6CA0FF" font-weight="600" text-anchor="middle">full</text>
+<text x="607.8840000000001" y="194" font-size="15" fill="#9BA4AE">+ bounds of each key</text>
+<path d="M420 226 L420 250" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="1.5" y="257" width="837" height="250" rx="18" fill="#17264A" stroke="#6CA0FF" stroke-width="2"/>
+<text x="22" y="290" font-size="18" fill="#E6EDF3" font-weight="600">The engine, on your server</text>
+<text x="818" y="290" font-size="16" fill="#9BA4AE" text-anchor="end">your keys never leave it</text>
+<rect x="20" y="310" width="180.5" height="178" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="42" cy="332" r="13" fill="#6CA0FF"/><text x="42" y="337" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">1</text>
+<g transform="translate(110.25 354) scale(1.15)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M0 -18 V6 M-8 -2 L0 6 L8 -2"/><path d="M-17 3 V16 H17 V3"/></g>
+<text x="110.25" y="412" font-size="20" fill="#E6EDF3" font-weight="600" text-anchor="middle">Deposit</text>
+<text x="110.25" y="438" font-size="15.5" fill="#9BA4AE" text-anchor="middle">to the strategy's</text>
+<text x="110.25" y="459" font-size="15.5" fill="#9BA4AE" text-anchor="middle">own address</text>
+<rect x="226.5" y="310" width="180.5" height="178" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="248.5" cy="332" r="13" fill="#6CA0FF"/><text x="248.5" y="337" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">2</text>
+<g transform="translate(316.75 354) scale(1.15)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 -13.89 A14 14 0 0 1 5.15 13.02" stroke-width="7"/><path d="M0.00 14.00 A14 14 0 0 1 -13.89 1.75" stroke-width="7" opacity="0.6"/><path d="M-13.56 -3.48 A14 14 0 0 1 -4.33 -13.31" stroke-width="7" opacity="0.35"/></g>
+<text x="316.75" y="412" font-size="20" fill="#E6EDF3" font-weight="600" text-anchor="middle">Basket</text>
+<text x="316.75" y="438" font-size="15.5" fill="#9BA4AE" text-anchor="middle">split by your</text>
+<text x="316.75" y="459" font-size="15.5" fill="#9BA4AE" text-anchor="middle">target weights</text>
+<path d="M203.5 399 L221.5 399" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="433" y="310" width="180.5" height="178" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="455" cy="332" r="13" fill="#6CA0FF"/><text x="455" y="337" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">3</text>
+<g transform="translate(523.25 354) scale(1.15)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M0 -18 L15 -12 V0 C15 9 8 15 0 18 C-8 15 -15 9 -15 0 V-12 Z"/><path d="M-6 0 L-1 5 L7 -5"/></g>
+<text x="523.25" y="412" font-size="20" fill="#E6EDF3" font-weight="600" text-anchor="middle">Checks</text>
+<text x="523.25" y="438" font-size="15.5" fill="#9BA4AE" text-anchor="middle">price, fee, limits,</text>
+<text x="523.25" y="459" font-size="15.5" fill="#9BA4AE" text-anchor="middle">simulation</text>
+<path d="M410 399 L428 399" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<rect x="639.5" y="310" width="180.5" height="178" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="661.5" cy="332" r="13" fill="#6CA0FF"/><text x="661.5" y="337" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">4</text>
+<g transform="translate(729.75 354) scale(1.15)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="-8" cy="0" r="8"/><path d="M0 0 H18 V7 M11 0 V5"/></g>
+<text x="729.75" y="412" font-size="20" fill="#E6EDF3" font-weight="600" text-anchor="middle">Signature</text>
+<text x="729.75" y="438" font-size="15.5" fill="#9BA4AE" text-anchor="middle">here, then stored</text>
+<text x="729.75" y="459" font-size="15.5" fill="#9BA4AE" text-anchor="middle">and sent</text>
+<path d="M616.5 399 L634.5 399" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<path d="M420 513 L420 537" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<circle cx="15" cy="561" r="13" fill="#6CA0FF"/><text x="15" y="566" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">5</text>
+<text x="38" y="567" font-size="18" fill="#E6EDF3" font-weight="600">Swap on a DEX</text>
+<text x="838" y="567" font-size="16" fill="#9BA4AE" text-anchor="end">only USDT and USDC ever move between chains</text>
+<rect x="1" y="585" width="266" height="82" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<text x="134" y="620" font-size="19" fill="#E6EDF3" font-weight="600" text-anchor="middle">Ethereum</text>
+<text x="134" y="646" font-size="16" fill="#9BA4AE" text-anchor="middle">Uniswap V3 · V2</text>
+<rect x="287" y="585" width="266" height="82" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<text x="420" y="620" font-size="19" fill="#E6EDF3" font-weight="600" text-anchor="middle">BNB Smart Chain</text>
+<text x="420" y="646" font-size="16" fill="#9BA4AE" text-anchor="middle">PancakeSwap V3 · V2</text>
+<rect x="573" y="585" width="266" height="82" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<text x="706" y="620" font-size="19" fill="#E6EDF3" font-weight="600" text-anchor="middle">Solana</text>
+<text x="706" y="646" font-size="16" fill="#9BA4AE" text-anchor="middle">Jupiter</text>
+<path d="M270 673 L270 700" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+<path d="M700 673 L700 700" fill="none" stroke="#9BA4AE" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7" marker-end="url(#head-mute)"/>
+<rect x="1.5" y="707" width="537" height="96" rx="14" fill="#161B22" stroke="#6CA0FF" stroke-width="2"/>
+<circle cx="24" cy="730" r="13" fill="#6CA0FF"/><text x="24" y="735" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">6</text>
+<g transform="translate(72 757) scale(1.2)" fill="none" stroke="#6CA0FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="-18" y="-11" width="36" height="26" rx="5"/><path d="M-13 -11 L9 -18 L11 -11"/><path d="M18 -2 H8 A4 4 0 0 0 8 6 H18"/></g>
+<text x="118" y="749" font-size="21" fill="#E6EDF3" font-weight="600">Your wallet</text>
+<text x="118" y="776" font-size="16" fill="#9BA4AE">paid by the swap itself, or bought and then sent</text>
+<rect x="559" y="707" width="280" height="96" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="579" y="749" font-size="18" fill="#E6EDF3" font-weight="600">No destination?</text>
+<text x="579" y="776" font-size="16" fill="#9BA4AE">stays on the address</text>
 </svg>

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 352" width="840" height="352" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="What live trading needs">
+<defs><marker id="head-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#6CA0FF"/></marker><marker id="head-mute" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9BA4AE"/></marker><marker id="head-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#E3B341"/></marker><marker id="head-good" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#56D364"/></marker></defs>
+<rect x="1" y="1" width="410" height="76" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<rect x="20" y="25" width="50" height="28" rx="14" fill="#56D364"/><circle cx="56" cy="39" r="10" fill="#0D1117"/>
+<text x="90" y="33" font-size="19" fill="#E6EDF3" font-weight="600">On the server</text>
+<text x="90" y="58" font-size="15" fill="#9BA4AE" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">DIVERSIFY_ALLOW_LIVE=true</text>
+<rect x="1" y="93" width="410" height="76" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<rect x="20" y="117" width="50" height="28" rx="14" fill="#56D364"/><circle cx="56" cy="131" r="10" fill="#0D1117"/>
+<text x="90" y="125" font-size="19" fill="#E6EDF3" font-weight="600">In the panel</text>
+<text x="90" y="150" font-size="16" fill="#9BA4AE">your session and a typed phrase</text>
+<path d="M417 39 L458 39 Q470 39 470 51 L470 85" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M417 131 L458 131 Q470 131 470 119 L470 85" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M470 85 L533 85" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-good)"/>
+<text x="500" y="73" font-size="15.5" fill="#56D364" font-weight="600" text-anchor="middle">both</text>
+<rect x="541" y="1" width="298" height="90" rx="14" fill="#12301C" stroke="#56D364" stroke-width="1.5"/>
+<text x="561" y="40" font-size="21" fill="#56D364" font-weight="600">Live</text>
+<text x="561" y="67" font-size="16" fill="#E6EDF3">real transactions, real money</text>
+<rect x="541" y="105" width="298" height="64" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="561" y="132" font-size="17" fill="#E6EDF3" font-weight="600">Either one off: paper</text>
+<text x="561" y="155" font-size="15.5" fill="#9BA4AE">simulated, nothing is signed</text>
+<text x="1" y="214" font-size="18" fill="#E6EDF3" font-weight="600">Looked at again for every transaction</text>
+<rect x="1" y="232" width="397" height="118" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="27" cy="259" r="13" fill="#6CA0FF"/><text x="27" y="264" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">1</text>
+<text x="51" y="265" font-size="19" fill="#E6EDF3" font-weight="600">Right before signing</text>
+<text x="21" y="300" font-size="15.5" fill="#E3B341" font-weight="600">A switch is off</text>
+<text x="161" y="300" font-size="15.5" fill="#9BA4AE">not signed, the buy ends</text>
+<text x="21" y="327" font-size="15.5" fill="#E3B341" font-weight="600">Emergency stop</text>
+<text x="161" y="327" font-size="15.5" fill="#9BA4AE">not signed, it waits</text>
+<rect x="442" y="232" width="397" height="118" rx="14" fill="#161B22" stroke="#3A424C" stroke-width="1.5"/>
+<circle cx="468" cy="259" r="13" fill="#6CA0FF"/><text x="468" y="264" text-anchor="middle" font-size="14" font-weight="700" fill="#0D1117">2</text>
+<text x="492" y="265" font-size="19" fill="#E6EDF3" font-weight="600">Before it is first sent</text>
+<text x="462" y="300" font-size="15.5" fill="#E3B341" font-weight="600">A switch is off</text>
+<text x="602" y="300" font-size="15.5" fill="#9BA4AE">signed, kept, not sent</text>
+<text x="462" y="327" font-size="15.5" fill="#E3B341" font-weight="600">Emergency stop</text>
+<text x="602" y="327" font-size="15.5" fill="#9BA4AE">the same, looked at again</text>
+<path d="M404 291 L435 291" fill="none" stroke="#6CA0FF" stroke-width="2.5" stroke-linecap="round" marker-end="url(#head-accent)"/>
+</svg>
