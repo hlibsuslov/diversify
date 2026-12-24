@@ -14,6 +14,10 @@ export interface GlobalFlags {
   full: boolean;
   /** Follow what the command started until it is over. */
   wait: boolean;
+  /** A list as a table for a spreadsheet. */
+  csv: boolean;
+  /** Only the ids of a list, a line each. */
+  ids: boolean;
   /** How long to follow it, as typed. */
   timeout: string | null;
   /** Only these fields of the result, as JSON. */
@@ -31,8 +35,10 @@ const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out" | "timeout" | "pi
   "-h": "help",
   "--full": "full",
   "--wait": "wait",
+  "--csv": "csv",
+  "--ids": "ids",
 };
-export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout"];
+export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout", "--profile"];
 
 export const noFlags = (): GlobalFlags => ({
   json: false,
@@ -42,6 +48,8 @@ export const noFlags = (): GlobalFlags => ({
   help: false,
   full: false,
   wait: false,
+  csv: false,
+  ids: false,
   timeout: null,
   pick: null,
   out: null,
@@ -379,4 +387,19 @@ export function checkArgs(args: Record<string, unknown>, shape: Shape): void {
     return head !== undefined && rest.length === 0 && args[String(head)] === undefined ? `${where} is required` : `${where}: ${issue.message}`;
   });
   throw usageError(lines.join("; "));
+}
+
+/** `--profile name` anywhere on the line; the last one counts, over DIVERSIFY_PROFILE. */
+export function takeProfile(argv: readonly string[]): { words: string[]; profile: string | null } {
+  const words: string[] = [];
+  let profile: string | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (word === "--profile" || word.startsWith("--profile=")) {
+      const name = word === "--profile" ? argv[++i] : word.slice("--profile=".length);
+      if (!name || name.startsWith("-")) throw usageError("--profile needs a name.", "diversify profiles lists them.");
+      profile = name;
+    } else words.push(word);
+  }
+  return { words, profile };
 }

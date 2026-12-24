@@ -13,6 +13,7 @@ A self-hosted engine buys tokens (crypto and tokenized stocks) with a share of e
 
 - Text is short and made to be read. \`--json\` prints the full result as one JSON object on stdout; errors, questions and progress go to stderr.
 - Ask only for the fields you need: \`--pick strategies.id,strategies.name\`. A wrong field answers with the ones there are.
+- A list as a table: \`--csv\`; only its ids, a line each: \`--ids\`.
 - Find a command with \`diversify commands <words>\`, then its options with \`diversify help <command>\` (\`--json\`: its schemas). Do not guess names.
 - Objects and lists are JSON: \`--items '[…]'\`, \`--items @file.json\`, or everything at once with \`--args '{…}'\`.
 - Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 the owner has to agree, 4 not signed in or not allowed, 5 accepted and still going (never repeat it), 75 try later.
@@ -22,7 +23,8 @@ A self-hosted engine buys tokens (crypto and tokenized stocks) with a share of e
   still changes the owner's setup: do it when they asked for it.
 - \`diversify status\` says who you are. Signed in as "the owner" you could do anything, which is not permission to: without an explicit
   request in this conversation leave live mode, sends, keys, the vault, the address book and moves between chains alone.
-- Not signed in (exit code 4): ask the owner to run \`diversify login\`, or to give you an API key in DIVERSIFY_API_KEY. Never ask them to type a key or a password into the chat.
+- Not signed in (exit code 4): ask the owner to run \`diversify login\`, or to give you an API key in DIVERSIFY_API_KEY
+  or as a profile of your own (\`diversify login --key --profile NAME\`, then \`--profile NAME\` or DIVERSIFY_PROFILE). Never ask them to type a key or a password into the chat.
 
 ## First look
 
@@ -32,6 +34,11 @@ diversify list-strategies --pick strategies.id,strategies.name,strategies.enable
 diversify get-portfolio
 
 Say whether trading is TEST or REAL before anything else.
+
+diversify check --json
+
+One look whether anything needs attention: exit code 0 all well, 1 something does (\`attention\`: code, what it is, what to do), 4 or 75 it could not
+look. Good for cron; \`--ignore vault_locked\` leaves out a state that is meant to be.
 
 ## Find and follow a token
 
@@ -89,6 +96,20 @@ diversify set-strategy-enabled --strategy-id STRATEGY_ID --enabled true --yes
 
 Changing a running strategy: \`--dry-run\` first; it prints each field as it is and as it would be. Switching one off, and
 \`diversify emergency-stop --reason "why"\`, need no consent: stopping is always allowed.
+
+## Several changes at once: a file
+
+The way to change a setup that can be repeated and reviewed. The file names baskets and strategies by name, has no ids, balances or secrets.
+
+diversify export-setup --file setup.json
+diversify plan setup.json --json
+diversify apply setup.json --plan-hash PLAN_HASH --yes
+
+1. Edit the exported file. Leave out what you do not change: what is not in the file is never deleted. A new strategy is made switched off;
+   \`"enabled": true\` switches it on at the end.
+2. plan changes nothing. Exit code 0: the engine is so already; 1: there are changes; 2: the file is wrong, the error says where.
+3. Show the owner the plan and get their yes to it. apply with its \`planHash\` makes that plan or none.
+4. It stops at the first failure and says what was done. Run plan again, then apply: it goes on from there.
 
 ## Buy, and see it through
 

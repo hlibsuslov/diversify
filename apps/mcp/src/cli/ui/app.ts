@@ -16,7 +16,7 @@ import type { Command } from "../owner-commands.ts";
 import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
 import { pick } from "../output.ts";
 import { writeText } from "../preview.ts";
-import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, withPreset, type CliIo, type NewFile } from "../run.ts";
+import { asCliError, logout, openNew, prepareArgs, rightsText, textOf, withPreset, wordsFor, type CliIo, type NewFile } from "../run.ts";
 import { entriesFor, findEntry, type Entry, type Hint, type Own } from "./catalogue.ts";
 import { splitLine } from "../words.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
@@ -52,6 +52,12 @@ const clock = (ms: number): string => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
+
+/** What makes sense only in a line of a script. */
+function refuseHere(flags: GlobalFlags): void {
+  if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
+  if (flags.csv || flags.ids) throw usageError("--csv and --ids are for the shell: diversify strategies --csv > strategies.csv");
+}
 
 const HISTORY = "history.json";
 const MOST_HISTORY = 500;
@@ -616,7 +622,7 @@ class App {
   /** True when somebody is signed in now. */
   async #login(): Promise<boolean> {
     const t = this.#t;
-    const { baseUrl } = this.#credentials;
+    const { baseUrl, profile } = this.#credentials;
     if (this.#credentials.source === "env") {
       this.#answer(t.warn, "Sign in", ["DIVERSIFY_API_KEY is set and wins over any sign-in. Unset it and start again to sign in here."], false);
       return false;
@@ -624,7 +630,7 @@ class App {
     const how = await this.#show(
       choice<"panel" | "key" | "address">(t, {
         title: "Sign in",
-        body: [`Engine: ${baseUrl}`],
+        body: [`Engine: ${baseUrl}`, ...(profile ? [`Profile: ${profile}`] : [])],
         options: [
           { label: "In the panel", note: "everything the owner can do", value: "panel" },
           { label: "API key", note: "what that key may do", value: "key" },
@@ -645,7 +651,7 @@ class App {
           question(t, { title: "API key", body: ["From the panel: Settings > API keys."], secret: true, check: (v) => (v.trim() ? null : "Paste the key.") }),
         );
         if (key === null) return false;
-        const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, fetch: f }));
+        const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, profile, fetch: f }));
         this.#answer(t.good, "Signed in", [`with an API key: ${scope}`], false);
       } else {
         let page = "";
@@ -659,6 +665,7 @@ class App {
               baseUrl,
               name: this.#io.deviceName,
               files: this.#io.files,
+              profile,
               fetch: f,
               // Esc does not wait for the next question to the engine.
               wait: (ms) => Promise.race([this.#io.wait(ms), new Promise<void>((now) => stop.addEventListener("abort", () => now(), { once: true }))]),
@@ -855,7 +862,7 @@ class App {
     const t = this.#t;
     const secrets = command.owner?.secrets ?? [];
     const { flags, args: read } = await parseArgs(
-      command.name === "api" ? apiWords(words) : words,
+      wordsFor(command, words),
       command.inputSchema,
       { readFile: this.#io.readFile, readStdin: () => Promise.reject(usageError("There is no stdin here: use @file, or type it when asked.")) },
       { secrets, files: command.owner?.files ?? [], bare: bareOf(command) },
@@ -872,7 +879,7 @@ class App {
     const { args, names, detail } = await complete(this.#asker, command, typed);
     prepareArgs(command, args);
     // What starts something is followed here in any case.
-    if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
+    refuseHere(flags);
     if ((this.#plan || flags.dryRun) && !command.annotations.readOnlyHint) {
       const write = await this.#busy("Working out what would be sent", (f) => previewOf(command, args, createClient(this.#credentials, f)));
       this.#answer(t.warn, `${command.title}: not sent`, wrap(write ? writeText(write) : "Nothing would be sent.", this.#room));

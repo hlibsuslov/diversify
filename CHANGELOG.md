@@ -31,6 +31,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   keeps only the fields that are needed.
 - The brand's mascot on the first screen, while signing in and beside a buy: its face and hands show what the engine does, and it stands still when
   nothing happens.
+- A setup as a file: `diversify export-setup` writes baskets and strategies by name, `plan` shows what an edited file would change, `apply` makes
+  exactly that. Repeating it changes nothing, a run that broke off is finished by the next one, nothing is ever deleted, and somebody else's change
+  in between stops it.
+- `diversify check`: one look whether anything needs attention (the vault, the stop, failing or stuck buys, missing money or fees, the books), with
+  an exit code for cron.
+- Lists as a table for a spreadsheet (`--csv`) or as ids (`--ids`). Profiles (`--profile`, `DIVERSIFY_PROFILE`) keep several engines and several
+  agents' keys side by side. All commands on one page: [docs/CLI.md](docs/CLI.md).
 - For scripts, every command takes `--json`, `--dry-run`, `--yes` and has fixed exit codes. Stopping never asks.
 
 ### Added (MCP)
