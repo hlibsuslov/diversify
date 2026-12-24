@@ -92,6 +92,9 @@ export function openTty(env: Record<string, string | undefined>): { tty: Tty; cl
               });
               process.kill(process.pid, "SIGTSTP");
             },
+      copy: (text) => {
+        stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
+      },
       openUrl: (url) => {
         const [command, args] =
           process.platform === "darwin"

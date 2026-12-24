@@ -1,7 +1,7 @@
 import { edit, EMPTY, layout, lineOf, type Line } from "./editor.ts";
 import type { Key, View } from "./screen.ts";
 import { REAL } from "../consent.ts";
-import { box, cut, width, wrap, type Theme } from "./text.ts";
+import { box, cut, shimmer, width, wrap, type Theme } from "./text.ts";
 
 /** What owns the keys and the last lines of the screen until it answers. */
 export interface Widget<T> {
@@ -27,6 +27,8 @@ interface Asked {
   title: string;
   /** Said above the choice. Longer than the window, it scrolls (PgUp, PgDn). */
   body?: readonly string[] | undefined;
+  /** Kept back until asked for with "d": the request behind the words. */
+  more?: readonly string[] | undefined;
   /** Always in sight, whatever the body's length: the trading mode, the question itself. */
   fixed?: readonly string[] | undefined;
   tone?: "accent" | "warn" | undefined;
@@ -93,7 +95,8 @@ function framed(
 export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; filter?: boolean; at?: number }): Widget<T | null> {
   let at = q.at ?? 0;
   let typed = EMPTY;
-  const body = reader(t, q.body ?? []);
+  let all = false;
+  let body = reader(t, q.body ?? []);
   const take = (o: Option<T>) => {
     if (!o.agrees || body.done()) return done(o.value);
     body.next();
@@ -129,7 +132,7 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
           if (options.length > most) lines.push(t.dim(`  ${options.length} in all`));
           return q.filter ? { lines: [`${t.dim("Search:")} ${typed.text}`, "", ...lines], cursor: { row: 0, col: 8 + width(typed.text) } } : { lines };
         },
-        `${numbered ? "1-9 or " : ""}↑↓ to choose · Enter to confirm · Esc to go back`,
+        `${numbered ? "1-9 or " : ""}↑↓ to choose · Enter to confirm${q.more ? ` · d ${all ? "hides" : "shows"} the request` : ""} · Esc to go back`,
         columns,
         rows,
       ),
@@ -138,7 +141,10 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
       if (leaves(k)) return done(null);
       if (k.name === "return") return options[at] ? take(options[at]!) : undefined;
       if (body.key(k)) return undefined;
-      if (k.name === "up" || (k.ctrl && k.name === "p")) at = (at + options.length - 1) % Math.max(1, options.length);
+      if (q.more && k.text === "d") {
+        all = !all;
+        body = reader(t, [...(q.body ?? []), ...(all ? ["", ...q.more] : [])]);
+      } else if (k.name === "up" || (k.ctrl && k.name === "p")) at = (at + options.length - 1) % Math.max(1, options.length);
       else if (k.name === "down" || k.name === "tab" || (k.ctrl && k.name === "n")) at = (at + 1) % Math.max(1, options.length);
       else if (numbered && /^[1-9]$/.test(k.text)) {
         const picked = q.options[Number(k.text) - 1];
@@ -217,7 +223,7 @@ export function spinner(t: Theme, what: () => string, o: { stop: () => void; sin
       return {
         lines: [
           "",
-          `${t.accent(FRAMES[Math.floor(ms / 120) % FRAMES.length]!)} ${t.accent(`${what()}…`)} ${t.dim(`(${Math.floor(ms / 1000)}s · esc to interrupt)`)}`,
+          `${t.accent(t.motion ? FRAMES[Math.floor(ms / 120) % FRAMES.length]! : "✳")} ${shimmer(t, `${what()}…`, ms)} ${t.dim(`(${Math.floor(ms / 1000)}s · esc to interrupt)`)}`,
           ...(o.foot?.() ?? []),
           "",
         ],

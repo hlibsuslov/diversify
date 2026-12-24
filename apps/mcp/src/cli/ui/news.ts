@@ -1,6 +1,5 @@
 import { DepositStatus, ExecutionStatus } from "@diversify/shared";
 import { z } from "zod";
-import { requestHeaders, type ClientConfig } from "../../client.ts";
 import { safeText, usd } from "../../format.ts";
 
 const Event = z.discriminatedUnion("type", [
@@ -72,52 +71,5 @@ export function newsOf(raw: unknown, seen: Set<string>): News | null {
       return (e.event.level === "error" || e.event.level === "warn") && !seen.has(e.event.message)
         ? { line: safeText(e.event.message, 200), tone: e.event.level === "error" ? "bad" : "warn" }
         : null;
-  }
-}
-
-const MOST = 1_000_000;
-
-/** Follows the engine's events until `signal`; a lost connection is made again, ever more slowly. */
-export async function follow(config: ClientConfig, o: { fetch: typeof fetch; signal: AbortSignal; say: (news: News) => void }): Promise<void> {
-  const seen = new Set<string>();
-  let wait = 1_000;
-  while (!o.signal.aborted) {
-    try {
-      const res = await o.fetch(`${config.baseUrl}/api/stream`, {
-        headers: { ...requestHeaders(config), accept: "text/event-stream" },
-        signal: o.signal,
-        redirect: "error",
-      });
-      // Signed out: the next command says so, this does not.
-      if (res.status === 401 || res.status === 403) return;
-      if (res.ok && res.body) {
-        wait = 1_000;
-        let rest = "";
-        for await (const part of res.body.pipeThrough(new TextDecoderStream())) {
-          rest += part;
-          const messages = rest.split("\n\n");
-          rest = messages.pop()!;
-          if (rest.length > MOST) rest = "";
-          for (const message of messages) {
-            if (!message.startsWith("data: ")) continue;
-            let news: News | null = null;
-            try {
-              news = newsOf(JSON.parse(message.slice(6)), seen);
-            } catch {
-              continue;
-            }
-            if (news) o.say(news);
-          }
-        }
-      }
-    } catch {
-      // Down or restarting: tried again below.
-    }
-    if (o.signal.aborted) return;
-    await new Promise<void>((next) => {
-      const timer = setTimeout(next, wait);
-      o.signal.addEventListener("abort", () => (clearTimeout(timer), next()), { once: true });
-    });
-    wait = Math.min(60_000, wait * 2);
   }
 }

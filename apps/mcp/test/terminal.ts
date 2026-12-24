@@ -11,6 +11,7 @@ export function terminal(columns = 90, rows = 30) {
   const keys = new Set<(k: Key) => void>();
   const resized = new Set<() => void>();
   const opened: string[] = [];
+  const copied: string[] = [];
   const top = () => Math.max(0, lines.length - size.rows);
   const down = () => {
     row++;
@@ -49,6 +50,7 @@ export function terminal(columns = 90, rows = 30) {
     onKey: (l) => (keys.add(l), () => keys.delete(l)),
     onResize: (l) => (resized.add(l), () => resized.delete(l)),
     openUrl: (url) => opened.push(url),
+    copy: (t) => copied.push(t),
   };
   const text = () => lines.map((l) => l.join("").trimEnd()).join("\n");
   const settled = async () => {
@@ -61,6 +63,7 @@ export function terminal(columns = 90, rows = 30) {
   return {
     tty,
     opened,
+    copied,
     key,
     settled,
     /** Types the text, then presses Enter. */

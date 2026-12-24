@@ -1,9 +1,9 @@
-import { Overview, Strategy, TransferRequest } from "@diversify/shared";
+import { ExecutionStatus, Overview, Strategy, TERMINAL_STATUSES, TransferRequest } from "@diversify/shared";
 import { z } from "zod";
 import { createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl, type DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
 import { createToolContext } from "../../tools.ts";
-import { holdsSecret, parseArgs } from "../args.ts";
+import { holdsSecret, parseArgs, type GlobalFlags } from "../args.ts";
 import { ConfigError } from "../../client.ts";
 import { grave, gravity } from "../consent.ts";
 import { resolveCredentials, type Credentials } from "../credentials.ts";
@@ -13,20 +13,53 @@ import { loginInPanel, loginWithKey } from "../login.ts";
 import { commandOf, suggestion } from "../names.ts";
 import type { Command } from "../owner-commands.ts";
 import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
+import { pick } from "../output.ts";
 import { writeText } from "../preview.ts";
-import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo } from "../run.ts";
+import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo, type NewFile } from "../run.ts";
 import { entriesFor, findEntry, splitLine, type Entry, type Hint, type Own } from "./catalogue.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
-import { follow } from "./news.ts";
+import { listen } from "../stream.ts";
+import { summaryLine, targetOf, type Live, type LiveItem, type Target } from "../live.ts";
+import { exitOf, followLive, startedBy, targetFor } from "../watch.ts";
+import { newsOf } from "./news.ts";
+import { itemView, liveWidget } from "./live-view.ts";
+import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
 import { Screen, type Key, type Tty } from "./screen.ts";
 import { mentions, sourceOf, type Choice } from "./sources.ts";
-import { safeLines, theme, wrap, type Theme } from "./text.ts";
+import { safeLines, SPIN, theme, wrap, type Theme } from "./text.ts";
 import { choice, pager, question, spinner, type Widget } from "./widgets.ts";
-import { consentBody, forPeople, historyView, modeText, portfolioView, SHORTCUTS, statusText, welcome, type State, type Summary } from "./views.ts";
+import {
+  consentBody,
+  requestLines,
+  forPeople,
+  historyView,
+  modeText,
+  portfolioView,
+  SHORTCUTS,
+  statusText,
+  welcome,
+  type State,
+  type Summary,
+} from "./views.ts";
+
+/** "4:05" of what is left. */
+const clock = (ms: number): string => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 const HISTORY = "history.json";
 const MOST_HISTORY = 500;
+
+const Moving = z.object({ type: z.literal("execution"), execution: z.object({ id: z.string(), status: ExecutionStatus }) });
+
+/** Something on the screen, and who waits for its answer. */
+interface Layer {
+  widget: Widget<unknown>;
+  end: (value: unknown) => void;
+  waiting?: boolean;
+}
 
 interface Answer {
   title: string;
@@ -34,8 +67,8 @@ interface Answer {
 }
 
 /** `diversify` without a command, in a terminal: a prompt that stays, its transcript in the scrollback (docs/design/cli.md, "Interactive"). */
-export async function runInteractive(commands: Command[], io: CliIo, tty: Tty): Promise<number> {
-  return new App(commands, io, tty).run();
+export async function runInteractive(commands: Command[], io: CliIo, tty: Tty, open?: { watch: string | null }): Promise<number> {
+  return new App(commands, io, tty).run(open);
 }
 
 class App {
@@ -44,7 +77,7 @@ class App {
   readonly #tty: Tty;
   readonly #screen: Screen;
   readonly #t: Theme;
-  readonly #stack: { widget: Widget<unknown>; end: (value: unknown) => void; waiting?: boolean }[] = [];
+  readonly #stack: Layer[] = [];
   #ahead: Key[] = [];
   readonly #typed: string[];
   #said: string[] = [];
@@ -55,6 +88,9 @@ class App {
   #address: string | null = null;
   #plan = false;
   #news = true;
+  /** Transactions the stream told of that are not over: counted beside the prompt. */
+  readonly #underWay = new Set<string>();
+  #watching = false;
   #following: AbortController | null = null;
   #last: Answer | null = null;
   #entries: Entry[] = [];
@@ -70,12 +106,13 @@ class App {
     this.#typed = this.#readHistory();
   }
 
-  async run(): Promise<number> {
+  async run(open?: { watch: string | null }): Promise<number> {
     const offKey = this.#tty.onKey((k) => this.#key(k));
     const offResize = this.#tty.onResize(() => this.#draw());
     // The spinner turns and counts; anything else redraws only when something changed.
-    const clock = setInterval(() => this.#draw(), 120);
+    const clock = setInterval(() => this.#draw(), 80);
     try {
+      if (open) return await this.#onlyWatch(open.watch);
       await this.#start();
       for (;;) {
         const line = await this.#show(prompt(this.#promptHost()));
@@ -195,6 +232,84 @@ class App {
       busy: (what, work) => this.#busy(what, () => work, undefined, undefined, true),
       readFile: this.#io.readFile,
     };
+  }
+
+  // ---------- watching ----------
+
+  /** `diversify watch` in a terminal: the live screen, then back to the shell. */
+  async #onlyWatch(what: string | null): Promise<number> {
+    for (;;) {
+      this.#connect();
+      const problem = await this.#busy("Connecting", (f) => this.#probe(f)).catch((e: unknown) => (e instanceof Interrupted ? "off" : Promise.reject(e)));
+      if (problem === "signin") {
+        if (await this.#login()) continue;
+        return EXIT.access;
+      }
+      break;
+    }
+    try {
+      await this.#watch(what);
+      return EXIT.ok;
+    } catch (error) {
+      this.#failed("Watch", error);
+      return asCliError(error).exit;
+    }
+  }
+
+  async #watch(what: string | null): Promise<void> {
+    const target = what === null ? {} : await this.#busy("Looking it up", (f) => targetOf(createClient(this.#credentials, f), what));
+    await this.#follow(target, { until: "stopped", about: what });
+  }
+
+  /** The live screen over the prompt. What ends goes into the scrollback as it ended. */
+  async #follow(target: Target, o: { until: "over" | "stopped"; about?: string | null; start?: () => Promise<unknown>; expect?: boolean }): Promise<number> {
+    const leave = new AbortController();
+    let live: Live | null = null;
+    let entry: Layer | null = null;
+    const over = (item: LiveItem) => {
+      if (item.type === "deposit") this.#say(`${this.#t.good("●")} ${summaryLine(item)}`);
+      else this.#say("", ...itemView(this.#t, item, { since: live!.since }, this.#screen.width, Date.now()));
+    };
+    try {
+      const { ending } = await followLive({
+        api: this.#api,
+        config: this.#credentials,
+        fetch: this.#io.fetch ?? fetch,
+        target,
+        until: o.until,
+        expect: o.expect ?? false,
+        timeout: null,
+        signal: leave.signal,
+        onLive: (l) => {
+          live = l;
+        },
+        onChange: (item) => {
+          if (item.finishedAt !== null && !["going", "waiting"].includes(item.state)) over(item);
+          this.#draw();
+        },
+        start: async () => {
+          await o.start?.();
+          this.#watching = true;
+          entry = {
+            widget: liveWidget(this.#t, () => ({
+              going: live!.going,
+              last: live!.last,
+              since: live!.since,
+              away: live!.problem !== null,
+              about: o.about ?? null,
+            })) as Widget<unknown>,
+            end: () => leave.abort(),
+          };
+          this.#stack.push(entry);
+          this.#draw();
+        },
+      });
+      if (ending === "nothing") this.#say(this.#t.dim("  ⎿  Nothing was started that could be watched."));
+      return exitOf(ending);
+    } finally {
+      this.#watching = false;
+      if (entry && this.#stack.includes(entry)) this.#stack.splice(this.#stack.indexOf(entry), 1);
+    }
   }
 
   // ---------- the engine ----------
@@ -339,14 +454,24 @@ class App {
   #followNews(): void {
     this.#following?.abort();
     this.#following = new AbortController();
-    void follow(this.#credentials, {
+    this.#underWay.clear();
+    const seen = new Set<string>();
+    void listen(this.#credentials, {
       fetch: this.#io.fetch ?? fetch,
       signal: this.#following.signal,
-      say: (news) => {
+      // Whatever ended meanwhile would be counted for ever.
+      lost: () => this.#underWay.clear(),
+      on: (raw) => {
+        const x = Moving.safeParse(raw);
+        if (x.success)
+          this.#underWay[TERMINAL_STATUSES.includes(x.data.execution.status) || x.data.execution.status === "held" ? "delete" : "add"](x.data.execution.id);
+        const news = newsOf(raw, seen);
+        if (!news) return;
         if ("state" in news) {
           if (this.#state.who) this.#state = { ...this.#state, who: { ...this.#state.who, ...news.state } };
           this.#draw();
-        } else if (this.#news) {
+          // The live screen tells it itself, and better.
+        } else if (this.#news && !this.#watching) {
           const mark = this.#t[news.tone];
           const lines = wrap(news.line, this.#screen.width - 8);
           this.#say(...lines.map((l, i) => (i === 0 ? `${mark("●")} ${this.#t.dim(new Date().toTimeString().slice(0, 5))} ${l}` : `        ${l}`)));
@@ -394,6 +519,8 @@ class App {
       } else {
         let page = "";
         let code = "";
+        let until = 0;
+        let note = "";
         const { address, expiresAt } = await this.#busy(
           "Waiting for you to confirm it in the panel",
           (f, stop) => {
@@ -408,6 +535,7 @@ class App {
               show: (l) => {
                 page = safeText(l.url, 500);
                 code = safeText(l.userCode, 20);
+                until = Date.parse(l.expiresAt);
               },
             });
           },
@@ -419,13 +547,17 @@ class App {
                   "",
                   ...wrap(page, this.#screen.width - 4).map((l) => `  ${t.accent(l)}`),
                   "",
-                  `  Code  ${t.bold(code)}`,
+                  `  Code  ${t.accent("▌")}${t.bold(` ${code} `)}${t.accent("▐")}   ${t.dim(`good for ${clock(until - Date.now())}`)}`,
                   "",
-                  t.dim("  Enter opens the page in this computer's browser"),
+                  t.dim(`  Enter opens the page in this computer's browser · c copies its address${note}`),
                 ]
               : [],
           (k) => {
             if (k.name === "return" && page) this.#tty.openUrl(page);
+            if (k.text === "c" && page) {
+              this.#tty.copy(page);
+              note = " · sent to the clipboard";
+            }
           },
         );
         this.#answer(
@@ -478,7 +610,11 @@ class App {
       entries: () => this.#entries,
       history: this.#typed,
       names: (hint: Hint, line: string) => this.#namesFor(hint, line),
-      status: () => statusText(this.#t, this.#state),
+      status: () => {
+        const n = this.#underWay.size;
+        const spin = this.#t.motion ? SPIN[Math.floor(Date.now() / 80) % SPIN.length] : "◌";
+        return `${n > 0 ? `${this.#t.accent(`${spin} ${n} under way: /watch`)}  ` : ""}${statusText(this.#t, this.#state)}`;
+      },
       plan: () => this.#plan,
       togglePlan: () => {
         this.#plan = !this.#plan;
@@ -537,6 +673,12 @@ class App {
         );
       title = entry.title;
       const args = words.slice(1).map((w) => w.text);
+      if (entry.own === "watch") {
+        this.#remember(text, true);
+        if (args.length > 1) throw usageError("/watch takes one strategy or id.");
+        await this.#watch(args[0] ?? null);
+        return undefined;
+      }
       if (entry.own) {
         if (args.length > 0) throw usageError(`/${entry.word} takes no values.`);
         this.#remember(text, true);
@@ -574,13 +716,14 @@ class App {
     }
     const person: Person = {
       agrees: async (q) => {
+        await this.#nameThem(command, args, names);
         const body = consentBody(q, args, names, detail);
         const fixed = gravity(q);
         if (q.phrase) {
           const said = await this.#show(
             question(t, {
               title: command.title,
-              body,
+              body: [...body, "", ...requestLines(q)],
               fixed: [...fixed, `To go on, type: ${q.phrase}`],
               tone: "warn",
               check: (v) => (v.trim() === q.phrase ? null : "Those are not the words."),
@@ -591,7 +734,8 @@ class App {
         const answer = await this.#show(
           choice<boolean>(t, {
             title: command.title,
-            body,
+            // For `api` the request is all there is to agree to; elsewhere the words above say the same.
+            ...(command.name === "api" ? { body: [...body, "", ...requestLines(q)] } : { body, ...(q.write && { more: requestLines(q) }) }),
             fixed: [...fixed, "Do it?"],
             tone: grave(q) ? "warn" : "accent",
             at: grave(q) ? 1 : 0,
@@ -607,22 +751,49 @@ class App {
         this.#show(question(t, { title: command.title, body: [label], secret: true, check: (v) => (v ? null : "Type it, or Esc to go back.") })),
     };
     const file = flags.out === null ? null : openNew(this.#io, flags.out);
-    let result: ToolResult;
-    try {
+    let result!: ToolResult;
+    const call = async () => {
       ({ result } = await this.#busy(command.annotations.readOnlyHint ? "Reading" : "Working", (f, signal) =>
         perform(command, args, { credentials: this.#credentials, fetch: f, agreed: flags.yes, person, signal }),
       ));
+    };
+    const starts = startedBy(command, args);
+    let told = false;
+    const tell = async () => {
+      told = true;
+      await this.#tell(command, result, flags, file);
+    };
+    try {
+      if (starts === "before") {
+        // What goes on already is read first, so that what this starts is told from it.
+        let called = false;
+        try {
+          await this.#follow(targetFor(args), {
+            until: "over",
+            expect: true,
+            start: async () => {
+              called = true;
+              await call();
+              await tell();
+              if ((result.structuredContent as { executions?: number } | undefined)?.executions === 0) throw new Idle();
+            },
+          });
+        } catch (error) {
+          if (called && !told) throw error;
+          if (!called) await call();
+          else if (!(error instanceof Idle)) this.#say(this.#t.dim("  ⎿  It can't be followed now: /watch"));
+        }
+      } else await call();
+      if (!told) await tell();
     } catch (error) {
-      file?.discard();
+      if (!result) file?.discard();
       throw error;
     }
-    if (file) {
-      file.save(`${jsonText(result.structuredContent, 2)}\n`);
-      this.#answer(t.good, command.title, [`Saved to ${safeText(flags.out!, 300)}`], false);
-    } else if (command.owner?.reveals || (command.name === "api" && holdsSecret(result.structuredContent))) {
-      await this.#page(command.title, safeLines(textOf(result)).split("\n"), true);
-      this.#answer(t.good, command.title, ["Shown once. Nothing of it stays here."], false);
-    } else this.#answer(t.good, command.title, flags.json ? jsonText(result.structuredContent, 2).split("\n") : this.#view(command, result));
+    if (starts === "after") {
+      const target = targetFor(args, result.structuredContent);
+      if (target.ids || target.strategyId)
+        await this.#follow(target, { until: "over", expect: true }).catch(() => this.#say(t.dim("  ⎿  It can't be followed now: /watch")));
+    }
     const back = this.#state.who === null;
     if (!command.annotations.readOnlyHint) this.#names.clear();
     // An engine that was away answers again.
@@ -630,12 +801,45 @@ class App {
     if (back && this.#state.who) this.#followNews();
   }
 
-  #view(command: Command, result: ToolResult): string[] {
+  /** Names for ids that were typed rather than chosen: a person agrees to "Main", not to e2d92fa7. */
+  async #nameThem(command: Command, args: Record<string, unknown>, names: Record<string, string>): Promise<void> {
+    await Promise.all(
+      Object.entries(args).map(async ([field, value]) => {
+        const load = typeof value === "string" && names[field] === undefined ? sourceOf(command, field) : null;
+        const found = load && (await load(this.#api, args).catch(() => [])).find((c) => c.value === value);
+        if (found) names[field] = `${found.label}${/^(?:0x|[1-9A-HJ-NP-Za-km-z]{32})/.test(String(value)) ? ` ${safeText(String(value), 100)}` : ""}`;
+      }),
+    );
+  }
+
+  /** The answer of a command, in the form it was asked for. */
+  async #tell(command: Command, result: ToolResult, flags: GlobalFlags, file: NewFile | null): Promise<void> {
+    const t = this.#t;
+    if (file) {
+      file.save(`${jsonText(result.structuredContent, 2)}\n`);
+      this.#answer(t.good, command.title, [`Saved to ${safeText(flags.out!, 300)}`], false);
+    } else if (command.owner?.reveals || (command.name === "api" && holdsSecret(result.structuredContent))) {
+      await this.#page(command.title, safeLines(textOf(result)).split("\n"), true);
+      this.#answer(t.good, command.title, ["Shown once. Nothing of it stays here."], false);
+    } else
+      this.#answer(
+        t.good,
+        command.title,
+        flags.pick !== null
+          ? jsonText(pick(result.structuredContent, flags.pick), 2).split("\n")
+          : flags.json
+            ? jsonText(result.structuredContent, 2).split("\n")
+            : await this.#view(command, result),
+      );
+  }
+
+  async #view(command: Command, result: ToolResult): Promise<string[]> {
     const data = (result.structuredContent ?? {}) as Record<string, unknown>;
     const text = safeLines(forPeople(textOf(result)));
     if (command.name === "get_portfolio") return portfolioView(this.#t, data, this.#room);
     if (command.name === "get_portfolio_history") return historyView(this.#t, data, text, this.#room);
-    return wrap(text, this.#room);
+    const rows = await tableView(this.#t, command, result, this.#room, createToolContext(this.#api).resolveAssets).catch(() => null);
+    return rows ?? wrap(text, this.#room);
   }
 
   /** Says what went wrong, then offers the one thing that helps: signing in, or opening the vault. */
@@ -666,7 +870,7 @@ class App {
     );
   }
 
-  async #own(own: Own): Promise<"leave" | undefined> {
+  async #own(own: Exclude<Own, "watch">): Promise<"leave" | undefined> {
     const t = this.#t;
     switch (own) {
       case "exit":
@@ -759,6 +963,9 @@ class App {
     }
   }
 }
+
+/** The command started nothing, so there is nothing to follow. */
+class Idle extends Error {}
 
 /** Stopped by the person; `cause` is how the request ended. */
 class Interrupted extends Error {

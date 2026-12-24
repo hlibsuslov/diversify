@@ -9,6 +9,8 @@ export interface Tty {
   /** Gives the terminal back to the shell and takes it again (Ctrl+Z), where the system can. */
   suspend?: (() => void) | undefined;
   openUrl(url: string): void;
+  /** To the clipboard, where the terminal lets a program do that (OSC 52). */
+  copy(text: string): void;
 }
 
 export interface Key {

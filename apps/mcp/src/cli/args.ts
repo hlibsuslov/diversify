@@ -12,10 +12,16 @@ export interface GlobalFlags {
   dryRun: boolean;
   help: boolean;
   full: boolean;
+  /** Follow what the command started until it is over. */
+  wait: boolean;
+  /** How long to follow it, as typed. */
+  timeout: string | null;
+  /** Only these fields of the result, as JSON. */
+  pick: string | null;
   /** Where to save the result as JSON instead of printing it. */
   out: string | null;
 }
-const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out">> = {
+const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out" | "timeout" | "pick">> = {
   "--json": "json",
   "--yes": "yes",
   "-y": "yes",
@@ -24,10 +30,22 @@ const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out">> = {
   "--help": "help",
   "-h": "help",
   "--full": "full",
+  "--wait": "wait",
 };
-export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out"];
+export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout"];
 
-export const noFlags = (): GlobalFlags => ({ json: false, yes: false, noInput: false, dryRun: false, help: false, full: false, out: null });
+export const noFlags = (): GlobalFlags => ({
+  json: false,
+  yes: false,
+  noInput: false,
+  dryRun: false,
+  help: false,
+  full: false,
+  wait: false,
+  timeout: null,
+  pick: null,
+  out: null,
+});
 
 /** Where a value may come from besides the command line. */
 export interface ArgSources {
@@ -267,8 +285,8 @@ export async function parseArgs(
       base = { ...base, ...parsed };
       continue;
     }
-    if (option === "--out") {
-      flags.out = value();
+    if (option === "--out" || option === "--pick" || option === "--timeout") {
+      flags[option.slice(2) as "out" | "pick" | "timeout"] = value();
       continue;
     }
     if (Object.hasOwn(GLOBALS, option)) {

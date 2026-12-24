@@ -5,7 +5,7 @@ import type { Who } from "../perform.ts";
 import { mayUse } from "../perform.ts";
 
 /** What the interactive mode does itself. */
-export type Own = "help" | "login" | "logout" | "status" | "clear" | "exit" | "news";
+export type Own = "help" | "login" | "logout" | "status" | "clear" | "exit" | "news" | "watch";
 
 /** One line of the "/" menu. */
 export interface Entry {
@@ -18,6 +18,7 @@ export interface Entry {
 }
 
 const OWN: Entry[] = [
+  { word: "watch", title: "See buys and sends step by step, as they happen", own: "watch" },
   { word: "help", title: "Shortcuts and every command", own: "help" },
   { word: "status", title: "Who you are, the engine, the mode, the vault", own: "status" },
   { word: "login", title: "Sign in: in the panel or with an API key", own: "login" },
@@ -59,7 +60,14 @@ export function entriesFor(commands: readonly Command[], who: Who | null): Entry
     const command = mine.find((c) => c.name === tool);
     return command ? [{ word, title: title ?? command.title, command, preset }] : [];
   });
-  return [...short, ...OWN, ...mine.map((command) => ({ word: commandOf(command.name), title: command.title, command }))];
+  const [watch, ...own] = OWN;
+  return [
+    ...short.slice(0, 1),
+    watch!,
+    ...short.slice(1),
+    ...own,
+    ...mine.map((command) => ({ word: commandOf(command.name), title: command.title, command })),
+  ];
 }
 
 /** How well a name answers what was typed: less is better, null is not at all. */

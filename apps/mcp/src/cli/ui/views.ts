@@ -73,7 +73,7 @@ export function welcome(t: Theme, s: State, sum: Summary | null, columns: number
         ...(sum.waiting.length > 0 ? sum.waiting.slice(0, 3) : ["Type / for commands, ? for shortcuts", "Shift+Tab: see what would happen, send nothing"]),
       ]
     : [t.accent(t.bold("Tips")), "Type / for commands, ? for shortcuts", "/login to sign in, /status to check"];
-  const title = `${t.bold("diversify")} ${t.dim(`v${pkg.version}`)}`;
+  const title = `▂▅█ ${t.bold("diversify")} ${t.dim(`v${pkg.version}`)}`;
   if (inner < 70) return box([...left.slice(1, -1), "", ...money], outer, t.accent, title);
   const wide = Math.floor(inner * 0.42);
   const rows = Math.max(left.length, money.length);
@@ -175,7 +175,7 @@ export function historyView(t: Theme, data: Record<string, unknown>, text: strin
 
 const plain = (v: unknown): string => (typeof v === "string" ? safeText(v, 2_000) : safeText(JSON.stringify(v) ?? "not set", 2_000));
 
-/** What the owner agrees to: what was asked for, then the request itself. Nothing is cut, and no secret is in it, wherever it came from. */
+/** What the owner agrees to, in words. Nothing is cut, and no secret is in it, wherever it came from. */
 export function consentBody(q: Question, args: Record<string, unknown>, names: Record<string, string>, detail: string | null): string[] {
   const secrets = q.command.owner?.secrets ?? [];
   const own = Object.entries(covered(args) as Record<string, unknown>).filter(
@@ -193,10 +193,12 @@ export function consentBody(q: Question, args: Record<string, unknown>, names: R
     );
   } else lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
   if (detail) lines.push("", ...detail.split("\n"));
-  if (q.write)
-    lines.push("", `Sends ${q.write.method} ${safeText(q.write.path, 300)}${q.write.body === undefined || q.write.changes ? "" : ` ${plain(q.write.body)}`}`);
   return lines;
 }
+
+/** The request behind it, word for word. */
+export const requestLines = (q: Question): string[] =>
+  q.write ? [`Sends ${q.write.method} ${safeText(q.write.path, 300)}${q.write.body === undefined || q.write.changes ? "" : ` ${plain(q.write.body)}`}`] : [];
 
 export const SHORTCUTS: [string, string][] = [
   ["/", "commands"],

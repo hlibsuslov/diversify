@@ -2,18 +2,23 @@ import { Whoami } from "@diversify/shared";
 import { z } from "zod";
 import { ConfigError, createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl } from "../client.ts";
 import { safeText } from "../format.ts";
-import { createTools } from "../tools.ts";
+import { createToolContext, createTools } from "../tools.ts";
 import { ToolError } from "../toolkit.ts";
+import { agentGuide } from "./agent-guide.ts";
 import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources } from "./args.ts";
 import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
-import { commandHelp, commandList, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
+import { about, commandHelp, commandList, commandsBrief, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { loginInPanel, loginWithKey } from "./login.ts";
 import { commandOf, findTool, suggestion } from "./names.ts";
 import { apiCommand, ownerCommands, type Command } from "./owner-commands.ts";
 import { askWho, isOwner, perform, previewOf, type Person, type Question, type ToolResult, type Who } from "./perform.ts";
 import { gravity, phraseFor } from "./consent.ts";
+import { targetOf } from "./live.ts";
+import { pick } from "./output.ts";
 import { writeText } from "./preview.ts";
+import { cannotWait, exitOf, followLive, parseDuration, startedBy, targetFor, WATCH_HELP, watchLines, watchOptions } from "./watch.ts";
+import { changeLines, type LiveItem } from "./live.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 /** Where a result goes. Opened before the command runs: a secret shown once is not lost, or printed, for want of a file. */
@@ -44,7 +49,9 @@ export interface CliIo extends ArgSources {
   deviceName: string;
   wait(ms: number): Promise<void>;
   /** The interactive mode; absent where there is no terminal for it. */
-  interactive?: ((commands: Command[]) => Promise<number>) | undefined;
+  interactive?: ((commands: Command[], open?: { watch: string | null }) => Promise<number>) | undefined;
+  /** The width of the terminal stdout is, for tables. */
+  columns?: number | undefined;
   fetch?: typeof fetch;
   tools?: Command[];
 }
@@ -58,7 +65,7 @@ const LOGIN_HELP = `login: sign this terminal in
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
-const OWN_COMMANDS = ["login", "logout", "status", "help", "commands", "version"];
+const OWN_COMMANDS = ["login", "logout", "status", "watch", "guide", "help", "commands", "version"];
 
 export const allCommands = (): Command[] => [...createTools(), ...ownerCommands(), apiCommand()];
 
@@ -81,15 +88,22 @@ function credentialsOf(io: CliIo): Credentials {
 function offlineCommand(name: string, words: readonly string[], tools: Command[], io: CliIo): number {
   const flags = words.filter((w) => w.startsWith("-"));
   const rest = words.filter((w) => !w.startsWith("-"));
-  const allowed = name === "commands" ? ["--json", "--help", "-h"] : name === "help" ? ["--full", "--help", "-h"] : ["--help", "-h"];
+  const own: Record<string, string[]> = { commands: ["--json", "--full"], help: ["--full", "--json"], guide: ["--full", "--skill"] };
+  const allowed = [...(own[name] ?? []), "--help", "-h"];
   const wrong = flags.find((f) => !allowed.includes(f));
   if (wrong) throw usageError(`Unknown option ${wrong.split("=")[0]} for ${name}.`);
-  if (rest.length > (name === "help" ? 1 : 0)) throw usageError(`${name} takes ${name === "help" ? "one command" : "no values"}.`);
+  if (rest.length > (name === "help" ? 1 : name === "commands" ? 10 : 0)) throw usageError(`${name} takes ${name === "help" ? "one command" : "no values"}.`);
   if (name === "version") io.out(`${pkg.version}\n`);
+  else if (name === "guide") io.out(agentGuide({ full: flags.includes("--full"), skill: flags.includes("--skill") }));
   else if (name === "commands") {
-    if (flags.includes("--json")) printJson(io, commandsJson(tools));
-    else io.out(commandList(tools));
+    const found = rest.length > 0 ? about(tools, rest) : tools;
+    if (flags.includes("--json")) printJson(io, flags.includes("--full") ? commandsJson(found) : commandsBrief(found));
+    else if (found.length === 0) io.err("No command is about that. diversify commands lists them all.\n");
+    else io.out(commandList(found));
   } else if (rest[0] === "login") io.out(LOGIN_HELP);
+  else if (rest[0] === "watch") io.out(WATCH_HELP);
+  else if (flags.includes("--json") && rest[0] !== undefined && !OWN_COMMANDS.includes(rest[0]))
+    printJson(io, (commandsJson([known(rest[0], tools)]).commands as unknown[])[0]);
   else if (rest[0] === undefined || OWN_COMMANDS.includes(rest[0])) io.out(mainHelp(tools.length));
   else io.out(commandHelp(known(rest[0], tools), flags.includes("--full")));
   return EXIT.ok;
@@ -204,6 +218,27 @@ async function status(words: readonly string[], io: CliIo): Promise<number> {
   return EXIT.ok;
 }
 
+async function watch(words: readonly string[], io: CliIo, tools: Command[]): Promise<number> {
+  const o = watchOptions(words);
+  if (o.help) {
+    io.out(WATCH_HELP);
+    return EXIT.ok;
+  }
+  // A person's terminal gets the live screen; a pipe, a script and an agent get lines.
+  if (io.interactive && !o.jsonl && !o.untilDone && o.timeout === null) return io.interactive(tools, { watch: o.what });
+  const c = credentialsOf(io);
+  const api = createClient(c, io.fetch);
+  return watchLines({
+    api,
+    config: c,
+    fetch: io.fetch ?? fetch,
+    target: o.what === null ? {} : await targetOf(api, o.what),
+    options: o,
+    out: (l) => io.out(l),
+    err: (l) => io.err(l),
+  });
+}
+
 /** What a change means, before it is agreed to. */
 export const questionText = (q: Question): string => [q.write ? writeText(q.write) : commandOf(q.command.name), ...gravity(q)].join("\n");
 
@@ -227,6 +262,11 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
   if (flags.full) throw usageError("--full goes with help.");
   if (flags.dryRun && tool.annotations.readOnlyHint) throw usageError("--dry-run is for commands that change something; this one only reads.");
   prepareArgs(tool, args);
+  const waits = flags.wait ? startedBy(tool, args) : null;
+  if (flags.wait && !waits) throw cannotWait(commandOf(tool.name));
+  if (flags.timeout !== null && !flags.wait) throw usageError("--timeout goes with --wait.");
+  const timeout = flags.timeout === null ? 600_000 : parseDuration(flags.timeout, "--timeout");
+  if (flags.pick !== null) onJson();
 
   const c = credentialsOf(io);
   if (flags.dryRun) {
@@ -245,17 +285,84 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
   };
   const file = flags.out === null ? null : openNew(io, flags.out);
   try {
-    const { result } = await perform(tool, args, { credentials: c, fetch: io.fetch, agreed: flags.yes, person: io.canAsk && !flags.noInput ? person : null });
+    const call = async () =>
+      (await perform(tool, args, { credentials: c, fetch: io.fetch, agreed: flags.yes, person: io.canAsk && !flags.noInput ? person : null })).result;
+    let result!: ToolResult;
+    let data: Record<string, unknown> | undefined;
+    let exit: number = EXIT.ok;
+    if (waits) {
+      ({ result, exit, data } = await waitFor(io, c, args, waits, timeout, call));
+    } else {
+      result = await call();
+      data = result.structuredContent as Record<string, unknown>;
+    }
+    const answer = flags.pick === null ? data : pick(data, flags.pick);
     if (file) {
-      file.save(`${jsonText(result.structuredContent, 2)}\n`);
+      file.save(`${jsonText(answer, 2)}\n`);
       io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
-    } else if (flags.json) printJson(io, result.structuredContent);
-    else io.out(`${textOf(result)}\n`);
+    } else if (flags.json || flags.pick !== null) printJson(io, answer);
+    else io.out(`${await humanText(io, tool, result, c)}\n`);
+    return exit;
   } catch (error) {
     file?.discard();
     throw error;
   }
-  return EXIT.ok;
+}
+
+/** In a terminal the common lists are tables; anywhere else, and for the rest, the tool's own text. */
+async function humanText(io: CliIo, tool: Command, result: ToolResult, c: Credentials): Promise<string> {
+  if (!io.outIsTerminal || !io.columns) return textOf(result);
+  const [{ tableView }, { theme }] = await Promise.all([import("./ui/tables.ts"), import("./ui/text.ts")]);
+  const lines = await tableView(theme(io.env), tool, result, io.columns - 1, createToolContext(createClient(c, io.fetch)).resolveAssets).catch(() => null);
+  return lines ? lines.join("\n") : textOf(result);
+}
+
+/** `--wait`: the call, then what it started, to its end. The answer gains `outcome`. */
+async function waitFor(
+  io: CliIo,
+  c: Credentials,
+  args: Record<string, unknown>,
+  waits: "before" | "after",
+  timeout: number,
+  call: () => Promise<ToolResult>,
+): Promise<{ result: ToolResult; exit: number; data: Record<string, unknown> }> {
+  const api = createClient(c, io.fetch);
+  let result: ToolResult | null = waits === "after" ? await call() : null;
+  const seen = new Map<string, LiveItem>();
+  let followed: Awaited<ReturnType<typeof followLive>>;
+  try {
+    followed = await followLive({
+      api,
+      config: c,
+      fetch: io.fetch ?? fetch,
+      target: targetFor(args, result?.structuredContent),
+      until: "over",
+      expect: true,
+      timeout,
+      onProblem: () => io.err("The engine does not answer; still trying.\n"),
+      onChange: (item) => {
+        for (const line of changeLines(seen.get(item.id), item)) io.err(`${line}\n`);
+        seen.set(item.id, structuredClone(item));
+      },
+      ...(result === null && {
+        start: async () => {
+          result = await call();
+        },
+      }),
+    });
+  } catch (error) {
+    // The command itself went through: only the watching did not, and the answer must not be lost with it.
+    if (result === null) throw error;
+    io.err(`Could not follow it: ${plainLines(asCliError(error).message)}\n`);
+    return { result, exit: EXIT.retry, data: { ...((result as ToolResult).structuredContent as object), outcome: { ending: "unknown", operations: [] } } };
+  }
+  if (followed.ending === "nothing") io.err("It started nothing that could be followed.\n");
+  if (followed.ending === "timeout") io.err("Still going. diversify watch follows it on.\n");
+  return {
+    result: result!,
+    exit: exitOf(followed.ending),
+    data: { ...(result!.structuredContent as object), outcome: { ending: followed.ending, operations: followed.over } },
+  };
 }
 
 export function openNew(io: Pick<CliIo, "newFile">, path: string): NewFile {
@@ -296,7 +403,7 @@ export function asCliError(error: unknown): CliError {
 /** One command line to one exit code. Data goes to stdout, everything else to stderr. */
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   // Known before parsing too: a wrong call with --json still answers in JSON.
-  let json = argv.includes("--json");
+  let json = argv.some((a) => a === "--json" || a === "--jsonl" || a.startsWith("--pick"));
   try {
     const tools = io.tools ?? allCommands();
     const [first, ...rest] = argv;
@@ -315,6 +422,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       return EXIT.ok;
     }
     if (first === "status") return await status(rest, io);
+    if (first === "watch") return await watch(rest, io, tools);
     if (OWN_COMMANDS.includes(first)) return offlineCommand(first, rest, tools, io);
     if (first.startsWith("-")) {
       const option = first.split("=")[0]!;

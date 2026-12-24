@@ -395,8 +395,8 @@ describe("answers", () => {
     });
     expect(await cli(["brand-new"], {}, { tools: [fresh] })).toMatchObject({ code: 0, out: "hello\n" });
   });
-  it("commands --json describes every tool, offline", async () => {
-    const r = await cli(["commands", "--json"], {}, { env: {} });
+  it("commands --json --full describes every tool, offline", async () => {
+    const r = await cli(["commands", "--json", "--full"], {}, { env: {} });
     const { commands } = JSON.parse(r.out) as { commands: { name: string; scope: string; consent: string[]; inputSchema: { type: string } }[] };
     expect(commands.map((c) => c.name)).toEqual(allCommands().map((t) => commandOf(t.name)));
     expect(commands.find((c) => c.name === "manage-execution")).toMatchObject({

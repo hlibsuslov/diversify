@@ -25,15 +25,20 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify login                            sign in, in the panel or with an API key
   diversify <command> [--option value ...]   one command, for scripts and agents
 
+  diversify watch                            what the engine does now, step by step
+  diversify guide                            how an AI agent works with it (--skill: as a skill file)
+
   diversify status                           who you are, the trading mode, the vault
   diversify get-portfolio                    what you hold
   diversify emergency-stop --reason "..."    stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands                         all ${count} commands
+  diversify commands [words]                 all ${count} commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
   --json        the full result as JSON on stdout
+  --pick A,B.C  only these fields of the result, as JSON
+  --wait        follow the buy or the send the command starts to its end (--timeout 10m)
   --out FILE    save the result as JSON to a new file only you can read
   --args JSON   all arguments as one JSON object (or @file, or - for stdin)
   --dry-run     show the request and what would change; send nothing
@@ -89,13 +94,40 @@ const who = (t: Command): string => (t.owner?.ownerOnly ? "owner only: diversify
 /** `confirm: true` that a tool only accepts as true: the CLI's own consent stands for it. */
 export const isAutoConfirm = (f: Field): boolean => f.name === "confirm" && f.types.size === 1 && f.types.has("boolean");
 
+/** Commands about something: every word is in the name, the title or the description. */
+export function about(tools: readonly Command[], words: readonly string[]): Command[] {
+  const wanted = words.map((w) => w.toLowerCase().replaceAll("_", "-"));
+  const hit = (text: string) => wanted.every((w) => text.toLowerCase().includes(w));
+  const near = tools.filter((t) => hit(`${commandOf(t.name)} ${t.title}`));
+  return near.length > 0 ? near : tools.filter((t) => hit(`${commandOf(t.name)} ${t.title} ${t.description}`));
+}
+
 export function commandList(tools: readonly Command[]): string {
-  const width = Math.max(...tools.map((t) => t.name.length));
+  const width = Math.max(0, ...tools.map((t) => t.name.length));
   return tools.map((t) => `${commandOf(t.name).padEnd(width)}  ${(t.owner?.ownerOnly ? "owner" : t.scope).padEnd(7)}  ${t.title}`).join("\n") + "\n";
 }
 
 const schemaOf = (shape: Tool["inputSchema"], io: "input" | "output") =>
   z.toJSONSchema(io === "input" ? z.strictObject(shape) : z.object(shape), { io, unrepresentable: "any" });
+
+/** The registry in short, for an agent that has to read it: one command with its options takes a line. `help <command> --json` has the schemas. */
+export function commandsBrief(tools: readonly Command[]): Record<string, unknown> {
+  return {
+    commands: tools.map((t) => ({
+      name: commandOf(t.name),
+      title: t.title,
+      scope: t.owner?.ownerOnly ? "owner" : t.scope,
+      readOnly: t.annotations.readOnlyHint === true,
+      consent: consentLevels(t),
+      required: fieldsOf(t.inputSchema)
+        .filter((f) => f.required && !isAutoConfirm(f))
+        .map((f) => f.option),
+      optional: fieldsOf(t.inputSchema)
+        .filter((f) => !f.required)
+        .map((f) => f.option),
+    })),
+  };
+}
 
 /** The registry for a program: what to call, with what, which key it takes and whether it asks. */
 export function commandsJson(tools: readonly Command[]): Record<string, unknown> {
@@ -104,6 +136,7 @@ export function commandsJson(tools: readonly Command[]): Record<string, unknown>
       name: commandOf(t.name),
       tool: t.name,
       title: t.title,
+      description: t.description,
       scope: t.owner?.ownerOnly ? "owner" : t.scope,
       secrets: t.owner?.secrets ?? [],
       readOnly: t.annotations.readOnlyHint === true,

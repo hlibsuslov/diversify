@@ -88,9 +88,13 @@ export interface Theme {
   /** What the person typed, set apart in the transcript. */
   echo: Paint;
   colour: boolean;
+  /** 256 colours: enough for a light to run over a word. */
+  rich: boolean;
+  /** False: nothing moves (DIVERSIFY_REDUCED_MOTION). */
+  motion: boolean;
 }
 
-/** NO_COLOR (no-color.org) takes the colours away; bold and dim stay, they are not colours. */
+/** NO_COLOR (no-color.org) takes the colours away; bold and dim stay, they are not colours. DIVERSIFY_REDUCED_MOTION stops what moves. */
 export function theme(env: Record<string, string | undefined>): Theme {
   const style =
     (open: string, close: string): Paint =>
@@ -109,7 +113,33 @@ export function theme(env: Record<string, string | undefined>): Theme {
     warn: ink(221, 33),
     echo: colour && rich ? style("48;5;237", "49") : plain,
     colour,
+    rich: colour && rich,
+    motion: !env.DIVERSIFY_REDUCED_MOTION || env.DIVERSIFY_REDUCED_MOTION === "0",
   };
+}
+
+export const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/**
+ * Words with a light running over them. Only for what goes on this moment (a step, a request, a sign-in): what waits, is locked or
+ * stands by does not move.
+ */
+export function shimmer(t: Theme, text: string, ms: number): string {
+  if (!t.rich || !t.motion) return t.accent(text);
+  const [far, near, light] = [111, 153, 231];
+  const letters = graphemes(text);
+  // The light goes on past the end, so it comes and goes instead of blinking.
+  const at = Math.floor(ms / 60) % (letters.length + 16);
+  let out = "";
+  let ink = 0;
+  letters.forEach((g, i) => {
+    const d = Math.abs(i - at);
+    const now = d === 0 ? light : d <= 2 ? near : far;
+    if (now !== ink) out += `\x1b[38;5;${now}m`;
+    ink = now;
+    out += g;
+  });
+  return `${out}\x1b[39m`;
 }
 
 /** A frame with round corners around lines, `outer` columns wide. */

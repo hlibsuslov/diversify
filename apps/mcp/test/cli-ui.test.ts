@@ -9,6 +9,7 @@ import { newsOf } from "../src/cli/ui/news.ts";
 import { sourceOf, TYPED_IDS } from "../src/cli/ui/sources.ts";
 import { box, cut, safeLines, theme, width, wrap } from "../src/cli/ui/text.ts";
 import { fakeApi, overviewFixture } from "./helpers.ts";
+import { bought, buy, liveEngine, STRATEGY } from "./live-engine.ts";
 import { terminal } from "./terminal.ts";
 
 const PASSWORD = "canary-password-never-shown";
@@ -48,7 +49,14 @@ afterEach(async () => {
 /** The interactive mode in a terminal of its own, signed in unless `files` says otherwise. */
 async function app(
   routes: Routes = {},
-  over: { files?: Record<string, string>; env?: Record<string, string>; size?: [number, number]; fetch?: typeof fetch; read?: Record<string, string> } = {},
+  over: {
+    files?: Record<string, string>;
+    env?: Record<string, string>;
+    size?: [number, number];
+    fetch?: typeof fetch;
+    read?: Record<string, string>;
+    open?: { watch: string | null };
+  } = {},
 ) {
   const term = terminal(...(over.size ?? [90, 30]));
   const all: Record<string, string> = over.files ?? {
@@ -75,7 +83,8 @@ async function app(
     ...routes,
   });
   const io: CliIo = {
-    env: over.env ?? {},
+    // Nothing moves unless a test is about that.
+    env: { DIVERSIFY_REDUCED_MOTION: "1", ...over.env },
     out: () => {},
     err: () => {},
     outIsTerminal: true,
@@ -95,7 +104,7 @@ async function app(
     fetch: over.fetch ?? (fetchMock as unknown as typeof fetch),
   };
   let code: number | null = null;
-  const running = runInteractive(allCommands(), io, term.tty).then((c) => {
+  const running = runInteractive(allCommands(), io, term.tty, over.open).then((c) => {
     code = c;
   });
   leave.push(async () => {
@@ -254,22 +263,24 @@ describe("the interactive mode", () => {
     expect(a.writes()[0]!.body).toMatchObject({ walletId: "w1", asset: "native", amount: "500000000000000000", to: TO, confirm: true });
   });
   it("keys typed before a question about money do not answer it", async () => {
-    let answer: (r: Response) => void = () => {};
+    const answers: ((r: Response) => void)[] = [];
     const { fetchMock, calls } = fakeApi({ "GET /api/whoami": { body: who() } });
     let slow = false;
     const a = await app(
       {},
       {
         fetch: ((url: string | URL, init?: RequestInit) =>
-          slow && String(url).endsWith("/api/wallets") ? new Promise((r) => (answer = r)) : fetchMock(url, init)) as unknown as typeof fetch,
+          slow && String(url).endsWith("/api/wallets") ? new Promise((r) => answers.push(r)) : fetchMock(url, init)) as unknown as typeof fetch,
       },
     );
     slow = true;
     await a.enter(`/send --wallet-id w1 --asset native --amount 0.5 --to ${TO} --new-address --save-as Cold`);
     await a.key("1");
     await a.key("return");
-    answer(new Response(JSON.stringify([wallet])));
-    await a.settled();
+    for (let i = 0; i < 3; i++) {
+      for (const answer of answers.splice(0)) answer(new Response(JSON.stringify([wallet])));
+      await a.settled();
+    }
     await a.key("escape");
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
@@ -530,5 +541,94 @@ describe("what the review of the interactive mode found", () => {
     await a.enter("/exit");
     expect(a.code()).toBe(0);
     expect(Date.now() - from).toBeLessThan(500);
+  });
+});
+
+describe("watching in the interactive mode", () => {
+  const engine = (routes: Parameters<typeof liveEngine>[0] = {}) =>
+    liveEngine({
+      "GET /api/whoami": () => ({ body: who() }),
+      "GET /api/overview": () => ({ body: overviewFixture }),
+      "GET /api/wallets": () => ({ body: [wallet] }),
+      ...routes,
+    });
+  const until = async (a: Awaited<ReturnType<typeof app>>, text: string) => {
+    for (let i = 0; i < 400 && !a.window().includes(text); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(a.window()).toContain(text);
+  };
+  it("/watch shows a buy step by step, leaves it in the scrollback, and Esc leaves without stopping anything", async () => {
+    const e = engine();
+    const a = await app({}, { fetch: e.fetch });
+    await a.enter("/watch");
+    await until(a, "Nothing is being bought right now.");
+    e.batch("b1", [buy()]);
+    await until(a, "getting a quote");
+    e.step("x1", { status: "submitted" });
+    await until(a, "confirming");
+    e.step("x1", bought);
+    await until(a, "0.00037 mBTC");
+    await until(a, "Nothing is being bought right now.");
+    await a.key("escape");
+    expect(a.text()).toContain("0.00037 mBTC");
+    expect(a.window()).not.toContain("Esc leaves");
+    expect(e.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+  });
+  it("a command that starts a buy opens the screen by itself, and the prompt comes back when it is over", async () => {
+    const e: ReturnType<typeof liveEngine> = engine({
+      [`POST /api/strategies/${STRATEGY}/run-now`]: () => {
+        e.batch("b1", [buy()]);
+        return { body: { executions: 1 } };
+      },
+    });
+    const a = await app({}, { fetch: e.fetch });
+    await a.enter(`/run-strategy-now --strategy-id ${STRATEGY} --yes`);
+    await until(a, "getting a quote");
+    e.step("x1", { status: "failed", error: "No route" });
+    await until(a, "0 of 1 bought");
+    await until(a, "? for shortcuts");
+    expect(a.text()).toContain("No route");
+  });
+  it("says beside the prompt that something is under way", async () => {
+    const e = engine();
+    const a = await app({}, { fetch: e.fetch });
+    e.batch("b1", [buy()]);
+    await until(a, "1 under way: /watch");
+    e.step("x1", bought);
+    for (let i = 0; i < 100 && a.window().includes("under way"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(a.window()).not.toContain("under way");
+  });
+  it("diversify watch opens it at once and goes back to the shell", async () => {
+    const a = await app({}, { fetch: engine().fetch, open: { watch: "weekly mix" } });
+    await until(a, "Nothing is being bought right now.");
+    await a.key("escape");
+    await a.settled();
+    expect(a.code()).toBe(0);
+  });
+  it("nothing moves while a command is awaited", async () => {
+    const a = await app({}, { env: { DIVERSIFY_REDUCED_MOTION: "", TERM: "xterm-256color" }, fetch: engine().fetch });
+    await until(a, "? for shortcuts");
+    await a.settled();
+    const before = a.raw().length;
+    await new Promise((r) => setTimeout(r, 400));
+    expect(a.raw().length).toBe(before);
+  });
+});
+
+describe("answers and questions people can read", () => {
+  it("wallets are a table that fits the window", async () => {
+    const a = await app({}, { size: [70, 30] });
+    await a.enter("/list-wallets");
+    expect(a.window()).toMatch(/Wallet +Network +Address/);
+    expect(a.window()).toMatch(/Main +ethereum +0xaaaa/);
+  });
+  it("a wallet typed by its id is named, and the request itself waits behind d", async () => {
+    const a = await app({ "GET /api/address-book": { body: [] }, "POST /api/withdraw": { body: {} } });
+    await a.enter(`/send --wallet-id w1 --asset native --amount 0.5 --to ${TO} --new-address --save-as Cold`);
+    expect(a.window()).toContain("Main");
+    expect(a.window()).not.toContain("POST /api/withdraw");
+    await a.key("d");
+    expect(a.window()).toContain("POST /api/withdraw");
+    await a.key("escape");
+    expect(a.writes()).toEqual([]);
   });
 });

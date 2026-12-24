@@ -242,7 +242,7 @@ function allocationText(s: Strategy, baskets: readonly Basket[]): string {
   return `rotation every ${a.period} over ${a.basketIds.map(name).join(" > ")}${s.state.activeBasketId ? `, active ${name(s.state.activeBasketId)}` : ""}${s.state.nextBasketAt ? `, next switch ${s.state.nextBasketAt}` : ""}`;
 }
 
-function scheduleText(s: Strategy): string {
+export function scheduleText(s: Strategy): string {
   const sc = s.schedule;
   if (sc.mode === "per_deposit") return "buys on every deposit";
   if (sc.mode === "threshold") return `buys once the pot reaches ${usd(sc.minBatchUsd)}`;

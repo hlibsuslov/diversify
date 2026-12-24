@@ -81,6 +81,7 @@ const io: CliIo = {
     };
   },
   inIsTerminal: process.stdin.isTTY === true,
+  columns: process.stdout.columns,
   deviceName: deviceName(),
   wait: (ms) => sleep(ms),
   readFile: (path) => readFileSync(path, "utf8"),
@@ -99,14 +100,14 @@ const io: CliIo = {
 
 io.interactive =
   process.stdin.isTTY && process.stdout.isTTY && process.env.TERM !== "dumb"
-    ? async (commands) => {
+    ? async (commands, open) => {
         // Read only when used: a script's command stays quick.
         const [{ openTty }, { runInteractive }] = await Promise.all([import("./cli/ui/tty.ts"), import("./cli/ui/app.ts")]);
         const terminal = openTty(process.env)!;
         process.on("exit", terminal.close);
         for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(EXIT.interrupted));
         try {
-          return await runInteractive(commands, io, terminal.tty);
+          return await runInteractive(commands, io, terminal.tty, open);
         } finally {
           process.off("exit", terminal.close);
           terminal.close();

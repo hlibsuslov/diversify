@@ -8,6 +8,8 @@ export interface PanelLogin {
   userCode: string;
   /** The panel's page with the code filled in. */
   url: string;
+  /** Until when the code can be confirmed. */
+  expiresAt: string;
 }
 
 /**
@@ -42,7 +44,7 @@ export async function loginInPanel(o: {
       );
     throw error;
   }
-  o.show({ userCode: started.userCode, url: `${o.baseUrl}/settings/account#terminal=${started.userCode}` });
+  o.show({ userCode: started.userCode, url: `${o.baseUrl}/settings/account#terminal=${started.userCode}`, expiresAt: started.expiresAt });
   const until = Date.parse(started.expiresAt);
   let lost = false;
   while (Date.now() < until) {
