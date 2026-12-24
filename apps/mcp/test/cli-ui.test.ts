@@ -616,6 +616,31 @@ describe("what the review of the interactive mode found", () => {
     await a.key(row[1]!);
     expect(a.window()).toContain("◂ $500 ▸  as it is now");
   });
+  it("a schedule on several days is picked by the days' names, and what is missing is said before it is sent", async () => {
+    const now = { id: S1, name: "Weekly", chain: "ethereum", walletId: "w1", enabled: true, schedule: { mode: "per_deposit" } };
+    const a = await app({ "GET /api/strategies": { body: [now] }, [`GET /api/strategies/${S1}`]: { body: now } });
+    const pick = async (label: string) => {
+      const row = new RegExp(`(\\d)\\. ${label}`).exec(a.window());
+      expect(row, `${label} in\n${a.window()}`).not.toBeNull();
+      await a.key(row![1]!);
+    };
+    await a.enter("/edit-strategy weekly");
+    await a.type("schedule");
+    await a.key("return");
+    await pick("Calendar");
+    await pick("week");
+    await a.enter("09:00");
+    await pick("Done");
+    await pick("Continue");
+    expect(a.window()).toContain('Not complete yet: weekdays: every "week" needs weekdays');
+    await pick("Weekdays");
+    await pick("Thursday");
+    await pick("Monday");
+    expect(a.window()).toMatch(/Thursday +chosen/);
+    await pick("Done");
+    expect(a.window()).toContain("now Monday; Thursday");
+    expect(a.window()).not.toContain("Not complete");
+  });
   it("a slip offers the command it meant, without what was typed after it", async () => {
     const a = await app();
     await a.enter(`/unlok ${PASSWORD.slice(0, 6)}zzz`);

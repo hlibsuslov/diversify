@@ -1,3 +1,4 @@
+import { CALENDAR_FIELDS } from "./calendar-draft";
 import type { StrategyDraft } from "./strategy-draft";
 
 /**
@@ -15,7 +16,7 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
   name: ["name"],
   source: ["addressMode", "newChain", "walletId", "percent", "triggerMode", "triggerNative", "triggerTokens"],
   allocation: ["allocMode", "basketId", "rotationPeriod", "rotationBasketIds", "rotationAnchor"],
-  timing: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd", "minBatchUsd"],
+  timing: ["scheduleMode", "every", "atUtc", "weekday", ...CALENDAR_FIELDS, "thresholdUsd", "minBatchUsd"],
   stocks: ["pricingPolicy", "stockPremium", "stockLastClosePremium", "stockClosedMarket"],
   destination: ["destMode", "forwardTo", "forwardEvm", "forwardSolana", "delivery"],
   fee: ["feeLevel", "maxFeePct", "slippagePct"],
@@ -26,6 +27,7 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
     "every",
     "atUtc",
     "weekday",
+    ...CALENDAR_FIELDS,
     "thresholdUsd",
     "catchUpBps",
     "maxAssetsPerBuy",

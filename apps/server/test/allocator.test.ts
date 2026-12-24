@@ -4,8 +4,6 @@ import {
   batchesToTarget,
   foldAlternatives,
   holdingsInScope,
-  intervalDue,
-  nextIntervalRun,
   nextSplit,
   owedAfter,
   splitAmount,
@@ -660,22 +658,5 @@ describe("rotation", () => {
     const monthly = { ...rotation, period: "month" as const, anchor: "2026-01-15T00:00:00.000Z" };
     expect(activeBasket(monthly, new Date("2026-02-14T00:00:00Z")).basketId).toBe("ai");
     expect(activeBasket(monthly, new Date("2026-02-15T00:00:00Z")).basketId).toBe("memes");
-  });
-});
-
-describe("interval schedule", () => {
-  it("fires daily at the given UTC time", () => {
-    const s = { mode: "interval" as const, every: "day" as const, atUtc: "12:00", weekday: 1 };
-    expect(nextIntervalRun(s, new Date("2026-12-09T13:00:00Z")).toISOString()).toBe("2026-12-10T12:00:00.000Z");
-    expect(intervalDue(s, new Date("2026-12-09T11:00:00Z"), new Date("2026-12-09T12:00:01Z"))).toBe(true);
-    expect(intervalDue(s, new Date("2026-12-09T12:00:01Z"), new Date("2026-12-09T20:00:00Z"))).toBe(false);
-  });
-  it("fires weekly on the weekday", () => {
-    const s = { mode: "interval" as const, every: "week" as const, atUtc: "09:30", weekday: 1 };
-    expect(nextIntervalRun(s, new Date("2026-12-09T00:00:00Z")).toISOString()).toBe("2026-12-14T09:30:00.000Z"); // Monday
-  });
-  it("fires hourly at the given minute", () => {
-    const s = { mode: "interval" as const, every: "hour" as const, atUtc: "00:15", weekday: 1 };
-    expect(nextIntervalRun(s, new Date("2026-12-09T10:20:00Z")).toISOString()).toBe("2026-12-09T11:15:00.000Z");
   });
 });

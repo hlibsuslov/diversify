@@ -25,6 +25,7 @@ import {
   type EventEntry,
   type Execution,
   type BuyFee,
+  type CalendarSchedule,
   type GasStatus,
   type Overview,
   type PriceStatus,
@@ -246,8 +247,26 @@ export function scheduleText(s: Strategy): string {
   const sc = s.schedule;
   if (sc.mode === "per_deposit") return "buys on every deposit";
   if (sc.mode === "threshold") return `buys once the pot reaches ${usd(sc.minBatchUsd)}`;
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][sc.weekday] ?? "?";
-  return sc.every === "hour" ? "buys every hour" : `buys every ${sc.every === "week" ? weekday : "day"} at ${sc.atUtc} UTC`;
+  if (sc.mode === "calendar") return `buys ${calendarText(sc)}`;
+  return sc.every === "hour" ? "buys every hour" : `buys every ${sc.every === "week" ? weekdayName(sc.weekday) : "day"} at ${sc.atUtc} UTC`;
+}
+
+const weekdayName = (day: number): string => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day] ?? "?";
+
+/** "every 2 weeks on Mon, Thu at 09:00, 18:00 Europe/Kyiv (counted from 2027-01-04)". */
+function calendarText(sc: CalendarSchedule): string {
+  const n = sc.everyN ?? 1;
+  const every = n > 1 ? `every ${n} ${sc.every}s` : `every ${sc.every}`;
+  const monthDays = [...(sc.monthDays ?? [])].sort((a, b) => a - b).map((d) => (d === 31 ? "the last day" : `day ${d}`));
+  const days = sc.weekdays
+    ? ` on ${[...sc.weekdays]
+        .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+        .map(weekdayName)
+        .join(", ")}`
+    : monthDays.length
+      ? ` on ${monthDays.join(", ")}`
+      : "";
+  return `${every}${days} at ${[...sc.times].sort().join(", ")} ${sc.timeZone}${sc.anchorDate ? ` (counted from ${sc.anchorDate})` : ""}`;
 }
 
 const DELIVERY_WORDS = {
@@ -314,6 +333,9 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   return parts.join("; ");
 }
 
+/** The next times of a schedule with a clock, on a line of its own; nothing for one without. */
+export const nextRunsText = (s: Strategy): string => (s.state.nextRuns.length ? `\nNext times of the schedule: ${s.state.nextRuns.join(", ")}` : "");
+
 export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
   const st = s.state;
   const pot = st.pot.length
@@ -331,7 +353,8 @@ export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
         .join(", ")
     : "empty";
   const out = [`Pot: ${pot} (${usd(st.potUsd)})`];
-  if (st.nextRunAt) out.push(`Next scheduled run: ${st.nextRunAt}`);
+  if (st.nextRunAt) out.push(`Next scheduled run: ${st.nextRunAt}${st.nextRunAt <= new Date().toISOString() ? " (due: buys as soon as there is money)" : ""}`);
+  if (st.nextRuns.length) out.push(nextRunsText(s).trim());
   if (st.lastBatchAt) out.push(`Last batch: ${st.lastBatchAt}`);
   if (st.waitingReason) out.push(`Waiting: ${untrusted(st.waitingReason, 200)}`);
   if (st.stockWaits.length) out.push(`Stocks waiting: ${stockWaitsText(st.stockWaits)}`);

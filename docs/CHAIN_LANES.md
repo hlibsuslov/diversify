@@ -407,7 +407,7 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   destination lane, real or simulated). It first asks whether the money is needed yet. A strategy that spends deposits as they come
   (`per_deposit`) needs it now, so the sum goes on to the next step at once. A strategy on an interval doesn't: the destination lane
   can't spend before its next buy, so the money waits where it landed, grows with the next deposits, and goes on once that buy is
-  within `LANE_FUNDING_LEAD_MS` (30 minutes) or already due. The next buy is the scheduler's own (`nextRunOf`: the interval after the
+  within `LANE_FUNDING_LEAD_MS` (30 minutes) or already due. The next buy is the scheduler's own (`nextRunOf`: the first time of the schedule after the
   lane's last batch, or after the strategy was made if it never bought), and a lane that was never funded is due at once, since the
   money would be spent the moment it arrives. The lead covers what a transfer needs besides Relay's fill (1 to 12 s): the funder's
   tick, the source chain's confirmations (about 2.5 minutes on Ethereum), the monitor seeing the fill, and a few rounds of waiting
