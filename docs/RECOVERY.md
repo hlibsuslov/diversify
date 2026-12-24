@@ -21,7 +21,7 @@ Steps:
 
 1. Start a fresh instance with an empty data volume. Keep the old volume until you have checked the result.
 2. Sign in with your owner wallet and set a new master password.
-3. On the "Bot wallets" step choose **Import a phrase**, or later open Security and use **Restore from backup**.
+3. On the "Bot wallets" step choose **I already have one**, or later open Security and use **Restore from backup**.
 4. Check that the wallet addresses match the ones you had, then send funds on from the old addresses if needed.
 
 The phrase and the backup file restore wallets and keys. Strategies, address book entries and history are not part of

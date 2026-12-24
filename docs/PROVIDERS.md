@@ -10,7 +10,7 @@ signed or sent.
 |---|---|---|---|---|
 | xStocks (Solana) | yes (public API, no key) | yes (xStocks price, multiplier; Pyth with a key) | Jupiter Metis + `/swap/v2/order` | Jupiter Metis, checked by the swap guard; or the `/swap/v2/order` RFQ route when `venues.jupiterOrder` is on and it pays more (below) |
 | Ondo Stocks (Solana) | via the Jupiter token list | xStocks price of the same share where one exists | `/swap/v2/order` only (in market hours) | **yes, with `venues.jupiterOrder` on**: JupiterZ RFQ fills, checked by the order guard. Metis answers `TOKEN_NOT_TRADABLE` (live) |
-| Ondo Stocks (Ethereum, BNB) | no | no | Uniswap Trading API (key) | **only where a classic V2/V3 route exists** (`venues.uniswapApi` on, key set). Ondo's UniswapX routes are quoted, never executed (below) |
+| Ondo Stocks (Ethereum, BNB) | yes (Ondo's own token list) | xStocks price of the same share where one exists | on-chain pools, KyberSwap, Uniswap Trading API (key) | **only where a pool route exists**: the on-chain routers, KyberSwap (`venues.kyberswap` on) or a classic V2/V3 route (`venues.uniswapApi` on, key set). Ondo's UniswapX routes are quoted, never executed (below) |
 | Securitize, Superstate | no | no | no | **no**: holders must be allowlisted after KYC |
 | Dinari, Swarm | no | no | no | **no**: KYC |
 
@@ -132,7 +132,7 @@ UniswapX; Dinari's current chains; xStocks and Ondo API rate limits.
 
 ## How the Uniswap Trading API is executed (Ethereum, BNB Chain)
 
-Needs the key (`DIVERSIFY_UNISWAP_API_KEY` or the panel's, Settings > Providers) **and** the setting `venues.uniswapApi.enabled`
+Needs the key (`DIVERSIFY_UNISWAP_API_KEY` or the panel's, Settings › Connections) **and** the setting `venues.uniswapApi.enabled`
 (owner only; `minAdvantageBps` default 50). Without the key the venue does nothing; with the key and the setting off, Uniswap's price is
 still shown next to the on-chain quotes (`executable: false`) in tradability. A buy that pins a DEX, a vault wallet and a buy for direct
 delivery keep the on-chain routers.

@@ -105,8 +105,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   that queues the send and writes the `withdraw.apikey` audit row (kept apart from the other events, so a flood can't push it out). Every send notifies Telegram. Creating a `full` key and raising
   the limit need the master password (`withPassword` in `api/routes-admin.ts`, counted with every other password check), so a stolen session can do neither. Revoking a key cancels its
   unsigned sends, and the executor checks the key before every signature, so a swap after an approval or a transfer after a swap is not
-  signed for a revoked key; only what was already signed finishes. The limit covers sends alone: money a key puts into a strategy (`/fund`,
-  a one-time run) and trades are outside it. Such funding writes a `fund.apikey` row and notifies Telegram.
+  signed for a revoked key; only what was already signed finishes. The limit covers sends alone; the trades, conversions and funding a key
+  starts have a daily limit of their own (`engine/key-buys.ts`, $500 by default, all keys together). Such funding writes a `fund.apikey` row and notifies Telegram.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
@@ -147,10 +147,10 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `chains/evm/dexes.ts`) or Jupiter. Third-party market data is used for display, USD limits and checks that can
   only hold a buy back, never for amounts or `minOut`. One such check compares every quote with our own prices:
   an output worth less than the input minus the strategy's max price impact (plus the pools' fees and 1% for an on-chain quote) returns the money to the pot
-  (`independentPriceGuard`).
+  (`checkQuote` in `engine/buy-checks.ts`).
 - `minOut` is derived from the quote and the strategy's slippage and enforced on-chain by the swap; stale quotes are
   refused (EVM 60 s, Solana 30 s); EVM swaps carry a 5-minute deadline.
-- A quote whose price impact exceeds the strategy's limit, or a trade fee above twice the strategy's fee share,
+- A quote whose price impact exceeds the strategy's limit, or a network fee above its fee limit (`maxFeePct`, or the buy's share of the batch's fee budget),
   returns the money to the pot.
 - Every transaction is simulated immediately before signing; a revert stops it, and so does a simulated swap output
   below `minOut`.
