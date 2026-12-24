@@ -78,8 +78,6 @@
     "apps/server/src/api/routes-trading.ts r.post(\"/api/executions/:id/retry\", { schema: { params: IdParam, response: { 200": 28,
     "apps/server/src/api/routes-transfer-requests.ts checkTransfer": 29,
     "apps/server/src/api/routes-vaults.ts policies": 29,
-    "apps/server/src/api/strategy-rules.ts assertDeliveryFamilies": 27,
-    "apps/server/src/api/strategy-rules.ts validateStrategy": 39,
     "apps/server/src/api/strategy-view.ts laneStates": 30,
     "apps/server/src/chains/cctp/message.ts verifyBurnMessage": 26,
     "apps/server/src/chains/evm/kyber-guard.ts assertSafeKyberSwap": 30,

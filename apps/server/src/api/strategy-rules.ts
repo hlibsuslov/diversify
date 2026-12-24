@@ -41,8 +41,11 @@ export const usedBy = (app: App, basketId: string) =>
 /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
 export const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
 
+/** What a strategy asks to be saved as; without a wallet, the pool gives it one. */
+type StrategyDraft = Omit<StrategyInput, "walletId"> & { walletId?: string };
+
 /** The chain a strategy runs on: its wallet's, or, before it is given one, its basket's. */
-export function chainFor(app: App, input: Omit<StrategyInput, "walletId"> & { walletId?: string }): ChainKey {
+export function chainFor(app: App, input: StrategyDraft): ChainKey {
   if (input.walletId === undefined) {
     const id = input.allocation.mode === "basket" ? input.allocation.basketId : input.allocation.basketIds[0]!;
     const b = app.store.getBasket(id);
@@ -71,6 +74,21 @@ function assertWallet(app: App, walletId: string, existing?: StrategyRow): void 
     );
 }
 
+type Forward = Extract<StrategyInput["destination"], { mode: "forward" }>;
+
+/** The addresses kept for a chain family the strategy doesn't buy on: valid, and in the book on a chain this server runs. */
+function assertSpareFamilies(app: App, d: Forward, chains: ChainKey[]): void {
+  for (const family of ["evm", "solana"] as const) {
+    const address = d.family?.[family];
+    if (address === undefined || chains.some((c) => addressFamily(c) === family)) continue;
+    const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
+    const name = family === "solana" ? "Solana" : "an EVM chain";
+    if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
+    if (!running.some((c) => app.chains.get(c).isValidAddress(address))) throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
+    if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
+  }
+}
+
 /**
  * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
  * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
@@ -85,15 +103,7 @@ export function assertDeliveryFamilies(app: App, s: Pick<StrategyRow, "chain" | 
   const home = addressFamily(s.chain);
   if (home && d.family?.[home] !== undefined)
     throw new HttpError(400, "bad_destination", "The strategy's own address is `address`: `family` lists the other chain families only");
-  for (const family of ["evm", "solana"] as const) {
-    const address = d.family?.[family];
-    if (address === undefined || chains.some((c) => addressFamily(c) === family)) continue;
-    const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
-    const name = family === "solana" ? "Solana" : "an EVM chain";
-    if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
-    if (!running.some((c) => app.chains.get(c).isValidAddress(address))) throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
-    if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
-  }
+  assertSpareFamilies(app, d, chains);
   for (const chain of chains) {
     if (chain === s.chain) continue;
     const address = destinationOn(d, s.chain, chain);
@@ -119,10 +129,7 @@ export function assertDeliveryFamilies(app: App, s: Pick<StrategyRow, "chain" | 
   }
 }
 
-export function validateStrategy(app: App, input: Omit<StrategyInput, "walletId"> & { walletId?: string }, existing?: StrategyRow): ChainKey {
-  const chain = chainFor(app, input);
-  if (input.walletId !== undefined) assertWallet(app, input.walletId, existing);
-  const d = app.chains.get(chain);
+function assertBaskets(app: App, input: StrategyDraft, chain: ChainKey, existing?: StrategyRow): void {
   const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
   for (const id of basketIds) {
     const b = app.store.getBasket(id);
@@ -139,14 +146,9 @@ export function validateStrategy(app: App, input: Omit<StrategyInput, "walletId"
     if (!existing || !basketIdsOf(existing.allocation).includes(id))
       for (const i of b.items) for (const t of [i.token, ...(i.alternatives ?? [])]) assertNotLookalike(itemChain(i, b), t);
   }
-  for (const t of input.triggerAssets)
-    if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
-  if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
-    throw new HttpError(400, "bad_destination", "Invalid destination address");
-  if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);
-  assertDeliveryFamilies(app, { chain, allocation: input.allocation, destination: input.destination });
-  if (input.dex !== "auto" && !CHAINS[chain].dexes.includes(input.dex))
-    throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[chain].name}`);
+}
+
+function assertFeePolicy(input: Pick<StrategyInput, "feePolicy" | "maxFeePct" | "maxLegFeePct">): void {
   if (input.feePolicy === "hybrid" && input.maxLegFeePct === null)
     throw new HttpError(
       400,
@@ -161,8 +163,9 @@ export function validateStrategy(app: App, input: Omit<StrategyInput, "walletId"
       "maxLegFeePct is below maxFeePct: no buy could use the shared budget",
       "Set maxLegFeePct at or above maxFeePct.",
     );
-  if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
-    throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+}
+
+function assertPremiumLimit(input: Pick<StrategyInput, "pricingPolicy" | "stockRules">, existing?: StrategyRow): void {
   // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
   // A strategy saved before policies existed keeps saving as it is (an edit of its name must not fail on it): the check applies to new
   // strategies and to an edit that changes the policy or the premium limit.
@@ -177,6 +180,25 @@ export function validateStrategy(app: App, input: Omit<StrategyInput, "walletId"
       `The pricing policy ${policy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
       "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
     );
+}
+
+export function validateStrategy(app: App, input: StrategyDraft, existing?: StrategyRow): ChainKey {
+  const chain = chainFor(app, input);
+  if (input.walletId !== undefined) assertWallet(app, input.walletId, existing);
+  const d = app.chains.get(chain);
+  assertBaskets(app, input, chain, existing);
+  for (const t of input.triggerAssets)
+    if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
+  if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
+    throw new HttpError(400, "bad_destination", "Invalid destination address");
+  if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);
+  assertDeliveryFamilies(app, { chain, allocation: input.allocation, destination: input.destination });
+  if (input.dex !== "auto" && !CHAINS[chain].dexes.includes(input.dex))
+    throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[chain].name}`);
+  assertFeePolicy(input);
+  if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
+    throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+  assertPremiumLimit(input, existing);
   return chain;
 }
 
