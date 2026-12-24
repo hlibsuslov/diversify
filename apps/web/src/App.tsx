@@ -13,27 +13,28 @@ import { VaultGate } from "@/features/auth/vault-gate";
 import { SourcesProvider } from "@/features/settings/sources-provider";
 import { useSession } from "@/hooks/use-session";
 import { I18nProvider, useT } from "@/lib/i18n";
+import { pageFile } from "@/lib/page-file";
 import { queryClient } from "@/lib/query-client";
 import { ThemeProvider } from "@/lib/theme";
 import { LoadingRows } from "@/components/common/states";
 
-const HomePage = lazy(() => import("@/features/home/home-page"));
-const PortfolioPage = lazy(() => import("@/features/portfolio/portfolio-page"));
-const StrategyListPage = lazy(() => import("@/features/strategies/strategy-list-page"));
-const BasketsPage = lazy(() => import("@/features/baskets/baskets-page"));
-const TokensPage = lazy(() => import("@/features/tokens/tokens-page"));
-const WalletsPage = lazy(() => import("@/features/wallets/wallets-page"));
-const DestinationsPage = lazy(() => import("@/features/wallets/destinations-page"));
-const SecurityPage = lazy(() => import("@/features/wallets/security/security-page"));
-const ActivityPage = lazy(() => import("@/features/activity/activity-page"));
-const GeneralSection = lazy(() => import("@/features/settings/general-section"));
-const NotificationsSection = lazy(() => import("@/features/settings/notifications-section"));
-const IntegrationsSection = lazy(() => import("@/features/settings/integrations-section"));
-const AdvancedSection = lazy(() => import("@/features/settings/advanced-section"));
-const SourcesSection = lazy(() => import("@/features/settings/sources-section"));
-const ConnectionsSection = lazy(() => import("@/features/settings/connections-section"));
-const AccountSection = lazy(() => import("@/features/settings/account-section"));
-const HelpPage = lazy(() => import("@/features/help/help-page"));
+const HomePage = lazy(() => pageFile(() => import("@/features/home/home-page")));
+const PortfolioPage = lazy(() => pageFile(() => import("@/features/portfolio/portfolio-page")));
+const StrategyListPage = lazy(() => pageFile(() => import("@/features/strategies/strategy-list-page")));
+const BasketsPage = lazy(() => pageFile(() => import("@/features/baskets/baskets-page")));
+const TokensPage = lazy(() => pageFile(() => import("@/features/tokens/tokens-page")));
+const WalletsPage = lazy(() => pageFile(() => import("@/features/wallets/wallets-page")));
+const DestinationsPage = lazy(() => pageFile(() => import("@/features/wallets/destinations-page")));
+const SecurityPage = lazy(() => pageFile(() => import("@/features/wallets/security/security-page")));
+const ActivityPage = lazy(() => pageFile(() => import("@/features/activity/activity-page")));
+const GeneralSection = lazy(() => pageFile(() => import("@/features/settings/general-section")));
+const NotificationsSection = lazy(() => pageFile(() => import("@/features/settings/notifications-section")));
+const IntegrationsSection = lazy(() => pageFile(() => import("@/features/settings/integrations-section")));
+const AdvancedSection = lazy(() => pageFile(() => import("@/features/settings/advanced-section")));
+const SourcesSection = lazy(() => pageFile(() => import("@/features/settings/sources-section")));
+const ConnectionsSection = lazy(() => pageFile(() => import("@/features/settings/connections-section")));
+const AccountSection = lazy(() => pageFile(() => import("@/features/settings/account-section")));
+const HelpPage = lazy(() => pageFile(() => import("@/features/help/help-page")));
 
 function AppRoutes() {
   return (

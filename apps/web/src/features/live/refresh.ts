@@ -36,6 +36,8 @@ export const AFTER_GAP: readonly Stale[] = [
   { queryKey: qk.eventsAll },
   { queryKey: qk.books },
   { queryKey: qk.settings },
+  // A server that was started again may have come back with its vault locked.
+  { queryKey: qk.vault, exact: true },
 ];
 
 /** One round of refreshing covers this long: a buy says about 13 things in a few seconds, and a batch has several buys. */

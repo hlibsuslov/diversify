@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AFTER_EXECUTION, AFTER_GAP, createRefresher, REFRESH_EVERY_MS } from "@/features/live/refresh";
 import { keepStreamOpen, REOPEN_MAX_MS, REOPEN_MIN_MS } from "@/features/live/stream";
 import { qk } from "@/lib/query-keys";
-import { reloadOnce } from "@/lib/reload-once";
+import { reloadOnce } from "@/lib/page-file";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {

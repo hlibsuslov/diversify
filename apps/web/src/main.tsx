@@ -2,13 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@/index.css";
 import { App } from "@/App";
-import { hasUnsavedChanges } from "@/features/settings/leave-guard";
-import { reloadOnce } from "@/lib/reload-once";
-
-// A tab opened before an upgrade asks for a page's file that is gone: the new page has the new names.
-window.addEventListener("vite:preloadError", () => {
-  if (!hasUnsavedChanges() && reloadOnce(window.sessionStorage, Date.now())) window.location.reload();
-});
 
 async function start() {
   // Dev-only: VITE_MOCK=1 swaps the network for an in-memory API. The branch is
