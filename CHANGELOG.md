@@ -17,6 +17,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   trade, live mode, wallets, keys, the vault. Or sign in with an API key, which keeps its scope and never gets the owner's part.
 - `diversify watch`: every buy and send step by step, as it happens, and why it waits. A live screen in a terminal, which also opens by itself
   after a command that starts a buy; lines or `--jsonl` elsewhere. `--wait` follows what a command started and answers with what came of it.
+- Names instead of ids and short commands, in the shell too: `diversify run "Weekly mix"`, `diversify history 90d`, `--slippage 1.5` in percent.
+  `diversify completion bash|zsh|fish` completes commands, options and the names of your strategies with Tab.
+- In the interactive mode the rest of a line is offered in grey (Tab or → takes it), levels, percents and limits are set with ← →, an amount can
+  be a part of what the wallet holds, and a basket's weights are changed together on one screen.
 - `diversify guide` teaches an AI agent to run the engine from a shell (`--skill`: as a skill file). `commands <words>` finds a command, `--pick`
   keeps only the fields that are needed.
 - The brand's mascot on the first screen, while signing in and beside a buy: its face and hands show what the engine does, and it stands still when

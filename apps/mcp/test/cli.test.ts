@@ -13,7 +13,10 @@ import { commandOf, similar } from "../src/cli/names.ts";
 import { allCommands, runCli, type CliIo } from "../src/cli/run.ts";
 import { createTools } from "../src/tools.ts";
 import { defineTool, READ_ONLY, type Shape } from "../src/toolkit.ts";
-import { basketFixture, fakeApi, overviewFixture, strategyFixture, tool } from "./helpers.ts";
+import { basketFixture as basket, fakeApi, overviewFixture, strategyFixture, tool } from "./helpers.ts";
+
+/** With an id as the engine makes them: anything else is taken for a name and looked up. */
+const basketFixture = { ...basket, id: "5b1e0000-0000-4000-8000-0000000000b1" };
 
 const KEY = "acr_canary-key-that-must-never-be-printed";
 const whoami = (scope: "read" | "control" | "admin" | "full") => ({
@@ -139,19 +142,21 @@ describe("what the prototype got wrong (docs/design/cli.md)", () => {
   });
 
   it("7: a dry run and switching off ask nothing; switching on does", async () => {
-    const off = await cli(["set-strategy-enabled", "--strategy-id", "s1", "--no-enabled"], {
+    const off = await cli(["set-strategy-enabled", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051", "--no-enabled"], {
       "GET /api/whoami": whoami("control"),
-      "PATCH /api/strategies/s1": { body: strategyFixture() },
+      "PATCH /api/strategies/5b1e0000-0000-4000-8000-000000000051": { body: strategyFixture() },
     });
-    expect(off).toMatchObject({ code: 0, writes: ["PATCH /api/strategies/s1"] });
-    const on = await cli(["set-strategy-enabled", "--strategy-id", "s1", "--enabled"], { "GET /api/whoami": whoami("control") });
+    expect(off).toMatchObject({ code: 0, writes: ["PATCH /api/strategies/5b1e0000-0000-4000-8000-000000000051"] });
+    const on = await cli(["set-strategy-enabled", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051", "--enabled"], {
+      "GET /api/whoami": whoami("control"),
+    });
     expect(on).toMatchObject({ code: 3, calls: [] });
     expect(consentFor(tool("replan_strategy"), {})).toBe("none");
     expect(consentFor(tool("replan_strategy"), { dryRun: false })).toBe("confirm");
   });
 
   it("8: one consent is enough: the CLI fills in the tool's confirm", async () => {
-    const r = await cli(["run-strategy-now", "--strategy-id", "s1"]);
+    const r = await cli(["run-strategy-now", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051"]);
     expect(r).toMatchObject({ code: 3, calls: [] });
     expect(r.err).not.toContain("--confirm");
     const confirming = defineTool({
@@ -259,8 +264,8 @@ describe("consent", () => {
   it.each(writing.filter((t) => consentLevels(t).includes("spend")).map((t) => t.name))("%s asks before it spends; --yes is the consent", async (name) => {
     // Values the schema takes, so that only the consent stands between the command and the engine.
     const samples: Record<string, unknown> = {
-      run_strategy_now: { strategyId: "s1" },
-      fund_strategy: { strategyId: "s1", asset: "native", amount: "1" },
+      run_strategy_now: { strategyId: "5b1e0000-0000-4000-8000-000000000051" },
+      fund_strategy: { strategyId: "5b1e0000-0000-4000-8000-000000000051", asset: "native", amount: "1" },
       manage_execution: { executionId: "e1", action: "retry" },
       confirm_run: { runId: "r1", planHash: "a".repeat(64) },
       execute_run: { runId: "r1" },
@@ -276,7 +281,7 @@ describe("consent", () => {
       command,
       {
         "GET /api/whoami": { body: live },
-        "GET /api/strategies/s1": { body: strategyFixture() },
+        "GET /api/strategies/5b1e0000-0000-4000-8000-000000000051": { body: strategyFixture() },
         "GET /api/runs": { body: [{ id: "r1", state: "confirmed", amount: "25" }] },
       },
       { canAsk: true },
@@ -284,19 +289,24 @@ describe("consent", () => {
     expect(no).toMatchObject({ code: 3, writes: [] });
     expect(no.err).toContain("REAL MONEY");
     expect(
-      (await cli([...command, "--yes"], { "GET /api/whoami": whoami("full"), "GET /api/strategies/s1": { body: strategyFixture() } })).writes,
+      (
+        await cli([...command, "--yes"], {
+          "GET /api/whoami": whoami("full"),
+          "GET /api/strategies/5b1e0000-0000-4000-8000-000000000051": { body: strategyFixture() },
+        })
+      ).writes,
     ).toHaveLength(1);
   });
 
   const edit = {
     "GET /api/whoami": whoami("admin"),
     "GET /api/baskets": { body: [basketFixture] },
-    "PUT /api/baskets/b1": { body: { ...basketFixture, name: "Bluer" } },
+    "PUT /api/baskets/5b1e0000-0000-4000-8000-0000000000b1": { body: { ...basketFixture, name: "Bluer" } },
   };
-  const update = ["update-basket", "--basket-id", "b1", "--name", "Bluer"];
+  const update = ["update-basket", "--basket-id", "5b1e0000-0000-4000-8000-0000000000b1", "--name", "Bluer"];
   it("without a terminal: code 3 and no write; with --yes it goes", async () => {
     expect(await cli(update, edit)).toMatchObject({ code: 3, calls: [] });
-    expect(await cli([...update, "--yes"], edit)).toMatchObject({ code: 0, writes: ["PUT /api/baskets/b1"], asked: [] });
+    expect(await cli([...update, "--yes"], edit)).toMatchObject({ code: 0, writes: ["PUT /api/baskets/5b1e0000-0000-4000-8000-0000000000b1"], asked: [] });
   });
   it("in a terminal: shows what changes, then takes only yes", async () => {
     const answer = (text: string) => ({ canAsk: true, ask: async () => text });
@@ -304,7 +314,7 @@ describe("consent", () => {
     expect(no).toMatchObject({ code: 3, writes: [] });
     expect(no.err).toContain('name: "Blue chips" -> "Bluer"');
     expect(no.err).not.toContain("items:");
-    expect(await cli(update, edit, answer("yes"))).toMatchObject({ code: 0, writes: ["PUT /api/baskets/b1"] });
+    expect(await cli(update, edit, answer("yes"))).toMatchObject({ code: 0, writes: ["PUT /api/baskets/5b1e0000-0000-4000-8000-0000000000b1"] });
     expect(await cli([...update, "--no-input"], edit, answer("yes"))).toMatchObject({ code: 3, calls: [] });
   });
   it("--dry-run shows the request and sends nothing, for spending too", async () => {
@@ -312,18 +322,18 @@ describe("consent", () => {
     expect(r).toMatchObject({ code: 0, writes: [] });
     expect(JSON.parse(r.out)).toMatchObject({
       dryRun: true,
-      request: { method: "PUT", path: "/api/baskets/b1", changes: [{ field: "name", from: "Blue chips", to: "Bluer" }] },
+      request: { method: "PUT", path: "/api/baskets/5b1e0000-0000-4000-8000-0000000000b1", changes: [{ field: "name", from: "Blue chips", to: "Bluer" }] },
     });
     const run = await cli(["execute-run", "--run-id", "r1", "--dry-run"], {});
     expect(run).toMatchObject({ code: 0, writes: [] });
     expect(run.out).toContain("POST /api/runs/r1/execute");
   });
   it("a strategy is closed by its phrase alone, and by nothing else", async () => {
-    const close = ["close-strategy", "--strategy-id", "s1"];
+    const close = ["close-strategy", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051"];
     expect((await cli([...close, "--yes"])).code).toBe(3);
     expect((await cli([...close, "--confirm", "close"])).code).toBe(3);
     const r = await cli([...close, "--confirm", CLOSE_CONFIRMATION], { "GET /api/whoami": whoami("admin") });
-    expect(r.writes).toEqual(["POST /api/strategies/s1/close"]);
+    expect(r.writes).toEqual(["POST /api/strategies/5b1e0000-0000-4000-8000-000000000051/close"]);
   });
 });
 
@@ -336,14 +346,25 @@ describe("what the review of PR 1 found", () => {
   };
   it("a change whose answer was lost is 1; a stop may be repeated, so it is 75", async () => {
     const patch = { fetch: lost("PATCH") as unknown as typeof fetch };
-    const on = await cli(["set-strategy-enabled", "--strategy-id", "s1", "--enabled", "--yes", "--json"], {}, patch);
+    const on = await cli(["set-strategy-enabled", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051", "--enabled", "--yes", "--json"], {}, patch);
     expect(on.code).toBe(1);
     expect(JSON.parse(on.err).error).toMatchObject({ retryable: false, nextAction: expect.stringMatching(/may have gone through/) });
-    expect((await cli(["set-strategy-enabled", "--strategy-id", "s1", "--no-enabled"], {}, patch)).code).toBe(75);
+    expect((await cli(["set-strategy-enabled", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051", "--no-enabled"], {}, patch)).code).toBe(75);
     expect((await cli(["emergency-stop", "--reason", "x"], {}, { fetch: lost("POST") as unknown as typeof fetch })).code).toBe(75);
-    expect((await cli(["update-basket", "--basket-id", "b1", "--name", "N", "--yes"], {}, { fetch: lost("PUT") as unknown as typeof fetch })).code).toBe(1);
+    expect(
+      (
+        await cli(
+          ["update-basket", "--basket-id", "5b1e0000-0000-4000-8000-0000000000b1", "--name", "N", "--yes"],
+          {},
+          { fetch: lost("PUT") as unknown as typeof fetch },
+        )
+      ).code,
+    ).toBe(1);
     // Never connected: nothing happened, so it may be repeated.
-    expect((await cli(["update-basket", "--basket-id", "b1", "--name", "N", "--yes"], {}, { fetch: refused as typeof fetch })).code).toBe(75);
+    expect(
+      (await cli(["update-basket", "--basket-id", "5b1e0000-0000-4000-8000-0000000000b1", "--name", "N", "--yes"], {}, { fetch: refused as typeof fetch }))
+        .code,
+    ).toBe(75);
   });
   it("a broken key is code 4 before any request, and no part of it is shown", async () => {
     const r = await cli(["get-overview"], {}, { env: { DIVERSIFY_API_KEY: "acr_FIRST\nSECONDHALF" } });
@@ -363,8 +384,8 @@ describe("what the review of PR 1 found", () => {
     expect(JSON.parse((await cli([...ask, "--options", '["Yes, enable it","No"]'])).out).request.body.options).toEqual(["Yes, enable it", "No"]);
   });
   it("shows a field that an edit puts back to its default", async () => {
-    const r = await cli(["update-strategy", "--strategy-id", "s1", "--rebalance", "weights", "--dry-run"], {
-      "GET /api/strategies/s1": { body: strategyFixture() },
+    const r = await cli(["update-strategy", "--strategy-id", "5b1e0000-0000-4000-8000-000000000051", "--rebalance", "weights", "--dry-run"], {
+      "GET /api/strategies/5b1e0000-0000-4000-8000-000000000051": { body: strategyFixture() },
     });
     expect(r.out).toContain('rebalance: "drift" -> "weights"');
     expect(r.out).toContain("catchUpBps: 10000 -> the engine's default");

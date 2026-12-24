@@ -124,6 +124,16 @@ export async function decimalsOf(api: DiversifyClient, args: Record<string, unkn
   return held.find((b) => sameAddress(b.asset, String(args.asset)))?.decimals ?? null;
 }
 
+/** What a command takes its amount from: the asset chosen before, in the wallet chosen before. Null where it is not that wallet's. */
+export async function heldOf(api: DiversifyClient, command: Command, args: Record<string, unknown>): Promise<{ amount: bigint; decimals: number } | null> {
+  const field = HELD[command.name]?.[0];
+  const walletId = field === undefined || typeof args[field] !== "string" ? null : await walletOf(api, args);
+  if (walletId === null) return null;
+  const held = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
+  const found = held.find((b) => sameAddress(b.asset, String(args[field!])));
+  return found && found.decimals !== null ? { amount: BigInt(found.amount), decimals: found.decimals } : null;
+}
+
 /** Hex addresses are the same in any case; those of Solana are not. */
 export const sameAddress = (a: string, b: string): boolean => a === b || (a.startsWith("0x") && a.toLowerCase() === b.toLowerCase());
 
@@ -232,6 +242,17 @@ export const sourceOf = (command: Command, field: string): Load | null => {
   if (field === "to" && command.name === "withdraw") return recipients;
   return FIELDS[field] ?? null;
 };
+
+/** Lists of things people gave a name to. A buy, a run or a transfer has none: it goes by its id, or is picked. */
+const UNNAMED = new Set<Load>([executions, runs, bridges, requests, chains]);
+export const hasNames = (command: Command, field: string): boolean => {
+  const source = /(?:Id|^id)$/.test(field) && !(command.name === "end_session") ? sourceOf(command, field) : null;
+  return source !== null && !UNNAMED.has(source);
+};
+
+/** The names of the person's own wallets, baskets and strategies; what can't be read is left out. */
+export const ownNames = async (api: DiversifyClient): Promise<Choice[]> =>
+  (await Promise.all([wallets, baskets, strategies].map((load) => load(api, {}).catch(() => [])))).flat();
 
 /** Everything "@" can name. */
 export const mentions: Load = async (api, args) =>

@@ -1,8 +1,12 @@
-import { fieldsOf, type Field } from "../args.ts";
+import { fieldsOf, friendlyOf, type Field } from "../args.ts";
+import { isAutoConfirm } from "../help.ts";
 import { commandOf } from "../names.ts";
 import type { Command } from "../owner-commands.ts";
 import type { Who } from "../perform.ts";
 import { mayUse } from "../perform.ts";
+import { bareOf } from "../resolve.ts";
+import { sortWords, splitLine } from "../words.ts";
+import { SHORT } from "../short.ts";
 
 /** What the interactive mode does itself. */
 export type Own = "help" | "login" | "logout" | "status" | "clear" | "exit" | "news" | "watch";
@@ -26,31 +30,6 @@ const OWN: Entry[] = [
   { word: "news", title: "Show or hide what happens on the engine", own: "news" },
   { word: "clear", title: "Clear the screen", own: "clear" },
   { word: "exit", title: "Leave", own: "exit" },
-];
-
-/** Short names for people. The full names are the contract; these may change (docs/design/cli.md, "Two layers of names"). */
-const SHORT: [word: string, tool: string, title?: string, preset?: Record<string, unknown>][] = [
-  ["portfolio", "get_portfolio", "What you hold, what it cost, what it is worth"],
-  ["history", "get_portfolio_history", "Value over time, and what made the result"],
-  ["overview", "get_overview", "The engine at a glance"],
-  ["strategies", "list_strategies"],
-  ["baskets", "list_baskets"],
-  ["wallets", "list_wallets"],
-  ["deposits", "list_deposits"],
-  ["buys", "list_executions", "Recent buys and transfers"],
-  ["events", "list_events"],
-  ["problems", "get_error_report"],
-  ["market", "get_market_status"],
-  ["stop", "emergency_stop", "Stop buying now"],
-  ["resume", "resume_trading"],
-  ["unlock", "unlock_vault"],
-  ["lock", "lock_vault"],
-  ["send", "withdraw", "Send from a wallet to an address"],
-  ["swap", "trade", "Buy or swap now from a wallet"],
-  ["live", "set_trading_mode", "Switch to real trading", { mode: "live" }],
-  ["paper", "set_trading_mode", "Switch to test trading", { mode: "paper" }],
-  ["keys", "list_api_keys"],
-  ["sessions", "list_sessions"],
 ];
 
 /** The menu for whoever is signed in: what they may not do is left out. */
@@ -110,38 +89,10 @@ export const findEntry = (entries: readonly Entry[], typed: string): Entry | und
   return entries.find((e) => e.word === word) ?? entries.find((e) => e.command?.name === word);
 };
 
-export interface Word {
-  text: string;
-  start: number;
-  end: number;
-}
-
-/** Splits a line as a shell would: quotes and backslashes, nothing else. `open`: a quote was not closed. */
-export function splitLine(line: string): { words: Word[]; open: boolean } {
-  const words: Word[] = [];
-  let now: Word | null = null;
-  let quote = "";
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (quote) {
-      if (c === quote) quote = "";
-      else if (c === "\\" && quote === '"' && /["\\]/.test(line[i + 1] ?? "")) now!.text += line[++i];
-      else now!.text += c;
-    } else if (/\s/.test(c)) {
-      if (now) words.push({ ...now, end: i });
-      now = null;
-    } else {
-      now ??= { text: "", start: i, end: i };
-      if (c === '"' || c === "'") quote = c;
-      else if (c === "\\" && i + 1 < line.length) now.text += line[++i];
-      else now.text += c;
-    }
-  }
-  if (now) words.push({ ...now, end: line.length });
-  return { words, open: quote !== "" };
-}
-
 export const quoted = (value: string): string => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`);
+
+/** How a word without an option is best written: quotes only where the line would read it otherwise. */
+export const bareText = (name: string): string => (/^[\p{L}\p{N}_.+&%/:]+(?: [\p{L}\p{N}_.+&%/:][\p{L}\p{N}_.+&%/:-]*)*$/u.test(name) ? name : quoted(name));
 
 export interface Hint {
   /** Where the text it completes starts. */
@@ -152,8 +103,14 @@ export interface Hint {
   /** The field whose value is being typed; for a mention, none. */
   field?: Field | undefined;
   command?: Command | undefined;
+  /** The value stands alone, without its option: a name, which may have several words. */
+  bare?: boolean;
   typed: string;
 }
+
+/** Options as they are offered: the way a person would say them. */
+export const offered = (f: Field, command: Command): { option: string; percent: boolean } =>
+  friendlyOf(f, fieldsOf(command.inputSchema)) ?? { option: f.option, percent: false };
 
 /** What could be typed at the cursor. */
 export function hintAt(line: string, at: number, entries: readonly Entry[]): Hint | null {
@@ -167,18 +124,35 @@ export function hintAt(line: string, at: number, entries: readonly Entry[]): Hin
     return current.text.startsWith("/")
       ? { from: current.start, kind: "command", typed: current.text.slice(1), entries: match(entries, current.text.slice(1)) }
       : null;
-  const command = findEntry(entries, done[0]!.text)?.command;
+  const entry = findEntry(entries, done[0]!.text);
+  // /watch takes a strategy too, as get-strategy does.
+  const command = entry?.own === "watch" ? entries.find((e) => e.command?.name === "get_strategy")?.command : entry?.command;
   if (!command) return null;
   const fields = fieldsOf(command.inputSchema);
   const secrets = command.owner?.secrets ?? [];
   if (current.text.startsWith("@")) return { from: current.start, kind: "mention", typed: current.text.slice(1), command };
-  const before = fields.find((f) => f.option === done.at(-1)?.text);
+  const before = fields.find((f) => [f.option, friendlyOf(f, fields)?.option].includes(done.at(-1)?.text));
   if (before && !(before.types.size === 1 && before.types.has("boolean")))
     return { from: current.start, kind: "value", field: before, typed: current.text, command };
-  if (fresh || current.text.startsWith("-")) {
-    const used = new Set(done.map((w) => w.text));
-    const options = fields.filter((f) => !used.has(f.option) && !secrets.includes(f.name) && f.option.startsWith(current.text));
-    return { from: current.start, kind: "option", typed: current.text, options, command };
+  const { main } = bareOf(command);
+  const { used, bare } = sortWords(done.slice(1), fields);
+  const preset = Object.keys(entry?.preset ?? {});
+  const options = fields.filter(
+    (f) =>
+      !used.has(f.name) &&
+      !isAutoConfirm(f) &&
+      !(f === main && bare.length > 0) &&
+      !preset.includes(f.name) &&
+      !secrets.includes(f.name) &&
+      [f.option, offered(f, command).option].some((o) => o.startsWith(current.text)),
+  );
+  if (main && !used.has(main.name) && !current.text.startsWith("-") && (main.required || bare.length > 0 || !fresh)) {
+    const from = bare[0]?.start ?? current.start;
+    const typed = [...bare, ...(fresh ? [] : [current])].map((w) => w.text).join(" ") + (fresh && bare.length > 0 ? " " : "");
+    // Only the options when the name is there already: the prompt knows the names.
+    return { from, kind: "value", field: main, bare: true, typed, options: fresh && entry?.own !== "watch" ? options : [], command };
   }
+  if (entry?.own === "watch") return null;
+  if (fresh || current.text.startsWith("-")) return { from: current.start, kind: "option", typed: current.text, options, command };
   return null;
 }

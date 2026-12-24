@@ -15,7 +15,7 @@ export interface Widget<T> {
   mascot?: () => Mood | undefined;
 }
 /** Esc, and Ctrl+C as every program of a terminal reads it. */
-const leaves = (k: Key): boolean => k.name === "escape" || (k.ctrl && k.name === "c");
+export const leaves = (k: Key): boolean => k.name === "escape" || (k.ctrl && k.name === "c");
 export const done = <T>(value: T): { done: T } => ({ done: value });
 
 export interface Option<T> {
@@ -26,7 +26,7 @@ export interface Option<T> {
   agrees?: boolean;
 }
 
-interface Asked {
+export interface Asked {
   title: string;
   /** Said above the choice. Longer than the window, it scrolls (PgUp, PgDn). */
   body?: readonly string[] | undefined;
@@ -38,7 +38,7 @@ interface Asked {
 }
 
 /** The body of a question in the room there is, and whether its end was seen. */
-function reader(t: Theme, body: readonly string[]) {
+export function reader(t: Theme, body: readonly string[]) {
   let top = 0;
   let page = 1;
   let read = false;
@@ -69,7 +69,10 @@ function reader(t: Theme, body: readonly string[]) {
 }
 
 /** The frame every question is asked in. */
-function framed(
+/** Fewer rows than this are a low window. */
+export const LOW = 16;
+
+export function framed(
   t: Theme,
   q: Asked,
   body: ReturnType<typeof reader>,
@@ -82,7 +85,8 @@ function framed(
   const inner = outer - 4;
   const paint = q.tone === "warn" ? t.warn : t.accent;
   const { lines, cursor } = inside(inner);
-  const feet = wrap(foot, columns - 2).map((l) => `  ${t.dim(l)}`);
+  // In a low window what is asked needs the rows more than the keys do.
+  const feet = (rows < LOW ? [cut(foot, columns - 2)] : wrap(foot, columns - 2)).map((l) => `  ${t.dim(l)}`);
   const fixed = (q.fixed ?? []).flatMap((l) => wrap(l, inner).map((x) => (l.startsWith(REAL) ? t.bad(t.bold(x)) : x)));
   const under = [...(fixed.length > 0 ? ["", ...fixed] : []), ""];
   // The screen shows one line less than the window has; the frame takes two.
@@ -119,7 +123,7 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
         (inner) => {
           const options = shown();
           at = Math.min(at, Math.max(0, options.length - 1));
-          const most = Math.max(3, Math.min(10, rows - 12));
+          const most = Math.max(rows < LOW ? 2 : 3, Math.min(10, rows - 12));
           const from = Math.max(0, Math.min(at - most + 2, options.length - most));
           const names = Math.min(Math.floor(inner / 2), Math.max(0, ...options.map((o) => width(o.label))) + 2);
           const lines = options.slice(from, from + most).flatMap((o, i) => {
@@ -164,10 +168,19 @@ export function choice<T>(t: Theme, q: Asked & { options: readonly Option<T>[]; 
 /** A line to type. `check` says what is wrong with it, or null. Secrets are shown as dots and never as what they are. */
 export function question(
   t: Theme,
-  q: Asked & { hint?: string | undefined; secret?: boolean; start?: string; check?: ((text: string) => string | null) | undefined },
+  q: Asked & {
+    hint?: string | undefined;
+    secret?: boolean;
+    start?: string;
+    check?: ((text: string) => string | null) | undefined;
+    /** Answers offered beside typing one: ← and → put them on the line, where they can be read and changed. */
+    picks?: readonly { label: string; text: string }[] | undefined;
+  },
 ): Widget<string | null> {
   let line: Line = lineOf(q.start ?? "");
   let wrong: string | null = null;
+  let picked = -1;
+  const picks = q.picks ?? [];
   const body = reader(t, q.body ?? []);
   return {
     ahead: q.tone !== "warn",
@@ -184,10 +197,15 @@ export function question(
           const { rows: typed, row, col } = layout(shown, inner - 2);
           const lines = typed.map((r, i) => `${i === 0 ? t.accent("❯ ") : "  "}${r}`);
           if (line.text === "" && q.hint) lines[0] = `${t.accent("❯ ")}${t.dim(cut(q.hint, inner - 2))}`;
+          if (picks.length > 0)
+            lines.push(
+              "",
+              cut(picks.map((p, i) => (i === picked && line.text === p.text ? t.accent(t.bold(`[${p.label}]`)) : t.dim(` ${p.label} `))).join(" "), inner),
+            );
           if (wrong) lines.push("", ...wrap(wrong, inner).map(t.bad));
           return { lines, cursor: { row, col: col + 2 } };
         },
-        `Enter to confirm · Esc to go back${q.secret ? " · not shown and not kept" : ""}`,
+        `${picks.length > 0 ? "←→ to pick a part, or type · " : ""}Enter to confirm · Esc to go back${q.secret ? " · not shown and not kept" : ""}`,
         columns,
         rows,
       ),
@@ -202,6 +220,14 @@ export function question(
         return wrong ? undefined : done(line.text);
       }
       if (body.key(k)) return undefined;
+      // Once something else was typed the arrows move in it.
+      if (picks.length > 0 && (k.name === "left" || k.name === "right") && !k.ctrl && !k.meta && (line.text === "" || line.text === picks[picked]?.text)) {
+        picked =
+          line.text === "" ? (k.name === "right" ? 0 : picks.length - 1) : Math.max(0, Math.min(picks.length - 1, picked + (k.name === "right" ? 1 : -1)));
+        line = lineOf(picks[picked]!.text);
+        wrong = null;
+        return undefined;
+      }
       const next = edit(line, k);
       if (next) {
         // A pasted secret often ends with the line break it was copied with.

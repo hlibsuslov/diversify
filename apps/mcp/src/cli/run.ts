@@ -6,11 +6,14 @@ import { createToolContext, createTools } from "../tools.ts";
 import { ToolError } from "../toolkit.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources } from "./args.ts";
+import { answerShell, completionScript, COMPLETION_HELP } from "./completion.ts";
 import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
 import { about, commandHelp, commandList, commandsBrief, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { loginInPanel, loginWithKey } from "./login.ts";
-import { commandOf, findTool, suggestion } from "./names.ts";
+import { commandOf, findTool, optionOf, suggestion } from "./names.ts";
+import { bareOf, resolveNames } from "./resolve.ts";
+import { SHORT } from "./short.ts";
 import { apiCommand, ownerCommands, type Command } from "./owner-commands.ts";
 import { askWho, isOwner, perform, previewOf, type Person, type Question, type ToolResult, type Who } from "./perform.ts";
 import { gravity, phraseFor } from "./consent.ts";
@@ -67,7 +70,7 @@ const LOGIN_HELP = `login: sign this terminal in
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
-const OWN_COMMANDS = ["login", "logout", "status", "watch", "guide", "help", "commands", "version"];
+const OWN_COMMANDS = ["login", "logout", "status", "watch", "guide", "help", "commands", "completion", "version"];
 
 export const allCommands = (): Command[] => [...createTools(), ...ownerCommands(), apiCommand()];
 
@@ -104,6 +107,7 @@ function offlineCommand(name: string, words: readonly string[], tools: Command[]
     else io.out(commandList(found));
   } else if (rest[0] === "login") io.out(LOGIN_HELP);
   else if (rest[0] === "watch") io.out(WATCH_HELP);
+  else if (rest[0] === "completion") io.out(COMPLETION_HELP);
   else if (flags.includes("--json") && rest[0] !== undefined && !OWN_COMMANDS.includes(rest[0]))
     printJson(io, (commandsJson([known(rest[0], tools)]).commands as unknown[])[0]);
   else if (rest[0] === undefined || OWN_COMMANDS.includes(rest[0])) io.out(mainHelp(tools.length));
@@ -111,10 +115,11 @@ function offlineCommand(name: string, words: readonly string[], tools: Command[]
   return EXIT.ok;
 }
 
+const shortOf = (typed: string) => SHORT.find(([word]) => word === typed);
 function known(typed: string, tools: Command[]): Command {
-  const tool = findTool(tools, typed);
+  const tool = findTool(tools, typed) ?? findTool(tools, shortOf(typed)?.[1] ?? "");
   if (tool) return tool;
-  const names = [...tools.map((t) => commandOf(t.name)), ...OWN_COMMANDS];
+  const names = [...SHORT.map(([word]) => word), ...tools.map((t) => commandOf(t.name)), ...OWN_COMMANDS];
   // What was typed is not repeated: it may be a key pasted in the wrong place.
   throw usageError(`No such command.${suggestion(typed, names)}`, "diversify commands lists them all.");
 }
@@ -241,6 +246,13 @@ async function watch(words: readonly string[], io: CliIo, tools: Command[]): Pro
   });
 }
 
+/** What a short name stands for (`off` is `--enabled false`) can't be typed otherwise: that would be another command. */
+export function withPreset(typed: Record<string, unknown>, preset: Record<string, unknown>): Record<string, unknown> {
+  const other = Object.keys(preset).find((k) => typed[k] !== undefined && typed[k] !== preset[k]);
+  if (other) throw usageError(`This short command sets --${optionOf(other)} itself.`, "Use the full command to set it otherwise.");
+  return { ...typed, ...preset };
+}
+
 /** What a change means, before it is agreed to. */
 export const questionText = (q: Question): string => [q.write ? writeText(q.write) : commandOf(q.command.name), ...gravity(q)].join("\n");
 
@@ -253,9 +265,14 @@ export function apiWords(words: readonly string[]): string[] {
   return [...(method ? ["--method", method.toUpperCase()] : []), ...(path ? ["--path", path] : []), ...words.slice(i)];
 }
 
-async function runTool(tool: Command, words: readonly string[], io: CliIo, onJson: () => void): Promise<number> {
+async function runTool(tool: Command, words: readonly string[], io: CliIo, onJson: () => void, preset: Record<string, unknown> = {}): Promise<number> {
   const secrets = tool.owner?.secrets ?? [];
-  const { flags, args } = await parseArgs(tool.name === "api" ? apiWords(words) : words, tool.inputSchema, io, { secrets, files: tool.owner?.files ?? [] });
+  const { flags, args: typed } = await parseArgs(tool.name === "api" ? apiWords(words) : words, tool.inputSchema, io, {
+    secrets,
+    files: tool.owner?.files ?? [],
+    bare: bareOf(tool),
+  });
+  const args = withPreset(typed, preset);
   if (flags.json) onJson();
   if (flags.help) {
     io.out(commandHelp(tool, flags.full));
@@ -263,6 +280,10 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
   }
   if (flags.full) throw usageError("--full goes with help.");
   if (flags.dryRun && tool.annotations.readOnlyHint) throw usageError("--dry-run is for commands that change something; this one only reads.");
+  let found: Credentials | null = null;
+  // Warned of once, however often it is asked for.
+  const credentials = () => (found ??= credentialsOf(io));
+  const names = await resolveNames(tool, args, () => createClient(credentials(), io.fetch));
   prepareArgs(tool, args);
   const waits = flags.wait ? startedBy(tool, args) : null;
   if (flags.wait && !waits) throw cannotWait(commandOf(tool.name));
@@ -273,7 +294,7 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     pickPaths(flags.pick);
   }
 
-  const c = credentialsOf(io);
+  const c = credentials();
   if (flags.dryRun) {
     const write = await previewOf(tool, args, createClient(c, io.fetch));
     if (flags.json) printJson(io, { dryRun: true, request: write });
@@ -286,6 +307,8 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
       const { whatIsApproved } = await import("./ui/sources.ts");
       const about = await whatIsApproved(createClient(c, io.fetch), tool, args);
       if (about) io.err(`${about}\n`);
+      // Agreed to by name: an id says nothing to a person.
+      for (const [field, name] of Object.entries(names)) io.err(`${optionOf(field.replace(/Id$/, "")).replaceAll("-", " ")}: ${name}\n`);
       io.err(`${questionText(q)}\n`);
       const answer = (await io.ask(q.phrase ? `Do it? Type: ${q.phrase}\n> ` : "Do it? Type yes: ")).trim();
       const yes = q.phrase ? answer === q.phrase : answer.toLowerCase() === "yes";
@@ -466,14 +489,29 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     if (first === "status") return await status(rest, io);
     if (first === "watch") return await watch(rest, io, tools);
+    if (first === "__complete") {
+      await answerShell(rest, tools, io);
+      return EXIT.ok;
+    }
+    if (first === "completion") {
+      io.out(completionScript(rest));
+      return EXIT.ok;
+    }
     if (OWN_COMMANDS.includes(first)) return offlineCommand(first, rest, tools, io);
     if (first.startsWith("-")) {
       const option = first.split("=")[0]!;
       throw usageError(GLOBAL_OPTIONS.includes(option) ? `The command comes first: diversify <command> ${option}.` : `Unknown option ${option}.`);
     }
-    return await runTool(known(first, tools), rest, io, () => {
-      json = true;
-    });
+    const preset = findTool(tools, first) ? undefined : shortOf(first)?.[3];
+    return await runTool(
+      known(first, tools),
+      rest,
+      io,
+      () => {
+        json = true;
+      },
+      preset,
+    );
   } catch (error) {
     const known = asCliError(error);
     if (json) io.err(`${jsonText({ error: known.info })}\n`);

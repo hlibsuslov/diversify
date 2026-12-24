@@ -10,13 +10,15 @@ import { resolveCredentials, type Credentials } from "../credentials.ts";
 import { EXIT, jsonText, usageError } from "../exit.ts";
 import { commandHelp } from "../help.ts";
 import { loginInPanel, loginWithKey } from "../login.ts";
-import { commandOf, suggestion } from "../names.ts";
+import { commandOf, similar, suggestion } from "../names.ts";
+import { bareOf, namesFor, namesKey, resolveNames, unresolved } from "../resolve.ts";
 import type { Command } from "../owner-commands.ts";
 import { askWho, perform, previewOf, type Person, type ToolResult } from "../perform.ts";
 import { pick } from "../output.ts";
 import { writeText } from "../preview.ts";
-import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, type CliIo, type NewFile } from "../run.ts";
-import { entriesFor, findEntry, splitLine, type Entry, type Hint, type Own } from "./catalogue.ts";
+import { apiWords, asCliError, logout, openNew, prepareArgs, rightsText, textOf, withPreset, type CliIo, type NewFile } from "../run.ts";
+import { entriesFor, findEntry, type Entry, type Hint, type Own } from "./catalogue.ts";
+import { splitLine } from "../words.ts";
 import { complete, GaveUp, type Asker } from "./form.ts";
 import { listen } from "../stream.ts";
 import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type Target } from "../live.ts";
@@ -28,7 +30,7 @@ import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
 import { Screen, type Key, type Tty, type View } from "./screen.ts";
 import { mentions, sourceOf, whatIsApproved, type Choice } from "./sources.ts";
-import { safeLines, SPIN, theme, wrap, type Theme } from "./text.ts";
+import { safeLines, SPIN, theme, width, wrap, type Theme } from "./text.ts";
 import { choice, pager, question, spinner, type Widget } from "./widgets.ts";
 import {
   consentBody,
@@ -101,6 +103,9 @@ class App {
   #greet = false;
   /** Transactions the stream told of that are not over: counted beside the prompt. */
   readonly #underWay = new Set<string>();
+  /** The line offered next, when the last command left one. */
+  #next: string | null = null;
+  #looked = 0;
   /** What the live screen up now tells of. */
   #watching: Target | null = null;
   #following: AbortController | null = null;
@@ -736,10 +741,12 @@ class App {
       entries: () => this.#entries,
       history: this.#typed,
       names: (hint: Hint, line: string) => this.#namesFor(hint, line),
-      status: () => {
+      suggest: this.#suggested(),
+      status: (columns: number) => {
         const n = this.#underWay.size;
         const spin = this.#t.motion ? SPIN[Math.floor(Date.now() / 80) % SPIN.length] : "◌";
-        return `${n > 0 ? `${this.#t.accent(`${spin} ${n} under way: /watch`)}  ` : ""}${statusText(this.#t, this.#state)}`;
+        const going = n > 0 ? `${this.#t.accent(`${spin} ${n} under way${columns < 60 ? "" : ": /watch"}`)}  ` : "";
+        return going + statusText(this.#t, this.#state, columns - width(going));
       },
       plan: () => this.#plan,
       togglePlan: () => {
@@ -761,15 +768,29 @@ class App {
     };
   }
 
+  /** What is likely wanted next: what the last command asks for, else what waits, else something to look at. Nothing that asks for money. */
+  #suggested(): string {
+    const next = this.#next;
+    this.#next = null;
+    if (next) return next;
+    const { who } = this.#state;
+    if (!who) return "/login";
+    if (who.kind === "owner" && !who.vaultUnlocked) return "/unlock";
+    if (this.#underWay.size > 0) return "/watch";
+    if (this.#sum?.strategies === 0) return "/new-basket";
+    const looks = ["/portfolio", "/watch", "/history", "/strategies", "/buys"];
+    return looks[this.#looked++ % looks.length]!;
+  }
+
   #namesFor(hint: Hint, line: string): Choice[] | null {
-    const load = hint.kind === "mention" ? mentions : hint.field && hint.command ? sourceOf(hint.command, hint.field.name) : null;
-    if (!load) return [];
-    const wallet = /--wallet-id[ =](\S+)/.exec(line)?.[1];
-    const key = `${hint.kind === "mention" ? "@" : `${hint.command!.name} ${hint.field!.name}`} ${wallet ?? ""}`;
+    const { command, field } = hint;
+    const mention = hint.kind === "mention";
+    if (!mention && !(command && field && sourceOf(command, field.name))) return [];
+    const key = mention ? "@" : namesKey(command!, field!.name, line);
     const known = this.#names.get(key);
     if (known && (known.found === null || Date.now() - known.at < 15_000)) return known.found;
     this.#names.set(key, { at: Date.now(), found: null });
-    load(this.#api, { walletId: wallet })
+    (mention ? mentions(this.#api, {}) : namesFor(this.#api, command!, field!.name, line))
       .catch(() => [])
       .then((found) => {
         this.#names.set(key, { at: Date.now(), found });
@@ -789,7 +810,12 @@ class App {
       const { words, open } = splitLine(text);
       if (open) throw usageError("A quote is not closed.");
       const entry = findEntry(this.#entries, words[0]!.text) ?? findEntry(entriesFor(this.#commands, null), words[0]!.text);
-      if (!entry)
+      if (!entry) {
+        const [close] = similar(
+          words[0]!.text.replace(/^\//, ""),
+          this.#entries.map((e) => e.word),
+        );
+        if (close) this.#next = [`/${close}`, text.slice(words[0]!.end).trim()].filter(Boolean).join(" ");
         throw usageError(
           `No such command.${suggestion(
             words[0]!.text.replace(/^\//, ""),
@@ -798,12 +824,12 @@ class App {
           )}`,
           "Type / to see them all.",
         );
+      }
       title = entry.title;
       const args = words.slice(1).map((w) => w.text);
       if (entry.own === "watch") {
         this.#remember(text, true);
-        if (args.length > 1) throw usageError("/watch takes one strategy or id.");
-        await this.#watch(args[0] ?? null);
+        await this.#watch(args.length > 0 ? args.join(" ") : null);
         return undefined;
       }
       if (entry.own) {
@@ -812,6 +838,7 @@ class App {
         return await this.#own(entry.own);
       }
       await this.#command(entry.command!, args, entry.preset ?? {}, text);
+      this.#next = (this.#plan ? null : NEXT[entry.command!.name]) ?? null;
     } catch (error) {
       if (error instanceof GaveUp) this.#say(this.#t.dim("  ⎿  Nothing was changed."));
       else await this.#troubled(title, error);
@@ -822,19 +849,22 @@ class App {
   async #command(command: Command, words: string[], preset: Record<string, unknown>, line: string): Promise<void> {
     const t = this.#t;
     const secrets = command.owner?.secrets ?? [];
-    const { flags, args: typed } = await parseArgs(
+    const { flags, args: read } = await parseArgs(
       command.name === "api" ? apiWords(words) : words,
       command.inputSchema,
       { readFile: this.#io.readFile, readStdin: () => Promise.reject(usageError("There is no stdin here: use @file, or type it when asked.")) },
-      { secrets, files: command.owner?.files ?? [] },
+      { secrets, files: command.owner?.files ?? [], bare: bareOf(command) },
     );
+    const typed = withPreset(read, preset);
+    if (!flags.help && unresolved(command, typed).length > 0)
+      await this.#busy("Reading", () => resolveNames(command, typed, () => this.#api), undefined, undefined, true);
     // Only a line the reader accepted is kept: a key pasted in the wrong place never is. A body may hold anything, an RPC address its provider's key.
     if (command.name !== "api" && command.name !== "update_sources") this.#remember(line, true);
     if (flags.help) {
       this.#answer(t.accent, commandOf(command.name), wrap(commandHelp(command, flags.full).trimEnd(), this.#room));
       return;
     }
-    const { args, names, detail } = await complete(this.#asker, command, { ...typed, ...preset });
+    const { args, names, detail } = await complete(this.#asker, command, typed);
     prepareArgs(command, args);
     // What starts something is followed here in any case.
     if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
@@ -1121,6 +1151,18 @@ class App {
     }
   }
 }
+
+/** What usually comes after a command. */
+const NEXT: Record<string, string> = {
+  create_basket: "/new-strategy",
+  create_strategy: "/on",
+  set_strategy_enabled: "/watch",
+  run_strategy_now: "/portfolio",
+  get_portfolio: "/history",
+  list_strategies: "/ready",
+  list_executions: "/problems",
+  emergency_stop: "/problems",
+};
 
 /** The command started nothing, so there is nothing to follow. */
 class Idle extends Error {}

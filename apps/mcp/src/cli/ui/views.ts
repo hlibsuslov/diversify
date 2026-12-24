@@ -24,10 +24,21 @@ export function modeText(t: Theme, who: Who): string {
   return who.tradingMode === "live" ? t.bad(t.bold("LIVE")) : t.good("TEST");
 }
 
-export function statusText(t: Theme, s: State): string {
-  if (!s.who) return t.dim(`${s.problem ?? "not connected"} · ${host(s.url)}`);
-  const parts = [s.who.vaultUnlocked ? "vault open" : "vault locked", s.who.kind === "owner" ? "owner" : `${s.who.scope} key`, host(s.url)];
-  return `${modeText(t, s.who)}${t.dim(` · ${parts.join(" · ")}`)}`;
+/** Mode first, then what fits: the address goes first, then who it is; the mode and a locked vault stay. */
+export function statusText(t: Theme, s: State, columns = 200): string {
+  const said = (parts: string[]) => {
+    while (parts.length > 1 && width(parts.join(" · ")) > columns) parts.pop();
+    return parts;
+  };
+  if (!s.who) return t.dim(cut(said([s.problem ?? "not connected", host(s.url)]).join(" · "), columns));
+  const mode = modeText(t, s.who);
+  const [, ...rest] = said([
+    " ".repeat(width(mode)),
+    s.who.vaultUnlocked ? "vault open" : "vault locked",
+    s.who.kind === "owner" ? "owner" : `${s.who.scope} key`,
+    host(s.url),
+  ]);
+  return `${mode}${rest.length > 0 ? t.dim(` · ${rest.join(" · ")}`) : ""}`;
 }
 
 export interface Summary {
@@ -221,7 +232,7 @@ export const requestLines = (q: Question): string[] =>
 export const SHORTCUTS: [string, string][] = [
   ["/", "commands"],
   ["@", "a strategy, basket or wallet"],
-  ["tab", "complete"],
+  ["tab, →", "take what is offered"],
   ["shift + tab", "plan mode: send nothing"],
   ["ctrl + o", "the last answer in full"],
   ["pgdn, pgup", "the rest of a long question"],

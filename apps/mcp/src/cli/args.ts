@@ -91,8 +91,12 @@ function wordsOf(s: JsonSchema): string[] {
   );
 }
 
-export function fieldsOf(shape: Shape): Field[] {
-  return Object.entries(shape).map(([name, schema]) => {
+/** Read once for each command: the prompt asks at every key, and a big schema takes long enough to be felt. */
+const read = new WeakMap<Shape, readonly Field[]>();
+export function fieldsOf(shape: Shape): readonly Field[] {
+  const known = read.get(shape);
+  if (known) return known;
+  const fields = Object.entries(shape).map(([name, schema]) => {
     const json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as JsonSchema;
     const types = typesOf(json);
     const entries = json.items ? typesOf(json.items) : null;
@@ -106,6 +110,8 @@ export function fieldsOf(shape: Shape): Field[] {
       entries: entries && entries.size > 0 && !entries.has("object") && !entries.has("array") ? entries : null,
     };
   });
+  read.set(shape, fields);
+  return fields;
 }
 
 const isStructured = (f: Field) => f.types.size === 0 || f.types.has("object") || (f.types.has("array") && !f.entries);
@@ -132,6 +138,25 @@ export interface ParsedArgs {
   flags: GlobalFlags;
   args: Record<string, unknown>;
 }
+
+/** What a word without an option may stand for. */
+export interface Bare {
+  /** The field that takes it as a name, of several words if need be. */
+  main: Field | null;
+  /** Fields of which it may be one of the words they list. */
+  listed: readonly Field[];
+}
+
+/** --strategy for --strategy-id, --slippage (in percent) for --slippage-bps: how a person would say it. Null: there is no shorter way. */
+export function friendlyOf(f: Field, all: readonly Field[]): { option: string; percent: boolean } | null {
+  const percent = /(?:Bps)$/.test(f.name) && f.types.has("number");
+  if (!percent && !/[a-z]Id$/.test(f.name)) return null;
+  const option = f.option.replace(/-(?:bps|id)$/, "");
+  return option !== f.option && !GLOBAL_OPTIONS.includes(option) && !all.some((x) => x.option === option || `--${x.name}` === option)
+    ? { option, percent }
+    : null;
+}
+const PERCENT = /^(\d+\.?\d*|\.\d+)%?$/;
 
 const SECRET = /password|mnemonic|private_?key|bot_?token|secret|^current$|^next$|^keys$/i;
 /** Whether JSON names a secret anywhere in it, by the names the engine's routes use. */
@@ -165,15 +190,23 @@ export async function parseArgs(
   words: readonly string[],
   shape: Shape,
   sources: ArgSources,
-  special: { secrets?: readonly string[]; files?: readonly string[] } = {},
+  special: { secrets?: readonly string[]; files?: readonly string[]; bare?: Bare } = {},
 ): Promise<ParsedArgs> {
-  const { secrets = [], files = [] } = special;
+  const { secrets = [], files = [], bare = { main: null, listed: [] } } = special;
   const fields = fieldsOf(shape);
   const byOption = new Map<string, Field>();
   for (const f of fields) {
     byOption.set(f.option, f);
     byOption.set(`--${f.name}`, f);
   }
+  const inPercent = new Set<string>();
+  for (const f of fields) {
+    const friendly = friendlyOf(f, fields);
+    if (!friendly) continue;
+    byOption.set(friendly.option, f);
+    if (friendly.percent) inPercent.add(friendly.option);
+  }
+  const named: string[] = [];
   const flags = noFlags();
   const args: Record<string, unknown> = {};
   const given = new Set<string>();
@@ -262,6 +295,10 @@ export async function parseArgs(
         // A field that also takes a plain word ("auto") keeps it as it is.
         const isWord = !/^[@[{-]/.test(raw) && (field.words.includes(raw) || (raw !== "null" && field.types.has("string")));
         args[field.name] = isWord ? raw : noSecretIn(raw, parseJson(await load(raw, field.option), field.option), field.option);
+      } else if (inPercent.has(option)) {
+        const share = PERCENT.exec(value())?.[1];
+        if (share === undefined) throw usageError(`${option} takes percent, for example ${option} 1.5.`);
+        args[field.name] = Math.round(Number(share) * 100);
       } else args[field.name] = plain(value(), field.types);
       continue;
     }
@@ -301,7 +338,22 @@ export async function parseArgs(
         `It takes ${[...fields.map((f) => f.option), "--args"].join(", ")}, and what diversify --help lists for every command.`,
       );
     }
+    const listed = bare.listed.filter((f) => !given.has(f.name) && f.words.includes(word));
+    if (listed.length === 1) {
+      given.add(listed[0]!.name);
+      args[listed[0]!.name] = word;
+      continue;
+    }
+    if (bare.main && word !== "-") {
+      named.push(word);
+      continue;
+    }
     throw usageError("Unexpected value: this command takes only named options.", "Write --name value; --help lists the options.");
+  }
+  if (named.length > 0) {
+    const { name, option } = bare.main!;
+    if (given.has(name) || base[name] !== undefined) throw usageError(`Unexpected value: ${option} is given already.`, "Quote a value of several words.");
+    args[name] = named.join(" ");
   }
   return { flags, args: { ...base, ...args } };
 }

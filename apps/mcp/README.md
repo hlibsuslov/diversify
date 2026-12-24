@@ -46,17 +46,25 @@ The engine from a terminal: the same tools, and everything the owner can do in t
 [docs/design/cli.md](../../docs/design/cli.md)):
 
 ```sh
-alias diversify="node /path/to/diversify/apps/mcp/src/cli.ts"
+diversify() { node /path/to/diversify/apps/mcp/src/cli.ts "$@"; }   # in ~/.bashrc or ~/.zshrc
+source <(diversify completion bash)                                  # or zsh, after compinit; for fish see `diversify completion`
+
 diversify                     # interactive: / for commands, ? for shortcuts
 diversify login               # confirm a code in the panel, or --key for an API key
-diversify get-overview
-diversify list-executions --status failed --json
-diversify update-basket --basket-id <id> --name "Tech" --dry-run
+diversify portfolio
+diversify run "Weekly mix" --wait
+diversify edit-basket Tech --name "Big tech" --dry-run
 diversify watch               # buys and sends step by step, as they happen
-diversify run-strategy-now --strategy-id <id> --wait
-diversify emergency-stop --reason "strange buys"
+diversify stop --reason "strange buys"
 diversify commands            # all of them; `diversify help <command>` for one
 ```
+
+A strategy, basket or wallet goes by its name wherever an id is asked for: the whole name, in any case. Two of one name have to go by id, and
+nothing is guessed from a part of a name. Tab completes commands, options and those names. Short names (`run`, `send`, `history`) are for people
+and may change; a script uses the full ones (`run-strategy-now --strategy-id <id>`), the same as the MCP tools.
+
+In the interactive mode the rest of a line is offered in grey: Tab or → takes it, Enter never does. Levels, percents and sums are set with ← →,
+or typed; a basket's weights are changed together on one screen.
 
 A change asks for `yes`, or takes `--yes` without a terminal; live trading takes its phrase. Signed in through the panel, the terminal has the
 owner's rights for 12 hours, money included: **so does every program and agent with a shell under the same user**. Give those an API key in

@@ -26,7 +26,7 @@ const owner = (over = {}) => ({
   },
 });
 const wallet = {
-  id: "w1",
+  id: "5b1e0000-0000-4000-8000-0000000000a1",
   chain: "ethereum",
   address: `0x${"a".repeat(40)}`,
   label: "Main",
@@ -222,7 +222,7 @@ describe("the owner's commands", () => {
     "GET /api/wallets": { body: [wallet] },
     "POST /api/withdraw": { body: { id: "e1", status: "pending" } },
   };
-  const send = ["withdraw", "--wallet-id", "w1", "--asset", "native", "--amount", "0.25", "--to", TO];
+  const send = ["withdraw", "--wallet-id", "5b1e0000-0000-4000-8000-0000000000a1", "--asset", "native", "--amount", "0.25", "--to", TO];
   it("a withdrawal shows what goes out and takes a yes", async () => {
     expect(await cli(send, money)).toMatchObject({ code: 3, calls: [] });
     const no = await cli(send, money, { answers: ["y"] });
@@ -232,7 +232,14 @@ describe("the owner's commands", () => {
     expect(yes.writes).toMatchObject([
       {
         path: "/api/withdraw",
-        body: { walletId: "w1", asset: "native", amount: "250000000000000000", to: TO, confirm: true, idempotencyKey: expect.any(String) },
+        body: {
+          walletId: "5b1e0000-0000-4000-8000-0000000000a1",
+          asset: "native",
+          amount: "250000000000000000",
+          to: TO,
+          confirm: true,
+          idempotencyKey: expect.any(String),
+        },
       },
     ]);
     expect((await cli([...send, "--yes"], money)).writes).toHaveLength(1);
@@ -397,7 +404,15 @@ describe("what the review of the sign-in found", () => {
     expect(JSON.parse(get.out)).toEqual([backup]);
   });
   it("USDC between networks is given in USDC", async () => {
-    const plan = ["create-bridge", "--source-wallet-id", "w1", "--dest-wallet-id", "w2", "--amount", "100"];
+    const plan = [
+      "create-bridge",
+      "--source-wallet-id",
+      "5b1e0000-0000-4000-8000-0000000000a1",
+      "--dest-wallet-id",
+      "5b1e0000-0000-4000-8000-0000000000a2",
+      "--amount",
+      "100",
+    ];
     const r = await cli(plan, { "GET /api/whoami": owner(), "POST /api/crosschain/bridges": { body: {} } });
     expect(r.writes[0]!.body).toMatchObject({ amount: "100000000" });
   });
@@ -442,7 +457,23 @@ describe("what the review of the sign-in found", () => {
       if (init?.method === "POST") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
       return new Response(JSON.stringify(String(url).endsWith("whoami") ? owner().body : [wallet]));
     }) as unknown as typeof fetch;
-    expect((await cli(["create-bridge", "--source-wallet-id", "w1", "--dest-wallet-id", "w2", "--amount", "1"], {}, { fetch: lost })).code).toBe(1);
+    expect(
+      (
+        await cli(
+          [
+            "create-bridge",
+            "--source-wallet-id",
+            "5b1e0000-0000-4000-8000-0000000000a1",
+            "--dest-wallet-id",
+            "5b1e0000-0000-4000-8000-0000000000a2",
+            "--amount",
+            "1",
+          ],
+          {},
+          { fetch: lost },
+        )
+      ).code,
+    ).toBe(1);
     expect(
       (
         await cli(["withdraw", "--wallet-id", "nope", "--asset", "native", "--amount", "1", "--to", TO, "--dry-run"], {

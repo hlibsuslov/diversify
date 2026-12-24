@@ -5,7 +5,7 @@ import { mapHttpError } from "../src/client.ts";
 import { weightLines } from "../src/cli/preview.ts";
 import { pick } from "../src/cli/output.ts";
 import { allCommands, runCli } from "../src/cli/run.ts";
-import { splitLine } from "../src/cli/ui/catalogue.ts";
+import { splitLine } from "../src/cli/words.ts";
 import { table, tableView, when } from "../src/cli/ui/tables.ts";
 import { theme, width } from "../src/cli/ui/text.ts";
 import { watchOptions } from "../src/cli/watch.ts";

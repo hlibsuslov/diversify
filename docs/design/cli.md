@@ -1,6 +1,6 @@
 # `diversify`: one command for the terminal, scripts and agents
 
-Status: 2026-12-23. PR 1 and 2 of 6 and the interactive mode are built. This document holds the decisions; the owner's task text is not in the repository.
+Status: 2026-12-24. PR 1 to 3 of 6, the interactive mode, short names and shell completion are built. This document holds the decisions; the owner's task text is not in the repository.
 
 ## What it is
 
@@ -16,8 +16,8 @@ reconcile, offline kill).
 ## Principles
 
 1. One registry. The CLI owns only reading the line, printing, short names and keeping the key.
-2. Two layers of names. Full names (`get-strategy-readiness`) equal the MCP names and are stable; short ones (`/send`, `/buys`) are for people,
-   exist only in the interactive mode and may change.
+2. Two layers of names. Full names (`get-strategy-readiness`) equal the MCP names and are stable; short ones (`send`, `buys`; `apps/mcp/src/cli/short.ts`) are for
+   people, work in the interactive mode and in the shell, and may change: a script uses the full ones. No short name is a full name of something else.
 3. `--json` equals `structuredContent` and is a contract: a field removed or changed is noted in `UPGRADING.md`. Text may change freely.
 4. **The boundary is who is signed in, on the server.** Consent in the CLI prevents accidents. It does not stop an agent with a shell,
    which can call the API with the same key or sign-in.
@@ -51,6 +51,17 @@ reconcile, offline kill).
 the last lines are redrawn, so the transcript scrolls, is searched and copied like any other output.
 
 - `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
+- The rest of a line is offered in grey while it is typed: of the marked name, or of what ran before. Tab, → or End takes it, Alt+→ a word of
+  it. **Enter never takes what is grey**: on a name not typed in full it first puts the name on the line, and only the next Enter runs it. A
+  number is never completed by Enter (3 is not the beginning of 30).
+- An empty line offers what usually comes next: `/unlock` for a locked vault, `/on` after a new strategy, the corrected command after a slip.
+  Nothing that spends or sends is offered.
+- What has an order or a size is set with ← → instead of typed (`ui/scales.ts`, `ui/dials.ts`): levels (a key's scope, the fee level, risk),
+  percents, dollar limits. Any other number can still be typed, and the schema has the last word. A new key starts at the least rights. An
+  amount to send or swap offers parts of what the wallet holds, and starts empty: no sum is chosen for a person.
+- A basket's weights are one screen: ↑ ↓ the token, ← → its weight, `e` makes all equal, `f` gives the marked one what is left. They are taken
+  only at 100%.
+- Every screen is tested from 20 to 200 columns and from 10 to 50 rows. Under 16 rows the keys take one line, so that the question fits.
 - What a command needs is asked for, one thing at a time, from the schema: names instead of ids, percent instead of basis points, amounts in
   whole units. A command whose `id` can't be picked from a list fails a test.
 - Every change is shown in words before it is made, wallets by name; `d` shows the request itself (`api`, which has no words, always shows it). Money, and what can't be undone, starts at "No", and what was typed before
@@ -184,6 +195,22 @@ plain values is comma-separated, repeated, or a JSON array. "Yes, do it" is refu
 stdin. `--args` takes everything as one object; a single option wins over it. Unknown options, and unknown fields inside an object, are refused, with up to three
 suggestions; a suggestion is never run. A value typed in the wrong place is not repeated in the error: it may be a secret.
 
+**A name in the place of an id** (`apps/mcp/src/cli/resolve.ts`). A field that holds the id of something a person named (a strategy, a basket, a
+wallet, a key) takes the name. Only the whole name counts, in any case; two of one name are refused with their ids; a part of a name is an
+error that says which are close. Money does not go by a guess. The question before a change says the name again. An id as the engine makes
+them is not looked up, so scripts make no extra request.
+
+**A word without an option** is the name of what the command is about (`run Weekly mix`), or, for a command that only reads, one of the words a
+single option of it lists (`history 90d`). Anything else is refused as before, without being repeated.
+
+`--strategy` stands for `--strategy-id`, and `--slippage 1.5`, in percent, for `--slippage-bps 150`.
+
+## Tab in the shell
+
+`diversify completion bash|zsh|fish` prints the script. It asks the hidden `diversify __complete`, so it never falls behind the commands.
+Commands, options and listed words come without the engine; names are read from it with a limit of 1.5 s, and an engine that is away or
+slow gives none and leaves the line alone. Secrets are never offered, only files for them.
+
 ## Deviations
 
 - The prototype patch named in the task did not reach the repository; PR 1 is written from its description and covers the eight defects
@@ -199,8 +226,8 @@ suggestions; a suggestion is never run. A value typed in the wrong place is not 
 | 2 | `login`, `logout`, `status`, the credentials file, the owner's commands, `api`, the interactive mode. Security review done | built |
 | 3 | `watch` (`--jsonl`, `--until-done`), `--wait`, `--timeout`, `--pick`, tables, `guide` with a skill for agents | built |
 | 3b | `--csv`, `--ids` | |
-| 4 | short commands outside the interactive mode, lookup by name, `check` for cron, grouped help | |
-| 5 | completion, `docs/CLI.md` from the registry | |
+| 4 | short commands outside the interactive mode, lookup by name, completion | built |
+| 5 | `check` for cron, grouped help, `docs/CLI.md` from the registry | |
 | 6 | one-file build in the release, a wrapper in the Docker image | |
 
 `npx @diversify/...` must never appear in the docs: that npm scope belongs to another project, so it would install a stranger's program.

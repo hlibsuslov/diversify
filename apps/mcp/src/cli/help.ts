@@ -30,12 +30,14 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify login                            sign in, in the panel or with an API key
   diversify <command> [--option value ...]   one command, for scripts and agents
 
+  diversify portfolio                        what you hold
+  diversify run "Weekly mix"                 buy now; a name goes wherever an id does
   diversify watch                            what the engine does now, step by step
+  diversify completion                       Tab for commands, options and names in bash, zsh, fish
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
   diversify status                           who you are, the trading mode, the vault
-  diversify get-portfolio                    what you hold
-  diversify emergency-stop --reason "..."    stop buying now
+  diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
   diversify commands [words]                 all ${count} commands, or those about something
   diversify help <command>                   one command and its options
