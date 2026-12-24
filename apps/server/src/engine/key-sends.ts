@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_KEY_SENDS, type Execution, type KeySendLimit } from "@diversify/shared";
 import type { ExecutionRow, Store } from "../db/store.ts";
+import { getKey, hasExpired, keyEnded, sendRightEnded } from "./key-bounds.ts";
 import { settleUnspent } from "./settlement.ts";
 
 /**
@@ -34,11 +35,11 @@ export function startedByKey(store: Store, e: { params: Record<string, unknown>;
   return parent !== null && keySendOf(parent) !== null;
 }
 
-/** Whether the key that started this is gone or no longer has the `full` scope: nothing more of it may be signed. */
-export function sendKeyRevoked(store: Store, e: { params: Record<string, unknown>; parentId: string | null }): boolean {
+/** Why nothing more of this may be signed: the key that started it lost the right to send it (key-bounds.ts). Null: nothing against it. */
+export function sendKeyEnded(store: Store, e: Pick<ExecutionRow, "params" | "parentId" | "walletId">): string | null {
   const parent = store.buyBehind(e);
   const send = keySendOf(e) ?? (parent && keySendOf(parent));
-  return send !== null && store.db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND scope = 'full'").get(send.keyId) === undefined;
+  return send && sendRightEnded(store, send.keyId, e);
 }
 
 /** The group and idempotency key a key's send is stored under: its own per key, so one never meets another key's, the panel's or a close's. */
@@ -56,16 +57,30 @@ export const requestPrint = (parts: unknown[]): string => createHash("sha256").u
  */
 export function keySendLimit(store: Store, mode: Execution["mode"]): KeySendLimit {
   const { dailyUsd } = store.getSettings().keySends ?? DEFAULT_KEY_SENDS;
+  return left(dailyUsd, usedUsd(store, mode));
+}
+
+/** The same for one key and its own part of the limit (ADR 0020); null for a key without one. */
+export function ownSendLimit(store: Store, keyId: string, mode: Execution["mode"]): KeySendLimit | null {
+  const dailyUsd = getKey(store, keyId)?.bounds.dailySendUsd ?? null;
+  return dailyUsd === null ? null : left(dailyUsd, usedUsd(store, mode, keyId));
+}
+
+const left = (dailyUsd: number, usedUsd: number): KeySendLimit => ({ dailyUsd, usedUsd, remainingUsd: Math.max(0, dailyUsd - usedUsd) });
+
+/** `keyId`: only what this key started. */
+function usedUsd(store: Store, mode: Execution["mode"], keyId: string | null = null): number {
   const row = store.db
     .prepare(
       `SELECT COALESCE(SUM(json_extract(e.params, '$.apiSend.usd')), 0) AS used FROM executions e
        WHERE e.kind IN ('withdraw', 'manual_buy') AND e.mode = ? AND json_extract(e.params, '$.apiSend.usd') IS NOT NULL
+         AND json_extract(e.params, '$.apiSend.keyId') = COALESCE(?, json_extract(e.params, '$.apiSend.keyId'))
          AND NOT (e.status IN ('failed', 'skipped', 'cancelled') AND json_array_length(e.txs) = 0)
          AND EXISTS (SELECT 1 FROM executions x WHERE (x.id = e.id OR (x.parent_id = e.id AND x.kind = 'forward'))
            AND (x.updated_at >= ? OR x.status NOT IN ('confirmed', 'failed', 'skipped', 'cancelled')))`,
     )
-    .get(mode, new Date(Date.now() - WINDOW_MS).toISOString()) as { used: number };
-  return { dailyUsd, usedUsd: row.used, remainingUsd: Math.max(0, dailyUsd - row.used) };
+    .get(mode, keyId, new Date(Date.now() - WINDOW_MS).toISOString()) as { used: number };
+  return row.used;
 }
 
 /**
@@ -90,23 +105,35 @@ export function cancelKeySends(store: Store, keyId: string): { cancelled: Execut
   return { cancelled, inFlight };
 }
 
-/** Cancels one of them and settles its money, in a transaction; null when it is in none of the states `from`. */
-export function cancelRevokedSend(store: Store, id: string, from: Execution["status"][]): ExecutionRow | null {
+/** Cancels one of them and settles its money, in a transaction; null when it is in none of the states `from`. `why`: sendKeyEnded's answer. */
+export function cancelRevokedSend(store: Store, id: string, from: Execution["status"][], why = "Its API key was revoked"): ExecutionRow | null {
   return store.transaction(() => {
-    const moved = store.transitionExecution(id, from, { status: "cancelled", error: "Its API key was revoked", nextAttemptAt: 0 });
-    if (moved) settleUnspent(store, moved, "its API key was revoked");
+    const moved = store.transitionExecution(id, from, { status: "cancelled", error: why, nextAttemptAt: 0 });
+    if (moved) settleUnspent(store, moved, why.replace(/^I/, "i"));
     return moved;
   });
 }
 
 /** Call it in the transaction that queues the send: two at once can't both take the last of the cap. */
-export function assertKeySendLimit(store: Store, mode: Execution["mode"], usd: number): void {
-  const problem = limitProblem(keySendLimit(store, mode), usd);
+export function assertKeySendLimit(store: Store, keyId: string, mode: Execution["mode"], usd: number): void {
+  const key = getKey(store, keyId);
+  if (key && hasExpired(key.bounds)) throw keyEnded();
+  const problem = sendProblem(store, keyId, mode, usd);
   if (problem) throw new KeySendLimitError(problem);
 }
 
-export function limitProblem(limit: KeySendLimit, usd: number): string | null {
-  // Written so that a value that is not a number is refused too.
-  if (usd >= 0 && limit.usedUsd + usd <= limit.dailyUsd) return null;
+/** Why this key may not send this now, by the limit all keys share or by its own; null when both leave room. */
+export function sendProblem(store: Store, keyId: string, mode: Execution["mode"], usd: number): string | null {
+  const shared = keySendLimit(store, mode);
+  if (!fits(shared, usd)) return limitProblem(shared, usd);
+  const own = ownSendLimit(store, keyId, mode);
+  if (!own || fits(own, usd)) return null;
+  return `This would move $${usd.toFixed(2)} (network fee included); this key's own daily limit for sends is $${own.dailyUsd.toFixed(2)} in 24 hours and $${own.remainingUsd.toFixed(2)} of it is left`;
+}
+
+// Written so that a value that is not a number doesn't fit.
+const fits = (limit: KeySendLimit, usd: number): boolean => usd >= 0 && limit.usedUsd + usd <= limit.dailyUsd;
+
+function limitProblem(limit: KeySendLimit, usd: number): string {
   return `This would move $${usd.toFixed(2)} (network fee included); API keys may send $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
 }

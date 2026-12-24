@@ -6,8 +6,9 @@ import type { App } from "../app.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { convertResult, groupExecutions, planHashHolds, queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
 import { asHttp, planConvert } from "./convert-preview.ts";
-import { assertKeySendLimit, keyOperationId, keySendLimit, keySendOf, KeySendLimitError, limitProblem, requestPrint } from "../engine/key-sends.ts";
-import { assertKeyBuyLimit, buyLimitProblem, fundsStrategy, type KeyBuy, type KeyBuyer, keyBuyLimit, KeyBuyLimitError } from "../engine/key-buys.ts";
+import { assertKeySendLimit, keyOperationId, keySendOf, KeySendLimitError, requestPrint, sendProblem } from "../engine/key-sends.ts";
+import { assertKeyBuyLimit, buyProblem, fundsStrategy, type KeyBuy, type KeyBuyer, KeyBuyLimitError } from "../engine/key-buys.ts";
+import { keyTransaction } from "./key-reach.ts";
 import { HttpError, isOwner, requireSender, type ZodApi } from "./request.ts";
 import { keyBuyUsd, walletTurn } from "./funding.ts";
 import { auditKeySend, keyRecipient, keySource, limitAsHttp } from "./routes-send.ts";
@@ -57,32 +58,36 @@ const boughtUsd = (m: ReadonlyMap<string, KeyBuy>): number => [...m.values()].re
 
 const total = (m: ReadonlyMap<string, number>): number => [...m.values()].reduce((a, v) => a + v, 0);
 
+/** What a full key would be refused at execute, said at the preview: it never holds a confirmation it can't use. */
+async function keyBlockers(app: App, plan: Awaited<ReturnType<typeof planConvert>>, asked: ConvertRequest, key: KeyBuyer): Promise<ConvertPreview["blockers"]> {
+  const blockers: ConvertPreview["blockers"] = [];
+  try {
+    if (!plan.recipient.same) keyRecipient(app, keySource(app, asked.walletId), asked.to);
+  } catch (err) {
+    if (!(err instanceof HttpError)) throw err;
+    blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction ?? "" });
+  }
+  const usd = plan.recipient.same ? new Map<string, number>() : await countedUsd(app, plan.view);
+  if (!usd) blockers.push(NO_PRICE);
+  const buys = await buysOf(app, plan.view, plan.recipient, key).catch((err: unknown) => {
+    if (!(err instanceof KeyBuyLimitError)) throw err;
+    blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction });
+    return null;
+  });
+  const overBuys = buys?.size && buyProblem(app.store, key, boughtUsd(buys));
+  if (overBuys) blockers.push({ code: "buy_limit", message: overBuys, nextAction: new KeyBuyLimitError(overBuys).nextAction });
+  const over = usd && sendProblem(app.store, key.keyId, key.mode, total(usd));
+  if (over) blockers.push({ code: "send_limit", message: over, nextAction: new KeySendLimitError().nextAction });
+  return blockers;
+}
+
 export function registerConvertRoutes(r: ZodApi, app: App): void {
   r.post("/api/convert/preview", { schema: { body: ConvertRequest, response: { 200: ConvertPreview } } }, async (req) => {
     const plan = await planConvert(app, req.body);
     const p = req.principal;
     if (p?.kind !== "apikey" || p.scope !== "full") return plan.view;
-    // What a full key would be refused at execute is said here, so it never holds a confirmation it can't use.
-    const blockers = [...plan.view.blockers];
-    try {
-      if (!plan.recipient.same) keyRecipient(app, keySource(app, req.body.walletId), req.body.to);
-    } catch (err) {
-      if (!(err instanceof HttpError)) throw err;
-      blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction ?? "" });
-    }
-    const usd = plan.recipient.same ? new Map<string, number>() : await countedUsd(app, plan.view);
-    if (!usd) blockers.push(NO_PRICE);
-    const buys = await buysOf(app, plan.view, plan.recipient, { keyId: p.keyId ?? "unknown", mode: plan.view.mode }).catch((err: unknown) => {
-      if (!(err instanceof KeyBuyLimitError)) throw err;
-      blockers.push({ code: err.code, message: err.message, nextAction: err.nextAction });
-      return null;
-    });
-    const overBuys = buys?.size && buyLimitProblem(keyBuyLimit(app.store, plan.view.mode), boughtUsd(buys));
-    if (overBuys) blockers.push({ code: "buy_limit", message: overBuys, nextAction: new KeyBuyLimitError(overBuys).nextAction });
-    const over = usd && limitProblem(keySendLimit(app.store, plan.view.mode), total(usd));
-    if (over) blockers.push({ code: "send_limit", message: over, nextAction: new KeySendLimitError().nextAction });
-    if (blockers.length === plan.view.blockers.length) return plan.view;
-    return { ...plan.view, ready: false, blockers, confirmation: null };
+    const refused = await keyBlockers(app, plan, req.body, { keyId: p.keyId ?? "unknown", mode: plan.view.mode });
+    return refused.length === 0 ? plan.view : { ...plan.view, ready: false, blockers: [...plan.view.blockers, ...refused], confirmation: null };
   });
 
   r.post("/api/convert/execute", { schema: { body: ConvertExecuteRequest, response: { 200: ConvertResult } } }, async (req) => {
@@ -232,12 +237,12 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
       const keyBuys = await buysOf(app, plan.view, plan.recipient, { keyId: sender.keyId, mode });
       try {
         // One transaction: the cap is read, the operation queued and the audit row written together, or none of it.
-        return app.store.transaction(() => {
+        return keyTransaction(app, req, () => {
           assertSameRequest();
           const existing = groupExecutions(app.store, groupId);
           if (existing.length) return { executions: existing, repeated: true };
-          if (leaves) assertKeySendLimit(app.store, mode, total(usd));
-          if (keyBuys.size) assertKeyBuyLimit(app.store, mode, boughtUsd(keyBuys));
+          if (leaves) assertKeySendLimit(app.store, sender.keyId, mode, total(usd));
+          if (keyBuys.size) assertKeyBuyLimit(app.store, { keyId: sender.keyId, mode }, boughtUsd(keyBuys));
           const q = queueConvert(app.store, app.bus, w, { ...queue, keySend: { keyId: sender.keyId, request, usd }, keyBuys }, mode);
           if (leaves) auditKeySend(app, { ...sender, w, to: plan.recipient, groupId, executionIds: q.executions.map((e) => e.id), usd: total(usd), mode });
           return q;

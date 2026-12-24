@@ -47,6 +47,7 @@ import { settleUnspent } from "../engine/settlement.ts";
 import { walletUse } from "../engine/wallet-pool.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
 import { toDepositView } from "../engine/trace.ts";
+import { assertKeyReach, heldBuys } from "./key-reach.ts";
 import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
@@ -57,6 +58,34 @@ const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
 const TokenParams = z.object({ chain: ChainKey, address: z.string() });
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
+
+/** Whether a withdrawal may be tried again. */
+function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void {
+  // A withdrawal moves the owner's money out: its retry is the owner's call, within a day of the request it repeats. A
+  // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
+  requireOwner(req, "retrying a withdrawal");
+  // A signed transaction may still be on chain (or land): retrying could send twice. Only one that never signed anything.
+  if (target.txs.length > 0) {
+    throw new HttpError(
+      409,
+      "signed_before",
+      "A transaction of this withdrawal was signed: its outcome must be settled first",
+      "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
+    );
+  }
+  // Its money credited to strategies went back to them when it failed: sending it now would take it without asking again.
+  if (committedOf(target) || committedFeeOf(target)) {
+    throw new HttpError(
+      409,
+      "committed_returned",
+      "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
+      "Start a new withdrawal: it asks for the master password again.",
+    );
+  }
+  if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
+    throw new HttpError(409, "retry_expired", "This withdrawal was requested more than a day ago", "Start a new withdrawal for what is still on the wallet.");
+  }
+}
 
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
@@ -204,6 +233,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const key = keyBuyer(app, req);
     if (!key || !e || !isKeyCountedBuy(e)) return null;
     const usd = await keyBuyUsd(app, e.chain, e.assetIn, BigInt(e.amountIn));
+    // The price was waited for: the key's bounds may have changed, and a held buy may have been let go.
+    assertKeyReach(app, req);
     return { ...key, usd: usd * (1 - countedShareOf(app.store, key.mode, e)) };
   };
   const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string, buy: KeyBuy | null = null) => {
@@ -248,37 +279,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   r.post("/api/executions/:id/retry", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
     const target = app.store.getExecution(req.params.id);
-    if (target?.kind === "withdraw") {
-      // A withdrawal moves the owner's money out: its retry is the owner's call, within a day of the request it repeats. A
-      // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
-      requireOwner(req, "retrying a withdrawal");
-      // A signed transaction may still be on chain (or land): retrying could send twice. Only one that never signed anything.
-      if (target.txs.length > 0) {
-        throw new HttpError(
-          409,
-          "signed_before",
-          "A transaction of this withdrawal was signed: its outcome must be settled first",
-          "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
-        );
-      }
-      // Its money credited to strategies went back to them when it failed: sending it now would take it without asking again.
-      if (committedOf(target) || committedFeeOf(target)) {
-        throw new HttpError(
-          409,
-          "committed_returned",
-          "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
-          "Start a new withdrawal: it asks for the master password again.",
-        );
-      }
-      if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
-        throw new HttpError(
-          409,
-          "retry_expired",
-          "This withdrawal was requested more than a day ago",
-          "Start a new withdrawal for what is still on the wallet.",
-        );
-      }
-    }
+    if (target?.kind === "withdraw") assertWithdrawalRetry(req, target);
     // A manual buy paid to another address moves money out, by itself or with the transfer after it; its cap was counted when it was
     // asked for: retrying either is the owner's.
     if (target?.kind === "manual_buy" && target.toAddress) requireOwner(req, "retrying a buy paid to another address");
@@ -294,6 +295,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
       if (BigInt(target.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, target.assetIn);
       if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
+      assertKeyReach(app, req);
       return transition(req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     });
   });
@@ -307,19 +309,19 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   });
   r.post("/api/executions/release-all", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
     requireAdmin(req);
-    const held = app.store.executionsByStatus(["held"]);
+    const held = heldBuys(app, req, "startsAgain");
     const buys = new Map<string, KeyBuy | null>();
     for (const e of held) buys.set(e.id, await buyAgain(req, e));
     // All of them or none: no await from here on.
     const usd = [...buys.values()].reduce((sum, b) => sum + (b?.usd ?? 0), 0);
     const key = keyBuyer(app, req);
-    if (key && [...buys.values()].some(Boolean)) assertKeyBuyLimit(app.store, key.mode, usd);
+    if (key && [...buys.values()].some(Boolean)) assertKeyBuyLimit(app.store, key, usd);
     for (const e of held) transition(e.id, ["held"], "pending", "release", buys.get(e.id));
     return { count: held.length };
   });
   r.post("/api/executions/cancel-held", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
     requireAdmin(req);
-    const held = app.store.executionsByStatus(["held"]);
+    const held = heldBuys(app, req, "execution");
     for (const e of held) transition(e.id, ["held"], "cancelled", "cancel");
     return { count: held.length };
   });
@@ -361,8 +363,9 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       const key = keyBuyer(app, req);
       const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
       assertSameMode(app, mode);
+      assertKeyReach(app, req);
       // No await between the limit and the insert: two at once can't both take the last of it.
-      if (buy) assertKeyBuyLimit(app.store, buy.mode, buy.usd);
+      if (buy) assertKeyBuyLimit(app.store, buy, buy.usd);
       return app.store.insertExecution({
         kind: "manual_buy",
         mode,

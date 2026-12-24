@@ -349,7 +349,7 @@ export class BatchScheduler {
       if (plan.gasTopUp && !group.simulated) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
       return { s, group, plan, mark: group.simulated ? null : (asset: string, amount: bigint): KeyBuy => ({ ...key, usd: usdOf(asset, amount) }) };
     });
-    if (buys || total > 0) assertKeyBuyLimit(this.store, key.mode, total);
+    if (buys || total > 0) assertKeyBuyLimit(this.store, key, total);
     const created: string[] = [];
     let failure: unknown = null;
     for (const { s, group, plan, mark } of batches) {

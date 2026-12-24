@@ -2,6 +2,7 @@ import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { FundInfo } from "./funds.ts";
+import { KeyBounds, KeyBoundsInput, NO_KEY_BOUNDS } from "./key-bounds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
@@ -1975,9 +1976,22 @@ export const OwnerQuestion = z.object({
 });
 export type OwnerQuestion = z.infer<typeof OwnerQuestion>;
 
-export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
+export const ApiKey = z.object({
+  id: Id,
+  name: z.string(),
+  scope: ApiKeyScope,
+  createdAt: Iso,
+  lastUsedAt: Iso.nullable(),
+  /** What narrows this one key beside its scope (ADR 0020). A server older than them has none. */
+  bounds: KeyBounds.default(NO_KEY_BOUNDS),
+});
 /** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
-export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope, password: z.string().min(1).max(1024).optional() });
+export const ApiKeyCreate = z.object({
+  name: z.string().min(1).max(64),
+  scope: ApiKeyScope,
+  password: z.string().min(1).max(1024).optional(),
+  bounds: KeyBoundsInput.optional(),
+});
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 

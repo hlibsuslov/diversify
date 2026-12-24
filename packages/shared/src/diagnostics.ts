@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ApiKeyScope, BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { KeyBounds } from "./key-bounds.ts";
 import { LimitHit } from "./limits.ts";
 import { StockBuyWindow } from "./pricing-policy.ts";
 import { KeySendLimit } from "./send.ts";
@@ -312,6 +313,11 @@ export const Whoami = z.object({
   sendLimit: KeySendLimit.nullable().default(null),
   /** What keys may still spend on buying and funding strategies; null for a caller that can't trade, or has no limit (the owner). */
   buyLimit: KeySendLimit.nullable().default(null),
+  /**
+   * What narrows this one key (ADR 0020), with what is left of its own daily limits; both have to leave room, these and the shared ones
+   * above. null: nothing does, or the server is older than bounds.
+   */
+  bounds: KeyBounds.extend({ buyLimit: KeySendLimit.nullable(), sendLimit: KeySendLimit.nullable() }).nullable().default(null),
   vaultUnlocked: z.boolean(),
   tradingMode: z.enum(["paper", "live"]),
   killSwitch: z.boolean(),

@@ -906,6 +906,56 @@ export const REFUSALS: ServerTextTable = [
 
   // ---- limits of API keys
   [
+    "This API key may only change the strategies it was given or created, and this is not one of them",
+    "Цей API-ключ не має доступу до цієї стратегії",
+    "This API key has no access to this strategy",
+  ],
+  [
+    "This API key may only spend from a wallet that its own strategies alone have or had",
+    "Цей API-ключ може витрачати лише з гаманців власних стратегій",
+    "This API key may only spend from the wallets of its own strategies",
+  ],
+  [
+    "This API key may not send to a wallet of another strategy: the money would become that strategy's deposit",
+    "Цей API-ключ не може надсилати на гаманець чужої стратегії",
+    "This API key may not send to another strategy's wallet",
+  ],
+  [
+    "This API key may only change or use a basket that no other strategy uses",
+    "Цим кошиком користується інша стратегія, тож API-ключ не може його брати чи змінювати",
+    "Another strategy uses this basket, so this API key may not use or change it",
+  ],
+  [
+    "This API key may only act on buys of its own strategies and on what it started itself",
+    "Цей API-ключ може керувати лише власними купівлями",
+    "This API key may only manage its own buys",
+  ],
+  [
+    "This API key is held to its own strategies: what the whole engine shares it can't change",
+    "Цей API-ключ не може змінювати спільні налаштування",
+    "This API key may not change shared settings",
+  ],
+  ["An API key with bounds may not use this route", "API-ключу з обмеженнями ця дія недоступна", "An API key with limits may not do this"],
+  ["This API key was revoked or has expired", "Цей API-ключ відкликано або його термін минув"],
+  ["API key not found", "Цього API-ключа вже немає. Оновіть сторінку.", "This API key no longer exists. Refresh the page."],
+  [
+    "One of these strategies doesn't exist (any more)",
+    "Однієї з вибраних стратегій уже немає. Оновіть сторінку.",
+    "One of the chosen strategies no longer exists. Refresh the page.",
+  ],
+  ["The key would expire in the past", "Цей час уже минув. Виберіть пізніший.", "This time has passed. Pick a later one."],
+  ["The key's bounds changed meanwhile", "Обмеження ключа щойно змінилися. Оновіть сторінку.", "The key's limits just changed. Refresh the page."],
+  [
+    "This would spend {usd:usd}; this key's own daily limit for buying is {max:usd} in 24 hours and {left:usd} of it is left",
+    "Це витратило б {usd}, а з денного ліміту цього ключа {max} лишилося {left}",
+    "This would spend {usd}, but only {left} is left of this key's daily limit of {max}",
+  ],
+  [
+    "This would move {usd:usd} (network fee included); this key's own daily limit for sends is {max:usd} in 24 hours and {left:usd} of it is left",
+    "Це переказало б {usd} разом із комісією, а з денного ліміту цього ключа {max} лишилося {left}",
+    "This would move {usd} with the fee, but only {left} is left of this key's daily limit of {max}",
+  ],
+  [
     "No current USD price for what this would spend: the daily limit for buying by API keys can't be checked",
     "Немає поточної ціни, тож денний ліміт купівель через API-ключі не перевірити. Спробуйте за кілька хвилин.",
     "There is no current price, so the daily limit for buys by API keys can't be checked. Try again in a few minutes.",

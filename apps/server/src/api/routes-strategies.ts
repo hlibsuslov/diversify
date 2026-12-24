@@ -67,6 +67,7 @@ import { assertInAddressBook } from "./routes-book.ts";
 import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { placementToken } from "../engine/placement.ts";
 import { movesOfDeposit } from "../engine/move-view.ts";
+import { creationByKey, keyTransaction, walletsFor } from "./key-reach.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -307,16 +308,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     };
     const seen = editable();
     const checked = await validateBasket(req.body, seen);
-    const facts = await leaseFacts(
-      app,
-      basketChains(checked).filter((c) => !basketChains(seen).includes(c)),
-    );
+    const added = basketChains(checked).filter((c) => !basketChains(seen).includes(c));
+    const facts = await leaseFacts(app, added, walletsFor(app, req));
     // Read again: it may have been edited, deleted or taken into use while the network answered. Nothing waits from here to the commit.
     const existing = editable();
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
     for (const s of usedBy(existing.id)) configVersion(app.store, s);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
-    const { saved, movesOff } = app.store.transaction(() => {
+    const { saved, movesOff } = keyTransaction(app, req, () => {
       const chainsBefore = new Map(usedBy(req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
       const promised = new Map(usedBy(req.params.id).map((s) => [s.id, promisedBy(s)]));
       const movesOff: StrategyRow[] = [];
@@ -552,7 +551,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         app,
         chain,
         strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
-        facts.holding,
+        facts,
       ).id;
     } catch (err) {
       throw toHttp(err);
@@ -805,11 +804,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const { laneTransfers, shareWallet, ...given } = req.body;
       if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
       const body = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
-      const facts = await leaseFacts(app, strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation }));
+      const facts = await leaseFacts(app, strategyChains(app.store, { chain: chainFor(body), allocation: body.allocation }), walletsFor(app, req));
       // Nothing waits from here to the commit: the wallet that is free now is still free when it is leased.
       const chain = validateStrategy(body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
-      const s = app.store.transaction(() => {
+      const s = creationByKey(app, req, () => {
         const walletId = body.walletId ?? freeWallet(chain, body.allocation, facts);
         if (shareWallet === false && openLeases(app.store.db, walletId).length > 0)
           throw new HttpError(409, "wallet_in_use", "Another strategy has this wallet now", "Leave the choice to the engine, or share the wallet.");
@@ -843,10 +842,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const seen = editable();
     const leased = [seen.chain, ...app.store.lanesOf(seen).map((l) => l.chain)];
     const wanted = strategyChains(app.store, { chain: chainFor(req.body), allocation: req.body.allocation });
-    const facts = await leaseFacts(
-      app,
-      wanted.filter((c) => req.body.walletId !== seen.walletId || !leased.includes(c)),
-    );
+    const added = wanted.filter((c) => req.body.walletId !== seen.walletId || !leased.includes(c));
+    const facts = await leaseFacts(app, added, walletsFor(app, req));
     // Read again: it may have been closed or edited while the network answered. Nothing waits from here to the commit.
     const existing = editable();
     // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
@@ -883,7 +880,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "Create a new strategy for that address.",
       );
     let movesOff = false;
-    const s = app.store.transaction(() => {
+    const s = keyTransaction(app, req, () => {
       editable();
       const chainsBefore = strategyChains(app.store, existing);
       const promised = promisedBy(existing);
@@ -1034,7 +1031,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       if (wanted <= 0n) throw new HttpError(400, "bad_amount", "Nothing available to add");
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
-      app.store.transaction(() => {
+      keyTransaction(app, req, () => {
         // Checked again: the balance and the price were waited for, and a closed strategy's wallet may be another's by now.
         const current = strategyOr404(s.id);
         if (isClosed(current)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");

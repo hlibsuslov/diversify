@@ -13,7 +13,9 @@ import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
 import { clearSessionCookie, configures, HttpError, setSessionCookie } from "./request.ts";
+import { assertKeyReach } from "./key-reach.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
+import { registerApiKeyRoutes } from "./routes-api-keys.ts";
 import { registerIconRoutes } from "./routes-icons.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
@@ -180,6 +182,12 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     }
   });
 
+  // The bounds of one key (ADR 0020), with the body read. No await between this and the route: it answers by callback on purpose.
+  server.addHook("preHandler", (req, _reply, done) => {
+    if (!PUBLIC.has(req.routeOptions.url ?? "")) assertKeyReach(app, req);
+    done();
+  });
+
   // Every write an API key sends, allowed or refused, is audited: which key, what, and the answer. Never the body or the secret.
   server.addHook("onResponse", async (req, reply) => {
     const p = req.principal;
@@ -244,6 +252,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
   const api = server.withTypeProvider<ZodTypeProvider>();
   registerAdminRoutes(api, app);
+  registerApiKeyRoutes(api, app);
   registerReadyRoute(api, app);
   registerKeyRoutes(api, app);
   registerTradingRoutes(api, app);

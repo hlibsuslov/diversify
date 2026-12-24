@@ -102,6 +102,9 @@ import {
   type ErrorAbout,
   subBasket,
   type TokenPricing,
+  NO_KEY_BOUNDS,
+  widensBounds,
+  withBounds,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -2634,9 +2637,18 @@ function requireMasterPassword(password: unknown): void {
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
   if (body.scope === "full") requireMasterPassword(body.password);
-  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
+  const bounds = withBounds(NO_KEY_BOUNDS, body.bounds ?? {});
+  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null, bounds };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
+});
+route("PATCH", "/api-keys/:id", ({ params, body }) => {
+  const key = db.apiKeys.find((k) => k.id === params.id);
+  if (!key) throw new MockHttpError(404, "not_found", "API key not found");
+  const bounds = withBounds(key.bounds, body.bounds);
+  if (key.scope === "full" && widensBounds(key.bounds, bounds)) requireMasterPassword(body.password);
+  key.bounds = bounds;
+  return key;
 });
 route("DELETE", "/api-keys/:id", ({ params }) => {
   db.apiKeys = db.apiKeys.filter((k) => k.id !== params.id);

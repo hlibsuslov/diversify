@@ -291,6 +291,8 @@ describe("every reachable failure has a specific code", () => {
       "Cancelled: superseded by a change of the strategy's configuration",
       "Cancelled by the owner; nothing was sent",
       "Its API key was revoked",
+      "Its API key has expired",
+      "Its API key may no longer send from this wallet",
       "Waiting for the other assets of this withdrawal to go first",
       "Not bought: its money was already returned to the pot",
       "Accumulating: $3.00 in the pot, the smallest buy within the 2% fee limit is $12.00 (network fee ~$0.24 a buy)",

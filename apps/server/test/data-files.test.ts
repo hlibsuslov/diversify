@@ -178,7 +178,9 @@ describe("updating the database", () => {
     const path = dbPath(dir);
     const db = openDb(path);
     new Store(db).insertWallet(WALLET);
-    db.exec("PRAGMA user_version = 26");
+    db.exec(
+      "ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; PRAGMA user_version = 26",
+    );
     db.close();
     return path;
   }

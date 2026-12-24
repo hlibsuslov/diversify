@@ -84,6 +84,7 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "DELETE /api/auth/admins/:kind/:address": { url: () => `/api/auth/admins/evm/${secondOwner}`, body: (password) => ({ password }) },
   "POST /api/auth/device/approve": { body: (password) => ({ userCode: terminalCode, password }) },
   "POST /api/api-keys": { body: (password) => ({ name: "agent", scope: "full", password }) },
+  "PATCH /api/api-keys/:id": { url: () => `/api/api-keys/${fullKey}`, body: (password) => ({ bounds: { dailyBuyUsd: null }, password }) },
   "PATCH /api/settings/key-sends": { body: (password) => ({ dailyUsd: 501, password }) },
   "PATCH /api/settings/key-buys": { body: (password) => ({ dailyUsd: 501, password }) },
   "PUT /api/integrations/telegram": { body: (password) => ({ botToken: `123456789:${"A".repeat(35)}`, ownerUsername: "owner_name", password }) },
@@ -94,6 +95,7 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
 /** Takes a new password and checks none. */
 const SETS_ONLY = ["POST /api/vault/init"];
 let terminalCode: string;
+let fullKey: string;
 let newest: { id: string; cookie: string };
 
 beforeAll(async () => {
@@ -130,6 +132,7 @@ beforeAll(async () => {
     inputs: [{ asset: usd, amount: "100000000" }],
   });
   plan = { ...preview.confirmation, groupId: "gate-plan-1", confirm: true };
+  fullKey = (await ok<{ id: string }>("POST", "/api/api-keys", { name: "bounded", scope: "full", bounds: { dailyBuyUsd: 1 }, password: PASSWORD })).id;
   terminalCode = (await ok<{ userCode: string }>("POST", "/api/auth/device/start", { name: "gate" })).userCode;
   // Newer than any session of the tests, so ending it asks for the password.
   newest = session(Date.now() + HOUR);

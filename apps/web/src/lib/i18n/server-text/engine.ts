@@ -598,6 +598,8 @@ export const ENGINE: ServerTextTable = [
   ["removed from the basket", "токен прибрали з кошика", "the token was removed from the basket"],
   ["superseded by a change of the strategy's configuration", "налаштування стратегії змінилися", "the strategy's settings changed"],
   ["Its API key was revoked", "API-ключ відкликано", "The API key was revoked"],
+  ["Its API key has expired", "термін дії API-ключа минув", "The API key has expired"],
+  ["Its API key may no longer send from this wallet", "API-ключ більше не може надсилати з цього гаманця", "The API key may no longer send from this wallet"],
   ["its API key was revoked", "API-ключ відкликано", "the API key was revoked"],
   ["Bought, but not sent on: it stays on the wallet. {why:say}", "Куплено, але не переслано: лишилося на гаманці. {why}"],
 
