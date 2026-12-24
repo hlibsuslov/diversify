@@ -104,9 +104,13 @@ function boundWaiting(server: Server): void {
 }
 
 const unauthorized = (message: string, detail = "") =>
-  new Refusal(401, `${message} Send your diversify API key as "Authorization: Bearer <key>"; the owner makes keys in the panel, Settings > API keys.`, {
-    "www-authenticate": `Bearer realm="diversify"${detail}`,
-  });
+  new Refusal(
+    401,
+    `${message} Send your diversify API key as "Authorization: Bearer <key>"; the owner makes keys in the panel, Settings > Agents & API keys.`,
+    {
+      "www-authenticate": `Bearer realm="diversify"${detail}`,
+    },
+  );
 
 /** The key of this request, from its Authorization header alone. */
 function keyOf(req: IncomingMessage, refused: typeof unauthorized): string {

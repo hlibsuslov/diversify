@@ -58,7 +58,7 @@ export const codePage = (app: string, wrong?: string): string =>
 <input id="code" name="code" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false">
 <button>Connect</button>
 </form>
-<p><br><small>Settings › Integrations › ${app}. Go on only if you opened this page from ${app} yourself.</small></p>`,
+<p><br><small>Settings › Agents &amp; API keys › Apps on the internet. Go on only if you opened this page from ${app} yourself.</small></p>`,
   );
 
 export const messagePage = (title: string, text: string): string => page(title, `<p>${text}</p>`);

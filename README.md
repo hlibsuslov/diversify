@@ -325,7 +325,7 @@ reset, offline stop).
 ## AI agents
 
 An agent works through the MCP server or, when it has a shell, through the same `diversify` command. Both use an API key from
-*Settings → API keys*, and the server decides every call:
+*Settings → Agents & API keys*, and the server decides every call:
 
 | Scope | Adds |
 |---|---|
@@ -340,7 +340,7 @@ scopes only to an agent you trust with the strategies' money. For every key the 
 mode, moves between chains, new recipients, a strategy's destination, API keys and the vault.
 
 **One key per agent, each with its own bounds.** A key can be held to chosen strategies (those it creates join them), to its own
-daily limits under the shared ones and to an end date: in *Settings → API keys*, or `diversify create-api-key --name Bot
+daily limits under the shared ones and to an end date: in *Settings → Agents & API keys*, or `diversify create-api-key --name Bot
 --scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 

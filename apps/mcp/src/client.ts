@@ -51,7 +51,7 @@ export function loadConfig(
   const { values, deprecated } = resolved;
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
-    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys. ${keyHint}`, "key");
+    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > Agents & API keys. ${keyHint}`, "key");
   }
   // A header can't carry these, and the error fetch gives for it quotes the key.
   if (!/^[\x21-\x7e]+$/.test(apiKey)) {
@@ -254,7 +254,7 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
   if (status === 401) {
     return new DiversifyApiError(
       "auth",
-      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > API keys.",
+      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > Agents & API keys.",
       status,
     );
   }

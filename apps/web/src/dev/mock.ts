@@ -2709,7 +2709,7 @@ route("DELETE", "/api-keys/:id", ({ params }) => {
   return { ok: true };
 });
 
-// ---------- Provider settings (Settings › Connections) ----------
+// ---------- Provider settings (Settings › Networks & keys) ----------
 // Masked the way the server masks them: the panel never gets a saved value back. The CoinGecko key sits in the environment, which
 // wins over the panel; saved changes wait for a restart, as on the real server. A key with "bad" in it is refused by its provider,
 // and an RPC URL with "down" in it does not answer.

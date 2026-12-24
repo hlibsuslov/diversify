@@ -1042,8 +1042,8 @@ export const REFUSALS: ServerTextTable = [
   ["The {chain} RPC is failing: {why:say}", "Вузол мережі {chain} не відповідає як слід: {why}", "The {chain} node is failing: {why}"],
   [
     "The {chain} RPC is failing",
-    "Вузол мережі {chain} не відповідає. Перевірте його в «Параметри › Підключення».",
-    "The {chain} node is not answering. Check it in Settings › Connections.",
+    "Вузол мережі {chain} не відповідає. Перевірте його в «Параметри › Мережі та ключі».",
+    "The {chain} node is not answering. Check it in Settings › Networks & keys.",
   ],
   [
     "The pots on this wallet claim {n:name} but it holds {held:name}",

@@ -174,7 +174,7 @@ describe("RelayClient.quote with a key: /quote/v3", () => {
     const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
     expect(err).toBeInstanceOf(RelayError);
     expect(err).toMatchObject({ kind: "http", status: 401, errorCode: "UNAUTHORIZED_QUOTE" });
-    expect(err.message).toBe("Relay refused the API key (401 UNAUTHORIZED_QUOTE): check the Relay key in Settings › Connections");
+    expect(err.message).toBe("Relay refused the API key (401 UNAUTHORIZED_QUOTE): check the Relay key in Settings › Networks & keys");
     expect(JSON.stringify([err.message, err.stack?.split("\n")[0]])).not.toContain(KEY);
     expect(h.calls).toHaveLength(1);
     expect(h.queue).toHaveLength(1);
@@ -184,7 +184,7 @@ describe("RelayClient.quote with a key: /quote/v3", () => {
     const h = harness({ quoteMinIntervalMs: 0 }, [json({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }, { status: 401 })]);
     const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
     expect(err).toMatchObject({ kind: "http", status: 401 });
-    expect(err.message).toBe("Relay needs an API key for quote requests (401 UNAUTHORIZED_QUOTE): add one in Settings › Connections");
+    expect(err.message).toBe("Relay needs an API key for quote requests (401 UNAUTHORIZED_QUOTE): add one in Settings › Networks & keys");
   });
 
   it("refuses a v3 answer it does not understand, and names why", async () => {

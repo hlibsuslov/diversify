@@ -267,9 +267,9 @@ export const EVENTS: ServerTextTable = [
     "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, mark it as lost: what did arrive is then listed in Books. Or add a node that keeps older blocks.",
   ],
   [
-    "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources",
-    "Жоден із вузлів не показує перекази токенів. Додайте інший вузол у налаштуваннях, розділ «Джерела даних».",
-    "None of the nodes shows token transfers. Add another node in Settings › Data sources.",
+    "No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Networks & keys",
+    "Жоден із вузлів не показує перекази токенів. Додайте інший вузол у налаштуваннях, розділ «Мережі та ключі».",
+    "None of the nodes shows token transfers. Add another node in Settings › Networks & keys.",
   ],
   ["{chain} RPC error: {why:say}", "{chain}: помилка вузла. {why}", "{chain}: the node failed. {why}"],
   ["{chain}: catching up, {n:num} blocks behind", "{chain}: надолужуємо, лишилося блоків: {n}"],

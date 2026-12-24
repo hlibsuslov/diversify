@@ -132,7 +132,7 @@ UniswapX; Dinari's current chains; xStocks and Ondo API rate limits.
 
 ## How the Uniswap Trading API is executed (Ethereum, BNB Chain)
 
-Needs the key (`DIVERSIFY_UNISWAP_API_KEY` or the panel's, Settings › Connections) **and** the setting `venues.uniswapApi.enabled`
+Needs the key (`DIVERSIFY_UNISWAP_API_KEY` or the panel's, Settings › Networks & keys) **and** the setting `venues.uniswapApi.enabled`
 (owner only; `minAdvantageBps` default 50). Without the key the venue does nothing; with the key and the setting off, Uniswap's price is
 still shown next to the on-chain quotes (`executable: false`) in tradability. A buy that pins a DEX, a vault wallet and a buy for direct
 delivery keep the on-chain routers.
