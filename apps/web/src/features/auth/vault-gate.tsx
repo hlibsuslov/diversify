@@ -13,7 +13,8 @@ export function VaultGate({ children }: { children: ReactNode }) {
   const vault = useVault();
   const t = useT();
   if (vault.isPending) return <FullscreenLoader label={t("auth.vault.checking")} />;
-  if (vault.isError) {
+  // A later check that fails keeps the page: a locked vault is an answer, not an error.
+  if (!vault.data) {
     return (
       <QuietShell>
         <Notice

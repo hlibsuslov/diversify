@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppShell } from "@/components/layout/app-shell";
+import { PageBoundary } from "@/components/common/page-boundary";
 import { ErrorState } from "@/components/common/states";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -77,7 +78,8 @@ function Gates() {
   const session = useSession();
   const t = useT();
   if (session.isPending) return <FullscreenLoader label={t("app.checkingSession")} />;
-  if (session.isError) {
+  // A later check that fails keeps the page, and what is typed on it: an ended session is an answer, not an error.
+  if (!session.data) {
     return (
       <AuthLayout title={t("app.cannotReach")} description={t("app.cannotReachDesc")}>
         <ErrorState error={session.error} onRetry={() => void session.refetch()} />
@@ -118,7 +120,9 @@ export function App() {
         <ThemeProvider>
           <TooltipProvider delayDuration={200}>
             <BrowserRouter>
-              <Gates />
+              <PageBoundary>
+                <Gates />
+              </PageBoundary>
             </BrowserRouter>
             <AppToaster />
           </TooltipProvider>

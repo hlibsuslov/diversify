@@ -290,8 +290,8 @@ async function servePanel(server: FastifyInstance, webDir: string): Promise<void
     // The build leaves a .br and a .gz beside each text file (apps/web/vite.config.ts); without them the plain file goes out.
     preCompressed: true,
     // A file under /assets/ has its content's hash in its name; index.html and the icons are asked about every time.
-    setHeaders: (res, path) => {
-      if (resolve(path).startsWith(assets)) res.header("cache-control", "public, max-age=31536000, immutable");
+    setHeaders: (reply, path) => {
+      if (resolve(path).startsWith(assets)) reply.header("cache-control", "public, max-age=31536000, immutable");
     },
   });
   server.setNotFoundHandler((req, reply) => {

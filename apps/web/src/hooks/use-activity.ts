@@ -49,6 +49,8 @@ function useExecutionsMutation<V, R>(fn: (v: V) => Promise<R>) {
         qc.invalidateQueries({ queryKey: qk.executionsAll }),
         qc.invalidateQueries({ queryKey: qk.overview }),
         qc.invalidateQueries({ queryKey: qk.analyticsAll }),
+        // A cancelled or released buy changes its strategy's pot.
+        qc.invalidateQueries({ queryKey: qk.strategies, exact: true }),
       ]),
   });
 }

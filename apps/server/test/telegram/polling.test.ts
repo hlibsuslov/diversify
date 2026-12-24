@@ -60,7 +60,12 @@ describe("a connection that hangs or fails", () => {
 
   it("removing the bot doesn't wait out the pause after a failed poll", async () => {
     let paused = false;
-    const bot = h.newBot({ sleep: () => ((paused = true), new Promise<void>(() => undefined)) });
+    const bot = h.newBot({
+      sleep: () => {
+        paused = true;
+        return new Promise<void>(() => undefined);
+      },
+    });
     h.app.telegram = bot;
     h.tg.next.set("getUpdates", [{ status: 409, body: { ok: false, error_code: 409, description: "Conflict" } }]);
     bot.start();
