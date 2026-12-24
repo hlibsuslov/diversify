@@ -31,15 +31,12 @@ setup, Wallets grouped by strategy, Unassigned with Attach and Sweep) and chain 
 
 ## What is still wrong
 
-1. **Lane wallets are listed as Unassigned.** `groupWallets` matches `strategy.walletId` only and never reads `strategy.lanes`, so
-   every lane wallet other than the primary lands in Unassigned ("money here is not invested") with Attach and Sweep. Attach is
-   refused by the server; Sweep is not: it would send out the lane's pot and the money owed to other lanes, and the strategy's
-   credits on that wallet would then claim more than it holds. The wallet tree on the same page reads lanes correctly
-   (`walletDepositLinks`). Checked by calling `groupWallets` with a strategy on Ethereum, BNB Smart Chain and Solana: the BNB
-   Smart Chain and Solana wallets come back as unassigned. No test covers a lane wallet on the Wallets page.
+1. **Fixed (2026-12-22): lane wallets were listed as Unassigned**, with Attach and Sweep. `groupWallets` reads `strategy.lanes`: a lane
+   wallet is listed under its strategy, a closed strategy's apart (`apps/web/test/wallet-groups.test.ts`).
 2. **A shared wallet and lanes disagree.** A second strategy is refused on a wallet that is another strategy's lane, but a strategy
-   that shares its wallet can later get lanes (the check runs only against strategies that already have them). After that, every
-   edit of the other strategy on that wallet is refused with `lane_wallet_taken`. From reading `validateStrategy`; not reproduced.
+   that shares its wallet can later get lanes (the check runs only against strategies that already have them). Since 2026-12-24 the
+   other strategy on that wallet can still be edited; before, every edit of it was refused with `lane_wallet_taken`. Whether a shared
+   wallet may get lanes at all is still open.
 3. **Attach doesn't invest what is already there.** A strategy picks up deposits made after it was created; a balance that was on
    an unassigned wallet before needs "Use wallet balance" (a one-time run). The panel doesn't say so.
 4. **The Unassigned count** includes the hidden empty index-0 wallets (issue comment).
