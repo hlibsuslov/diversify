@@ -14,6 +14,10 @@
 #     or let it stop itself once there is nothing left to do:
 #       docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 #   Details and measurements: docs/PERFORMANCE.md
+#
+# MCP over HTTP for AI agents on this machine (service `mcp`, off unless you ask; docs in apps/mcp/README.md): add
+# DIVERSIFY_ALLOWED_HOSTS=diversify to .env, the name it calls the engine by, then
+#   docker compose --profile mcp up -d --build                       http://127.0.0.1:8788/mcp
 name: diversify
 services:
   diversify:
@@ -64,6 +68,38 @@ services:
     restart: "no"
     environment:
       DIVERSIFY_MODE: on_demand
+
+  # MCP over HTTP: a client of the engine's API like any other. It holds no key and no data; every agent sends its own API key.
+  mcp:
+    image: diversify:local
+    build: .
+    profiles: ["mcp"]
+    container_name: diversify-mcp
+    restart: unless-stopped
+    depends_on: [diversify]
+    # Inside the container it has to listen on every address; what decides who reaches it is the port below: this machine alone.
+    command: ["node", "apps/mcp/src/main.ts", "--http", "0.0.0.0:8788", "--allow-remote"]
+    environment:
+      DIVERSIFY_URL: http://diversify:8787
+    ports:
+      - "127.0.0.1:${DIVERSIFY_MCP_PORT:-8788}:8788"
+    # Without a key it answers 401: it is up.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/mcp',{method:'POST'}).then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Longer than the longest call to the engine: a write at work is not cut off.
+    stop_grace_period: 130s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
 
 volumes:
   # A fixed name, so the volume no longer depends on the folder the project was cloned into. To keep using the volume
