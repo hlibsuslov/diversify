@@ -15,6 +15,8 @@ export interface KeyRow {
   createdAt: string;
   lastUsedAt: string | null;
   bounds: KeyBounds;
+  /** Made for use from the internet (ADR 0023); set when the key is made, for good. */
+  remote: boolean;
 }
 
 type Row = Record<string, string | number | null>;
@@ -41,6 +43,7 @@ const keyRow = (r: Row): KeyRow => ({
     dailySendUsd: r.daily_send_usd as number | null,
     expiresAt: r.expires_at as string | null,
   },
+  remote: r.remote === 1,
 });
 
 export const listKeys = (store: Store): KeyRow[] => (store.db.prepare("SELECT * FROM api_keys ORDER BY created_at").all() as Row[]).map(keyRow);
@@ -57,8 +60,8 @@ export function keyByHash(store: Store, hash: string): KeyRow | null {
 
 export function insertKey(store: Store, key: Omit<KeyRow, "lastUsedAt"> & { hash: string }): void {
   store.db
-    .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(key.id, key.name, key.scope, key.hash, key.createdAt);
+    .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at, remote) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(key.id, key.name, key.scope, key.hash, key.createdAt, key.remote ? 1 : 0);
   saveBounds(store, key.id, key.bounds);
 }
 

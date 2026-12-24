@@ -8,12 +8,12 @@ import { keyBuyLimit, ownBuyLimit } from "../engine/key-buys.ts";
 import { cancelKeySends, keySendLimit, ownSendLimit } from "../engine/key-sends.ts";
 import { blockersFor } from "./key-blockers.ts";
 import { modeOf } from "./convert-preview.ts";
-import { checkedBounds, confirmGrant, issueKey, recordedAs } from "./key-issue.ts";
-import { configures, HttpError, requireOwner, type ZodApi } from "./request.ts";
+import { confirmGrant, grantBounds, issueKey, recordedAs } from "./key-issue.ts";
+import { configures, HttpError, noSignIn, requireOwner, type ZodApi } from "./request.ts";
 
 /**
  * API keys: made, bounded (ADR 0020) and revoked by the owner alone, and what a caller may do (GET /api/whoami). A `full` key, and any
- * widening of one, takes the master password too (ADR 0009): a stolen session must not turn into a right that outlives it.
+ * widening of one, takes the master password too (ADR 0009), and so does a key for the internet (ADR 0023): a stolen session must not turn into a right that outlives it.
  */
 export function registerApiKeyRoutes(r: ZodApi, app: App): void {
   const IdParam = z.object({ id: z.string() });
@@ -23,7 +23,15 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
 
   /** Without the strategies deleted since. */
   const shown = (b: KeyBounds): KeyBounds => ({ ...b, strategies: b.strategies && b.strategies.filter((id) => app.store.getStrategy(id) !== null) });
-  const view = ({ id, name, scope, createdAt, lastUsedAt, bounds }: KeyRow) => ({ id, name, scope, createdAt, lastUsedAt, bounds: shown(bounds) });
+  const view = ({ id, name, scope, createdAt, lastUsedAt, bounds, remote }: KeyRow) => ({
+    id,
+    name,
+    scope,
+    createdAt,
+    lastUsedAt,
+    bounds: shown(bounds),
+    remote,
+  });
 
   // What this caller may do (MCP get_permissions). Derived from the same rules the routes enforce; nothing secret in it.
   r.get("/api/whoami", { schema: { response: { 200: Whoami } } }, async (req) => {
@@ -83,10 +91,12 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
     requireOwner(req, "creating an API key");
-    const { name, scope, password } = req.body;
-    checkedBounds(app, req.body.bounds ?? {});
-    await confirmGrant(app, req, scope, password, "create a full API key");
-    return issueKey(app, { name, scope, bounds: checkedBounds(app, req.body.bounds ?? {}) }, by(req));
+    const { name, scope, password, bounds = {}, remote = false } = req.body;
+    const grant = { scope, remote };
+    if (remote && app.auth.mode === "none") throw noSignIn();
+    grantBounds(app, grant, bounds);
+    await confirmGrant(app, req, grant, password, remote ? "create an API key for the internet" : "create a full API key");
+    return issueKey(app, { ...grant, name, bounds: grantBounds(app, grant, bounds) }, by(req));
   });
 
   r.patch("/api/api-keys/:id", { schema: { params: IdParam, body: ApiKeyBoundsChange, response: { 200: ApiKey } } }, async (req) => {
@@ -95,17 +105,17 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
     const read = () => {
       const key = getKey(app.store, req.params.id);
       if (!key) throw new HttpError(404, "not_found", "API key not found");
-      const after = checkedBounds(app, change, key.bounds);
+      const after = grantBounds(app, key, change, key.bounds);
       return { key, after, widens: widensBounds(key.bounds, after) };
     };
     const asked = read();
-    if (asked.widens) await confirmGrant(app, req, asked.key.scope, password, "widen a full API key");
+    if (asked.widens) await confirmGrant(app, req, asked.key, password, asked.key.remote ? "widen an API key for the internet" : "widen a full API key");
     return app.store.transaction(() => {
       // Read again: it may have been narrowed or revoked while the password was checked.
       const { key, after, widens } = read();
       if (widens && !asked.widens) throw new HttpError(409, "key_changed", "The key's bounds changed meanwhile", "Read them again.");
       saveBounds(app.store, key.id, after);
-      const level = widens || key.scope === "full" ? "warn" : "info";
+      const level = widens || recordedAs(key)[0] === "warn" ? "warn" : "info";
       app.bus.log(level, "settings.audit", `Bounds of API key '${key.name}' changed`, {
         ...by(req),
         keyId: key.id,
@@ -124,7 +134,7 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
       app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
       const sends = cancelKeySends(app.store, req.params.id);
       if (key) {
-        const [level, type] = recordedAs(key.scope);
+        const [level, type] = recordedAs(key);
         app.bus.log(level, type, `API key '${key.name}' revoked (${key.scope})`, {
           ...by(req),
           keyId: req.params.id,

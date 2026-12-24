@@ -83,6 +83,13 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
   "POST /api/auth/link/challenge": { body: (password) => ({ kind: "evm", address: address(), password }) },
   "DELETE /api/auth/admins/:kind/:address": { url: () => `/api/auth/admins/evm/${secondOwner}`, body: (password) => ({ password }) },
   "POST /api/auth/device/approve": { body: (password) => ({ userCode: terminalCode, password }) },
+  "POST /api/auth/device/invite": {
+    body: (password) => ({
+      client: "claude",
+      key: { name: "Claude", scope: "read", bounds: { expiresAt: new Date(Date.now() + HOUR).toISOString() } },
+      password,
+    }),
+  },
   "POST /api/api-keys": { body: (password) => ({ name: "agent", scope: "full", password }) },
   "PATCH /api/api-keys/:id": { url: () => `/api/api-keys/${fullKey}`, body: (password) => ({ bounds: { dailyBuyUsd: null }, password }) },
   "PATCH /api/settings/key-sends": { body: (password) => ({ dailyUsd: 501, password }) },
@@ -100,7 +107,9 @@ let newest: { id: string; cookie: string };
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-gate-"));
-  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" }));
+  app = await createApp(
+    loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet", DIVERSIFY_PUBLIC_MCP_HOST: "mcp.example.com" }),
+  );
   app.store.db.exec("PRAGMA synchronous = OFF"); // nothing here outlives the run
   server = await buildServer(app);
   vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);

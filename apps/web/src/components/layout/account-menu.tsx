@@ -36,7 +36,7 @@ import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ACCOUNT_STATE_DOT, ACCOUNT_STATE_LABEL, accountState, KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "./account-status";
-import { LanguageRow, ThemeRow } from "./account-menu-preferences";
+import { PreferencesRow } from "./account-menu-preferences";
 import { useKillSwitchDialog } from "./kill-switch";
 
 /** One short form of the address everywhere in the top bar; the copy button copies the whole one. */
@@ -89,7 +89,7 @@ export function AccountMenu() {
               <UserRoundIcon className="size-5" aria-hidden="true" />
               {dot && <span aria-hidden="true" className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", dot)} />}
             </span>
-            <span className={cn("hidden max-w-36 truncate lg:inline", address && "font-mono")} translate={address ? "no" : undefined}>
+            <span className={cn("hidden max-w-36 truncate xl:inline", address && "font-mono")} translate={address ? "no" : undefined}>
               {address ? shortAddress(address) : kind}
             </span>
             <ChevronDownIcon className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -97,17 +97,14 @@ export function AccountMenu() {
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          sideOffset={10}
+          sideOffset={8}
           collisionPadding={8}
-          className="w-[20rem] max-w-[calc(100vw-1rem)] rounded-xl p-2.5 shadow-lg ring-foreground/8"
+          className="w-64 max-w-[calc(100vw-1rem)] rounded-xl p-1.5 shadow-lg ring-foreground/8"
         >
           <Identity address={address} kind={kind} mode={settings.data?.tradingMode} stopped={killSwitch.on} stream={stream} />
-          <DropdownMenuSeparator className="mx-1 my-2.5" />
-          <div className="grid gap-2 px-1">
-            <ThemeRow />
-            <LanguageRow />
-          </div>
-          <DropdownMenuGroup className="mt-2">
+          <DropdownMenuSeparator className={SEPARATOR} />
+          <PreferencesRow />
+          <DropdownMenuGroup className="mt-1.5">
             <DropdownMenuItem asChild className={ROW}>
               <Link to="/settings/account">
                 <UserRoundCogIcon />
@@ -136,8 +133,8 @@ export function AccountMenu() {
               ))}
           </DropdownMenuGroup>
 
-          <DropdownMenuSeparator className="mx-0 my-2" />
-          <DropdownMenuGroup className="flex gap-2 *:not-first:before:absolute *:not-first:before:inset-y-2 *:not-first:before:-left-1 *:not-first:before:w-px *:not-first:before:bg-border">
+          <DropdownMenuSeparator className={SEPARATOR} />
+          <DropdownMenuGroup className="flex gap-1">
             {canLock && (
               <ActionItem
                 icon={LockKeyholeIcon}
@@ -191,8 +188,13 @@ export function AccountMenu() {
 
 const noop = () => {};
 
-const ROW = "min-h-10 gap-3 rounded-md px-2 text-sm [&_svg:not([class*='size-'])]:size-4";
-const MENU_FOCUS = "focus-visible:ring-0 focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2";
+/** 36 px like a default button, 44 under a finger; icons and labels line up with the address above them. */
+const ROW = "min-h-control-compact gap-2.5 px-2 pointer-coarse:min-h-control-form";
+const SEPARATOR = "mx-0 my-1.5";
+/** The keyboard's place is a tint, not a frame. Radix moves the focus under the mouse too, and there the hover tint is enough. */
+const MENU_FOCUS = "focus-visible:ring-0 focus-visible:not-hover:bg-foreground/12";
+const TILE_FOCUS =
+  "data-[variant=default]:focus:bg-foreground/5 data-[variant=default]:focus-visible:not-hover:bg-foreground/12 data-[variant=destructive]:focus-visible:not-hover:bg-destructive/20 dark:data-[variant=destructive]:focus-visible:not-hover:bg-destructive/35";
 
 /** Who is signed in, then trading and sync as two separate words (a stop is a third, beside them). */
 function Identity({
@@ -210,26 +212,39 @@ function Identity({
 }) {
   const t = useT();
   const live = mode === "live";
+  const Icon = address ? WalletIcon : UserRoundIcon;
   const status = "inline-flex items-center gap-1.5 text-xs text-muted-foreground";
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-1 pt-1">
-      <span className="grid size-10 place-items-center rounded-full bg-foreground/5">
-        {address ? <WalletIcon className="size-5" aria-hidden="true" /> : <UserRoundIcon className="size-5" aria-hidden="true" />}
-      </span>
-      <div className="min-w-0">
-        <span className="block text-xs text-muted-foreground">{kind}</span>
-        <span className="block truncate font-mono text-base font-medium" title={address ?? undefined} translate="no">
-          {address ? shortAddress(address) : "—"}
+    <div className="pl-2">
+      <div className="flex min-h-control-dense items-center gap-2.5">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+        <span
+          className={cn("min-w-0 flex-1 truncate text-sm font-medium", address && "font-mono")}
+          title={address ? `${kind}: ${address}` : undefined}
+          translate={address ? "no" : undefined}
+        >
+          {address ? shortAddress(address) : kind}
         </span>
+        {address && (
+          <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
+            <CopyButton
+              value={address}
+              label={t("account.copyAddress")}
+              className={cn("size-control-dense rounded-md pointer-coarse:size-control-regular [&_svg:not([class*='size-'])]:size-4", MENU_FOCUS)}
+            />
+          </DropdownMenuItem>
+        )}
       </div>
-      {address && (
-        <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
-          <CopyButton value={address} label={t("account.copyAddress")} className={cn("size-8 rounded-md [&_svg:not([class*='size-'])]:size-4", MENU_FOCUS)} />
-        </DropdownMenuItem>
-      )}
-      <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5", MENU_FOCUS)}>
-          <Link to="/settings" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 pl-[calc(1rem+0.625rem)]">
+        <DropdownMenuItem
+          asChild
+          className={cn(
+            status,
+            "-mx-1 -my-0.5 rounded-sm px-1 py-0.5 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3",
+            MENU_FOCUS,
+          )}
+        >
+          <Link to="/settings/trading#trading-mode" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
             {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
             {!mode ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
           </Link>
@@ -267,14 +282,10 @@ function ActionItem({
     <DropdownMenuItem
       aria-label={name ?? label}
       aria-describedby={description}
-      className={cn(
-        "min-h-13 min-w-0 flex-1 flex-col justify-center gap-1 rounded-lg px-1 py-1.5 text-center text-xs font-medium data-[variant=default]:focus:bg-foreground/5",
-        MENU_FOCUS,
-        className,
-      )}
+      className={cn("min-h-control-prominent min-w-0 flex-auto flex-col justify-center gap-1 px-1 py-1 text-center text-xs font-medium", TILE_FOCUS, className)}
       {...props}
     >
-      <Icon className="size-5" aria-hidden="true" />
+      <Icon aria-hidden="true" />
       {label}
       <span id={description} className="sr-only">
         {effect}

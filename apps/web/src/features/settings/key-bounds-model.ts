@@ -1,4 +1,4 @@
-import { type KeyBounds, type KeyBoundsInput, NO_KEY_BOUNDS, type Settings } from "@diversify/shared";
+import { type KeyBounds, type KeyBoundsInput, NO_KEY_BOUNDS, REMOTE_MAX_DAYS, remoteBoundsProblems, type Settings, withBounds } from "@diversify/shared";
 import { normalizeDecimal } from "@/lib/format";
 import type { ApiKeyScope } from "@/lib/types";
 
@@ -11,11 +11,11 @@ export interface BoundsDraft {
   /** The last day it works, as a date field has it. */
   lastDay: string;
 }
-export type BoundsErrors = Partial<Record<"buy" | "send" | "lastDay", "amount" | "past">>;
+export type BoundsErrors = Partial<Record<"buy" | "send" | "lastDay", "amount" | "past" | "missing">>;
 
 const MAX_USD = 1_000_000;
 const two = (n: number) => String(n).padStart(2, "0");
-const dayOf = (iso: string): string => {
+const dayOf = (iso: string | number): string => {
   const d = new Date(iso);
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 };
@@ -60,6 +60,21 @@ export const sharedAsOwn = (s: Pick<Settings, "keyBuys" | "keySends">): BoundsDr
   buy: String(s.keyBuys.dailyUsd),
   send: String(s.keySends.dailyUsd),
 });
+
+/** What a key for the internet starts with (ADR 0023): only strategies of its own, a small amount a day, and the longest end there is. */
+const REMOTE_DAILY_USD = 100;
+export const remoteDraft = (s: Pick<Settings, "keyBuys" | "keySends">, now = Date.now()): BoundsDraft => ({
+  strategies: [],
+  buy: String(Math.min(REMOTE_DAILY_USD, s.keyBuys.dailyUsd)),
+  send: String(Math.min(REMOTE_DAILY_USD, s.keySends.dailyUsd)),
+  lastDay: dayOf(now + REMOTE_MAX_DAYS * 86_400_000),
+});
+
+/** The fields a key for the internet still lacks, by the server's own rule. */
+export function missingFor(scope: ApiKeyScope, change: KeyBoundsInput, before: KeyBounds = NO_KEY_BOUNDS): BoundsErrors {
+  const lacks = remoteBoundsProblems(scope, withBounds(before, change));
+  return Object.fromEntries(lacks.map((what) => [what === "end" ? "lastDay" : what, "missing"]));
+}
 
 /** As `changeOf` for a new key, without the bounds that mean nothing for its scope. */
 export function chosenBounds(draft: BoundsDraft, scope: ApiKeyScope): ReturnType<typeof changeOf> {

@@ -44,6 +44,7 @@ import {
   noticeLostMessage,
   resolved,
   shortAddress,
+  remoteKeyMessage,
   signInWalletMessage,
   stuckMessage,
   testMessage,
@@ -903,6 +904,15 @@ export class TelegramBot {
 
   // ================================================================== notifications
 
+  /** Who may get in changed: told at once, whatever the settings. */
+  private async onAccess({ type, message, data }: Extract<StreamEvent, { type: "event" }>["event"]): Promise<void> {
+    const text = (k: string) => (typeof data?.[k] === "string" ? data[k] : null);
+    const [name, kind, address] = [text("remoteKey"), text("kind"), text("address")];
+    if (name) await this.notify(remoteKeyMessage(name, text("scope") ?? "?", this.now()));
+    else if (type === "auth.audit" && kind && address)
+      await this.notify(signInWalletMessage(message.endsWith("linked") && !message.endsWith("unlinked"), kind, address, this.now()));
+  }
+
   private async onStream(e: StreamEvent): Promise<void> {
     if (e.type !== "event") return;
     const cfg = this.config();
@@ -1033,13 +1043,9 @@ export class TelegramBot {
         await this.alert("kill", killSwitchMessage(ev.level === "error", by, this.now()));
         return;
       }
-      case "auth.audit": {
-        const kind = id("kind");
-        const address = id("address");
-        if (kind && address)
-          await this.notify(signInWalletMessage(ev.message.endsWith("linked") && !ev.message.endsWith("unlinked"), kind, address, this.now()));
-        return;
-      }
+      case "auth.audit":
+      case "settings.audit":
+        return this.onAccess(ev);
       case "vault":
         if (ev.message.startsWith("Vault locked")) await this.alert("vault", vaultLockedMessage(this.now()));
         return;

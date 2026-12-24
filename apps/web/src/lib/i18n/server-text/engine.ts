@@ -1360,8 +1360,8 @@ export const ENGINE: ServerTextTable = [
   ],
   [
     "The RPC provider refused the request (access denied). Check the connection settings or its API key.",
-    "Вузол мережі відмовив у доступі. Перевірте його ключ у «Параметри › Підключення».",
-    "The node refused access. Check its key in Settings › Connections.",
+    "Вузол мережі відмовив у доступі. Перевірте його ключ у «Параметри › Мережі та ключі».",
+    "The node refused access. Check its key in Settings › Networks & keys.",
   ],
   [
     "The RPC provider is unavailable right now; another one is tried, then this again shortly.",

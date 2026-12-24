@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
 test("venues: each is off by default, turned on only after a confirmation, and turned off at once", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/buying");
   await expectCurrentPage(page, "settings");
   const card = page.getByRole("region", { name: t("settings.venues.title") });
   const jupiter = card.getByRole("switch", { name: t("settings.venues.jupiter") });
@@ -39,14 +39,14 @@ test("venues: each is off by default, turned on only after a confirmation, and t
 });
 
 test("venues: Uniswap without its key says so, and the way to Connections leads back to the venues", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/buying");
   const card = page.getByRole("region", { name: t("settings.venues.title") });
   await expect(card).toContainText(t("settings.venues.keyMissing"));
   await card.getByRole("link", { name: t("settings.venues.setUpKey") }).click();
   await expect(page).toHaveURL(/\/settings\/connections#provider-uniswap$/);
   await expect(page.locator("#provider-uniswap")).toContainText(t("settings.connections.items.uniswap.label"));
   // Going there turned nothing on.
-  await page.getByRole("link", { name: t("settings.connections.backToTrading") }).click();
-  await expect(page).toHaveURL(/\/settings#venues$/);
+  await page.getByRole("link", { name: t("settings.connections.backToBuying") }).click();
+  await expect(page).toHaveURL(/\/settings\/buying#venues$/);
   await expect(page.getByRole("region", { name: t("settings.venues.title") }).getByRole("switch", { name: t("settings.venues.uniswap") })).not.toBeChecked();
 });

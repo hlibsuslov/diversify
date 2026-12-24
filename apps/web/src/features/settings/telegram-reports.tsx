@@ -3,11 +3,11 @@ import { BellRingIcon, InfoIcon } from "lucide-react";
 import type { TelegramStatus } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { usePatchTelegram } from "@/hooks/use-telegram";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { countReports, deliveryOf, isSummaryTime, REPORT_GROUPS, type Delivery, type ReportEvent } from "./notifications-model";
+import { RowStatus, trackRow } from "./row-status";
 import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
 const DELIVERY: Record<Exclude<Delivery, "off">, MessageKey> = {
@@ -62,14 +62,16 @@ export function TelegramReports({ status }: { status: TelegramStatus }) {
 function ReportSwitch({ status, event }: { status: TelegramStatus; event: ReportEvent }) {
   const patch = usePatchTelegram();
   return (
-    <span className="flex items-center gap-2">
-      {patch.isPending && <Spinner className="size-4 text-muted-foreground" />}
+    <span className="flex items-center gap-3">
+      <RowStatus id={`tg-${event.key}`} />
       <Switch
         id={`tg-${event.key}`}
         checked={status.notifications[event.key]}
         aria-busy={patch.isPending || undefined}
         // Not disabled while saving, so keyboard focus stays on it; a second flip waits for the first answer instead.
-        onCheckedChange={(v) => !patch.isPending && patch.mutate({ notifications: { [event.key]: v } })}
+        onCheckedChange={(v) =>
+          !patch.isPending && void trackRow(`tg-${event.key}`, () => patch.mutateAsync({ notifications: { [event.key]: v } })).catch(() => undefined)
+        }
       />
     </span>
   );

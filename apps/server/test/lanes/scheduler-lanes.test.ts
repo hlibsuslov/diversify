@@ -126,7 +126,7 @@ describe("the scheduler on a strategy with lanes", () => {
     // Six decimals on both chains, as in the deposits above.
     vi.spyOn(rig.app.catalog, "decimals").mockResolvedValue(6);
     const key = { keyId: "k1", mode: "paper" as const };
-    insertKey(rig.app.store, { id: "k1", name: "agent", scope: "admin", hash: "h", createdAt: new Date().toISOString(), bounds: NO_KEY_BOUNDS });
+    insertKey(rig.app.store, { id: "k1", name: "agent", scope: "admin", hash: "h", createdAt: new Date().toISOString(), bounds: NO_KEY_BOUNDS, remote: false });
     const before = rig.app.store.openCredits(strategy.id);
     // Room for the first lane, not for both.
     rig.app.store.updateSettings({ keyBuys: { dailyUsd: 6 } });

@@ -9,6 +9,7 @@ export const HELP_TOPICS = [
   { id: "service-keys", key: "serviceKeys", steps: 5, back: "/settings/connections" },
   { id: "telegram", key: "telegram", steps: 6, back: "/settings/notifications" },
   { id: "ai-agents", key: "aiAgents", steps: 6, back: "/settings/integrations" },
+  { id: "hosted-apps", key: "hostedApps", steps: 5, back: "/settings/integrations" },
   { id: "explorers", key: "explorers", steps: 5, back: "/settings/sources" },
   { id: "backup", key: "backup", steps: 5, back: "/wallets/security" },
   { id: "gas", key: "gas", steps: 5, back: "/wallets" },

@@ -11,7 +11,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (connecting)
 
-- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
+- ChatGPT, Claude and other AI apps that run on the internet can use diversify ([guide](docs/HOSTED_APPS.md),
+  [ADR 0023](docs/adr/0023-a-public-door-for-hosted-apps.md)). Off until you start it: a door for MCP alone, through Tailscale Funnel, your own domain or
+  OpenAI's tunnel. You connect an app in Settings › Agents & API keys with a one-time code. Not yet tried with real accounts.
+- Keys for the internet: always with an end within 90 days and daily limits of their own, and the only ones the door takes. Making or widening one
+  takes the master password.
+- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Agents & API keys with the access and daily limits you choose.
   Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
 - `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).
 - `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is
@@ -20,7 +25,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   real trading not allowed on the server, a used-up daily limit.
 - An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
 - `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
-- Settings › Integrations shows these commands for six clients instead of a template with placeholders.
+- Settings › Agents & API keys shows these commands for six clients instead of a template with placeholders.
+
+### Changed (panel)
+
+- Settings has a sidebar (an index on phones), an Overview of where things stand and a search (`/` or Ctrl+K). Trading is now
+  Mode & limits, Buying, Cross-chain and Deposits; Integrations is Agents & API keys; Connections is Networks & keys; Security
+  is also under Settings. Limits, gas reserve, deposit rules and market data are each saved on their own and show what a
+  changed value was. A new API key is made behind "New key". Old links keep working.
+- The Overview names a network node that doesn't answer (the health the panel already asks for), and Account no longer repeats
+  the trading mode and the vault: Mode & limits and Security own them. Amounts are written with "USD" after the number, a key's
+  own limits have a column, and a switch says Saving…, Saved or Couldn't save in its own row.
+
+- One-time codes (a terminal, an agent, the first sign-in) are entered in cells. A whole code goes by itself; the line or the link it stands in can be
+  pasted; one wrong character is changed without retyping the rest; a Cyrillic keyboard layout works. A terminal's code from a link still waits
+  for your button, and every approval asks what it asked before.
+- Settings, the approval dialogs and the first sign-in say the same in fewer words, most of all on a phone. Choices and text fields are no longer
+  framed when they have the focus. The account menu is smaller.
 
 ### Fixed (command line)
 

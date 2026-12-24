@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import type { ApiKeyScope, DeviceGrant, DeviceLoginRequest, DeviceLoginStarted, KeyBounds } from "@diversify/shared";
+import type { ApiKeyScope, DeviceGrant, DeviceLoginRequest, DeviceLoginStarted, HostedClientId, KeyBounds } from "@diversify/shared";
 import { dropFromBusiest, network, sha256, type Principal } from "./auth.ts";
 
 const TTL_MS = 10 * 60_000;
@@ -14,13 +14,17 @@ export interface GrantedKey {
   name: string;
   scope: ApiKeyScope;
   bounds: KeyBounds;
+  remote: boolean;
 }
 interface Asks {
   grant: DeviceGrant;
   scope?: ApiKeyScope | undefined;
 }
 interface Pending extends Asks {
-  userCode: string;
+  /** null for an invitation: there is nothing to confirm by typing a code. */
+  userCode: string | null;
+  /** The hosted app an invitation is for; only the public door asks with one. */
+  client: HostedClientId | null;
   name: string;
   ip: string;
   network: string;
@@ -61,6 +65,7 @@ export class DeviceLogins {
       grant: asks.grant,
       scope: asks.scope,
       userCode,
+      client: null,
       name: clean || "a terminal",
       ip,
       network: network(ip),
@@ -75,6 +80,30 @@ export class DeviceLogins {
       expiresAt: new Date(now + TTL_MS).toISOString(),
       intervalSeconds: INTERVAL_S,
     };
+  }
+
+  /**
+   * The other way round, for a hosted app (ADR 0023): the owner has confirmed already and takes the secret to the app's page. Who holds it
+   * gets the key, once, and only through that app.
+   */
+  invite(client: HostedClientId, by: Principal, ip: string, key: GrantedKey): { code: string; expiresAt: string } {
+    this.forgetExpired();
+    if (this.pending.size >= MAX_PENDING) dropFromBusiest(this.pending);
+    const code = randomBytes(32).toString("base64url");
+    const now = Date.now();
+    this.pending.set(sha256(code), {
+      grant: "key",
+      userCode: null,
+      client,
+      name: client,
+      ip,
+      network: network(ip),
+      startedAt: now,
+      expires: now + TTL_MS,
+      by,
+      key,
+    });
+    return { code, expiresAt: new Date(now + TTL_MS).toISOString() };
   }
 
   /** What the owner is about to let in, or null when the code is unknown, expired or answered. */
@@ -100,12 +129,12 @@ export class DeviceLogins {
     return granted.length;
   }
 
-  /** The terminal's question. An answer is given once. */
-  take(deviceCode: string): Taken {
+  /** The terminal's question, or the public door's for a hosted app. An answer is given once; a code of the other kind stays as it was. */
+  take(deviceCode: string, client: HostedClientId | null = null): Taken {
     this.forgetExpired();
     const key = sha256(deviceCode);
     const p = this.pending.get(key);
-    if (!p) return { status: "expired" };
+    if (!p || p.client !== client) return { status: "expired" };
     if (p.by === null) return { status: "pending" };
     this.pending.delete(key);
     return { status: "approved", by: p.by, name: p.name, key: p.key };
@@ -114,7 +143,7 @@ export class DeviceLogins {
   private find(userCode: string): Pending | undefined {
     this.forgetExpired();
     const typed = letters(userCode);
-    return [...this.pending.values()].find((p) => p.userCode === typed);
+    return [...this.pending.values()].find((p) => p.userCode !== null && p.userCode === typed);
   }
 
   private forgetExpired(): void {

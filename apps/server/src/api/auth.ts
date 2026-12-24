@@ -337,9 +337,10 @@ export class Auth {
     return target;
   }
 
-  apiKey(secret: string): Principal | null {
+  /** `door`: the request came in from the internet, where only a key made for it counts (ADR 0023). */
+  apiKey(secret: string, door = false): Principal | null {
     const key = keyByHash(this.store, sha256(secret));
-    if (!key || hasExpired(key.bounds)) return null;
+    if (!key || hasExpired(key.bounds) || (door && !key.remote)) return null;
     this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), key.id);
     return { kind: "apikey", address: null, scope: key.scope, keyId: key.id, keyName: key.name };
   }
