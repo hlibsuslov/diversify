@@ -33,7 +33,7 @@ Measured on `0925479` with Biome 2.6.11 (`noExcessiveCognitiveComplexity`, `noEx
 | `scheduler.ts` `commitBatch`, the function inside | 121 | |
 | `stuck.ts` `stuckOperations` | 112 | |
 | `executor.ts` `track` | 86 | |
-| `routes-strategies.ts` `registerStrategyRoutes` | | 1092 |
+| `routes-strategies.ts` `registerStrategyRoutes` | | 1092 (200 after PR 8) |
 | `tools.ts` `readTools` (MCP) | | 543 |
 | `basket-dialog.tsx` `Editor` | 63 | 541 |
 
@@ -163,8 +163,8 @@ diff and the traps below.
 ### Traps
 
 - **Blocks without `await`** hold a limit or an "all or nothing": `sizeTrade` in `prepareBuy`; `key-buys.ts`; `routes-trading.ts` (orders by
-  keys, groups); `routes-strategies.ts` (basket, strategy, wallet lease); `routes-token-accounts.ts`; `wallet-pool.ts`; `vault.ts`;
-  `settlement.ts`; `stuck.ts`. They move whole and stay synchronous.
+  keys, groups); `routes-baskets.ts` and `routes-strategies.ts` (basket, strategy, wallet lease); `routes-token-accounts.ts`;
+  `wallet-pool.ts`; `vault.ts`; `settlement.ts`; `stuck.ts`. They move whole and stay synchronous.
 - **Decisions by the text of a message**: `/daily cap/`, `/US market closed/`, `/retry storm/`, `/closed|session/`. Until they get codes, a
   changed word is a changed decision.
 - **Order**: `DeferError` extends `SkipError` and is handled first; the first failing check names the reason.
@@ -178,7 +178,7 @@ diff and the traps below.
 |---|---|---|
 | Net | 1 contracts, 2 behaviour, 3 speed | done |
 | A, mechanical | 4 split `http.ts`; 5 the other cycles and upward imports; 6 dead code; 7 rules in CI | done |
-| B, routes | 8 `routes-strategies.ts`; 9 actions apart from HTTP; 10 `routes-trading.ts`, `routes-admin.ts` | |
+| B, routes | 8 `routes-strategies.ts`; 9 actions apart from HTTP; 10 `routes-trading.ts`, `routes-admin.ts` | 8 done |
 | C | 11 codes instead of words in decisions | |
 | D, engine | 12 `checkQuote`, `stuckOperations`, `planConvert`; 13 `planFree`; 14 `commitBatch`; 15 `handleError`; 16 `track`; 17 `prepareBuy`; 18 `Executor`; 19 `RpcPool` | each with the owner's yes |
 | E, panel, MCP, contracts | 20 to 23 | |
