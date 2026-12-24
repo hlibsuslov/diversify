@@ -53,6 +53,7 @@ Options for every command:
   --out FILE    save the result as JSON to a new file only you can read
   --args JSON   all arguments as one JSON object (or @file, or - for stdin)
   --dry-run     show the request and what would change; send nothing
+  --profile P   the sign-in saved as P (diversify login --profile P), or DIVERSIFY_PROFILE
   --yes, -y     consent to a change without being asked
   --no-input    never ask, even in a terminal
 

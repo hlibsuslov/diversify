@@ -1,7 +1,7 @@
 import { createClient, type DiversifyClient } from "../client.ts";
 import { safeText } from "../format.ts";
-import { GLOBAL_OPTIONS } from "./args.ts";
-import { resolveCredentials } from "./credentials.ts";
+import { GLOBAL_OPTIONS, takeProfile } from "./args.ts";
+import { resolveCredentials, savedProfiles } from "./credentials.ts";
 import { usageError } from "./exit.ts";
 import { commandOf } from "./names.ts";
 import type { Command } from "./owner-commands.ts";
@@ -92,6 +92,7 @@ const OWN: readonly Offer[] = [
   ["status", "Who you are, the trading mode, the vault"],
   ["watch", "What the engine does now, step by step"],
   ["apply", "Make the engine as a setup file says"],
+  ["profiles", "Sign-ins saved by name"],
   ["guide", "How an AI agent works with it"],
   ["help", "One command and its options"],
   ["commands", "All commands"],
@@ -99,8 +100,9 @@ const OWN: readonly Offer[] = [
   ["version"],
 ];
 const OWN_OPTIONS: Record<string, readonly string[]> = {
-  login: ["--panel", "--key", "--url"],
+  login: ["--panel", "--key", "--url", "--profile"],
   status: ["--json"],
+  profiles: ["--json"],
   watch: ["--jsonl", "--until-done", "--timeout"],
   guide: ["--full", "--skill"],
   commands: ["--json", "--full"],
@@ -193,9 +195,21 @@ export async function complete(shell: string, words: readonly string[], tools: C
   return starts([...offers, ...(whole ? options : [])], current);
 }
 
+const profilesFor = async (typed: string, io: Pick<CliIo, "files">): Promise<Offer[]> =>
+  starts(
+    savedProfiles(io.files).map((p) => [p.name, p.engine] as const),
+    typed,
+  );
+
+/** The names are those of the engine the line is for. */
+async function inProfile(shell: string, words: readonly string[], tools: Command[], io: CliIo): Promise<Offer[]> {
+  const { words: rest, profile } = takeProfile(words);
+  return complete(shell, rest, tools, profile === null ? io : { env: { ...io.env, DIVERSIFY_PROFILE: profile }, files: io.files, fetch: io.fetch });
+}
+
 /** What the shell's script reads. Whatever goes wrong, the line a person is typing stays as it is. */
 export async function answerShell([shell = "", ...words]: readonly string[], tools: Command[], io: CliIo): Promise<void> {
-  const offers = await complete(shell, words, tools, io).catch(() => []);
+  const offers = await (words.at(-2) === "--profile" ? profilesFor(words.at(-1)!, io) : inProfile(shell, words, tools, io)).catch(() => []);
   const typed = words.at(-1) ?? "";
   io.out(
     offers

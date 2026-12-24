@@ -6,10 +6,10 @@ import { createToolContext, createTools } from "../tools.ts";
 import { ToolError } from "../toolkit.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { apply, APPLY_HELP } from "./apply.ts";
-import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources, type GlobalFlags } from "./args.ts";
+import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, takeProfile, type ArgSources, type GlobalFlags } from "./args.ts";
 import { checkCommand } from "./check.ts";
 import { answerShell, completionScript, COMPLETION_HELP } from "./completion.ts";
-import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
+import { forgetCredential, resolveCredentials, savedProfiles, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
 import { about, commandHelp, commandList, commandsBrief, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
 import { loginInPanel, loginWithKey } from "./login.ts";
@@ -70,11 +70,12 @@ const LOGIN_HELP = `login: sign this terminal in
 
   --panel      the panel shows who asks and takes the master password: everything the owner can do, until the session ends
   --key        an API key, typed when asked or piped in on stdin: what that key may do
+  --profile <name>  save it under a name, beside the others: a key per agent, or several engines. Use it with --profile or DIVERSIFY_PROFILE
   --url <url>  the engine's address; the last one used, DIVERSIFY_URL or http://127.0.0.1:8787 when left out
 
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
-const OWN_COMMANDS = ["login", "logout", "status", "watch", "apply", "guide", "help", "commands", "completion", "version"];
+const OWN_COMMANDS = ["login", "logout", "status", "profiles", "watch", "apply", "guide", "help", "commands", "completion", "version"];
 const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
 
 export const allCommands = (): Command[] => [...createTools(), checkCommand(), ...setupCommands(), ...ownerCommands(), apiCommand()];
@@ -90,6 +91,15 @@ export const textOf = (result: ToolResult): string => result.content.map((part) 
 
 function credentialsOf(io: CliIo): Credentials {
   const c = resolveCredentials(io.env, io.files);
+  if (c.profile !== null && c.source === "none") {
+    const there = savedProfiles(io.files).map((p) => `${p.name} (${p.engine})`);
+    throw new CliError(
+      EXIT.access,
+      "no_profile",
+      `Nothing is saved as the profile ${c.profile} for ${c.baseUrl}.${there.length > 0 ? ` There is ${there.join(", ")}.` : ""}`,
+      `diversify login --profile ${c.profile}`,
+    );
+  }
   for (const line of c.warnings) io.err(`diversify: warning: ${line}\n`);
   return c;
 }
@@ -146,6 +156,8 @@ function ownOptions(name: string, words: readonly string[], switches: readonly s
 
 export const rightsText = (who: Who): string => (isOwner(who) ? "the owner, with every right" : `an API key with the "${who.scope}" scope`);
 
+const under = (profile: string | null): string => (profile === null ? "" : ` (profile ${profile})`);
+
 async function login(words: readonly string[], io: CliIo): Promise<number> {
   const { on, url } = ownOptions("login", words, ["--panel", "--key", "--help", "-h"]);
   if (on.has("--help") || on.has("-h")) {
@@ -153,9 +165,11 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
     return EXIT.ok;
   }
   if (on.has("--panel") && on.has("--key")) throw usageError("Choose one: --panel or --key.");
-  const baseUrl = url
-    ? parseBaseUrl(url, "--url")
-    : resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true).baseUrl;
+  const { baseUrl, profile } = resolveCredentials(
+    { ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined, ...(url && { DIVERSIFY_URL: parseBaseUrl(url, "--url") }) },
+    io.files,
+    true,
+  );
   if (isInsecureRemote(baseUrl)) io.err(`diversify: warning: ${baseUrl} is plain http on a non-local host, so your sign-in travels unencrypted. Use https.\n`);
   let withKey = on.has("--key");
   if (!withKey && !on.has("--panel")) {
@@ -168,20 +182,23 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
   if (withKey) {
     const key = io.inIsTerminal ? await io.askSecret("API key: ") : await io.readStdin();
     if (!key?.trim()) throw usageError("No key was given.");
-    const { scope } = await loginWithKey({ baseUrl, key, files: io.files, fetch: io.fetch });
-    io.err(`Signed in to ${baseUrl} with an API key (${scope}).\n`);
+    const { scope } = await loginWithKey({ baseUrl, key, files: io.files, profile, fetch: io.fetch });
+    io.err(`Signed in to ${baseUrl}${under(profile)} with an API key (${scope}).\n`);
   } else {
     const { address, expiresAt } = await loginInPanel({
       baseUrl,
       name: io.deviceName,
       files: io.files,
+      profile,
       fetch: io.fetch,
       wait: io.wait,
       show: ({ userCode, url: page }) =>
         io.err(`Open ${safeText(page, 500)}\nand confirm the code ${safeText(userCode, 20)} with the master password. Waiting…\n`),
     });
-    io.err(`Signed in to ${baseUrl} as the owner ${safeText(address, 100)}, until ${safeText(expiresAt.slice(0, 16).replace("T", " "), 16)} UTC.\n`);
-    await offerUnlock(io, resolveCredentials({ DIVERSIFY_URL: baseUrl }, io.files));
+    io.err(
+      `Signed in to ${baseUrl}${under(profile)} as the owner ${safeText(address, 100)}, until ${safeText(expiresAt.slice(0, 16).replace("T", " "), 16)} UTC.\n`,
+    );
+    await offerUnlock(io, resolveCredentials({ DIVERSIFY_URL: baseUrl, DIVERSIFY_PROFILE: profile ?? undefined }, io.files));
   }
   if (io.env.DIVERSIFY_API_KEY) io.err("diversify: warning: DIVERSIFY_API_KEY is set and wins over this sign-in. Unset it to use the sign-in.\n");
   return EXIT.ok;
@@ -204,7 +221,7 @@ export async function logout(io: Pick<CliIo, "files" | "fetch">, c: Credentials)
       await createClient(c, io.fetch).post("/api/auth/logout", {}, anything);
     } catch (error) {
       if (!(error instanceof DiversifyApiError)) throw error;
-      forgetCredential(io.files, c.baseUrl);
+      forgetCredential(io.files, c.baseUrl, c.profile);
       throw new CliError(
         EXIT.failed,
         "not_ended",
@@ -213,17 +230,18 @@ export async function logout(io: Pick<CliIo, "files" | "fetch">, c: Credentials)
       );
     }
   }
-  forgetCredential(io.files, c.baseUrl);
+  forgetCredential(io.files, c.baseUrl, c.profile);
 }
 
 async function status(words: readonly string[], io: CliIo): Promise<number> {
   const { on } = ownOptions("status", words, ["--json"]);
   const c = credentialsOf(io);
   const who = await createClient(c, io.fetch).get("/api/whoami", Whoami);
-  if (on.has("--json")) printJson(io, { engine: c.baseUrl, signedInBy: c.source, address: c.address, ...who });
+  if (on.has("--json"))
+    printJson(io, { engine: c.baseUrl, ...(c.profile !== null && { profile: c.profile }), signedInBy: c.source, address: c.address, ...who });
   else
     io.out(
-      `${c.baseUrl}: ${rightsText(who)}${c.address ? ` (${c.address})` : ""}\n${who.tradingMode === "live" ? "Real trading" : "Test trading"}, vault ${who.vaultUnlocked ? "open" : "locked"}${who.killSwitch ? ", EMERGENCY STOP on" : ""}\n`,
+      `${c.baseUrl}${under(c.profile)}: ${rightsText(who)}${c.address ? ` (${c.address})` : ""}\n${who.tradingMode === "live" ? "Real trading" : "Test trading"}, vault ${who.vaultUnlocked ? "open" : "locked"}${who.killSwitch ? ", EMERGENCY STOP on" : ""}\n`,
     );
   return EXIT.ok;
 }
@@ -528,7 +546,7 @@ const OWN: Record<string, (words: readonly string[], io: CliIo, tools: Command[]
     ownOptions("logout", words, []);
     const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true);
     await logout(io, c);
-    io.err(`Signed out of ${c.baseUrl}.\n`);
+    io.err(`Signed out of ${c.baseUrl}${under(c.profile)}.\n`);
     return EXIT.ok;
   },
   apply: (words, io) =>
@@ -540,6 +558,14 @@ const OWN: Record<string, (words: readonly string[], io: CliIo, tools: Command[]
     }),
   __complete: async (words, io, tools) => {
     await answerShell(words, tools, io);
+    return EXIT.ok;
+  },
+  profiles: async (words, io) => {
+    const { on } = ownOptions("profiles", words, ["--json"]);
+    const all = savedProfiles(io.files);
+    if (on.has("--json")) printJson(io, { profiles: all });
+    else if (all.length === 0) io.err("No profile yet. diversify login --profile <name> makes one.\n");
+    else for (const p of all) io.out(`${p.name}  ${p.engine}  ${p.signedInBy === "key" ? "API key" : "the owner"}\n`);
     return EXIT.ok;
   },
   completion: async (words, io) => {
@@ -554,7 +580,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   let json = argv.some((a) => a === "--json" || a === "--jsonl" || a.startsWith("--pick"));
   try {
     const tools = io.tools ?? allCommands();
-    const [first, ...rest] = argv;
+    // What Tab asks about is a line as it is being typed: it reads the profile itself.
+    const { words, profile } = argv[0] === "__complete" ? { words: [...argv], profile: null } : takeProfile(argv);
+    // On the same object: the interactive mode is started with it.
+    if (profile !== null) io.env = { ...io.env, DIVERSIFY_PROFILE: profile };
+    const [first, ...rest] = words;
     if (first === undefined && io.interactive) return await io.interactive(tools);
     if (first === undefined || first === "--help" || first === "-h") {
       io.out(mainHelp(tools.length));

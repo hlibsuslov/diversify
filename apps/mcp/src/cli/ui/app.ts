@@ -622,7 +622,7 @@ class App {
   /** True when somebody is signed in now. */
   async #login(): Promise<boolean> {
     const t = this.#t;
-    const { baseUrl } = this.#credentials;
+    const { baseUrl, profile } = this.#credentials;
     if (this.#credentials.source === "env") {
       this.#answer(t.warn, "Sign in", ["DIVERSIFY_API_KEY is set and wins over any sign-in. Unset it and start again to sign in here."], false);
       return false;
@@ -630,7 +630,7 @@ class App {
     const how = await this.#show(
       choice<"panel" | "key" | "address">(t, {
         title: "Sign in",
-        body: [`Engine: ${baseUrl}`],
+        body: [`Engine: ${baseUrl}`, ...(profile ? [`Profile: ${profile}`] : [])],
         options: [
           { label: "In the panel", note: "everything the owner can do", value: "panel" },
           { label: "API key", note: "what that key may do", value: "key" },
@@ -651,7 +651,7 @@ class App {
           question(t, { title: "API key", body: ["From the panel: Settings > API keys."], secret: true, check: (v) => (v.trim() ? null : "Paste the key.") }),
         );
         if (key === null) return false;
-        const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, fetch: f }));
+        const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, profile, fetch: f }));
         this.#answer(t.good, "Signed in", [`with an API key: ${scope}`], false);
       } else {
         let page = "";
@@ -665,6 +665,7 @@ class App {
               baseUrl,
               name: this.#io.deviceName,
               files: this.#io.files,
+              profile,
               fetch: f,
               // Esc does not wait for the next question to the engine.
               wait: (ms) => Promise.race([this.#io.wait(ms), new Promise<void>((now) => stop.addEventListener("abort", () => now(), { once: true }))]),
