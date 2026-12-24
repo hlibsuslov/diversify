@@ -1,5 +1,10 @@
 # Upgrading
 
+## Unreleased: bounds of one API key
+
+Database migration **v31** runs at the first start: four empty columns on `api_keys`. Existing keys have no bounds and work as before. To give
+several agents a part each, make a key for every one and set its limits in Settings › API keys. After going back to an older version these limits are not enforced, and a key that has expired works again: revoke bounded keys before a downgrade.
+
 ## Unreleased: one profit everywhere, strict tool arguments
 
 No migration and no configuration change.

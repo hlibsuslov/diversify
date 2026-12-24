@@ -9,6 +9,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (API keys)
+
+- Bounds of one key ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)): only chosen strategies (and those it creates), its own daily limits for buying
+  and for sends under the shared ones, and an end. Set in Settings › API keys or with `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
+  `get_permissions` tell an agent its bounds and what is left today. Keys that exist have none and work as before.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,

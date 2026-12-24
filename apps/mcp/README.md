@@ -164,7 +164,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `preview_next_split` | How the next batch would be shared among the basket's tokens, and batches until on target. `basket` tries weights that are not saved. |
 | `get_activity_trace` | A batch's money path: what funded it, each buy, where the tokens went. |
 | `list_basket_changes` | Edits of a strategy's baskets: tokens added, removed, reweighted. |
-| `get_permissions` | What this key may do: control, manage strategies, trade (within the owner's daily limit), send. Ask it before planning. |
+| `get_permissions` | What this key may do: control, manage strategies, trade (within the owner's daily limit), send; and its own bounds: strategies, daily limits, end. Ask it before planning. |
 | `get_capabilities` | Chains enabled here, venues on each (executable or quotes only) and price sources. |
 | `get_provider_status` | Health of the outside services: share price sources, Solana RPC endpoints, asset lists. |
 | `get_market_status` | The US stock market session now and when it changes. |
