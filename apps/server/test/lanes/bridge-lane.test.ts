@@ -11,6 +11,7 @@ import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bri
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { groupWaits } from "../../src/engine/lane-waits.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { stuckOperations } from "../../src/engine/stuck.ts";
@@ -21,6 +22,7 @@ import { depositOf } from "./rig.ts";
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 const FILL = `0x${"f1".repeat(32)}`;
 const REFUND = `0x${"e2".repeat(32)}`;
+const NEVER_MINED = "The deposit was replaced by another transaction and can never be mined. Nothing was deposited.";
 /** The address Relay's solver pays from on EVM chains. */
 const SOLVER = "0xf70da97812cb96acdf810712aa562db8dfa3dbef";
 /** A payment of Relay's as the monitor stores it while the transfer is under way. */
@@ -306,6 +308,130 @@ describe("a lane transfer that is refunded", () => {
     ).toBe(true);
     clock.now += 61_000;
     expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+  });
+});
+
+describe("a lane whose transfers Relay keeps refunding", () => {
+  /** The clock of the engine and of the rows it writes, moved together. */
+  const later = (ms: number) => {
+    clock.now += ms;
+    vi.setSystemTime(clock.now);
+  };
+  const deposit = (total: number) => planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total)));
+  /** One funder round: the transfer it started, or why the money waits. */
+  async function round(): Promise<{ id: string } | { reason: string }> {
+    const [r] = await funder.tick();
+    if (r?.outcome === "started") return { id: r.opId };
+    return { reason: r && "reason" in r ? r.reason : "nothing owed" };
+  }
+  async function pending(id: string): Promise<void> {
+    await step(id); // approval signed
+    eth.confirm(eth.last().hash);
+    await step(id); // approval seen, deposit signed
+    if (eth.labels().at(-1) !== "deposit") await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id);
+    expect(op(id).state).toBe("BRIDGE_PENDING");
+  }
+  let refunds = 0;
+  /** Relay gives back 99% of a transfer on the source wallet; the transfer ends delivered, its money owed again. */
+  async function refund(id: string): Promise<void> {
+    await pending(id);
+    const hash = `0x${(0xa0 + refunds++).toString(16).repeat(32)}`;
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [hash]);
+    depositOf(w.rig.app, w.eth, ethUsdc(), (BigInt(op(id).amount) * 99n) / 100n, relayPaid(hash));
+    expect((await step(id)).state).toBe("SETTLED");
+    expect((await step(id)).state).toBe("DELIVERED");
+  }
+  async function arrive(id: string): Promise<void> {
+    await pending(id);
+    const hash = `0x${(0xa0 + refunds++).toString(16).repeat(32)}`;
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [hash]);
+    fill(op(id), undefined, hash);
+    await step(id);
+    await step(id);
+    expect((await step(id)).state).toBe("DELIVERED");
+  }
+  const startedId = async (): Promise<string> => {
+    const r = await round();
+    if (!("id" in r)) throw new Error(`not started: ${r.reason}`);
+    return r.id;
+  };
+
+  beforeEach(() => {
+    refunds = 0;
+    vi.useFakeTimers({ now: T0, toFake: ["Date"] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is tried again at once after the first refund, and waits longer after each further one", async () => {
+    deposit(4_000);
+    const waited: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const from = clock.now;
+      for (;;) {
+        const r = await round();
+        if ("id" in r) {
+          await refund(r.id);
+          break;
+        }
+        expect(r.reason).toMatch(/^Relay returned the last \d+ transfers; the next try waits$/);
+        later(30_000);
+      }
+      waited.push((clock.now - from) / 60_000);
+    }
+    expect(waited).toEqual([0, 0, 1, 2, 4]);
+    const [waiting] = await groupWaits({ store: store(), chains: w.rig.app.chains, config, vault, scheduler: w.rig.app.scheduler }, w.strategy, clock.now);
+    expect(waiting?.note.wait).toMatchObject({ code: "provider", at: new Date(clock.now + 8 * 60_000).toISOString() });
+  });
+
+  it("starts at once again after a transfer that arrived: one refund, then a success, is no row of refunds", async () => {
+    deposit(4_000);
+    await refund(await startedId());
+    await arrive(await startedId());
+    deposit(4_000);
+    await refund(await startedId());
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("does not count a transfer the owner cancelled: the row of refunds ends there", async () => {
+    deposit(4_000);
+    await refund(await startedId());
+    expect(engine.cancel(await startedId(), "owner").state).toBe("FAILED");
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("does not hold the first retry of a transfer whose deposit never landed", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    if (eth.labels().at(-1) !== "deposit") await step(id);
+    const sent = op(id).sourceTxs.map((t) => (t.label === "deposit" ? { ...t, state: "expired" } : t));
+    store().db.prepare("UPDATE bridge_ops SET state = 'FAILED', source_txs = ?, error = ? WHERE id = ?").run(JSON.stringify(sent), NEVER_MINED, id);
+    store().db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ?").run(`lane:${id}`);
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("tells the owner when a refund is short by more than the transfer was quoted to cost", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await refund(id);
+    const [event] = store().listEvents({ type: "lanes.refund_short", limit: 5 });
+    expect(event).toMatchObject({ level: "error" });
+    expect(event?.message).toBe(`Relay refunded 1,584 USDC of 1,600 USDC: 16 USDC less, more than the transfer was quoted to cost`);
+  });
+
+  it("says nothing of a refund that is short by no more than the quoted cost", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await pending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    depositOf(w.rig.app, w.eth, ethUsdc(), BigInt(op(id).amount) - usd(1), relayPaid(REFUND));
+    expect((await step(id)).state).toBe("SETTLED");
+    expect(store().listEvents({ type: "lanes.refund_short", limit: 5 })).toHaveLength(0);
   });
 });
 

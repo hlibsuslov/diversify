@@ -11,6 +11,7 @@ import {
   type ChainKey,
 } from "@diversify/shared";
 import { errorMessage } from "../chains/registry.ts";
+import { relayStable } from "../chains/relay/contracts.ts";
 import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/types.ts";
 import type { Config } from "../config.ts";
 import {
@@ -34,7 +35,7 @@ import { TurnTimeoutError, walletTurn } from "../lib/wallet-turn.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "../db/events.ts";
-import { LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
+import { isRelayChain, LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";
 import { neverLanded } from "./landing.ts";
@@ -1056,9 +1057,29 @@ export class BridgeEngine {
     });
     if (moved) {
       this.deps.bus.log("warn", "bridge.state", `Bridge ${op.id}: ${op.state} → SETTLED`, { operationId: op.id, state: "SETTLED", note });
+      if (side === "source" && noteOverride === undefined) this.tellShortRefund(op, amount);
       this.deps.onCredited?.();
     }
     return moved;
+  }
+
+  /**
+   * A refund gives back what was sent less the refund's own gas (docs.relay.link, Refunds, read 2026-12-22). One that is short by more
+   * than the whole transfer was quoted to cost is credited as it came, and the owner is told: it is their money that is missing.
+   */
+  private tellShortRefund(op: BridgeOpRow, refunded: bigint): void {
+    const quote = op.plan.lane?.quote;
+    const decimals = isRelayChain(op.sourceChain) ? relayStable(op.sourceChain, op.sourceAsset)?.decimals : undefined;
+    const quoted = quote?.costUsd === undefined || decimals === undefined ? BigInt(op.plan.maxFee) : BigInt(Math.ceil(quote.costUsd * 10 ** decimals));
+    const short = BigInt(op.amount) - refunded;
+    if (short <= quoted) return;
+    const coins = (n: bigint) => coinText(this.store, op.sourceChain, op.sourceAsset, n);
+    this.deps.bus.log(
+      "error",
+      "lanes.refund_short",
+      `Relay refunded ${coins(refunded)} of ${coins(BigInt(op.amount))}: ${coins(short)} less, more than the transfer was quoted to cost`,
+      { operationId: op.id, strategyId: op.strategyId, refunded: refunded.toString(), sent: op.amount, short: short.toString() },
+    );
   }
 
   // ------------------------------------------------------------------ signing and tracking

@@ -203,13 +203,17 @@ export function proposalHold(store: Store, strategyId: string, nowMs: number): W
 const FAILED_PAUSE_MS = 60_000;
 const FAILED_PAUSE_CAP_MS = 30 * 60_000;
 
-/** After one failed transfer the next starts at once; after more in a row each waits longer, so a lane that keeps failing isn't tried every round. */
+/**
+ * After one transfer that failed or was refunded the next starts at once; after more in a row each waits longer, so a lane that keeps
+ * failing, or one Relay keeps refunding (each try pays the origin's fees again), isn't tried every round.
+ */
 function failurePause(store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null {
-  const { count, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
+  const { count, refunded, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
   if (count < 2 || endedAt === null) return null;
   const again = Date.parse(endedAt) + backoffMs(FAILED_PAUSE_MS, count - 1, FAILED_PAUSE_CAP_MS, 0);
   if (again <= nowMs) return null;
-  return { reason: `The last ${count} moves failed; the next try waits`, wait: waitRecord("other", { at: new Date(again).toISOString() }) };
+  const reason = refunded === count ? `Relay returned the last ${count} transfers; the next try waits` : `The last ${count} moves failed; the next try waits`;
+  return { reason, wait: waitRecord("provider", { at: new Date(again).toISOString() }) };
 }
 
 export type Gate =

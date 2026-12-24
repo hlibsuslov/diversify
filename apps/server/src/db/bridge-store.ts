@@ -437,16 +437,25 @@ const RETRIES_SHOWN_AS_ERROR = 3;
 
 type MovedPair = readonly [strategyId: string, sourceWalletId: string, sourceAsset: string, destChain: string];
 
-/** The live transfers of one lane that failed in a row, newest first, back from `upTo` (or the last one): how many, and when the newest ended. */
-export function failedMovesInARow(store: Store, pair: MovedPair, upTo?: string): { count: number; endedAt: string | null } {
+/**
+ * The live transfers of one lane that came to nothing in a row, newest first, back from `upTo` (or the last one): how many, how many of
+ * them Relay refunded, and when the newest ended. A refund counts as a failure does: its money is owed again and the next transfer pays
+ * the origin's fees again. A refunded transfer is one whose credit (transferred_from) is on its source wallet; one the owner settled
+ * by hand ends the row like any other they stopped.
+ */
+export function failedMovesInARow(store: Store, pair: MovedPair, upTo?: string): { count: number; refunded: number; endedAt: string | null } {
   const rows = store.db
     .prepare(
-      `SELECT state, error, updated_at FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND strategy_id = ? AND source_wallet_id = ? AND source_asset = ? AND dest_chain = ?
-       AND approved_by IS NOT NULL ${upTo ? "AND rowid <= (SELECT rowid FROM bridge_ops WHERE id = ?)" : ""} ORDER BY rowid DESC LIMIT 20`,
+      `SELECT b.state, b.error, b.note, b.updated_at,
+         EXISTS (SELECT 1 FROM credits c WHERE c.transferred_from = b.id AND c.wallet_id = b.source_wallet_id) refunded
+       FROM bridge_ops b WHERE b.kind = 'lane' AND b.mode = 'live' AND b.strategy_id = ? AND b.source_wallet_id = ? AND b.source_asset = ? AND b.dest_chain = ?
+       AND b.approved_by IS NOT NULL ${upTo ? "AND b.rowid <= (SELECT rowid FROM bridge_ops WHERE id = ?)" : ""} ORDER BY b.rowid DESC LIMIT 20`,
     )
-    .all(...pair, ...(upTo ? [upTo] : [])) as { state: string; error: string | null; updated_at: string }[];
-  const end = rows.findIndex((r) => r.state !== "FAILED" || STOPPED.test(r.error ?? ""));
-  return { count: end < 0 ? rows.length : end, endedAt: rows[0]?.updated_at ?? null };
+    .all(...pair, ...(upTo ? [upTo] : [])) as { state: string; error: string | null; note: string | null; updated_at: string; refunded: number }[];
+  const refund = (r: (typeof rows)[number]) => (r.state === "SETTLED" || r.state === "DELIVERED") && r.refunded === 1 && !STOPPED.test(r.note ?? "");
+  const end = rows.findIndex((r) => !refund(r) && (r.state !== "FAILED" || STOPPED.test(r.error ?? "")));
+  const row = end < 0 ? rows : rows.slice(0, end);
+  return { count: row.length, refunded: row.filter(refund).length, endedAt: rows[0]?.updated_at ?? null };
 }
 
 /**

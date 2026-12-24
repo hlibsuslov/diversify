@@ -780,6 +780,11 @@ export const ENGINE: ServerTextTable = [
     "Останні спроби переказу ({n}) не вдалися, наступна трохи згодом",
     "The last {n} moves failed; the next try waits a little",
   ],
+  [
+    "Relay returned the last {n:num} transfers; the next try waits",
+    "Relay повернув останні перекази ({n}), наступна спроба трохи згодом",
+    "Relay returned the last {n} transfers; the next try waits a little",
+  ],
   ["Relay's quote failed: {why:say}", "Relay не дав котирування: {why}", "Relay gave no quote: {why}"],
   ["An error: {why:say}", "Помилка: {why}"],
   [
