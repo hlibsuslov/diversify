@@ -25,6 +25,7 @@ const SILENT: Record<string, string> = {
   "packages/shared/src/failure-facts.ts": "worded by key in the panel",
   "packages/shared/src/liquidity-status.ts": "worded by key in the panel",
   "packages/shared/src/placement.ts": "the panel words a token's checks by their code (features/tokens)",
+  "packages/shared/src/weights.ts": "part of a basket check's answer, which only an agent reads",
   "packages/shared/src/token-search.ts": "company names",
   "packages/shared/src/funds-snapshot.ts": "fund names",
   "packages/shared/src/asset-rows.ts": "keys",
