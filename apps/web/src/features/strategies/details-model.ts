@@ -1,3 +1,4 @@
+import { CALENDAR_FIELDS } from "./calendar-draft";
 import { emptyDraft, type StrategyDraft } from "./strategy-draft";
 import { detectFee, detectTiming, feePatch, timingPatch } from "./speed-presets";
 
@@ -8,7 +9,7 @@ export type DetailKey = "costs" | "delivery" | "schedule" | "batch" | "protectio
 export const DETAIL_FIELDS: Record<DetailKey, (keyof StrategyDraft)[]> = {
   costs: ["feeLevel", "maxFeePct", "feePolicy", "maxLegFeePct", "minBatchUsd"],
   delivery: ["delivery"],
-  schedule: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd"],
+  schedule: ["scheduleMode", "every", "atUtc", "weekday", ...CALENDAR_FIELDS, "thresholdUsd"],
   batch: ["catchUpBps", "maxAssetsPerBuy", "executionMode"],
   protection: ["slippagePct", "maxImpactPct", "minLiquidityUsd", "retryMinutes"],
   venue: ["dex"],

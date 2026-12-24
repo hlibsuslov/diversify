@@ -346,10 +346,9 @@ describe("a wallet that is a lane of another strategy", () => {
     expect(rig.app.store.strategiesOnWallet(plain.id)).toHaveLength(2);
   });
 
-  // Known gap, an open question for the owner (docs/design/wallet-model.md, "A shared wallet and lanes disagree"): the lane check
-  // runs only against strategies that already have lanes, so a shared wallet can gain them later, and then the other strategy on it
-  // can no longer be saved. This pins today's behaviour: the fix changes these expectations on purpose.
-  it("documents bug: a shared wallet that later gets lanes refuses every save of the other strategy on it (409 lane_wallet_taken)", async () => {
+  // Whether a shared wallet may get lanes at all is an open question for the owner (docs/design/wallet-model.md, "A shared wallet and
+  // lanes disagree"). Until then the other strategy on it stays editable, and its share stays within what the deposits hold.
+  it("a shared wallet that later gets lanes: the other strategy on it can still be edited and paused, and not take more than is left", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");
     const one = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "One");
@@ -365,9 +364,16 @@ describe("a wallet that is a lane of another strategy", () => {
       ],
     };
     expect((await rig.call("PUT", `/api/baskets/${one.id}`, onTwoChains)).status).toBe(200);
-    const renamed = await rig.call<{ error?: string }>("PUT", `/api/strategies/${second.id}`, strategyBody(eth.id, two.id, { name: "Renamed" }));
-    expect(renamed.status).toBe(409);
-    expect(renamed.body.error).toBe("lane_wallet_taken");
+    const save = (patch: Record<string, unknown>) =>
+      rig.call<{ error?: string }>("PUT", `/api/strategies/${second.id}`, strategyBody(eth.id, two.id, { percentBps: 5_000, ...patch }));
+    expect((await save({ name: "Renamed" })).status).toBe(200);
+    expect((await save({ percentBps: 6_000 })).body.error).toBe("over_allocated");
+    expect((await save({ percentBps: 2_000 })).status).toBe(200);
+    expect((await save({ enabled: false })).status).toBe(200);
+    // A third one is still refused there.
+    expect((await rig.call<{ error?: string }>("POST", "/api/strategies", strategyBody(eth.id, two.id, { name: "Third" }))).body.error).toBe(
+      "lane_wallet_taken",
+    );
   });
 });
 

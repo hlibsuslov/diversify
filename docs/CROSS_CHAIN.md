@@ -2,8 +2,8 @@
 
 The owner allowed cross-chain and bridges, within limits that are part of the design:
 
-- **Execution is off by default.** `Settings > Cross-chain` (`crossChain.enabled`) is a switch only the owner turns on
-  (`PATCH /api/settings/cross-chain`, an owner session: never an API key of any scope, and the general settings route ignores
+- **Execution is the owner's switch.** `Settings > Cross-chain` (`crossChain.enabled`), on by default since
+  [ADR 0005](adr/0005-lane-transfers-on-by-default.md) and changed only by the owner (`PATCH /api/settings/cross-chain`, an owner session: never an API key of any scope, and the general settings route ignores
   the field). While it is off, nothing is ever signed for a bridge; the planner still previews.
 - **Never automatic.** A bridge is planned by the owner, approved by the owner for one exact plan (its hash), and only then
   stepped by the engine. No strategy, schedule or agent starts one. MCP has one read-only tool, `preview_cross_chain_route`.
@@ -55,7 +55,7 @@ recommended only if it can run and saves at least `minGainPct` of the amount aga
 cheapest one that does is recommended. A priced route that can't run (flag off, Solana leg) is not recommended but said, with
 what it would save.
 
-Settings (`Settings > Cross-chain`, read by the planner always): `enabled` (default `false`), `maxBridgeFeePct` (default
+Settings (`Settings > Cross-chain`, read by the planner always): `enabled` (default `true`), `maxBridgeFeePct` (default
 0.5: a route or a bridge whose fee ceiling is above this share of the amount is refused), `minGainPct` (default 1).
 
 ## Bridge operations

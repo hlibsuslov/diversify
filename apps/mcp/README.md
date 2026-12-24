@@ -56,12 +56,29 @@ diversify run "Weekly mix" --wait
 diversify edit-basket Tech --name "Big tech" --dry-run
 diversify watch               # buys and sends step by step, as they happen
 diversify stop --reason "strange buys"
+diversify check               # exit code 0 all well, 1 something needs attention: for cron
+diversify deposits --csv > deposits.csv
 diversify commands            # all of them; `diversify help <command>` for one
 ```
 
 A strategy, basket or wallet goes by its name wherever an id is asked for: the whole name, in any case. Two of one name have to go by id, and
 nothing is guessed from a part of a name. Tab completes commands, options and those names. Short names (`run`, `send`, `history`) are for people
 and may change; a script uses the full ones (`run-strategy-now --strategy-id <id>`), the same as the MCP tools.
+
+Every command with its options: [docs/CLI.md](../../docs/CLI.md).
+
+**A setup as a file.** Baskets and strategies can be kept in a file, reviewed and applied again:
+
+```sh
+diversify export-setup --file setup.json   # by name, without ids, balances or secrets
+diversify plan setup.json                  # what would change: exit code 0 nothing, 1 something, 2 the file is wrong
+diversify apply setup.json                 # exactly that, step by step; run it again after a failure and it finishes
+```
+
+What the file does not name is left alone, never deleted. A new strategy is created switched off, and `"enabled": true` switches it on as the last step.
+
+**Several engines, or an agent with a key of its own**: `diversify login --key --profile agent-a`, then `diversify --profile agent-a …` or
+`DIVERSIFY_PROFILE=agent-a`. `diversify profiles` lists them.
 
 In the interactive mode the rest of a line is offered in grey: Tab or → takes it, Enter never does. Levels, percents and sums are set with ← →,
 or typed; a basket's weights are changed together on one screen.
@@ -228,7 +245,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `get_deposit_addresses` | Where to send money: per strategy its address, chain, basket and token count, gas runway, low flag and the native top-up to send first (Solana: about 0.003 SOL per new token account). Addresses with no strategy are flagged as not invested. |
 | `list_address_book` | The owner's allowed forward destinations. Read-only. |
 | `list_baskets` | Baskets with token weights. |
-| `list_strategies` / `get_strategy` | Strategies with schedule, catch-up speed, fee guard, stock rules and live state (pot, next run, why it waits). |
+| `list_strategies` / `get_strategy` | Strategies with schedule, catch-up speed, fee guard, stock rules and live state (pot, next runs, why it waits). |
 | `preview_batch` | Live quotes for what the strategy would buy with its current pot, plus estimated fees. Nothing is executed. |
 | `search_tokens` / `get_token` | Token catalog: market data, asset class, risk flags, stock details (provider, halted, multiplier, premium). |
 | `refresh_token_analysis` | Re-fetch market data and re-run risk checks for one token. |

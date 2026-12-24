@@ -1,7 +1,7 @@
-import { type Allocation, type BasketItem, CASH, type HoldingStatus, type MaxAssetsPerBuy, ON_TARGET_BPS, type Schedule } from "@diversify/shared";
+import { type Allocation, type BasketItem, CASH, type HoldingStatus, type MaxAssetsPerBuy, ON_TARGET_BPS } from "@diversify/shared";
 
 /**
- * Pure planning math for batches: which basket is active, when a schedule fires, and how a pot is
+ * Pure planning math for batches: which basket is active and how a pot is
  * split across basket tokens. No I/O here so every rule is unit-tested.
  */
 
@@ -27,31 +27,6 @@ export function activeBasket(allocation: Allocation, now: Date): { basketId: str
   }
   const index = ((slot % n) + n) % n; // before the anchor counts backwards, still a valid slot
   return { basketId: allocation.basketIds[index]!, nextSwitchAt };
-}
-
-/** Next scheduled run strictly after `after` (interval schedules only). */
-export function nextIntervalRun(schedule: Extract<Schedule, { mode: "interval" }>, after: Date): Date {
-  const [hh, mm] = schedule.atUtc.split(":").map(Number) as [number, number];
-  if (schedule.every === "hour") {
-    const d = new Date(after);
-    d.setUTCMinutes(mm, 0, 0);
-    if (d <= after) d.setUTCHours(d.getUTCHours() + 1);
-    return d;
-  }
-  const d = new Date(Date.UTC(after.getUTCFullYear(), after.getUTCMonth(), after.getUTCDate(), hh, mm));
-  if (schedule.every === "day") {
-    if (d <= after) d.setUTCDate(d.getUTCDate() + 1);
-    return d;
-  }
-  const delta = (schedule.weekday - d.getUTCDay() + 7) % 7;
-  d.setUTCDate(d.getUTCDate() + delta);
-  if (d <= after) d.setUTCDate(d.getUTCDate() + 7);
-  return d;
-}
-
-/** Whether an interval schedule is due: a run time passed since the last batch (or since creation). */
-export function intervalDue(schedule: Extract<Schedule, { mode: "interval" }>, lastRun: Date, now: Date): boolean {
-  return nextIntervalRun(schedule, lastRun) <= now;
 }
 
 export interface Leg {

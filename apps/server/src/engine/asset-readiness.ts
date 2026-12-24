@@ -4,6 +4,7 @@ import {
   type AssetMinimum,
   type AssetReadiness,
   type AssetReadinessState,
+  type NeedsGas,
   type ReferenceCoverage,
   type StrategyReadiness,
 } from "@diversify/shared";
@@ -264,6 +265,15 @@ export function basketMinimum(
   // A shared budget also has to pay every buy's fee within the batch limit.
   if (pooledFees(s) && m.legFeeUsd !== undefined) batchUsd = Math.max(batchUsd, (tokens * m.legFeeUsd) / (planFeePct(s) / 100));
   return { batchUsd, depositUsd: batchUsd / (s.percentBps / 10_000), tokens, note: null };
+}
+
+/** The same readiness on a wallet that can't pay a network fee: what a batch would plan now is refused, so nothing is ready. */
+export function withoutFeeCoin(r: StrategyReadiness, short: NeedsGas | null): StrategyReadiness {
+  if (!short) return r;
+  const assets = r.assets.map((a) =>
+    a.state === "ready" && a.token !== CASH ? { ...a, state: "needs_native" as const, reason: short.message, plannedUsd: null } : a,
+  );
+  return { ...r, needsGas: [short], assets, groups: waitingGroups(assets) };
 }
 
 /** The tokens that wait, grouped by why, in the order the states are declared (the most actionable last). */

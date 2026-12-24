@@ -92,3 +92,10 @@ it("an API key of any scope can't let a terminal in", async () => {
   expect((await post("/api/auth/device/approve", { userCode, password: PASSWORD }, key)).status).toBe(403);
   expect((await post("/api/auth/device/lookup", { userCode }, key)).status).toBe(403);
 });
+
+it("signing out everywhere else also stops a confirmed terminal that has not taken its session yet", async () => {
+  const { deviceCode, userCode } = (await start()).body as { deviceCode: string; userCode: string };
+  await post("/api/auth/device/approve", { userCode, password: PASSWORD }, browser);
+  expect((await server.inject({ method: "DELETE", url: "/api/auth/sessions", headers: browser })).statusCode).toBe(200);
+  expect((await poll(deviceCode)).body).toEqual({ status: "expired" });
+});

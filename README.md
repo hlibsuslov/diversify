@@ -16,7 +16,7 @@ stocks on DEXes and sends it to your cold wallet.**
 [![Node 24+](https://img.shields.io/badge/node-24%2B-2350d6.svg?logo=nodedotjs&logoColor=white)](#manual-node)
 [![Docker](https://img.shields.io/badge/docker-compose-2350d6.svg?logo=docker&logoColor=white)](#docker-compose)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#safety-model) · [Docs](docs/ARCHITECTURE.md)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Terminal](#terminal) · [AI agents](#ai-agents) · [Security](#safety-model) · [Docs](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -43,8 +43,13 @@ stocks on DEXes and sends it to your cold wallet.**
   re-checked before every signature; caps, simulation and a kill switch stand in front of every trade.
 - **Multichain.** Ethereum (Uniswap V3/V2), BNB Smart Chain (PancakeSwap V3/V2), Solana (Jupiter). New chains plug
   in behind one driver interface ([docs/CHAINS.md](docs/CHAINS.md)).
-- **Agent-ready.** An MCP server lets an AI agent inspect the engine, design baskets and strategies and hit the
-  emergency stop, inside limits the owner sets. It cannot go live, withdraw or touch keys.
+- **Three ways in, one engine.** The panel in a browser, the [`diversify` command](#terminal) in a terminal, and
+  [MCP](#ai-agents) for AI agents: the same API, rules and limits behind each.
+- **Run by an agent, bounded by you.** With an API key an AI agent researches assets, builds baskets and strategies, funds and
+  runs them, follows each buy and repairs what failed. The server holds it to the key's scope and to daily limits; no key can
+  go live, move money between chains, add a recipient or touch your keys.
+- **One portfolio.** What you hold, what it cost and what it made, by asset, strategy, kind and chain; test trades are never
+  added to real ones ([docs/PORTFOLIO.md](docs/PORTFOLIO.md)).
 
 ## How it works
 
@@ -74,7 +79,7 @@ flowchart LR
     mon --> pot[(Strategy pot)]
     pot --> sch["Scheduler<br>due, fee share OK<br>→ batch of buys"]
     sch --> lim["Gas reserve,<br>balance,<br>USD limits"]
-    lim --> quo["DEX quote:<br>independent price<br>(Jupiter only),<br>price impact,<br>stock rules,<br>liquidity"]
+    lim --> quo["DEX quote:<br>independent price,<br>price impact,<br>stock rules,<br>liquidity"]
     quo --> fee[Fee check]
     fee --> del{"Can the swap<br>pay B directly?"}
     del -- "yes, or buy<br>then send" --> mode{Paper or live?}
@@ -89,11 +94,11 @@ flowchart LR
     del -. "no: wait<br>in the pot" .-> pot
 ```
 
-When a check holds a buy back (no gas for fees, price impact, the independent price check, stock market rules, a fee
-above the limit, no direct route under *Straight from the swap*), its money goes back to the strategy's pot and the
-strategy pauses before it tries again. A buy that fails outright (the simulation reverts or falls below `minOut`,
-liquidity is under the minimum, a daily cap is spent) is marked failed or skipped; its money stays on A, and a failed
-buy can be retried in *Activity*. Paper mode is the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+When a check holds a buy back, its money goes back to the strategy's pot. A reason of the token (price impact, the independent price
+check, stock market rules, liquidity under the minimum, a swap that keeps failing in simulation) sets that token aside for a while and
+the rest of the basket goes on; a reason of the strategy (no gas for fees, a fee above the limit, no direct route under *Straight from
+the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself; a failed manual buy or transfer can be retried in
+*Activity*. Paper mode is the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Screenshots
 
@@ -246,6 +251,9 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_EVENT_RETENTION_DAYS` / `DIVERSIFY_EVENT_MAX_ROWS` | `30` / `50000` | Event log retention; audit entries are trimmed only by the row cap. |
 | `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |
 | `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
+| `DIVERSIFY_UNISWAP_API_KEY` / `DIVERSIFY_KYBER_API_KEY` | unset | Optional keys for quotes on Ethereum and BNB Chain; buying there is a switch in *Settings* ([docs/PROVIDERS.md](docs/PROVIDERS.md)). |
+| `DIVERSIFY_RELAY_API_KEY` | unset | Transfers of USDT/USDC between a strategy's own chains. Optional until 2027-02-23. |
+| `DIVERSIFY_PYTH_API_KEY` / `DIVERSIFY_PYTH_URL` | unset | A second reference price for tokenized stocks. |
 | `DIVERSIFY_SEC_CONTACT` | unset | The contact SEC EDGAR asks for, sent to it as the User-Agent. Unset: companies' market caps are off ([docs/MARKET_DATA.md](docs/MARKET_DATA.md)). |
 | `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |
 | `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |
@@ -282,7 +290,7 @@ Upgrading from 0.2: the former `ACCRUE_*` names still work as fallbacks until 0.
   setting a strategy's destination and withdrawing are owner-only.
 - **Limits.** Per strategy and global USD caps, gas reserve that is never spent, max price impact, slippage
   (`minOut` enforced on-chain), liquidity minimum, fee share, simulation before signing.
-- **Kill switch** in the panel, CLI (`pnpm cli kill`), MCP and Telegram.
+- **Kill switch** in the panel, the terminal (`diversify stop`; offline `pnpm cli kill`), MCP and Telegram.
 - **Hardened container.** Read-only root filesystem, `no-new-privileges`, all capabilities dropped, data in a named
   volume, panel bound to loopback.
 - **Token choice is yours.** The engine shows a token's analysis but does not block a purchase on it; you evaluate
@@ -301,30 +309,69 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hlibsuslov/diversify-vaults/v0.1.1/docs/media/how-it-works-dark.svg"><img alt="How a vault works. 1, your wallet is the owner and sets the rules. It calls 2, the factory, which creates 3, your vault: a minimal clone at an address known in advance, holding your funds and the on-chain policy. The service's operator key signs swaps that the vault sends to 4, a DEX, only through allowed pools and above a price floor; the bought tokens come back into the vault. The operator then forwards them to 5, you or an address you allowed. The owner can withdraw everything at any time, even when the vault is paused. The operator can trade and forward only inside the policy and cannot withdraw." src="https://raw.githubusercontent.com/hlibsuslov/diversify-vaults/v0.1.1/docs/media/how-it-works.svg"></picture>
 
-## AI agents (MCP) and Telegram
+## Terminal
 
-### MCP server
+`diversify` is the engine from a terminal: every MCP tool as a command, and after signing in everything the owner can do in the
+panel. It is part of this repository and needs Node 24 and `pnpm install`, no build:
 
-`apps/mcp` is an MCP server, over stdio or (when you start it so) HTTP, for Claude Code, Claude Desktop or any MCP client. It talks to the engine's local
-API with an API key from *Settings → API keys*:
+```bash
+diversify() { node /path/to/diversify/apps/mcp/src/cli.ts "$@"; }   # in ~/.bashrc or ~/.zshrc
+source <(diversify completion bash)                                  # Tab for commands, options and names (also zsh, fish)
 
-- `read`: overview, balances, gas, tokens, deposits, executions, analytics, quotes, batch previews.
-- `control`: enable or disable strategies, emergency stop (only you resume).
-- `admin`: create and change baskets and strategies, global settings, token import, new derived wallets, simulated
-  deposits, running a strategy now.
-- `full` (offered first): all of that, plus sending or converting free balances to your own wallets and address book, up to a
-  daily limit you set ($500 by default).
+diversify login                          # shows a code; confirm it in the panel with the master password
+diversify                                # stays open: / for commands, a question before every change
+diversify portfolio                      # what you hold
+diversify run "Weekly mix" --wait        # buy now and follow it to the end
+diversify watch                          # every buy and send, step by step, and why something waits
+diversify stop --reason "strange buys"   # emergency stop, never asks
+diversify help                           # the rest
+```
 
-What keys spend on trades, conversions and strategies has a second daily limit ($500 by default), all keys together. It doesn't cover
-what a strategy buys on its schedule after a key changed its basket or limits.
+- **Names, not ids.** A strategy, basket or wallet goes by its name.
+- **For scripts.** `--json`, `--pick`, `--dry-run`, `--yes`, `--wait` and fixed exit codes: 5 means accepted and still going,
+  so nothing is sent twice.
+- **Rights.** Signed in, the terminal is the owner for 12 hours, and so is every program under your user. Scripts and agents get
+  an API key in `DIVERSIFY_API_KEY` instead; it keeps its scope. `diversify logout` ends the session.
 
-Strategies created through MCP start disabled, and enabling them is a separate step the bundled prompts tie to your
-explicit approval. There are no tools for live mode, address-book changes or keys. The server
-refuses live mode, sends to any other address, address-book changes, keys, watch-only and imported wallets, vaults and a
-strategy's destination for every key; an `admin` key could still place a manual buy into the wallet itself through the HTTP API. Setup and tool list:
-[apps/mcp/README.md](apps/mcp/README.md).
+Manual: [apps/mcp/README.md](apps/mcp/README.md#in-a-terminal-diversify). Design and exit codes:
+[docs/design/cli.md](docs/design/cli.md). `pnpm cli` is another tool: maintenance of the data file on the server (backup, owner
+reset, offline stop).
 
-### Telegram bot
+## AI agents
+
+An agent works through the MCP server or, when it has a shell, through the same `diversify` command. Both use an API key from
+*Settings → API keys*, and the server decides every call:
+
+| Scope | Adds |
+|---|---|
+| `read` | overview, portfolio, tokens, placement, liquidity, quotes, previews, activity, errors |
+| `control` | strategies on and off, emergency stop (only you resume), questions to you in Telegram |
+| `admin` | baskets, strategies, settings, funding and running strategies, retries: within a daily limit for buying |
+| `full` | sending or converting free money to your own wallets and address book: within a daily limit for sending |
+
+Both limits are $500 by default, shared by all keys, and only you raise them. They don't cover what a strategy buys on its own
+schedule after an `admin` or `full` key changed its basket or caps ([ADR 0009](docs/adr/0009-full-api-key-scope.md)): give those
+scopes only to an agent you trust with the strategies' money. For every key the server refuses live
+mode, moves between chains, new recipients, a strategy's destination, API keys and the vault.
+
+```bash
+# Claude Code over MCP
+claude mcp add diversify --env DIVERSIFY_URL=http://127.0.0.1:8787 --env DIVERSIFY_API_KEY=<your key> \
+  -- node /path/to/diversify/apps/mcp/src/main.ts
+
+# Several agents or clients at once: one MCP server over HTTP, each with its own key
+node /path/to/diversify/apps/mcp/src/main.ts --http      # http://127.0.0.1:8788/mcp; docker compose --profile mcp also starts it
+claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
+
+# An agent with a shell: the guide as a skill
+mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skills/diversify/SKILL.md
+```
+
+A new strategy is created switched off. Every write of a key is in the log, names from outside are marked as data, and errors
+carry a code and the next step. How it all fits together, in Russian: [docs/AI_AGENTS.ru.md](docs/AI_AGENTS.ru.md). Tools, other
+clients and rules for agents: [apps/mcp/README.md](apps/mcp/README.md).
+
+## Telegram
 
 Optional, set up in *Settings*. The bot token is sealed with a key file in the data directory, outside the vault, so the bot
 can tell you when the vault is locked and buying waits. The bot binds to one Telegram account through a one-time code from
@@ -365,7 +412,7 @@ apps/
     src/notify    Telegram bot
     test/         vitest suites
   web/            React panel (Vite)
-  mcp/            MCP server for AI agents
+  mcp/            MCP server for AI agents and the `diversify` command (src/cli)
 packages/shared   zod API contracts shared by server, panel and MCP
 docs/             architecture, threat model, chains, direct delivery, basket changes, recovery, releasing
 scripts/          vault ABI sync, README diagram, screenshot framing

@@ -218,6 +218,11 @@ export const EVENTS: ServerTextTable = [
     "{kind} {id}: the money went back to the strategy",
   ],
   [
+    "{strategy}: {why:say}. Send at least {amount:name} to {address:short}; its buys wait until then, and the engine can't buy the first {coin} itself.",
+    "{strategy}: {why}. Надішліть щонайменше {amount} на {address}: купівлі чекають, а перші {coin} рушій сам купити не може.",
+    "{strategy}: {why}. Send at least {amount} to {address}: its buys wait, and the engine can't buy the first {coin} itself.",
+  ],
+  [
     "{strategy}: {why:say}. Send a little {coin} to its wallet; its buys wait until then.",
     "{strategy}: {why}. Надішліть на гаманець трохи {coin}, купівлі чекають.",
     "{strategy}: {why}. Send a little {coin} to its wallet; its buys wait for it.",

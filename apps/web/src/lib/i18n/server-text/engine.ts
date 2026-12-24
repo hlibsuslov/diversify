@@ -18,6 +18,11 @@ export const ENGINE: ServerTextTable = [
     "The vault is locked. Unlock it and the buys go on.",
   ],
   ["Paused until {at} UTC: {why:say}", "Пауза до {at} UTC: {why}"],
+  [
+    "Not enough {coin} for network fees: the wallet holds {amount:name}",
+    "Не вистачає {coin} на комісії мережі: на гаманці {amount}",
+    "Not enough {coin} for network fees: the wallet holds {amount}",
+  ],
   ["Not enough {coin} for network fees", "Не вистачає {coin} на комісії мережі", "Not enough {coin} for network fees"],
   ["no asset pays for buys here", "тут немає активу, яким можна платити"],
   [

@@ -1,5 +1,6 @@
 import type { Strategy } from "@diversify/shared";
 import { fingerprint, pickKnown } from "@/lib/drafts";
+import { CALENDAR_FIELDS } from "./calendar-draft";
 import { draftFromStrategy, emptyDraft, type StrategyDraft } from "./strategy-draft";
 
 /**
@@ -11,7 +12,10 @@ export function strategyBase(s: Strategy): string {
   const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...d } = draftFromStrategy(s);
   // The other families' addresses are in it only when there are some, so a strategy saved before them keeps its fingerprint (and its drafts).
   const others = forwardEvm || forwardSolana ? { forwardEvm, forwardSolana } : {};
-  return fingerprint({ ...d, ...others, enabled: null, rotationAnchor: s.allocation.mode === "rotation" ? d.rotationAnchor : "" });
+  // The same for the fields of a calendar.
+  const base: Partial<StrategyDraft> = { ...d };
+  if (s.schedule.mode !== "calendar") for (const field of CALENDAR_FIELDS) delete base[field];
+  return fingerprint({ ...base, ...others, enabled: null, rotationAnchor: s.allocation.mode === "rotation" ? d.rotationAnchor : "" });
 }
 
 /** Stored draft values back in the form's shape; anything else is dropped. */

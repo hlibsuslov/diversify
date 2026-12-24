@@ -56,7 +56,9 @@ only an API key and reaches nothing but the HTTP API.
 
 Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
 search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking, token lists and asset prices), DefiLlama
-(prices of tokens without a DEX pair), SEC EDGAR (companies' share counts, only with `DIVERSIFY_SEC_CONTACT`), the Telegram
+(prices of tokens without a DEX pair), KyberSwap and the Uniswap Trading API (quotes on Ethereum and BNB Chain, the latter only with
+a key), Relay and Circle (transfers between a strategy's own chains), Pyth (share prices, only with a key), the Nasdaq Trader directory (which tickers are
+funds), SEC EDGAR (companies' share counts, only with `DIVERSIFY_SEC_CONTACT`), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
 and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
@@ -100,6 +102,9 @@ flowchart LR
   strategy's pot (`planDeposit`) and moves the cursor.
 - **Scheduler.** Every 5 seconds, per strategy: it checks the schedule and the pot, splits the pot over the active
   basket and, in one transaction, consumes the credits and inserts the batch with one `pending` buy per leg.
+- **Schedule** (`packages/shared/src/schedule.ts`, [ADR 0021](adr/0021-flexible-schedules.md)). On each deposit, at a pot size, or on a clock:
+  `interval` (hourly, daily or weekly in UTC) or `calendar` (several days and times, every Nth day or week, days of the month, a time zone).
+  It decides only when a pot is spent. `nextRunAfter` counts from the lane's last batch, so any number of missed runs is one buy.
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
   tracks it. A wallet with a transaction a node may hold (sent, or a send tried) starts nothing else until it settles,
@@ -136,9 +141,10 @@ transaction formats. The engine works with opaque cursors, `SwapQuote`, `Prepare
 Adding a chain = implementing this interface and registering it.
 
 Moving USDC between chains (the read-only route planner, and bridge operations through Circle's CCTP) is a separate, owner-gated
-layer on top of the drivers: off by default, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
-A basket spread over several chains (one strategy, one pot, money moved between its own wallets in batches) is planned in
-[CHAIN_LANES.md](CHAIN_LANES.md); today only its read-only preview exists.
+layer on top of the drivers: its switch is on by default since ADR 0005, each transfer needs the owner's approval, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
+A basket spread over several chains (one strategy, a wallet and a pot per chain, USDT or USDC moved between them in batches) is described
+in [CHAIN_LANES.md](CHAIN_LANES.md): its transfers are on by default, and the first live one waits for the owner's approval
+([ADR 0005](adr/0005-lane-transfers-on-by-default.md)).
 
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
@@ -225,8 +231,9 @@ retried, because the pot will buy again. Errors are classified (`engine/failure.
 route, not tradable, thin pool, price impact, premium, no reference price, halt, failed simulation) is set aside in
 `asset_status` with a growing, jittered wait (`engine/asset-health.ts`); the scheduler gives it no leg until its next
 check and keeps its weight (it is owed what it missed), and a buy of it already planned goes back without a quote.
-Reasons of the strategy or wallet (fee limit, caps, gas, recipient) pause the strategy instead. Rate limits and outages
-retry with a 30 s jittered backoff; after five attempts the money goes back. A swap the market refuses is tried another way within the strategy's
+Reasons of the strategy or wallet (fee limit, caps, gas, recipient) pause the strategy instead. Before anything is signed, an
+RPC node that limits or fails is waited for (15 s growing to 5 min, up to six hours) without using an attempt; a swap service that does
+is asked again from 30 s on, and after five attempts the money goes back. A swap the market refuses is tried another way within the strategy's
 `retryMinutes` instead (ADR 0008). 30 buys in an hour with none confirmed pause
 the strategy (retry storm); on a strategy with lanes (`CHAIN_LANES.md`) a pause and a storm belong to the lane they happened on, and only the
 daily cap pauses every lane. Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
@@ -308,7 +315,7 @@ sequenceDiagram
     S->>DB: one transaction: consume the credits, batch, one pending buy per leg
     E->>DB: next due execution of each idle wallet (every 1.5 s)
     E->>D: balance, quote
-    Note over E: gas reserve, USD limits, independent price (Jupiter), price impact, stock rules, liquidity, fee, delivery
+    Note over E: gas reserve, USD limits, independent price, price impact, stock rules, liquidity, fee, delivery
     E->>DB: quoted: amounts, minOut, delivery
     alt paper
         E->>D: simulate (real deposits only)
@@ -376,14 +383,15 @@ strategy held to US market hours goes back to waiting for the next open while th
 attempt; manual buys and Run now go ahead):
 
 1. gas reserve and balance clamp (no coin for fees: back to the pot);
-2. USD limits: max trade, global max trade, daily cap, global daily cap (a limit set but no price: retry later; a cap
-   spent: skipped);
-3. DEX quote (zero output: skipped);
-4. independent price, Jupiter quotes only: the output must be worth at least the input minus the max price impact, at
-   our own USD prices (otherwise back to the pot);
+2. USD limits: max trade, global max trade, daily cap, global daily cap (a limit set but no price: retry later; a daily cap
+   spent: back to the pot until the next UTC day);
+3. DEX quote (zero output: back to the pot);
+4. independent price: at our own USD prices the output must be worth at least the input minus the max price impact (for an on-chain
+   quote also minus the pools' fees and 1%), otherwise back to the pot; a quote of KyberSwap or the Uniswap API without a price of ours
+   to hold it to is refused;
 5. price impact limit (back to the pot);
 6. tokenized stocks: trading halt, missing reference price, premium over the reference price (back to the pot);
-7. liquidity minimum (skipped);
+7. liquidity minimum (back to the pot);
 8. fee limit: the fee now above `maxFeePct` of the buy, after a rise since it was planned (back to the pot, and owed to
    its token when catch-up is off);
 9. delivery: whether the swap can pay the destination directly, and otherwise the strategy's policy (buy then send,

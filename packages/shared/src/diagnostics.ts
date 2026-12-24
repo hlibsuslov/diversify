@@ -171,7 +171,7 @@ export type ProviderStatus = z.infer<typeof ProviderStatus>;
  * Where one basket token stands right now, the way the next batch sees it: the same rules the scheduler and the executor apply.
  * ready: planned in the next batch. accumulating: the pot is still too small, or the token waits for a later batch.
  * awaiting_session: a stock outside the US session. low_liquidity: the pool is too thin for the strategy's limits.
- * needs_native: the wallet needs the chain's coin for the token's account rent. no_reference_price: no current share price.
+ * needs_native: the wallet needs the chain's coin, for network fees or for the token's account rent. no_reference_price: no current share price.
  * no_route: the aggregator can't route it. deferred: set aside for another reason. infrastructure_error: an outside service failed.
  */
 export const AssetReadinessState = z.enum([
@@ -254,12 +254,27 @@ export const AssetReadiness = z.object({
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 
+/** A wallet with too little of its chain's coin to pay a network fee: no buy starts from it, and the engine can't refill it by itself. */
+export const NeedsGas = z.object({
+  chain: ChainKey,
+  walletId: z.string(),
+  address: z.string(),
+  /** Base units of the chain's coin: what the wallet holds, and what to send to it at least. */
+  held: BaseUnits,
+  send: BaseUnits,
+  message: z.string(),
+  nextAction: z.string(),
+});
+export type NeedsGas = z.infer<typeof NeedsGas>;
+
 export const StrategyReadiness = z.object({
   strategyId: z.string(),
   /** The basket holds a stock: when its policy lets the next stock buy run, and how its price is checked then. */
   stockWindow: StockBuyWindow.nullable().optional(),
   /** Why the pot waits as a whole (schedule, minimum batch, fee floor), or null when a batch would be planned now. */
   potReason: z.string().nullable(),
+  /** The strategy's wallets (one per lane) whose buys would be refused for want of coin for fees; left out when there is none. */
+  needsGas: z.array(NeedsGas).optional(),
   /**
    * Per input asset: what the pot holds (available) and what open buys hold (reserved). Of a strategy with lanes also per chain, which
    * it then names: "native" is another coin on each. Without `chain` on such a strategy (an older server) the amounts can't be told.

@@ -23,6 +23,7 @@ import {
   LIVE_CONFIRM_PHRASE,
   marketPhaseAt,
   NATIVE,
+  nextRunAfter,
   needsPremiumLimit,
   nextMarketPhaseChange,
   nextPolicyBuy,
@@ -31,6 +32,7 @@ import {
   stockCompany,
   stockRulesWithPolicy,
   tradabilitySummary,
+  upcomingRuns,
   type AssetRepresentationGroup,
   type AuthSession,
   type SplitPreview,
@@ -1670,9 +1672,15 @@ function stockWaitsOf(s: Strategy): StockWait[] {
   });
 }
 
+/** As the server: the next run counts from the last buy, or from the strategy's creation, so an edit may be due at once. */
+function runTimes(s: Strategy): Pick<Strategy["state"], "nextRunAt" | "nextRuns"> {
+  const next = nextRunAfter(s.schedule, new Date(s.state.lastBatchAt ?? s.createdAt));
+  return { nextRunAt: next?.toISOString() ?? null, nextRuns: upcomingRuns(s.schedule, new Date()).map((at) => at.toISOString()) };
+}
+
 function withState(s: Strategy): Strategy {
   const placed = placeState(s);
-  return { ...placed, laneTransfers: placed.laneTransfers ?? true, state: { ...placed.state, stockWaits: stockWaitsOf(placed) } };
+  return { ...placed, laneTransfers: placed.laneTransfers ?? true, state: { ...placed.state, ...runTimes(placed), stockWaits: stockWaitsOf(placed) } };
 }
 
 function usdToBase(chain: ChainKey, asset: string, usd: number): string {
@@ -2451,7 +2459,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
       amount: share.toString(),
       usd: shareUsd,
       reason: buys ? null : s.state.waitingReason,
-      nextAt: buys ? null : s.state.nextRunAt,
+      nextAt: buys ? null : runTimes(s).nextRunAt,
     };
     allocations.push({
       strategyId: s.id,
@@ -2522,7 +2530,7 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
           usd: buy,
           status: "scheduled",
           reason: s.state.waitingReason,
-          nextAt: s.state.nextRunAt,
+          nextAt: runTimes(s).nextRunAt,
         });
       }
       if (kept > 0n) {

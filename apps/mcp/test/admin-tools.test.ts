@@ -1,5 +1,6 @@
-import { CHAIN_STABLES, defaultSources } from "@diversify/shared";
+import { CHAIN_STABLES, defaultSources, Strategy } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
+import { scheduleText } from "../src/format.ts";
 import { createToolContext } from "../src/tools.ts";
 import {
   USDC,
@@ -222,6 +223,46 @@ describe("strategies", () => {
     expect(body).not.toHaveProperty("state");
     expect(body).not.toHaveProperty("id");
     expect(textOf(result)).toContain("Strategy updated (ENABLED).");
+  });
+
+  it("a schedule with weekdays, times and a zone goes through as sent, and the answer says it in words with its next times", async () => {
+    const schedule = {
+      mode: "calendar",
+      every: "week",
+      weekdays: [0, 4, 1],
+      everyN: 2,
+      anchorDate: "2027-01-04",
+      times: ["18:00", "09:00"],
+      timeZone: "Europe/Kyiv",
+    };
+    const saved = strategyFixture();
+    const { api, calls } = fakeApi({
+      "GET /api/wallets": { body: [walletFixture] },
+      "POST /api/strategies": {
+        body: { ...saved, schedule, state: { ...saved.state, nextRunAt: "2999-01-04T07:00:00.000Z", nextRuns: ["2999-01-04T07:00:00.000Z"] } },
+      },
+    });
+    const result = await tool("create_strategy").call({ ...input, schedule }, createToolContext(api));
+    expect(result.isError, textOf(result)).toBeFalsy();
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ schedule });
+    expect(textOf(result)).toContain("buys every 2 weeks on Mon, Thu, Sun at 09:00, 18:00 Europe/Kyiv (counted from 2027-01-04)");
+    expect(textOf(result)).toContain("Next times of the schedule: 2999-01-04T07:00:00.000Z");
+  });
+
+  it("a calendar's field in an interval is refused with where it goes, and nothing is sent", async () => {
+    const { api, calls } = fakeApi({});
+    const result = await tool("create_strategy").call({ ...input, schedule: { mode: "interval", every: "week", weekdays: [1, 4] } }, createToolContext(api));
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('weekdays goes with mode "calendar"');
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    [{ mode: "interval", every: "week", atUtc: "09:00", weekday: 3 }, "buys every Wed at 09:00 UTC"],
+    [{ mode: "calendar", every: "day", times: ["09:00"], timeZone: "UTC" }, "buys every day at 09:00 UTC"],
+    [{ mode: "calendar", every: "month", monthDays: [31, 1], times: ["09:00"], timeZone: "UTC" }, "buys every month on day 1, the last day at 09:00 UTC"],
+  ] as const)("says %o as %s", (schedule, words) => {
+    expect(scheduleText(Strategy.parse(strategyFixture({ schedule })))).toBe(words);
   });
 
   it.each([
