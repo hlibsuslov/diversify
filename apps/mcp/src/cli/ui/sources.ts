@@ -15,6 +15,8 @@ export interface Choice {
   also?: Record<string, unknown>;
   /** What the owner should read before agreeing. */
   detail?: string;
+  /** An amount typed in whole units and already in base units here: nothing may convert it again. */
+  converted?: boolean;
 }
 export type Load = (api: DiversifyClient, args: Record<string, unknown>) => Promise<Choice[]>;
 

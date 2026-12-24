@@ -191,8 +191,9 @@ const plain = (v: unknown): string => (typeof v === "string" ? safeText(v, 2_000
 /** What the owner agrees to, in words. Nothing is cut, and no secret is in it, wherever it came from. */
 export function consentBody(q: Question, args: Record<string, unknown>, names: Record<string, string>, detail: string | null): string[] {
   const secrets = q.command.owner?.secrets ?? [];
+  const amount = sentAmount(q, args, names.amount);
   const own = Object.entries(covered(args) as Record<string, unknown>).filter(
-    ([k, v]) => v !== undefined && k !== "confirm" && k !== "idempotencyKey" && !secrets.includes(k),
+    ([k, v]) => v !== undefined && !["confirm", "idempotencyKey", ...(amount === null ? [] : ["unit"]), ...secrets].includes(k),
   );
   const label = (k: string) => words(k.replace(/Id$/, ""));
   const lines: string[] = [];
@@ -218,11 +219,20 @@ export function consentBody(q: Question, args: Record<string, unknown>, names: R
         !typed.has(String(v)),
     );
     const column = Math.max(0, ...[...own, ...added].map(([k]) => width(label(k))));
-    lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${names[k] ?? spoken(k, v)}`));
+    lines.push(...own.map(([k, v]) => `${pad(label(k), column)}  ${(k === "amount" ? amount : null) ?? names[k] ?? spoken(k, v)}`));
     if (added.length > 0) lines.push(q.command.name === "api" ? "" : "Set by itself:", ...added.map(([k, v]) => `${pad(label(k), column)}  ${spoken(k, v)}`));
   }
   if (detail) lines.push("", ...detail.split("\n"));
   return lines;
+}
+
+/** What the engine gets where an amount can be written in two units: base units, whatever was typed. Null: the command has one way. */
+function sentAmount(q: Question, args: Record<string, unknown>, name: string | undefined): string | null {
+  const sent = (q.write?.body as { amount?: unknown } | undefined)?.amount;
+  if (!("unit" in q.command.inputSchema) || typeof sent !== "string") return null;
+  if (sent === "max") return name ?? "all there is";
+  const whole = name ?? (args.unit === "token" ? safeText(String(args.amount), 100) : null);
+  return whole === null ? `${safeText(sent, 100)} base units` : `${whole} (${safeText(sent, 100)} base units)`;
 }
 
 /** The request behind it, word for word. */
