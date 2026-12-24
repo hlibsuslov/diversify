@@ -4,7 +4,9 @@ import { checkArgs, fieldsOf, parseArgs } from "../src/cli/args.ts";
 import { mapHttpError } from "../src/client.ts";
 import { weightLines } from "../src/cli/preview.ts";
 import { pick } from "../src/cli/output.ts";
-import { allCommands, runCli } from "../src/cli/run.ts";
+import { APPLY_SHAPE } from "../src/cli/apply.ts";
+import { allCommands, runCli, wordsFor } from "../src/cli/run.ts";
+import { fileWords } from "../src/cli/setup-commands.ts";
 import { splitLine } from "../src/cli/words.ts";
 import { table, tableView, when } from "../src/cli/ui/tables.ts";
 import { theme, width } from "../src/cli/ui/text.ts";
@@ -49,14 +51,18 @@ describe("the guide for agents", () => {
       line
         .slice("diversify ".length)
         .replace(/WALLET_ID|BASKET_ID|STRATEGY_ID|BATCH_OR_TRANSACTION_ID/g, id)
+        .replace("PLAN_HASH", "0123456789abcdef")
         .replace("PAYS_WITH_TOKEN", `0x${"b".repeat(40)}`),
     ).words.map((w) => w.text);
     if (name === "status") return expect(words).toEqual([]);
     if (name === "watch") return void watchOptions(words);
+    const items = [{ token: `0x${"a".repeat(40)}`, weightBps: 10_000 }];
+    const setup = { diversifySetup: 1, baskets: [{ name: "Core", chain: "ethereum", items: [{ token: items[0]!.token, weightBps: 10_000 }] }] };
+    const files = { readFile: (path: string) => JSON.stringify(path === "setup.json" ? setup : items), readStdin: async () => "" };
+    if (name === "apply") return checkArgs((await parseArgs(fileWords(words), APPLY_SHAPE, files)).args, APPLY_SHAPE);
     const command = findTool(allCommands(), name!);
     expect(command).toBeDefined();
-    const items = JSON.stringify([{ token: `0x${"a".repeat(40)}`, weightBps: 10_000 }]);
-    const { args } = await parseArgs(words, command!.inputSchema, { readFile: () => items, readStdin: async () => "" });
+    const { args } = await parseArgs(wordsFor(command!, words), command!.inputSchema, files);
     // --yes stands for it (run.ts prepareArgs).
     if ("confirm" in command!.inputSchema) args.confirm = true;
     checkArgs(args, command!.inputSchema);
@@ -68,6 +74,8 @@ describe("the guide for agents", () => {
       "logout",
       "status",
       "watch",
+      "apply",
+      "profiles",
       "guide",
       "help",
       "commands",
