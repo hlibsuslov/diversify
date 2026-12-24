@@ -121,8 +121,7 @@ export function freeWallets(store: Store, chain: ChainKey): WalletRow[] {
     .sort((a, b) => a.hdIndex! - b.hdIndex!);
 }
 
-const offered = (store: Store, chain: ChainKey, { mayTake }: LeaseFacts): WalletRow[] =>
-  freeWallets(store, chain).filter((w) => mayTake === undefined || mayTake(w.id));
+const offered = (store: Store, chain: ChainKey, { mayTake }: LeaseFacts): WalletRow[] => freeWallets(store, chain).filter((w) => mayTake?.(w.id) ?? true);
 
 /** What a wallet is to the strategies, as the panel shows it. */
 export function walletUse(store: Store, w: WalletRow): WalletUse {
@@ -243,11 +242,11 @@ export interface LeaseFacts {
    * For an API key held to its own strategies (ADR 0020): which free wallets it may be given. Money left on one by anybody else would
    * become money it may spend, so it gets one only its strategies had, or a new one.
    */
-  mayTake?: ((walletId: string) => boolean) | undefined;
+  mayTake?: (walletId: string) => boolean;
 }
 
 /** Everything else is read again after this: the strategy, the basket and the free wallets may have changed while it waited. */
-export async function leaseFacts(app: App, chains: readonly ChainKey[], mayTake?: LeaseFacts["mayTake"]): Promise<LeaseFacts> {
+export async function leaseFacts(app: App, chains: readonly ChainKey[], mayTake: (walletId: string) => boolean = () => true): Promise<LeaseFacts> {
   const from = new Map<ChainKey, bigint>();
   const holding = new Set<string>();
   // A wallet never scanned starts at the head by itself, so a chain with none scanned isn't asked.

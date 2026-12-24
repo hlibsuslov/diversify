@@ -73,6 +73,18 @@ export const hasExpired = ({ expiresAt }: KeyBounds, now = Date.now()): boolean 
 
 export const keyEnded = (): HttpError => new HttpError(401, "unauthorized", "This API key was revoked or has expired");
 
+export const outOfBounds = (why: string): HttpError =>
+  new HttpError(403, "out_of_bounds", why, "get_permissions shows this key's bounds. Create a strategy or basket of its own, or ask the owner to change them.");
+
+export const NOT_ITS_STRATEGY = "This API key may only change the strategies it was given or created, and this is not one of them";
+
+/** Call it with no await before what a key does with a strategy's pot after a wait: the key may have ended or lost the strategy since. */
+export function assertKeyStrategy(store: Store, keyId: string, strategyId: string): void {
+  const key = getKey(store, keyId);
+  if (!key || hasExpired(key.bounds)) throw keyEnded();
+  if (key.bounds.strategies?.includes(strategyId) === false) throw outOfBounds(NOT_ITS_STRATEGY);
+}
+
 /** In the transaction that creates the strategy: a key held to a list has it on the list from the start. */
 export function joinKey(store: Store, keyId: string, strategyId: string): void {
   const strategies = getKey(store, keyId)?.bounds.strategies;

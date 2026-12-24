@@ -35,6 +35,7 @@ import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { assertKeyStrategy } from "./key-bounds.ts";
 import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
@@ -294,7 +295,7 @@ export class BatchScheduler {
     // A key's run is held to the limit as a whole: every lane is planned first, then all of it is queued, or nothing.
     const planned: PlannedBatch[] = [];
     await this.runLanes(s, force, planned);
-    return this.commitForKey(planned, force === "owner", key);
+    return this.commitForKey(s.id, planned, force === "owner", key);
   }
 
   /** With `planned`, the batches are collected there instead of committed. */
@@ -322,7 +323,7 @@ export class BatchScheduler {
   }
 
   /** Queues what a key's run planned, if the limit for buying by keys has room for all of it (ADR 0009). */
-  private async commitForKey(planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
+  private async commitForKey(strategyId: string, planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
     const spends = planned.map(({ s, group, plan }) => ({ s, group, plan, usdPerUnit: new Map<string, number>() }));
     for (const { s, group, plan, usdPerUnit } of spends) {
       if (group.simulated) continue;
@@ -333,7 +334,8 @@ export class BatchScheduler {
         usdPerUnit.set(asset, usd / Number(unit));
       }
     }
-    // Nothing is awaited from here on: the limit read now still holds when the last batch is queued.
+    // Nothing is awaited from here on: the bounds and the limit read now still hold when the last batch is queued.
+    assertKeyStrategy(this.store, key.keyId, strategyId);
     let total = 0;
     let buys = false;
     const batches = spends.map(({ s, group, plan, usdPerUnit }) => {

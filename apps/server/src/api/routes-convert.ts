@@ -49,7 +49,8 @@ async function buysOf(app: App, view: ConvertPreview, to: ResolvedRecipient, key
   const out = new Map<string, KeyBuy>();
   for (const leg of view.legs) {
     const amount = BigInt(leg.amount);
-    const counts = leg.action === "convert" || (leg.action === "send" && !to.same && fundsStrategy(app.store, view.chain, to.address, leg.asset, amount));
+    const counts =
+      leg.action === "convert" || (leg.action === "send" && !to.same && fundsStrategy(app.store, key.keyId, view.chain, to.address, leg.asset, amount));
     if (counts && amount > 0n) out.set(leg.asset, { ...key, usd: await keyBuyUsd(app, view.chain, leg.asset, amount) });
   }
   return out;

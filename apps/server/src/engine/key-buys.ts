@@ -1,8 +1,8 @@
-import { type ChainKey, DEFAULT_KEY_BUYS, type Execution, type KeySendLimit, normalizeAsset } from "@diversify/shared";
+import { type ChainKey, DEFAULT_KEY_BUYS, type Execution, isBounded, type KeySendLimit, normalizeAsset } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store } from "../db/store.ts";
 import { getKey, hasExpired, keyEnded } from "./key-bounds.ts";
 import { isClosed } from "./lifecycle.ts";
-import { takesDeposit } from "./planner.ts";
+import { takesDeposit, walletsOf } from "./planner.ts";
 
 /**
  * What API keys of any scope spend on buying (ADR 0009), apart from what they send. Two things count: free money a key puts into a
@@ -99,21 +99,27 @@ function buyLimitProblem(limit: KeySendLimit, usd: number): string | null {
   return `This would spend $${usd.toFixed(2)}; the daily limit for buying by API keys is $${limit.dailyUsd.toFixed(2)} in 24 hours and $${limit.remainingUsd.toFixed(2)} of it is left`;
 }
 
-/** Whether money that arrives there becomes a strategy's: one that is off counts too, since a key can turn it on and it then takes the deposit. */
-export function fundsStrategy(store: Store, chain: ChainKey, address: string, asset: string, amount: bigint): boolean {
+/**
+ * Whether money that arrives there becomes a strategy's: one that is off counts too, since a key can turn it on and it then takes the
+ * deposit. From a key with bounds (ADR 0020) all that goes to a strategy's wallet does: it could name the coin in the strategy afterwards.
+ */
+export function fundsStrategy(store: Store, keyId: string, chain: ChainKey, address: string, asset: string, amount: bigint): boolean {
   const wallets = store.listWallets().filter((w) => w.chain === chain && normalizeAsset(chain, w.address) === normalizeAsset(chain, address));
   if (wallets.length === 0) return false;
+  const open = store.listStrategies().filter((s) => !isClosed(s));
+  const key = getKey(store, keyId);
+  if (key && isBounded(key.bounds)) return open.some((s) => wallets.some((w) => walletsOf(store, s).includes(w.id)));
   const arrives = { status: "confirmed" as const, asset: normalizeAsset(chain, asset), amount: amount.toString() };
-  return store.listStrategies().some((s) => !isClosed(s) && wallets.some((w) => takesDeposit(store, s, w, arrives)));
+  return open.some((s) => wallets.some((w) => takesDeposit(store, s, w, arrives)));
 }
 
 /**
  * Call it in the transaction that queues the buy, or with no await before it: two at once can't both take the last of a limit. A key that
- * expired while the request was worked on is refused here too.
+ * was revoked or expired while the request was worked on is refused here too: its own limit went with it.
  */
 export function assertKeyBuyLimit(store: Store, buyer: KeyBuyer, usd: number, except?: string): void {
   const key = getKey(store, buyer.keyId);
-  if (key && hasExpired(key.bounds)) throw keyEnded();
+  if (!key || hasExpired(key.bounds)) throw keyEnded();
   const problem = buyProblem(store, buyer, usd, except);
   if (problem) throw new KeyBuyLimitError(problem);
 }
@@ -207,4 +213,19 @@ export function setKeyBuy(store: Store, id: string, buy: KeyBuy | null): void {
   }
   assertKeyBuyLimit(store, buy, buy.usd, id);
   store.db.prepare("UPDATE executions SET params = json_set(params, '$.apiBuy', json(?)) WHERE id = ?").run(JSON.stringify(buy), id);
+}
+
+/** Several started again at once: what they counted before makes room for what they count now, and all of them fit or nothing changes. */
+export function recountKeyBuys(store: Store, buys: ReadonlyMap<string, KeyBuy>): void {
+  store.transaction(() => {
+    for (const id of buys.keys()) setKeyBuy(store, id, null);
+    const all = [...buys.values()];
+    if (all[0])
+      assertKeyBuyLimit(
+        store,
+        all[0],
+        all.reduce((sum, b) => sum + b.usd, 0),
+      );
+    for (const [id, buy] of buys) setKeyBuy(store, id, buy);
+  });
 }

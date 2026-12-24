@@ -27,10 +27,12 @@ import { WRITES } from "../src/api/key-reach.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import { openLeases } from "../src/db/lease-store.ts";
+import { openLease, openLeases } from "../src/db/lease-store.ts";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 import { getKey, keyByHash, saveBounds } from "../src/engine/key-bounds.ts";
+import { assertKeyBuyLimit } from "../src/engine/key-buys.ts";
+import { assertKeySendLimit } from "../src/engine/key-sends.ts";
 
 // ADR 0020: what one API key is held to, on top of its scope and of the limits all keys share.
 
@@ -50,7 +52,7 @@ type ApiKeyCreated = z.infer<typeof ApiKeyCreatedSchema>;
 
 const E18 = 10n ** 18n;
 const HOUR = 3_600_000;
-const [mUSD, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address) as [string, string, string];
+const [mUSD, mBTC, mETH, mDOGE] = MOCK_TOKENS.map((t) => t.address) as [string, string, string, string];
 const PASSWORD = "correct horse battery staple";
 const COLD = "0x1111111111111111111111111111111111111111";
 const USD = (n: number) => String(Math.round(n * 1_000_000));
@@ -452,6 +454,27 @@ describe("a key's own daily limits", () => {
     expect((await ok(call<Whoami>("GET", "/api/whoami", undefined, b))).bounds).toBeNull();
   });
 
+  it.each<[string, KeyBoundsInput | undefined, number]>([
+    ["the shared limit", undefined, 500],
+    ["its own", { dailyBuyUsd: 100 }, 100],
+  ])("held buys that are released all at once count once in %s", async (_, bounds, limit) => {
+    const a = await addKey("admin", bounds);
+    const of = (part: number) => Math.round(limit * part);
+    const [first, second] = [await ok(trade(myWallet, of(0.6), a)), await ok(trade(myWallet, of(0.3), a))];
+    for (const e of [first, second]) held(e);
+    expect(await ok(call("POST", "/api/executions/release-all", {}, a))).toEqual({ count: 2 });
+    const used = async () => (await ok(call<Whoami>("GET", "/api/whoami", undefined, a))).buyLimit!.usedUsd;
+    expect(await used()).toBeCloseTo(of(0.9), 6);
+    // Over the limit it is refused as a whole, and what the buys counted stays.
+    for (const e of [first, second]) held(e);
+    const lower = of(0.8);
+    if (bounds) await ok(patchKey(a, { dailyBuyUsd: lower }));
+    else app.store.updateSettings({ keyBuys: { dailyUsd: lower } });
+    buyLimit(await call("POST", "/api/executions/release-all", {}, a));
+    expect(app.store.executionsByStatus(["held"])).toHaveLength(2);
+    expect(await used()).toBeCloseTo(of(0.9), 6);
+  });
+
   it("one above the shared limit adds nothing to it", async () => {
     const a = await addKey("admin", { dailyBuyUsd: 5_000 });
     buyLimit(await trade(myWallet, 501, a));
@@ -620,6 +643,249 @@ describe("setting the bounds", () => {
     expect((await ok(call<Whoami>("GET", "/api/whoami", undefined, key))).bounds!.strategies).toEqual([]);
     outOfBounds(await call("PATCH", `/api/strategies/${mine.id}`, { enabled: false }, key));
   });
+});
+
+/** Its strategy is off at half of the deposits, on a wallet the owner gave another agent's strategy too, and money came meanwhile. */
+describe("free money of a shared wallet is not reached through the settings of its own strategy", () => {
+  const ALONE = "its own strategies alone";
+  let before = 0n;
+  const potOf = (s: Strategy) => app.store.openCredits(s.id).reduce((n, c) => n + BigInt(c.amount), 0n);
+  const taken = () => potOf(mine) - before;
+  const body = (over: object = {}) => ({ ...strategyBody("Mine", myBasket, myWallet.id), enabled: false, percentBps: 5_000, ...over });
+  const edit = (over: object, headers: Headers = key) => call("PUT", `/api/strategies/${mine.id}`, body(over), headers);
+  const turnOn = (headers: Headers = key) => call("PATCH", `/api/strategies/${mine.id}`, { enabled: true }, headers);
+  const missed = async () => {
+    app.chains.mock.injectDeposit(myWallet.address, mUSD, 100_000_000n);
+    await app.monitor.tick("mock");
+  };
+  beforeEach(async () => {
+    await app.monitor.tick("mock");
+    await ok(edit({}, {}));
+    before = potOf(mine);
+  });
+
+  it("switching it on, by either route, is refused and takes nothing", async () => {
+    await guest("Guest", myWallet);
+    await missed();
+    for (const res of [await edit({ percentBps: 10_000, enabled: true }), await edit({ enabled: true }), await turnOn()]) outOfBounds(res, ALONE);
+    expect([app.store.getStrategy(mine.id)!.enabled, taken()]).toEqual([false, 0n]);
+    expect(app.store.getKv("switch-on.pick-ups") ?? []).toEqual([]);
+    // The owner's session and a key without this bound do it as before.
+    await ok(turnOn(await addKey("admin")));
+    expect(taken()).toBe(50_000_000n);
+  });
+
+  it("neither is a larger share or another coin, on or off; less of them is allowed", async () => {
+    await ok(edit({ triggerAssets: [mUSD, mBTC] }, {}));
+    await guest("Guest", myWallet);
+    const other = await basket("Without mBTC");
+    const [, eth] = basketBody("").items;
+    await ok(call("PUT", `/api/baskets/${other}`, { ...basketBody("Without mBTC"), items: [{ ...eth, weightBps: 10_000 }] }));
+    const both = [mUSD, mBTC];
+    for (const enabled of [false, true]) {
+      await ok(edit({ enabled, triggerAssets: both }, {}));
+      const saved = app.store.getStrategy(mine.id);
+      for (const wider of [
+        { percentBps: 5_001 },
+        { triggerAssets: [...both, mDOGE] },
+        { triggerAssets: ["*"] },
+        { triggerAssets: [...both, NATIVE] },
+        { allocation: { mode: "basket", basketId: other } },
+      ])
+        outOfBounds(await edit({ enabled, triggerAssets: both, ...wider }), ALONE);
+      // A token that leaves the basket is a coin the strategy takes from then on.
+      outOfBounds(await call("PUT", `/api/baskets/${myBasket}`, { ...basketBody("Mine"), items: [{ ...eth, weightBps: 10_000 }] }, key), ALONE);
+      expect(app.store.getStrategy(mine.id)).toEqual(saved);
+      expect(app.store.getBasket(myBasket)!.items).toHaveLength(2);
+      const narrower = { name: "Still mine", percentBps: 4_000, triggerAssets: [mUSD.toUpperCase().replace("0X", "0x")] };
+      await ok(edit({ enabled, ...narrower }, key));
+    }
+    await ok(edit({ enabled: true, percentBps: 4_000, allocation: { mode: "basket", basketId: other } }, key));
+    await ok(edit({ enabled: false, percentBps: 4_000 }, key));
+    // What no trigger names is nothing it takes.
+    await ok(call("PUT", `/api/baskets/${myBasket}`, { ...basketBody("Mine"), items: [{ ...eth, weightBps: 10_000 }] }, key));
+  });
+
+  it("the wallet of a lane counts like its first one", async () => {
+    const lane = app.store.insertWallet({ id: "lane", chain: "bsc", address: COLD, label: "Lane", role: "deposit", secret: null });
+    app.store.addLane(theirs.id, "bsc", lane.id);
+    app.store.db.prepare("UPDATE wallet_leases SET released_at = leased_at WHERE wallet_id = 'lane'").run();
+    app.store.db.prepare("DELETE FROM strategy_lanes WHERE wallet_id = 'lane'").run();
+    app.store.addLane(mine.id, "bsc", lane.id);
+    for (const res of [await turnOn(), await edit({ percentBps: 5_001 }), await edit({ triggerAssets: ["*"] })]) outOfBounds(res, ALONE);
+  });
+
+  it("on a wallet of its own strategies alone nothing of this is refused", async () => {
+    await missed();
+    await ok(edit({ percentBps: 10_000, triggerAssets: ["*"] }));
+    await ok(turnOn());
+    expect(taken()).toBe(100_000_000n);
+  });
+
+  it("another strategy that gets the wallet while an edit waits stops the edit", async () => {
+    const real = app.store.listWallets.bind(app.store);
+    vi.spyOn(app.store, "listWallets").mockImplementationOnce(() => {
+      openLease(app.store.db, myWallet.id, theirs.id);
+      return real();
+    });
+    outOfBounds(await edit({ percentBps: 10_000 }), ALONE);
+    expect(app.store.getStrategy(mine.id)!.percentBps).toBe(5_000);
+  });
+});
+
+describe("bounds that changed while the request waited", () => {
+  const revoke = () => void app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(keyIds.get(key)!);
+  const narrow = () => saveBounds(app.store, keyIds.get(key)!, { ...boundsOf(key), strategies: [] });
+  const during = (change: () => void) => {
+    const real = app.scheduler.run.bind(app.scheduler);
+    vi.spyOn(app.scheduler, "run").mockImplementationOnce(async (...args) => {
+      change();
+      return real(...args);
+    });
+  };
+  const refusal = (res: Res<unknown>, change: () => void) => (change === revoke ? expect(res.status, JSON.stringify(res.body)).toBe(401) : outOfBounds(res));
+  const queued = () => app.store.listExecutions({ limit: 1, offset: 0 }).total;
+
+  describe.each([
+    ["revoked", revoke],
+    ["taken its strategy from", narrow],
+  ])("a key %s", (_, change) => {
+    it("runs nothing", async () => {
+      pot(mine, myWallet, 10);
+      during(change);
+      refusal(await call("POST", `/api/strategies/${mine.id}/run-now`, {}, key), change);
+      expect(queued()).toBe(0);
+    });
+
+    it("runs nothing after a funding either", async () => {
+      during(change);
+      refusal(await call("POST", `/api/strategies/${mine.id}/fund`, { asset: mUSD, amount: USD(10), runNow: true }, key), change);
+      expect(queued()).toBe(0);
+    });
+
+    it.each([10, 0])("closes nothing with a last batch of $%d", async (usd) => {
+      if (usd) pot(mine, myWallet, usd);
+      during(change);
+      const close = { pot: { action: "final_investment" }, confirm: CLOSE_CONFIRMATION };
+      refusal(await call("POST", `/api/strategies/${mine.id}/close`, close, key), change);
+      expect([queued(), app.store.getStrategy(mine.id)!.lifecycle]).toEqual([0, "active"]);
+    });
+
+    it("releases nothing", async () => {
+      pot(mine, myWallet, 20);
+      await ok(call("POST", `/api/strategies/${mine.id}/run-now`, {}, key));
+      const all = app.store.executionsByStatus(["pending"]);
+      for (const e of all) held(e as unknown as Execution);
+      const price = app.prices.limitValueUsd.bind(app.prices);
+      const then = () =>
+        vi.spyOn(app.prices, "limitValueUsd").mockImplementationOnce(async (...args) => {
+          change();
+          return price(...args);
+        });
+      then();
+      const res = await call("POST", "/api/executions/release-all", {}, key);
+      if (change === revoke) refusal(res, change);
+      else expect(res).toMatchObject({ status: 200, body: { count: 0 } });
+      expect(app.store.executionsByStatus(["held"])).toHaveLength(all.length);
+    });
+  });
+
+  it("a key that is gone has no room in any limit", () => {
+    const gone = { keyId: "gone", mode: "paper" as const };
+    expect(() => assertKeyBuyLimit(app.store, gone, 1)).toThrow("revoked or has expired");
+    expect(() => assertKeySendLimit(app.store, "gone", "paper", 1)).toThrow("revoked or has expired");
+  });
+
+  it("a wallet its strategies left is not given to a new one once they are not its own any more", async () => {
+    const past = await ok(call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Past" }));
+    const old = await ok(strategy("Old", sharedBasket, past.id));
+    await ok(call("POST", `/api/strategies/${old.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION }));
+    await app.monitor.tick("mock");
+    await ok(patchKey(key, { strategies: [mine.id, old.id] }, PASSWORD));
+    const real = app.chains.mock.getHead.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "getHead").mockImplementationOnce(async () => {
+      saveBounds(app.store, keyIds.get(key)!, { ...boundsOf(key), strategies: [mine.id] });
+      return real();
+    });
+    expect((await ok(strategy("New", myBasket, undefined, key))).walletId).not.toBe(past.id);
+  });
+});
+
+it("a delivery that failed is started again only from a wallet of its own strategies alone", async () => {
+  const bought = { mode: "paper" as const, chain: "mock" as const, walletId: myWallet.id, depositId: null, strategyId: mine.id, params: {} };
+  const buy = app.store.insertExecution({
+    ...bought,
+    kind: "auto_buy",
+    status: "confirmed",
+    parentId: null,
+    assetIn: mUSD,
+    assetOut: mBTC,
+    amountIn: "1",
+    toAddress: null,
+  })!;
+  const forward = () =>
+    app.store.insertExecution({
+      ...bought,
+      kind: "forward",
+      status: "failed",
+      parentId: buy.id,
+      assetIn: mUSD,
+      assetOut: mUSD,
+      amountIn: USD(1),
+      toAddress: COLD,
+    })!;
+  await ok(call("POST", `/api/executions/${forward().id}/retry`, {}, key));
+  app.store.db.prepare("DELETE FROM executions WHERE kind = 'forward'").run();
+  await guest("Guest", myWallet);
+  const later = forward();
+  outOfBounds(await call("POST", `/api/executions/${later.id}/retry`, {}, key));
+  expect(app.store.getExecution(later.id)!.status).toBe("failed");
+  await ok(call("POST", `/api/executions/${later.id}/retry`, {}));
+});
+
+describe("money a bounded key sends to a strategy's wallet", () => {
+  let second: Wallet;
+  let to: { kind: "wallet"; walletId: string };
+  /** One that doesn't take mUSD, until somebody edits it. */
+  beforeEach(async () => {
+    second = await wallet("Second");
+    const s = await ok(call<Strategy>("POST", "/api/strategies", { ...strategyBody("Second", myBasket, second.id), triggerAssets: [mDOGE] }));
+    await ok(patchKey(key, { strategies: [mine.id, s.id], dailyBuyUsd: 0 }, PASSWORD));
+    to = { kind: "wallet", walletId: second.id };
+  });
+  const convert = (headers: Headers) =>
+    call<ConvertPreview>("POST", "/api/convert/preview", { walletId: myWallet.id, asset: mUSD, to, inputs: [{ asset: mUSD, amount: USD(5) }] }, headers);
+
+  it("counts as buying, whatever coins the strategy takes now", async () => {
+    expect(await ok(call<SendPreview>("POST", "/api/send/preview", sendBody(myWallet, 5, to), key))).toMatchObject({ blockers: [{ code: "buy_limit" }] });
+    expect(await ok(convert(key))).toMatchObject({ ready: false, blockers: [{ code: "buy_limit" }] });
+    await ok(patchKey(key, { dailyBuyUsd: 7 }, PASSWORD));
+    await ok(send(myWallet, 5, key, to));
+    expect((await send(myWallet, 5, key, to)).body).toMatchObject({ ready: false });
+    expect((await ok(call<Whoami>("GET", "/api/whoami", undefined, key))).bounds!.buyLimit).toMatchObject({ usedUsd: 5 });
+    // Out of the engine it is no buying.
+    await ok(send(myWallet, 5, key));
+  });
+
+  it("is a send alone for a key without bounds, as before", async () => {
+    app.store.updateSettings({ keyBuys: { dailyUsd: 0 } });
+    const free = await addKey("full");
+    await ok(send(myWallet, 5, free, to));
+    expect(await ok(convert(free))).toMatchObject({ ready: true });
+    expect((await ok(call<Whoami>("GET", "/api/whoami", undefined, free))).buyLimit).toMatchObject({ usedUsd: 0 });
+  });
+});
+
+it("a send shows the limit that leaves the least", async () => {
+  await ok(patchKey(key, { dailySendUsd: 20 }));
+  const p = await ok(call<SendPreview>("POST", "/api/send/preview", sendBody(myWallet, 5), key));
+  expect(p.limit).toMatchObject({ dailyUsd: 20, usedUsd: 0 });
+  expect((await ok(send(myWallet, 5, key))).limit).toMatchObject({ dailyUsd: 20 });
+  // The shared one, once others have used it up to less.
+  app.store.updateSettings({ keySends: { dailyUsd: 100 } });
+  const { limit } = await ok(send(theirWallet, 90, await addKey("full")));
+  expect(limit.remainingUsd).toBeLessThan(15);
+  expect((await ok(call<SendPreview>("POST", "/api/send/preview", sendBody(myWallet, 1), key))).limit).toMatchObject({ dailyUsd: limit.dailyUsd });
 });
 
 it("a key from before the bounds has none after the update", () => {

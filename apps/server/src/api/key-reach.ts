@@ -1,13 +1,14 @@
-import { type ConvertRecipient, isBounded, normalizeAsset, type StrategyInput } from "@diversify/shared";
+import { type ChainKey, type ConvertRecipient, isBounded, normalizeAsset, type StrategyInput } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import { openLeases } from "../db/lease-store.ts";
-import type { ExecutionRow, Store, WalletRow } from "../db/store.ts";
-import { getKey, hasExpired, joinKey, type KeyRow, keyEnded, walletIsOf } from "../engine/key-bounds.ts";
+import type { ExecutionRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
+import { getKey, hasExpired, joinKey, type KeyRow, keyEnded, NOT_ITS_STRATEGY, outOfBounds, walletIsOf } from "../engine/key-bounds.ts";
 import { keyBuyOf } from "../engine/key-buys.ts";
 import { keySendOf } from "../engine/key-sends.ts";
+import { isClosed } from "../engine/lifecycle.ts";
+import { takesMore, tokensOf, walletsOf } from "../engine/planner.ts";
 import { getPrimary } from "../engine/primary-wallet.ts";
-import { HttpError } from "./request.ts";
 
 /**
  * What a key with bounds may write to (ADR 0020). Every write route is in WRITES below; one that is not is refused to a key with any
@@ -45,6 +46,11 @@ export class KeyReach {
     return typeof id === "string" && walletIsOf(this.store, this.strategies, id);
   }
 
+  /** The same for every wallet a strategy takes deposits on. */
+  wallets(s: StrategyRow): boolean {
+    return walletsOf(this.store, s).every((id) => this.wallet(id));
+  }
+
   /** Whether money may go to this address: not to a wallet that another strategy has, which would take it as its deposit. */
   recipient(chain: WalletRow["chain"], address: string): boolean {
     const here = this.store.listWallets().filter((w) => w.chain === chain && normalizeAsset(chain, w.address) === normalizeAsset(chain, address));
@@ -59,9 +65,12 @@ export class KeyReach {
     return [e, parent].some((x) => x && (keyBuyOf(x)?.keyId === this.keyId || keySendOf(x)?.keyId === this.keyId));
   }
 
-  /** The same, when starting it spends money again: what no strategy owns is the wallet's free money. */
+  /**
+   * The same, when starting it spends money again: what no strategy owns is the wallet's free money. So is what a delivery sends, since a
+   * bought token is nobody's on the books.
+   */
   startsAgain(e: ExecutionRow): boolean {
-    const ofStrategy = (e.strategyId ?? this.store.buyBehind(e)?.strategyId) != null;
+    const ofStrategy = e.kind !== "forward" && (e.strategyId ?? this.store.buyBehind(e)?.strategyId) != null;
     return this.execution(e) && (ofStrategy || this.wallet(e.walletId));
   }
 }
@@ -78,8 +87,8 @@ interface Asked {
 /** Null, or why not. */
 type Rule = (a: Asked) => string | null;
 
-const NOT_ITS_STRATEGY = "This API key may only change the strategies it was given or created, and this is not one of them";
 const NOT_ITS_WALLET = "This API key may only spend from a wallet that its own strategies alone have or had";
+const NOT_MORE = "This API key may turn a strategy on, raise its share or let it take another coin only on wallets that its own strategies alone have or had";
 const NOT_ITS_RECIPIENT = "This API key may not send to a wallet of another strategy: the money would become that strategy's deposit";
 const NOT_ITS_BASKET = "This API key may only change or use a basket that no other strategy uses";
 const NOT_ITS_BUY = "This API key may only act on buys of its own strategies and on what it started itself";
@@ -103,13 +112,37 @@ const newStrategy: Rule = ({ reach, body }) => {
   if (body.walletId !== undefined && !reach.wallet(body.walletId)) return NOT_ITS_WALLET;
   return allocationIds(body.allocation).every((id) => reach.basket(id)) ? null : NOT_ITS_BASKET;
 };
+/**
+ * What a strategy takes of the money on its wallets, now by an edit or when it is turned on (what came while it was off, switch-on.ts),
+ * is the wallets' free money: on one that others have or had it takes no more than the owner set.
+ */
+const turnedOn: Rule = ({ reach, store, params, body }) => {
+  const s = store.getStrategy(params.id!);
+  return s && body.enabled && !s.enabled && !reach.wallets(s) ? NOT_MORE : null;
+};
 /** An edit may keep the wallet and the baskets the strategy has; a new one is held to the same as for a new strategy. */
 const editedStrategy: Rule = ({ reach, store, params, body }) => {
   const before = store.getStrategy(params.id!);
   if (!before) return null; // the route answers 404
   if (body.walletId !== before.walletId && !reach.wallet(body.walletId)) return NOT_ITS_WALLET;
   const kept = allocationIds(before.allocation);
-  return allocationIds(body.allocation).every((id) => kept.includes(id) || reach.basket(id)) ? null : NOT_ITS_BASKET;
+  if (!allocationIds(body.allocation).every((id) => kept.includes(id) || reach.basket(id))) return NOT_ITS_BASKET;
+  const { walletId, percentBps, triggerAssets, allocation } = body as StrategyInput;
+  const after = { ...before, walletId, percentBps, triggerAssets, allocation };
+  return !reach.wallets(after) && ((body.enabled && !before.enabled) || takesMore(store, before, after)) ? NOT_MORE : null;
+};
+/** A token that leaves a strategy's baskets is a coin the strategy takes from then on. */
+const editedBasket: Rule = ({ reach, store, params, body }) => {
+  const [id, before] = [params.id!, store.getBasket(params.id!)];
+  if (!before) return null; // the route answers 404
+  const kept = tokensOf(body);
+  const left = (chain: ChainKey) => [...tokensOf(before, chain)].filter((t) => !kept.has(t));
+  const others = (s: StrategyRow) =>
+    ({ ...s, allocation: { mode: "rotation", basketIds: allocationIds(s.allocation).filter((b) => b !== id) } }) as StrategyRow;
+  const wider = store
+    .listStrategies()
+    .some((s) => allocationIds(s.allocation).includes(id) && !isClosed(s) && !reach.wallets(s) && takesMore(store, s, others(s), left));
+  return wider ? NOT_MORE : null;
 };
 /** Funding takes the free money of the strategy's wallet. */
 const fund: Rule = ({ reach, store, params }) => {
@@ -180,10 +213,10 @@ export const WRITES: Record<string, Rule | "open" | "shared"> = {
   "POST /api/settings/kill-switch": "open",
 
   "DELETE /api/baskets/:id": basket,
-  "PUT /api/baskets/:id": basket,
+  "PUT /api/baskets/:id": first(basket, editedBasket),
 
   "DELETE /api/strategies/:id": strategy,
-  "PATCH /api/strategies/:id": strategy,
+  "PATCH /api/strategies/:id": first(strategy, turnedOn),
   "POST /api/strategies": newStrategy,
   "POST /api/strategies/:id/archive": strategy,
   "POST /api/strategies/:id/close": first(strategy, closing),
@@ -223,9 +256,6 @@ export const WRITES: Record<string, Rule | "open" | "shared"> = {
   "POST /api/wallets": "shared",
 };
 
-const outOfBounds = (why: string): HttpError =>
-  new HttpError(403, "out_of_bounds", why, "get_permissions shows this key's bounds. Create a strategy or basket of its own, or ask the owner to change them.");
-
 /** Refuses a write outside the bounds of the API key that asks; the owner and keys without bounds pass. */
 export function assertKeyReach(app: App, req: FastifyRequest): void {
   if (req.principal?.kind !== "apikey" || req.method === "GET") return;
@@ -245,9 +275,10 @@ export function assertKeyReach(app: App, req: FastifyRequest): void {
 
 /** What the asking key is held to; null for the owner and a key that may change every strategy. */
 export function keyReach(app: App, req: FastifyRequest): KeyReach | null {
-  const id = req.principal?.kind === "apikey" ? req.principal.keyId : undefined;
-  const strategies = id === undefined ? null : (getKey(app.store, id)?.bounds.strategies ?? null);
-  return strategies && new KeyReach(app.store, id!, strategies);
+  if (req.principal?.kind !== "apikey") return null;
+  const key = getKey(app.store, req.principal.keyId ?? "");
+  if (!key || hasExpired(key.bounds)) throw keyEnded();
+  return key.bounds.strategies && new KeyReach(app.store, key.id, key.bounds.strategies);
 }
 
 /** What is held, for the two routes that take all of it: of a key held to its own strategies, only what it reaches. */
@@ -256,11 +287,11 @@ export function heldBuys(app: App, req: FastifyRequest, may: "execution" | "star
   return app.store.executionsByStatus(["held"]).filter((e) => reach === null || reach[may](e));
 }
 
-/** Which free wallets of the pool a strategy of the asking key may be given (wallet-pool.ts); undefined: any. */
-export function walletsFor(app: App, req: FastifyRequest): ((walletId: string) => boolean) | undefined {
-  const reach = keyReach(app, req);
-  return reach ? (id) => reach.wallet(id) : undefined;
-}
+/** Which free wallets of the pool a strategy may be given (wallet-pool.ts): any, but for a key held to a list, as it is when one is taken. */
+export const walletsFor =
+  (app: App, req: FastifyRequest) =>
+  (walletId: string): boolean =>
+    keyReach(app, req)?.wallet(walletId) ?? true;
 
 /** A transaction that first checks the key's bounds again: the request waited since the check before the route. */
 export function keyTransaction<T>(app: App, req: FastifyRequest, write: () => T): T {

@@ -66,6 +66,12 @@ export function ownSendLimit(store: Store, keyId: string, mode: Execution["mode"
   return dailyUsd === null ? null : left(dailyUsd, usedUsd(store, mode, keyId));
 }
 
+/** Of the two the one that leaves this key less: what an answer to it shows. */
+export function tightestSendLimit(store: Store, keyId: string, mode: Execution["mode"]): KeySendLimit {
+  const [shared, own] = [keySendLimit(store, mode), ownSendLimit(store, keyId, mode)];
+  return own && own.remainingUsd < shared.remainingUsd ? own : shared;
+}
+
 const left = (dailyUsd: number, usedUsd: number): KeySendLimit => ({ dailyUsd, usedUsd, remainingUsd: Math.max(0, dailyUsd - usedUsd) });
 
 /** `keyId`: only what this key started. */
@@ -117,7 +123,7 @@ export function cancelRevokedSend(store: Store, id: string, from: Execution["sta
 /** Call it in the transaction that queues the send: two at once can't both take the last of the cap. */
 export function assertKeySendLimit(store: Store, keyId: string, mode: Execution["mode"], usd: number): void {
   const key = getKey(store, keyId);
-  if (key && hasExpired(key.bounds)) throw keyEnded();
+  if (!key || hasExpired(key.bounds)) throw keyEnded();
   const problem = sendProblem(store, keyId, mode, usd);
   if (problem) throw new KeySendLimitError(problem);
 }
