@@ -1,6 +1,6 @@
 # Agent platform: diversify run by independent AI agents
 
-Status, 2026-12-24: the streams below are built on one branch, except faster buys, which is in review. Not in main yet. Written against the merge
+Status, 2026-12-24: the streams below are built, reviewed and merged. Written against the merge
 of #128, #129, #131 and #132. The owner's order, 2026-12-24: the engine must be fully operable by an AI agent through MCP and the CLI
 (strategies, baskets, buys, spending); we build the platform, not the agents.
 
