@@ -1,126 +1,102 @@
-import { CLIPS } from "./mascot-clips.ts";
-import { cut, pad, width, type Theme } from "./text.ts";
+import { between, COLUMNS, type Depth, linesOf, type Pose, REST, ROWS } from "./mascot-body.ts";
+import { type Clip, CLIPS, type Mood } from "./mascot-clips.ts";
+import { cut, type Theme, width } from "./text.ts";
 
 /**
- * The mascot (docs/design/cli.md, "The mascot"), a component of its own: `mascot(theme, mood, ms)` gives four lines of eight columns to put
- * anywhere, `beside` puts text next to it. The brand's drawing is 16×7 cells, a third of a laptop's 24 rows; this is that drawing at exactly
- * half the size, so its proportions are the same (test/cli-mascot.test.ts holds the original and compares).
+ * The mascot (docs/design/cli.md, "The mascot"), a component of its own: `mascot(theme, act)` gives four lines of ten columns to put anywhere,
+ * `beside` puts text next to it, `director` says since when it does what. How it looks is in mascot-body.ts, what it does in mascot-clips.ts.
  */
-export const MASCOT = {
-  color: "#68C9F5",
-  width: 8,
-  height: 4,
-  /** Two pixels to a cell across and two down, "#" is body. The tentacles below are stated by every frame. */
-  head: ["......####......", "....########....", "...##########...", "..###..##..###..", "..############.."],
-} as const;
-/** The upper of the two pixel rows of the eyes, counted in `head`, and where each begins. */
-const EYE = { row: 2, at: [5, 9] } as const;
-
-/** What of an eye is open: the row above, and its own. */
-export type Eyes = readonly [upper: string, lower: string];
-export type Legs = readonly [string, string];
-export type Mark = readonly [row: number, col: number, text: string, tone: "dim" | "good" | "warn" | "bad" | "accent"];
-export interface Frame {
-  /** How long it stands, ms. */
-  ms: number;
-  eyes?: readonly [left: Eyes, right: Eyes];
-  legs?: Legs;
-  /** The tips of raised arms, seen beside the head. */
-  tips?: "left" | "right" | "both";
-  /** Half a row higher, off the ground. */
-  up?: boolean;
-  /** Beside the body, by cell. */
-  marks?: readonly Mark[];
-}
-export interface Clip {
-  loop: boolean;
-  frames: readonly Frame[];
-}
-export type Mood = keyof typeof CLIPS;
+export type { Mood };
+export const MASCOT = { width: COLUMNS, height: ROWS } as const;
 export const MOODS = Object.keys(CLIPS) as Mood[];
+const clip = (mood: Mood): Clip => CLIPS[mood];
 
-/** Seven rows of sixteen pixels. */
-export function pixelsOf(f: Omit<Frame, "ms">): string[] {
-  const open = ["..", "##"] as const;
-  const eyes = f.eyes ?? [open, open];
-  const head = MASCOT.head.map((row, r) => {
-    const px = [...row];
-    // Closed first, then what is open of them is cut out.
-    for (const [i, at] of EYE.at.entries())
-      for (const c of [0, 1]) if (r === EYE.row || r === EYE.row + 1) px[at + c] = eyes[i]![r - EYE.row]![c] === "#" ? "." : "#";
-    if (r === 4) {
-      if (f.tips === "left" || f.tips === "both") px[0] = "#";
-      if (f.tips === "right" || f.tips === "both") px[15] = "#";
-    }
-    return px.join("");
-  });
-  return [...head, ...(f.legs ?? ["..##..#..#..##..", ".##..##..##..##."])];
-}
-
-/** The four pixels of a cell as one character: upper left, upper right, lower left, lower right. */
-const CELLS = " ▗▖▄▝▐▞▟▘▚▌▙▀▜▛█";
-
-/** Four rows of eight cells, without colours. */
-export function rowsOf(f: Omit<Frame, "ms">): string[] {
-  const empty = ".".repeat(16);
-  const px = f.up ? [...pixelsOf(f), empty] : [empty, ...pixelsOf(f)];
-  return Array.from({ length: MASCOT.height }, (_, r) =>
-    Array.from({ length: MASCOT.width }, (_c, c) => {
-      const on = (row: number, col: number) => (px[row]![col] === "#" ? 1 : 0);
-      return CELLS[on(2 * r, 2 * c) * 8 + on(2 * r, 2 * c + 1) * 4 + on(2 * r + 1, 2 * c) * 2 + on(2 * r + 1, 2 * c + 1)]!;
-    }).join(""),
-  );
-}
-
-/** The frame of a mood `ms` after it began. Where nothing may move, the pose it ends in; of one that goes round, the drawing itself. */
-export function frameAt(mood: Mood, ms: number, motion = true): Frame {
-  const { loop, frames }: Clip = CLIPS[mood];
-  const last = frames.at(-1)!;
-  if (!motion) return loop ? CLIPS.rest.frames[0] : last;
-  let left = loop ? Math.max(0, ms) % frames.reduce((n, f) => n + f.ms, 0) : Math.max(0, ms);
-  for (const f of frames) {
-    if (left < f.ms) return f;
-    left -= f.ms;
-  }
-  return last;
+/** What it does, for how long already, and what it did when that began. Everything drawn follows from this alone. */
+export interface Act {
+  mood: Mood;
+  ms: number;
+  from?: { mood: Mood; ms: number } | undefined;
 }
 
 /** How long a mood that ends takes, ms; null: it goes round. */
-export const lengthOf = (mood: Mood): number | null => {
-  const { loop, frames }: Clip = CLIPS[mood];
-  return loop ? null : frames.reduce((n, f) => n + f.ms, 0);
-};
+export const lengthOf = (mood: Mood): number | null => (clip(mood).loop ? null : (clip(mood).lasts ?? 0));
 
-/** When each mood began: a mood that goes on does not start over with every drawing. */
-export function moodClock(): (mood: Mood) => number {
-  let now: { mood: Mood; since: number } | null = null;
-  return (mood) => {
-    if (now?.mood !== mood) now = { mood, since: Date.now() };
-    return now.since;
+/** What a part is at a moment. */
+function valueAt<K extends keyof Pose>(mood: Mood, part: K, ms: number): Pose[K] {
+  const { loop, lasts = 0, pose, moves } = clip(mood);
+  const track = moves?.[part];
+  let is = pose?.[part] ?? REST[part];
+  if (!track) return is;
+  const at = loop ? Math.max(0, ms) % (track.every ?? lasts) : Math.max(0, ms);
+  for (const [since, value] of Object.entries(track)) if (Number(since) <= at) is = value as Pose[K];
+  return is;
+}
+
+/** When the eyes close for a moment while something goes on, ms: not evenly, once twice in a row. */
+const BLINKS = [1_900, 5_200, 5_520, 9_800, 12_700, 18_600] as const;
+const BLINKS_AGAIN = 21_000;
+const BLINK = 100;
+/** How late the point of the head and the legs follow a lean, ms: first by all of it, then by half. */
+const LAG = 80;
+
+/** The pose of a mood `ms` after it began. Where nothing may move, the picture that says it best. */
+export function poseAt(mood: Mood, ms: number, motion = true): Pose {
+  const { loop, still, lasts = 0 } = clip(mood);
+  if (!motion) return still ? { ...REST, ...still } : poseAt(mood, lasts);
+  const now = Object.fromEntries(Object.keys(REST).map((part) => [part, valueAt(mood, part as keyof Pose, ms)])) as unknown as Pose;
+  const behind = [LAG, 2 * LAG].reduce((n, late) => n + valueAt(mood, "lean", ms - late) - now.lean, 0);
+  now.tip += behind;
+  if (behind !== 0 && now.legs === "rest") now.legs = behind < 0 ? "left" : "right";
+  if (loop && now.eyes === "open" && BLINKS.some((at) => ms % BLINKS_AGAIN >= at && ms % BLINKS_AGAIN < at + BLINK)) now.eyes = "shut";
+  return now;
+}
+
+/** How long the way from one mood to the next takes, ms. */
+const PASSING = 160;
+export function poseOf({ mood, ms, from }: Act, motion = true): Pose {
+  const pose = poseAt(mood, ms, motion);
+  if (!motion || !from || ms >= PASSING) return pose;
+  const half = between(poseAt(from.mood, from.ms), pose);
+  return ms < PASSING / 2 ? half : { ...between(half, pose), eyes: pose.eyes };
+}
+
+/** A step of a buy may be over in 50 ms: what goes on is shown at least this long, ms, then whatever goes on by then. */
+const HOLD = 480;
+
+/** Keeps what the mascot does and since when. Asked the same again, it goes on; asked for something else, it finishes the gesture first. */
+export function director(): (mood: Mood, now?: number) => Act {
+  let act: { mood: Mood; since: number; from?: Act["from"] } | null = null;
+  return (asked, now = Date.now()) => {
+    const ms = act ? now - act.since : 0;
+    if (!act) act = { mood: asked, since: now };
+    else if (asked !== act.mood) {
+      // What had to wait goes on: it gets up first.
+      const next: Mood = act.mood === "wait" && clip(asked).loop ? "resume" : asked;
+      const busy = clip(act.mood).loop ? HOLD : act.mood === "resume" ? lengthOf("resume")! : 0;
+      if (ms >= busy || !clip(next).loop) act = { mood: next, since: now, from: { mood: act.mood, ms } };
+    }
+    return { mood: act.mood, ms: now - act.since, from: act.from };
   };
 }
 
-/** Four lines of eight columns, in the brand's colour as far as the terminal has it. */
-export function mascot(t: Theme, mood: Mood, ms = 0): string[] {
-  const f = frameAt(mood, ms, t.motion);
-  return rowsOf(f).map((row, r) => {
-    let out = "";
-    let at = 0;
-    for (const [, col, text, tone] of (f.marks ?? []).filter((m) => m[0] === r).sort((a, b) => a[1] - b[1])) {
-      out += t.brand(row.slice(at, col)) + t[tone](text);
-      at = col + 1;
-    }
-    return out + t.brand(row.slice(at));
-  });
+/** Four lines of ten columns in the colours the terminal has: true colour, 256, 16, or the shape alone. */
+export function mascot(t: Theme, act: Act): string[] {
+  const depth: Depth = !t.colour ? "none" : t.exact ? "true" : t.rich ? "256" : "16";
+  return linesOf(poseOf(act, t.motion), depth, t);
 }
 
-/** The mascot with lines to its right. In a window too narrow for both, the lines alone. */
+/** Columns the mascot takes with the space around it. */
+const ASIDE = 1 + COLUMNS + 2;
+/** Columns left for words beside it; null: too narrow for both. */
+export const roomBeside = (columns: number): number | null => (columns - ASIDE < 24 ? null : columns - ASIDE);
+
+/** The mascot with lines to its right, the first level with the top of its head. In a window too narrow for both, the lines alone. */
 export function beside(art: readonly string[], lines: readonly string[], columns: number): string[] {
-  const room = columns - MASCOT.width - 4;
-  if (room < 24) return lines.map((l) => cut(l, columns));
+  const room = roomBeside(columns);
+  if (room === null) return lines.map((l) => cut(l, columns));
   return Array.from({ length: Math.max(art.length, lines.length) }, (_, i) => {
     const text = cut(lines[i] ?? "", room);
-    const left = `  ${art[i] ?? " ".repeat(MASCOT.width)}`;
-    return width(text) > 0 ? `${left}  ${text}` : pad(left, MASCOT.width + 2);
+    const left = ` ${art[i] ?? " ".repeat(COLUMNS)}`;
+    return width(text) > 0 ? `${left}  ${text}` : left;
   });
 }

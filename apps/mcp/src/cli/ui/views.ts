@@ -5,7 +5,7 @@ import type { Who } from "../perform.ts";
 import { weightLines } from "../preview.ts";
 import type { Question } from "../perform.ts";
 import { bar, cut, pad, sparkline, width, wrap, type Theme } from "./text.ts";
-import { beside, MASCOT, mascot, type Mood } from "./mascot.ts";
+import { type Act, beside, mascot, type Mood, roomBeside } from "./mascot.ts";
 import pkg from "../../../package.json" with { type: "json" };
 
 /** What the welcome box and the line under the prompt are drawn from; null is "not known", never zero. */
@@ -55,9 +55,10 @@ export function moodOfState(s: State): Mood {
  * What is seen before the first command: the mascot and four lines, no frame. A laptop's terminal has 24 rows, and this is a greeting, not
  * a fixture: the app takes it away once something is asked (docs/design/cli.md, "The first screen").
  */
-export function header(t: Theme, s: State, sum: Summary | null, columns: number, mood: Mood = moodOfState(s), ms = 0): string[] {
+export function header(t: Theme, s: State, sum: Summary | null, columns: number, act: Act = { mood: moodOfState(s), ms: 0 }): string[] {
   const dot = t.dim(" · ");
-  const room = Math.max(20, columns - MASCOT.width - 4);
+  const aside = roomBeside(columns);
+  const room = aside ?? columns;
   const bought = (pnl: boolean): string =>
     `${sum?.valueUsd == null ? t.dim("no price for what was") : t.bold(usd(sum.valueUsd))} bought${pnl && sum?.pnlUsd != null ? ` ${signed(t, sum.pnlUsd)}` : ""}${sum?.paper ? t.dim(" test") : ""}`;
   const parts = sum
@@ -78,8 +79,7 @@ export function header(t: Theme, s: State, sum: Summary | null, columns: number,
   const about = s.who ? [money, next].filter(Boolean) : [`${s.problem ? `${s.problem}${dot}` : ""}${t.dim(host(s.url))}`];
   const lines = [`${t.bold("Diversify")} ${t.dim(`v${pkg.version}`)}`, ...(about.length > 0 ? about : [t.dim("Type / for commands")])];
   // Level with the face: the first row is the tip of the head. Where there is no room for the mascot, no gap for it either.
-  const art = mascot(t, mood, ms);
-  return ["", ...beside(art, columns - MASCOT.width - 4 < 24 ? lines : ["", ...lines], columns)];
+  return ["", ...beside(mascot(t, act), aside === null ? lines : ["", ...lines], columns)];
 }
 
 /** What the tools add for a model; a person sees whose words they are by the « ». */

@@ -23,7 +23,7 @@ import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type T
 import { exitOf, followLive, startedBy, targetFor, wellFor } from "../watch.ts";
 import { newsOf } from "./news.ts";
 import { itemView, liveView, liveWidget, moodOf, roomForMascot, type Scene } from "./live-view.ts";
-import { lengthOf, moodClock, type Mood } from "./mascot.ts";
+import { director, lengthOf, type Mood } from "./mascot.ts";
 import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
 import { Screen, type Key, type Tty, type View } from "./screen.ts";
@@ -40,6 +40,7 @@ import {
   SHORTCUTS,
   statusText,
   header,
+  moodOfState,
   type State,
   type Summary,
 } from "./views.ts";
@@ -93,7 +94,8 @@ class App {
   #plan = false;
   #news = true;
   /** The greeting is up: until the first command. `mood`: what the mascot does for a moment; null, how things stand. */
-  #home: { mood: Mood | null; since: number } | null = null;
+  #home: { mood: Mood | null } | null = null;
+  readonly #mascot = director();
   #sum: Summary | null = null;
   /** Somebody has just signed in. */
   #greet = false;
@@ -160,10 +162,13 @@ class App {
   #compose(widget: Widget<unknown>): View {
     const { width: columns, height: rows } = this.#screen;
     if (this.#home && !this.#screen.away) {
+      const stands = moodOfState(this.#state);
+      // Over what is asked it may look at the menu, or away from a secret, unless there is something more to say.
+      const own = ["rest", "guest"].includes(stands) ? widget.mascot?.() : undefined;
+      const act = this.#mascot(this.#home.mood ?? own ?? stands);
       // Waved: from here on it shows how things stand.
-      if (this.#home.mood === "hello" && Date.now() - this.#home.since > lengthOf("hello")!) this.#home.mood = null;
-      const { mood, since } = this.#home;
-      const above = header(this.#t, this.#state, this.#sum, columns, mood ?? undefined, Date.now() - since);
+      if (act.mood === "hello" && act.ms >= lengthOf("hello")!) this.#home.mood = null;
+      const above = header(this.#t, this.#state, this.#sum, columns, act);
       const { lines, cursor } = widget.view(columns, rows - above.length - 1);
       // A box begins at once, everything else with an empty line of its own.
       if (lines[0]) above.push("");
@@ -237,7 +242,7 @@ class App {
       real(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal })) as typeof fetch;
     const widget = spinner(this.#t, () => what, { stop: () => stop.abort(), ...(foot && { foot }), ...(keys && { keys }) });
     const home = this.#home;
-    if (mood) this.#home = { mood, since: Date.now() };
+    if (mood) this.#home = { mood };
     const entry = { widget: widget as Widget<unknown>, end: () => {}, waiting: true };
     this.#stack.push(entry);
     this.#draw();
@@ -312,7 +317,7 @@ class App {
     let live: Live | null = null;
     let entry: Layer | null = null;
     let last: LiveItem | null = null;
-    const moodSince = moodClock();
+    const act = director();
     const first: Layer = {
       widget: spinner(this.#t, () => "Looking at what goes on", { stop: () => leave.abort() }) as Widget<unknown>,
       end: () => {},
@@ -357,7 +362,7 @@ class App {
               since: live!.since,
               away: live!.problem !== null,
               about: o.about ?? null,
-              moodSince,
+              act,
             })) as Widget<unknown>,
             end: () => leave.abort(),
           };
@@ -370,7 +375,7 @@ class App {
         // How all of it went, not only what ended last.
         const some = ended.some((i) => i.type !== "deposit" && ["done", "partial"].includes(i.state));
         const state = ending === "done" ? "done" : some ? "partial" : "failed";
-        const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: { ...(last as LiveItem), state }, moodSince };
+        const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: { ...(last as LiveItem), state }, act };
         // The live screen goes first: what is typed from here on is for the next line.
         if (entry) this.#stack.splice(this.#stack.indexOf(entry), 1);
         await this.#moment((lengthOf(moodOf(scene)) ?? 0) + 600, (columns, rows) => liveView(this.#t, scene, columns, rows, Date.now()));
@@ -431,7 +436,7 @@ class App {
   }
 
   async #start(): Promise<void> {
-    this.#home = { mood: null, since: 0 };
+    this.#home = { mood: null };
     for (;;) {
       try {
         this.#connect();
@@ -472,9 +477,9 @@ class App {
         }
         return;
       }
-      this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
+      this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f), undefined, undefined, false, "read").catch(() => null);
       // The mascot waves once to whoever has just signed in, then stands: the prompt is there already.
-      if (this.#greet && this.#t.motion) this.#home = { mood: "hello", since: Date.now() };
+      if (this.#greet && this.#t.motion) this.#home = { mood: "hello" };
       this.#greet = false;
       this.#followNews();
       return;
@@ -1018,7 +1023,7 @@ class App {
         return "leave";
       case "clear":
         this.#screen.clear();
-        this.#home = { mood: null, since: 0 };
+        this.#home = { mood: null };
         this.#readAgain();
         return undefined;
       case "news":

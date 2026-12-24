@@ -74,26 +74,44 @@ needs the rows, the greeting makes room.
 
 ### The mascot
 
-One component, `apps/mcp/src/cli/ui/mascot.ts`: `mascot(theme, mood, ms)` gives four lines of eight columns for any screen. The brand's
-drawing has 16×7 cells; the terminal shows it at exactly half that size with quarter blocks, so the proportions are the same, and a test
-compares the two. Colour `#68C9F5` where the terminal has true colour, the nearest one elsewhere. Only eyes, tentacles, arms and a small mark beside
-it move; the moods are in `mascot-clips.ts`.
+A component of its own: `mascot(theme, act)` gives four lines of ten columns for any screen, marks included; `beside` puts words next to it,
+`director()` keeps what it does and since when. It has no name.
 
-| When | What it does |
-|---|---|
-| Connecting | swims |
-| A sign-in is waited for; done | looks around and waves; hops and waves once |
-| A buy: price, quote, signature, sending, network | looks for it, squints, writes, shoots up, drums its tentacles |
-| All bought; a part; nothing | dances; one arm up and a raised brow; a worried look |
-| Prompt, vault locked, buying stopped, not signed in, no answer, a buy that only waits | stands still, each with its own face |
+- **Look** (`mascot-body.ts`). The brand's drawing redrawn for quarter blocks, 20×8 pixels, `#68C9F5` with a lighter crown and darker tentacles.
+  A cell shows two colours at most, so the eyes lie across the border of two rows: that leaves a row of its own for mouth and cheeks. A test
+  keeps every picture to two colours a cell and to block characters every terminal font has.
+- **Moods** (`mascot-clips.ts`). A mood is a pose and tracks, one for each part, by the ms since it began. The crown and the tentacles follow a lean
+  a moment late, a push has a crouch before and after it, blinks come unevenly. The picture is a function of mood and time, nothing is random.
+- **From one mood to another** (`mascot.ts`): 160 ms by way of what lies between, behind closed eyes. A step of a buy may last 50 ms, so a gesture is
+  held for 480 ms, then comes whatever goes on by then; the words beside it are never late. An end is shown at once.
 
-It leaves first where a window is small: the buys matter more.
+| When | Mood | What it does |
+|---|---|---|
+| **How things stand: one picture** | | |
+| At the prompt; its menu is open | `rest`, `menu` | looks at you; looks down at the menu |
+| A secret is typed | `shy` | hides its eyes |
+| Vault locked | `sleep` | sleeps, its light turned down |
+| Buying stopped | `alarm` | pale, eyes wide, arms up, `!` |
+| Not signed in; no answer | `guest`, `away` | tilts its head, `?`; pale, one eye narrowed |
+| A buy only waits | `wait` | sits and looks up, `…` |
+| **Something goes on: moves** | | |
+| Connecting; reading the answer | `connect`, `read` | swims; reads line by line |
+| A sign-in is waited for | `login` | looks at the code and at you, waves now and then |
+| Price, quote, signature, sending, network | `look`, `check`, `sign`, `send`, `confirm` | looks around; holds a glass to one eye; writes; throws it up and looks after it; taps its tentacles |
+| **Something happened: once, then still** | | |
+| Signed in; what waited goes on | `hello`, `resume` | hops and waves; gets up, relieved |
+| One thing bought or sent; a whole basket | `glad`, `happy` | nods; dances |
+| A part failed; all of it | `partial`, `sad` | shows `✓`, then sees `✗`, no dance; turns pale and sinks |
+
+It is not shown at a question about money: nothing there may distract or urge. Every mood differs from every other by shape alone, so it works
+without colours (`NO_COLOR`), in 16 or 256, and on a light background, behind which it paints no box. It leaves first where a window is small:
+the buys matter more.
 
 ### What moves
 
 Owner's decision 2026-12-24: **something moves only while something happens**. A step of a buy under way, a request being answered, a sign-in
-being waited for: a spinner and a light over the words. The mascot follows the same rule. The prompt, a locked vault, an empty live screen and a buy that only waits (the US
-market, the vault, fees) stand still; a test holds the prompt to it. `DIVERSIFY_REDUCED_MOTION=1` stops the rest, `NO_COLOR` takes the colours.
+being waited for: a spinner and a light over the words. The mascot follows the same rule, and may react to an event once. The prompt, a locked
+vault, an empty live screen and a buy that only waits (the US market, the vault, fees) stand still; a test holds the prompt to it. `DIVERSIFY_REDUCED_MOTION=1` stops the rest, `NO_COLOR` takes the colours.
 
 ## Watching
 

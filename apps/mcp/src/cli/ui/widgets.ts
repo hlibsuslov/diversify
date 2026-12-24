@@ -1,4 +1,5 @@
 import { edit, EMPTY, layout, lineOf, type Line } from "./editor.ts";
+import type { Mood } from "./mascot.ts";
 import type { Key, View } from "./screen.ts";
 import { REAL } from "../consent.ts";
 import { box, cut, shimmer, width, wrap, type Theme } from "./text.ts";
@@ -10,6 +11,8 @@ export interface Widget<T> {
   key(k: Key): { done: T } | undefined;
   /** Takes what was typed before it appeared. A question whose answer changes something never does. */
   ahead?: boolean;
+  /** What the mascot does over it, when nothing more important is to be said. */
+  mascot?: () => Mood | undefined;
 }
 /** Esc, and Ctrl+C as every program of a terminal reads it. */
 const leaves = (k: Key): boolean => k.name === "escape" || (k.ctrl && k.name === "c");
@@ -168,6 +171,7 @@ export function question(
   const body = reader(t, q.body ?? []);
   return {
     ahead: q.tone !== "warn",
+    mascot: () => (q.secret ? "shy" : undefined),
     view: (columns, rows) =>
       framed(
         t,

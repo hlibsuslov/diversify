@@ -475,13 +475,15 @@ describe("the live screen", () => {
   it("moves only while something is being done: not when idle, not when it waits", () => {
     const moving = theme({ TERM: "xterm-256color" });
     const view = (going: LiveItem[], now: number) =>
-      liveView(moving, { ...scene, going, since: () => null }, 100, 24, now).filter((l) => !l.includes(" of 2 bought"));
+      liveView(moving, { ...scene, going, since: () => null, act: (mood, at) => ({ mood, ms: at }) }, 100, 24, now).filter((l) => !l.includes(" of 2 bought"));
     const waiting = item({ state: "waiting", wait: { reason: "market_closed", until: null, token: "0xa" } });
-    for (const now of [80, 400, 777, 1_460]) {
+    for (const now of [80, 400, 777, 1_460, 1_950, 60_000]) {
       expect(view([], now)).toEqual(view([], 0));
       expect(view([waiting], now)).toEqual(view([waiting], 0));
     }
     expect(view([item()], 480)).not.toEqual(view([item()], 0));
+    // The mascot too, not only the spinner: its rows are the first after the empty one.
+    expect(view([item()], 1_600).slice(1, 5)).not.toEqual(view([item()], 0).slice(1, 5));
     expect(shimmer(moving, "Working", 0)).not.toBe(shimmer(moving, "Working", 480));
   });
 });

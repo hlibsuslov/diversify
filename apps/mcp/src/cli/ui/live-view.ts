@@ -1,7 +1,7 @@
 import { usd } from "../../format.ts";
 import { duration, isOver, received, STEPS, stepsDone, stepWord, summaryLine, waitText, type LiveItem, type LiveLeg } from "../live.ts";
 import type { Key, View } from "./screen.ts";
-import { beside, MASCOT, mascot, type Mood } from "./mascot.ts";
+import { type Act, beside, MASCOT, mascot, type Mood, roomBeside } from "./mascot.ts";
 import { bar, box, cut, pad, shimmer, SPIN, width, wrap, type Theme } from "./text.ts";
 import { done, type Widget } from "./widgets.ts";
 
@@ -16,8 +16,8 @@ export interface Scene {
   about: string | null;
   /** What has just ended, for the moment it is celebrated or mourned. */
   over?: LiveItem | null;
-  /** When the mascot's present mood began. */
-  moodSince?: (mood: Mood) => number;
+  /** Since when the mascot does what (`director` in mascot.ts). */
+  act?: (mood: Mood, now: number) => Act;
 }
 
 /** The step a transaction is at, as a line of five stops: behind, here, ahead. */
@@ -102,10 +102,10 @@ export function itemView(t: Theme, item: LiveItem, scene: Pick<Scene, "since">, 
   return box([...lines, ...(lines.length > 0 ? [""] : []), ...progress], outer, paint, title.join(t.dim(" · ")));
 }
 
-/** What the mascot does: the step of the transaction that moved last, or how things stand. */
+/** What the mascot does: the step of the transaction that moved last, or how things stand. A whole basket is danced for, one thing nodded at. */
 export function moodOf(s: Pick<Scene, "going" | "away" | "over" | "since">): Mood {
   if (s.away) return "away";
-  if (s.over) return s.over.state === "done" ? "happy" : s.over.state === "partial" ? "partial" : "sad";
+  if (s.over) return s.over.state === "done" ? ((s.over.total ?? 0) > 1 ? "happy" : "glad") : s.over.state === "partial" ? "partial" : "sad";
   const busy = s.going.filter((i) => i.state === "going");
   if (busy.length === 0) return s.going.length > 0 ? "wait" : "rest";
   const steps: Partial<Record<LiveLeg["status"], Mood>> = { pending: "look", quoted: "check", simulated: "sign", signed: "send", submitted: "confirm" };
@@ -123,6 +123,7 @@ const DOING: Partial<Record<Mood, string>> = {
   send: "Sending",
   confirm: "Waiting for the network",
   wait: "Waiting",
+  glad: "Done",
   happy: "Done",
   partial: "Partly done",
   sad: "It did not work",
@@ -162,13 +163,12 @@ export function liveView(t: Theme, s: Scene, columns: number, rows: number, now:
   // The mascot leaves first where there is little room: what is bought matters more.
   const art = roomForMascot(columns, rows) && tall + (views[0]?.length ?? 0) + 2 <= rows && fitting(tall) === fitting(plain);
   // The end of a buy: what came of it has just been said above, so one word goes with the mascot.
+  const drawn = () => mascot(t, s.act?.(mood, now) ?? { mood, ms: 0 });
   if (s.over) {
     const word = (s.over.state === "done" ? t.good : t.warn)(DOING[mood]!);
-    return art ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), ["", word], columns)] : ["", `  ${word}`];
+    return art ? ["", ...beside(drawn(), ["", word], columns)] : ["", `  ${word}`];
   }
-  const lines = art
-    ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), [head, ...greeting(t, s, mood, now, columns - MASCOT.width - 4)], columns), ""]
-    : ["", head, ""];
+  const lines = art ? ["", ...beside(drawn(), ["", head, ...greeting(t, s, mood, now, roomBeside(columns)!)], columns), ""] : ["", head, ""];
   if (s.going.length === 0) {
     if (art) return [...lines, foot];
     lines.push(`  ${t.dim("Nothing is being bought. A new buy shows up here by itself.")}`);

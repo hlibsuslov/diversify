@@ -113,6 +113,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
 
   return {
     ahead: true,
+    mascot: () => (help || items() !== null ? "menu" : undefined),
     view(columns): View {
       const paint = h.plan() ? t.warn : t.dim;
       const rule = paint("─".repeat(columns));

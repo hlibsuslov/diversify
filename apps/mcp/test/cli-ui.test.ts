@@ -5,6 +5,7 @@ import { allCommands, type CliIo } from "../src/cli/run.ts";
 import { runInteractive } from "../src/cli/ui/app.ts";
 import { entriesFor, findEntry, hintAt, match, quoted, splitLine } from "../src/cli/ui/catalogue.ts";
 import { edit, EMPTY, layout, lineOf, type Line } from "../src/cli/ui/editor.ts";
+import { mascot, type Mood } from "../src/cli/ui/mascot.ts";
 import { newsOf } from "../src/cli/ui/news.ts";
 import { sourceOf, TYPED_IDS } from "../src/cli/ui/sources.ts";
 import { box, cut, safeLines, theme, width, wrap } from "../src/cli/ui/text.ts";
@@ -569,10 +570,25 @@ describe("what the review of the interactive mode found", () => {
     await a.key("2");
     await a.paste("dvk_x");
     await a.enter();
-    const alarm = "  !  ▄▄  !";
+    const alarm = "  ! ▄██▄ !";
     expect(a.window()).not.toContain(alarm);
     for (let i = 0; i < 300 && !a.window().includes(alarm); i++) await new Promise((r) => setTimeout(r, 10));
     expect(a.window()).toContain(alarm);
+  });
+  it("the mascot looks at the menu while it is open, and hides its eyes from a secret", async () => {
+    const face = (mood: Mood) => mascot(theme({ DIVERSIFY_REDUCED_MOTION: "1" }), { mood, ms: 0 }).map((l) => l.replace(/\x1b\[[\d;]*m/g, "").trimEnd());
+    const wears = (window: string, mood: Mood) => face(mood).every((row) => window.includes(row));
+    const a = await app();
+    expect([wears(a.window(), "rest"), wears(a.window(), "menu")]).toEqual([true, false]);
+    await a.type("/");
+    expect([wears(a.window(), "rest"), wears(a.window(), "menu")]).toEqual([false, true]);
+    await a.key("backspace");
+    expect(wears(a.window(), "rest")).toBe(true);
+    const b = await app({ "GET /api/whoami": { status: 401, body: {} } }, { files: {}, env: { DIVERSIFY_URL: URL_ } });
+    expect(wears(b.window(), "guest")).toBe(true);
+    await b.key("2");
+    expect(b.window()).not.toContain("dvk_");
+    expect([wears(b.window(), "guest"), wears(b.window(), "shy")]).toEqual([false, true]);
   });
   it("leaving does not wait for the news", async () => {
     const a = await app({ "GET /api/stream": { status: 500 } });
@@ -683,8 +699,10 @@ describe("watching in the interactive mode", () => {
     const a = await app({}, { env: { DIVERSIFY_REDUCED_MOTION: "", TERM: "xterm-256color" }, fetch: engine().fetch });
     await until(a, "? for shortcuts");
     await a.settled();
+    // The mascot looks up from what it read, once; then for longer than it goes without a blink where something is under way.
+    await new Promise((r) => setTimeout(r, 250));
     const before = a.raw().length;
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 2_200));
     expect(a.raw().length).toBe(before);
   });
 });
