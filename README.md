@@ -305,11 +305,11 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 
 ### MCP server
 
-`apps/mcp` is a stdio MCP server for Claude Code, Claude Desktop or any MCP client. It talks to the engine's local
+`apps/mcp` is an MCP server, over stdio or (when you start it so) HTTP, for Claude Code, Claude Desktop or any MCP client. It talks to the engine's local
 API with an API key from *Settings → API keys*:
 
 - `read`: overview, balances, gas, tokens, deposits, executions, analytics, quotes, batch previews.
-- `control`: enable or disable strategies, emergency stop and resume.
+- `control`: enable or disable strategies, emergency stop (only you resume).
 - `admin`: create and change baskets and strategies, global settings, token import, new derived wallets, simulated
   deposits, running a strategy now.
 - `full` (offered first): all of that, plus sending or converting free balances to your own wallets and address book, up to a

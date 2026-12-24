@@ -32,6 +32,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - `get_portfolio_history`: how the portfolio did over a period and because of what, by asset, strategy, kind or chain, apart from money added;
   the yearly return from 180 days on. `GET /api/portfolio` takes `groupBy` and `days`.
 
+- MCP over HTTP (`main.ts --http`, or the compose profile `mcp`) for clients that can't start a process. Off by default, on this machine only
+  unless told otherwise; every client sends its own API key ([setup](apps/mcp/README.md#over-http)).
+- `prepare_run` and `fund_strategy` take whole tokens with `unit: "token"`; `get_run_status` waits with `waitSeconds`. More refusals say what to do
+  next, and answers give the ids, addresses and readable amounts the next step needs.
+
 ### Changed (MCP)
 
 - The MCP server speaks protocol 2026-07-28 as well as 2025-11-25 and older (SDK v2). Client configuration stays the same.

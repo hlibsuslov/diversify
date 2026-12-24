@@ -9,7 +9,8 @@ The owner says what they want in plain words. In one conversation the agent take
 rules have checked, shows what would change, on what data and what is unknown, and leaves a **proposal** the owner accepts with one press in
 the panel. Until then nothing that is in force changes.
 
-Not in scope: selling or rebalancing by selling, a language model inside the engine, MCP over HTTP, any new right for keys over money.
+Not in scope: selling or rebalancing by selling, a language model inside the engine, any new right for keys over money. MCP over HTTP was left out
+here too; it was built on 2026-12-24 as part of [the agent platform](agent-platform.md) ([mcp.md](mcp.md)).
 
 ## Rules every part keeps
 
