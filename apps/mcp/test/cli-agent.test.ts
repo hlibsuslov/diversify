@@ -45,9 +45,12 @@ describe("the guide for agents", () => {
     .filter((l) => l.startsWith("diversify "));
   it.each(lines)("%s", async (line) => {
     const id = "432329fc-f2be-460b-bb37-bd612ddb3f4d";
-    const [name, ...words] = splitLine(line.slice("diversify ".length).replace(/WALLET_ID|BASKET_ID|STRATEGY_ID|BATCH_OR_TRANSACTION_ID/g, id)).words.map(
-      (w) => w.text,
-    );
+    const [name, ...words] = splitLine(
+      line
+        .slice("diversify ".length)
+        .replace(/WALLET_ID|BASKET_ID|STRATEGY_ID|BATCH_OR_TRANSACTION_ID/g, id)
+        .replace("PAYS_WITH_TOKEN", `0x${"b".repeat(40)}`),
+    ).words.map((w) => w.text);
     if (name === "status") return expect(words).toEqual([]);
     if (name === "watch") return void watchOptions(words);
     const command = findTool(allCommands(), name!);

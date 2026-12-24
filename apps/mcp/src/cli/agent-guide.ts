@@ -92,15 +92,21 @@ Changing a running strategy: \`--dry-run\` first; it prints each field as it is 
 
 ## Buy, and see it through
 
-In TEST trading a deposit can be made up, to try the whole way from money to tokens:
+In TEST trading a deposit can be made up, to try the whole way from money to tokens. A new wallet has no coins for network fees and buys
+nothing without them, so they come first; PAYS_WITH_TOKEN is the address of a stablecoin the strategy takes, on the same chain:
 
-diversify simulate-deposit --wallet-id WALLET_ID --asset 0xdAC17F958D2ee523a2206206994597C13D831ec7 --amount 100 --yes --wait --json
+diversify simulate-deposit --wallet-id WALLET_ID --asset native --amount 0.05 --yes
+diversify get-wallet-gas --wallet-id WALLET_ID
+diversify simulate-deposit --wallet-id WALLET_ID --asset PAYS_WITH_TOKEN --amount 100 --yes --wait --json
+
+With real money the fees are the same story: ask the owner to send some of the chain's own coin to the wallet as well.
 
 diversify preview-batch --strategy-id STRATEGY_ID
 diversify run-strategy-now --strategy-id STRATEGY_ID --yes --wait --json
 
 \`--wait\` follows what the command started to its end: progress on stderr, then the result with \`outcome\` (what was bought, for how much,
-what failed and why). Exit code 1: something was not bought. 5: accepted, still going when the time was up (\`--timeout 10m\`), so watch on:
+what failed and why). \`"ending":"nothing"\` means nothing was started, not that it was bought: preview-batch says what the strategy still holds.
+Exit code 1: something was not bought. 5: accepted, still going when the time was up (\`--timeout 10m\`), so watch on:
 
 diversify watch STRATEGY_ID --until-done --jsonl
 diversify watch --jsonl --timeout 60s
