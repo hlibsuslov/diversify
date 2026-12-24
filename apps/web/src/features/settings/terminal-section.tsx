@@ -56,7 +56,7 @@ export function TerminalSection() {
   }
 
   return (
-    <SettingsSection title={t("settings.terminal.title")} description={t("settings.terminal.desc")} icon={SquareTerminalIcon}>
+    <SettingsSection id="terminal" title={t("settings.terminal.title")} description={t("settings.terminal.desc")} icon={SquareTerminalIcon}>
       <SettingsPanel>
         <div ref={section}>
           <form onSubmit={submit} noValidate>

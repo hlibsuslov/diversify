@@ -119,12 +119,13 @@ test("notifications: delivering — reports counted the same on both pages, a us
     await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(1);
   });
 
-  await test.step("the Integrations page shows the same count", async () => {
+  await test.step("the Overview shows the same count", async () => {
     await page
       .getByRole("navigation", { name: t("settings.nav.label") })
-      .getByRole("link", { name: t("settings.nav.integrations") })
+      .getByRole("link", { name: t("settings.shell.pages.overview") })
       .click();
-    await expect(page.getByRole("link", { name: t("settings.integrations.reportsOn", { on: 6, total: 6 }) })).toBeVisible();
+    const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.nav.notifications")}`) });
+    await expect(card).toContainText(t("settings.integrations.reportsOn", { on: 6, total: 6 }));
   });
 });
 

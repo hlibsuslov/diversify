@@ -1,11 +1,13 @@
 import { useState } from "react";
+import { GaugeIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useSetKeyLimit, useSettings } from "@/hooks/use-settings";
 import { formatUsd, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
-import { NumberInput } from "./settings-form";
-import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar } from "./settings-section";
+import { NumberInput } from "./number-field";
+import { markSaved } from "./saved-marks";
+import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
 const MAX_USD = 1_000_000;
 
@@ -16,15 +18,16 @@ const LIMITS = {
 
 /** The most API keys may send, and may spend on buying, in 24 hours, all together (owner only). 0 stops them. Raising one takes the master password. */
 export function KeyLimits() {
+  const t = useT();
   const settings = useSettings().data;
   if (!settings) return null;
   const { keySends, keyBuys } = settings;
   // Remounted by a save, so the field starts from what the server now has.
   return (
-    <>
+    <SettingsSection id="key-limits" icon={GaugeIcon} title={t("settings.shell.keyLimits.title")} description={t("settings.shell.keyLimits.desc")}>
       <LimitForm key={`sends-${keySends.dailyUsd}`} limit="key-sends" saved={keySends.dailyUsd} />
       <LimitForm key={`buys-${keyBuys.dailyUsd}`} limit="key-buys" saved={keyBuys.dailyUsd} />
-    </>
+    </SettingsSection>
   );
 }
 
@@ -40,6 +43,7 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
   const mutation = useSetKeyLimit(limit, { silent: raises });
   const send = async (password?: string) => {
     await mutation.mutateAsync({ dailyUsd, ...(password ? { password } : {}) });
+    markSaved(limit);
     toast.success(t("settings.keys.limitSaved"));
   };
 
@@ -54,9 +58,15 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <>
       <SettingsGroup>
-        <SettingsRow label={t(text.label)} help={t(text.help)} htmlFor={id} error={error}>
+        <SettingsRow
+          label={t(text.label)}
+          help={t(text.help)}
+          htmlFor={id}
+          error={error}
+          was={value === String(saved) ? undefined : t("settings.shell.save.was", { value: formatUsd(saved) })}
+        >
           <NumberInput id={id} mode="decimal" value={value} invalid={Boolean(error)} suffix="USD" onChange={setValue} />
         </SettingsRow>
       </SettingsGroup>
@@ -64,6 +74,7 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
         dirty={value !== String(saved)}
         pending={mutation.isPending}
         scope={t(text.label)}
+        savedKey={limit}
         onSave={save}
         onDiscard={() => {
           setValue(String(saved));
@@ -78,6 +89,6 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
         onConfirm={send}
         onClose={() => setConfirming(false)}
       />
-    </div>
+    </>
   );
 }

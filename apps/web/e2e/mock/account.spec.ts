@@ -73,7 +73,7 @@ test("account page: opens from the menu, has its own URL and Back returns", asyn
   await expect(main.getByRole("button", { name: t("account.copyAddress") })).toBeVisible();
   await expect(main.getByText(t("account.state.paper"))).toBeVisible();
   await expect(main.getByRole("radiogroup", { name: t("theme.title") }).getByRole("radio", { name: t("theme.system") })).toBeVisible();
-  await expect(main.getByRole("link", { name: t("settings.account.openSecurity") })).toHaveAttribute("href", "/wallets/security");
+  await expect(main.getByRole("link", { name: t("settings.account.openSecurity") })).toHaveAttribute("href", "/settings/security");
 
   await page.goBack();
   await expectCurrentPage(page, "wallets");
@@ -166,7 +166,7 @@ test("account menu: lock, emergency stop and sign out each do their own thing", 
 });
 
 test("account menu: sign out with unsaved settings asks first", async ({ page }) => {
-  await page.goto("/settings/advanced");
+  await page.goto("/settings/deposits");
   const field = page.locator("#confirmations").getByRole("textbox", { name: t("settings.form.confirmationsFor", { chain: "Ethereum" }) });
   await field.fill("7");
   await expect(page.getByRole("region", { name: t("settings.form.unsaved") })).toBeVisible();

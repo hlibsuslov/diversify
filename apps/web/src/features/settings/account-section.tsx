@@ -49,9 +49,9 @@ export default function AccountSection() {
   const { data: session } = useSession();
   const canLink = session?.authMode === "wallet" && (session.kind === "evm" || session.kind === "solana");
   return (
-    <SettingsPage title={t("settings.nav.account")} description={t("settings.pages.account")}>
+    <SettingsPage page="account">
       <IdentitySection />
-      <SettingsSection title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
+      <SettingsSection id="sign-in-wallets" title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
         {canLink ? (
           <SettingsPanel>
             <SignInWalletsPanel />
@@ -82,7 +82,7 @@ function IdentitySection() {
   const stopped = settings.data?.killSwitch === true;
   const live = mode === "live";
   return (
-    <SettingsSection title={t("settings.account.identityTitle")} icon={UserRoundIcon}>
+    <SettingsSection id="identity" title={t("settings.account.identityTitle")} icon={UserRoundIcon}>
       <SettingsGroup>
         <SettingsRow
           label={kind}
@@ -108,7 +108,7 @@ function IdentitySection() {
           help={settings.data ? (live ? t("modeIndicator.realFunds") : t("modeIndicator.simulation")) : undefined}
         >
           <Button asChild variant="outline">
-            <Link to="/settings">{t("settings.account.change")}</Link>
+            <Link to="/settings/trading#trading-mode">{t("settings.account.change")}</Link>
           </Button>
         </SettingsRow>
         <SettingsRow
@@ -143,7 +143,7 @@ function VaultSection() {
   const v = vault.data;
   const canLock = Boolean(v?.unlocked) && !v?.autoUnlock;
   return (
-    <SettingsSection title={t("settings.account.vaultTitle")} icon={ShieldCheckIcon}>
+    <SettingsSection id="vault" title={t("settings.account.vaultTitle")} icon={ShieldCheckIcon}>
       <SettingsGroup>
         <SettingsRow
           label={
@@ -167,7 +167,7 @@ function VaultSection() {
         </SettingsRow>
         <SettingsRow label={t("wallets.security.title")} help={t("settings.account.securityHelp")}>
           <Button asChild variant="outline">
-            <Link to="/wallets/security">
+            <Link to="/settings/security">
               <KeyRoundIcon data-icon="inline-start" />
               {t("settings.account.openSecurity")}
             </Link>
@@ -183,7 +183,7 @@ function AppearanceSection() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   return (
-    <SettingsSection title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
+    <SettingsSection id="appearance" title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
       <SettingsGroup>
         <SettingsRow label={t("theme.title")} help={t("settings.account.themeHelp")}>
           <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} width="full" className="sm:w-fit">
@@ -226,6 +226,7 @@ function SessionSection() {
   const signOut = (id: string, which: AuthSession[]) => (which.some((s) => !mine || s.createdAt >= mine.createdAt) ? setConfirming(id) : end.mutate({ id }));
   return (
     <SettingsSection
+      id="sessions"
       title={t("settings.account.sessionTitle")}
       description={t("settings.account.sessionDesc")}
       icon={LogOutIcon}

@@ -35,6 +35,8 @@ export interface SettingsPageDef {
   id: SettingsPageId;
   to: string;
   label: MessageKey;
+  /** The page's own heading when it differs from its name in the sidebar: the overview is "Settings" where it stands alone. */
+  title?: MessageKey;
   description: MessageKey;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
   group: SettingsGroupId | null;
@@ -53,6 +55,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     id: "overview",
     to: "/settings",
     label: "settings.shell.pages.overview",
+    title: "nav.settings",
     description: "settings.shell.desc.overview",
     icon: LayoutGridIcon,
     group: null,

@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { ArrowRightIcon, FlaskConicalIcon, InfoIcon, LockKeyholeIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
+import { ArrowRightIcon, FlaskConicalIcon, InfoIcon, LockKeyholeIcon, OctagonXIcon, PlayIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useKillSwitchDialog } from "@/components/layout/kill-switch";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
 import { ModeIndicator } from "@/components/common/mode-indicator";
@@ -54,6 +56,7 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
             help={live ? t("settings.mode.strategiesLive", { running, total }) : t("settings.mode.strategiesPaper", { running, total })}
           />
         )}
+        <EmergencyStopRow />
         {!live && settings.liveAllowedByEnv && (
           <SettingsNote>
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
@@ -93,6 +96,33 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
         <ModeChange live={false} />
       </ConfirmDialog>
     </SettingsSection>
+  );
+}
+
+/**
+ * The emergency stop beside the mode it overrides. It opens the same confirmation as the account menu and the banner
+ * (apply model 2): nothing stops or resumes from this row without it.
+ */
+function EmergencyStopRow() {
+  const t = useT();
+  const { on, ready, openDialog, dialog } = useKillSwitchDialog();
+  return (
+    <SettingsRow
+      id="emergency-stop"
+      label={
+        <>
+          {t("settings.shell.stop.title")}
+          {ready && <Badge variant={on ? "danger" : "neutral"}>{t(on ? "settings.shell.stop.on" : "settings.shell.stop.off")}</Badge>}
+        </>
+      }
+      help={t(on ? "settings.shell.stop.helpOn" : "settings.shell.stop.help")}
+    >
+      <Button variant="outline" size="lg" disabled={!ready} onClick={openDialog}>
+        {on ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <OctagonXIcon data-icon="inline-start" aria-hidden="true" />}
+        {t(on ? "settings.shell.stop.resume" : "settings.shell.stop.stop")}
+      </Button>
+      {dialog}
+    </SettingsRow>
   );
 }
 

@@ -99,24 +99,20 @@ test("data sources: checks are grouped by what they do, Ask AI says where it goe
   await test.step("leaving and coming back, the checker and the switched-off assistant are still there", async () => {
     // The mock API lives in the page, so move within the app instead of reloading it.
     const nav = page.getByRole("navigation", { name: t("settings.nav.label") });
-    await nav.getByRole("link", { name: t("settings.connections.nav") }).click();
+    await nav.getByRole("link", { name: t("settings.shell.pages.connections") }).click();
     await nav.getByRole("link", { name: t("settings.sources.nav") }).click();
     await expect(section(page, "settings.sources.checksTitle").getByRole("textbox", { name: t("settings.sources.checkerName") })).toHaveValue("My checker");
     await expect(section(page, "settings.sources.checksTitle").getByRole("switch", { name: t("settings.sources.aiTitle") })).not.toBeChecked();
   });
 });
 
-test("data sources: RPC nodes are only shown here and changed in Connections, which leads back", async ({ page }) => {
+test("data sources: the RPC nodes' old address leads to Connections, where they are changed and stay masked", async ({ page }) => {
   await page.goto("/settings/sources#rpc");
-  const rpc = section(page, "settings.sources.rpcTitle");
+  await expect(page).toHaveURL(/\/settings\/connections#rpc$/);
+  const rpc = page.locator("#rpc");
   await expect(rpc).toBeInViewport();
-  await expect(rpc.getByRole("textbox")).toHaveCount(0);
   await expect(rpc).toContainText(t("settings.connections.source.default"));
   await expect(rpc).toContainText("eth-mainnet.g.alchemy.com");
-
-  await rpc.getByRole("link", { name: t("settings.sources.rpcManageFor", { chain: ETHEREUM }) }).click();
-  await expect(page).toHaveURL(/\/settings\/connections#provider-rpc:ethereum$/);
-  await expect(page.locator("[id='provider-rpc:ethereum']")).toBeInViewport();
 
   const label = t("settings.connections.rpcLabel", { chain: ETHEREUM });
   await page.getByRole("button", { name: `${t("settings.connections.change")}: ${label}` }).click();
@@ -125,12 +121,46 @@ test("data sources: RPC nodes are only shown here and changed in Connections, wh
   await editor.getByRole("button", { name: t("settings.connections.save") }).click();
   await expect(editor).toBeHidden();
 
-  await page.getByRole("link", { name: t("settings.connections.backToSources") }).click();
-  await expect(page).toHaveURL(/\/settings\/sources#rpc$/);
-  // One list per chain: what Connections saved is what Data sources shows, masked.
+  // One list per chain, and only here: what was saved is shown masked.
   await expect(rpc).toContainText(t("settings.connections.source.panel"));
   await expect(rpc).toContainText("https://own-node.example.org/••••");
   expect(await page.content()).not.toContain("secret-key");
+  // Data sources no longer repeats the list.
+  await page
+    .getByRole("navigation", { name: t("settings.nav.label") })
+    .getByRole("link", { name: t("settings.sources.nav") })
+    .click();
+  await expect(page.getByRole("region", { name: t("settings.form.marketTitle") })).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText("own-node.example.org");
+});
+
+test("data sources: market data is its own group: a switch waits for Save, says what it was, and Discard puts it back", async ({ page }) => {
+  await page.goto("/settings/advanced#market-data");
+  await expect(page).toHaveURL(/\/settings\/sources#market-data$/);
+  const market = page.getByRole("region", { name: t("settings.form.marketTitle") });
+  await expect(market).toBeInViewport();
+  const lists = market.getByRole("switch", { name: t("settings.form.tokenLists") });
+  await expect(lists).toBeChecked();
+  await expect(saveBar(page)).toHaveCount(0);
+
+  await lists.click();
+  await expect(market).toContainText(t("settings.advancedForm.tokenListsOff"));
+  await expect(market).toContainText(t("settings.shell.save.was", { value: t("settings.shell.save.on") }));
+  await saveBar(page)
+    .getByRole("button", { name: t("settings.form.discard") })
+    .click();
+  await expect(lists).toBeChecked();
+  await expect(saveBar(page)).toHaveCount(0);
+
+  await lists.click();
+  await saveBar(page)
+    .getByRole("button", { name: t("settings.form.save") })
+    .click();
+  await expect(page.getByText(t("settings.form.saved"), { exact: true })).toBeVisible();
+  await expect(saveBar(page)).toHaveCount(0);
+  await expect(lists).not.toBeChecked();
+  // Said only after a save in this visit.
+  await expect(market.getByRole("status")).toContainText(/\d{1,2}:\d{2}/);
 });
 
 test("data sources: fits a 360px phone, and reads in Ukrainian with no untranslated keys", async ({ page }) => {
@@ -138,7 +168,7 @@ test("data sources: fits a 360px phone, and reads in Ukrainian with no untransla
   await page.addInitScript(() => localStorage.setItem("diversify-locale", "uk"));
   await page.goto("/settings/sources");
   await expect(page.getByRole("heading", { level: 1, name: t("settings.sources.nav", undefined, "uk") })).toBeVisible();
-  await expect(page.getByRole("region", { name: t("settings.sources.rpcTitle", undefined, "uk") })).toBeVisible();
+  await expect(page.getByRole("region", { name: t("settings.form.marketTitle", undefined, "uk") })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
   expect(await untranslatedKeys(page)).toEqual([]);

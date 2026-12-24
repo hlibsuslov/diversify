@@ -35,8 +35,8 @@ import { chainName } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { HelpLink } from "@/features/help/help-link";
-import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
-import { ChainName } from "./settings-form";
+import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection, SettingsSubhead } from "./settings-section";
+import { ChainName } from "./number-field";
 import { ServiceName } from "./service-name";
 import { aiHost, checkerExample, explorerExample } from "./sources-model";
 
@@ -113,10 +113,10 @@ function Example({ url, id }: { url: string | null; id?: string }) {
 /** A labelled list inside a section, for checks that do the same kind of job. */
 function SubGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="px-0.5 text-sm font-medium">{title}</h3>
+    <>
+      <SettingsSubhead>{title}</SettingsSubhead>
       <SettingsGroup list>{children}</SettingsGroup>
-    </div>
+    </>
   );
 }
 
@@ -409,6 +409,7 @@ export function SourcesForm({ settings, chains }: Props) {
       <SettingsSaveBar
         dirty={dirty}
         pending={update.isPending}
+        savedKey="sources"
         onSave={save}
         onDiscard={() => {
           setForm(initial);

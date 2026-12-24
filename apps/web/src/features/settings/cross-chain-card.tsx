@@ -12,7 +12,7 @@ import { useT } from "@/lib/i18n";
 import { useSearchParams } from "react-router";
 import { ChainLanesDialog } from "./chain-lanes-dialog";
 import { CrossChainPreviewDialog } from "./cross-chain-preview-dialog";
-import { NumberInput } from "./settings-form";
+import { NumberInput } from "./number-field";
 import { TransferUsage } from "./transfer-usage";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 

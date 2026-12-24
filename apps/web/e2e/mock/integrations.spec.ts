@@ -3,32 +3,62 @@ import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
 /**
- * Settings › Integrations on the dev mock: the AI-agent card says only what the keys prove, the setup template never holds a
- * key, a key's secret is shown once, keys that can change things are confirmed first, and revoking names the key.
+ * Settings › Agents & API keys on the dev mock: the page and the Overview say only what the keys prove, the setup template
+ * never holds a key, a new key is made in a dialog and its secret is shown once, keys that can change things are confirmed
+ * first, and revoking names the key.
  */
 
 const keysTable = (page: Page) => page.getByRole("table", { name: t("settings.keys.listLabel") });
-const agents = (page: Page) => page.locator("#integration-agents");
+/** Opens the "New key" dialog from the head of the keys card. */
+async function newKey(page: Page) {
+  await page
+    .locator("#api-keys")
+    .getByRole("button", { name: t("settings.shell.newKey.button") })
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("settings.shell.newKey.title") });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
 const template = (page: Page, client: string) => page.getByLabel(t("settings.mcp.commandLabel", { client }), { exact: true });
 
-test("integrations: two keys — counted per access level, last use named, never 'online'", async ({ page }) => {
+test("integrations: two keys — each with its own access, the last use named on the Overview, never 'online'", async ({ page }) => {
   await page.goto("/settings/integrations");
-  await expect(agents(page)).toContainText(t("settings.integrations.agentsUsed"));
-  await expect(agents(page)).toContainText(tPlural("settings.integrations.keysCount", 2));
-  await expect(agents(page)).toContainText(t("settings.keys.scopeRead"));
-  await expect(agents(page)).toContainText(t("settings.keys.scopeControl"));
-  await expect(agents(page)).not.toContainText(t("settings.keys.scopeAdmin"));
-  await expect(agents(page)).toContainText("Claude desktop (MCP)");
-  await expect(keysTable(page).getByRole("row")).toHaveCount(3);
+  const rows = keysTable(page).getByRole("row");
+  await expect(rows).toHaveCount(3);
+  // Access is per key: one Read and one Control key are not "Admin", and neither says the other's level.
+  await expect(rows.filter({ hasText: "Claude desktop (MCP)" })).toContainText(t("settings.keys.scopeRead"));
+  await expect(rows.filter({ hasText: "Ops script" })).toContainText(t("settings.keys.scopeControl"));
+  await expect(keysTable(page)).not.toContainText(t("settings.keys.scopeAdmin"));
   await expect(keysTable(page)).toContainText(t("settings.keys.neverUsed"));
+
+  await page
+    .getByRole("navigation", { name: t("settings.nav.label") })
+    .getByRole("link", { name: t("settings.shell.pages.overview") })
+    .click();
+  const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.integrations")}`) });
+  await expect(card).toContainText(tPlural("settings.shell.overview.keysCount", 2));
+  await expect(card).toContainText(t("settings.keys.colLastUsed"));
+  await expect(card).not.toContainText(/online|connected/i);
 });
 
-test("integrations: no keys — not set up, and the next step is a key", async ({ page }) => {
+test("integrations: no keys — the list says so, and the next step is a key", async ({ page }) => {
   await page.goto("/settings/integrations?mock=empty");
-  await expect(agents(page)).toContainText(t("settings.telegram.statusOff"));
   await expect(page.getByText(t("settings.keys.none"))).toBeVisible();
-  await page.getByRole("button", { name: t("settings.integrations.createKey") }).click();
-  await expect(page.getByLabel(t("settings.keys.name"))).toBeFocused();
+  const dialog = await newKey(page);
+  await expect(dialog.getByLabel(t("settings.keys.name"))).toBeFocused();
+  // Closing it sends nothing.
+  await dialog.getByRole("button", { name: t("common.cancel") }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(t("settings.keys.none"))).toBeVisible();
+});
+
+test("integrations: the two cards that moved keep their old addresses", async ({ page }) => {
+  await page.goto("/settings/integrations?mock=tg-active#integration-telegram");
+  await expect(page).toHaveURL(/\/settings\/notifications\?mock=tg-active#telegram$/);
+  await expect(page.locator("#telegram")).toBeInViewport();
+  await page.goto("/settings/integrations#integration-agents");
+  await expect(page).toHaveURL(/\/settings\/integrations#api-keys$/);
+  await expect(keysTable(page)).toBeInViewport();
 });
 
 test("integrations: one command per client with nothing to fill in, and templates that never hold a key", async ({ page }) => {
@@ -48,6 +78,7 @@ test("integrations: one command per client with nothing to fill in, and template
 
 test("integrations: a Read key is created at once, its secret shown once and gone after", async ({ page }) => {
   await page.goto("/settings/integrations");
+  await newKey(page);
   await page.getByLabel(t("settings.keys.name")).fill("E2E reader");
   await page.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
@@ -64,12 +95,15 @@ test("integrations: a Read key is created at once, its secret shown once and gon
   await expect(keysTable(page).getByRole("row")).toHaveCount(4);
   await expect(keysTable(page)).toContainText("E2E reader");
   await expect(page.locator("body")).not.toContainText(value);
-  // The form is back to the level it offers first.
-  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  // The form is back to the level it offers first, and empty.
+  const again = await newKey(page);
+  await expect(again.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  await expect(again.getByLabel(t("settings.keys.name"))).toHaveValue("");
 });
 
 test("integrations: an Admin key asks first and lists what it may and may never do", async ({ page }) => {
   await page.goto("/settings/integrations");
+  await newKey(page);
   await page.getByLabel(t("settings.keys.name")).fill("E2E admin");
   await page.getByRole("radio", { name: t("settings.keys.scopeAdmin") }).click();
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
@@ -79,8 +113,8 @@ test("integrations: an Admin key asks first and lists what it may and may never 
   await expect(confirm).toContainText(t("settings.keys.neverAdmin"));
   await confirm.getByRole("button", { name: t("common.cancel") }).click();
   await expect(confirm).toBeHidden();
-  // Cancel sent nothing.
-  await expect(keysTable(page).getByRole("row")).toHaveCount(3);
+  // Cancel sent nothing and the form is back as it was.
+  await expect(page.getByLabel(t("settings.keys.name"))).toHaveValue("E2E admin");
 
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
   await page
@@ -89,14 +123,19 @@ test("integrations: an Admin key asks first and lists what it may and may never 
     .click();
   await expect(page.getByRole("dialog", { name: t("settings.keys.copyTitle") })).toBeVisible();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+  // One key more than the two there were: the cancelled try made none.
+  await expect(keysTable(page).getByRole("row")).toHaveCount(4);
   await expect(keysTable(page).getByRole("row").filter({ hasText: "E2E admin" })).toContainText(t("settings.keys.scopeAdmin"));
 });
 
 test("integrations: Full is offered first, says what it may and never may, and both daily limits are saved", async ({ page }) => {
   await page.goto("/settings/integrations");
-  await expect(page.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByText(t("settings.keys.canFull"))).toBeVisible();
-  await expect(page.getByText(t("settings.keys.neverFull"))).toBeVisible();
+  const form = await newKey(page);
+  await expect(form.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
+  await expect(form.getByText(t("settings.keys.canFull"))).toBeVisible();
+  await expect(form.getByText(t("settings.keys.neverFull"))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
 
   const limit = page.getByLabel(t("settings.keys.sendLimit"), { exact: true });
   await expect(limit).toHaveValue("500");
@@ -129,9 +168,10 @@ test("integrations: Full is offered first, says what it may and never may, and b
   await expect(buying).toHaveValue("600");
   await expect(limit).toHaveValue("300");
 
+  await newKey(page);
   await page.getByLabel(t("settings.keys.name")).fill("E2E full");
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
-  const confirm = page.getByRole("dialog");
+  const confirm = page.getByRole("dialog", { name: t("settings.keys.createConfirmTitle", { scope: t("settings.keys.scopeFull") }) });
   await expect(confirm).toContainText(t("settings.keys.neverFull"));
   const create = confirm.getByRole("button", { name: t("settings.keys.create") });
   await expect(create).toBeDisabled();
@@ -165,23 +205,13 @@ test("integrations: revoking names the key and can be cancelled", async ({ page 
   await expect(keysTable(page)).not.toContainText("Ops script");
 });
 
-test("integrations: Manage opens Telegram on the Notifications page, and Back returns to the card", async ({ page }) => {
-  await page.goto("/settings/integrations?mock=tg-active");
-  await page
-    .locator("#integration-telegram")
-    .getByRole("link", { name: t("settings.integrations.manage") })
-    .click();
-  await expect(page).toHaveURL(/\/settings\/notifications#telegram$/);
-  await page.getByRole("link", { name: t("settings.integrations.backToIntegrations") }).click();
-  await expect(page).toHaveURL(/\/settings\/integrations#integration-telegram$/);
-});
-
 test("integrations: a key's own limits are set when it is made, shown in the list and edited; giving more takes the password", async ({ page }) => {
   await page.goto("/settings/integrations");
+  const form = await newKey(page);
   await page.getByLabel(t("settings.keys.name")).fill("E2E agent");
   await page.getByText(t("settings.keys.boundsOptional")).click();
   await page.getByRole("radio", { name: t("settings.keys.strategiesChosen") }).click();
-  await page.locator("#api-keys").getByRole("checkbox").first().check();
+  await form.getByRole("checkbox").first().check();
   await page.getByLabel(t("settings.keys.ownBuy")).fill("-5");
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
   await expect(page.getByText(t("settings.keys.limitRange"))).toBeVisible();
@@ -190,7 +220,7 @@ test("integrations: a key's own limits are set when it is made, shown in the lis
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
   await page.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
   await page
-    .getByRole("dialog")
+    .getByRole("dialog", { name: t("settings.keys.createConfirmTitle", { scope: t("settings.keys.scopeFull") }) })
     .getByRole("button", { name: t("settings.keys.create") })
     .click();
   await page.getByRole("button", { name: t("settings.keys.copied") }).click();

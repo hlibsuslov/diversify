@@ -105,7 +105,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
                       </span>
                       {key === "missing" && (
                         <Button asChild variant="link" size="sm" className="h-auto px-0 py-0.5">
-                          <Link to={`/settings/connections#provider-${keyItem(v.key)?.id}`} state={{ back: "/settings#venues" }}>
+                          <Link to={`/settings/connections#provider-${keyItem(v.key)?.id}`} state={{ back: "/settings/buying#venues" }}>
                             {t("settings.venues.setUpKey")}
                             <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
                           </Link>

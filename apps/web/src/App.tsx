@@ -25,10 +25,15 @@ const WalletsPage = lazy(() => import("@/features/wallets/wallets-page"));
 const DestinationsPage = lazy(() => import("@/features/wallets/destinations-page"));
 const SecurityPage = lazy(() => import("@/features/wallets/security/security-page"));
 const ActivityPage = lazy(() => import("@/features/activity/activity-page"));
-const GeneralSection = lazy(() => import("@/features/settings/general-section"));
+const SettingsShell = lazy(() => import("@/features/settings/settings-shell"));
+const OverviewSection = lazy(() => import("@/features/settings/overview-section"));
+const TradingSection = lazy(() => import("@/features/settings/trading-section").then((m) => ({ default: m.TradingSection })));
+const BuyingSection = lazy(() => import("@/features/settings/trading-section").then((m) => ({ default: m.BuyingSection })));
+const CrossChainSection = lazy(() => import("@/features/settings/trading-section").then((m) => ({ default: m.CrossChainSection })));
+const DepositsSection = lazy(() => import("@/features/settings/trading-section").then((m) => ({ default: m.DepositsSection })));
+const SecuritySection = lazy(() => import("@/features/settings/security-section"));
 const NotificationsSection = lazy(() => import("@/features/settings/notifications-section"));
 const IntegrationsSection = lazy(() => import("@/features/settings/integrations-section"));
-const AdvancedSection = lazy(() => import("@/features/settings/advanced-section"));
 const SourcesSection = lazy(() => import("@/features/settings/sources-section"));
 const ConnectionsSection = lazy(() => import("@/features/settings/connections-section"));
 const AccountSection = lazy(() => import("@/features/settings/account-section"));
@@ -48,13 +53,22 @@ function AppRoutes() {
           <Route path="wallets/destinations" element={<DestinationsPage />} />
           <Route path="wallets/security" element={<SecurityPage />} />
           <Route path="activity" element={<ActivityPage />} />
-          <Route path="settings" element={<GeneralSection />} />
-          <Route path="settings/notifications" element={<NotificationsSection />} />
-          <Route path="settings/integrations" element={<IntegrationsSection />} />
-          <Route path="settings/connections" element={<ConnectionsSection />} />
-          <Route path="settings/sources" element={<SourcesSection />} />
-          <Route path="settings/advanced" element={<AdvancedSection />} />
-          <Route path="settings/account" element={<AccountSection />} />
+          {/* Settings: one shell (sidebar, search, leave guard). An address from before the redesign is sent on by the shell. */}
+          <Route path="settings" element={<SettingsShell />}>
+            <Route index element={<OverviewSection />} />
+            <Route path="trading" element={<TradingSection />} />
+            <Route path="buying" element={<BuyingSection />} />
+            <Route path="cross-chain" element={<CrossChainSection />} />
+            <Route path="deposits" element={<DepositsSection />} />
+            <Route path="account" element={<AccountSection />} />
+            <Route path="security" element={<SecuritySection />} />
+            <Route path="integrations" element={<IntegrationsSection />} />
+            <Route path="notifications" element={<NotificationsSection />} />
+            <Route path="connections" element={<ConnectionsSection />} />
+            <Route path="sources" element={<SourcesSection />} />
+            {/* `advanced` is resolved by the shell; anything else unknown goes to the overview. */}
+            <Route path="*" element={<Navigate to="/settings" replace />} />
+          </Route>
           <Route path="help" element={<HelpPage />} />
           <Route path="help/:topic" element={<HelpPage />} />
           {/* Old addresses keep working. */}

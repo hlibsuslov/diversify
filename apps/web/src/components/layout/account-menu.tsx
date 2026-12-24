@@ -229,7 +229,7 @@ function Identity({
       )}
       <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5", MENU_FOCUS)}>
-          <Link to="/settings" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
+          <Link to="/settings/trading#trading-mode" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
             {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
             {!mode ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
           </Link>
