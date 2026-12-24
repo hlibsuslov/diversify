@@ -126,6 +126,8 @@ export class TokenCatalog {
   private readonly sharesReadAt = new Map<string, number>();
   private readonly tries: SourceTries;
   private referenceFailures = new Map<string, ReferenceFailure>();
+  /** Prices being asked for now (chain:address): everyone who needs one waits for the same request. */
+  private readonly priceReads = new Map<string, Promise<unknown>>();
 
   constructor(
     store: Store,
@@ -793,9 +795,21 @@ export class TokenCatalog {
     const fresh = t?.market && Date.now() - Date.parse(t.market.updatedAt) < maxAgeMs;
     if (fresh) return t.market!.priceUsd;
     // A price on the buying path: no pool lists (one more request per token); the stored pool sums stay as they were.
-    await this.refreshMarket(chain, [address], { pools: false }).catch(() => undefined);
+    await this.refreshPrice(chain, normalizeAsset(chain, address));
     // Read again: another refresh may have stored a newer price while this one waited, and marketReadAt() tells that one's age.
     return this.store.getToken(chain, address)?.market?.priceUsd ?? null;
+  }
+
+  /** One request per token at a time: a page over many strategies asks for the same few tokens, in the queue a buy's price waits in too. */
+  private refreshPrice(chain: ChainKey, address: string): Promise<unknown> {
+    const key = `${chain}:${address}`;
+    const running = this.priceReads.get(key);
+    if (running) return running;
+    const read = this.refreshMarket(chain, [address], { pools: false })
+      .catch(() => undefined)
+      .finally(() => this.priceReads.delete(key));
+    this.priceReads.set(key, read);
+    return read;
   }
 
   /**

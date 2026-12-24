@@ -218,6 +218,22 @@ describe("every route is sorted", () => {
   });
 });
 
+describe("when a key was last used", () => {
+  it("is kept to the minute, without a write for each request", async () => {
+    const a = await addKey("read");
+    const used = () => app.store.db.prepare("SELECT last_used_at AS at FROM api_keys ORDER BY created_at DESC, rowid DESC LIMIT 1").get()!.at as string;
+    await call("GET", "/api/whoami", undefined, a);
+    const first = used();
+    expect(first).toBeTruthy();
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(first) + 59_000);
+    await call("GET", "/api/whoami", undefined, a);
+    expect(used()).toBe(first);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(first) + 61_000);
+    await call("GET", "/api/whoami", undefined, a);
+    expect(Date.parse(used())).toBe(Date.parse(first) + 61_000);
+  });
+});
+
 describe("a key held to its own strategies", () => {
   it("does with them what it could before", async () => {
     pot(mine, myWallet, 10);

@@ -48,6 +48,14 @@ function requestOr404(app: App, id: string): TransferRequest {
   return t;
 }
 
+/** The request while it still waits for the owner and nothing stops transfers; otherwise the reason it can't be approved. */
+function approvableOrThrow(app: App, id: string): TransferRequest {
+  const t = requestOr404(app, id);
+  if (t.status !== "pending") throw new HttpError(409, `request_${t.status}`, `This request is ${t.status}`);
+  if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "The emergency stop is on", "Turn it off, then approve.");
+  return t;
+}
+
 /**
  * The wallets and amounts of a transfer between two of the owner's wallets, checked against what is free on the source now (pots,
  * open buys and transfers in flight are never touched). Throws the reason it can't be.
@@ -153,25 +161,28 @@ export function registerTransferRequestRoutes(r: ZodApi, app: App): void {
   // Carrying it out is the owner's alone (OWNER_ONLY in http.ts): the balances are checked again, then it runs as a withdrawal group.
   r.post("/api/transfer-requests/:id/approve", { schema: { params: z.object({ id: z.string() }), response: { 200: TransferRequest } } }, async (req) => {
     requireOwner(req, "approving a transfer");
-    const t = requestOr404(app, req.params.id);
-    if (t.status !== "pending") throw new HttpError(409, `request_${t.status}`, `This request is ${t.status}`);
-    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "The emergency stop is on", "Turn it off, then approve.");
+    const t = approvableOrThrow(app, req.params.id);
     const mode = app.store.getSettings().tradingMode;
     const groupId = `transfer-${t.id}`;
     // In the source wallet's turn, like a withdrawal: the free balance read here is not also spent by one queued meanwhile.
-    const { from, to } = await walletTurn(t.fromWalletId, async () => {
+    const { from, to, approved } = await walletTurn(t.fromWalletId, async () => {
       const { from, to, planned } = await checkTransfer(app, t);
       // The destination must still be the wallet the request named, at the same address.
       if (to.address !== t.toAddress) throw new HttpError(409, "destination_changed", "The destination wallet is not the one the request named");
       assertSameMode(app, mode);
-      // The chain's coin goes last, so the transfers before it can pay their fees.
-      for (const a of [...planned].sort((x, y) => Number(x.asset === NATIVE) - Number(y.asset === NATIVE))) {
-        queueWithdrawal(app.store, app.bus, from, { ...a, to: to.address, mode, groupId, idempotencyKey: `${groupId}:${a.asset}` });
-      }
-      return { from, to };
+      // The balances and fees were waited for: rejected, lapsed or stopped meanwhile, nothing is sent.
+      approvableOrThrow(app, t.id);
+      const approved: TransferRequest = { ...t, status: "approved", decidedAt: new Date().toISOString(), groupId };
+      // Decided and queued together, with no wait in between: a rejection from here on finds the request approved.
+      app.store.transaction(() => {
+        app.store.setKv(KEY(t.id), approved);
+        // The chain's coin goes last, so the transfers before it can pay their fees.
+        for (const a of [...planned].sort((x, y) => Number(x.asset === NATIVE) - Number(y.asset === NATIVE))) {
+          queueWithdrawal(app.store, app.bus, from, { ...a, to: to.address, mode, groupId, idempotencyKey: `${groupId}:${a.asset}` });
+        }
+      });
+      return { from, to, approved };
     });
-    const approved: TransferRequest = { ...t, status: "approved", decidedAt: new Date().toISOString(), groupId };
-    app.store.setKv(KEY(t.id), approved);
     app.bus.log("warn", "transfer.approved", `Transfer from ${from.label} to ${to.label} approved by the owner`, { walletId: from.id, requestId: t.id });
     void app.executor.tick();
     return approved;

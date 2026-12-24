@@ -1,6 +1,6 @@
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -276,15 +276,28 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerWatchlistRoutes(api, app);
   registerPortfolioRoutes(api, app);
 
-  const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");
-  if (existsSync(join(webDir, "index.html"))) {
-    await server.register(fastifyStatic, { root: webDir, wildcard: false });
-    server.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith("/api/") || req.method !== "GET") return reply.code(404).send({ error: "not_found", message: "Not found" });
-      return reply.sendFile("index.html");
-    });
-  }
+  await servePanel(server, app.config.webDir ?? join(import.meta.dirname, "../../../web/dist"));
   return server;
+}
+
+/** The panel's build, when there is one: its files, and the page itself for every address the panel routes. */
+async function servePanel(server: FastifyInstance, webDir: string): Promise<void> {
+  if (!existsSync(join(webDir, "index.html"))) return;
+  const assets = resolve(webDir, "assets") + sep;
+  await server.register(fastifyStatic, {
+    root: resolve(webDir),
+    wildcard: false,
+    // The build leaves a .br and a .gz beside each text file (apps/web/vite.config.ts); without them the plain file goes out.
+    preCompressed: true,
+    // A file under /assets/ has its content's hash in its name; index.html and the icons are asked about every time.
+    setHeaders: (res, path) => {
+      if (resolve(path).startsWith(assets)) res.header("cache-control", "public, max-age=31536000, immutable");
+    },
+  });
+  server.setNotFoundHandler((req, reply) => {
+    if (/^\/(api|assets)\//.test(req.url) || req.method !== "GET") return reply.code(404).send({ error: "not_found", message: "Not found" });
+    return reply.sendFile("index.html");
+  });
 }
 
 function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Principal | null {

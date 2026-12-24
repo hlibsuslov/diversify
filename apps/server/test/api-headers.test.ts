@@ -59,6 +59,30 @@ describe("security headers", () => {
     expect(csp).not.toMatch(/script-src|default-src/);
   });
 
+  it("the build's files are kept by the browser and sent compressed; the page itself is asked about each time", async () => {
+    mkdirSync(join(dir, "web", "assets"));
+    writeFileSync(join(dir, "web", "assets", "index-abc.js"), "plain");
+    writeFileSync(join(dir, "web", "assets", "index-abc.js.br"), "brotli");
+    writeFileSync(join(dir, "web", "assets", "index-abc.js.gz"), "gzip");
+    writeFileSync(join(dir, "web", "assets", "bare-abc.js"), "bare");
+    const s = await boot("wallet");
+    const get = (url: string, encoding?: string) => s.inject({ method: "GET", url, headers: encoding ? { "accept-encoding": encoding } : {} });
+    const forever = "public, max-age=31536000, immutable";
+
+    const br = await get("/assets/index-abc.js", "gzip, deflate, br");
+    expect(br.body).toBe("brotli");
+    expect(br.headers).toMatchObject({ "content-encoding": "br", "cache-control": forever, "content-type": expect.stringContaining("javascript") });
+    expect(br.headers.vary).toMatch(/accept-encoding/i);
+    expect(await get("/assets/index-abc.js", "gzip")).toMatchObject({ body: "gzip", headers: { "content-encoding": "gzip" } });
+    const plain = await get("/assets/index-abc.js");
+    expect(plain.body).toBe("plain");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect((await get("/assets/bare-abc.js", "br")).body).toBe("bare"); // a build without the compressed copies
+
+    for (const url of ["/", "/some/client/route"]) expect((await get(url, "br")).headers["cache-control"]).toBe("public, max-age=0");
+    expect((await get("/assets/gone-abc.js")).statusCode).toBe(404); // a script of a former build is not the page
+  });
+
   it("keep an icon route's own stricter policy", async () => {
     mkdirSync(join(dir, "icons"));
     writeFileSync(join(dir, "icons", "mock_native.bin"), Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));

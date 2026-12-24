@@ -31,6 +31,8 @@ const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_CHALLENGES = 256;
 /** "Last active" is written at most this often: every request reads the session, few should write it. */
 const SEEN_EVERY_MS = 5 * 60_000;
+/** A key's "last used" is written at most this often: an agent asks many times a minute, and each write is a synced one. */
+const KEY_USED_EVERY_MS = 60_000;
 const MAX_USER_AGENT = 300;
 export const SESSION_COOKIE = "diversify_session";
 /**
@@ -340,7 +342,9 @@ export class Auth {
   apiKey(secret: string): Principal | null {
     const key = keyByHash(this.store, sha256(secret));
     if (!key || hasExpired(key.bounds)) return null;
-    this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), key.id);
+    const now = Date.now();
+    if (!(now - Date.parse(key.lastUsedAt ?? "") < KEY_USED_EVERY_MS))
+      this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date(now).toISOString(), key.id);
     return { kind: "apikey", address: null, scope: key.scope, keyId: key.id, keyName: key.name };
   }
 }
