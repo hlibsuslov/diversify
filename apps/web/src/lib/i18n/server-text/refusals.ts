@@ -916,6 +916,11 @@ export const REFUSALS: ServerTextTable = [
     "This API key may only spend from the wallets of its own strategies",
   ],
   [
+    "This API key may turn a strategy on, raise its share or let it take another coin only on wallets that its own strategies alone have or had",
+    "На спільному гаманці API-ключ не може вмикати стратегію чи збільшувати те, що вона бере",
+    "On a shared wallet an API key may not turn a strategy on or let it take more",
+  ],
+  [
     "This API key may not send to a wallet of another strategy: the money would become that strategy's deposit",
     "Цей API-ключ не може надсилати на гаманець чужої стратегії",
     "This API key may not send to another strategy's wallet",

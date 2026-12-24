@@ -336,6 +336,10 @@ describe("read tool handlers", () => {
     expect(textOf(result)).toContain(
       "This key alone, may change only strategies s1 and ones it creates, for buying $30.00 left of its own $50.00 in 24 hours, ends 2027-01-31T00:00:00.000Z.",
     );
+    expect(textOf(result)).toContain("Scheduled buys of its strategies are not counted.");
+    expect(textOf(result)).toContain(
+      "changes no settings, tokens or benchmarks, adds no wallets, and spends free money only from wallets that its strategies alone",
+    );
     expect(result.structuredContent).toMatchObject({ bounds: { strategies: ["s1"], buyLimit: { remainingUsd: 30 } } });
   });
 

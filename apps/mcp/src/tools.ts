@@ -116,7 +116,12 @@ function boundsText(b: Whoami["bounds"]): string {
   const own = (what: string, l: { remainingUsd: number; dailyUsd: number } | null) =>
     l ? `, for ${what} ${usd(l.remainingUsd)} left of its own ${usd(l.dailyUsd)} in 24 hours` : "";
   const only = b.strategies && `, may change only ${b.strategies.length ? `strategies ${b.strategies.join(", ")} and ones` : "strategies"} it creates`;
-  return ` This key alone${only ?? ""}${own("buying", b.buyLimit)}${own("sends", b.sendLimit)}${b.expiresAt ? `, ends ${b.expiresAt}` : ""}.`;
+  const text = ` This key alone${only ?? ""}${own("buying", b.buyLimit)}${own("sends", b.sendLimit)}${b.expiresAt ? `, ends ${b.expiresAt}` : ""}.`;
+  const scheduled = b.buyLimit ? " Scheduled buys of its strategies are not counted." : "";
+  const list = b.strategies
+    ? " Held to its strategies it changes no settings, tokens or benchmarks, adds no wallets, and spends free money only from wallets that its strategies alone have ever had; on others it can't turn a strategy on or let it take more of the deposits."
+    : "";
+  return text + scheduled + list;
 }
 
 function readTools(): Tool[] {
@@ -138,7 +143,7 @@ function readTools(): Tool[] {
       name: "get_permissions",
       title: "What this connection may do",
       description:
-        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade (within the owner's daily limit for buying by keys, with what is left of it), send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). `bounds`, when the owner set any: the only strategies this key may change or run (one it creates joins them), its own daily limits on top of the shared ones, and when it ends. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
+        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade (within the owner's daily limit for buying by keys, with what is left of it), send (a full key: free balances to the owner's own wallets or the address book, with what is left of the owner's daily limit), transfer and withdraw (anywhere, any amount: only ever the owner's, in the panel). `bounds`, when the owner set any: the only strategies this key may change or run (one it creates joins them), its own daily limits on top of the shared ones (scheduled buys of its strategies are not counted), and when it ends. A key held to strategies also changes no settings, tokens or benchmarks, adds no wallets, and uses free money only from wallets that its strategies alone have ever had. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api, onScope }) {
