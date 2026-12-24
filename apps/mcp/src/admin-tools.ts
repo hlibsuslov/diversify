@@ -89,13 +89,30 @@ const STRATEGY_DOCS: Record<string, string> = {
     '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields). A basket with tokens on several chain families (Ethereum or BNB Smart Chain, and Solana) delivers chain by chain: "address" is for the own family of the strategy and "family":{"evm"?:"...","solana"?:"..."} holds an address-book address for each other family the basket buys on (one EVM address covers Ethereum and BNB Smart Chain; it must be in the book on each chain). A strategy that forwards is refused without an address for every family its basket buys on.',
 };
 
+/**
+ * The hours of the older stock rules name a pricing policy, and a default filled in here would name one for a caller who didn't: the
+ * strategy would get STRICT_MARKET_HOURS in place of the owner's default. So nothing is filled in: what is left out the server knows.
+ */
+const createStockRules = z
+  .object({
+    ...StrategyInput.shape.stockRules.removeDefault().shape,
+    tradingHours: z.enum(["market_hours", "any"]).optional(),
+    closedMarket: z.enum(["wait", "last_close"]).optional(),
+  })
+  .optional();
+
+const CREATE_FIELDS: Shape = {
+  // No schema default for the payment assets: they depend on the wallet's chain, so create_strategy fills them in.
+  triggerAssets: StrategyInput.shape.triggerAssets.removeDefault().optional(),
+  walletId: StrategyInput.shape.walletId.optional(),
+  stockRules: createStockRules,
+};
+
 /** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */
 function strategyCreateShape(): Shape {
   const shape: Shape = {};
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
-    // No schema default for the payment assets: they depend on the wallet's chain, so create_strategy fills them in.
-    const described = key === "triggerAssets" ? (field as z.ZodDefault<z.ZodType>).removeDefault().optional() : key === "walletId" ? field.optional() : field;
-    shape[key] = described.describe(STRATEGY_DOCS[key] ?? key);
+    shape[key] = (CREATE_FIELDS[key] ?? field).describe(STRATEGY_DOCS[key] ?? key);
   }
   return shape;
 }
@@ -268,7 +285,7 @@ export function adminTools(): Tool[] {
             : (await findWallet(api, walletId)).chain;
         // Left out, the payment assets are that chain's stablecoins.
         const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets(await chainOf()) : input.data.triggerAssets;
-        const result = await api.post("/api/strategies", { ...input.data, triggerAssets }, z.unknown());
+        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules: args.stockRules }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success

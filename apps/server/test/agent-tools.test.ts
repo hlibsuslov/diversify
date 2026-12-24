@@ -1,11 +1,12 @@
-import type { StrategyReadiness } from "@diversify/shared";
+import type { PricingPolicy, Strategy, StrategyReadiness } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../../mcp/src/client.ts";
+import { allCommands, runCli, type CliIo } from "../../mcp/src/cli/run.ts";
 import { createToolContext, createTools } from "../../mcp/src/tools.ts";
 import { planDeposit } from "../src/engine/planner.ts";
 import { bootLanes, deriveWallet, depositOf, makeBasket, makeStrategy, seedToken, stable, stubLaneChains, withSeed, type LaneRig } from "./lanes/rig.ts";
 
-/** The tools against this server itself, with nothing between them invented by a test. */
+/** The tools and the command line against this server itself, with nothing between them invented by a test. */
 
 const ETH_TOKEN = `0x${"1".repeat(40)}`;
 const SOL_TOKEN = "So11111111111111111111111111111111111111112";
@@ -45,6 +46,32 @@ async function callTool(name: string, args: Record<string, unknown>) {
   return { text, data: result.structuredContent as Record<string, unknown> };
 }
 
+async function commandLine(argv: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: CliIo = {
+    env: { DIVERSIFY_URL: ENGINE, DIVERSIFY_API_KEY: key },
+    out: (t) => void out.push(t),
+    err: (t) => void err.push(t),
+    outIsTerminal: false,
+    inIsTerminal: false,
+    canAsk: false,
+    ask: async () => "",
+    askSecret: async () => null,
+    files: { read: () => null, write: () => {} },
+    newFile: () => ({ save: () => {}, discard: () => {} }),
+    deviceName: "test",
+    wait: async () => {},
+    readFile: () => "",
+    readStdin: async () => "",
+    fetch: wire,
+    tools: allCommands(),
+  };
+  const code = await runCli(argv, io);
+  if (code !== 0) throw new Error(`${code}: ${err.join("")}`);
+  return out.join("");
+}
+
 describe("get_strategy_readiness of a strategy with lanes", () => {
   it("gives the money of every lane by itself, in that lane's coin", async () => {
     const eth = await deriveWallet(rig, "ethereum");
@@ -81,5 +108,36 @@ describe("get_strategy_readiness of a strategy with lanes", () => {
     expect(text).toMatch(/solana \w+: available 4 «?USDC/);
     expect(text).toMatch(/ethereum native: available 0\.01 «?ETH/);
     expect(text).toMatch(/solana native: available 2 «?SOL/);
+  });
+});
+
+describe("create_strategy and the owner's default pricing policy", () => {
+  const POLICIES: PricingPolicy[] = ["ANY_TIME_DEX", "EXTENDED_HOURS"];
+  const created = (id: string) => rig.call<Strategy>("GET", `/api/strategies/${id}`).then((r) => r.body);
+
+  it.each(POLICIES)("%s is what a strategy gets that names none, from the tool and from the command line", async (policy) => {
+    rig.app.store.updateSettings({ defaultPricingPolicy: policy });
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const plan = { percentBps: 10_000, allocation: { mode: "basket", basketId: basket.id } };
+    const viaTool = async (name: string, over: Record<string, unknown> = {}) => {
+      const { data } = await callTool("create_strategy", { name, ...plan, ...over });
+      return created((data.strategy as Strategy).id);
+    };
+    const viaCli = async (name: string, over: Record<string, unknown> = {}) => {
+      const out = await commandLine(["create-strategy", "--args", JSON.stringify({ name, ...plan, ...over }), "--json"]);
+      return created((JSON.parse(out) as { strategy: Strategy }).strategy.id);
+    };
+    for (const [make, who] of [
+      [viaTool, "tool"],
+      [viaCli, "cli"],
+    ] as const) {
+      expect(await make(`${who} plain`)).toMatchObject({ pricingPolicy: policy, stockRules: { maxPremiumPct: 2 } });
+      // A premium limit says nothing about hours.
+      expect(await make(`${who} limit`, { stockRules: { maxPremiumPct: 5 } })).toMatchObject({ pricingPolicy: policy, stockRules: { maxPremiumPct: 5 } });
+      // Named, in the new form or the old one, it is the caller's.
+      expect((await make(`${who} named`, { pricingPolicy: "STRICT_MARKET_HOURS" })).pricingPolicy).toBe("STRICT_MARKET_HOURS");
+      expect((await make(`${who} hours`, { stockRules: { tradingHours: "market_hours" } })).pricingPolicy).toBe("STRICT_MARKET_HOURS");
+      expect((await make(`${who} any`, { stockRules: { tradingHours: "any" } })).pricingPolicy).toBe("TWENTY_FOUR_SEVEN_VERIFIED");
+    }
   });
 });

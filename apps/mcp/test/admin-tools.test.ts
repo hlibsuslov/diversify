@@ -115,7 +115,6 @@ describe("strategies", () => {
       schedule: { mode: "per_deposit" },
       maxFeePct: 2,
       feeLevel: "economy",
-      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2 },
       destination: { mode: "hold" },
     });
     expect(textOf(result)).toContain("Strategy created DISABLED [id s1]");
@@ -123,6 +122,9 @@ describe("strategies", () => {
     const body = calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
     expect(body).not.toHaveProperty("catchUpBps");
     expect(body).not.toHaveProperty("rebalance");
+    // Hours nobody named would be taken for a pricing policy, in place of the owner's default (apps/server/test/agent-tools.test.ts).
+    expect(body).not.toHaveProperty("stockRules");
+    expect(body).not.toHaveProperty("pricingPolicy");
   });
 
   it("create_strategy passes the catch-up speed, and the older rebalance, on to the server", async () => {
