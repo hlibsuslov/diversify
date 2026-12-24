@@ -110,6 +110,8 @@ const READ_POSTS: RegExp[] = [
   // Tradability: quotes only, nothing moves.
   /^\/api\/tradability$/,
   /^\/api\/baskets\/[^/]+\/tradability$/,
+  // A basket checked before it is saved: the same rules, nothing stored or measured.
+  /^\/api\/baskets\/check$/,
   // Cross-chain route comparison: quotes and fee estimates only.
   /^\/api\/crosschain\/preview$/,
   // Lane split of a deposit over a basket's chains: arithmetic over the route model.

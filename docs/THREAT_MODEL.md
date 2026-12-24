@@ -115,7 +115,7 @@ can undo each other's work. A key without bounds reaches all of it, as before.
 
 - **Address-book allowlist** (`engine/address-book.ts`): strategy forwards may only target addresses in the owner's
   address book; manual withdrawals may target the address book or another enabled wallet of this server on the same
-  chain. Checked when a strategy is saved (`routes-strategies.ts`), when a withdrawal is requested
+  chain. Checked when a strategy is saved (`strategy-rules.ts`), when a withdrawal is requested
   (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`). A swap
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
   password (`api/routes-book.ts`).

@@ -194,6 +194,7 @@ export const WRITES: Record<string, Rule | "open" | "shared"> = {
   // Quotes, previews and measurements: nothing is written, or only the engine's own notes about a token.
   "POST /api/assets/placement": "open",
   "POST /api/baskets/:id/tradability": "open",
+  "POST /api/baskets/check": "open",
   "POST /api/crosschain/lanes/preview": "open",
   "POST /api/crosschain/preview": "open",
   "POST /api/liquidity": "open",

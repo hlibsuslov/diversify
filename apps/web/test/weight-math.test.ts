@@ -2,13 +2,12 @@
  * The basket editor's weights: the sum is always 100%. A weight the user sets is pinned and the free rows make room for
  * it, so a split typed row by row stays as typed. Weights are bps: 4000 is 40%.
  */
-import { CASH } from "@diversify/shared";
+import { CASH, distribute } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
   addAlternative,
   addRow,
   allocated,
-  distribute,
   equalWeights,
   isComplete,
   listedOn,

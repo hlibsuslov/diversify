@@ -245,6 +245,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `get_deposit_addresses` | Where to send money: per strategy its address, chain, basket and token count, gas runway, low flag and the native top-up to send first (Solana: about 0.003 SOL per new token account). Addresses with no strategy are flagged as not invested. |
 | `list_address_book` | The owner's allowed forward destinations. Read-only. |
 | `list_baskets` | Baskets with token weights. |
+| `check_basket` | Whether a basket would save, with weights given or worked out (equal, by market cap), and what is known about each token. Nothing is stored. |
 | `list_strategies` / `get_strategy` | Strategies with schedule, catch-up speed, fee guard, stock rules and live state (pot, next runs, why it waits). |
 | `preview_batch` | Live quotes for what the strategy would buy with its current pot, plus estimated fees. Nothing is executed. |
 | `search_tokens` / `get_token` | Token catalog: market data, asset class, risk flags, stock details (provider, halted, multiplier, premium). |
