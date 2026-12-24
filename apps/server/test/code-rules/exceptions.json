@@ -256,7 +256,7 @@
     "apps/server/src/api/routes-lifecycle.ts registerLifecycleRoutes": 172,
     "apps/server/src/api/routes-providers.ts registerProviderRoutes": 137,
     "apps/server/src/api/routes-runs.ts registerRunRoutes": 218,
-    "apps/server/src/api/routes-strategies.ts registerStrategyRoutes": 401,
+    "apps/server/src/api/routes-strategies.ts registerStrategyRoutes": 337,
     "apps/server/src/api/routes-token-accounts.ts registerTokenAccountRoutes": 139,
     "apps/server/src/api/routes-trading.ts registerTradingRoutes": 449,
     "apps/server/src/api/routes-vaults.ts registerVaultRoutes": 138,
