@@ -1433,8 +1433,11 @@ export class BatchScheduler {
     const wallet = this.store.getWallet(s.walletId);
     if (!driver.accountSetupCost || !wallet || wallet.keySource === "contract") return null;
     const out = new Map<string, bigint>();
+    const boughtFor = (l: Leg) => substitutes.get(l.token) ?? l.token;
+    const buys = legs.filter((l) => l.token !== CASH);
     try {
-      for (const l of legs) if (l.token !== CASH) out.set(l.token, await driver.accountSetupCost(wallet.address, substitutes.get(l.token) ?? l.token));
+      const known = await driver.accountSetupCosts?.(wallet.address, buys.map(boughtFor));
+      for (const l of buys) out.set(l.token, known?.get(boughtFor(l)) ?? (await driver.accountSetupCost(wallet.address, boughtFor(l))));
     } catch (err) {
       return `Waiting for the RPC to tell which token accounts exist: ${errorMessage(err)}`;
     }

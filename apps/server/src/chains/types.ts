@@ -186,6 +186,8 @@ export interface ChainDriver {
    * coin, never against the fee limit. Absent on chains without per-token accounts (EVM).
    */
   accountSetupCost?(wallet: string, asset: string): Promise<bigint>;
+  /** The same for a whole basket, in a few requests instead of two or three a token. */
+  accountSetupCosts?(wallet: string, assets: readonly string[]): Promise<Map<string, bigint>>;
   /**
    * Network fee of a transfer of `asset` from `wallet` to `to`, signed at `level` under current conditions. The fee does not
    * depend on the amount, so drivers probe it with a 1-unit transfer.
