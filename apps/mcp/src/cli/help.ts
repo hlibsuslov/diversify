@@ -36,6 +36,7 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
+  diversify check                            whether anything needs attention, for cron and agents (exit code 0 or 1)
   diversify export-setup > setup.json        baskets and strategies as a file to edit
   diversify plan setup.json                  what the file would change (apply makes the changes)
 
@@ -58,7 +59,7 @@ Options for every command:
   --no-input    never ask, even in a terminal
 
 DIVERSIFY_API_KEY, when set, is used instead of the sign-in, with DIVERSIFY_URL for the engine's address.
-Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 5 accepted and still going, 75 try later.
+Exit codes: 0 done, 1 refused or failed (plan: there are changes; check: something needs attention), 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 5 accepted and still going, 75 try later.
 `;
 
 export function commandHelp(tool: Command, full: boolean): string {

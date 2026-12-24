@@ -76,7 +76,7 @@ const LOGIN_HELP = `login: sign this terminal in
 The sign-in is kept in a file only you can read (~/.config/diversify). diversify logout ends it.
 `;
 const OWN_COMMANDS = ["login", "logout", "status", "profiles", "watch", "apply", "guide", "help", "commands", "completion", "version"];
-const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
+export const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
 
 export const allCommands = (): Command[] => [...createTools(), checkCommand(), ...setupCommands(), ...ownerCommands(), apiCommand()];
 

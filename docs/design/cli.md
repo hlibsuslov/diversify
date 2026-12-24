@@ -1,6 +1,6 @@
 # `diversify`: one command for the terminal, scripts and agents
 
-Status: 2026-12-24. PR 1 to 3 of 6, the interactive mode, short names and shell completion are built. This document holds the decisions; the owner's task text is not in the repository.
+Status: 2026-12-24. PR 1 to 5 of 6 are built. This document holds the decisions; the owner's task text is not in the repository.
 
 ## What it is
 
@@ -9,7 +9,9 @@ with a shell gets short answers without loading every tool's description. It com
 no shell.
 
 It is not a second implementation. Commands come from the same `createTools()` as the MCP server, so a new tool is a command at once; what
-only the owner may do is a second list (`apps/mcp/src/cli/owner-commands.ts`), which the MCP server never sees.
+only the owner may do is a second list (`apps/mcp/src/cli/owner-commands.ts`), which the MCP server never sees. `check`, `export-setup` and
+`plan` are commands of the CLI built the same way, out of requests the tools make too. All of them, with their options: [CLI.md](../CLI.md),
+made from the registry.
 It talks only to the HTTP API: no database, no wallet keys. Maintenance of the data file stays in `pnpm cli` (backup, reset-owner,
 reconcile, offline kill).
 
@@ -41,6 +43,12 @@ reconcile, offline kill).
 - Kept in `~/.config/diversify/credentials.json` (`DIVERSIFY_CONFIG_DIR` moves it), file 0600, folder 0700; a file others can read is refused.
   One entry per engine; signing in again ends the former session on the server. `logout` ends it and forgets it.
 - `DIVERSIFY_API_KEY` wins over a sign-in, and an empty one is an error: a script whose secret is missing must not become the owner.
+- **Profiles**: `login --profile <name>` saves a sign-in under a name, beside the one each engine has; `--profile <name>`, anywhere on the line,
+  or `DIVERSIFY_PROFILE` uses it, and the option wins. For several engines, and for several agents with a key of their own on one engine, whose
+  limits and log entries are then told apart. `diversify profiles` lists name, engine and kind. A profile holds its engine's address: nothing
+  saved under the name, or `DIVERSIFY_URL` naming another engine, is an error (4), never the owner's sign-in instead; a profile beside
+  `DIVERSIFY_API_KEY` is refused. A profile is a convenience, not a wall: programs of one Unix user can all read the file. An agent that must
+  not use the owner's sign-in runs as another user, or gets only a key and a `DIVERSIFY_CONFIG_DIR` of its own.
 - Passwords, keys and phrases are typed hidden, or come from `-` or `@file`. On the command line they are refused: other programs can read it.
 - `/api/auth/device/start` is open to anyone who reaches the engine and has a limit per address, as the sign-in challenge does. Behind a
   tunnel all addresses look the same, so a stranger could use the limit up and delay a sign-in ([tunnels.md](tunnels.md)).
@@ -144,6 +152,51 @@ In a terminal it is the live screen; in a pipe, a line per step; with `--jsonl`,
   batches bought with it, a retry by its own buy. Ctrl+C ends the waiting; the answer is still printed (`outcome.ending` `stopped`, 130).
 - Watching only reads, and leaving it stops nothing.
 
+## A setup as a file
+
+`export-setup [--file f]` writes baskets and strategies as JSON, `plan <file|->` says what the file would change, `apply <file|->` changes exactly
+that. The schema and the comparison (`packages/shared/src/setup.ts`, pure) are shared; reading and printing is `apps/mcp/src/cli/setup-commands.ts`, the steps
+`apps/mcp/src/cli/apply.ts`.
+
+- **The file** begins with `"diversifySetup": 1`, its version. Baskets and strategies go by name, tokens by chain and address; `symbol` is a remark
+  nobody trusts, `notes` are the owner's own lines. No ids, wallets, balances or secrets. An unknown field is refused with its path. A field left
+  out of something that exists is left as it is; of something new it takes the engine's
+  default. The plan shows what the file says and the pricing policy the owner's setting gives; the other defaults are seen with the next export.
+- **Names have to be clear.** Two baskets or two strategies of one name, in the file or in the engine, are refused with their ids. There is no
+  renaming: a new name is a new basket, and the plan says so.
+- **Nothing is deleted.** What the file does not name is listed as left alone.
+- **Steps**: switching off first, then baskets, then strategies, then switching on. A new strategy is always created switched off; `"enabled": true` is a
+  step of its own at the end, so it never buys half a setup.
+- **Consent** is that of the single commands, each step's shown in the plan. `--yes` covers the plan; a person at a terminal is asked for it, and
+  once more before a strategy goes on. Every request goes through the same tool as the single command, with the rights the key has.
+- **Somebody else's change is not overwritten.** `--plan-hash` accepts only the plan that was looked at. Before each step the engine is read again and
+  compared with what the plan saw; a difference stops it (`plan_changed`). The API has no compare-and-set, so the milliseconds between that
+  reading and the request remain.
+- **It stops at the first failure** and names each step `done`, `failed`, `unknown` (the answer was lost) or `not_started`. The rest is planned anew by
+  the next run, which finds what is done by its name: a repeated apply makes nothing twice. At the end the engine is compared with the file again.
+- **What a strategy does not say in the file**: its wallet, and moves between its chains (the owner's switch). Addresses to send bought tokens to are
+  accepted only as the API accepts them, from the address book.
+
+Exit codes of `plan`: 0 no change, 1 changes, 2 the file is wrong. A failure to read the engine keeps its own code (4, 75) and prints nothing on stdout.
+
+## Check
+
+`diversify check` (`apps/mcp/src/cli/check.ts`) is one look, for cron and agents: is anything wrong that somebody has to do something about? 0 all well, 1
+something is, 4 or 75 it could not look. A line each with what to do; with `--json`, `attention[].code` is fixed:
+`emergency_stop`, `vault_missing`, `vault_locked`, `chain_down`, `books_disagree`, `stuck`, `engine_hangs`, `buys_fail`, `needs_approval`,
+`waits_for_money`, `waits_for_fees`, `no_gas`. `--ignore vault_locked` leaves out a state that is meant to be. What waits as it should (the market is
+closed, the pot is still small) is listed under `waiting` and is not a reason for 1; what could not be read is under `unchecked`.
+
+## Lists
+
+`--csv` and `--ids` work for commands that answer with a list (`apps/mcp/src/cli/rows.ts` says which field; a test keeps every `list-…` command in it). Others
+refuse them before the engine is called.
+
+- `--csv` is RFC 4180 with a header row; a field inside a field is a column (`state.potUsd`), a list in a cell is JSON, `--pick` chooses the columns.
+  Names are other people's text: what a spreadsheet would run (`=`, `+`, `-`, `@` at the beginning) gets an apostrophe in front; a number stays one.
+- `--ids` prints one id a line. Tokens have none: a token is a chain and an address.
+- When there are more rows than the answer holds, stderr says how many.
+
 ## For AI agents
 
 An agent with a shell can do with the CLI what it can with the MCP server: the commands are the same tools. What it needs to know comes with it:
@@ -151,6 +204,7 @@ An agent with a shell can do with the CLI what it can with the MCP server: the c
 - `diversify guide` (`apps/mcp/src/cli/agent-guide.ts`): how to call it, find and follow a token, compose a basket, set a strategy up, see a buy
   through, and the same rules as the MCP server's. A test runs every line of it through the real schemas. `--full` adds the concepts,
   `--skill` the header of a skill file: `diversify guide --skill > ~/.claude/skills/diversify/SKILL.md`.
+- Several changes at once go through a setup file: export, edit, `plan`, the owner's yes, `apply --plan-hash`.
 - `diversify commands <words> --json` is a short list (name, scope, consent, options); `diversify help <command> --json` has one command's schemas.
 - `--pick strategies.id,strategies.name` keeps the fields that are needed. A field that is not there is an error naming those that are.
 
@@ -176,7 +230,7 @@ the table asks.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | refused or failed |
+| 1 | refused or failed; `plan`: there are changes; `check`: something needs attention |
 | 2 | wrong call: command, option, value |
 | 3 | the owner's consent is missing |
 | 4 | the key is missing, rejected or too narrow |
@@ -234,10 +288,10 @@ rest is offered only where none of it could be read so: after `run Weekly` the e
 | 1 | commands from the registry, consent, exit codes, `--dry-run`, `commands --json` | built |
 | 2 | `login`, `logout`, `status`, the credentials file, the owner's commands, `api`, the interactive mode. Security review done | built |
 | 3 | `watch` (`--jsonl`, `--until-done`), `--wait`, `--timeout`, `--pick`, tables, `guide` with a skill for agents | built |
-| 3b | `--csv`, `--ids` | |
+| 3b | `--csv`, `--ids`; profiles | built |
 | 4 | short commands outside the interactive mode, lookup by name, completion | built |
-| 5 | `check` for cron, grouped help, `docs/CLI.md` from the registry | |
-| 6 | one-file build in the release, a wrapper in the Docker image | |
+| 5 | a setup as a file (`export-setup`, `plan`, `apply`), `check` for cron, `docs/CLI.md` from the registry | built |
+| 6 | one-file build in the release, a wrapper in the Docker image, help grouped by subject | |
 
 `npx @diversify/...` must never appear in the docs: that npm scope belongs to another project, so it would install a stranger's program.
 

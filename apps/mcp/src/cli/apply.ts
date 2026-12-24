@@ -44,7 +44,7 @@ interface Outcome {
   id: string | null;
 }
 
-const SHAPE = {
+export const APPLY_SHAPE = {
   setup: setupField,
   planHash: z
     .string()
@@ -241,14 +241,14 @@ export async function apply(
     personFor: (c: Credentials, command: Command, args: Record<string, unknown>) => Person;
   },
 ): Promise<number> {
-  const { flags, args } = await parseArgs(fileWords(words), SHAPE, io);
+  const { flags, args } = await parseArgs(fileWords(words), APPLY_SHAPE, io);
   if (flags.help) {
     io.out(APPLY_HELP);
     return EXIT.ok;
   }
   refuseFlags(flags);
-  with_.prepare({ name: "apply", inputSchema: SHAPE } as unknown as Command, args);
-  const { setup: file, planHash } = z.object(SHAPE).parse(args);
+  with_.prepare({ name: "apply", inputSchema: APPLY_SHAPE } as unknown as Command, args);
+  const { setup: file, planHash } = z.object(APPLY_SHAPE).parse(args);
   const credentials = with_.credentials();
   const api = createClient(credentials, io.fetch);
   const state = await readSetup(api);
