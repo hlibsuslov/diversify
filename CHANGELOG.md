@@ -37,6 +37,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   the trading mode and the vault: Mode & limits and Security own them. Amounts are written with "USD" after the number, a key's
   own limits have a column, and a switch says Saving…, Saved or Couldn't save in its own row.
 
+- One-time codes (a terminal, an agent, the first sign-in) are entered in cells. A whole code goes by itself; the line or the link it stands in can be
+  pasted; one wrong character is changed without retyping the rest; a Cyrillic keyboard layout works. A terminal's code from a link still waits
+  for your button, and every approval asks what it asked before.
+
 ### Fixed (command line)
 
 - A key or password pasted the moment the terminal asked for it could stay visible: typing is now hidden before the question shows.

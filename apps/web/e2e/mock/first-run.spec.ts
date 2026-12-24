@@ -103,7 +103,7 @@ test("first run: the link from the server log fills in the code and leaves the a
   await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   await page.getByRole("button", { name: t("auth.signIn.changeCode") }).click();
-  await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B-3C4D-5E6F");
+  await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B3C4D5E6F");
 });
 
 test("Home: a destination is optional, so its step can be taken off the list for good", async ({ page }) => {

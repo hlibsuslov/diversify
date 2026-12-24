@@ -4,6 +4,16 @@
  */
 export const en = {
   common: {
+    code: {
+      paste: "Paste",
+      clear: "Clear",
+      checking: "Checking the code…",
+      found: "Found: {name}",
+      noPaste: "There is no code in the clipboard.",
+      onlyLetters: "This code has only consonants, no digits.",
+      onlyHex: "Only digits and the letters A to F.",
+      another: "Enter another code",
+    },
     quoted: "“{text}”",
     duplicate: "Duplicate",
     duplicateNamed: "Duplicate {name}",
@@ -21,6 +31,7 @@ export const en = {
     next: "Next",
     pageRange: "{from}–{to} of {total}",
     copy: "Copy",
+    copyCommand: "Copy the command",
     copied: "Copied",
     copyFailed: "Could not copy to the clipboard",
     loading: "Loading",
@@ -407,9 +418,7 @@ export const en = {
       helpOther: "Any wallet you added in Settings works too.",
       helpReset: "Lost them all? Run this on the server, then sign in with the new setup code. Strategies and keys stay.",
       stepFindHint: "Look for “First sign-in setup code”. Without Docker: in the terminal running diversify.",
-      copyCommand: "Copy the command",
       setupCode: "Setup code",
-      setupCodePlaceholder: "XXXX-XXXX-XXXX",
       setupCodeLooksOff: "A setup code has 12 characters, like 1A2B-3C4D-5E6F.",
       waiting: "Waiting for your wallet…",
       errorTitle: {
@@ -3319,15 +3328,17 @@ export const en = {
     },
     terminal: {
       title: "Terminal",
-      desc: "Run diversify login and enter the code it shows.",
+      desc: "Sign in a terminal of yours with the rights you have here.",
+      step1: "Run in your terminal",
+      step2: "Enter the code it shows",
       code: "Code from the terminal",
+      after: "You confirm with the master password next.",
       next: "Continue",
       unknownCode: "Wrong or expired code. Run diversify login again.",
       confirmTitle: "Let this terminal in?",
-      confirm:
-        "{code}, “{name}” at {ip}. It can do everything you can, money included, until the session ends. Confirm only a code you see in your own terminal.",
+      confirm: "“{name}” at {ip}. It can do everything you can, money included, until the session ends. Confirm only a code you see in your own terminal:",
       letIn: "Let it in",
-      done: "The terminal is signed in",
+      done: "“{name}” is signed in.",
     },
     account: {
       identityTitle: "Signed in",

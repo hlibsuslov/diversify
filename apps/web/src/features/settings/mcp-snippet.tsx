@@ -1,10 +1,12 @@
 import { type ReactNode, useState } from "react";
 import { MCP_CLIENT_FILES, MCP_CLIENT_NAMES, MCP_CLIENTS, type McpClientId } from "@diversify/shared";
+import { CommandLine } from "@/components/common/command-line";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import { HOST_PLACEHOLDER, KEY_PLACEHOLDER, mcpCommands, mcpTemplate, PATH_PLACEHOLDER } from "./integrations-model";
+import { Step } from "./step";
 
 const PLACEHOLDERS = new RegExp(`(${[KEY_PLACEHOLDER, PATH_PLACEHOLDER, HOST_PLACEHOLDER].map((p) => p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})`);
 const INSTALL = 'ln -s "$PWD/bin/diversify" ~/.local/bin/diversify';
@@ -39,19 +41,6 @@ function Snippet({ caption, label, text }: { caption: string; label: string; tex
   );
 }
 
-/** One numbered step of the way in: what to do, then the thing to do it with. */
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return (
-    <li className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 gap-y-2">
-      <span className="grid size-7 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground tabular-nums" aria-hidden="true">
-        {n}
-      </span>
-      <span className="self-center text-sm font-medium">{title}</span>
-      <div className="col-start-2 flex min-w-0 flex-col gap-2 max-sm:col-span-2 max-sm:col-start-1">{children}</div>
-    </li>
-  );
-}
-
 /**
  * How to connect an AI client: one command that asks for the key itself, and (`children`) where its code goes. The panel never writes a live key into a text to copy, so it can't
  * reach the shell history from here.
@@ -77,13 +66,12 @@ export function McpSnippet({ children }: { children?: ReactNode }) {
           ))}
         </SelectContent>
       </Select>
-      <ol className="flex flex-col gap-4">
+      <ol className="flex flex-col gap-5">
         <Step n={1} title={t("settings.mcp.step1")}>
-          <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.commandLabel", { client: name })} text={here} />
+          <CommandLine command={here} label={t("settings.mcp.commandLabel", { client: name })} />
         </Step>
         <Step n={2} title={t("settings.mcp.step2")}>
           {children}
-          <p className="text-sm text-muted-foreground">{t("settings.mcp.note")}</p>
         </Step>
       </ol>
       <ExpandableDetails summary={t("settings.mcp.elsewhere")}>

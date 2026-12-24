@@ -300,7 +300,6 @@ test("integrations: a code typed on the wrong page goes to the right one; less a
   await page.goto("/settings/account");
   const typed = (label: string, code: string) => page.getByLabel(label).fill(code);
   await typed(t("settings.terminal.code"), "klmnpqrs");
-  await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("claude-code@laptop");
   await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
@@ -309,13 +308,14 @@ test("integrations: a code typed on the wrong page goes to the right one; less a
   await expect(dialog).toBeHidden();
   await expect(keysTable(page)).toContainText("claude-code@laptop");
 
+  await expect(page.getByRole("status").filter({ hasText: t("settings.connect.done", { name: "claude-code@laptop" }) })).toBeVisible();
+  await page.getByRole("button", { name: t("common.code.another") }).click();
+  await expect(page.getByLabel(t("settings.connect.code"))).toBeFocused();
   await typed(t("settings.connect.code"), "ZZZZ-ZZZZ");
-  await page.keyboard.press("Enter");
   await expect(page.getByText(t("settings.connect.unknownCode"))).toBeVisible();
   await typed(t("settings.connect.code"), "BCDF-GHJK");
-  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/settings\/account/);
-  await expect(page.getByLabel(t("settings.terminal.code"))).toHaveValue("BCDF-GHJK");
+  await expect(page.getByLabel(t("settings.terminal.code"))).toHaveValue("BCDFGHJK");
 });
 
 test("integrations: ChatGPT gets a code once its limits and the password are in, and its key says Internet", async ({ page, consoleGuard }) => {

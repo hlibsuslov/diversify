@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRightIcon, BanIcon, BellRingIcon, KeyRoundIcon, TriangleAlertIcon, UserRoundXIcon, type LucideIcon } from "lucide-react";
+import { ArrowRightIcon, BanIcon, BellRingIcon, TriangleAlertIcon, UserRoundXIcon, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { CopyButton } from "@/components/common/copy-button";
+import { CodeField } from "@/components/common/code-field";
+import { CommandLine } from "@/components/common/command-line";
+import { formatCode, SETUP_CODE, typedCode } from "@/lib/code-entry";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { AuthLayout, Disclosure, QuietShell } from "./auth-layout";
 import { preferredWallet } from "./last-wallet";
@@ -34,21 +34,6 @@ const FAILURES: Record<
 };
 
 type SignIn = ReturnType<typeof useWalletSignIn>;
-
-function CommandLine({ command }: { command: string }) {
-  const t = useT();
-  return (
-    <div className="flex h-control-form w-full items-center gap-2 rounded-lg border pl-3 text-left font-mono text-sm">
-      <span className="text-muted-foreground select-none" aria-hidden="true">
-        $
-      </span>
-      <code className="min-w-0 flex-1 truncate" translate="no">
-        {command}
-      </code>
-      <CopyButton value={command} label={t("auth.signIn.copyCommand")} className="size-control-form" />
-    </div>
-  );
-}
 
 /** One wallet as the main action when it is clear which one; the full list otherwise, or on request. */
 function WalletChoice({ signIn, onSelect }: { signIn: SignIn; onSelect: (wallet: DiscoveredWallet) => void }) {
@@ -124,7 +109,7 @@ function ReturningSignIn({ ended }: { ended: boolean }) {
 
 function FirstSignIn() {
   const t = useT();
-  const [code, setCode] = useState(() => setupCodeFromHash(window.location.hash) ?? "");
+  const [code, setCode] = useState(() => typedCode(setupCodeFromHash(window.location.hash) ?? "", SETUP_CODE));
   const [step, setStep] = useState<"code" | "wallet">(code ? "wallet" : "code");
   const [tried, setTried] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -139,7 +124,7 @@ function FirstSignIn() {
       const linked = setupCodeFromHash(window.location.hash);
       if (!linked) return;
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-      setCode(linked);
+      setCode(typedCode(linked, SETUP_CODE));
       setStep("wallet");
     };
     take();
@@ -174,40 +159,21 @@ function FirstSignIn() {
                 <CommandLine command={LOG_COMMAND} />
                 <p className="text-sm text-muted-foreground">{t("auth.signIn.stepFindHint")}</p>
               </div>
-              <Field data-invalid={wrongCode || looksOff || undefined} className="gap-1.5">
-                <FieldLabel htmlFor="setup-code">{t("auth.signIn.setupCode")}</FieldLabel>
-                <InputGroup className="h-control-prominent rounded-xl">
-                  <InputGroupAddon>
-                    <KeyRoundIcon aria-hidden="true" />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    id="setup-code"
-                    name="setup-code"
-                    ref={input}
-                    value={code}
-                    onChange={(e) => {
-                      setCode(e.target.value);
-                      setTried(false);
-                      if (signIn.isError) signIn.reset();
-                    }}
-                    autoFocus
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    className="h-full text-base font-mono tracking-wide uppercase placeholder:normal-case"
-                    placeholder={t("auth.signIn.setupCodePlaceholder")}
-                    aria-invalid={wrongCode || looksOff || undefined}
-                    aria-describedby="setup-code-note"
-                  />
-                </InputGroup>
-                <div id="setup-code-note" aria-live="polite">
-                  {wrongCode ? (
-                    <FieldError>{signIn.error?.message}</FieldError>
-                  ) : (
-                    looksOff && <FieldDescription className="text-destructive">{t("auth.signIn.setupCodeLooksOff")}</FieldDescription>
-                  )}
-                </div>
-              </Field>
+              <CodeField
+                id="setup-code"
+                format={SETUP_CODE}
+                label={t("auth.signIn.setupCode")}
+                value={code}
+                onChange={(next) => {
+                  setCode(next);
+                  setTried(false);
+                  if (signIn.isError) signIn.reset();
+                }}
+                status={wrongCode || looksOff ? "error" : "idle"}
+                problem={wrongCode ? signIn.error?.message : t("auth.signIn.setupCodeLooksOff")}
+                autoFocus
+                inputRef={input}
+              />
               <Button type="submit" size="2xl" className="w-full">
                 {t("common.continue")} <ArrowRightIcon data-icon="inline-end" />
               </Button>
@@ -222,7 +188,7 @@ function FirstSignIn() {
               signIn={signIn}
               onSelect={(wallet) =>
                 // The server checks the code with the signature, so a refused code leads back to its field.
-                signIn.mutate({ wallet, setupCode: code.trim() }, { onError: (err) => err.reason === "wrongCode" && show("code") })
+                signIn.mutate({ wallet, setupCode: formatCode(code, SETUP_CODE) }, { onError: (err) => err.reason === "wrongCode" && show("code") })
               }
             />
             <Button

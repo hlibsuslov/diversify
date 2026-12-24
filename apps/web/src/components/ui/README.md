@@ -57,6 +57,18 @@ shadow that glides to the choice. Radio semantics, arrow keys, can't be cleared;
 - Radio items of a menu wear the same look through `segmentedTrack`, `segment` and `SegmentedIndicator` (account menu).
 - Not for: page or dialog sections (`Tabs variant="line"`), filters with several values and wrapping chips (`ToggleGroup`).
 
+## CodeInput
+
+`<CodeField format={DEVICE_CODE | SETUP_CODE}>` (`components/common/code-field.tsx`) for every one-time code: the cells (`CodeInput`), one line
+under them and Paste, which becomes Clear. `CodeDisplay` shows a code to compare in the same cells.
+
+- The value is the bare characters; `formatCode` adds the dashes for the server and for text. What a code can hold is its `CodeFormat`.
+- One real field lies over drawn cells: paste, autofill and screen readers see a text field. In a test click a cell with `force: true`.
+- `status`: `checking` (a slow wave, typing is off, the focus stays), `error` (one shake, all selected; one wrong character is mended with a
+  click), `success` (green from left to right, short). The line below says each state in words.
+- `onComplete` fires when the last character comes in or a whole code is pasted, not after changing one character of a full code: show a button
+  for that. A code from a link never goes by itself where the next step gives access.
+
 ## Close, clear, remove
 
 - `CloseButton` (`close-button.tsx`): closes a dialog, panel or notice. 36 px square, 18 px cross, 44 px target, name
