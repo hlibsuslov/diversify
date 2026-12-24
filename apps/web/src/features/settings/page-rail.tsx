@@ -81,7 +81,7 @@ export function PageRail({ page }: { page: SettingsPageDef }) {
       className="sticky top-24 hidden max-h-[calc(100dvh-8rem)] self-start overflow-y-auto pt-16 text-[0.8125rem] xl:block"
     >
       <p className="pb-2 pl-3 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">{t("settings.shell.rail")}</p>
-      <ul className="flex flex-col">
+      <ul className="flex flex-col gap-0.5">
         {page.sections
           .filter((s) => present.includes(s.id))
           .map((s) => (
@@ -91,8 +91,8 @@ export function PageRail({ page }: { page: SettingsPageDef }) {
                 aria-current={current === s.id ? "location" : undefined}
                 onClick={() => document.getElementById(s.id)?.scrollIntoView({ block: "start" })}
                 className={cn(
-                  "block border-l-2 py-1.5 pr-2 pl-3 leading-snug outline-none transition-colors focus-visible:bg-accent/60",
-                  current === s.id ? "border-primary font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                  "block rounded-md px-3 py-1.5 leading-snug outline-none transition-colors focus-visible:bg-accent/60",
+                  current === s.id ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {t(s.label)}

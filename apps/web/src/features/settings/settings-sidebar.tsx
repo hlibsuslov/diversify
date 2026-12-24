@@ -47,12 +47,7 @@ function PageLink({ page, meta, tone }: { page: SettingsPageDef; meta?: string |
     <NavLink
       to={page.to}
       end
-      className={({ isActive }) =>
-        cn(
-          ITEM,
-          isActive ? "bg-accent text-foreground shadow-[inset_2px_0_0_var(--primary)]" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-        )
-      }
+      className={({ isActive }) => cn(ITEM, isActive ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground")}
     >
       <Icon className="size-[1.125rem] shrink-0 group-aria-[current=page]/item:text-primary" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate leading-tight">{t(page.label)}</span>

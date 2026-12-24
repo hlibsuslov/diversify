@@ -252,8 +252,6 @@ export function SettingsRow({
   className?: string;
   children?: ReactNode;
 }) {
-  const changed =
-    "data-changed:before:absolute data-changed:before:inset-y-0 data-changed:before:left-0 data-changed:before:w-0.5 data-changed:before:bg-primary";
   const labelClass = "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium";
   const name = htmlFor ? (
     <label htmlFor={htmlFor} className={labelClass}>
@@ -268,12 +266,7 @@ export function SettingsRow({
     return (
       <Tag
         id={id}
-        data-changed={was !== undefined || undefined}
-        className={cn(
-          "relative grid scroll-mt-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-4 sm:gap-x-6 sm:px-5",
-          changed,
-          className,
-        )}
+        className={cn("relative grid scroll-mt-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-4 sm:gap-x-6 sm:px-5", className)}
       >
         <div className="col-start-1 row-start-1 min-w-0">{name}</div>
         {help && <div className="col-span-2 row-start-2 text-sm text-muted-foreground sm:col-span-1">{help}</div>}
@@ -285,11 +278,7 @@ export function SettingsRow({
       </Tag>
     );
   return (
-    <Tag
-      id={id}
-      data-changed={was !== undefined || undefined}
-      className={cn("relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5", changed, className)}
-    >
+    <Tag id={id} className={cn("relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5", className)}>
       <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : "basis-56")}>
         {name}
         {help && <div className="text-sm text-muted-foreground">{help}</div>}
