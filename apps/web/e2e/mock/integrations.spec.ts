@@ -174,3 +174,51 @@ test("integrations: Manage opens Telegram on the Notifications page, and Back re
   await page.getByRole("link", { name: t("settings.integrations.backToIntegrations") }).click();
   await expect(page).toHaveURL(/\/settings\/integrations#integration-telegram$/);
 });
+
+test("integrations: a key's own limits are set when it is made, shown in the list and edited; giving more takes the password", async ({ page }) => {
+  await page.goto("/settings/integrations");
+  await page.getByLabel(t("settings.keys.name")).fill("E2E agent");
+  await page.getByText(t("settings.keys.boundsOptional")).click();
+  await page.getByRole("radio", { name: t("settings.keys.strategiesChosen") }).click();
+  await page.locator("#api-keys").getByRole("checkbox").first().check();
+  await page.getByLabel(t("settings.keys.ownBuy")).fill("-5");
+  await page.getByRole("button", { name: t("settings.keys.create") }).click();
+  await expect(page.getByText(t("settings.keys.limitRange"))).toBeVisible();
+  await page.getByLabel(t("settings.keys.ownBuy")).fill("50");
+  await page.getByLabel(t("settings.keys.lastDay")).fill("2027-01-31");
+  await page.getByRole("button", { name: t("settings.keys.create") }).click();
+  await page.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: t("settings.keys.create") })
+    .click();
+  await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+
+  const row = keysTable(page).getByRole("row").filter({ hasText: "E2E agent" });
+  await expect(row).toContainText(tPlural("settings.keys.boundStrategies", 1));
+  await expect(row).toContainText(t("settings.keys.boundBuy", { usd: "$50.00" }));
+  await expect(row).toContainText("2027");
+
+  // Less: saved at once.
+  const edit = page.getByRole("dialog", { name: t("settings.keys.boundsTitle", { name: "E2E agent" }) });
+  await row.getByRole("button", { name: t("settings.keys.boundsAria", { name: "E2E agent" }) }).click();
+  await edit.getByLabel(t("settings.keys.ownBuy")).fill("20");
+  await edit.getByRole("button", { name: t("settings.form.save") }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(row).toContainText(t("settings.keys.boundBuy", { usd: "$20.00" }));
+
+  // More: the master password first.
+  await row.getByRole("button", { name: t("settings.keys.boundsAria", { name: "E2E agent" }) }).click();
+  await edit.getByRole("radio", { name: t("settings.keys.strategiesAll") }).click();
+  await edit.getByLabel(t("settings.keys.ownBuy")).fill("");
+  await edit.getByLabel(t("settings.keys.lastDay")).fill("");
+  await edit.getByRole("button", { name: t("settings.form.save") }).click();
+  const confirm = page.getByRole("dialog", { name: t("settings.keys.widenTitle", { name: "E2E agent" }) });
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("wrong");
+  await confirm.getByRole("button", { name: t("settings.form.save") }).click();
+  await expect(confirm).toContainText(t("auth.vault.wrongPassword"));
+  await confirm.getByLabel(t("auth.vault.masterPassword")).fill("correct horse battery");
+  await confirm.getByRole("button", { name: t("settings.form.save") }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).not.toContainText("$20.00");
+});
