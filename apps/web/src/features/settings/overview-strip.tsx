@@ -42,14 +42,14 @@ function Cell<T>({
 
 /**
  * The four facts that decide whether anything is bought at all: the trading mode, the emergency stop, the vault and how
- * many strategies run. Read-only; each cell leads to where it is changed. Four across on a wide screen, two by two on a phone.
+ * many strategies run. Read-only; each cell leads to where it is changed. Four across on a wide screen, two by two below that.
  */
 export function OverviewStrip({ input }: { input: StatusInput }) {
   const t = useT();
   const live = input.settings.state === "ok" && input.settings.data.tradingMode === "live";
   const locked = input.vault.state === "ok" && !input.vault.data.unlocked;
   return (
-    <section aria-label={t("settings.shell.strip.label")} className={cn(SURFACE, "grid grid-cols-2 gap-px bg-border/70 lg:grid-cols-4")}>
+    <section aria-label={t("settings.shell.strip.label")} className={cn(SURFACE, "grid grid-cols-2 gap-px bg-border/70 xl:grid-cols-4")}>
       <Cell to="/settings/trading#trading-mode" icon={live ? ZapIcon : FlaskConicalIcon} label={t("settings.mode.title")} source={input.settings}>
         {(s) => (
           <>

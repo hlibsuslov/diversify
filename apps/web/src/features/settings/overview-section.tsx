@@ -11,7 +11,7 @@ import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPage } from "./settings-map";
 import { SettingsPage, SURFACE } from "./settings-section";
 import type { ShellContext } from "./settings-shell";
 import { SearchButton, ToneDot } from "./settings-sidebar";
-import type { AttentionItem, StatusItem } from "./settings-status";
+import type { AttentionItem } from "./settings-status";
 import { useSettingsStatus } from "./use-settings-status";
 
 /**
@@ -43,7 +43,6 @@ export default function OverviewSection() {
         />
       )}
       <OverviewCards input={status.input} tones={status.tones} className="max-lg:hidden" />
-      {status.hints.length > 0 && <Hints items={status.hints} />}
       <PageIndex />
     </SettingsPage>
   );
@@ -87,24 +86,6 @@ function Attention({ items }: { items: AttentionItem[] }) {
         })}
       </ul>
     </section>
-  );
-}
-
-/** Optional things that are not set up: one quiet line each, not a fault. */
-function Hints({ items }: { items: StatusItem[] }) {
-  const t = useT();
-  return (
-    <ul aria-label={t("settings.shell.hints.title")} className="flex flex-col gap-1 max-lg:hidden">
-      {items.map((h) => (
-        <li key={h.id} className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-          <ToneDot tone="hint" />
-          <span>{t(h.text)}.</span>
-          <Link to={h.to} className="rounded-sm font-medium text-link outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60">
-            {t(settingsPage(h.page).label)}
-          </Link>
-        </li>
-      ))}
-    </ul>
   );
 }
 

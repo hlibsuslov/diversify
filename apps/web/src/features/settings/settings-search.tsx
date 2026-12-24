@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useT } from "@/lib/i18n";
 import { useGuardedNavigate } from "./leave-guard";
-import { searchEntries } from "./settings-map";
+import { searchEntries, searchScore } from "./settings-map";
 
 /** True when a key press belongs to what has focus: a field, an editable text, or anything inside an open dialog or menu. */
 function typingElsewhere(target: EventTarget | null): boolean {
@@ -41,15 +41,15 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
       <CommandItem
         key={e.to}
         value={e.to}
-        keywords={[t(e.label), e.page ? t(e.page) : "", e.words]}
+        keywords={[t(e.label), e.words, e.page ? t(e.page) : ""]}
         onSelect={() => {
           onOpenChange(false);
           go(e.to);
         }}
       >
         <Icon className="text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0 truncate">{t(e.label)}</span>
-        {e.page && <span className="ml-auto shrink-0 pl-3 text-xs text-muted-foreground">{t(e.page)}</span>}
+        <span className="min-w-0 flex-1 truncate">{t(e.label)}</span>
+        {e.page && <span className="shrink-0 pl-3 text-xs text-muted-foreground">{t(e.page)}</span>}
       </CommandItem>
     );
   };
@@ -61,7 +61,7 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
       description={t("settings.shell.search.shortcut")}
       className="sm:max-w-xl"
     >
-      <Command>
+      <Command filter={(_, typed, [own = "", words = "", page = ""] = []) => searchScore(typed, own, words, page)}>
         <CommandInput placeholder={t("settings.shell.search.placeholder")} />
         <CommandList className="max-h-[min(24rem,60dvh)]">
           <CommandEmpty>{t("settings.shell.search.empty")}</CommandEmpty>

@@ -47,7 +47,7 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
         <TableBody>
           {keys.data.map((k) => (
             <TableRow key={k.id}>
-              <TableCell className="max-w-0 min-w-32 py-3 pl-4 sm:pl-5">
+              <TableCell className="max-w-0 min-w-32 py-3 md:min-w-48 pl-4 sm:pl-5">
                 <span className="block truncate font-medium">{k.name}</span>
                 <span className="block truncate font-mono text-xs text-muted-foreground">
                   acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
@@ -69,7 +69,7 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
                   {k.remote && <InternetBadge />}
                 </span>
               </TableCell>
-              <TableCell className="hidden max-w-44 py-3 xl:table-cell">
+              <TableCell className="hidden max-w-40 py-3 xl:table-cell">
                 {isBounded(k.bounds) ? <BoundsLine bounds={k.bounds} scope={k.scope} /> : <span className="text-muted-foreground">—</span>}
               </TableCell>
               <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums xl:table-cell">{formatDateTime(k.createdAt)}</TableCell>

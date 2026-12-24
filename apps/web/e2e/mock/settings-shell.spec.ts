@@ -85,7 +85,9 @@ test("settings overview: read-only state; nothing is called a fault unless the d
     await expect(trading).toContainText("$5,000.00");
     await expect(trading).toContainText(t("strategies.fields.noLimit"));
     await expect(attention).toHaveCount(0);
-    await expect(content(page).getByRole("list", { name: t("settings.shell.hints.title") })).toContainText(t("settings.shell.hints.telegramOff"));
+    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.nav.notifications")}`) })).toContainText(
+      t("settings.shell.overview.tgOff"),
+    );
     // Nothing on the overview changes a setting.
     await expect(content(page).getByRole("switch")).toHaveCount(0);
     await expect(content(page).getByRole("textbox")).toHaveCount(0);

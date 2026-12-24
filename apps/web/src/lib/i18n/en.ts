@@ -1913,7 +1913,7 @@ export const en = {
       provider_down: {
         label: "Service unavailable",
         meaning: "A venue or node didn't answer. This says nothing about the token.",
-        todo: "It is tried again by itself. If it lasts, check Connections.",
+        todo: "It is tried again by itself. If it lasts, check Networks & keys.",
       },
       halted: { label: "Halted", meaning: "The issuer halted trading of this token.", todo: "Its money is kept until trading resumes." },
       restricted: { label: "Restricted", meaning: "This token can't be traded from this wallet.", todo: "Pick another issuer for it." },
@@ -3268,7 +3268,7 @@ export const en = {
         stopDetail: "Nothing is bought until you resume.",
         vaultDetail: "Live buys wait until you unlock.",
       },
-      hints: { title: "Optional", telegramOff: "Telegram is not connected", telegramWaiting: "Telegram waits for /start from you" },
+      hints: { telegramOff: "Telegram is not connected", telegramWaiting: "Telegram waits for /start from you" },
       unchecked: { desc: "No answer for: {pages}." },
     },
     nav: {

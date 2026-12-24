@@ -3,7 +3,7 @@
  * (error fixes, terminal links, bookmarks) still lands on the setting it named.
  */
 import { describe, expect, it } from "vitest";
-import { legacyTarget, pageOfPath, searchEntries, SETTINGS_GROUPS, SETTINGS_PAGES } from "../src/features/settings/settings-map.ts";
+import { legacyTarget, pageOfPath, searchEntries, searchScore, SETTINGS_GROUPS, SETTINGS_PAGES } from "../src/features/settings/settings-map.ts";
 import { en } from "../src/lib/i18n/en.ts";
 import { uk } from "../src/lib/i18n/uk.ts";
 
@@ -25,6 +25,15 @@ describe("settings map", () => {
     for (const p of SETTINGS_PAGES) expect(new Set(p.sections.map((s) => s.id)).size, p.id).toBe(p.sections.length);
     const entries = searchEntries().map((e) => e.to);
     expect(new Set(entries).size).toBe(entries.length);
+  });
+
+  it("finds an entry only by the beginning of its words, its own name first", () => {
+    expect(searchScore("rpc", "RPC endpoints", "node вузол", "Networks & keys")).toBe(1);
+    expect(searchScore("вуз", "RPC endpoints", "node вузол")).toBeCloseTo(0.7);
+    expect(searchScore("keys rpc", "RPC endpoints", "node", "Networks & keys")).toBeCloseTo(0.4);
+    // Letters scattered over the words are not a match.
+    expect(searchScore("rpc", "Recovery", "seed phrase backup", "Security")).toBe(0);
+    expect(searchScore("rpc", "Agents & API keys", "integrations mcp")).toBe(0);
   });
 
   it("puts every page but the overview in a group the sidebar shows", () => {

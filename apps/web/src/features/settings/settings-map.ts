@@ -247,3 +247,23 @@ export function searchEntries(): SearchEntry[] {
     ...p.sections.map((s) => ({ to: `${p.to}#${s.id}`, label: s.label, page: p.label, icon: p.icon, words: s.words ?? "" })),
   ]);
 }
+
+/**
+ * How well an entry answers what was typed, 0 when it doesn't: every typed word has to begin a word of the entry. Its own name
+ * counts most, then the other words for it, then the page it is on.
+ */
+export function searchScore(typed: string, own: string, words: string, page = ""): number {
+  const split = (text: string) =>
+    text
+      .toLowerCase()
+      .split(/[\s,.;:/()&«»"-]+/)
+      .filter(Boolean);
+  const ranked = [split(own), split(words), split(page)];
+  let score = 1;
+  for (const word of split(typed)) {
+    const at = ranked.findIndex((list) => list.some((w) => w.startsWith(word)));
+    if (at < 0) return 0;
+    score = Math.min(score, 1 - at * 0.3);
+  }
+  return score;
+}
