@@ -5,7 +5,8 @@ import { connect as connectTo, type AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport, type ClientOptions } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { HTTP_LIMITS, Slots } from "../src/http.ts";
+import { HTTP_LIMITS, McpHttpServer, Slots } from "../src/http.ts";
+import { DEFAULT_HTTP_PORT, parseMode, type HttpOptions } from "../src/options.ts";
 import { createTools } from "../src/tools.ts";
 import { overviewFixture } from "./helpers.ts";
 
@@ -82,20 +83,23 @@ async function run(args: string[], env: Record<string, string> = {}): Promise<Ru
   return { child, url: new URL(/ready at (\S+),/.exec(out)?.[1] ?? "http://none"), log: () => out, code: child.exitCode };
 }
 
-let server: Running;
+/** The same server inside the test, for what doesn't need a process: only what runs here counts as covered. */
+let inside: McpHttpServer;
+let server: Pick<Running, "url">;
 beforeAll(async () => {
   engine.listen(0, "127.0.0.1");
   await once(engine, "listening");
-  // A key in its environment is never lent to a client.
-  server = await run(["--http", "127.0.0.1:0"], { DIVERSIFY_API_KEY: ADMIN });
+  inside = new McpHttpServer(engineUrl(), parseMode(["--http", "127.0.0.1:0"]) as HttpOptions);
+  server = { url: new URL(await inside.listen()) };
 });
-afterAll(() => {
+afterAll(async () => {
+  await inside.close();
   for (const child of children) child.kill("SIGKILL");
   engine.close();
   engine.closeAllConnections();
 });
 
-async function connect(key: string, options: ClientOptions = {}, to: Running = server): Promise<Client> {
+async function connect(key: string, options: ClientOptions = {}, to: Pick<Running, "url"> = server): Promise<Client> {
   const client = new Client({ name: "test", version: "0" }, options);
   await client.connect(new StreamableHTTPClientTransport(to.url, { requestInit: { headers: { authorization: `Bearer ${key}` } } }));
   return client;
@@ -106,7 +110,7 @@ interface Raw {
   body?: string;
   method?: string;
   path?: string;
-  to?: Running;
+  to?: Pick<Running, "url">;
 }
 function post(o: Raw) {
   const { url } = o.to ?? server;
@@ -292,13 +296,16 @@ describe("MCP over HTTP", () => {
   });
 
   it("no key in an answer or in the log", async () => {
-    const client = await connect(ADMIN);
+    // A key in its environment is never lent to a client.
+    const own = await run(["--http", "127.0.0.1:0"], { DIVERSIFY_API_KEY: ADMIN });
+    expect((await raw({ to: own })).status).toBe(401);
+    const client = await connect(ADMIN, {}, own);
     const quoted = await client.callTool({ name: "list_strategies", arguments: {} });
     expect(JSON.stringify(quoted)).toContain("[redacted]");
     const resource = await client.readResource({ uri: "diversify://strategies" }).catch((e: Error) => e.message);
     expect(JSON.stringify([quoted, resource])).not.toMatch(/KEYabc/);
-    expect(server.log()).not.toMatch(/KEYabc/);
-    expect(server.log()).toContain("not used over HTTP");
+    expect(own.log()).not.toMatch(/KEYabc/);
+    expect(own.log()).toContain("not used over HTTP");
   });
 });
 
@@ -347,6 +354,20 @@ describe("the engine is not there", () => {
 });
 
 describe("the command line", () => {
+  it("reads where to listen and under which names", () => {
+    const at = (...argv: string[]) => parseMode(argv) as HttpOptions;
+    expect(parseMode([])).toEqual({ kind: "stdio" });
+    expect(parseMode(["-h"])).toEqual({ kind: "help" });
+    expect(at("--http")).toMatchObject({ kind: "http", host: "127.0.0.1", port: DEFAULT_HTTP_PORT, remote: false });
+    expect(at("--http", "9000")).toMatchObject({ host: "127.0.0.1", port: 9000 });
+    expect(at("--http", "[::1]:9000")).toMatchObject({ host: "[::1]", port: 9000, remote: false });
+    expect(at("--http", "LocalHost", "--allow-host", "Box.lan").hostnames).toEqual(["localhost", "127.0.0.1", "[::1]", "box.lan"]);
+    // Every address of the machine is nobody's name for it.
+    expect(at("--http", "0.0.0.0", "--allow-remote")).toMatchObject({ remote: true, hostnames: ["localhost", "127.0.0.1", "[::1]"] });
+    for (const wrong of [["--http", "127.0.0.1:70000"], ["--http", "a b"], ["--http", "10.0.0.5"], ["--allow-host", "x"], ["--nope"]])
+      expect(() => parseMode(wrong), wrong.join(" ")).toThrow();
+  });
+
   it("refuses an address others can reach unless told so, and then warns", async () => {
     const refused = await run(["--http", "0.0.0.0:0"]);
     expect(refused.log()).toContain("--allow-remote");
