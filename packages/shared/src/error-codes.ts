@@ -825,7 +825,7 @@ const SPECIFIC: readonly Rule[] = [
   [/USD price unavailable|can't be valued in dollars|Waiting for a \S+ price to check/i, "DVF-FND-006"],
   [/^(?:.*: )?fee ~\$|smallest buy within the [\d.]+% fee limit/i, "DVF-FND-003"],
   [/daily cap of \$|(?:Deposit|Trade) \$\S+ is below the/i, "DVF-FND-004"],
-  [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|for network fees$/i, "DVF-FND-002"],
+  [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|Not enough \S+ for network fees|for network fees$/i, "DVF-FND-002"],
   [/emergency stop is on/i, "DVF-TX-012"],
   [/disabled wallet|wallet (?:is|was) disabled/i, "DVF-TX-009"],
   [/Wallet (?:was deleted|not found)/i, "DVF-TX-002"],

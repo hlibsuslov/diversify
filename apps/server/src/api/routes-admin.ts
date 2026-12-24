@@ -262,7 +262,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } }, async (req) => {
     const owner = walletSession(req);
     if (app.auth.startedAfter(owner)) await withPassword(req, req.body?.password, "end a newer session");
-    const ended = app.auth.endOtherSessions(owner);
+    const ended = app.auth.endOtherSessions(owner) + devices.withdrawApprovals();
     if (ended > 0) app.bus.log("warn", "auth.audit", `Signed out of ${ended} other session${ended === 1 ? "" : "s"}`, { by: owner.address, ip: req.ip });
     return app.auth.sessions(owner);
   });

@@ -569,14 +569,19 @@ export class BatchScheduler {
 
   /** Why a lane (or a strategy on one chain) is paused now: a cooldown that holds it back, or its own retry storm; null when it may run. */
   private pausedReason(s: StrategyRow): string | null {
+    const pause = this.cooldown(s);
+    return pause ? this.because(s, pause.reason, "cooldown", { at: pause.at }) : this.retryStorm(s);
+  }
+
+  /** The pause that a round of this lane on its own waits out (the owner's own run doesn't), or null. */
+  cooldown(s: StrategyRow): { reason: string; at: string } | null {
     for (const key of cooldownKeysOf(s)) {
       const cooldown = this.store.getKv<{ until: number; reason: string }>(key);
-      if (cooldown && cooldown.until > Date.now()) {
-        const reason = `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`;
-        return this.because(s, reason, "cooldown", { at: new Date(cooldown.until).toISOString() });
-      }
+      if (!cooldown || cooldown.until <= Date.now()) continue;
+      const at = new Date(cooldown.until).toISOString();
+      return { reason: `Paused until ${at.slice(11, 16)} UTC: ${cooldown.reason}`, at };
     }
-    return this.retryStorm(s);
+    return null;
   }
 
   /** Pauses a lane caught in a retry storm (see STORM_MIN_BUYS; a lane counts the buys of its own chain) and says why; null when there is none. */

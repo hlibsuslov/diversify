@@ -1,45 +1,24 @@
 import { useMemo } from "react";
 import { PieChartIcon } from "lucide-react";
-import type { ChainKey } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionHead, Surface } from "@/components/common/section";
+import { heldTokens } from "./home-stats-model";
 import { WidgetEmpty, WidgetLink } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
-import { useAnalytics } from "@/hooks/use-analytics";
+import { usePortfolio } from "@/hooks/use-portfolio";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 
 const SHOWN = 8;
 
-interface Slice {
-  chain: ChainKey;
-  token: string;
-  symbol: string;
-  value: number;
-}
-
 /** What the portfolio is made of, as shares only: no amounts, so the point stays steady accumulation. */
 export function HoldingsMix() {
   const t = useT();
-  const analytics = useAnalytics("30d", true);
+  const portfolio = usePortfolio({});
 
-  const { slices, total } = useMemo(() => {
-    const byToken = new Map<string, Slice>();
-    for (const s of analytics.data?.strategies ?? []) {
-      // Real and test trades are never added up.
-      if (s.mode !== analytics.data?.totals.mode) continue;
-      for (const h of s.holdings) {
-        if (!h.valueUsd || h.valueUsd <= 0) continue;
-        const chain = h.chain ?? s.chain;
-        const key = `${chain}:${h.token}`;
-        const prev = byToken.get(key);
-        byToken.set(key, { chain, token: h.token, symbol: h.symbol ?? "?", value: (prev?.value ?? 0) + h.valueUsd });
-      }
-    }
-    const list = [...byToken.values()].sort((a, b) => b.value - a.value);
-    return { slices: list, total: list.reduce((n, m) => n + m.value, 0) };
-  }, [analytics.data]);
+  const slices = useMemo(() => (portfolio.data ? heldTokens(portfolio.data) : []), [portfolio.data]);
+  const total = slices.reduce((n, m) => n + m.value, 0);
 
   const shown = slices.slice(0, SHOWN);
   const rest = slices.slice(SHOWN).reduce((n, m) => n + m.value, 0);
@@ -47,14 +26,14 @@ export function HoldingsMix() {
   return (
     <section aria-labelledby="home-mix" className="@container flex min-w-0 flex-col gap-4">
       <SectionHead id="home-mix" title={t("home.pulse.mix")} action={<WidgetLink to="/portfolio">{t("nav.portfolio")}</WidgetLink>} />
-      {analytics.isPending ? (
+      {portfolio.isPending ? (
         <Surface className="flex flex-col gap-4 p-6" role="status" aria-label={t("home.holdings.loading")}>
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-6" />
           ))}
         </Surface>
-      ) : analytics.isError ? (
-        <ErrorState error={analytics.error} onRetry={() => void analytics.refetch()} className="rounded-3xl" />
+      ) : portfolio.isError ? (
+        <ErrorState error={portfolio.error} onRetry={() => void portfolio.refetch()} className="rounded-3xl" />
       ) : slices.length === 0 || total <= 0 ? (
         <WidgetEmpty icon={PieChartIcon} title={t("home.summary.holdingsEmpty")} />
       ) : (

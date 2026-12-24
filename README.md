@@ -79,7 +79,7 @@ flowchart LR
     mon --> pot[(Strategy pot)]
     pot --> sch["Scheduler<br>due, fee share OK<br>→ batch of buys"]
     sch --> lim["Gas reserve,<br>balance,<br>USD limits"]
-    lim --> quo["DEX quote:<br>independent price<br>(Jupiter only),<br>price impact,<br>stock rules,<br>liquidity"]
+    lim --> quo["DEX quote:<br>independent price,<br>price impact,<br>stock rules,<br>liquidity"]
     quo --> fee[Fee check]
     fee --> del{"Can the swap<br>pay B directly?"}
     del -- "yes, or buy<br>then send" --> mode{Paper or live?}
@@ -94,11 +94,11 @@ flowchart LR
     del -. "no: wait<br>in the pot" .-> pot
 ```
 
-When a check holds a buy back (no gas for fees, price impact, the independent price check, stock market rules, a fee
-above the limit, no direct route under *Straight from the swap*), its money goes back to the strategy's pot and the
-strategy pauses before it tries again. A buy that fails outright (the simulation reverts or falls below `minOut`,
-liquidity is under the minimum, a daily cap is spent) is marked failed or skipped; its money stays on A, and a failed
-buy can be retried in *Activity*. Paper mode is the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+When a check holds a buy back, its money goes back to the strategy's pot. A reason of the token (price impact, the independent price
+check, stock market rules, liquidity under the minimum, a swap that keeps failing in simulation) sets that token aside for a while and
+the rest of the basket goes on; a reason of the strategy (no gas for fees, a fee above the limit, no direct route under *Straight from
+the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself; a failed manual buy or transfer can be retried in
+*Activity*. Paper mode is the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Screenshots
 
@@ -251,6 +251,9 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_EVENT_RETENTION_DAYS` / `DIVERSIFY_EVENT_MAX_ROWS` | `30` / `50000` | Event log retention; audit entries are trimmed only by the row cap. |
 | `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |
 | `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
+| `DIVERSIFY_UNISWAP_API_KEY` / `DIVERSIFY_KYBER_API_KEY` | unset | Optional keys for quotes on Ethereum and BNB Chain; buying there is a switch in *Settings* ([docs/PROVIDERS.md](docs/PROVIDERS.md)). |
+| `DIVERSIFY_RELAY_API_KEY` | unset | Transfers of USDT/USDC between a strategy's own chains. Optional until 2027-02-23. |
+| `DIVERSIFY_PYTH_API_KEY` / `DIVERSIFY_PYTH_URL` | unset | A second reference price for tokenized stocks. |
 | `DIVERSIFY_SEC_CONTACT` | unset | The contact SEC EDGAR asks for, sent to it as the User-Agent. Unset: companies' market caps are off ([docs/MARKET_DATA.md](docs/MARKET_DATA.md)). |
 | `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |
 | `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |

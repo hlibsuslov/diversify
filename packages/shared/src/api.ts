@@ -1211,6 +1211,7 @@ export const Deposit = z.object({
   blockNumber: z.string(),
   status: DepositStatus,
   usdValue: Usd,
+  /** No real money behind it: a test deposit, or any deposit on the simulator chain. */
   simulated: z.boolean(),
   detectedAt: Iso,
   /**

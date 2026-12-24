@@ -104,6 +104,12 @@ export { createToolContext, type Tool, type ToolContext } from "./toolkit.ts";
 export { ToolError } from "./toolkit.ts";
 
 /** Read-only inspection tools plus the control-scope safety tools. */
+/** What the pot waits for, and each wallet that can't pay network fees. */
+function potLines(r: StrategyReadiness): string[] {
+  const pot = `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`;
+  return [pot, ...(r.needsGas ?? []).map((n) => `needs_gas: ${n.message}. Next: ${n.nextAction}`)];
+}
+
 /** What it takes to buy the whole basket in one batch (readiness basketMinimum). */
 function minimumText(m: NonNullable<StrategyReadiness["basketMinimum"]>): string {
   if (m.depositUsd === null || m.batchUsd === null) return `Minimum for the whole basket: unknown (${untrusted(m.note ?? "no fee estimate", 200)})`;
@@ -528,7 +534,7 @@ function readTools(): Tool[] {
       name: "get_strategy_readiness",
       title: "Readiness of each basket token",
       description:
-        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating (including a buy too small for the price check, with the size that passes), awaiting_session (a stock outside its policy's session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again and, where known, the premium found against the limit. For a basket with stocks, stockWindow says when the strategy's pricing policy lets the next stock buy run (now, checked against the share price or at the DEX price, or the first minute it may). Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
+        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating (including a buy too small for the price check, with the size that passes), awaiting_session (a stock outside its policy's session), low_liquidity, needs_native (the wallet needs the chain's coin, for network fees or for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again and, where known, the premium found against the limit. For a basket with stocks, stockWindow says when the strategy's pricing policy lets the next stock buy run (now, checked against the share price or at the DEX price, or the first minute it may). Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api }) {
@@ -566,7 +572,7 @@ function readTools(): Tool[] {
         );
         return {
           text: [
-            `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
+            ...potLines(r),
             ...(r.stockWindow ? [stockWindowText(r.stockWindow)] : []),
             ...(r.basketMinimum ? [minimumText(r.basketMinimum)] : []),
             ...funds,
