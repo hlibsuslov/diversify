@@ -9,6 +9,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (strategies)
+
+- A strategy can buy on several weekdays and at several times a day, every Nth day or week, on days of the month, and in a time zone with its
+  daylight saving ([ADR 0021](docs/adr/0021-flexible-schedules.md)). The panel has it behind "More days, times or a time zone", MCP and the
+  command line as `schedule.mode: "calendar"`. Schedules saved before run and read back as they did. An older MCP server or command line can't
+  read a strategy with a calendar: update it too.
+- The next run is shown while the schedule is edited, by your clock and by the schedule's. API: `state.nextRuns`, the next five times.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,

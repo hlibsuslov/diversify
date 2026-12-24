@@ -100,6 +100,9 @@ flowchart LR
   strategy's pot (`planDeposit`) and moves the cursor.
 - **Scheduler.** Every 5 seconds, per strategy: it checks the schedule and the pot, splits the pot over the active
   basket and, in one transaction, consumes the credits and inserts the batch with one `pending` buy per leg.
+- **Schedule** (`packages/shared/src/schedule.ts`, [ADR 0021](adr/0021-flexible-schedules.md)). On each deposit, at a pot size, or on a clock:
+  `interval` (hourly, daily or weekly in UTC) or `calendar` (several days and times, every Nth day or week, days of the month, a time zone).
+  It decides only when a pot is spent. `nextRunAfter` counts from the lane's last batch, so any number of missed runs is one buy.
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
   tracks it. A wallet with a transaction a node may hold (sent, or a send tried) starts nothing else until it settles,
