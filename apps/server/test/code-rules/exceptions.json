@@ -14,7 +14,7 @@
     "notify/telegram.ts withSecret": 1
   },
   "complexity": {
-    "apps/mcp/src/cli/args.ts parseArgs": 109,
+    "apps/mcp/src/cli/args.ts parseArgs": 98,
     "apps/mcp/src/cli/completion.ts complete": 37,
     "apps/mcp/src/cli/live.ts #readOnce(): Promise<void> {": 31,
     "apps/mcp/src/cli/perform.ts perform": 34,

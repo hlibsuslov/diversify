@@ -149,6 +149,33 @@ function parseJson(text: string, what: string): unknown {
   }
 }
 
+/** A list with what one more option names: `a,b`, JSON, or null where the field takes it. */
+async function listWith(
+  field: Field,
+  typed: string,
+  before: unknown[] | null | undefined,
+  load: (value: string, what: string) => Promise<string>,
+): Promise<unknown[] | null> {
+  const none = typed === "null" && field.types.has("null");
+  if (before === null || (none && before)) throw usageError(`${field.option} is null or a list, not both.`);
+  if (none) return null;
+  const raw = await load(typed, field.option);
+  const entries = field.entries!;
+  if (raw.trimStart().startsWith("[")) return [...(before ?? []), ...(parseJson(raw, field.option) as unknown[])];
+  // "Yes, enable it" is one text, not two: guessing would send something else than what was typed.
+  if (entries.has("string") && /,\s*[^\s,]/.test(raw) && /,[ \t]/.test(raw)) {
+    throw usageError(
+      `${field.option}: a comma followed by a space can be a separator or part of a text.`,
+      `Write a list as a,b or as JSON: ${field.option} '["Yes, do it","No"]'.`,
+    );
+  }
+  const words = raw
+    .split(/[,\n]/)
+    .map((w) => w.trim())
+    .filter((w) => w !== "");
+  return [...(before ?? []), ...words.map((w) => plain(w, entries))];
+}
+
 export interface ParsedArgs {
   flags: GlobalFlags;
   args: Record<string, unknown>;
@@ -288,29 +315,7 @@ export async function parseArgs(
           i++;
         } else args[field.name] = true;
       } else if (list) {
-        const typed = value();
-        if (args[field.name] === null || (typed === "null" && field.types.has("null") && args[field.name] !== undefined))
-          throw usageError(`${field.option} is null or a list, not both.`);
-        if (typed === "null" && field.types.has("null")) {
-          args[field.name] = null;
-          continue;
-        }
-        const raw = await load(typed, field.option);
-        // "Yes, enable it" is one text, not two: guessing would send something else than what was typed.
-        if (field.entries!.has("string") && !raw.trimStart().startsWith("[") && /,\s*[^\s,]/.test(raw) && /,[ \t]/.test(raw)) {
-          throw usageError(
-            `${field.option}: a comma followed by a space can be a separator or part of a text.`,
-            `Write a list as a,b or as JSON: ${field.option} '["Yes, do it","No"]'.`,
-          );
-        }
-        const parsed = raw.trimStart().startsWith("[")
-          ? parseJson(raw, field.option)
-          : raw
-              .split(/[,\n]/)
-              .map((s) => s.trim())
-              .filter((s) => s !== "")
-              .map((s) => plain(s, field.entries!));
-        args[field.name] = [...((args[field.name] as unknown[] | undefined) ?? []), ...(Array.isArray(parsed) ? parsed : [parsed])];
+        args[field.name] = await listWith(field, value(), args[field.name] as unknown[] | null | undefined, load);
       } else if (isStructured(field)) {
         const raw = value();
         // A field that also takes a plain word ("auto") keeps it as it is.
