@@ -1,6 +1,7 @@
-import { CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@diversify/shared";
+import { type CalendarSchedule, CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@diversify/shared";
 import { formatPct, formatUsd, formatUsdWhole } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
+import { zoneCity } from "./time-zones";
 
 /** Index = JS weekday (0 is Sunday); the ids select the weekday messages. */
 export const WEEKDAY_IDS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
@@ -13,11 +14,35 @@ export function intervalPhrase(every: "hour" | "day" | "week", atUtc: string, we
   return id ? tNow(`strategies.schedule.weekly.${id}`, { time: atUtc }) : tNow("strategies.schedule.weeklyUnknown", { time: atUtc });
 }
 
+/** Weeks start on Monday. */
+export const fromMonday = (days: readonly number[]): number[] => [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+
+/** "Every day", "Mon, Thu", "Mon, Thu every 2 weeks", "Monthly: 1, 15, last day". */
+function calendarDays(s: CalendarSchedule): string {
+  const n = s.everyN ?? 1;
+  if (s.every === "day") return n === 1 ? tNow("strategies.calendar.daily") : tNow.plural("strategies.calendar.everyDays", n);
+  if (s.every === "month") {
+    const days = [...(s.monthDays ?? [])].sort((a, b) => a - b).map((d) => (d === 31 ? tNow("strategies.calendar.lastDay") : String(d)));
+    return tNow("strategies.calendar.monthly", { days: days.join(", ") || "?" });
+  }
+  const days = fromMonday(s.weekdays ?? []).map((d) => tNow(`strategies.weekdayShort.${WEEKDAY_IDS[d]!}`));
+  const listed = days.join(", ") || "?";
+  return n === 1 ? listed : tNow.plural("strategies.calendar.everyWeeks", n, { days: listed });
+}
+
+/** The days, then the times and their zone; more than `most` times are only counted. */
+function calendarPhrase(s: CalendarSchedule, most: number): string {
+  const days = calendarDays(s);
+  if (s.times.length > most) return tNow.plural("strategies.calendar.manyTimes", s.times.length, { days });
+  return tNow("strategies.calendar.phrase", { days, times: [...s.times].sort().join(", ") || "?", zone: zoneCity(s.timeZone) });
+}
+
 /** The schedule as a short phrase. */
 export function scheduleWords(s: Schedule, perChain = false): string {
   if (s.mode === "per_deposit") return tNow("strategies.schedule.perDeposit");
   if (s.mode === "threshold")
     return tNow(perChain ? "strategies.schedule.thresholdPerChain" : "strategies.schedule.threshold", { amount: formatUsd(s.minBatchUsd) });
+  if (s.mode === "calendar") return calendarPhrase(s, 6);
   return intervalPhrase(s.every, s.atUtc, s.weekday);
 }
 
@@ -26,6 +51,7 @@ export function scheduleBrief(s: Schedule): string {
   if (s.mode === "per_deposit") return tNow("strategies.brief.eachDeposit");
   if (s.mode === "threshold")
     return tNow("strategies.brief.atAmount", { amount: Number.isInteger(s.minBatchUsd) ? formatUsdWhole(s.minBatchUsd) : formatUsd(s.minBatchUsd) });
+  if (s.mode === "calendar") return calendarPhrase(s, 2);
   if (s.every === "hour") return tNow("strategies.brief.everyHour");
   if (s.every === "day") return tNow("strategies.brief.dailyAt", { time: s.atUtc });
   const id = WEEKDAY_IDS[s.weekday];

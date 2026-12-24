@@ -65,7 +65,7 @@ import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
-import { cancelRevokedSend, sendKeyRevoked, startedByKey } from "./key-sends.ts";
+import { cancelRevokedSend, sendKeyEnded, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
 import { nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
@@ -892,13 +892,14 @@ export class Executor {
     return e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup" || startedByKey(this.store, e);
   }
 
-  /** A send whose API key was revoked: before anything (more) of it is signed it is cancelled, its money stays on the wallet. True when so. */
+  /** A send that its API key may no longer make: cancelled before anything (more) of it is signed, its money stays on the wallet. True when so. */
   private keyRevoked(e: ExecutionRow): boolean {
-    if (!sendKeyRevoked(this.store, e)) return false;
-    const row = cancelRevokedSend(this.store, e.id, PRE_SIGN);
+    const why = sendKeyEnded(this.store, e);
+    if (!why) return false;
+    const row = cancelRevokedSend(this.store, e.id, PRE_SIGN, why);
     if (row) {
       this.bus.publish({ type: "execution", execution: publicExecution(row) });
-      this.bus.log("warn", "executor.key-revoked", "Not signed: the API key that asked for it was revoked", { executionId: e.id });
+      this.bus.log("warn", "executor.key-revoked", `Not signed: ${why}`, { executionId: e.id });
     }
     return true;
   }
@@ -2340,7 +2341,7 @@ export class Executor {
     if (!first?.toAddress || !wallet?.secret || !wallet.enabled || !driver?.buildSweep) return this.release(planned, null, true);
     if (!this.vault.unlocked) throw new VaultLockedError();
     const to = first.toAddress;
-    const barred = planned.filter((e) => !this.recipientAllowed(e) || sendKeyRevoked(this.store, e));
+    const barred = planned.filter((e) => !this.recipientAllowed(e) || sendKeyEnded(this.store, e));
     if (barred.length > 0) this.release(barred, null, true);
     let rows = planned
       .filter((e) => !barred.includes(e))
@@ -2402,7 +2403,7 @@ export class Executor {
     }
     // The last looks a single forward gets, for each of them.
     if (rows.some((e) => this.store.getExecution(e.id)?.status !== "simulated" || this.emergencyStopped(e))) return this.release(rows, null, false);
-    if (rows.some((e) => !this.recipientAllowed(e) || sendKeyRevoked(this.store, e))) return this.release(rows, null, true);
+    if (rows.some((e) => !this.recipientAllowed(e) || sendKeyEnded(this.store, e))) return this.release(rows, null, true);
     const signed = await this.timed(first.id, "sign", () =>
       this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) =>
         driver.sign(tx, key, { feeLevel, beforeSign: () => rows.forEach((e) => this.lastLook(e.id)) }),

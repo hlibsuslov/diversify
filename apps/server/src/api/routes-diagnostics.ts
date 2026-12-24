@@ -12,7 +12,8 @@ import {
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { strategyReadiness, waitingGroups } from "../engine/asset-readiness.ts";
+import { strategyReadiness, waitingGroups, withoutFeeCoin } from "../engine/asset-readiness.ts";
+import { missingFeeCoin } from "../engine/fee-coin.ts";
 import { laneViews } from "../engine/lanes.ts";
 import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -28,8 +29,8 @@ import { HttpError, requireOwner, type ZodApi } from "./request.ts";
  */
 export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchPlan | string): Promise<StrategyReadiness> {
   const coverage = app.catalog.references.coverage();
-  const one = async (v: StrategyRow, plan?: BatchPlan | string) =>
-    strategyReadiness(
+  const one = async (v: StrategyRow, plan?: BatchPlan | string) => {
+    const read = strategyReadiness(
       app.store,
       app.executor.health,
       v,
@@ -37,6 +38,10 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
       await app.scheduler.tokenMinimums(v).catch(() => null),
       coverage,
     );
+    // A batch that could be planned still waits out the pause after a round that got nowhere.
+    const potReason = read.potReason ?? app.scheduler.cooldown(v)?.reason ?? null;
+    return withoutFeeCoin({ ...read, potReason }, await missingFeeCoin(app.store, app.chains, v));
+  };
   const views = laneViews(app.store, s);
   if (views.length === 0) return one(s, primaryPlan);
 
@@ -44,12 +49,9 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
   for (const [i, v] of views.entries()) parts.push(await one(v, i === 0 ? primaryPlan : undefined));
   const [first] = parts;
   if (!first) return one(s, primaryPlan);
-  const funds = new Map<string, { asset: string; available: bigint; reserved: bigint }>();
-  for (const f of parts.flatMap((p) => p.funds)) {
-    const cur = funds.get(f.asset) ?? { asset: f.asset, available: 0n, reserved: 0n };
-    funds.set(f.asset, { asset: f.asset, available: cur.available + BigInt(f.available), reserved: cur.reserved + BigInt(f.reserved) });
-  }
-  const assets = parts.flatMap((p) => p.assets);
+  // Each lane's part keeps its chain: the same asset string ("native") is another coin there.
+  const funds = parts.flatMap((p, i) => p.funds.map((f) => ({ chain: views[i]!.chain, ...f })));
+  const assets = parts.flatMap((p, i) => p.assets.map((a) => ({ ...a, chain: views[i]!.chain })));
   // A pot waits as a whole only when every lane waits.
   const reasons = parts.map((p, i) => (p.potReason === null ? null : i === 0 ? p.potReason : `${views[i]?.chain}: ${p.potReason}`));
   // A lane's batch is its share of a deposit: the deposit that makes every lane buy is the largest of them.
@@ -65,9 +67,10 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
   const known = minimums.every((m) => m.batchUsd !== null && m.depositUsd !== null);
   return {
     ...first,
+    ...(parts.some((p) => p.needsGas) ? { needsGas: parts.flatMap((p) => p.needsGas ?? []) } : {}),
     strategyId: s.id,
     potReason: reasons.every((r) => r !== null) ? reasons.join("; ") : null,
-    funds: [...funds.values()].map((f) => ({ asset: f.asset, available: f.available.toString(), reserved: f.reserved.toString() })),
+    funds,
     assets,
     groups: waitingGroups(assets),
     ...(minimums.length

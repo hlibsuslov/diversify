@@ -15,6 +15,8 @@ export interface Choice {
   also?: Record<string, unknown>;
   /** What the owner should read before agreeing. */
   detail?: string;
+  /** An amount typed in whole units and already in base units here: nothing may convert it again. */
+  converted?: boolean;
 }
 export type Load = (api: DiversifyClient, args: Record<string, unknown>) => Promise<Choice[]>;
 
@@ -202,6 +204,11 @@ const providers = list(
   (p) => p.label,
   (p) => (p.source === "none" ? "not set" : `set in ${String(p.source)}`),
 );
+const apiKeys = list(
+  "/api/api-keys",
+  (k) => k.name,
+  (k) => k.scope,
+);
 /** What `id` means to each command; test/cli-ui.test.ts fails for one that is missing. */
 const IDS: Record<string, Load> = {
   delete_passkey: list(
@@ -226,11 +233,8 @@ const IDS: Record<string, Load> = {
   resume_bridge: bridges,
   requote_bridge: bridges,
   resolve_bridge: bridges,
-  revoke_api_key: list(
-    "/api/api-keys",
-    (k) => k.name,
-    (k) => k.scope,
-  ),
+  revoke_api_key: apiKeys,
+  set_key_bounds: apiKeys,
   end_session: list(
     "/api/auth/sessions",
     (s) => s.userAgent ?? "unknown browser",

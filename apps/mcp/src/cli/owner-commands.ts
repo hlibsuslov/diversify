@@ -9,6 +9,7 @@ import {
   ChainKey,
   CrossChainSettingsPatch,
   DexId,
+  KeyBoundsInput,
   LIVE_CONFIRM_PHRASE,
   PricingPolicyApply,
   RepairRequest,
@@ -73,7 +74,11 @@ export interface OwnerExtras {
   /** The request as it would go out, without its secrets. */
   preview: (args: Record<string, unknown>, ctx: ToolContext) => Promise<Request>;
 }
-export type Command = Tool & { owner?: OwnerExtras };
+export type Command = Tool & {
+  owner?: OwnerExtras;
+  /** For a command whose answer is itself a yes or a no (plan, check): the exit code that says it. */
+  exit?: (data: Record<string, unknown>) => number;
+};
 
 export interface Request {
   method: Method;
@@ -215,6 +220,18 @@ const newPassword = secret("The new master password, 12 characters or more.", 12
 const walletLabel = z.string().min(1).max(64).describe("The wallet's name.");
 const chain = ChainKey.describe("Network.");
 const key = z.string().min(8).max(100).optional().describe("Repeating the call with the same key returns the first result instead of doing it twice.");
+
+/** The bounds of one key (ADR 0020). */
+const bounds = {
+  strategies: KeyBoundsInput.shape.strategies.describe(
+    "Ids of the only strategies it may change, fund or run; one it creates joins them. []: only those it creates.",
+  ),
+  dailyBuyUsd: KeyBoundsInput.shape.dailyBuyUsd.describe(
+    "Its own limit for buying, USD in any 24 hours, under the one all keys share. Scheduled buys of its strategies are not counted.",
+  ),
+  dailySendUsd: KeyBoundsInput.shape.dailySendUsd.describe("Its own limit for sends, USD in any 24 hours."),
+  expiresAt: KeyBoundsInput.shape.expiresAt.describe("When it ends, as 2027-03-01T00:00:00Z."),
+};
 
 /** Amount in human units with the asset's own decimals, as the MCP tools read it. */
 async function baseUnits(
@@ -634,16 +651,28 @@ export function ownerCommands(): Command[] {
     command({
       name: "create_api_key",
       title: "Create an API key",
-      about: "Create an API key. It is shown once. A full key needs the master password.",
+      about: "Create an API key, with bounds of its own if you give any. It is shown once. A full key needs the master password.",
       route: "POST /api/api-keys",
       input: {
         name: ApiKeyCreate.shape.name.describe("What it is for."),
         scope: ApiKeyCreate.shape.scope.describe("What it may do."),
+        ...bounds,
         password: passwordIfAsked,
       },
+      body: ({ name, scope, password, ...own }) => ({ name, scope, password, ...(Object.keys(own).length > 0 && { bounds: own }) }),
       secrets: ["password"],
       needs: (a) => (a.scope === "full" ? ["password"] : []),
       reveals: true,
+    }),
+    command({
+      name: "set_key_bounds",
+      title: "Bounds of one API key",
+      about: "Change what one API key is held to. What you leave out stays; null takes a bound off. Widening a full key needs the master password.",
+      route: "PATCH /api/api-keys/:id",
+      input: { id: idField("API key"), ...bounds, password: passwordIfAsked },
+      secrets: ["password"],
+      body: ({ id: _, password, ...own }) => ({ bounds: own, password }),
+      done: "Saved.",
     }),
     command({ name: "revoke_api_key", title: "Revoke an API key", route: "DELETE /api/api-keys/:id", input: { id: idField("API key") }, done: "Revoked." }),
     command({

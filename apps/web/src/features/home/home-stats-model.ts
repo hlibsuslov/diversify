@@ -1,4 +1,4 @@
-import type { Analytics, Deposit, Strategy } from "@diversify/shared";
+import type { Analytics, ChainKey, Deposit, Portfolio, Strategy } from "@diversify/shared";
 import { dash, formatUsd } from "@/lib/format";
 import { getLocale, INTL_TAG } from "@/lib/i18n";
 
@@ -148,4 +148,28 @@ export function soonestBuy(list: readonly StrategyLike[]): string | null {
     const at = s.enabled ? s.state.nextRunAt : null;
     return at && (soonest === null || at < soonest) ? at : soonest;
   }, null);
+}
+
+export interface HeldToken {
+  chain: ChainKey;
+  token: string;
+  symbol: string;
+  value: number;
+}
+
+/**
+ * What is held of each token, the most valuable first: every buy since the beginning, on the chain it was made on, whichever
+ * strategy (or hand) made it. From the portfolio, so Home and its page can't tell two stories.
+ */
+export function heldTokens(p: Pick<Portfolio, "assets" | "positions">): HeldToken[] {
+  const symbols = new Map<string, string>(p.assets.flatMap((a) => a.tokens.map((t) => [`${t.chain}:${t.address}`, t.symbol] as const)));
+  const names = new Map(p.assets.map((a) => [a.id, a.symbol]));
+  const held = new Map<string, HeldToken>();
+  for (const { assetId, chain, address, valueUsd } of p.positions) {
+    if (valueUsd <= 0) continue;
+    const key = `${chain}:${address}`;
+    const before = held.get(key)?.value ?? 0;
+    held.set(key, { chain, token: address, symbol: symbols.get(key) ?? names.get(assetId) ?? "?", value: before + valueUsd });
+  }
+  return [...held.values()].sort((a, b) => b.value - a.value);
 }

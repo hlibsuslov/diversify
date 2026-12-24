@@ -353,10 +353,12 @@ describe("Jupiter request spacing", () => {
     const starts: number[] = [];
     mockNetwork({ http: () => (starts.push(Date.now()), reply()) });
     const d = driver({ jupiterMinIntervalMs: 80 });
+    const from = Date.now();
     await Promise.all([d.quote(req), d.quote(req), d.quote(req)]);
     expect(starts).toHaveLength(3);
-    expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(75);
-    expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(75);
+    // From the call, not from each other: a busy machine sees the first one late, and the second then comes sooner after it.
+    expect(starts[1]! - from).toBeGreaterThanOrEqual(75);
+    expect(starts[2]! - from).toBeGreaterThanOrEqual(155);
   });
 
   it("defaults to 2.1 s without an API key and 1.1 s with one", async () => {

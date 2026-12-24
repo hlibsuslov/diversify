@@ -9,6 +9,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     pool: "forks",
+    setupFiles: ["./test/no-network.setup.ts"],
     // Used by `pnpm test:coverage` (CI); `pnpm test` runs without coverage.
     coverage: {
       provider: "v8",

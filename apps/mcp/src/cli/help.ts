@@ -36,6 +36,10 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
   diversify completion                       Tab for commands, options and names in bash, zsh, fish
   diversify guide                            how an AI agent works with it (--skill: as a skill file)
 
+  diversify check                            whether anything needs attention, for cron and agents (exit code 0 or 1)
+  diversify export-setup > setup.json        baskets and strategies as a file to edit
+  diversify plan setup.json                  what the file would change (apply makes the changes)
+
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
@@ -45,15 +49,17 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
 Options for every command:
   --json        the full result as JSON on stdout
   --pick A,B.C  only these fields of the result, as JSON
+  --csv, --ids  a list as a table for a spreadsheet, or only its ids
   --wait        follow the buy or the send the command starts to its end (--timeout 10m)
   --out FILE    save the result as JSON to a new file only you can read
   --args JSON   all arguments as one JSON object (or @file, or - for stdin)
   --dry-run     show the request and what would change; send nothing
+  --profile P   the sign-in saved as P (diversify login --profile P), or DIVERSIFY_PROFILE
   --yes, -y     consent to a change without being asked
   --no-input    never ask, even in a terminal
 
 DIVERSIFY_API_KEY, when set, is used instead of the sign-in, with DIVERSIFY_URL for the engine's address.
-Exit codes: 0 done, 1 refused or failed, 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 5 accepted and still going, 75 try later.
+Exit codes: 0 done, 1 refused or failed (plan: there are changes; check: something needs attention), 2 wrong call, 3 needs the owner's consent, 4 not signed in or not allowed, 5 accepted and still going, 75 try later.
 `;
 
 export function commandHelp(tool: Command, full: boolean): string {

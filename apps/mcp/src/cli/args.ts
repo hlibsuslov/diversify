@@ -14,6 +14,10 @@ export interface GlobalFlags {
   full: boolean;
   /** Follow what the command started until it is over. */
   wait: boolean;
+  /** A list as a table for a spreadsheet. */
+  csv: boolean;
+  /** Only the ids of a list, a line each. */
+  ids: boolean;
   /** How long to follow it, as typed. */
   timeout: string | null;
   /** Only these fields of the result, as JSON. */
@@ -31,8 +35,10 @@ const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out" | "timeout" | "pi
   "-h": "help",
   "--full": "full",
   "--wait": "wait",
+  "--csv": "csv",
+  "--ids": "ids",
 };
-export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout"];
+export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout", "--profile"];
 
 export const noFlags = (): GlobalFlags => ({
   json: false,
@@ -42,6 +48,8 @@ export const noFlags = (): GlobalFlags => ({
   help: false,
   full: false,
   wait: false,
+  csv: false,
+  ids: false,
   timeout: null,
   pick: null,
   out: null,
@@ -85,6 +93,12 @@ function typesOf(s: JsonSchema): Set<string> {
   return out;
 }
 
+/** What an entry of a list is, also of one that may be null. */
+function itemsOf(s: JsonSchema): JsonSchema | undefined {
+  const some = (s.anyOf ?? []).filter((x) => x.type !== "null");
+  return s.items ?? (some.length === 1 ? some[0]!.items : undefined);
+}
+
 function wordsOf(s: JsonSchema): string[] {
   return [...(s.enum ?? []), ...(s.const === undefined ? [] : [s.const]), ...(s.anyOf ?? s.oneOf ?? []).flatMap(wordsOf)].filter(
     (v): v is string => typeof v === "string",
@@ -99,7 +113,8 @@ export function fieldsOf(shape: Shape): readonly Field[] {
   const fields = Object.entries(shape).map(([name, schema]) => {
     const json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as JsonSchema;
     const types = typesOf(json);
-    const entries = json.items ? typesOf(json.items) : null;
+    const items = itemsOf(json);
+    const entries = items ? typesOf(items) : null;
     return {
       name,
       option: `--${optionOf(name)}`,
@@ -274,6 +289,12 @@ export async function parseArgs(
         } else args[field.name] = true;
       } else if (list) {
         const typed = value();
+        if (args[field.name] === null || (typed === "null" && field.types.has("null") && args[field.name] !== undefined))
+          throw usageError(`${field.option} is null or a list, not both.`);
+        if (typed === "null" && field.types.has("null")) {
+          args[field.name] = null;
+          continue;
+        }
         const raw = await load(typed, field.option);
         // "Yes, enable it" is one text, not two: guessing would send something else than what was typed.
         if (field.entries!.has("string") && !raw.trimStart().startsWith("[") && /,\s*[^\s,]/.test(raw) && /,[ \t]/.test(raw)) {
@@ -379,4 +400,19 @@ export function checkArgs(args: Record<string, unknown>, shape: Shape): void {
     return head !== undefined && rest.length === 0 && args[String(head)] === undefined ? `${where} is required` : `${where}: ${issue.message}`;
   });
   throw usageError(lines.join("; "));
+}
+
+/** `--profile name` anywhere on the line; the last one counts, over DIVERSIFY_PROFILE. */
+export function takeProfile(argv: readonly string[]): { words: string[]; profile: string | null } {
+  const words: string[] = [];
+  let profile: string | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (word === "--profile" || word.startsWith("--profile=")) {
+      const name = word === "--profile" ? argv[++i] : word.slice("--profile=".length);
+      if (!name || name.startsWith("-")) throw usageError("--profile needs a name.", "diversify profiles lists them.");
+      profile = name;
+    } else words.push(word);
+  }
+  return { words, profile };
 }

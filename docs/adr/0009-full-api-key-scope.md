@@ -5,6 +5,7 @@
 - Amends: ADR 0006 point on API keys (a key still never takes committed money; a `full` key may now send free money)
 - Scope: `apps/server/src/api/http.ts`, `routes-send.ts`, `routes-convert.ts`, `engine/key-sends.ts`, `engine/key-buys.ts`, `engine/scheduler.ts`, `engine/executor.ts`
   (emergency stop), `packages/shared/src/send.ts`, `apps/mcp`, the panel's API keys section
+- Extended by: [ADR 0020](0020-bounds-of-one-key.md) (bounds of one key, under the shared limits)
 - Decided by the owner, 2026-12-21; the limit for buying (point 9) 2026-12-22
 
 ## Context

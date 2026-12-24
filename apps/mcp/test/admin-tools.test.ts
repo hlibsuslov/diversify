@@ -1,7 +1,21 @@
-import { CHAIN_STABLES, defaultSources } from "@diversify/shared";
+import { CHAIN_STABLES, defaultSources, Strategy } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
+import { scheduleText } from "../src/format.ts";
 import { createToolContext } from "../src/tools.ts";
-import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";
+import {
+  USDC,
+  WETH,
+  basketFixture,
+  executionFixture,
+  fakeApi,
+  noted,
+  overviewFixture,
+  strategyFixture,
+  textOf,
+  tokenFixture,
+  tool,
+  walletFixture,
+} from "./helpers.ts";
 
 const items = [
   { token: USDC, weightBps: 6000 },
@@ -102,7 +116,6 @@ describe("strategies", () => {
       schedule: { mode: "per_deposit" },
       maxFeePct: 2,
       feeLevel: "economy",
-      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2 },
       destination: { mode: "hold" },
     });
     expect(textOf(result)).toContain("Strategy created DISABLED [id s1]");
@@ -110,6 +123,9 @@ describe("strategies", () => {
     const body = calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
     expect(body).not.toHaveProperty("catchUpBps");
     expect(body).not.toHaveProperty("rebalance");
+    // Hours nobody named would be taken for a pricing policy, in place of the owner's default (apps/server/test/agent-tools.test.ts).
+    expect(body).not.toHaveProperty("stockRules");
+    expect(body).not.toHaveProperty("pricingPolicy");
   });
 
   it("create_strategy passes the catch-up speed, and the older rebalance, on to the server", async () => {
@@ -141,10 +157,10 @@ describe("strategies", () => {
     expect(calls.filter((c) => c.method === "PUT")[2]?.body).toMatchObject({ catchUpBps: 10_000 });
   });
 
-  it("create_strategy keeps the payment assets it is given and does not look the wallet up", async () => {
+  it("create_strategy keeps the payment assets it is given and looks nothing up before it creates", async () => {
     const { api, calls } = fakeApi({ "POST /api/strategies": { body: strategyFixture() } });
     await tool("create_strategy").call({ ...input, triggerAssets: ["*", "native"] }, createToolContext(api));
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/strategies"]);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/strategies", "GET /api/baskets", "GET /api/wallets"]);
     expect(calls[0]?.body).toMatchObject({ triggerAssets: ["*", "native"] });
   });
 
@@ -209,6 +225,46 @@ describe("strategies", () => {
     expect(textOf(result)).toContain("Strategy updated (ENABLED).");
   });
 
+  it("a schedule with weekdays, times and a zone goes through as sent, and the answer says it in words with its next times", async () => {
+    const schedule = {
+      mode: "calendar",
+      every: "week",
+      weekdays: [0, 4, 1],
+      everyN: 2,
+      anchorDate: "2027-01-04",
+      times: ["18:00", "09:00"],
+      timeZone: "Europe/Kyiv",
+    };
+    const saved = strategyFixture();
+    const { api, calls } = fakeApi({
+      "GET /api/wallets": { body: [walletFixture] },
+      "POST /api/strategies": {
+        body: { ...saved, schedule, state: { ...saved.state, nextRunAt: "2999-01-04T07:00:00.000Z", nextRuns: ["2999-01-04T07:00:00.000Z"] } },
+      },
+    });
+    const result = await tool("create_strategy").call({ ...input, schedule }, createToolContext(api));
+    expect(result.isError, textOf(result)).toBeFalsy();
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ schedule });
+    expect(textOf(result)).toContain("buys every 2 weeks on Mon, Thu, Sun at 09:00, 18:00 Europe/Kyiv (counted from 2027-01-04)");
+    expect(textOf(result)).toContain("Next times of the schedule: 2999-01-04T07:00:00.000Z");
+  });
+
+  it("a calendar's field in an interval is refused with where it goes, and nothing is sent", async () => {
+    const { api, calls } = fakeApi({});
+    const result = await tool("create_strategy").call({ ...input, schedule: { mode: "interval", every: "week", weekdays: [1, 4] } }, createToolContext(api));
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('weekdays goes with mode "calendar"');
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    [{ mode: "interval", every: "week", atUtc: "09:00", weekday: 3 }, "buys every Wed at 09:00 UTC"],
+    [{ mode: "calendar", every: "day", times: ["09:00"], timeZone: "UTC" }, "buys every day at 09:00 UTC"],
+    [{ mode: "calendar", every: "month", monthDays: [31, 1], times: ["09:00"], timeZone: "UTC" }, "buys every month on day 1, the last day at 09:00 UTC"],
+  ] as const)("says %o as %s", (schedule, words) => {
+    expect(scheduleText(Strategy.parse(strategyFixture({ schedule })))).toBe(words);
+  });
+
   it.each([
     ["create_strategy", { ...input, enabled: true }],
     ["update_strategy", { strategyId: "s1", maxFeePct: 5, enabled: true }],
@@ -263,6 +319,7 @@ describe("strategies", () => {
       "GET /api/strategies/s1": { body: strategyFixture() },
       "POST /api/strategies/s1/run-now": { body: { executions: 2 } },
       "GET /api/overview": { body: overviewFixture },
+      "GET /api/executions": { body: { items: [executionFixture, { ...executionFixture, id: "e2" }], total: 9 } },
     });
     const ctx = createToolContext(api);
 
@@ -272,7 +329,11 @@ describe("strategies", () => {
     expect(calls).toHaveLength(0);
 
     const ok = await tool("run_strategy_now").call({ strategyId: "s1", confirm: true }, ctx);
-    expect(textOf(ok)).toBe(noted("Strategy «Weekly blue chips»: 2 execution(s) queued. Engine mode: PAPER. Follow them with list_executions."));
+    expect(textOf(ok)).toBe(
+      noted("Strategy «Weekly blue chips»: 2 execution(s) queued. Engine mode: PAPER. Newest: e1, e2. Follow them with list_executions, strategyId s1."),
+    );
+    expect(ok.structuredContent).toMatchObject({ executions: 2, executionIds: ["e1", "e2"] });
+    expect(calls.at(-1)).toMatchObject({ path: "/api/executions", query: { strategyId: "s1", limit: "2" } });
   });
 
   it("run_strategy_now surfaces a kill switch refusal", async () => {

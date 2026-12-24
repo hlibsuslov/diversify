@@ -1,12 +1,12 @@
 # diversify MCP server
 
-A stdio [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, any MCP client) inspect a diversify engine, design baskets and strategies, and use its safety controls.
+A [Model Context Protocol](https://modelcontextprotocol.io) server, over stdio or HTTP, that lets an AI client (Claude Code, Claude Desktop, any MCP client) inspect a diversify engine, design baskets and strategies, and use its safety controls.
 
 It is a thin client of diversify's local HTTP API. It holds no wallet keys, has no database access and no chain access: everything goes through `DIVERSIFY_URL` with an API key, so the engine's own authorisation, limits and audit log apply to every call. The server enforces the key's scope; this package only documents it.
 
 ```mermaid
 flowchart LR
-    agent["AI agent<br>(MCP client)"] -- stdio --> mcp["diversify-mcp<br>holds no keys, no database,<br>no chain access"]
+    agent["AI agent<br>(MCP client)"] -- "stdio, or HTTP<br>with its own key" --> mcp["diversify-mcp<br>holds no keys, no database,<br>no chain access"]
     mcp -- "HTTP + API key" --> api{"diversify API<br>checks the key's scope"}
     api --> read["read: overview, wallets, balances,<br>address book, strategies, tokens,<br>activity, quotes, batch previews"]
     api --> control["control: + strategy on and off,<br>emergency stop"]
@@ -32,7 +32,7 @@ Environment:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DIVERSIFY_API_KEY` | required | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
+| `DIVERSIFY_API_KEY` | required over stdio, not used over HTTP | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
 | `DIVERSIFY_REDUCED_MOTION` | not set | `1`: nothing moves in the `diversify` command. |
 | `DIVERSIFY_URL` | `http://127.0.0.1:8787` | Base URL of the diversify server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
 
@@ -56,12 +56,29 @@ diversify run "Weekly mix" --wait
 diversify edit-basket Tech --name "Big tech" --dry-run
 diversify watch               # buys and sends step by step, as they happen
 diversify stop --reason "strange buys"
+diversify check               # exit code 0 all well, 1 something needs attention: for cron
+diversify deposits --csv > deposits.csv
 diversify commands            # all of them; `diversify help <command>` for one
 ```
 
 A strategy, basket or wallet goes by its name wherever an id is asked for: the whole name, in any case. Two of one name have to go by id, and
 nothing is guessed from a part of a name. Tab completes commands, options and those names. Short names (`run`, `send`, `history`) are for people
 and may change; a script uses the full ones (`run-strategy-now --strategy-id <id>`), the same as the MCP tools.
+
+Every command with its options: [docs/CLI.md](../../docs/CLI.md).
+
+**A setup as a file.** Baskets and strategies can be kept in a file, reviewed and applied again:
+
+```sh
+diversify export-setup --file setup.json   # by name, without ids, balances or secrets
+diversify plan setup.json                  # what would change: exit code 0 nothing, 1 something, 2 the file is wrong
+diversify apply setup.json                 # exactly that, step by step; run it again after a failure and it finishes
+```
+
+What the file does not name is left alone, never deleted. A new strategy is created switched off, and `"enabled": true` switches it on as the last step.
+
+**Several engines, or an agent with a key of its own**: `diversify login --key --profile agent-a`, then `diversify --profile agent-a …` or
+`DIVERSIFY_PROFILE=agent-a`. `diversify profiles` lists them.
 
 In the interactive mode the rest of a line is offered in grey: Tab or → takes it, Enter never does. Levels, percents and sums are set with ← →,
 or typed; a basket's weights are changed together on one screen.
@@ -80,7 +97,13 @@ mkdir -p ~/.claude/skills/diversify && diversify guide --skill > ~/.claude/skill
 
 It takes `--json`, `--pick` for the fields it needs, `watch --jsonl` for a stream of changes and `--wait` for the end of what it started.
 
-### Claude Code
+### Over stdio
+
+The client starts the process itself; the key is in the client's configuration. Use an absolute path. The formats below were read on
+2026-12-24 in the clients' own docs or source through Context7 (Cursor's: a copy of unknown date). Claude Desktop's could not be checked again
+that day. Only Claude Code (2.1.358) was tried with this server: it connects over stdio and over HTTP.
+
+**Claude Code**
 
 ```sh
 claude mcp add diversify \
@@ -91,9 +114,8 @@ claude mcp add diversify \
 
 The default scope stores the key in your private Claude Code config. Do not commit it to a shared `.mcp.json`; if you share one, reference the variable instead (`"DIVERSIFY_API_KEY": "${DIVERSIFY_API_KEY}"`).
 
-### Claude Desktop
-
-Add to `claude_desktop_config.json` (Settings > Developer > Edit Config), using an absolute path:
+**Claude Desktop** (`claude_desktop_config.json`: Settings > Developer > Edit Config), **Cursor** (`mcp.json`) and **Gemini CLI** (`settings.json`)
+take the same block:
 
 ```json
 {
@@ -110,7 +132,86 @@ Add to `claude_desktop_config.json` (Settings > Developer > Edit Config), using 
 }
 ```
 
+**VS Code** (`mcp.json`) names the block `servers` and can ask for the key instead of keeping it in the file:
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "diversify-key", "description": "diversify API key", "password": true }],
+  "servers": {
+    "diversify": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/path/to/diversify/apps/mcp/src/main.ts"],
+      "env": { "DIVERSIFY_URL": "http://127.0.0.1:8787", "DIVERSIFY_API_KEY": "${input:diversify-key}" }
+    }
+  }
+}
+```
+
+**Codex CLI** (`config.toml`)
+
+```toml
+[mcp_servers.diversify]
+command = "node"
+args = ["/path/to/diversify/apps/mcp/src/main.ts"]
+env = { DIVERSIFY_URL = "http://127.0.0.1:8787", DIVERSIFY_API_KEY = "<your key>" }
+```
+
 Restart the client. Ask it to run `get_overview` to check the connection.
+
+### Over HTTP
+
+One process for many clients, for those that can't start one. Off unless you start it:
+
+```sh
+DIVERSIFY_URL=http://127.0.0.1:8787 node /path/to/diversify/apps/mcp/src/main.ts --http   # http://127.0.0.1:8788/mcp
+```
+
+**Every request carries its client's own key** as `Authorization: Bearer <key>`. The process has no key: `DIVERSIFY_API_KEY` is not used, and a
+request without a key is refused. There are no sessions, so nothing of one client (tools, key, cache) is ever there for another, and a key revoked
+in the panel stops working at the next request.
+
+| Client | Configuration |
+| --- | --- |
+| Claude Code | `claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"` |
+| Cursor | `"diversify": { "url": "http://127.0.0.1:8788/mcp", "headers": { "Authorization": "Bearer ${env:DIVERSIFY_API_KEY}" } }` in `mcpServers` |
+| VS Code | `"diversify": { "type": "http", "url": "http://127.0.0.1:8788/mcp", "headers": { "Authorization": "Bearer ${input:diversify-key}" } }` in `servers` |
+| Gemini CLI | `"diversify": { "httpUrl": "http://127.0.0.1:8788/mcp", "headers": { "Authorization": "Bearer <your key>" } }` in `mcpServers` |
+| Codex CLI | `[mcp_servers.diversify]` with `url = "http://127.0.0.1:8788/mcp"` and `bearer_token_env_var = "DIVERSIFY_API_KEY"` |
+
+Claude Desktop over HTTP is not verified: use stdio there.
+
+| Flag | Meaning |
+| --- | --- |
+| `--http [host:port]` | Serve HTTP, by default on `127.0.0.1:8788`. |
+| `--allow-remote` | Needed to listen on anything but this machine's loopback. The keys then cross the network in clear text: put TLS in front (a reverse proxy or a private network such as Tailscale). |
+| `--allow-host <name>` | A further name clients may use for this server (repeatable), such as the proxy's. Any other `Host` or a foreign `Origin` is refused, so a web page can't reach the server through a browser. |
+
+Limits: 256 KB per request, 64 calls at once and 16 per key (a batch holds at most 16), 64 open listen streams and 4 per key. A request has
+5 seconds for its header and 10 for all of it. Unfinished ones and idle connections are bounded too, and there the oldest makes room for the
+newest, so slow or silent clients keep nobody out. `emergency_stop` sent by itself takes no place, and is carried out even if its client hangs
+up; any other call whose client is gone before it began is not. Someone who opens connections faster than you can send one can still get in
+the way of a stop here: the panel, `diversify emergency-stop` and Telegram don't go through this server.
+Stopped with SIGTERM or Ctrl+C, it takes no new calls and finishes those under way (up to 2 minutes); a second signal stops it at once.
+
+| Answer | Meaning |
+| --- | --- |
+| `401` | No key, or the engine doesn't know it. |
+| `403` | The `Host` or `Origin` is not allowed: `--allow-host`. |
+| `405`, `404` | Only `POST /mcp` is served. |
+| `400` | Not JSON, a batch of more than 16 requests, or `subscriptions/listen` in a batch. Repeating it does not help. |
+| `408` | The request took too long to arrive. |
+| `413` | The request is over 256 KB. |
+| `429`, `503` | Too many calls at once, or the server is stopping: retry later. |
+
+**With Docker**, next to the engine. Add `DIVERSIFY_ALLOWED_HOSTS=diversify` to `.env` (the engine is called by that name from the other container;
+append it if the variable is set already), then:
+
+```sh
+docker compose --profile mcp up -d --build   # http://127.0.0.1:8788/mcp; another port: DIVERSIFY_MCP_PORT
+```
+
+It goes with the `diversify` service, not with `diversify-on-demand`.
 
 ## Rules for agents
 
@@ -144,7 +245,8 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `get_deposit_addresses` | Where to send money: per strategy its address, chain, basket and token count, gas runway, low flag and the native top-up to send first (Solana: about 0.003 SOL per new token account). Addresses with no strategy are flagged as not invested. |
 | `list_address_book` | The owner's allowed forward destinations. Read-only. |
 | `list_baskets` | Baskets with token weights. |
-| `list_strategies` / `get_strategy` | Strategies with schedule, catch-up speed, fee guard, stock rules and live state (pot, next run, why it waits). |
+| `check_basket` | Whether a basket would save, with weights given or worked out (equal, by market cap), and what is known about each token. Nothing is stored. |
+| `list_strategies` / `get_strategy` | Strategies with schedule, catch-up speed, fee guard, stock rules and live state (pot, next runs, why it waits). |
 | `preview_batch` | Live quotes for what the strategy would buy with its current pot, plus estimated fees. Nothing is executed. |
 | `search_tokens` / `get_token` | Token catalog: market data, asset class, risk flags, stock details (provider, halted, multiplier, premium). |
 | `refresh_token_analysis` | Re-fetch market data and re-run risk checks for one token. |
@@ -164,7 +266,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `preview_next_split` | How the next batch would be shared among the basket's tokens, and batches until on target. `basket` tries weights that are not saved. |
 | `get_activity_trace` | A batch's money path: what funded it, each buy, where the tokens went. |
 | `list_basket_changes` | Edits of a strategy's baskets: tokens added, removed, reweighted. |
-| `get_permissions` | What this key may do: control, manage strategies, trade (within the owner's daily limit), send. Ask it before planning. |
+| `get_permissions` | What this key may do: control, manage strategies, trade (within the owner's daily limit), send; and its own bounds: strategies, daily limits, end. Ask it before planning. |
 | `get_capabilities` | Chains enabled here, venues on each (executable or quotes only) and price sources. |
 | `get_provider_status` | Health of the outside services: share price sources, Solana RPC endpoints, asset lists. |
 | `get_market_status` | The US stock market session now and when it changes. |
@@ -225,7 +327,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 
 Tool annotations tell the client what is safe to auto-approve: every tool states all four hints. Read tools are `readOnlyHint`; `emergency_stop` only restricts; tools that replace or delete configuration, enable strategies or spend are marked destructive, and those that sign transactions (`run_strategy_now`, `fund_strategy`, `execute_run`, `manage_execution`, `send_assets`, `execute_convert`) also `openWorldHint`. The newer tools declare an `outputSchema`, and the SDK checks every result against it.
 
-Only the tools the key's scope allows are listed: at start the server reads `/api/whoami` and hides the rest (read tools only until it can, then `get_permissions` lists the others). The diversify server still decides every call.
+Only the tools the key's scope allows are listed: the server reads `/api/whoami` and hides the rest. Over stdio it reads it at start, shows read tools only until it can, and `get_permissions` brings the list up to date. Over HTTP it reads it at every request: list the tools again. The diversify server still decides every call.
 
 Every write an API key makes is logged on the server as an `apikey.audit` event (key id, scope, method, route, ids, status), shown under Security in the event log. Repeated refusals of one key fold into one row with a count, and a key below `admin` sees only its own rows.
 
@@ -284,4 +386,4 @@ pnpm --filter @diversify/mcp exec tsc --noEmit
 pnpm --filter @diversify/mcp exec vitest run
 ```
 
-Tests mock `fetch`, and some drive the server through an in-memory MCP client. Source: `src/main.ts` (stdio entry), `src/client.ts` (HTTP wrapper and error mapping), `src/toolkit.ts` (tool plumbing and asset lookup), `src/tools.ts` (read and control tools), `src/admin-tools.ts` (admin tools), `src/send-tools.ts` (sending), `src/portfolio-tools.ts` (portfolio and funding), `src/format.ts` (text summaries), `src/guide.ts` and `src/prompts.ts` (guide resource and prompts).
+Tests mock `fetch`, and some drive the server through an in-memory MCP client; `test/protocol.test.ts` and `test/http.test.ts` start the real process. Source: `src/main.ts` (entry), `src/options.ts` (command line), `src/server.ts` (one server for one key), `src/transport.ts` (stdio), `src/http.ts` (HTTP), `src/client.ts` (HTTP wrapper and error mapping), `src/toolkit.ts` (tool plumbing and asset lookup), `src/tools.ts` (read and control tools), `src/admin-tools.ts` (admin tools), `src/send-tools.ts` (sending), `src/portfolio-tools.ts` (portfolio and funding), `src/format.ts` (text summaries), `src/guide.ts` and `src/prompts.ts` (guide resource and prompts).

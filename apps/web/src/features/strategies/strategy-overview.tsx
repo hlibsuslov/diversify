@@ -17,7 +17,7 @@ import { TokenStack } from "@/components/common/token-stack";
 import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
-import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
+import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,7 @@ import { StrategyTransfers } from "./strategy-transfers";
 import { StrategyPreview } from "./strategy-preview";
 import { isClosing, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
+import { nextRunLine } from "./run-time";
 import { scheduleWords } from "./strategy-words";
 import { TokenReadiness } from "./token-readiness";
 
@@ -115,7 +116,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
   const total = assets?.length ?? null;
   const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
   // Without a date the schedule is all there is to say, and "Buys" above has said it.
-  const next = strategy.enabled && state.nextRunAt ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}` : null;
+  const next = strategy.enabled && state.nextRunAt ? nextRunLine(state.nextRunAt, strategy.schedule) : null;
   return (
     <section aria-label={t("strategies.overview.summary")} className="flex min-w-0 flex-col gap-3.5">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 pb-2 @min-[44rem]/strategy:grid-cols-[1.2fr_0.9fr_1fr_1.25fr] @min-[44rem]/strategy:gap-x-6">

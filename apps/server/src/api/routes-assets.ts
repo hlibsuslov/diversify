@@ -35,6 +35,13 @@ const MAX_SIZES_PER_ASSESSMENT = 60;
 import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
 import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
 
+/** An asset that can't be placed, as the API refuses it: an ambiguous one with what it may mean. */
+export function placementRefusal(err: PlacementError): HttpError {
+  const answer = new HttpError(err.code === "ambiguous" ? 409 : 404, err.code, err.message, err.nextAction);
+  answer.candidates = err.candidates;
+  return answer;
+}
+
 /**
  * Capabilities, tradability and representations: what an agent needs to choose assets without probing token by token.
  *
@@ -288,9 +295,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity }, req.body);
       } catch (err) {
         if (!(err instanceof PlacementError)) throw err;
-        const answer = new HttpError(err.code === "ambiguous" ? 409 : 404, err.code, err.message, err.nextAction);
-        answer.candidates = err.candidates;
-        throw answer;
+        throw placementRefusal(err);
       }
     },
   );

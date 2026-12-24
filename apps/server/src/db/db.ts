@@ -632,6 +632,13 @@ const MIGRATIONS: string[] = [
   UPDATE market_checks SET dex_at = 0;
   DELETE FROM price_days WHERE source = 'own';
   `,
+  // v31 (ADR 0020): the bounds of one API key. NULL is no bound, so the keys that exist stay as they are. strategies: a JSON list of ids.
+  `
+  ALTER TABLE api_keys ADD COLUMN strategies TEXT;
+  ALTER TABLE api_keys ADD COLUMN daily_buy_usd REAL;
+  ALTER TABLE api_keys ADD COLUMN daily_send_usd REAL;
+  ALTER TABLE api_keys ADD COLUMN expires_at TEXT;
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

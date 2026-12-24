@@ -90,11 +90,32 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `/api/vaults/…` route need the owner's session, so an agent cannot bring in an address it controls. Keys are stored
   hashed.
 
+### Bounds of one key (`api/key-reach.ts`, `engine/key-bounds.ts`; ADR 0020)
+
+Several agents work on one engine, each with its own key. The owner can hold a key to a list of strategies, to its own daily limits for buying
+and for sends (under the shared ones) and to an end. An agent misled by text it read then reaches its own strategies and its own part of the limits.
+
+- **Refused unless sorted.** Every write route a key can reach is in the table `WRITES` with what it writes to. One that isn't is refused to a
+  key with any bound, and a test that collects the routes the server registers fails.
+- **By what the request names, wherever it names it**: ids in the address (after the router decoded it) and in the body: the strategy that takes a
+  closed one's pot, a run's wallet, a list of strategies. The bulk routes for held buys take only what the key reaches.
+- **Shared things** (settings, tokens, a new wallet) and baskets that another strategy uses, a closed one included, are out of reach.
+- **Wallets.** What a strategy bought lies on its wallet as free money, so a key spends free money only from a wallet that its own strategies
+  alone have or ever had, and sends nothing to a wallet another strategy has. The pool gives its new strategies no wallet others used.
+  Nor may it turn a strategy on, raise its share or widen the coins it takes on such a wallet: that is the same money by another way.
+- **Checked twice** when a route waits for the network: before it, and in the step that writes or queues. A key revoked meanwhile is refused there. Bounds are read from the database every time.
+- **An end** is checked like a revocation: at sign-in, before the write, before every signature of a send and before every message of `/api/stream`.
+- **Only the owner** sets bounds. Giving a `full` key more takes the master password; each change is in the log with what was before.
+- Turning the emergency stop on is never refused by a bound.
+
+What it isn't: a bounded key still **reads everything**. A basket no strategy uses yet may be edited by every key. Two keys with the same strategy
+can undo each other's work. A key without bounds reaches all of it, as before.
+
 ### Moving funds out
 
 - **Address-book allowlist** (`engine/address-book.ts`): strategy forwards may only target addresses in the owner's
   address book; manual withdrawals may target the address book or another enabled wallet of this server on the same
-  chain. Checked when a strategy is saved (`routes-strategies.ts`), when a withdrawal is requested
+  chain. Checked when a strategy is saved (`strategy-rules.ts`), when a withdrawal is requested
   (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`). A swap
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
   password (`api/routes-book.ts`).
@@ -105,8 +126,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   that queues the send and writes the `withdraw.apikey` audit row (kept apart from the other events, so a flood can't push it out). Every send notifies Telegram. Creating a `full` key and raising
   the limit need the master password (`withPassword` in `api/routes-admin.ts`, counted with every other password check), so a stolen session can do neither. Revoking a key cancels its
   unsigned sends, and the executor checks the key before every signature, so a swap after an approval or a transfer after a swap is not
-  signed for a revoked key; only what was already signed finishes. The limit covers sends alone: money a key puts into a strategy (`/fund`,
-  a one-time run) and trades are outside it. Such funding writes a `fund.apikey` row and notifies Telegram.
+  signed for a revoked key; only what was already signed finishes. The limit covers sends alone; the trades, conversions and funding a key
+  starts have a daily limit of their own (`engine/key-buys.ts`, $500 by default, all keys together). Such funding writes a `fund.apikey` row and notifies Telegram.
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
 - EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
   `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
@@ -147,10 +168,10 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `chains/evm/dexes.ts`) or Jupiter. Third-party market data is used for display, USD limits and checks that can
   only hold a buy back, never for amounts or `minOut`. One such check compares every quote with our own prices:
   an output worth less than the input minus the strategy's max price impact (plus the pools' fees and 1% for an on-chain quote) returns the money to the pot
-  (`independentPriceGuard`).
+  (`checkQuote` in `engine/buy-checks.ts`).
 - `minOut` is derived from the quote and the strategy's slippage and enforced on-chain by the swap; stale quotes are
   refused (EVM 60 s, Solana 30 s); EVM swaps carry a 5-minute deadline.
-- A quote whose price impact exceeds the strategy's limit, or a trade fee above twice the strategy's fee share,
+- A quote whose price impact exceeds the strategy's limit, or a network fee above its fee limit (`maxFeePct`, or the buy's share of the batch's fee budget),
   returns the money to the pot.
 - Every transaction is simulated immediately before signing; a revert stops it, and so does a simulated swap output
   below `minOut`.
@@ -285,8 +306,8 @@ taxes or freezes transfers, will be bought if the user chose it.
    stolen session alone cannot add a destination. Recommendation, still open: a delay (e.g. 24 h) before a new entry
    can receive funds, with a Telegram notification.
 2. **Admin API keys can loosen the rails.** `update_settings` and `update_strategy` can raise caps, slippage and
-   price-impact limits. Recommendation: make loosening global caps owner-only, or give each API key its own hard
-   ceilings that configuration cannot exceed.
+   price-impact limits. **Partly closed** by ADR 0020: a key held to its own strategies can't touch the settings all share, and has its own
+   daily limits; it can still loosen its own strategies. Recommendation: make loosening global caps owner-only.
 3. **Strategy enabling is not approval-gated.** A `control` key can enable any strategy. Recommendation: an optional
    owner confirmation (panel or Telegram button) before a strategy created or changed by an API key starts spending. An
    agent can now ask with `ask_owner`, but the server doesn't tie the answer to the change, so this stays a convention.

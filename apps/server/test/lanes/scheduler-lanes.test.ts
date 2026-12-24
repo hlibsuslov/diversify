@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { Strategy } from "@diversify/shared";
+import { NO_KEY_BOUNDS, type Strategy } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Store, StrategyRow } from "../../src/db/store.ts";
+import { insertKey } from "../../src/engine/key-bounds.ts";
 import { keyBuyLimit } from "../../src/engine/key-buys.ts";
 import { laneKey, laneView, laneViews } from "../../src/engine/lanes.ts";
 import { readOwed, writeOwed, oweReturned } from "../../src/engine/owed.ts";
@@ -125,6 +126,7 @@ describe("the scheduler on a strategy with lanes", () => {
     // Six decimals on both chains, as in the deposits above.
     vi.spyOn(rig.app.catalog, "decimals").mockResolvedValue(6);
     const key = { keyId: "k1", mode: "paper" as const };
+    insertKey(rig.app.store, { id: "k1", name: "agent", scope: "admin", hash: "h", createdAt: new Date().toISOString(), bounds: NO_KEY_BOUNDS });
     const before = rig.app.store.openCredits(strategy.id);
     // Room for the first lane, not for both.
     rig.app.store.updateSettings({ keyBuys: { dailyUsd: 6 } });

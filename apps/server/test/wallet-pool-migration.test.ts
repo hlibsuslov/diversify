@@ -70,7 +70,9 @@ function production(version: number): void {
   strategy("lanes", "solana-2", "solana", "open", "2026-12-02T00:00:00.000Z");
   db.exec("INSERT INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES ('lanes', 'solana', 'solana-2'), ('lanes', 'bsc', 'bsc-2')");
   store.setCursor("solana-1", "500");
-  db.exec(`DROP TABLE wallet_leases; DROP TABLE hd_indexes; PRAGMA user_version = ${version}`);
+  db.exec(
+    `DROP TABLE wallet_leases; DROP TABLE hd_indexes; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; PRAGMA user_version = ${version}`,
+  );
 }
 const reopen = () => {
   closeDb(db);
@@ -88,7 +90,7 @@ describe("from schema v27", () => {
     production(27);
     const before = [rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")];
     reopen();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 30 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 31 });
     expect([rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")]).toEqual(before);
     expect(open_()).toEqual([
       ["lanes", "bsc-2", 0],

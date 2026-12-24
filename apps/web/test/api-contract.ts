@@ -12,6 +12,7 @@ import {
   AddressBookIconUpdate,
   Analytics,
   ApiKey,
+  ApiKeyBoundsChange,
   AssetCatalog,
   AssetRepresentationGroup,
   ApiKeyCreate,
@@ -507,7 +508,7 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [{ path: "/settings/kill-switch", body: { on: true, reason: "Contract test" } }],
   },
 
-  // ---------- wallets (routes-trading.ts, routes-keys.ts, routes-strategies.ts) ----------
+  // ---------- wallets (routes-trading.ts, routes-keys.ts, routes-gas.ts) ----------
   "GET /wallets": { declared: "z.array(Wallet)", schema: z.array(Wallet), samples: () => [{ path: "/wallets" }] },
   "POST /wallets": {
     declared: "Wallet",
@@ -707,7 +708,7 @@ export const ROUTES: Record<string, RouteContract> = {
     },
   },
 
-  // ---------- baskets and strategies (routes-strategies.ts) ----------
+  // ---------- baskets and strategies (routes-baskets.ts, routes-strategies.ts and what it registers) ----------
   "GET /baskets": { declared: "z.array(Basket)", schema: z.array(Basket), samples: () => [{ path: "/baskets" }] },
   "POST /baskets": {
     declared: "Basket",
@@ -1040,7 +1041,7 @@ export const ROUTES: Record<string, RouteContract> = {
     ],
   },
 
-  // ---------- analytics, events, API keys (routes-strategies.ts, routes-admin.ts) ----------
+  // ---------- analytics, events, API keys (routes-analytics.ts, routes-admin.ts) ----------
   "GET /analytics": {
     declared: "Analytics",
     schema: Analytics,
@@ -1070,7 +1071,17 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/api-keys", body: { name: "Agent", scope: "read" } },
       { path: "/api-keys", body: { name: "Sender", scope: "full", password: "contract test password" } },
+      { path: "/api-keys", body: { name: "Bounded", scope: "admin", bounds: { strategies: [], dailyBuyUsd: 50 } } },
     ],
+  },
+  "PATCH /api-keys/:id": {
+    declared: "ApiKey",
+    schema: ApiKey,
+    input: ApiKeyBoundsChange,
+    samples: async (_s, call) => {
+      const keys = await call("GET", "/api-keys");
+      return [{ path: `/api-keys/${pick(keys.body as ApiKeyRow[], "API key").id}`, body: { bounds: { dailyBuyUsd: 25, expiresAt: null } } }];
+    },
   },
   "DELETE /api-keys/:id": {
     declared: "Ok",

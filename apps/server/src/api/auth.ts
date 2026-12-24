@@ -4,6 +4,7 @@ import { verifyMessage, isAddress, getAddress } from "viem";
 import type { ApiKeyScope, AuthAdmin, AuthSession } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
+import { getKey, hasExpired, keyByHash } from "../engine/key-bounds.ts";
 
 export interface Principal {
   kind: "evm" | "solana" | "local" | "apikey";
@@ -255,7 +256,10 @@ export class Auth {
       const row = this.store.db.prepare("SELECT * FROM sessions WHERE id = ?").get(p.sessionId) as SessionRow | undefined;
       return row !== undefined && this.valid(row);
     }
-    if (p?.keyId) return this.store.db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND scope = ?").get(p.keyId, p.scope) !== undefined;
+    if (p?.keyId) {
+      const key = getKey(this.store, p.keyId);
+      return key !== null && key.scope === p.scope && !hasExpired(key.bounds);
+    }
     return p?.kind === "local";
   }
 
@@ -334,12 +338,10 @@ export class Auth {
   }
 
   apiKey(secret: string): Principal | null {
-    const row = this.store.db.prepare("SELECT id, name, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as
-      | { id: string; name: string; scope: ApiKeyScope }
-      | undefined;
-    if (!row) return null;
-    this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-    return { kind: "apikey", address: null, scope: row.scope, keyId: row.id, keyName: row.name };
+    const key = keyByHash(this.store, sha256(secret));
+    if (!key || hasExpired(key.bounds)) return null;
+    this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), key.id);
+    return { kind: "apikey", address: null, scope: key.scope, keyId: key.id, keyName: key.name };
   }
 }
 

@@ -189,9 +189,14 @@ describe("when a wallet is free", () => {
       chain: "mock",
       walletId: a.walletId,
       assetIn: mUSD,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetOut: null,
       amountIn: "1",
+      toAddress: null,
       params: {},
-    } as never)!;
+    })!;
     const execution = (status: string) => app.store.db.prepare("UPDATE executions SET status = ? WHERE id = ?").run(status, e.id);
     for (const status of ["pending", "quoted", "simulated", "signed", "submitted", "held"]) {
       execution(status);
@@ -265,10 +270,14 @@ describe("where money is on its way to", () => {
       chain: "mock",
       walletId: a.walletId,
       assetIn: mUSD,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetOut: null,
       amountIn: "1",
       toAddress: wallet(b).address.toUpperCase().replace("0X", "0x"),
       params: {},
-    } as never)!;
+    })!;
     const set = (kind: string, status: string, txs: unknown[] = []) =>
       app.store.db.prepare("UPDATE executions SET kind = ?, status = ?, txs = ? WHERE id = ?").run(kind, status, JSON.stringify(txs), e.id);
     // A buy that will be forwarded there, or pays there directly, counts from its plan on.

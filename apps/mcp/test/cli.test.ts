@@ -131,6 +131,11 @@ describe("what the prototype got wrong (docs/design/cli.md)", () => {
     "--items",
     '[{"token":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","weightBps":10000}]',
   ];
+  it("a lost answer to something that is made anew is not 'try later': it would be made twice", async () => {
+    const r = await cli([...basket, "--json"], { "GET /api/whoami": whoami("admin"), "POST /api/baskets": { status: 502, body: {} } });
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.err).error).toMatchObject({ retryable: false, nextAction: expect.stringContaining("may have gone through") });
+  });
   it("2: an engine that is down is code 75, not a missing right, and says a write may be repeated", async () => {
     const r = await cli([...basket, "--json"], {}, { fetch: refused as typeof fetch });
     expect(r.code).toBe(75);

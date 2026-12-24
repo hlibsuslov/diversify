@@ -13,6 +13,7 @@ import { redactSecrets } from "../lib/redact.ts";
 import { assertRead, assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { readinessOf } from "./routes-diagnostics.ts";
+import { keyTransaction } from "./key-reach.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./request.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -120,6 +121,9 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
       });
     }
   }
+  const readiness = await readinessOf(app, s, lane === s ? plan : undefined);
+  const noCoin = readiness.needsGas?.find((n) => n.walletId === w.id);
+  if (noCoin) blockers.push({ code: "needs_gas", message: noCoin.message, nextAction: noCoin.nextAction });
   return {
     strategyId: s.id,
     chain: lane.chain,
@@ -134,7 +138,7 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
       ? { lanes: app.store.lanesOf(s).map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" })) }
       : {}),
     funding,
-    readiness: await readinessOf(app, s, lane === s ? plan : undefined),
+    readiness,
     allocation: await allocationOf(app, lane, funding),
     blockers,
   };
@@ -519,7 +523,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       const key = keyBuyer(app, req);
       const usd = key ? await keyBuyUsd(app, w.chain, view.bounds.asset, amount) : 0;
       const commit = () =>
-        app.store.transaction(() => {
+        keyTransaction(app, req, () => {
           // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
           if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
           assertStillFree(app, w, source!);

@@ -226,7 +226,9 @@ describe("sessions", () => {
     );
     const expires = Date.now() + 6 * HOUR;
     old.prepare("INSERT INTO sessions VALUES (?, ?, 'evm', ?)").run(sha256(token), owner.address.toLowerCase(), expires);
-    old.exec("PRAGMA user_version = 24");
+    old.exec(
+      "ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; PRAGMA user_version = 24",
+    );
     old.close();
     const upgraded = new Store(openDb(path));
     upgraded.setKv("admins", [{ kind: "evm", address: owner.address.toLowerCase() }]);

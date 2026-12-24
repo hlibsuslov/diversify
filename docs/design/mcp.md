@@ -1,5 +1,38 @@
 # MCP: more capabilities, stricter rules (#68)
 
+## MCP over HTTP, 2026-12-24
+
+`main.ts --http` serves Streamable HTTP at `/mcp` (setup and limits: [apps/mcp/README.md](../../apps/mcp/README.md)). Decisions:
+
+- **No sessions.** The SDK's `createMcpHandler` (2.6.0, its installed sources and Context7 read 2026-12-24) builds a server for every request, for
+  both protocol versions. Each gets its own client with the key of that request, so one agent's key, tools or cache can't reach another's.
+  Building it takes 1.3 to 1.9 ms (measured), so there is no cache to get wrong.
+- **The process holds no key.** The engine is asked about a request's key (`/api/whoami`) before the server is built: none or an unknown one is 401.
+  `DIVERSIFY_API_KEY` is never a fallback; when it is set, a warning says so. No owner session and no cookie passes. The engine decides every call.
+- **Flags, not variables**, turn it on and open it: an environment inherited from elsewhere can't. An argument it doesn't know stops the start.
+- **Loopback** unless `--allow-remote`. `Host` and `Origin` are checked against the names allowed. No CORS and no OAuth: browsers are not clients,
+  and a key is the only credential the engine knows.
+- **Bounds** per key as well as in all, so one agent can't take every place. `emergency_stop` sent by itself takes none.
+  Before a request says what it is (a header or a body on its way, an idle connection) newcomers aren't refused: the oldest one makes room.
+  A flood of new connections can still crowd a stop out; the ways to stop that don't use this server (panel, CLI, Telegram) stay.
+- **A client that is gone** before its call began gets nothing done, but for `emergency_stop`. A call that began is finished.
+- **Batches** (clients from before 2026): at most one key's places, and never with `subscriptions/listen`, which is cut when the program ends.
+- **A write under way is finished** when the process stops, also when its client is gone: as over stdio (`src/transport.ts`).
+- **Engine not reachable**: the read tools are listed and a call answers with the usual network error and its next step, not with a 401 that would
+  read as a bad key.
+- **Docker**: an opt-in compose profile. The engine checks `Host`, so its container name goes into `DIVERSIFY_ALLOWED_HOSTS`, by the owner.
+
+What an agent met on the way from an empty engine to a repaired strategy (the simulator, over HTTP), and what changed. No tool was renamed or removed:
+
+- `prepare_run` and `fund_strategy` read `amount` in base units while other tools read whole tokens: "50" became $0.00005. `unit: "token"` says which;
+  the default stays, and answers give both. An amount that can't be converted is refused before anything is sent.
+- `get_run_status` takes `waitSeconds` (up to 45), like `get_owner_answer`, in place of asking again and again.
+- Answers carry what the next call needs: a new strategy's address and wallet, the ids of the buys `run_strategy_now` queued, a deposit no pot took.
+- Refusals that said only what is wrong now have a `nextAction` (`kill_switch`, `strategy_disabled`, `nothing_to_do`, `returned_to_pot`, `in_use`,
+  `live_disabled`). The engine's own advice wins.
+- `set_strategy_enabled` said it spends future deposits; it also spends those missed while off.
+- The 90 tools' descriptions and input schemas grew from 114.4 to 115.1 KB.
+
 ## Review of 2026-12-21: sending, portfolio, a `full` scope
 
 Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older text below differs, this section holds.
@@ -64,7 +97,7 @@ What matters here:
 | Errors | input validation and execution failures are tool results with `isError: true` (the model can fix them); unknown tool or malformed request are JSON-RPC errors | `isError` + `structuredContent.error` with a stable code, a DVF code where one applies, `retryable`, `nextAction` |
 | Resources | `resources/list`, `resources/read`, templates (RFC 6570); unknown resource is `-32602` | guide, error-code catalog, strategies, baskets |
 | Prompts | user-controlled; `prompts/get` with arguments | design, review, diagnose a failure, review lanes |
-| Authorization | OAuth applies to HTTP transports only; a stdio server SHOULD take credentials from the environment | stdio, `DIVERSIFY_API_KEY`; scopes are the server's |
+| Authorization | OAuth applies to HTTP transports only; a stdio server SHOULD take credentials from the environment | stdio, `DIVERSIFY_API_KEY`; over HTTP (above) each client's key; scopes are the server's |
 | `tools/list` | may differ by the authorization presented | tools above the key's scope are hidden |
 
 ## What exists

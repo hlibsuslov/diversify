@@ -8,6 +8,7 @@ import {
   eventCategory,
   LIQUIDITY_LADDER_USD,
   NATIVE,
+  nextRunAfter,
   readableTokenName,
   type AddressBookEntry,
   type Analytics,
@@ -25,6 +26,7 @@ import {
   type Execution,
   type GasStatus,
   type RouteOption,
+  type Schedule,
   type Settings,
   type StockProvider,
   type Strategy,
@@ -35,6 +37,7 @@ import {
   type TradabilityStatus,
   type Wallet,
   waitRecord,
+  NO_KEY_BOUNDS,
 } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
@@ -1287,12 +1290,16 @@ export function buildBalances(): Record<string, { asset: string; symbol: string;
   };
 }
 
+/** The schedule's last time before now: strategies in the mock bought then, so none of them starts overdue. */
+const lastRun = (schedule: Schedule, periodMs: number): string => nextRunAfter(schedule, new Date(NOW - periodMs))!.toISOString();
+
 export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => ({
   pot: [],
   potUsd: 0,
   activeBasketId: null,
   nextBasketAt: null,
   nextRunAt: null,
+  nextRuns: [],
   lastBatchAt: null,
   waitingReason: null,
   stockWaits: [],
@@ -1353,8 +1360,7 @@ export function buildStrategies(): Strategy[] {
       state: emptyState({
         pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "2168000000000000", usdValue: 7.4 }],
         potUsd: 7.4,
-        nextRunAt: new Date(NOW + 2 * DAY).toISOString(),
-        lastBatchAt: iso(5 * DAY),
+        lastBatchAt: lastRun({ mode: "interval", every: "week", atUtc: "12:00", weekday: 1 }, 7 * DAY),
         waitingReason: "fee $0.31 is 4.2% of the $7.40 pot (limit 2%)",
       }),
     },
@@ -1381,8 +1387,7 @@ export function buildStrategies(): Strategy[] {
       state: emptyState({
         pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1400000000000000", usdValue: 4.8 }],
         potUsd: 4.8,
-        nextRunAt: new Date(NOW + 20 * HOUR).toISOString(),
-        lastBatchAt: iso(1 * DAY),
+        lastBatchAt: lastRun({ mode: "interval", every: "day", atUtc: "14:35", weekday: 1 }, DAY),
       }),
     },
     {
@@ -1405,8 +1410,7 @@ export function buildStrategies(): Strategy[] {
       state: emptyState({
         pot: [{ asset: NATIVE, symbol: "BNB", decimals: 18, amount: "3400000000000000", usdValue: 2.1 }],
         potUsd: 2.1,
-        nextRunAt: new Date(NOW + 5 * HOUR).toISOString(),
-        lastBatchAt: iso(19 * HOUR),
+        lastBatchAt: lastRun({ mode: "interval", every: "day", atUtc: "12:00", weekday: 1 }, DAY),
       }),
     },
     {
@@ -2180,8 +2184,8 @@ export function buildEvents(): EventEntry[] {
 
 export function buildApiKeys(): ApiKey[] {
   return [
-    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR) },
-    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null },
+    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR), bounds: NO_KEY_BOUNDS },
+    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS },
   ];
 }
 

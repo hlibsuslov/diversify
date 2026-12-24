@@ -270,6 +270,14 @@ it("a strategy asked for alone is shown in its own mode, with its own skipped bu
   expect((await get<Portfolio>("/api/portfolio")).skipped).toBe(1);
 });
 
+it("an asset of a strategy asked for alone has its history in that strategy's mode too", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 5 });
+  buy({ strategy: "s2", mode: "paper", out: WSOL, amount: "50000000", usd: 8 });
+  const { assets } = await get<Portfolio>("/api/portfolio?strategyId=s2");
+  const h = await get<PortfolioAssetHistory>(`/api/portfolio/asset?strategyId=s2&id=${encodeURIComponent(assets[0]!.id)}`);
+  expect(h.buys).toMatchObject([{ usd: 8, strategyId: "s2" }]);
+});
+
 it("a sold asset without daily prices still says its days are estimated, and leaves no dust", async () => {
   buy({ out: WSOL, amount: "1000000000", usd: 100, daysAgo: 100 });
   buy({ kind: "manual_buy", strategy: null, assetIn: WSOL, amountIn: "1000000000", out: SOL_USDC, amount: "200000000", usd: 200, daysAgo: 5 });
