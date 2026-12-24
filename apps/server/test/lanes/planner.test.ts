@@ -6,6 +6,7 @@ import {
   itemChain,
   laneShares,
   minTransferUsd,
+  movableOwed,
   planLanes,
   planOwed,
   previewLanes,
@@ -417,5 +418,26 @@ describe("planOwed", () => {
     const r = planOwed([{ from: A("solana", "USDT"), toChain: "ethereum", usd: 0.000001 }], input().routes, 0.5, undefined, true);
     expect(r.transfers).toEqual([]);
     expect(r.waits).toMatchObject([{ usd: 0, reason: "Too little to move", wait: { costPct: null } }]);
+  });
+});
+
+describe("movableOwed", () => {
+  const owed = (usd: number, id = "", toChain: ChainKey = "ethereum") => ({ from: A("solana", "USDT"), toChain, usd, id });
+
+  it("keeps what moves within the limit, each row as the transfer of its own it would be", () => {
+    // From $10 at 0.5%: two rows of $6 are two transfers (real and test money, say), and neither moves, though planOwed would add them up.
+    const rows = [owed(6, "a"), owed(6, "b"), owed(10, "c"), owed(9.99, "d")];
+    expect(movableOwed(rows, input().routes, 0.5).map((r) => r.id)).toEqual(["c"]);
+    expect(planOwed(rows.slice(0, 2), input().routes, 0.5, undefined, true).transfers).toHaveLength(1);
+  });
+
+  it("leaves out what no route this engine can run would carry, and what is nothing", () => {
+    const planOnly = [route(A("solana", "USDT"), A("ethereum", "USDT"), { executable: false })];
+    expect(movableOwed([owed(100)], planOnly, 0.5)).toEqual([]);
+    expect(movableOwed([owed(100, "", "bsc"), owed(0)], input().routes, 0.5)).toEqual([]);
+  });
+
+  it("follows the owner's limit: a higher one lets a smaller sum move", () => {
+    expect(movableOwed([owed(6)], input().routes, 1)).toHaveLength(1);
   });
 });

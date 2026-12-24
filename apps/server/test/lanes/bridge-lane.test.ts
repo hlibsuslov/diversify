@@ -382,7 +382,11 @@ describe("a lane whose transfers Relay keeps refunding", () => {
       waited.push((clock.now - from) / 60_000);
     }
     expect(waited).toEqual([0, 0, 1, 2, 4]);
-    const [waiting] = await groupWaits({ store: store(), chains: w.rig.app.chains, config, vault, scheduler: w.rig.app.scheduler }, w.strategy, clock.now);
+    const [waiting] = await groupWaits(
+      { store: store(), chains: w.rig.app.chains, config, vault, scheduler: w.rig.app.scheduler },
+      store().getStrategy(w.strategy.id)!,
+      clock.now,
+    );
     expect(waiting?.note.wait).toMatchObject({ code: "provider", at: new Date(clock.now + 8 * 60_000).toISOString() });
   });
 

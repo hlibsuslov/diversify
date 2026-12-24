@@ -161,6 +161,25 @@ describe("a move for a pot that would buy nothing on arrival", () => {
     expect(await funder().tick()).toMatchObject([{ outcome: "started" }]);
   });
 
+  it("counts only what can move now: a coin too small to move justifies no move of the other", async () => {
+    const inUsdc = (usd: number) =>
+      planDeposit(store(), lane("ethereum"), depositOf(rig.app, lane("ethereum"), stable("ethereum", "USDC"), units("ethereum", usd)));
+    // $2 in USDT could move, $1.20 in USDC could not (from $1.30 at the 5% limit). Together they would buy a token ($3.04 on arrival);
+    // the $2 alone would arrive as $1.90 and buy nothing.
+    deposit("ethereum", 4);
+    inUsdc(2.4);
+    const f = funder();
+    expect(await f.tick()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$1\.30/) }]);
+    expect(relay.asked).toHaveLength(0);
+    const waits = (await state("bsc")).owed.map((o) => o.wait!).sort((a, b) => a.code.localeCompare(b.code));
+    expect(waits).toMatchObject([
+      { code: "pot", needUsd: expect.closeTo(3, 4), haveUsd: expect.closeTo(1.9, 4) },
+      { code: "size", haveUsd: 1.2, needUsd: 1.3 },
+    ]);
+    inUsdc(0.4);
+    expect(await f.tick()).toMatchObject([{ outcome: "started" }, { outcome: "started" }]);
+  });
+
   it("counts what the pot there already holds", async () => {
     arrived(0.5);
     deposit("ethereum", 6);

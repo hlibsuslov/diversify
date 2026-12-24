@@ -429,7 +429,7 @@ export class LaneFunder {
     const chains = strategyChains(this.store, strategy);
     let short: Map<string, PotNeed>;
     try {
-      short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
+      short = await potShortfalls(this.deps, strategy, lanes, groups);
     } catch (err) {
       // A threshold lane's need can't be told: nothing of this strategy moves before it can.
       this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {

@@ -323,6 +323,15 @@ export function planOwed(
 }
 
 /**
+ * Which of these owed amounts would move within the limit, each judged alone, as the transfer of its own it would be (rows are never
+ * merged here: real and test money of one source and destination are two transfers). What a lane can count on receiving now: an
+ * amount that can't move yet justifies no move of the others.
+ */
+export function movableOwed<T extends LaneOwed>(owed: T[], routes: LaneRoute[], maxFeePct: number): T[] {
+  return owed.filter((o) => planOwed([o], routes, maxFeePct, undefined, true).transfers.length > 0);
+}
+
+/**
  * Splits a deposit over the lanes and decides, for every share owed to a lane on another chain, whether to move it now or let it
  * wait. Money owed from earlier deposits on the same asset is moved together with this deposit's share (one fixed fee).
  */

@@ -3,11 +3,13 @@ import {
   LANE_RUNNABLE,
   laneCoinAddress,
   laneRoutes,
+  movableOwed,
   planOwed,
   StableCoin,
   waitRecord,
   type ChainKey,
   type CrossChainSettings,
+  type LaneOwed,
   type LaneTransfer,
   type WaitRecord,
 } from "@diversify/shared";
@@ -98,45 +100,94 @@ export interface PotNeed {
 }
 
 /**
- * For each destination lane (real money and test money apart): what its pot plus everything owed to it, from every wallet and coin of
- * the strategy, still falls short of. On a threshold schedule that is the minimum batch; on any other, what the lane's own plan needs to
- * buy one token (ADR 0016), with the owed money counted as if moving it cost all the owner allows. Read once before any transfer starts,
- * so the groups of one lane are judged on the same sum and move together.
+ * For each group, what its destination lane's pot (real money and test money apart) still falls short of, when that holds it. On a
+ * threshold schedule that is the minimum batch; on any other, what the lane's own plan needs to buy one token (ADR 0016), with the owed
+ * money counted as if moving it cost all the owner allows. Read once before any transfer starts, so the groups of one lane are judged on
+ * the same sum and move together.
+ *
+ * The sum is the pot plus what is owed to the lane from every wallet and coin of the strategy. When that is enough, it is read again
+ * with only the groups that can move now (each above the smallest transfer the fee limit allows): a group too small to move justifies
+ * no move of the others, or a lane would be sent a part it can't spend while the rest stays behind. The groups that could move then
+ * wait for the pot; the others say their own reason (their size), and all of them go once the next deposits make up the sum.
  */
 export async function potShortfalls(
-  store: Store,
-  scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
+  deps: { store: Store; chains: GateDeps["chains"]; scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival"> },
   s: StrategyRow,
   lanes: LaneRef[],
   groups: Group[],
 ): Promise<Map<string, PotNeed>> {
-  const owed = new Map<string, { toChain: ChainKey; simulated: boolean; usd: number }>();
-  for (const g of groups) {
-    const chain = store.getWallet(g.walletId)?.chain;
-    const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, usd: 0 };
-    row.usd += (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
-    owed.set(laneKeyOf(g), row);
-  }
+  const { store, scheduler } = deps;
+  const limitPct = store.getSettings().crossChain.maxBridgeFeePct;
+  const routes = laneRoutes((chain) => deps.chains.enabled(chain), LANE_RUNNABLE);
+  const owed = owedByLane(store, groups);
   const out = new Map<string, PotNeed>();
-  for (const [key, o] of owed) {
+  for (const o of owed.values()) {
     const lane = lanes.find((l) => l.chain === o.toChain);
     const view = lane ? laneView(s, lane) : null;
     if (!view) continue;
-    if (view.schedule.mode !== "threshold") {
-      const arriving = o.usd * (1 - store.getSettings().crossChain.maxBridgeFeePct / 100);
-      const need = await scheduler.shortOnArrival(view, o.simulated, arriving);
-      if (need) out.set(key, need);
+    const short = await potNeed(store, scheduler, view, o.simulated, o.usd, limitPct);
+    if (short) {
+      for (const key of o.keys) out.set(key, short);
       continue;
     }
-    // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
-    const potUsd = (await scheduler.potUsd(view, o.simulated)) ?? 0;
-    const min = fundingWaitsForPot(view, potUsd, o.usd);
-    if (min !== null) out.set(key, { minUsd: min, haveUsd: potUsd + o.usd });
+    const movable = movableOwed(o.parts, routes, limitPct);
+    if (movable.length === o.keys.length) continue;
+    const alone = await potNeed(
+      store,
+      scheduler,
+      view,
+      o.simulated,
+      movable.reduce((sum, m) => sum + m.usd, 0),
+      limitPct,
+    );
+    if (alone) for (const m of movable) out.set(m.key, alone);
   }
   return out;
 }
 
-export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(laneKeyOf(g)) ?? null;
+interface LaneDebt {
+  toChain: ChainKey;
+  simulated: boolean;
+  /** Every group owed to the lane. */
+  keys: string[];
+  usd: number;
+  /** The groups in a coin that moves, as the route model reads them. */
+  parts: (LaneOwed & { key: string })[];
+}
+
+/** What is owed to each destination lane, real money and test money apart, from every wallet and coin. */
+function owedByLane(store: Store, groups: Group[]): Map<string, LaneDebt> {
+  const owed = new Map<string, LaneDebt>();
+  for (const g of groups) {
+    const chain = store.getWallet(g.walletId)?.chain;
+    const usd = (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
+    const coin = chain ? StableCoin.options.find((c) => laneCoinAddress(chain, c) === g.asset) : undefined;
+    const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, keys: [], usd: 0, parts: [] };
+    row.keys.push(g.key);
+    row.usd += usd;
+    if (chain && coin) row.parts.push({ key: g.key, from: { chain, coin }, toChain: g.toChain, usd });
+    owed.set(laneKeyOf(g), row);
+  }
+  return owed;
+}
+
+/** What a lane's pot is short of with `owedUsd` more on its way, or null when it has what it needs. */
+async function potNeed(
+  store: Store,
+  scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
+  view: StrategyRow,
+  simulated: boolean,
+  owedUsd: number,
+  limitPct: number,
+): Promise<PotNeed | null> {
+  if (view.schedule.mode !== "threshold") return scheduler.shortOnArrival(view, simulated, owedUsd * (1 - limitPct / 100));
+  // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
+  const potUsd = (await scheduler.potUsd(view, simulated)) ?? 0;
+  const min = fundingWaitsForPot(view, potUsd, owedUsd);
+  return min === null ? null : { minUsd: min, haveUsd: potUsd + owedUsd };
+}
+
+export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(g.key) ?? null;
 
 /** What the owner's switches say right now, or why nothing may start. */
 export function startBlock(store: Store, config: Pick<Config, "allowLive">, vault: Pick<Vault, "unlocked">, paper: boolean): WaitNote | null {
@@ -340,7 +391,7 @@ export async function groupWaits(
   const lanes = deps.store.lanesOf(s);
   const groups = owedGroups(deps.store, s);
   if (groups.length === 0) return [];
-  const short = await potShortfalls(deps.store, deps.scheduler, s, lanes, groups);
+  const short = await potShortfalls(deps, s, lanes, groups);
   return groups.map((group) => {
     const gate = gateOf(deps, s, lanes, group, shortfallOf(short, group), nowMs);
     if (!gate.open) return { group, note: gate.note };
