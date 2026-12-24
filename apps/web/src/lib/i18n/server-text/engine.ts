@@ -89,6 +89,11 @@ export const ENGINE: ServerTextTable = [
     "Накопичуємо: {held}. З лімітом комісії {pct}% найменша купівля {need} (комісія близько {fee}).",
     "Saving up: {held}. Within the {pct}% fee limit the smallest buy is {need} (the fee is about {fee}).",
   ],
+  [
+    "Accumulating: {have:say} in the pot, the smallest buy within the {pct:num}% fee limit is {need:money} (the route costs more gas than a typical swap)",
+    "Накопичуємо: є {have}. З лімітом комісії {pct}% найменша купівля {need}: цей обмін дорожчий за звичайний.",
+    "Saving up: {have} so far. Within the {pct}% fee limit the smallest buy is {need}: this swap costs more than a usual one.",
+  ],
   ["the pot holds at most {usd:money} of one coin", "найбільше в одній монеті {usd}", "at most {usd} in one coin"],
   ["{usd:money} in the pot", "є {usd}", "{usd} so far"],
   [

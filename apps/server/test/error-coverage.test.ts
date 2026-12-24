@@ -305,6 +305,7 @@ describe("every reachable failure has a specific code", () => {
       "Waiting for the other assets of this withdrawal to go first",
       "Not bought: its money was already returned to the pot",
       "Accumulating: $3.00 in the pot, the smallest buy within the 2% fee limit is $12.00 (network fee ~$0.24 a buy)",
+      "Accumulating: $2.00 in the pot, the smallest buy within the 2% fee limit is $2.52 (the route costs more gas than a typical swap)",
       "The pot is empty",
       "Next run 2026-12-22 12:00 UTC",
     ])

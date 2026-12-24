@@ -231,6 +231,12 @@ describe("serverText", () => {
     expect(en("Accumulating: $1.20 of $3.00")).toBe("Saving up: $1.20 of $3.00");
   });
 
+  it("words a pot that a costlier route keeps waiting", () => {
+    const reason = "Accumulating: $2.00 in the pot, the smallest buy within the 2% fee limit is $2.52 (the route costs more gas than a typical swap)";
+    expect(en(reason)).toBe("Saving up: $2.00 so far. Within the 2% fee limit the smallest buy is $2.52: this swap costs more than a usual one.");
+    expect(uk(reason)).toBe("Накопичуємо: є 2,00 $. З лімітом комісії 2% найменша купівля 2,52 $: цей обмін дорожчий за звичайний.");
+  });
+
   it("words a reason inside a reason", () => {
     expect(uk("Deferred: Price impact 5.2% exceeds the 3% limit; returned to the pot")).toBe(
       "Відкладено: купівля зрушила б ціну на 5,2%, а ліміт 3%. Гроші повернулися до стратегії.",
