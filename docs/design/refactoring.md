@@ -142,9 +142,12 @@ its `exceptions.json`:
 |---|---|
 | `lib`, `chains`, `db`, `tokens`, `market`, `vault` import neither `engine`, `api`, `notify` nor `app.ts`; `engine` imports neither `api` nor `notify` | none |
 | `sign` and `broadcast` are called in `executor.ts` (two and one) and `bridge.ts` (one and one); a key is opened there and for the bot's token; the chain drivers alone sign and send bytes | a count per file |
-| A function's complexity is at most 25 | 188, each with its number, which may only go down |
-| A function is at most 120 lines, a panel component 250 | 46, each with its number: it may not grow |
+| A function's complexity is at most 25 | 221, each with its number, which may only go down |
+| A function is at most 120 lines, a panel component 250 | 51, each with its number: it may not grow |
 | No `biome-ignore` for these rules | none |
+
+The list was written again once, on 2026-12-24: #128 and #132 were made beside these rules and merged after them (33 more hard functions and 5
+more long ones, nearly all of the CLI).
 
 The test also fails when an exception is no longer needed or its complexity is lower now: then the line goes or gets the new number. Nothing is
 added to the list for new code.

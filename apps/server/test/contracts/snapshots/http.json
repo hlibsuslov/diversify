@@ -1230,6 +1230,58 @@
    "read": false
   },
   {
+   "route": "POST /api/auth/device/approve",
+   "body": "POST /api/auth/device/approve body",
+   "response": {
+    "200": "DELETE /api/address-book/:id 200"
+   },
+   "rateLimit": {
+    "max": 20,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "POST /api/auth/device/lookup",
+   "body": "POST /api/auth/device/lookup body",
+   "response": {
+    "200": "POST /api/auth/device/lookup 200"
+   },
+   "rateLimit": {
+    "max": 20,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "POST /api/auth/device/start",
+   "body": "POST /api/auth/device/start body",
+   "response": {
+    "200": "POST /api/auth/device/start 200"
+   },
+   "rateLimit": {
+    "max": 20,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "POST /api/auth/device/token",
+   "body": "POST /api/auth/device/token body",
+   "response": {
+    "200": "POST /api/auth/device/token 200"
+   },
+   "rateLimit": {
+    "max": 60,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "POST /api/auth/link/challenge",
    "body": "POST /api/auth/link/challenge body",
    "response": {
@@ -6275,6 +6327,18 @@
            "pattern": "^\\d+$",
            "type": "string"
           },
+          "chain": {
+           "enum": [
+            "ethereum",
+            "bsc",
+            "solana",
+            "sepolia",
+            "bsc-testnet",
+            "solana-devnet",
+            "mock"
+           ],
+           "type": "string"
+          },
           "decimals": {
            "type": [
             "number",
@@ -6351,6 +6415,13 @@
        "investedUsd": {
         "type": "number"
        },
+       "mode": {
+        "enum": [
+         "live",
+         "paper"
+        ],
+        "type": "string"
+       },
        "name": {
         "type": "string"
        },
@@ -6402,11 +6473,27 @@
       "investedUsd": {
        "type": "number"
       },
+      "mode": {
+       "enum": [
+        "live",
+        "paper"
+       ],
+       "type": "string"
+      },
       "pnlUsd": {
        "type": [
         "number",
         "null"
        ]
+      },
+      "skippedBuys": {
+       "type": "number"
+      },
+      "stale": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
       },
       "successRate": {
        "type": [
@@ -13779,6 +13866,20 @@
   "GET /api/portfolio querystring": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "properties": {
+    "days": {
+     "maximum": 3660,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "groupBy": {
+     "enum": [
+      "asset",
+      "strategy",
+      "kind",
+      "chain"
+     ],
+     "type": "string"
+    },
     "mode": {
      "enum": [
       "live",
@@ -13893,6 +13994,36 @@
     },
     "generatedAt": {
      "type": "string"
+    },
+    "groups": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "addedUsd": {
+        "type": "number"
+       },
+       "gainPct": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "gainUsd": {
+        "type": "number"
+       },
+       "key": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "key",
+       "gainUsd",
+       "addedUsd",
+       "gainPct"
+      ],
+      "type": "object"
+     },
+     "type": "array"
     },
     "mode": {
      "enum": [
@@ -26920,6 +27051,162 @@
     "expiresAt"
    ],
    "type": "object"
+  },
+  "POST /api/auth/device/approve body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "password": {
+     "maxLength": 1024,
+     "minLength": 1,
+     "type": "string"
+    },
+    "userCode": {
+     "maxLength": 20,
+     "minLength": 8,
+     "type": "string"
+    }
+   },
+   "required": [
+    "userCode"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/lookup body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "userCode": {
+     "maxLength": 20,
+     "minLength": 8,
+     "type": "string"
+    }
+   },
+   "required": [
+    "userCode"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/lookup 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "ip": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startedAt": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "ip",
+    "startedAt"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/start body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "maxLength": 100,
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/start 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "deviceCode": {
+     "type": "string"
+    },
+    "expiresAt": {
+     "type": "string"
+    },
+    "intervalSeconds": {
+     "type": "number"
+    },
+    "userCode": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "deviceCode",
+    "userCode",
+    "expiresAt",
+    "intervalSeconds"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/token body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "deviceCode": {
+     "maxLength": 100,
+     "minLength": 20,
+     "type": "string"
+    }
+   },
+   "required": [
+    "deviceCode"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/token 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "oneOf": [
+    {
+     "additionalProperties": false,
+     "properties": {
+      "status": {
+       "enum": [
+        "pending",
+        "expired"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "status"
+     ],
+     "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "address": {
+       "type": "string"
+      },
+      "expiresAt": {
+       "type": "string"
+      },
+      "status": {
+       "const": "approved",
+       "type": "string"
+      },
+      "token": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "status",
+      "token",
+      "address",
+      "expiresAt"
+     ],
+     "type": "object"
+    }
+   ]
   },
   "POST /api/auth/link/challenge body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
