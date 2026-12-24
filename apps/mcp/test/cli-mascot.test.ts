@@ -37,6 +37,8 @@ describe("the mascot", () => {
           .join("")
           .matchAll(/\x1b\[([\d;]*)m/g),
       ].map((m) => m[1]!);
+    expect(codes("256", "rest").join()).toContain("38;5;81");
+    expect(codes("16", "rest").join()).toContain("96");
     for (const mood of MOODS) {
       expect(codes("256", mood).filter((c) => c.includes("8;2;"))).toEqual([]);
       expect(codes("16", mood).filter((c) => c.includes("8;"))).toEqual([]);
@@ -45,11 +47,11 @@ describe("the mascot", () => {
     }
   });
   it.each(MOODS)("%s: every picture is four lines of ten columns, in two colours a cell, with the marks beside the body", (mood) => {
+    const wrong: unknown[] = [];
     for (const ms of moments(mood)) {
       const pose = poseAt(mood, ms);
       const px = pixelsOf(pose);
-      for (let r = 0; r < MASCOT.height; r++)
-        for (let c = 0; c < MASCOT.width; c++) expect([ms, r, c, new Set(cellAt(px, r, c)).size <= 2]).toEqual([ms, r, c, true]);
+      for (let r = 0; r < MASCOT.height; r++) for (let c = 0; c < MASCOT.width; c++) if (new Set(cellAt(px, r, c)).size > 2) wrong.push([ms, r, c]);
       for (const [r, c, text] of pose.marks) expect([ms, text, width(text), ...cellAt(px, r, c)]).toEqual([ms, text, 1, ".", ".", ".", "."]);
       for (const t of Object.values(themes)) {
         const lines = mascot(t, { mood, ms });
@@ -61,6 +63,7 @@ describe("the mascot", () => {
         }
       }
     }
+    expect(wrong).toEqual([]);
   });
   it("paints no box behind itself: a cell without body has no ground of its own", () => {
     for (const mood of MOODS)
@@ -117,14 +120,16 @@ describe("the mascot", () => {
     expect(new Set(gaps).size).toBe(gaps.length);
   });
   it("every way from one mood to another keeps the size and the two colours", () => {
+    const wrong: unknown[] = [];
     for (const a of MOODS)
       for (const b of MOODS)
         for (const was of [0, 640, 1_600])
           for (const ms of [0, 80, 160]) {
             const px = pixelsOf(poseOf({ mood: b, ms, from: { mood: a, ms: was } }));
             for (let r = 0; r < MASCOT.height; r++)
-              for (let c = 0; c < MASCOT.width; c++) expect([a, b, was, ms, new Set(cellAt(px, r, c)).size <= 2]).toEqual([a, b, was, ms, true]);
+              for (let c = 0; c < MASCOT.width; c++) if (new Set(cellAt(px, r, c)).size > 2) wrong.push([a, b, was, ms, r, c]);
           }
+    expect(wrong).toEqual([]);
     // An arm that was high comes down by way of what lies between, behind closed eyes.
     const half = between(poseAt("happy", 1_700), REST);
     expect([half.left, half.right, half.eyes]).toEqual(["half", "half", "shut"]);
@@ -157,6 +162,19 @@ describe("since when it does what", () => {
       act("send", 0);
       expect(act(mood, 50)).toMatchObject({ mood, ms: 0 });
     }
+  });
+  it("a clock that is set back holds nothing up", () => {
+    const act = director();
+    act("look", 3_600_000);
+    act("check", 3_600_600);
+    expect(act("check", 1_000)).toEqual({ mood: "check", ms: 0, from: undefined });
+    expect(act("sign", 1_480).mood).toBe("sign");
+  });
+  it("changes only when things do where nothing may move", () => {
+    const act = director(false);
+    act("wait", 0);
+    expect(act("look", 60_000).mood).toBe("look");
+    expect(act("check", 60_050).mood).toBe("check");
   });
   it("what had to wait gets up before it goes on", () => {
     const act = director();

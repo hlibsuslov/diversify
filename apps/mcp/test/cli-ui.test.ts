@@ -628,6 +628,33 @@ describe("watching in the interactive mode", () => {
     expect(a.window()).not.toContain("Esc leaves");
     expect(e.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
   });
+  it("/watch shows what is under way already", async () => {
+    const e = engine();
+    e.batch("b1", [buy()]);
+    const a = await app({}, { fetch: e.fetch });
+    await a.enter("/watch");
+    await until(a, "getting a quote");
+    e.step("x1", bought);
+    await until(a, "1 of 1 bought");
+  });
+  it("a retry is followed from the moment it was sent, and is no feast while another part of its basket failed", async () => {
+    const e: ReturnType<typeof liveEngine> = engine({
+      "POST /api/executions/x1/retry": () => {
+        e.step("x1", { status: "pending", error: null });
+        return { body: buy() };
+      },
+    });
+    const failed = { status: "failed", error: "No route" };
+    e.batch("b1", [buy(failed), buy({ id: "x2", ...failed })]);
+    const a = await app({}, { fetch: e.fetch, env: { DIVERSIFY_REDUCED_MOTION: "" } });
+    await until(a, "? for shortcuts");
+    await a.enter("/manage-execution --execution-id x1 --action retry --yes");
+    await until(a, "getting a quote");
+    e.step("x1", bought);
+    await until(a, "1 of 2 bought");
+    await until(a, "Partly done");
+    expect(a.text()).not.toContain("Nothing was started");
+  });
   it("a command that starts a buy opens the screen by itself, and the prompt comes back when it is over", async () => {
     const e: ReturnType<typeof liveEngine> = engine({
       [`POST /api/strategies/${STRATEGY}/run-now`]: () => {

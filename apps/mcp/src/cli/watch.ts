@@ -80,6 +80,8 @@ export async function followLive(o: {
   onProblem?: (problem: unknown) => void;
   /** `mark`: called when the go-ahead is given, sets aside what others began meanwhile. May answer with a narrower target. */
   start?: (mark: () => Promise<void>) => Promise<Target | undefined>;
+  /** The following begins: what `start` had to ask is over. */
+  ready?: () => void;
   /** How long to wait for something to appear. */
   grace?: number;
 }): Promise<Followed> {
@@ -145,6 +147,7 @@ export async function followLive(o: {
       live.begin(narrower);
       started = true;
     }
+    o.ready?.();
     deadline = Date.now() + (o.grace ?? 15_000);
     if (o.timeout !== null) timers.push(setTimeout(() => end("timeout"), o.timeout));
     if (o.expect) timers.push(setTimeout(() => live.look(0), (o.grace ?? 15_000) + 20));

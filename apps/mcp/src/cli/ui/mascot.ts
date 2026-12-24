@@ -63,12 +63,17 @@ export function poseOf({ mood, ms, from }: Act, motion = true): Pose {
 /** A step of a buy may be over in 50 ms: what goes on is shown at least this long, ms, then whatever goes on by then. */
 const HOLD = 480;
 
-/** Keeps what the mascot does and since when. Asked the same again, it goes on; asked for something else, it finishes the gesture first. */
-export function director(): (mood: Mood, now?: number) => Act {
+/**
+ * Keeps what the mascot does and since when. Asked the same again, it goes on; asked for something else, it finishes the gesture first.
+ * Where nothing may move there are no gestures to finish: it changes at once, and only when things do.
+ */
+export function director(motion = true): (mood: Mood, now?: number) => Act {
   let act: { mood: Mood; since: number; from?: Act["from"] } | null = null;
   return (asked, now = Date.now()) => {
+    // A clock that was set back would hold the present picture until it has caught up.
+    if (act && now < act.since) act = { mood: act.mood, since: now };
     const ms = act ? now - act.since : 0;
-    if (!act) act = { mood: asked, since: now };
+    if (!act || (!motion && asked !== act.mood)) act = { mood: asked, since: now };
     else if (asked !== act.mood) {
       // What had to wait goes on: it gets up first.
       const next: Mood = act.mood === "wait" && clip(asked).loop ? "resume" : asked;

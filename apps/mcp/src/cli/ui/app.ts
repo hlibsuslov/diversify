@@ -95,7 +95,7 @@ class App {
   #news = true;
   /** The greeting is up: until the first command. `mood`: what the mascot does for a moment; null, how things stand. */
   #home: { mood: Mood | null } | null = null;
-  readonly #mascot = director();
+  readonly #mascot: ReturnType<typeof director>;
   #sum: Summary | null = null;
   /** Somebody has just signed in. */
   #greet = false;
@@ -115,6 +115,7 @@ class App {
     this.#tty = tty;
     this.#screen = new Screen(tty);
     this.#t = theme(io.env);
+    this.#mascot = director(this.#t.motion);
     this.#typed = this.#readHistory();
   }
 
@@ -317,7 +318,7 @@ class App {
     let live: Live | null = null;
     let entry: Layer | null = null;
     let last: LiveItem | null = null;
-    const act = director();
+    const act = director(this.#t.motion);
     const first: Layer = {
       widget: spinner(this.#t, () => "Looking at what goes on", { stop: () => leave.abort() }) as Widget<unknown>,
       end: () => {},
@@ -351,9 +352,15 @@ class App {
           this.#draw();
         },
         ...(o.well && { well: o.well }),
-        start: async (mark) => {
+        // Only a command still to be sent sets aside what goes on already. What was sent before is what we are here for.
+        ...(o.start && {
+          start: (mark: () => Promise<void>) => {
+            settled();
+            return o.start!(mark);
+          },
+        }),
+        ready: () => {
           settled();
-          const narrower = await o.start?.(mark);
           this.#watching = target;
           entry = {
             widget: liveWidget(this.#t, () => ({
@@ -368,13 +375,13 @@ class App {
           };
           this.#stack.push(entry);
           this.#draw();
-          return narrower;
         },
       });
       if (last && (ending === "done" || ending === "not_done") && roomForMascot(this.#screen.width, this.#screen.height)) {
         // How all of it went, not only what ended last.
-        const some = ended.some((i) => i.type !== "deposit" && ["done", "partial"].includes(i.state));
-        const state = ending === "done" ? "done" : some ? "partial" : "failed";
+        const states = ended.filter((i) => i.type !== "deposit").map((i) => i.state);
+        // A retry that went well may leave another part of its basket failed: that is no whole basket.
+        const state = states.every((s) => s === "done") ? "done" : states.some((s) => s === "done" || s === "partial") ? "partial" : "failed";
         const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: { ...(last as LiveItem), state }, act };
         // The live screen goes first: what is typed from here on is for the next line.
         if (entry) this.#stack.splice(this.#stack.indexOf(entry), 1);
