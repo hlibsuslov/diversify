@@ -748,7 +748,9 @@ export class Executor {
       const status = await driver.getTxStatus(t.signed);
       if (status.state === "expired" && !unproven) continue;
       const checks = status.state === "expired" ? { expiredChecks: EXPIRY_CHECKS - 1 } : { expiredChecks: undefined, lastExpiredCheckAt: undefined };
-      const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, ...checks } : x));
+      // Buys that share the wallet may have claimed this one's money since: its swap is quoted and its money claimed again after the approval.
+      const again = isApproval(t) && this.sharing.has(e.id) ? { requoteAfter: true } : {};
+      const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, ...checks, ...again } : x));
       if (!this.advance(e, PRE_SIGN, { status: "submitted", txs, error: null, nextAttemptAt: 0 })) return true; // cancelled meanwhile: nothing more to do
       this.bus.log(
         "warn",

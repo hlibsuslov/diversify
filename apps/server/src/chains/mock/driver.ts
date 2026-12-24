@@ -277,6 +277,7 @@ export class MockDriver implements ChainDriver {
     return this.sharesApprovals && asset !== NATIVE ? (this.allowances.get(key(wallet, asset)) ?? 0n) : Number.POSITIVE_INFINITY;
   }
   private moveAllowance(wallet: string, p: Record<string, string>): void {
+    if (!this.sharesApprovals) return;
     if (p.type === "approve" && p.amount) this.allowances.set(key(wallet, p.asset!), BigInt(p.amount));
     const left = p.type === "swap" ? this.allowances.get(key(wallet, p.assetIn!)) : undefined;
     if (left !== undefined) this.allowances.set(key(wallet, p.assetIn!), left - BigInt(p.amountIn!));
