@@ -25,6 +25,8 @@ const SILENT: Record<string, string> = {
   "packages/shared/src/failure-facts.ts": "worded by key in the panel",
   "packages/shared/src/liquidity-status.ts": "worded by key in the panel",
   "packages/shared/src/placement.ts": "the panel words a token's checks by their code (features/tokens)",
+  "packages/shared/src/basket-check.ts": "faults of an agent's request; the panel has no screen for the check",
+  "apps/server/src/api/basket-check.ts": "a basket check's answer, which only an agent reads",
   "packages/shared/src/weights.ts": "part of a basket check's answer, which only an agent reads",
   "packages/shared/src/token-search.ts": "company names",
   "packages/shared/src/funds-snapshot.ts": "fund names",
@@ -93,6 +95,8 @@ const LEFT_OUT = new Set(
     "Try again in a few minutes, or the owner does it in the panel.",
     "Ask the owner in this conversation instead.",
     "Wait for an answer, or until one expires.",
+    // The check of a basket has no screen in the panel.
+    "More than {} tokens of this basket are not in the catalog",
     // What is wrong with an agent's question to the owner.
     "One line of plain text, without control or blank characters",
     "No links",

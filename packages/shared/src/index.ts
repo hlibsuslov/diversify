@@ -47,3 +47,4 @@ export * from "./market-data.ts";
 export * from "./price-trust.ts";
 export * from "./portfolio.ts";
 export * from "./weights.ts";
+export * from "./basket-check.ts";

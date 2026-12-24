@@ -1,4 +1,4 @@
-import { Basket, basketDiffIsEmpty, BasketInput, basketChains, diffBasket } from "@diversify/shared";
+import { Basket, BasketCheck, BasketCheckRequest, basketDiffIsEmpty, BasketInput, basketChains, diffBasket } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -10,6 +10,7 @@ import { isClosed } from "../engine/lifecycle.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 import { configVersion } from "../engine/replan.ts";
 import { namesOf, usedBy, assertDeliveryFamilies, promisedBy, assertNotOverAllocated, ensureLanes, logMovesOff } from "./strategy-rules.ts";
+import { checkBasket } from "./basket-check.ts";
 import { validateBasket, savedAnswer, alternativesOf, describeDiff } from "./basket-rules.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -25,6 +26,13 @@ export function registerBasketRoutes(r: ZodApi, app: App): void {
     app.bus.log("info", "baskets", `Basket '${b.name}' created (${b.items.length} tokens)`);
     return savedAnswer(app, b, null);
   });
+
+  // The same rules without saving, and what is known about each token (basket-check.ts). Reads chains for fees and unknown tokens: bounded.
+  r.post(
+    "/api/baskets/check",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: BasketCheckRequest, response: { 200: BasketCheck } } },
+    async (req) => checkBasket(app, req.body),
+  );
 
   r.put("/api/baskets/:id", { schema: { params: IdParam, body: BasketInput, response: { 200: Basket } } }, async (req) => {
     requireAdmin(req);
