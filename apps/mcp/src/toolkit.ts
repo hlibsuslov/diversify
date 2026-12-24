@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
 import {
   BaseUnits,
   NATIVE,
@@ -48,7 +48,7 @@ export interface Tool {
   annotations: ToolAnnotations;
   /** The least API key scope the server accepts for this tool. */
   scope: Scope;
-  /** Validates the arguments, runs the tool and maps every failure to an `isError` result. */
+  /** Validates the arguments (an unknown one is refused, never dropped), runs the tool and maps every failure to an `isError` result. */
   call(rawArgs: unknown, ctx: ToolContext): Promise<CallToolResult>;
 }
 
@@ -61,6 +61,8 @@ export interface ToolDef<S extends Shape> {
   annotations: ToolAnnotations;
   /** Default: "read" for a read-only tool, else "admin". */
   scope?: Scope;
+  /** For a person or a program, never a model: no note about others' text is added to the answer. */
+  forPeople?: boolean;
   run(args: z.output<z.ZodObject<S>>, ctx: ToolContext): Promise<ToolOutput>;
 }
 
@@ -103,6 +105,7 @@ export function errorResult(
     nextAction?: string | null;
     nextRetryAt?: string | null;
     dvfCode?: string | null;
+    sent?: boolean;
   } = {
     code: "error",
   },
@@ -128,6 +131,8 @@ export function errorResult(
         retryable: error.retryable ?? false,
         nextAction: error.nextAction ?? null,
         nextRetryAt: error.nextRetryAt ?? null,
+        // Said only when it is certain: the request never left, so nothing changed.
+        ...(error.sent === false ? { sent: false } : {}),
       },
     },
   };
@@ -148,6 +153,46 @@ export function issuesText(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
 }
 
+/** Fields a schema silently left out, at any depth ("gasTopUp.enbled"): a slip there would read as done. */
+export function droppedFields(given: unknown, parsed: unknown, at = ""): string[] {
+  if (Array.isArray(given) && Array.isArray(parsed)) return given.flatMap((v, i) => droppedFields(v, parsed[i], `${at}${at && "."}${i}`));
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(given) || !isObject(parsed)) return [];
+  return Object.keys(given).flatMap((k) => {
+    const path = `${at}${at && "."}${k}`;
+    if (given[k] === undefined) return [];
+    return Object.hasOwn(parsed, k) ? droppedFields(given[k], parsed[k], path) : [path];
+  });
+}
+
+type JsonNode = { [k: string]: unknown; properties?: Record<string, JsonNode>; items?: JsonNode; anyOf?: JsonNode[]; oneOf?: JsonNode[] };
+
+/** An input's JSON schema with no unknown field at any depth: what the tool accepts. Free-key records keep their keys. */
+export function strictJson(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(strictJson);
+  if (typeof node !== "object" || node === null) return node;
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, strictJson(v)]));
+  if (out.type === "object" && typeof out.properties === "object" && out.additionalProperties === undefined) out.additionalProperties = false;
+  return out;
+}
+
+/** The fields an input takes at a path ("gasTopUp", "items.0"); of every variant where there are several. */
+export function fieldsAt(shape: Shape, path: readonly PropertyKey[]): string[] {
+  const variants = (n: JsonNode): JsonNode[] => [n, ...[...(n.anyOf ?? []), ...(n.oneOf ?? [])].flatMap(variants)];
+  let nodes = variants(z.toJSONSchema(z.object(shape), { io: "input", unrepresentable: "any", reused: "inline" }) as JsonNode);
+  for (const step of path)
+    nodes = nodes
+      .flatMap((n) => [n.properties?.[String(step)], typeof step === "number" || /^\d+$/.test(String(step)) ? n.items : undefined])
+      .flatMap((n) => (n ? variants(n) : []));
+  return [...new Set(nodes.flatMap((n) => Object.keys(n.properties ?? {})))];
+}
+
+/** "gasTopUp takes: enabled, refillMultiple", per place that has an unknown field. */
+function taken(shape: Shape, places: readonly (readonly PropertyKey[])[]): string {
+  const unique = new Map(places.map((p) => [p.join("."), p]));
+  return [...unique].map(([name, path]) => `${name || "this tool"} takes: ${fieldsAt(shape, path).join(", ") || "none"}`).join("; ");
+}
+
 /** Whether a tool's text carries third-party values («…» or an <untrusted-data> block). */
 const carriesUntrusted = (text: string) => text.includes(UNTRUSTED_OPEN) || text.includes("<untrusted-data>");
 
@@ -163,7 +208,7 @@ export function withUntrustedNote(text: string): string {
 }
 
 export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
-  const schema = z.object(def.inputSchema);
+  const schema = z.strictObject(def.inputSchema);
   return {
     name: def.name,
     title: def.title,
@@ -175,20 +220,35 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
     async call(rawArgs, ctx) {
       const parsed = schema.safeParse(rawArgs ?? {});
       if (!parsed.success) {
+        const unknown = parsed.error.issues.filter((i) => i.code === "unrecognized_keys").map((i) => i.path);
         return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`, {
           code: "invalid_arguments",
-          nextAction: "Fix the arguments as listed and call again.",
+          nextAction: unknown.length
+            ? `Nothing was done. Leave out the unknown fields; ${taken(def.inputSchema, unknown)}.`
+            : "Fix the arguments as listed and call again.",
+        });
+      }
+      const dropped = droppedFields(rawArgs ?? {}, parsed.data);
+      if (dropped.length > 0) {
+        return errorResult(`Invalid arguments: unknown field ${dropped.join(", ")}`, {
+          code: "invalid_arguments",
+          nextAction: `Nothing was done. Fix or leave out the fields named; ${taken(
+            def.inputSchema,
+            dropped.map((d) => d.split(".").slice(0, -1)),
+          )}.`,
         });
       }
       try {
         const out = await def.run(parsed.data, ctx);
-        const data = carriesUntrusted(out.text) ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
-        return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: data };
+        const marked = !def.forPeople && carriesUntrusted(out.text);
+        const data = marked ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
+        return { content: [{ type: "text", text: marked ? withUntrustedNote(out.text) : out.text }], structuredContent: data };
       } catch (error) {
         if (error instanceof DiversifyApiError) {
           // A write that can't be repeated safely (it may have gone through before the answer was lost) is never "retry it":
           // the agent reads the state first.
-          const unsure = !def.annotations.readOnlyHint && !def.annotations.idempotentHint && ["timeout", "network", "server"].includes(error.kind);
+          const unsure =
+            error.sent && !def.annotations.readOnlyHint && !def.annotations.idempotentHint && ["timeout", "network", "server"].includes(error.kind);
           if (unsure) {
             return errorResult(error.message, {
               code: error.code ?? error.kind,
@@ -207,6 +267,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
             nextAction: error.nextAction,
             nextRetryAt: error.nextRetryAt,
             dvfCode: dvfCodeOf(error),
+            sent: error.sent,
           });
         }
         if (error instanceof ToolError) return errorResult(error.message, { code: "invalid_input", nextAction: error.nextAction });

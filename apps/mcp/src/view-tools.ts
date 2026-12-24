@@ -11,6 +11,7 @@ import {
   ErrorCodeInfo,
   ErrorReport,
   SplitPreview,
+  SplitPreviewRequest,
   Strategy,
   TraceSourceKind,
   UNKNOWN_ERROR_CODE,
@@ -170,13 +171,19 @@ export function viewTools(): Tool[] {
       name: "preview_next_split",
       title: "How the next batch would split",
       description:
-        "For one strategy: how its next batch would be shared among the basket's tokens with what it holds now (the engine's own split at today's prices, no quotes or fees): per token target weight, current weight, value held, share of the next batch and whether it is on target, plus how many batches until every token is on target. Read-only; preview_batch gives the quoted version.",
-      inputSchema: { strategyId: idField("Strategy") },
+        "For one strategy: how its next batch would be shared among the basket's tokens with what it holds now (the engine's own split at today's prices, no quotes or fees): per token target weight, current weight, value held, share of the next batch and whether it is on target, plus how many batches until every token is on target. Pass basket to see the split with tokens and weights that are not saved yet. Read-only; preview_batch gives the quoted version.",
+      inputSchema: {
+        strategyId: idField("Strategy"),
+        basket: SplitPreviewRequest.shape.basket.describe(
+          "One of the strategy's baskets as it would be after an edit: its id and the whole list of items (as update_basket takes them). Nothing is saved. Left out: the active basket as it is.",
+        ),
+      },
       outputSchema: SplitPreview.shape,
       annotations: READ_ONLY,
-      async run({ strategyId }, { api }) {
-        const p = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/next-split`, {}, SplitPreview);
+      async run({ strategyId, basket }, { api }) {
+        const p = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/next-split`, basket ? { basket } : {}, SplitPreview);
         const text = [
+          ...(basket ? ["With the basket as given, not saved:"] : []),
           `Next batch ${p.batchUsd === null ? "(size unknown: split by the weights)" : `of ${usd(p.batchUsd)}`}, held ${usd(p.heldUsd)}, catch-up ${pct(p.catchUpBps)}.`,
           ...p.rows.map(
             (r) =>

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "bin": {
+    "diversify": "./src/cli.ts",
     "diversify-mcp": "./src/main.ts",
     "accrue-mcp": "./src/legacy-bin.ts"
   },
@@ -15,10 +16,11 @@
   },
   "dependencies": {
     "@diversify/shared": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "typescript": "^7.0.2",

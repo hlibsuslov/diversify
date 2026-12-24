@@ -483,6 +483,8 @@ export const EVENTS: ServerTextTable = [
   ["Refused to {what:say}: wrong master password", "Неправильний головний пароль, дію відхилено: {what}", "Wrong master password, refused: {what}"],
   ["add a sign-in wallet", "додати гаманець для входу"],
   ["remove a sign-in wallet", "прибрати гаманець для входу"],
+  ["let a terminal in", "впустити термінал"],
+  ["A terminal signed in as the owner", "Термінал увійшов як власник"],
   ["end a newer session", "завершити новіший сеанс"],
   ["raise the limit for {_} by API keys", "підняти ліміт API-ключів", "raise the limit of API keys"],
   ["Sign-in refused: {why:say}", "У вході відмовлено: {why}"],

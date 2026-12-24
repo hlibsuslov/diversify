@@ -71,6 +71,31 @@ export const AuthSession = z.object({
 });
 export type AuthSession = z.infer<typeof AuthSession>;
 
+/** Signing in a terminal (`diversify login`): it shows a code, the owner confirms it in the panel, it gets an owner session. */
+export const DeviceLoginStart = z.strictObject({ name: z.string().max(100) });
+export const DeviceLoginStarted = z.object({
+  /** The terminal's secret: who holds it gets the session. Never shown. */
+  deviceCode: z.string(),
+  /** What the terminal shows and the owner types in the panel. Opens nothing by itself. */
+  userCode: z.string(),
+  expiresAt: Iso,
+  intervalSeconds: z.number(),
+});
+export type DeviceLoginStarted = z.infer<typeof DeviceLoginStarted>;
+export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100) });
+export const DeviceLoginResult = z.discriminatedUnion("status", [
+  z.object({ status: z.enum(["pending", "expired"]) }),
+  z.object({ status: z.literal("approved"), token: z.string(), address: z.string(), expiresAt: Iso }),
+]);
+export type DeviceLoginResult = z.infer<typeof DeviceLoginResult>;
+const UserCode = z.string().min(8).max(20);
+export const DeviceLoginCode = z.strictObject({ userCode: UserCode });
+/** What asks to be let in. `name` is the terminal's own word for itself, untrusted. */
+export const DeviceLoginRequest = z.object({ name: z.string(), ip: z.string(), startedAt: Iso });
+export type DeviceLoginRequest = z.infer<typeof DeviceLoginRequest>;
+/** `password` (the master password) is required once a vault exists: a stolen session must not make itself another one. */
+export const DeviceLoginApprove = z.strictObject({ userCode: UserCode, password: z.string().min(1).max(1024).optional() });
+
 // ---------- Vault (encrypted key storage) ----------
 
 /**
@@ -1718,8 +1743,12 @@ export const StrategyPerformance = z.object({
   strategyId: Id,
   name: z.string(),
   chain: ChainKey,
+  /** Real or test trades: this strategy's results count one of them, never both. Absent on a server older than it. */
+  mode: z.enum(["live", "paper"]).optional(),
   buys: z.number(),
+  /** Cost of what was bought in the range, less what sales gained; value and profit by the portfolio's model (docs/PORTFOLIO.md). */
   investedUsd: z.number(),
+  /** Null while a token it holds never had a price that can be trusted; one that lost its price counts at the last one known. */
   currentValueUsd: z.number().nullable(),
   pnlUsd: z.number().nullable(),
   pnlPct: z.number().nullable(),
@@ -1731,10 +1760,14 @@ export const StrategyPerformance = z.object({
    */
   holdings: z.array(
     z.object({
+      /** Absent for cash, and on a server older than it. */
+      chain: ChainKey.optional(),
       token: z.string(),
       symbol: z.string().nullable(),
       decimals: z.number().nullable(),
+      /** Everything bought in the range, converted parts included. */
       acquired: BaseUnits,
+      /** What the part still held cost. */
       investedUsd: z.number(),
       valueUsd: z.number().nullable(),
       /** What the value rests on; null: no price can be trusted, so there is none. Absent for cash. */
@@ -1751,10 +1784,18 @@ export const Analytics = z.object({
   includePaper: z.boolean(),
   daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
   strategies: z.array(StrategyPerformance),
+  /** The portfolio page's own numbers for what was bought in the range, buys by hand included. */
   totals: z.object({
+    /** What the three amounts below count. Absent on a server older than it. */
+    mode: z.enum(["live", "paper"]).optional(),
     investedUsd: z.number(),
     currentValueUsd: z.number().nullable(),
     pnlUsd: z.number().nullable(),
+    /** Assets with no price now, counted at the last one known. */
+    stale: z.array(z.string()).optional(),
+    /** Buys left out: neither what they cost nor a price of that day is known. */
+    skippedBuys: z.number().optional(),
+    /** Network fees of every buy in the range, failed ones and (with includePaper) test ones too. */
     feesUsd: z.number(),
     successRate: z.number().nullable(),
   }),

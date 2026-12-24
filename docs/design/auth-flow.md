@@ -79,6 +79,11 @@ ended       "Your session ended" ─ the same two steps ─► the same page
   master password ([ADR 0009](../adr/0009-full-api-key-scope.md)).
 - **Smart-contract wallets** (ERC-1271, Safe) cannot sign in: checking them needs a chain call.
 
+## Signing in from a terminal
+
+`diversify login` gets a session of its own by a code confirmed in the panel (Settings > Account > Terminal) with the master password. Rules and
+risks: [cli.md](cli.md), "Signing in", and [the threat model](../THREAT_MODEL.md).
+
 ## Signing in with a passkey: proposal, not built
 
 ADR 0001 (option C) defers it: a passkey *instead of* the wallet is a second, independent way to get a session, "not

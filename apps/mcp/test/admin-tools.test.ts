@@ -88,7 +88,7 @@ describe("strategies", () => {
 
   it("create_strategy always creates a disabled strategy and fills the safe defaults", async () => {
     const { api, calls } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { body: strategyFixture() } });
-    const result = await tool("create_strategy").call({ ...input, enabled: true }, createToolContext(api));
+    const result = await tool("create_strategy").call(input, createToolContext(api));
 
     expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
       name: "Weekly blue chips",
@@ -193,7 +193,7 @@ describe("strategies", () => {
       "GET /api/strategies/s1": { body: current },
       "PUT /api/strategies/s1": { body: { ...current, maxFeePct: 5 } },
     });
-    const result = await tool("update_strategy").call({ strategyId: "s1", maxFeePct: 5, enabled: false }, createToolContext(api));
+    const result = await tool("update_strategy").call({ strategyId: "s1", maxFeePct: 5 }, createToolContext(api));
 
     const body = calls.find((c) => c.method === "PUT")?.body as Record<string, unknown>;
     expect(body).toMatchObject({
@@ -207,6 +207,28 @@ describe("strategies", () => {
     expect(body).not.toHaveProperty("state");
     expect(body).not.toHaveProperty("id");
     expect(textOf(result)).toContain("Strategy updated (ENABLED).");
+  });
+
+  it.each([
+    ["create_strategy", { ...input, enabled: true }],
+    ["update_strategy", { strategyId: "s1", maxFeePct: 5, enabled: true }],
+  ])("%s refuses enabled instead of dropping it: the agent must not think it took effect", async (name, args) => {
+    const { api, calls } = fakeApi({});
+    const result = await tool(name).call(args, createToolContext(api));
+    expect(result.isError).toBe(true);
+    const { error } = result.structuredContent as { error: { code: string; message: string; nextAction: string } };
+    expect(error.code).toBe("invalid_arguments");
+    expect(error.message).toContain("enabled");
+    expect(error.nextAction).toMatch(/^Nothing was done\. .*this tool takes: .*percentBps/);
+    expect(calls).toEqual([]);
+  });
+
+  it("a slip inside a nested object is refused by name", async () => {
+    const { api, calls } = fakeApi({});
+    const result = await tool("update_settings").call({ gasTopUp: { enbled: true } }, createToolContext(api));
+    expect(textOf(result)).toContain("unknown field gasTopUp.enbled");
+    expect(textOf(result)).toContain("gasTopUp takes: enabled, refillMultiple");
+    expect(calls).toEqual([]);
   });
 
   it("update_strategy replaces nested objects whole and validates the result", async () => {

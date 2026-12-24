@@ -1,0 +1,38 @@
+/**
+ * Short names for people, in the interactive mode and in the shell. The full names are the contract, these may change
+ * (docs/design/cli.md, "Two layers of names"): a script uses the full ones.
+ */
+export const SHORT: readonly (readonly [word: string, tool: string, title?: string, preset?: Record<string, unknown>])[] = [
+  ["portfolio", "get_portfolio", "What you hold, what it cost, what it is worth"],
+  ["history", "get_portfolio_history", "Value over time, and what made the result"],
+  ["run", "run_strategy_now", "Buy now with what a strategy has"],
+  ["strategies", "list_strategies"],
+  ["baskets", "list_baskets"],
+  ["wallets", "list_wallets"],
+  ["buys", "list_executions", "Recent buys and transfers"],
+  ["deposits", "list_deposits"],
+  ["overview", "get_overview", "The engine at a glance"],
+  ["new-basket", "create_basket", "Choose tokens and their weights"],
+  ["edit-basket", "update_basket", "Change a basket's tokens and weights"],
+  ["new-strategy", "create_strategy", "What to buy with a wallet's deposits"],
+  ["edit-strategy", "update_strategy", "Change a strategy"],
+  ["on", "set_strategy_enabled", "Switch a strategy on", { enabled: true }],
+  ["off", "set_strategy_enabled", "Switch a strategy off", { enabled: false }],
+  ["ready", "preflight_strategy", "Can a strategy buy now, and if not, why"],
+  ["events", "list_events"],
+  ["problems", "get_error_report"],
+  ["market", "get_market_status"],
+  ["stop", "emergency_stop", "Stop buying now"],
+  ["resume", "resume_trading"],
+  ["unlock", "unlock_vault"],
+  ["lock", "lock_vault"],
+  ["send", "withdraw", "Send from a wallet to an address"],
+  ["swap", "trade", "Buy or swap now from a wallet"],
+  ["retry", "manage_execution", "Try a failed buy again", { action: "retry" }],
+  ["live", "set_trading_mode", "Switch to real trading", { mode: "live" }],
+  ["paper", "set_trading_mode", "Switch to test trading", { mode: "paper" }],
+  ["settings", "update_settings", "Change the engine's settings"],
+  ["keys", "list_api_keys"],
+  ["new-key", "create_api_key", "A key for a script or an agent"],
+  ["sessions", "list_sessions"],
+];

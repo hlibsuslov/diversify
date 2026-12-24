@@ -10,6 +10,7 @@ import {
   type Portfolio,
   type PortfolioAssetHistory,
   type PortfolioInput,
+  type PortfolioGroupBy,
   type PortfolioMode,
   type PortfolioTrade,
   type Strategy,
@@ -114,6 +115,8 @@ type Source = [strategies: readonly Strategy[], baskets: readonly Basket[], toke
 interface Scope {
   mode?: PortfolioMode | undefined;
   strategyId?: string | undefined;
+  groupBy?: PortfolioGroupBy | undefined;
+  days?: number | undefined;
 }
 
 export function buildMockPortfolio(...[strategies, baskets, tokens, scope]: [...Source, Scope]): Portfolio {
@@ -127,7 +130,7 @@ export function buildMockPortfolio(...[strategies, baskets, tokens, scope]: [...
     mode,
     buys,
     strategies: strategies.filter((s) => used.has(s.id)).map((s) => ({ id: s.id, name: s.name, archived: s.lifecycle === "archived" })),
-    ...buildPortfolio(inputs[mode], { strategyId: scope.strategyId }),
+    ...buildPortfolio(inputs[mode], { strategyId: scope.strategyId }, scope.groupBy ? { groupBy: scope.groupBy, days: scope.days ?? null } : null),
   };
 }
 

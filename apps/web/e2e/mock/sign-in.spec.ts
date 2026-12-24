@@ -118,6 +118,32 @@ test("account: other browsers can be signed out; a newer one takes the master pa
   await expect(region.getByRole("listitem")).toHaveCount(1);
 });
 
+test("account: a terminal is let in by its code and the master password", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/40[14]/);
+  await page.goto("/settings/account");
+  const region = page.getByRole("region", { name: t("settings.terminal.title") });
+  const code = region.getByLabel(t("settings.terminal.code"));
+  await code.fill("ZZZZ-ZZZZ");
+  await page.keyboard.press("Enter");
+  await expect(region.getByText(t("settings.terminal.unknownCode"))).toBeVisible();
+  // The link the terminal prints fills the code in, and only that.
+  await page.goto("/settings#");
+  await page.goto("/settings/account#terminal=BCDF-GHJK");
+  await expect(code).toHaveValue("BCDF-GHJK");
+  await expect(page).not.toHaveURL(/BCDF/);
+  await region.getByRole("button", { name: t("settings.terminal.next") }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("192.168.1.20");
+  const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  await password.fill("wrong");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await password.fill("Correct-Horse-Battery-9");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("region", { name: t("settings.account.sessionTitle") })).toContainText("diversify CLI");
+});
+
 test("account: adding a sign-in wallet asks for the master password, and so does removing it", async ({ page, consoleGuard }) => {
   await installWallet(page, MOCK_WALLET);
   await page.goto("/settings/account");

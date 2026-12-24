@@ -41,7 +41,7 @@ export function useLogout() {
   });
 }
 
-const SESSIONS_KEY = ["auth-sessions"] as const;
+export const SESSIONS_KEY = ["auth-sessions"] as const;
 
 /** The browsers signed in to this server. Wallet sign-in only. */
 export function useSessions() {

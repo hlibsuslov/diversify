@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CASH, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, rollup, rollupBy } from "@diversify/shared";
+import { CASH, type Analytics, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, StrategyInput, rollup, rollupBy } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -15,6 +15,7 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BSC_USDT = "0x55d398326f99059ff775485246999027b3197955";
 const NVDA_SOL = "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
 const NVDA_BSC = "0xa9ee28c80f960b889dfbd1902055218cba016f75";
+const ODD = "9n4nbM75f5Ui33ZbPYXn59EwSgE8CGsHtAeTH5YFeJ9E";
 const DAY = 86_400_000;
 const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
 
@@ -134,6 +135,95 @@ it("test trades are never added to real ones", async () => {
   expect(rollup((await get<Portfolio>("/api/portfolio?mode=paper")).positions).boughtUsd).toBe(10);
 });
 
+/** Analytics looks at each strategy's basket and schedule, so here they need a real configuration. */
+function configured() {
+  const config = StrategyInput.parse({ name: "Plan", walletId: "w_sol", percentBps: 5_000, allocation: { mode: "basket", basketId: "gone" } });
+  app.store.db.prepare("UPDATE strategies SET config = ?").run(JSON.stringify(config));
+}
+
+it("analytics gives the portfolio's own totals: a token without a price, a trade by hand and a sale included", async () => {
+  configured();
+  token("solana", ODD, "ODD", 6, 1);
+  app.store.db.prepare("UPDATE tokens SET market = NULL WHERE address = ?").run(ODD);
+  buy({ out: WSOL, amount: "100000000", usd: 16 });
+  buy({ strategy: "s2", out: NVDA_SOL, amount: "10000000", usd: 12 });
+  buy({ strategy: "s2", out: ODD, amount: "7000000", usd: 7 });
+  buy({ strategy: null, kind: "manual_buy", out: WSOL, amount: "10000000", usd: 1 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "50000000", out: SOL_USDC, amount: "10000000", usd: 10, daysAgo: 1 });
+  buy({ mode: "paper", out: WSOL, amount: "900000000", usd: 99 });
+  const book = await get<Portfolio>("/api/portfolio");
+  const sum = rollup(book.positions);
+  for (const query of ["includePaper=true", "includePaper=false"]) {
+    const a = await get<Analytics>(`/api/analytics?range=all&${query}`);
+    expect(a.totals).toMatchObject({ mode: "live", stale: ["ODD"], skippedBuys: 0 });
+    expect(a.totals.investedUsd).toBeCloseTo(sum.investedUsd, 8);
+    expect(a.totals.currentValueUsd).toBeCloseTo(sum.valueUsd, 8);
+    expect(a.totals.pnlUsd).toBeCloseTo(sum.pnlUsd, 8);
+    const own = new Map(rollupBy(book.positions, (p) => p.strategyId ?? "none").map((g) => [g.key, g]));
+    const [s1, s2] = ["s1", "s2"].map((id) => a.strategies.find((s) => s.strategyId === id)!);
+    expect(s1!.pnlUsd).toBeCloseTo(own.get("s1")!.pnlUsd, 8);
+    expect(s1!.holdings.reduce((n, h) => n + (h.valueUsd ?? 0), 0)).toBeCloseTo(own.get("s1")!.valueUsd, 8);
+    // What it is worth is unknown, and stays unknown.
+    expect(s2).toMatchObject({ mode: "live", currentValueUsd: null, pnlUsd: null });
+  }
+});
+
+const strategyOf = (a: Analytics, id: string) => a.strategies.find((s) => s.strategyId === id)!;
+
+it("kept stablecoins spent by hand leave the cash row and the weights", async () => {
+  configured();
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  buy({ out: SOL_USDC, amount: "20000000", usd: 20, params: { cash: 1 } });
+  buy({ kind: "manual_buy", strategy: null, out: NVDA_SOL, amount: "10000000", amountIn: "15000000", usd: 15, daysAgo: 1 });
+  const s1 = strategyOf(await get<Analytics>("/api/analytics?range=all"), "s1");
+  expect(s1.currentValueUsd).toBeCloseTo(15, 8);
+  expect(Object.fromEntries(s1.holdings.map((h) => [h.symbol, [h.valueUsd, h.weightBps]]))).toEqual({ SOL: [10, 6667], Cash: [5, 3333] });
+});
+
+it("a token that never had a price stops being unknown once all of it is sold", async () => {
+  configured();
+  token("solana", ODD, "ODD", 6, 1);
+  app.store.db.prepare("UPDATE tokens SET market = NULL WHERE address = ?").run(ODD);
+  buy({ out: WSOL, amount: "50000000", usd: 9 });
+  buy({ out: ODD, amount: "7000000", usd: 7 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: ODD, amountIn: "7000000", out: SOL_USDC, amount: "8000000", usd: 8, daysAgo: 1 });
+  const s1 = strategyOf(await get<Analytics>("/api/analytics?range=all"), "s1");
+  expect(s1).toMatchObject({ currentValueUsd: 10, pnlUsd: 2 });
+  expect(s1.holdings.find((h) => h.symbol === "ODD")).toMatchObject({ investedUsd: 0, valueUsd: 0, weightBps: 0 });
+});
+
+it("a buy whose cost nobody knows makes its strategy's value unknown, not zero", async () => {
+  configured();
+  buy({ out: WSOL, amount: "100000000", usd: null });
+  const a = await get<Analytics>("/api/analytics?range=all");
+  expect(strategyOf(a, "s1")).toMatchObject({ currentValueUsd: null, pnlUsd: null });
+  expect(a.totals).toMatchObject({ skippedBuys: 1, currentValueUsd: null });
+});
+
+it("a sale is shared with what was held before a short range", async () => {
+  configured();
+  buy({ out: WSOL, amount: "1000000000", usd: 100, daysAgo: 40 });
+  buy({ strategy: "s2", out: WSOL, amount: "100000000", usd: 10, daysAgo: 3 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: WSOL, amountIn: "550000000", out: SOL_USDC, amount: "55000000", usd: 55, daysAgo: 1 });
+  const a = await get<Analytics>("/api/analytics?range=7d");
+  // Half of the wallet's 1.1 SOL was sold at $100: 0.05 SOL of the $10 buy is left, worth $10.
+  expect(strategyOf(a, "s2").currentValueUsd).toBeCloseTo(10, 8);
+  expect(a.totals.pnlUsd).toBeCloseTo(5, 8);
+  expect(strategyOf(a, "s1")).toMatchObject({ investedUsd: 0, holdings: [] });
+});
+
+it("a strategy with only test trades keeps its own mode and stays out of the real totals", async () => {
+  configured();
+  buy({ out: WSOL, amount: "50000000", usd: 5 });
+  buy({ strategy: "s2", mode: "paper", out: WSOL, amount: "50000000", usd: 8 });
+  const a = await get<Analytics>("/api/analytics?range=all&includePaper=true");
+  expect(a.totals).toMatchObject({ mode: "live", investedUsd: 5 });
+  expect(a.strategies.map((s) => [s.strategyId, s.mode, s.investedUsd])).toEqual([
+    ["s1", "live", 5],
+    ["s2", "paper", 8],
+  ]);
+});
+
 it("only finished purchases count: no failed buys, fee coins or a conversion made for another buy", async () => {
   buy({ out: WSOL, amount: "50000000", usd: 10 });
   buy({ status: "failed", out: WSOL, amount: "50000000", usd: 10 });
@@ -156,6 +246,37 @@ it("the stablecoin share is one row at its dollar value", async () => {
   const p = await get<Portfolio>("/api/portfolio");
   expect(p.assets).toMatchObject([{ id: CASH, kind: "cash", estimated: false, stale: false }]);
   expect(rollup(p.positions)).toMatchObject({ valueUsd: 5, costUsd: 5, pnlUsd: 0 });
+});
+
+it("groups by period come with groupBy only, and a bad period is refused", async () => {
+  buy({ out: WSOL, amount: "100000000", usd: 16, daysAgo: 40 });
+  buy({ strategy: "s2", out: NVDA_SOL, amount: "10000000", usd: 12, daysAgo: 2 });
+  expect(await get<Portfolio>("/api/portfolio")).not.toHaveProperty("groups");
+  const p = await get<Portfolio>("/api/portfolio?groupBy=strategy&days=30");
+  // SOL stood at what was paid (no history) and is worth $20 now; the share came in the period: $15 for $12.
+  expect(Object.fromEntries(p.groups!.map((g) => [g.key, [Math.round(g.gainUsd), Math.round(g.addedUsd)]]))).toEqual({ s1: [4, 0], s2: [3, 12] });
+  expect((await server.inject({ url: "/api/portfolio?groupBy=strategy&days=0" })).statusCode).toBe(400);
+});
+
+it("a strategy asked for alone is shown in its own mode, with its own skipped buys", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 5 });
+  buy({ strategy: "s2", mode: "paper", out: WSOL, amount: "50000000", usd: 8 });
+  token("solana", ODD, "ODD", 6, 1);
+  app.store.db.prepare("UPDATE tokens SET market = NULL WHERE address = ?").run(ODD);
+  buy({ strategy: null, kind: "manual_buy", out: ODD, amount: "10000000", usd: null });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s2")).toMatchObject({ mode: "paper", positions: [{ costUsd: 8 }] });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s2&mode=live")).toMatchObject({ mode: "live", positions: [] });
+  expect(await get<Portfolio>("/api/portfolio?strategyId=s1")).toMatchObject({ mode: "live", skipped: 0 });
+  expect((await get<Portfolio>("/api/portfolio")).skipped).toBe(1);
+});
+
+it("a sold asset without daily prices still says its days are estimated, and leaves no dust", async () => {
+  buy({ out: WSOL, amount: "1000000000", usd: 100, daysAgo: 100 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: WSOL, amountIn: "1000000000", out: SOL_USDC, amount: "200000000", usd: 200, daysAgo: 5 });
+  const p = await get<Portfolio>("/api/portfolio?groupBy=asset&days=30");
+  expect(p.assets[0]).toMatchObject({ estimated: true, stale: false });
+  expect(p.groups![0]).toMatchObject({ gainUsd: 100, addedUsd: -200 });
+  expect((await get<Portfolio>("/api/portfolio?groupBy=asset&days=3")).groups![0]).toMatchObject({ gainUsd: 0, addedUsd: 0, gainPct: null });
 });
 
 it("an asset's history: the stored closes, today's price, and its buys", async () => {

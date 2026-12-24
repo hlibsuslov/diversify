@@ -27,11 +27,14 @@ export function HoldingsMix() {
   const { slices, total } = useMemo(() => {
     const byToken = new Map<string, Slice>();
     for (const s of analytics.data?.strategies ?? []) {
+      // Real and test trades are never added up.
+      if (s.mode !== analytics.data?.totals.mode) continue;
       for (const h of s.holdings) {
         if (!h.valueUsd || h.valueUsd <= 0) continue;
-        const key = `${s.chain}:${h.token}`;
+        const chain = h.chain ?? s.chain;
+        const key = `${chain}:${h.token}`;
         const prev = byToken.get(key);
-        byToken.set(key, { chain: s.chain, token: h.token, symbol: h.symbol ?? "?", value: (prev?.value ?? 0) + h.valueUsd });
+        byToken.set(key, { chain, token: h.token, symbol: h.symbol ?? "?", value: (prev?.value ?? 0) + h.valueUsd });
       }
     }
     const list = [...byToken.values()].sort((a, b) => b.value - a.value);

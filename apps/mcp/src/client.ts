@@ -1,19 +1,29 @@
 import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 
-const DEFAULT_URL = "http://127.0.0.1:8787";
+export const DEFAULT_URL = "http://127.0.0.1:8787";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface ClientConfig {
   baseUrl: string;
-  apiKey: string;
+  /** An API key; or `session`, the owner's own sign-in (the CLI after `diversify login`); or neither, for an engine without sign-in. */
+  apiKey?: string;
+  session?: string;
+  userAgent?: string;
   timeoutMs?: number;
 }
 
+/** What a request is sent with: it decides what a refusal means and what to do about it. */
+type Credential = "key" | "session" | "none";
+
 export class ConfigError extends Error {
-  constructor(message: string) {
+  /** The key is missing, or another setting is wrong. */
+  readonly reason: "key" | "setting";
+  constructor(message: string, reason: "key" | "setting" = "setting") {
     super(message);
     this.name = "ConfigError";
+    this.reason = reason;
   }
 }
 
@@ -22,9 +32,13 @@ const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
 
 /**
  * Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required), or their former names
- * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr.
+ * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr. `keyHint` says
+ * where this program expects the key.
  */
-export function loadConfig(env: Record<string, string | undefined>): ClientConfig & { deprecatedEnv: string[] } {
+export function loadConfig(
+  env: Record<string, string | undefined>,
+  keyHint = "Pass it in the MCP server's environment.",
+): ClientConfig & { apiKey: string; deprecatedEnv: string[] } {
   let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
   try {
     resolved = resolveEnv(ENV_NAMES, env);
@@ -35,21 +49,30 @@ export function loadConfig(env: Record<string, string | undefined>): ClientConfi
   const { values, deprecated } = resolved;
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
-    throw new ConfigError(
-      "DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys and pass it in the MCP server's environment.",
-    );
+    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys. ${keyHint}`, "key");
   }
-  const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
+  // A header can't carry these, and the error fetch gives for it quotes the key.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+    throw new ConfigError("DIVERSIFY_API_KEY has a line break, a space or another character no key has. Copy the key again, in one piece.", "key");
+  }
+  return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey, deprecatedEnv: deprecated };
+}
+
+const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", win32: "Windows", linux: "Linux" };
+/** How the panel's list of sign-ins names a terminal. */
+export const cliUserAgent = (): string => `diversify-cli/${pkg.version} (${SYSTEMS[process.platform] ?? process.platform})`;
+
+/** The engine's address as given, checked and without a trailing slash. */
+export function parseBaseUrl(raw: string, name = "DIVERSIFY_URL"): string {
   let url: URL;
   try {
-    url = new URL(rawUrl);
+    url = new URL(raw.trim());
   } catch {
-    throw new ConfigError(`DIVERSIFY_URL is not a valid URL: ${rawUrl}`);
+    // Not repeated: with the two variables swapped it would be the key.
+    throw new ConfigError(`${name} is not a valid URL. It looks like http://127.0.0.1:8787.`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ConfigError(`DIVERSIFY_URL must start with http:// or https://, got ${url.protocol}//`);
-  }
-  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, deprecatedEnv: deprecated };
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ConfigError(`${name} must start with http:// or https://, got ${url.protocol}//`);
+  return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
 /** True when sending the API key to this URL would expose it on the network in clear text. */
@@ -57,6 +80,15 @@ export function isInsecureRemote(baseUrl: string): boolean {
   const url = new URL(baseUrl);
   const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
   return url.protocol === "http:" && !loopback;
+}
+
+/** The connection was never made, so the request was never sent and nothing can have changed. */
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+function neverSent(error: unknown): boolean {
+  const cause = (error instanceof Error ? error.cause : undefined) as { code?: unknown; syscall?: unknown } | undefined;
+  // An unreachable host can also break a connection that was open: only while connecting is it proof.
+  const unreachable = cause?.code === "EHOSTUNREACH" || cause?.code === "ENETUNREACH";
+  return NOT_SENT.has(String(cause?.code)) || (unreachable && cause?.syscall === "connect");
 }
 
 export type ApiErrorKind = "auth" | "forbidden" | "not_found" | "invalid" | "rejected" | "rate_limited" | "server" | "network" | "timeout" | "protocol";
@@ -71,12 +103,14 @@ export class DiversifyApiError extends Error {
   readonly nextAction: string | null;
   /** When a retry makes sense (from Retry-After), ISO; null when the server didn't say. */
   readonly nextRetryAt: string | null;
+  /** False only when the request surely never left: repeating a write is then safe. */
+  readonly sent: boolean;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
     status: number | null = null,
-    extra: { code?: string | null; nextAction?: string | null; nextRetryAt?: string | null } = {},
+    extra: { code?: string | null; nextAction?: string | null; nextRetryAt?: string | null; sent?: boolean } = {},
   ) {
     super(message);
     this.name = "DiversifyApiError";
@@ -85,6 +119,7 @@ export class DiversifyApiError extends Error {
     this.code = extra.code ?? null;
     this.nextAction = extra.nextAction ?? null;
     this.nextRetryAt = extra.nextRetryAt ?? null;
+    this.sent = extra.sent ?? true;
   }
 
   /** Worth retrying the same call later, unchanged. */
@@ -93,11 +128,40 @@ export class DiversifyApiError extends Error {
   }
 }
 
+/** Who asks, as the engine reads it. */
+export const requestHeaders = (c: ClientConfig): Record<string, string> => ({
+  ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : c.session ? { cookie: `diversify_session=${c.session}` } : {}),
+  ...(c.userAgent && { "user-agent": c.userAgent }),
+});
+
+/** The same refusal in the words of whoever is signed in: an owner has no key to check and no scope to widen. */
+function forCredential(err: DiversifyApiError, credential: Credential, raw: string, baseUrl: string): DiversifyApiError {
+  const body = serverBody(raw);
+  // A wrong master password answers 401 too, and says nothing about the sign-in.
+  if (err.status === 401 && body.code === "wrong_password")
+    return new DiversifyApiError("rejected", "Wrong master password.", 401, {
+      code: body.code,
+      nextAction: "Type it again; five wrong ones pause it for a minute.",
+    });
+  if (credential === "key") return err;
+  const { host } = new URL(baseUrl);
+  if (err.status === 401)
+    return new DiversifyApiError("auth", credential === "session" ? `Your sign-in to ${host} has ended.` : `Not signed in to ${host}.`, 401, {
+      code: body.code,
+      nextAction: credential === "session" ? "Run diversify login." : "Run diversify login, or set DIVERSIFY_API_KEY.",
+    });
+  if (err.status === 403)
+    return new DiversifyApiError("forbidden", `Refused (403)${body.message ? `: ${body.message}` : ""}`, 403, { code: body.code, nextAction: body.nextAction });
+  return err;
+}
+
 export type Query = Record<string, string | number | boolean | undefined>;
 
 export interface RequestOptions {
   query?: Query;
   timeoutMs?: number;
+  /** A DELETE that needs one (the master password). */
+  body?: unknown;
 }
 
 export interface DiversifyClient {
@@ -129,10 +193,14 @@ export function mapHttpError(status: number, raw: string, retryAfter: string | n
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : null;
   return new DiversifyApiError(err.kind, err.message, err.status, {
     code: body.code,
-    nextAction: body.nextAction ?? defaultNextAction(err.kind, retryAfter),
+    nextAction: body.nextAction ?? (body.code === "no_seed" ? NO_SEED : defaultNextAction(err.kind, retryAfter)),
     nextRetryAt: seconds === null ? null : new Date(Date.now() + seconds * 1000).toISOString(),
   });
 }
+
+/** New strategies get their wallets from it, so an agent meets this refusal while everything else says "ready". */
+const NO_SEED =
+  "Every new wallet comes from the owner's recovery phrase, and there is none yet. Only the owner can create it: in the panel, or with diversify login and diversify create-seed-phrase. Ask them, then repeat this.";
 
 /** What an agent can do about a failure the API gave no advice for. */
 function defaultNextAction(kind: ApiErrorKind, retryAfter: string | null): string | null {
@@ -186,6 +254,8 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
 }
 
 export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (...args) => fetch(...args)): DiversifyClient {
+  const credential: Credential = config.apiKey ? "key" : config.session ? "session" : "none";
+
   async function request<S extends z.ZodType>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
@@ -199,9 +269,9 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     }
     const timeoutMs = opts.timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const label = `${method} ${path}`;
-    const headers: Record<string, string> = { accept: "application/json", authorization: `Bearer ${config.apiKey}` };
+    const headers: Record<string, string> = { accept: "application/json", ...requestHeaders(config) };
     // Fastify rejects a JSON content type with an empty body, so writes always send an object.
-    const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
+    const hasBody = method === "POST" || method === "PATCH" || method === "PUT" || body !== undefined;
     if (hasBody) headers["content-type"] = "application/json";
 
     let res: Response;
@@ -227,11 +297,11 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
         "network",
         `Cannot reach diversify at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
         null,
-        { nextAction: "Check that the server is running and DIVERSIFY_URL is right, then retry." },
+        { nextAction: "Check that the server is running and DIVERSIFY_URL is right, then retry.", sent: !neverSent(error) },
       );
     }
 
-    if (!res.ok) throw mapHttpError(res.status, text, res.headers.get("retry-after"));
+    if (!res.ok) throw forCredential(mapHttpError(res.status, text, res.headers.get("retry-after")), credential, text, config.baseUrl);
 
     let json: unknown;
     try {
@@ -257,6 +327,6 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     post: (path, body, schema, opts) => request("POST", path, body, schema, opts),
     patch: (path, body, schema, opts) => request("PATCH", path, body, schema, opts),
     put: (path, body, schema, opts) => request("PUT", path, body, schema, opts),
-    delete: (path, schema, opts) => request("DELETE", path, undefined, schema, opts),
+    delete: (path, schema, opts) => request("DELETE", path, opts?.body, schema, opts),
   };
 }

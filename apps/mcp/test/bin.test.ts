@@ -13,7 +13,7 @@ function start(entry: string) {
 
 describe("command names", () => {
   it("installs diversify-mcp, and accrue-mcp until 0.4.0", () => {
-    expect(pkg.bin).toEqual({ "diversify-mcp": "./src/main.ts", "accrue-mcp": "./src/legacy-bin.ts" });
+    expect(pkg.bin).toEqual({ diversify: "./src/cli.ts", "diversify-mcp": "./src/main.ts", "accrue-mcp": "./src/legacy-bin.ts" });
   });
 
   it("diversify-mcp reports problems under its own name", () => {
