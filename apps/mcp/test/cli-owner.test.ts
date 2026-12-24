@@ -499,3 +499,60 @@ describe("results", () => {
     expect(valueText({ a: 1, b: [{ c: "x\u001b[2J" }], d: { e: null }, f: [] })).toBe("a: 1\nb:\n  - c: x [2J\nd:\n  e: none\nf: none");
   });
 });
+
+describe("what each owner command sends", () => {
+  const preview = async (name: string, args: Record<string, unknown>) => {
+    const { owner: extras } = ownerCommands().find((c) => c.name === name)!;
+    return extras!.preview(args, {} as never);
+  };
+  const id = "5b1e0000-0000-4000-8000-0000000000c1";
+  it("wallets and the phrase", async () => {
+    expect(await preview("create_seed_phrase", { words: 12 })).toMatchObject({
+      method: "POST",
+      path: "/api/vault/seed",
+      body: { mode: "generate", words: 12 },
+    });
+    // What is shown before the consent never holds the phrase.
+    expect((await preview("import_seed_phrase", { mnemonic: "one two three" })).body).toEqual({ mode: "import" });
+    const at = { chain: "ethereum", label: "X", role: "deposit" };
+    expect((await preview("create_wallet", at)).body).toEqual({ mode: "generate", ...at });
+    expect((await preview("watch_wallet", { ...at, address: TO })).body).toEqual({ mode: "watch", ...at, address: TO });
+    expect(await preview("set_primary_wallet", { chain: "bsc", walletId: id })).toMatchObject({
+      method: "PUT",
+      path: "/api/primary-wallets/bsc",
+      body: { walletId: id },
+    });
+    await expect(preview("set_primary_wallet", { chain: "bsc", walletId: id, address: TO })).rejects.toThrow("either walletId or address");
+    const close = (await preview("close_token_accounts", { walletId: id })).body as { idempotencyKey: string };
+    expect(close).toEqual({ idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  });
+  it("transfers between networks say yes to exactly one thing", async () => {
+    const plan = "h".repeat(20);
+    expect((await preview("approve_bridge", { id, planHash: plan })).body).toEqual({ planHash: plan, confirm: true });
+    expect(await preview("requote_bridge", { id, slippageBps: 50 })).toMatchObject({
+      path: `/api/crosschain/bridges/${id}/requote`,
+      body: { slippageBps: 50, confirm: true },
+    });
+    expect((await preview("resolve_bridge", { id, outcome: "arrived", amount: "1.5" })).body).toEqual({ outcome: "arrived", amount: "1500000", confirm: true });
+  });
+  it("services, sessions and tokens; an id is written so that it stays one part of the address", async () => {
+    expect((await preview("remove_provider_key", { id: "jupiter" })).body).toEqual({ keys: { jupiter: null } });
+    expect(await preview("end_session", { id: "../vault" })).toEqual({ method: "DELETE", path: "/api/auth/sessions/..%2Fvault", body: undefined });
+    expect((await preview("watch_token", { chain: "bsc", address: TO })).body).toEqual({ tokens: [{ chain: "bsc", address: TO }] });
+    expect(await preview("unwatch_token", { chain: "bsc", address: TO })).toMatchObject({ method: "DELETE", path: `/api/watchlist/bsc/${TO}` });
+    expect((await preview("vault_contract_transaction", { walletId: id, action: { action: "pause" } })).body).toEqual({ action: "pause" });
+  });
+  it("turning money between networks off asks nothing, anything else is spending", () => {
+    const of = (name: string, args: object) => consentFor(allCommands().find((c) => c.name === name)!, args as Record<string, unknown>);
+    expect(of("update_cross_chain", { enabled: false })).toBe("none");
+    expect(of("update_cross_chain", { enabled: true })).toBe("spend");
+    expect(of("update_cross_chain", { enabled: false, maxFeeUsd: 5 })).toBe("spend");
+    expect(of("apply_pricing_policy", { dryRun: true })).toBe("none");
+    expect(of("apply_pricing_policy", { dryRun: false })).toBe("confirm");
+  });
+  it("a new key: only a full one needs the master password", () => {
+    const { needs } = ownerCommands().find((c) => c.name === "create_api_key")!.owner!;
+    expect(needs({ scope: "full" })).toEqual(["password"]);
+    expect(needs({ scope: "admin" })).toEqual([]);
+  });
+});

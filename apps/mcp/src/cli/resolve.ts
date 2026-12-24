@@ -26,15 +26,17 @@ export function bareOf(command: Command): Bare {
   };
 }
 
-/**
- * Whether what is chosen may be written on the line by its name: not when another has the same one, and not when the line would read it as
- * an option (somebody named a strategy "--yes") or as a word of another option.
- */
+/** Words the line reads as something else than a name: an option (somebody named a strategy "--yes"), or what another option lists. */
+export const readOtherwise = (command: Command | undefined, word: string): boolean =>
+  word.startsWith("-") || (command !== undefined && bareOf(command).listed.some((f) => f.words.includes(word)));
+
+/** Whether a name says which one is meant: no other has it, and it is not what an id looks like, which would be another's. */
+export const tells = (all: readonly Choice[], c: Choice): boolean =>
+  all.filter((x) => plain(x.label) === plain(c.label)).length === 1 && !UUID.test(c.label) && !all.some((x) => x !== c && String(x.value) === c.label);
+
+/** Whether what is chosen may be written on the line by its name. `bare`: without an option before it. */
 export const goesByName = (command: Command, field: Field, all: readonly Choice[], c: Choice, bare: boolean): boolean =>
-  isNamed(command, field) &&
-  all.filter((x) => plain(x.label) === plain(c.label)).length === 1 &&
-  !c.label.startsWith("-") &&
-  !(bare && bareOf(command).listed.some((f) => f.words.includes(c.label)));
+  isNamed(command, field) && tells(all, c) && !readOtherwise(bare ? command : undefined, c.label);
 
 const plain = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
 /** The one thing of that id or name; a name two things share names neither. */

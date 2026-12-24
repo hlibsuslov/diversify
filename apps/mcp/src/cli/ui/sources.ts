@@ -18,7 +18,8 @@ export interface Choice {
 }
 export type Load = (api: DiversifyClient, args: Record<string, unknown>) => Promise<Choice[]>;
 
-const one = (text: unknown, max = 60): string => safeText(String(text ?? ""), max);
+// As long as the engine lets a name be: a cut one would not be found when typed in full.
+const one = (text: unknown, max = 80): string => safeText(String(text ?? ""), max);
 const record = z.looseObject({});
 type Row = Record<string, unknown>;
 const rows = (value: unknown): Row[] => {

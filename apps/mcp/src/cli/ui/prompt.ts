@@ -2,7 +2,7 @@ import { edit, EMPTY, insert, layout, lineOf, type Line } from "./editor.ts";
 import { bareText, findEntry, hintAt, offered, quoted, type Entry, type Hint } from "./catalogue.ts";
 import { splitLine } from "../words.ts";
 import { inUnit, scaleOf } from "./scales.ts";
-import { bareOf, goesByName } from "../resolve.ts";
+import { bareOf, goesByName, readOtherwise, tells } from "../resolve.ts";
 import type { Choice } from "./sources.ts";
 import type { View } from "./screen.ts";
 import { cut, pad, width, type Theme } from "./text.ts";
@@ -40,11 +40,8 @@ interface Item {
   whole?: string[];
 }
 
-/** A yes given once is not offered again. */
-const AGREES = /\s(?:--yes|-y)(?=\s|=|$)/;
-
-/** Whether a name says which one is meant: two of a name go by their ids. */
-const alone = (all: readonly Choice[], c: Choice): boolean => all.filter((x) => x.label.toLowerCase() === c.label.toLowerCase()).length === 1;
+/** A yes given once is not offered again, nor the words that stand for it (--confirm-phrase). */
+const AGREES = /\s(?:--yes|-y|--confirm[\w-]*)(?=\s|=|$)/;
 
 /** Whether it is typed in full already: Enter then runs the line. */
 const said = (i: Item, typed: string): boolean => [i.text, ...(i.whole ?? [])].some((x) => x.toLowerCase() === typed.trim().toLowerCase());
@@ -54,6 +51,8 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
   const t = h.theme;
   let line: Line = lineOf(start);
   let at = 0;
+  /** An item was chosen with the arrows. */
+  let moved = false;
   let closed = false;
   let help = false;
   let leaving = false;
@@ -62,7 +61,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
   let draft = "";
   let search: { query: Line; found: number } | null = null;
 
-  /** `loose`: an offer, not a choice being made. Nothing is marked, and Enter takes nothing, until the arrows are used. */
+  /** `loose`: nothing of it is typed yet. Then nothing is marked, and Enter takes nothing, until the arrows are used. */
   const items = (): { hint: Hint; items: Item[]; waiting: boolean; loose?: boolean } | null => {
     if (closed || search || back >= 0) return null;
     const hint = hintAt(line.text, line.at, h.entries());
@@ -73,7 +72,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
       loose: typed === "",
       waiting: false,
       items: hint.options!.map((f) => {
-        const { option, percent } = offered(f, hint.command!);
+        const { option, percent } = offered(f, hint.command!, typed);
         const about = percent ? `in percent, ${words(f.name)}` : f.description.replace(/\s+/g, " ");
         return { label: option, note: `${f.required ? "required. " : ""}${about}`, text: option };
       }),
@@ -84,6 +83,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
       return {
         hint,
         waiting: false,
+        loose: hint.typed === "",
         items: field.words.filter((w) => w.toLowerCase().startsWith(hint.typed.toLowerCase())).map((w) => ({ label: w, note: "", text: w })),
       };
     const scale = scaleOf(field?.name);
@@ -100,7 +100,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
           .map((n) => ({ label: inUnit(n, scale.unit), note: "", text: String(percent ? n : Math.round(n * 100)) }))
           .filter((i) => i.text.startsWith(hint.typed))
           // Any number may be meant: 3 is not the beginning of 30 to Enter.
-          .map((i) => ({ ...i, whole: at > 0 ? [] : [hint.typed] })),
+          .map((i) => ({ ...i, whole: moved ? [] : [hint.typed] })),
       };
     }
     const names = h.names(hint, line.text);
@@ -110,7 +110,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
       return hint.options!.length > 0 ? options(line.at, "") : null;
     const called = (c: Choice) =>
       hint.kind === "mention"
-        ? alone(names!, c) && !c.label.startsWith("-")
+        ? tells(names!, c) && !readOtherwise(hint.command, c.label)
         : !!hint.command && !!field && goesByName(hint.command, field, names!, c, !!hint.bare);
     // Where a word of the name could be read as something else it stays in quotes.
     const written = hint.bare && bareOf(hint.command!).listed.length === 0 ? bareText : quoted;
@@ -119,6 +119,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
     return {
       hint,
       waiting: names === null,
+      loose: typed === "",
       items: (names ?? [])
         .filter((c) => `${c.label} ${c.note ?? ""} ${String(c.value)}`.toLowerCase().includes(typed))
         // The one typed in full comes first, whatever longer names begin with it; then what begins with it.
@@ -134,25 +135,30 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
   const take = (hint: Hint, item: Item) => {
     line = { text: `${line.text.slice(0, hint.from)}${item.text} ${line.text.slice(line.at).replace(/^ /, "")}`, at: hint.from + item.text.length + 1 };
     at = 0;
+    moved = false;
   };
-  /** What Tab or → would add at the end of the line: the rest of the marked name, or of the last line that began so. */
-  const ghost = (): string => {
-    if (search || back >= 0 || line.at !== line.text.length || line.text.includes("\n")) return "";
-    if (line.text === "") return help ? "" : h.suggest;
+  /** What stands in grey at the end of the line, and what Tab or → takes: the rest of the marked name, or of the last line that began so. */
+  const ghost = (): { rest: string; item: boolean } => {
+    const none = { rest: "", item: false };
+    if (search || back >= 0 || line.at !== line.text.length || line.text.includes("\n")) return none;
+    if (line.text === "") return help ? none : { rest: h.suggest, item: false };
     const m = items();
-    if (m && m.items.length > 0 && (!m.loose || at > 0)) {
-      const { text } = m.items[Math.min(at, m.items.length - 1)]!;
+    if (m && m.items.length > 0 && (!m.loose || moved)) {
+      const item = m.items[Math.min(at, m.items.length - 1)]!;
       const typed = line.text.slice(m.hint.from);
-      if (text.toLowerCase().startsWith(typed.toLowerCase()) && text.length > typed.length) return text.slice(typed.length);
-      if (at > 0) return "";
+      if (item.text.toLowerCase().startsWith(typed.toLowerCase()) && item.text.length > typed.length)
+        return { rest: item.text.slice(typed.length), item: true };
+      // What is marked and what is in grey must not be two things.
+      if (moved || !said(item, typed)) return none;
     }
     const last = h.accepted.findLast((x) => x.startsWith(line.text) && x.length > line.text.length && !x.includes("\n") && !AGREES.test(x));
-    return last?.slice(line.text.length) ?? "";
+    return { rest: last?.slice(line.text.length) ?? "", item: false };
   };
   const set = (next: Line) => {
     if (next.text !== line.text) {
       closed = false;
       at = 0;
+      moved = false;
       back = -1;
     }
     line = next;
@@ -173,14 +179,14 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
     at = Math.min(at, m.items.length - 1);
     const from = Math.max(0, Math.min(at - Math.floor(ROWS / 2), m.items.length - ROWS));
     const names = Math.min(Math.floor(columns / 2), Math.max(...m.items.slice(from, from + ROWS).map((i) => width(i.label))) + 4);
-    const marked = !m.loose || at > 0;
+    const marked = !m.loose || moved;
     return [
       ...m.items.slice(from, from + ROWS).map((i, n) => {
         const here = marked && from + n === at;
         const label = pad(cut(i.label, names - 1), names);
         return cut(`  ${here ? t.accent(label) : label}${here ? t.accent(i.note) : t.dim(i.note)}`, columns);
       }),
-      ...(m.items.length > ROWS ? [t.dim(`  ${at + 1} of ${m.items.length}`)] : []),
+      ...(m.items.length > ROWS ? [t.dim(`  ${marked ? `${at + 1} of ` : ""}${m.items.length}${marked ? "" : " in all"}`)] : []),
     ];
   };
 
@@ -199,7 +205,7 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
       }
       const { rows, row, col } = layout(line, columns - 3);
       const typed = rows.map((r, i) => `${i === 0 ? t.accent("❯") : " "} ${r}`);
-      const rest = ghost();
+      const { rest } = ghost();
       // Dimmed, and only as much of it as the row holds: it is an offer, not part of the line.
       if (rest) typed[typed.length - 1] += t.dim(cut(rest, columns - 3 - col));
       const list = menu(columns);
@@ -265,9 +271,9 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
       }
       const m = items();
       const open = m !== null && m.items.length > 0;
-      const rest = ghost();
+      const { rest, item } = ghost();
       const forward = k.name === "right" || k.name === "end" || (k.ctrl && (k.name === "e" || k.name === "f"));
-      if (rest && (forward || (k.name === "tab" && !open))) {
+      if (rest && (forward || (k.name === "tab" && !item))) {
         const word = k.meta || (k.ctrl && k.name === "right") ? /^\s*\S+/.exec(rest)![0] : rest;
         set(lineOf(line.text + word));
         return undefined;
@@ -283,11 +289,13 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
         return undefined;
       }
       if (open && (k.name === "down" || (k.ctrl && k.name === "n"))) {
-        at = (at + 1) % m.items.length;
+        at = m.loose && !moved ? 0 : (at + 1) % m.items.length;
+        moved = true;
         return undefined;
       }
       if (open && (k.name === "up" || (k.ctrl && k.name === "p"))) {
         at = (at + m.items.length - 1) % m.items.length;
+        moved = true;
         return undefined;
       }
       if (k.name === "up" || k.name === "down") {
@@ -311,11 +319,10 @@ export function prompt(h: PromptHost, start = ""): Widget<string | null> {
         if (open && m.hint.kind === "command") {
           const first = splitLine(line.text).words[0]!.text;
           // The marked line of the menu, unless a whole name was typed and no other was chosen.
-          return done(at === 0 && findEntry(h.entries(), first) ? line.text : m.items[at]!.text);
+          return done(!moved && findEntry(h.entries(), first) ? line.text : m.items[at]!.text + line.text.slice(line.at));
         }
-        // With no name begun the command asks which one: two Enters must not choose the first there is.
-        const begun = at > 0 || !(m?.loose || (m?.hint.bare && m.hint.typed === ""));
-        if (open && begun && !said(m.items[at]!, m.hint.typed)) {
+        // With nothing begun the command asks which one: two Enters must not choose the first there is. After "@" the line needs the name itself.
+        if (open && (moved || !m.loose) && (m.hint.kind === "mention" || !said(m.items[at]!, m.hint.typed))) {
           take(m.hint, m.items[at]!);
           return undefined;
         }

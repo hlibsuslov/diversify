@@ -1,5 +1,6 @@
 import { LIVE_CONFIRM_PHRASE } from "@diversify/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { createClient } from "../src/client.ts";
 import type { ConfigFiles } from "../src/cli/credentials.ts";
 import { allCommands, type CliIo } from "../src/cli/run.ts";
 import { runInteractive } from "../src/cli/ui/app.ts";
@@ -904,5 +905,76 @@ describe("answers and questions people can read", () => {
     expect(a.window()).toContain("POST /api/withdraw");
     await a.key("escape");
     expect(a.writes()).toEqual([]);
+  });
+});
+
+describe("lists to pick from", () => {
+  const pick = async (name: string, field: string, routes: Routes, args: Record<string, unknown> = {}) => {
+    const { fetchMock } = fakeApi(routes);
+    const api = createClient({ baseUrl: URL_, apiKey: "k" } as never, fetchMock as unknown as typeof fetch);
+    return sourceOf(allCommands().find((c) => c.name === name)!, field)!(api, args);
+  };
+  it("each says what tells one thing from another", async () => {
+    expect(
+      await pick("delete_passkey", "id", { "GET /api/vault/passkeys": { body: [{ id: "p1", name: null, label: "Laptop", createdAt: "2026-12-01" }] } }),
+    ).toEqual([{ value: "p1", label: "Laptop", note: "2026-12-01" }]);
+    const book = { "GET /api/address-book": { body: [{ id: "a1", chain: "ethereum", address: TO, label: "Cold", createdAt: "" }] } };
+    for (const name of ["delete_address", "set_address_icon"]) expect(await pick(name, "id", book)).toEqual([{ value: "a1", label: "Cold", note: TO }]);
+    expect(await pick("revoke_api_key", "id", { "GET /api/api-keys": { body: [{ id: "k1", name: "Bot", scope: "read" }] } })).toEqual([
+      { value: "k1", label: "Bot", note: "read" },
+    ]);
+    const sessions = [
+      { id: "s1", userAgent: null, current: true, lastSeenAt: "2026-12-24T05:00:00Z" },
+      { id: "s2", userAgent: "Firefox", current: false, lastSeenAt: "2026-12-23T05:00:00Z" },
+    ];
+    expect((await pick("end_session", "id", { "GET /api/auth/sessions": { body: sessions } })).map((c) => [c.label, c.note])).toEqual([
+      ["unknown browser", "this one, seen 2026-12-24T05:00"],
+      ["Firefox", "seen 2026-12-23T05:00"],
+    ]);
+    const services = [
+      { id: "jupiter", label: "Jupiter", source: "none" },
+      { id: "relay", label: "Relay", source: "panel" },
+    ];
+    expect((await pick("test_provider", "id", { "GET /api/providers": { body: { items: services } } })).map((c) => c.note)).toEqual([
+      "not set",
+      "set in panel",
+    ]);
+  });
+  it("buys and runs, which have no name, by what they are", async () => {
+    const buys = [
+      { id: "e1", kind: "auto_buy", status: "failed", createdAt: "2026-12-24T05:00:00Z", usdValue: 12.5 },
+      { id: "e2", kind: "withdraw", status: "confirmed", createdAt: "2026-12-24T05:00:00Z", usdValue: null },
+    ];
+    expect((await pick("get_activity_trace", "id", { "GET /api/executions": { body: { items: buys } } })).map((c) => `${c.label}|${c.note}`)).toEqual([
+      "auto buy, failed|2026-12-24T05:00 $12.50",
+      "withdraw, confirmed|2026-12-24T05:00",
+    ]);
+    const [run] = await pick("execute_run", "runId", { "GET /api/runs": { body: [{ id: "r1", state: "planned", planHash: "h1" }] } });
+    expect(run).toMatchObject({ value: "r1", also: { planHash: "h1" } });
+    expect(run!.detail).toContain("planned");
+  });
+  it("where a send may go: the address book and own wallets of the same network, not the wallet itself", async () => {
+    const other = { ...wallet, id: "w2", label: "Second", address: `0x${"d".repeat(40)}` };
+    const routes = {
+      "GET /api/wallets": { body: [wallet, other, { ...wallet, id: "w3", chain: "bsc", label: "Elsewhere" }] },
+      "GET /api/address-book": {
+        body: [
+          { id: "a1", chain: "ethereum", address: TO, label: "Cold", createdAt: "" },
+          { id: "a2", chain: "bsc", address: TO, label: "Not here", createdAt: "" },
+        ],
+      },
+    };
+    expect((await pick("withdraw", "to", routes, { walletId: "w1" })).map((c) => c.label)).toEqual(["Cold", "Second"]);
+  });
+  it("what a wallet holds: empty ones left out, an address beside each token", async () => {
+    const held = [balance, { ...balance, asset: TO, symbol: "ODD", decimals: 0, amount: "77", usdValue: null }, { ...balance, asset: "x", amount: "0" }];
+    const found = await pick(
+      "fund_strategy",
+      "asset",
+      { "GET /api/wallets/w1/balances": { body: held }, "GET /api/strategies": { body: [{ id: "s1", name: "A", enabled: true, walletId: "w1" }] } },
+      { strategyId: "s1" },
+    );
+    expect(found.map((c) => c.note)).toEqual(["holds 2, $6000.00", `holds 77, ${TO}`]);
+    expect(await pick("fund_strategy", "asset", { "GET /api/strategies": { body: [] } }, { strategyId: "gone" })).toEqual([]);
   });
 });

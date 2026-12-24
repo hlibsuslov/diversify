@@ -108,15 +108,19 @@ export interface Hint {
   typed: string;
 }
 
-/** Options as they are offered: the way a person would say them. */
-export const offered = (f: Field, command: Command): { option: string; percent: boolean } =>
-  friendlyOf(f, fieldsOf(command.inputSchema)) ?? { option: f.option, percent: false };
+/** Options as they are offered: the way a person would say them. One typed further than that stays itself: --slippage-bps is not percent. */
+export const offered = (f: Field, command: Command, typed = ""): { option: string; percent: boolean } => {
+  const friendly = friendlyOf(f, fieldsOf(command.inputSchema));
+  return friendly?.option.startsWith(typed) ? friendly : { option: f.option, percent: false };
+};
 
 /** What could be typed at the cursor. */
 export function hintAt(line: string, at: number, entries: readonly Entry[]): Hint | null {
   const head = line.slice(0, at);
   const { words, open } = splitLine(head);
-  if (open) return null;
+  // Inside a word, or among those of a name, what is offered would leave the rest of it standing.
+  const after = line.slice(at);
+  if (open || /^\S/.test(after)) return null;
   const fresh = head === "" || /\s$/.test(head);
   const current = fresh ? { text: "", start: at, end: at } : words.at(-1)!;
   const done = fresh ? words : words.slice(0, -1);
@@ -148,7 +152,7 @@ export function hintAt(line: string, at: number, entries: readonly Entry[]): Hin
   );
   // A name goes on only where nothing stands between its words: options typed among them must not be replaced with it.
   const whole = bare.length === 0 || !done.slice(1).some((w) => w.start > bare[0]!.start && !bare.includes(w));
-  if (main && whole && !used.has(main.name) && !current.text.startsWith("-") && (main.required || bare.length > 0 || !fresh)) {
+  if (main && whole && !/^\s+[^\s-]/.test(after) && !used.has(main.name) && !current.text.startsWith("-") && (main.required || bare.length > 0 || !fresh)) {
     const from = bare[0]?.start ?? current.start;
     const typed = [...bare, ...(fresh ? [] : [current])].map((w) => w.text).join(" ") + (fresh && bare.length > 0 ? " " : "");
     // Only the options when the name is there already: the prompt knows the names.

@@ -193,7 +193,7 @@ describe("the line that helps", () => {
       { value: B, label: "90d" },
       { value: C, label: "all weather" },
     ];
-    expect(press(line({ names: () => odd }), "/run ", "<tab>", "<return>")).toBe(`/run ${A} `);
+    expect(press(line({ names: () => odd, history: [] }), "/run ", "<tab>", "<return>")).toBe(`/run ${A} `);
     expect(press(line({ names: () => odd, history: [] }), "/history 90", "<tab>", "<return>")).toBe(`/history ${B} `);
     expect(press(line({ names: () => odd, history: [] }), "/history all w", "<tab>", "<return>")).toBe("/history 'all weather' ");
   });
@@ -212,8 +212,61 @@ describe("the line that helps", () => {
       press(one, typed, "<down>", "<tab>");
       return press(one, "<return>");
     };
-    expect(of("/swap --slippage-bps ")).toBe("/swap --slippage-bps 20 ");
-    expect(of("/swap --slippage ")).toBe("/swap --slippage 0.2 ");
+    expect(of("/swap --slippage-bps ")).toBe("/swap --slippage-bps 10 ");
+    expect(of("/swap --slippage ")).toBe("/swap --slippage 0.1 ");
+  });
+  it("the words that stand for a yes are not offered again either", () => {
+    const w = line({ history: ['/live --confirm-phrase "real money"', '/close-strategy A --confirm "CLOSE STRATEGY"'] });
+    press(w, "/live");
+    expect(seen(w)).not.toContain("real money");
+    press(w, "<escape>", "<escape>", "/close-strategy A");
+    expect(seen(w)).not.toContain("CLOSE");
+  });
+  it("Tab takes what is in grey, never something else", () => {
+    expect(press(line({ history: ["/swap --slippage 3"] }), "/swap --slippage ", "<tab>", "<return>")).toBe("/swap --slippage 3");
+    expect(press(line({ history: ["/buys --limit 5"] }), "/buys ", "<tab>", "<return>")).toBe("/buys --limit 5");
+    const big: Choice[] = [{ value: A, label: "Big Weekly" }];
+    const w = line({ names: () => big, history: ["/on Weekly mix"] });
+    press(w, "/on Week");
+    expect(seen(w)).not.toContain("ly mix");
+    expect(press(w, "<tab>", "<return>")).toBe("/on Big Weekly ");
+  });
+  it("Enter with nothing typed chooses nothing, after an option and after @ too; ↓ marks the first", () => {
+    for (const typed of ["/run --strategy ", "/send --wallet ", "/run @", "/history --period "])
+      expect(press(line({ history: [] }), typed, "<return>"), typed).toBe(typed);
+    const w = line({ history: [] });
+    press(w, "/run ", "<down>", "<return>");
+    expect(press(w, "<return>")).toBe("/run Weekly mix ");
+  });
+  it("a name that is another's id goes in as its own id", () => {
+    const two: Choice[] = [
+      { value: A, label: B },
+      { value: B, label: "x" },
+      { value: C, label: "x9" },
+    ];
+    const w = line({ names: () => two, history: [] });
+    press(w, `/run ${A.slice(0, 6)}`, "<return>");
+    expect(press(w, "<return>")).toBe(`/run ${A} `);
+  });
+  it("an option typed in its full form keeps its unit", () => {
+    expect(press(line({ history: [] }), "/swap --slippage-bps", "<tab>", "50", "<return>")).toBe("/swap --slippage-bps 50");
+    expect(press(line({ history: [] }), "/swap --slip", "<tab>", "50", "<return>")).toBe("/swap --slippage 50");
+  });
+  it("with the cursor inside the line nothing is put in twice, or lost", () => {
+    const back = { name: "left", text: "", ctrl: true, meta: false, shift: false };
+    const w = line({ history: [] });
+    press(w, "/run Weekly mix");
+    w.key(back);
+    expect(press(w, "<return>")).toBe("/run Weekly mix");
+    const o = line({ history: [] });
+    press(o, "/ru --dry-run");
+    for (let i = 0; i < 10; i++) press(o, "<left>");
+    expect(press(o, "<return>")).toBe("/run --dry-run");
+  });
+  it("@ and a name in full become the name", () => {
+    const w = line({ names: () => [{ value: A, label: "Tech" }], history: [] });
+    press(w, "/run @Tech", "<return>");
+    expect(press(w, "<return>")).toBe("/run Tech ");
   });
   it("a typed number stays as typed: 3 is not the beginning of 30", () => {
     expect(press(line({ history: [] }), "/buys --limit 3", "<return>")).toBe("/buys --limit 3");
@@ -428,6 +481,42 @@ describe("Tab in the shell", () => {
       )) as typeof fetch;
     await answerShell(["bash", "run", '"'], commands, { ...io(evil), out: (x: string) => (out += x) } as never);
     expect(out).toBe(`Weekly \\$(touch pwned)\ton\n${B}\t--yes\n`);
+  });
+  it("the end of a name is not offered where it would be a consent or another word", async () => {
+    const engine = (name: string) => (async () => new Response(JSON.stringify([{ ...strategies[0], name }]))) as typeof fetch;
+    for (const shell of SHELLS) {
+      const of = async (words: string[], name: string) => (await complete(shell, words, commands, io(engine(name)))).map(([v]) => v);
+      expect(await of(["run", "Weekly", ""], "Weekly --yes")).toEqual([]);
+      expect(await of(["run", "Weekly", ""], "Weekly plan -y")).toEqual([]);
+      expect(await of(["history", "Weekly", ""], "Weekly 90d")).toEqual([]);
+      expect(await of(["run", "We"], "Weekly --yes")).toEqual(["Weekly --yes"]);
+    }
+  });
+  it("a name longer than most is offered whole", async () => {
+    const name = "n".repeat(80);
+    expect(await values(["run", "nn"], (async () => new Response(JSON.stringify([{ ...strategies[0], name }]))) as typeof fetch)).toEqual([name]);
+  });
+  it("bash's own splitting at a colon is put right", () => {
+    const run = (words: string[], text: string) =>
+      execFileSync(
+        "bash",
+        [
+          "-c",
+          `diversify() { printf '%s|' "$@" >&2; printf 'DCA:BTC\\ton\\nDCA:ETH\\n'; }
+           ${completionScript(["bash"])}
+           COMP_LINE="$1" COMP_POINT=\${#1}; shift; COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1))
+           exec 3>&2; _diversify; printf '%s\\n' "\${COMPREPLY[@]}"`,
+          "-",
+          text,
+          ...words,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+    expect(run(["diversify", "run", "DCA", ":", "B"], "diversify run DCA:B")).toBe("BTC\nETH\n");
+    expect(run(["diversify", "run", "DCA", ":"], "diversify run DCA:")).toBe("BTC\nETH\n");
+    expect(run(["diversify", "run", "D"], "diversify run D")).toBe("DCA:BTC\nDCA:ETH\n");
+    expect(run(["diversify", "run", ""], "diversify run ")).toBe("DCA:BTC\nDCA:ETH\n");
+    expect(run(["diversify", "run", '"DCA:B'], 'diversify run "DCA:B')).toBe("DCA:BTC\nDCA:ETH\n");
   });
   it("bash hands the words before as they were typed", async () => {
     const seenUrls: string[] = [];

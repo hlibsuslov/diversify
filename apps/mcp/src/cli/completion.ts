@@ -5,7 +5,7 @@ import { resolveCredentials } from "./credentials.ts";
 import { usageError } from "./exit.ts";
 import { commandOf } from "./names.ts";
 import type { Command } from "./owner-commands.ts";
-import { goesByName, namesFor } from "./resolve.ts";
+import { goesByName, namesFor, readOtherwise } from "./resolve.ts";
 import type { CliIo } from "./run.ts";
 import { SHORT } from "./short.ts";
 import { splitLine } from "./words.ts";
@@ -18,12 +18,25 @@ import { entriesFor, hintAt, offered, quoted } from "./ui/catalogue.ts";
 const SCRIPTS: Record<string, string> = {
   bash: `# diversify in bash. Add to ~/.bashrc:  source <(diversify completion bash)
 _diversify() {
-  local line
+  local line cur="" word gap here="\${COMP_LINE:0:COMP_POINT}" i
+  local -a words=()
   COMPREPLY=()
+  # Bash also splits at ":" and "=": what stands together is one word again.
+  for ((i = 0; i <= COMP_CWORD; i++)); do
+    word="\${COMP_WORDS[i]}"
+    gap="\${here%%[![:space:]]*}"
+    here="\${here#"$gap"}"
+    if [[ -z $gap ]] && ((i > 0)); then words[\${#words[@]}-1]+="$word"; else words+=("$word"); fi
+    here="\${here#"$word"}"
+  done
+  cur="\${words[\${#words[@]}-1]}"
+  # Bash replaces only what follows the last of them.
+  if [[ \${cur:0:1} == [\\"\\'] ]]; then cur=""; else cur="\${cur%"\${cur##*[:=]}"}"; fi
   while IFS= read -r line; do
     if [[ $line == :files ]]; then compopt -o default; return; fi
-    COMPREPLY+=("\${line%%$'\\t'*}")
-  done < <("\${COMP_WORDS[0]}" __complete bash "\${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
+    line="\${line%%$'\\t'*}"
+    if [[ $line == "$cur"* ]]; then COMPREPLY+=("\${line#"$cur"}"); fi
+  done < <("\${words[0]}" __complete bash "\${words[@]:1}" 2>/dev/null)
 }
 complete -o nosort -F _diversify diversify
 `,
@@ -144,7 +157,7 @@ export async function complete(shell: string, words: readonly string[], tools: C
   if (!hint?.command || hint.kind === "command") return [];
   const { command, field } = hint;
   const secrets = command.owner?.secrets ?? [];
-  const options = (hint.options ?? []).map((f) => [offered(f, command).option, f.description.replace(/\s+/g, " ")] as const);
+  const options = (hint.options ?? []).map((f) => [offered(f, command, current).option, f.description.replace(/\s+/g, " ")] as const);
   if (hint.kind === "option")
     return starts([...options, ...(current.startsWith("--") ? GLOBAL_OPTIONS.filter((o) => o.startsWith("--")).map((o) => [o] as const) : [])], current);
   if (!field || hint.kind === "mention") return [];
@@ -167,9 +180,10 @@ export async function complete(shell: string, words: readonly string[], tools: C
   const offers = choices.flatMap((x): Offer[] => {
     const named = goesByName(command, field, choices, x, hint.bare === true);
     const value = named ? x.label : String(x.value);
-    return value.toLowerCase().startsWith(there.toLowerCase()) && value.length > there.length
-      ? [[value.slice(there.length), named ? (x.note ?? "") : x.label]]
-      : [];
+    const rest = value.slice(there.length);
+    // The end of "Weekly --yes" after "Weekly" would be a consent.
+    if (there !== "" && rest.split(/\s+/).some((w) => readOtherwise(command, w))) return [];
+    return value.toLowerCase().startsWith(there.toLowerCase()) && rest !== "" ? [[rest, named ? (x.note ?? "") : x.label]] : [];
   });
   const whole = hint.bare && current === "" && choices.some((x) => x.label.toLowerCase() === hint.typed.trim().toLowerCase());
   return starts([...offers, ...(whole ? options : [])], current);

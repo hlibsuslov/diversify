@@ -54,9 +54,9 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
 - The rest of a line is offered in grey while it is typed: of the marked name, or of what ran before. Tab, → or End takes it, Alt+→ a word of
   it. **Enter never takes what is grey**: on a name not typed in full it first puts the name on the line, and only the next Enter runs it. A
   number is never completed by Enter (3 is not the beginning of 30), a name typed in full is the one meant even where a longer one begins
-  with it, and with nothing typed Enter chooses nothing. Options typed among the words of a name are never replaced with it.
-- Grey repeats only lines that were read as a command: one that was refused may be a password typed after a slip. A line with `--yes` is not
-  repeated either.
+  with it, and with nothing typed nothing is marked and Enter chooses nothing until ↓ is used. Options typed among the words of a name are never replaced with it.
+- Grey repeats only lines that were read as a command: one that was refused may be a password typed after a slip. A line with `--yes`, or with
+  the words that stand for it (`--confirm-phrase`), is not repeated either. Tab takes what is in grey, never something else.
 - An empty line offers what usually comes next: `/unlock` for a locked vault, `/on` after a new strategy, the corrected command word after a slip.
   Nothing that spends or sends is offered.
 - What has an order or a size is set with ← → instead of typed (`ui/scales.ts`, `ui/dials.ts`): levels (a key's scope, the fee level, risk),
@@ -207,7 +207,8 @@ them is not looked up, so scripts make no extra request.
 **A word without an option** is the name of what the command is about (`run Weekly mix`), or, for a command that only reads, one of the words a
 single option of it lists (`history 90d`). Anything else is refused as before, without being repeated.
 
-`--strategy` stands for `--strategy-id`, and `--slippage 1.5`, in percent, for `--slippage-bps 150`. Finer than 0.01% is refused, not rounded.
+`--strategy` stands for `--strategy-id`, and `--slippage 1.5`, in percent, for `--slippage-bps 150`. Finer than 0.01% is refused, not rounded. Who
+types `--slippage-bps` keeps basis points: Tab does not change the unit.
 
 ## Tab in the shell
 
@@ -216,7 +217,8 @@ Commands, options and listed words come without the engine; names are read from 
 slow gives none and leaves the line alone. Secrets are never offered, only files for them.
 
 A name is somebody's text on a command line: it is written as the shell's own quoting asks, so that `$(...)` in it stays text, and one that
-begins with `-` goes in as its id, so that a strategy called `--yes` is not a consent.
+begins with `-`, or looks like an id, goes in as its id, so that a strategy called `--yes` is not a consent. Of a name in several words the
+rest is offered only where none of it could be read so: after `run Weekly` the end of "Weekly --yes" is not.
 
 ## Deviations
 
