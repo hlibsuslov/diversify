@@ -120,6 +120,9 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
       });
     }
   }
+  const readiness = await readinessOf(app, s, lane === s ? plan : undefined);
+  const noCoin = readiness.needsGas?.find((n) => n.walletId === w.id);
+  if (noCoin) blockers.push({ code: "needs_gas", message: noCoin.message, nextAction: noCoin.nextAction });
   return {
     strategyId: s.id,
     chain: lane.chain,
@@ -134,7 +137,7 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
       ? { lanes: app.store.lanesOf(s).map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" })) }
       : {}),
     funding,
-    readiness: await readinessOf(app, s, lane === s ? plan : undefined),
+    readiness,
     allocation: await allocationOf(app, lane, funding),
     blockers,
   };

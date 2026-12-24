@@ -12,7 +12,8 @@ import {
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { strategyReadiness, waitingGroups } from "../engine/asset-readiness.ts";
+import { strategyReadiness, waitingGroups, withoutFeeCoin } from "../engine/asset-readiness.ts";
+import { missingFeeCoin } from "../engine/fee-coin.ts";
 import { laneViews } from "../engine/lanes.ts";
 import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -28,8 +29,8 @@ import { HttpError, requireOwner, type ZodApi } from "./request.ts";
  */
 export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchPlan | string): Promise<StrategyReadiness> {
   const coverage = app.catalog.references.coverage();
-  const one = async (v: StrategyRow, plan?: BatchPlan | string) =>
-    strategyReadiness(
+  const one = async (v: StrategyRow, plan?: BatchPlan | string) => {
+    const read = strategyReadiness(
       app.store,
       app.executor.health,
       v,
@@ -37,6 +38,8 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
       await app.scheduler.tokenMinimums(v).catch(() => null),
       coverage,
     );
+    return withoutFeeCoin(read, await missingFeeCoin(app.store, app.chains, v));
+  };
   const views = laneViews(app.store, s);
   if (views.length === 0) return one(s, primaryPlan);
 
@@ -65,6 +68,7 @@ export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchP
   const known = minimums.every((m) => m.batchUsd !== null && m.depositUsd !== null);
   return {
     ...first,
+    ...(parts.some((p) => p.needsGas) ? { needsGas: parts.flatMap((p) => p.needsGas ?? []) } : {}),
     strategyId: s.id,
     potReason: reasons.every((r) => r !== null) ? reasons.join("; ") : null,
     funds: [...funds.values()].map((f) => ({ asset: f.asset, available: f.available.toString(), reserved: f.reserved.toString() })),
