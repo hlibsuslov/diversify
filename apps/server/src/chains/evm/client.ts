@@ -1,5 +1,5 @@
-import { createPublicClient, defineChain, fallback, http } from "viem";
-import type { Chain } from "viem";
+import { BaseError, createPublicClient, defineChain, fallback, http, TimeoutError } from "viem";
+import type { Chain, Transport } from "viem";
 import type { EvmChainKey } from "./dexes.ts";
 
 const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
@@ -45,15 +45,50 @@ export const VIEM_CHAINS: Record<EvmChainKey, Chain> = {
   }),
 };
 
-/** Public client over a fallback transport: RPCs are tried in order and rotated on failure. */
+/** How long a node may take while another one can be asked instead; viem's own 10 s otherwise. */
+const QUICK_MS = 2_000;
+/** A node that took longer is asked after the others for this long. */
+const SLOW_MEMORY_MS = 60_000;
+
+/**
+ * The nodes in order, the next one when one fails. A node that hangs costs a request QUICK_MS, and only the first request: each step of a
+ * buy is several requests, and each waited 10 s for it (2026-12-23: 21 s to confirm an approval on BNB Smart Chain). One that was cut
+ * short is asked again with the whole time after the others, so a slow node that is the only one left still answers.
+ */
+function nodesInTurn(rpcUrls: readonly string[]): Transport {
+  const slowUntil = new Map<string, number>();
+  const quick =
+    (url: string): Transport =>
+    (config) => {
+      const node = http(url, { timeout: QUICK_MS })(config);
+      const request: typeof node.request = async (...args) => {
+        try {
+          return await node.request(...args);
+        } catch (err) {
+          if (err instanceof BaseError && err.walk((e) => e instanceof TimeoutError)) slowUntil.set(url, Date.now() + SLOW_MEMORY_MS);
+          throw err;
+        }
+      };
+      return { ...node, request };
+    };
+  return (config) => {
+    const request: ReturnType<Transport>["request"] = (...args) => {
+      const slow = (url: string) => (slowUntil.get(url) ?? 0) > Date.now();
+      const order = [...rpcUrls.filter((u) => !slow(u)), ...rpcUrls.filter(slow)];
+      const first = order.slice(0, -1);
+      const turns = [...first.map(quick), ...[...order.slice(-1), ...first].map((url) => http(url))];
+      return fallback(turns, { retryCount: 1 })(config).request(...args);
+    };
+    return { ...fallback(rpcUrls.map((url) => http(url)))(config), request };
+  };
+}
+
+/** Public client over several RPCs: see nodesInTurn. */
 export function createEvmClient(chain: EvmChainKey, rpcUrls: readonly string[]) {
   if (rpcUrls.length === 0) throw new Error(`EvmDriver(${chain}): at least one RPC URL is required`);
   return createPublicClient({
     chain: VIEM_CHAINS[chain],
-    transport: fallback(
-      rpcUrls.map((url) => http(url)),
-      { retryCount: 1 },
-    ),
+    transport: nodesInTurn(rpcUrls),
   });
 }
 
