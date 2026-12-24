@@ -69,6 +69,50 @@ async function cli(argv: string[], routes: Routes = {}, over: Partial<CliIo> = {
   return { code, out, err, asked, calls, writes: calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`) };
 }
 
+describe("a person's words in the shell", () => {
+  const S1 = "5b1e0000-0000-4000-8000-000000000051";
+  const routes = {
+    "GET /api/whoami": whoami("full"),
+    "GET /api/strategies": {
+      body: [
+        { id: "5b1e0000-0000-4000-8000-000000000052", name: "Weekly mix", enabled: true, walletId: "w" },
+        { id: S1, name: "Weekly", enabled: true, walletId: "w" },
+      ],
+    },
+    [`GET /api/strategies/${S1}`]: { body: { ...strategyFixture(), id: S1 } },
+    [`PATCH /api/strategies/${S1}`]: { body: { ...strategyFixture(), id: S1 } },
+    [`POST /api/strategies/${S1}/run-now`]: { body: { executions: 1 } },
+  };
+  it("a name reaches the engine as the id of exactly that strategy", async () => {
+    const r = await cli(["off", "weekly"], routes);
+    expect(r).toMatchObject({ code: 0, writes: [`PATCH /api/strategies/${S1}`] });
+    expect(r.calls.at(-1)!.body).toEqual({ enabled: false });
+    expect((await cli(["off", "Week"], routes)).writes).toEqual([]);
+  });
+  it("a short command keeps what it stands for", async () => {
+    expect(await cli(["off", "Weekly", "--enabled"], routes)).toMatchObject({ code: 2, writes: [] });
+    expect(await cli(["on", "Weekly"], routes)).toMatchObject({ code: 3, writes: [] });
+  });
+  it("the name is said before the consent is asked for", async () => {
+    let shown = "";
+    const r = await cli(["run", "WEEKLY"], routes, {
+      canAsk: true,
+      err: (x) => {
+        shown += x;
+      },
+      ask: async () => {
+        expect(shown).toContain("strategy: Weekly\n");
+        return "yes";
+      },
+    });
+    expect(r.writes).toEqual([`POST /api/strategies/${S1}/run-now`]);
+  });
+  it("an id costs no extra request, a provider's too", async () => {
+    expect((await cli(["off", S1], routes)).calls.map((c) => c.path)).not.toContain("/api/strategies");
+    expect((await cli(["test-provider", "--id", "jupiter"], { "GET /api/whoami": whoami("full") })).calls.map((c) => c.path)).not.toContain("/api/providers");
+  });
+});
+
 describe("what the prototype got wrong (docs/design/cli.md)", () => {
   it("1: help needs no key", async () => {
     for (const argv of [[], ["--help"], ["-h"], ["help"], ["help", "create-basket"], ["create-basket", "--help"], ["commands"], ["version"], ["--version"]]) {

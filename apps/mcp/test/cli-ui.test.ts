@@ -10,7 +10,7 @@ import { mascot, type Mood } from "../src/cli/ui/mascot.ts";
 import { newsOf } from "../src/cli/ui/news.ts";
 import { sourceOf, TYPED_IDS } from "../src/cli/ui/sources.ts";
 import { box, cut, safeLines, theme, width, wrap } from "../src/cli/ui/text.ts";
-import { fakeApi, overviewFixture } from "./helpers.ts";
+import { fakeApi, overviewFixture, tokenFixture } from "./helpers.ts";
 import { bought, buy, liveEngine, STRATEGY } from "./live-engine.ts";
 import { terminal } from "./terminal.ts";
 
@@ -551,6 +551,115 @@ describe("what the review of the interactive mode found", () => {
     await a.enter("/logout");
     expect(a.writes()).toEqual([]);
     expect(a.window()).toContain("owner");
+  });
+  const S1 = "5b1e0000-0000-4000-8000-000000000051";
+  const residuals = (free: string) => ({
+    "GET /api/wallets/w1/residuals": {
+      body: {
+        walletId: "w1",
+        checkedAt: "",
+        assets: [{ asset: TO, symbol: "USDC", decimals: 6, balance: "9000000", claimedByPots: "5000000", inFlight: "0", free, usdValue: 9, strategies: [] }],
+      },
+    },
+  });
+  it("parts of a sum are parts of what is free, not of what strategies own", async () => {
+    const a = await app(residuals("4000001"));
+    await a.enter(`/send Main --asset ${TO}`);
+    expect(a.window()).toContain("Free on the wallet: 4.000001 USDC.");
+    for (const part of ["1", "2", "3", "4.000001"]) {
+      await a.key("right");
+      expect(a.window()).toContain(`❯ ${part} `);
+    }
+    await a.key("escape");
+    // All of the coin leaves nothing for the fee.
+    const own = residuals("4000000");
+    own["GET /api/wallets/w1/residuals"].body.assets[0]!.asset = "native";
+    const coin = await app(own);
+    await coin.enter("/send Main --asset native");
+    expect(coin.window()).toContain("75%");
+    expect(coin.window()).not.toMatch(/75%.*all/);
+    const none = await app(residuals("-5"));
+    await none.enter(`/send Main --asset ${TO}`);
+    expect(none.window()).toContain("Free on the wallet: 0 USDC.");
+    expect(none.window()).not.toContain("50%");
+  });
+  it("a strategy is changed by its name, and every line starts at what is set now", async () => {
+    const now = {
+      id: S1,
+      name: "Weekly",
+      chain: "ethereum",
+      walletId: "w1",
+      enabled: true,
+      slippageBps: 70,
+      feeLevel: "fast",
+      schedule: { mode: "threshold", minBatchUsd: 500 },
+    };
+    const a = await app({
+      "GET /api/strategies": { body: [now] },
+      [`GET /api/strategies/${S1}`]: { body: now },
+      [`PATCH /api/strategies/${S1}`]: { body: now },
+    });
+    await a.enter("/edit-strategy weekly");
+    await a.type("slippage");
+    await a.key("return");
+    expect(a.window()).toContain("◂ 0.7% ▸  as it is now");
+    await a.key("return");
+    await a.type("fee level");
+    await a.key("return");
+    expect(a.window()).toMatch(/○─+○─+●/);
+    await a.key("return");
+    await a.type("schedule");
+    await a.key("return");
+    await a.key(/(\d)\. Threshold/i.exec(a.window())![1]!);
+    const row = /(\d)\. Min batch usd/.exec(a.window())!;
+    await a.key(row[1]!);
+    expect(a.window()).toContain("◂ $500 ▸  as it is now");
+  });
+  it("a slip offers the command it meant, without what was typed after it", async () => {
+    const a = await app();
+    await a.enter(`/unlok ${PASSWORD.slice(0, 6)}zzz`);
+    expect(a.window()).toContain("❯ /unlock");
+    expect(a.window().split("⎿").at(-1)).not.toContain("zzz");
+  });
+  it("a token added to weights set by hand gets what is left", async () => {
+    const found = (symbol: string, c: string) => ({
+      ...tokenFixture({ symbol, name: symbol, address: `0x${c.repeat(40)}` }),
+    });
+    let n = 0;
+    const tokens = [found("AAA", "1"), found("BBB", "2")];
+    const { fetchMock } = fakeApi({
+      "GET /api/whoami": { body: who() },
+      "GET /api/overview": { body: overviewFixture },
+      "GET /api/wallets": { body: [wallet] },
+      "GET /api/strategies": { body: [] },
+    });
+    const a = await app(
+      {},
+      {
+        fetch: (async (url: string | URL | Request, init?: RequestInit) =>
+          String(url).includes("/api/tokens?")
+            ? new Response(JSON.stringify({ items: [tokens[n++]], total: 1 }))
+            : (fetchMock as unknown as typeof fetch)(url, init)) as typeof fetch,
+      },
+    );
+    await a.enter("/new-basket --name X --chain ethereum");
+    await a.enter("a");
+    await a.key("return");
+    expect(a.window()).toMatch(/AAA +100%/);
+    await a.type("70");
+    await a.key("return");
+    await a.key("a");
+    await a.enter("b");
+    await a.key("return");
+    expect(a.window()).toMatch(/AAA +70%/);
+    expect(a.window()).toMatch(/BBB +30%/);
+  });
+  it("/clear leaves nothing behind, itself included", async () => {
+    const a = await app();
+    await a.enter("/status");
+    await a.enter("/clear");
+    expect(a.window()).not.toContain("/clear");
+    expect(a.window()).toContain("Diversify v");
   });
   it("a window made shorter keeps what is below the cursor", async () => {
     const a = await app({}, { size: [80, 24] });

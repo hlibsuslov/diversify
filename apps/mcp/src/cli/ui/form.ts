@@ -9,7 +9,7 @@ import { isAutoConfirm, short } from "../help.ts";
 import type { Command } from "../owner-commands.ts";
 import { dial, equally, levels, weights, type Part } from "./dials.ts";
 import { levelsOf, scaleOf } from "./scales.ts";
-import { decimalsOf, findTokens, heldOf, isToken, ownNames, sameAddress, sourceOf, type Choice } from "./sources.ts";
+import { decimalsOf, findTokens, freeOf, isToken, ownNames, sameAddress, sourceOf, type Choice } from "./sources.ts";
 import { choice, question, type Option, type Widget } from "./widgets.ts";
 import type { Theme } from "./text.ts";
 
@@ -217,43 +217,43 @@ async function askField(ui: Asker, command: Command, f: Field, schema: Json, arg
   if (command.name === "restore_vault" && f.name === "backup") return { value: await askFile(ui, about.title, check), label: "" };
   if (f.name === "amount" && !("amountBaseUnits" in command.inputSchema) && typeof args.asset === "string") {
     const decimals = await ui.busy("Reading", decimalsOf(ui.api, args));
-    if (decimals !== null) return askAmount(ui, about.title, decimals, check, await picksOf(ui, command, args, true));
+    if (decimals !== null) return askAmount(ui, about.title, decimals, check, await partsOf(ui, command, args, true));
   }
   if (f.name === "amount" && "amountBaseUnits" in command.inputSchema) {
-    const picks = await picksOf(ui, command, args, false);
-    if (picks.length > 0) return { value: await typed(ui, about, schema, check, picks), label: "" };
+    const { picks, said } = await partsOf(ui, command, args, false);
+    if (said.length > 0) return { value: await typed(ui, { ...about, body: [...about.body, ...said] }, schema, check, picks), label: "" };
   }
   if (isToken(command, f.name)) return askToken(ui, about, typeof args.chain === "string" ? args.chain : await chainOf(ui, args), check);
   return { value: await askValue(ui, command, schema, about, check, args, now), label: "" };
 }
 
 type Offer = { label: string; text: string };
-/** Parts of what the wallet holds, worked out to the last digit: put on the line, where the sum is read before it is sent. */
-async function picksOf(ui: Asker, command: Command, args: Record<string, unknown>, max: boolean): Promise<Offer[]> {
+type Parts = { picks: Offer[]; said: string[] };
+/** Parts of what is free on the wallet, worked out to the last digit: put on the line, where the sum is read before it is sent. */
+async function partsOf(ui: Asker, command: Command, args: Record<string, unknown>, max: boolean): Promise<Parts> {
   const held = await ui.busy(
     "Reading",
-    heldOf(ui.api, command, args).catch(() => null),
+    freeOf(ui.api, command, args).catch(() => null),
   );
-  if (!held || held.amount <= 0n) return [];
-  return [
-    ...[25n, 50n, 75n].map((part) => ({ label: `${part}%`, text: formatUnits((held.amount * part) / 100n, held.decimals) })),
+  if (!held) return { picks: [], said: [] };
+  const free = held.amount > 0n ? held.amount : 0n;
+  const coin = [args.asset, args.assetIn].includes("native");
+  const picks = [
+    ...[25n, 50n, 75n].map((part) => ({ label: `${part}%`, text: formatUnits((free * part) / 100n, held.decimals) })),
     // "max" leaves the engine to keep what the network fee needs; without it all of the coin fees are paid in is not offered.
-    ...(max
-      ? [{ label: "max", text: "max" }]
-      : args.asset === "native" || args.assetIn === "native"
-        ? []
-        : [{ label: "all", text: formatUnits(held.amount, held.decimals) }]),
-  ].filter((p) => p.text !== "0");
+    ...(max ? [{ label: "max", text: "max" }] : coin ? [] : [{ label: "all", text: formatUnits(free, held.decimals) }]),
+  ];
+  return { picks: free > 0n ? picks.filter((p) => p.text !== "0") : [], said: [`Free on the wallet: ${formatUnits(free, held.decimals)} ${held.symbol}.`] };
 }
 
 /** An amount the engine takes in base units, typed in whole ones: 5 must not become 0.000005. */
-async function askAmount(ui: Asker, title: string, decimals: number, check: (v: unknown) => string | null, picks: Offer[]): Promise<Choice> {
+async function askAmount(ui: Asker, title: string, decimals: number, check: (v: unknown) => string | null, { picks, said }: Parts): Promise<Choice> {
   const read = (text: string) =>
     text.trim() === "max" ? "max" : toBaseUnits({ amount: text.trim() }, { decimals } as Parameters<typeof toBaseUnits>[1], "it");
   const text = await ui.show(
     question(ui.theme, {
       title,
-      body: ["In whole units, for example 0.25, or max for all there is."],
+      body: ["In whole units, for example 0.25, or max for all there is.", ...said],
       picks: picks.filter((p) => p.text !== "max" || check("max") === null),
       check: (v) => {
         try {
@@ -352,6 +352,9 @@ async function askToken(ui: Asker, about: About, chain: string | undefined, chec
   }
 }
 
+/** Shares are stored in hundredths of a percent. */
+const inSteps = (percent: number): boolean => Math.abs(percent * 100 - Math.round(percent * 100)) < 1e-6;
+
 /** Any value a schema describes, piece by piece; what can't be asked in pieces is typed as JSON. */
 async function askValue(
   ui: Asker,
@@ -385,7 +388,14 @@ async function askValue(
   if (scale) {
     const times = about.share ? 100 : 1;
     const stored = (n: number) => (times === 1 ? n : Math.round(n * times));
-    const n = await ui.show(dial(ui.theme, { ...about, scale, now: typeof now === "number" ? now / times : undefined, check: (x) => check(stored(x)) }));
+    const n = await ui.show(
+      dial(ui.theme, {
+        ...about,
+        scale,
+        now: typeof now === "number" ? now / times : undefined,
+        check: (x) => (about.share && !inSteps(x) ? "In steps of 0.01%." : check(stored(x))),
+      }),
+    );
     if (n === null) throw new GaveUp();
     return stored(n);
   }
@@ -429,7 +439,7 @@ async function askValue(
         if ("chain" in parts && typeof chain === "string" && chain !== args.chain) out.chain = chain;
         return;
       }
-      const value = await askPart(ui, command, name, part, about, { ...args, ...out });
+      const value = await askPart(ui, command, name, part, about, { ...args, ...out }, out[name]);
       if (value !== undefined) out[name] = value;
     };
     for (const [name, part] of Object.entries(parts)) {
@@ -588,7 +598,7 @@ const partOf = (about: About, name: string, part: Json): About => ({
   body: isShare(name) ? [IN_PERCENT] : part.description ? [short(part.description, 200)] : about.body,
 });
 
-async function askPart(ui: Asker, command: Command, name: string, part: Json, about: About, args: Record<string, unknown>): Promise<unknown> {
+async function askPart(ui: Asker, command: Command, name: string, part: Json, about: About, args: Record<string, unknown>, now?: unknown): Promise<unknown> {
   if (part.const !== undefined) return part.const;
   const inner = partOf(about, name, part);
   const source = /^basketId$|^walletId$|^strategyId$/.test(name) ? sourceOf(command, name) : null;
@@ -602,7 +612,7 @@ async function askPart(ui: Asker, command: Command, name: string, part: Json, ab
       return picked.value;
     }
   }
-  return askValue(ui, command, part, inner, checkOf(part, inner.share ?? false), args);
+  return askValue(ui, command, part, inner, checkOf(part, inner.share ?? false), args, now);
 }
 
 /** One line of text, read as what the schema takes. */
@@ -612,8 +622,11 @@ async function typed(ui: Asker, about: About, schema: Json, check: (v: unknown) 
   const read = (text: string): unknown => {
     const value = text.trim();
     if (value === "null" && takes.has("null")) return null;
-    if ((takes.has("number") || takes.has("integer")) && value !== "" && Number.isFinite(Number(value.replace(/%$/, ""))))
-      return about.share ? Math.round(Number(value.replace(/%$/, "")) * 100) : Number(value);
+    if ((takes.has("number") || takes.has("integer")) && value !== "" && Number.isFinite(Number(value.replace(/%$/, "")))) {
+      const n = Number(value.replace(/%$/, ""));
+      // What is too fine to be stored stays as typed, for the schema to refuse: rounded, 0.001% would be nothing.
+      return !about.share ? Number(value) : inSteps(n) ? Math.round(n * 100) : value;
+    }
     if (takes.has("string")) return value;
     try {
       return JSON.parse(value);

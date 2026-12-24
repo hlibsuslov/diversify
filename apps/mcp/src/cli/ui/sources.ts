@@ -1,4 +1,4 @@
-import { AddressBookEntry, Balance, BridgeOp, ChainStatus, formatUnits, Token, TransferRequest, Wallet } from "@diversify/shared";
+import { AddressBookEntry, Balance, BridgeOp, ChainStatus, formatUnits, Token, TransferRequest, Wallet, WalletResiduals } from "@diversify/shared";
 import { z } from "zod";
 import type { DiversifyClient } from "../../client.ts";
 import { safeText } from "../../format.ts";
@@ -124,14 +124,21 @@ export async function decimalsOf(api: DiversifyClient, args: Record<string, unkn
   return held.find((b) => sameAddress(b.asset, String(args.asset)))?.decimals ?? null;
 }
 
-/** What a command takes its amount from: the asset chosen before, in the wallet chosen before. Null where it is not that wallet's. */
-export async function heldOf(api: DiversifyClient, command: Command, args: Record<string, unknown>): Promise<{ amount: bigint; decimals: number } | null> {
+/**
+ * What a command may take its amount from: the free part of the asset chosen before, in the wallet chosen before. What is credited to
+ * strategies is not free (ADR 0006), and may be more than all that is (then this is below zero). Null where it is not that wallet's.
+ */
+export async function freeOf(
+  api: DiversifyClient,
+  command: Command,
+  args: Record<string, unknown>,
+): Promise<{ amount: bigint; decimals: number; symbol: string } | null> {
   const field = HELD[command.name]?.[0];
   const walletId = field === undefined || typeof args[field] !== "string" ? null : await walletOf(api, args);
   if (walletId === null) return null;
-  const held = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/balances`, z.array(Balance), { timeoutMs: 30_000 });
-  const found = held.find((b) => sameAddress(b.asset, String(args[field!])));
-  return found && found.decimals !== null ? { amount: BigInt(found.amount), decimals: found.decimals } : null;
+  const held = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/residuals`, WalletResiduals, { timeoutMs: 30_000 });
+  const found = held.assets.find((b) => sameAddress(b.asset, String(args[field!])));
+  return found ? { amount: BigInt(found.free), decimals: found.decimals, symbol: one(found.symbol, 20) } : null;
 }
 
 /** Hex addresses are the same in any case; those of Solana are not. */
@@ -243,8 +250,8 @@ export const sourceOf = (command: Command, field: string): Load | null => {
   return FIELDS[field] ?? null;
 };
 
-/** Lists of things people gave a name to. A buy, a run or a transfer has none: it goes by its id, or is picked. */
-const UNNAMED = new Set<Load>([executions, runs, bridges, requests, chains]);
+/** Lists of things people gave no name to: a buy, a run or a transfer goes by its id, or is picked. A provider's id is a word already. */
+const UNNAMED = new Set<Load>([executions, runs, bridges, requests, chains, providers]);
 export const hasNames = (command: Command, field: string): boolean => {
   const source = /(?:Id|^id)$/.test(field) && !(command.name === "end_session") ? sourceOf(command, field) : null;
   return source !== null && !UNNAMED.has(source);

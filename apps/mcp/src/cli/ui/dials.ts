@@ -194,6 +194,8 @@ export function weights(
   };
   const move = (by: number) => {
     const p = parts[at]!;
+    // Less than a percent is only typed: ← must not make it more.
+    if (by < 0 && p.bps <= 100) return;
     // On to the next whole percent, whatever it was.
     p.bps = Math.max(100, Math.min(WHOLE, by > 0 ? Math.floor(p.bps / 100) * 100 + by * 100 : Math.ceil(p.bps / 100) * 100 + by * 100));
   };

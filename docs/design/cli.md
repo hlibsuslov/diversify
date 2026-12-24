@@ -53,12 +53,16 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
 - `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
 - The rest of a line is offered in grey while it is typed: of the marked name, or of what ran before. Tab, → or End takes it, Alt+→ a word of
   it. **Enter never takes what is grey**: on a name not typed in full it first puts the name on the line, and only the next Enter runs it. A
-  number is never completed by Enter (3 is not the beginning of 30).
-- An empty line offers what usually comes next: `/unlock` for a locked vault, `/on` after a new strategy, the corrected command after a slip.
+  number is never completed by Enter (3 is not the beginning of 30), a name typed in full is the one meant even where a longer one begins
+  with it, and with nothing typed Enter chooses nothing. Options typed among the words of a name are never replaced with it.
+- Grey repeats only lines that were read as a command: one that was refused may be a password typed after a slip. A line with `--yes` is not
+  repeated either.
+- An empty line offers what usually comes next: `/unlock` for a locked vault, `/on` after a new strategy, the corrected command word after a slip.
   Nothing that spends or sends is offered.
 - What has an order or a size is set with ← → instead of typed (`ui/scales.ts`, `ui/dials.ts`): levels (a key's scope, the fee level, risk),
   percents, dollar limits. Any other number can still be typed, and the schema has the last word. A new key starts at the least rights. An
-  amount to send or swap offers parts of what the wallet holds, and starts empty: no sum is chosen for a person.
+  amount to send or swap offers parts of what is free on the wallet, not of what strategies own there (ADR 0006), says how much that is, and
+  starts empty: no sum is chosen for a person.
 - A basket's weights are one screen: ↑ ↓ the token, ← → its weight, `e` makes all equal, `f` gives the marked one what is left. They are taken
   only at 100%.
 - Every screen is tested from 20 to 200 columns and from 10 to 50 rows. Under 16 rows the keys take one line, so that the question fits.
@@ -203,13 +207,16 @@ them is not looked up, so scripts make no extra request.
 **A word without an option** is the name of what the command is about (`run Weekly mix`), or, for a command that only reads, one of the words a
 single option of it lists (`history 90d`). Anything else is refused as before, without being repeated.
 
-`--strategy` stands for `--strategy-id`, and `--slippage 1.5`, in percent, for `--slippage-bps 150`.
+`--strategy` stands for `--strategy-id`, and `--slippage 1.5`, in percent, for `--slippage-bps 150`. Finer than 0.01% is refused, not rounded.
 
 ## Tab in the shell
 
 `diversify completion bash|zsh|fish` prints the script. It asks the hidden `diversify __complete`, so it never falls behind the commands.
-Commands, options and listed words come without the engine; names are read from it with a limit of 1.5 s, and an engine that is away or
+Commands, options and listed words come without the engine; names are read from it with a limit of 1.5 s in all, and an engine that is away or
 slow gives none and leaves the line alone. Secrets are never offered, only files for them.
+
+A name is somebody's text on a command line: it is written as the shell's own quoting asks, so that `$(...)` in it stays text, and one that
+begins with `-` goes in as its id, so that a strategy called `--yes` is not a consent.
 
 ## Deviations
 

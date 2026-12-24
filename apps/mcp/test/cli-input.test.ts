@@ -1,14 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { friendlyOf, fieldsOf, parseArgs } from "../src/cli/args.ts";
 import { bareOf, resolveNames } from "../src/cli/resolve.ts";
 import { allCommands } from "../src/cli/run.ts";
 import { SHORT } from "../src/cli/short.ts";
 import type { DiversifyClient } from "../src/client.ts";
-import { complete, completionScript, SHELLS } from "../src/cli/completion.ts";
+import { answerShell, bashWord, complete, completionScript, SHELLS } from "../src/cli/completion.ts";
 import { entriesFor, hintAt } from "../src/cli/ui/catalogue.ts";
 import { dial, equally, levels, weights } from "../src/cli/ui/dials.ts";
 import { prompt, type PromptHost } from "../src/cli/ui/prompt.ts";
-import { levelsOf, scaleOf } from "../src/cli/ui/scales.ts";
+import { levelsOf, SCALED, scaleOf } from "../src/cli/ui/scales.ts";
 import type { Key } from "../src/cli/ui/screen.ts";
 import type { Choice } from "../src/cli/ui/sources.ts";
 import { theme, width } from "../src/cli/ui/text.ts";
@@ -62,6 +64,8 @@ describe("a person's words for a command", () => {
     expect(await read("trade", "--slippage", "1.5")).toEqual({ slippageBps: 150 });
     expect(await read("trade", "--slippage", "0.29%")).toEqual({ slippageBps: 29 });
     await expect(read("trade", "--slippage", "lots")).rejects.toThrow("percent");
+    await expect(read("trade", "--slippage", "0.001")).rejects.toThrow("steps of 0.01");
+    expect(await read("trade", "--slippage", "1.500")).toEqual({ slippageBps: 150 });
     expect(await read("trade", "--slippage-bps", "150")).toEqual({ slippageBps: 150 });
     for (const c of commands) {
       const fields = fieldsOf(c.inputSchema);
@@ -123,6 +127,7 @@ describe("the line that helps", () => {
       theme: t,
       entries: () => entriesFor(commands, null),
       history: ["/buys --limit 5", "/run Weekly mix"],
+      accepted: over.history ?? ["/buys --limit 5", "/run Weekly mix"],
       names: () => names,
       suggest: "/portfolio",
       status: () => "TEST",
@@ -161,6 +166,55 @@ describe("the line that helps", () => {
     const w = line();
     expect(press(w, "/run tech", "<down>", "<tab>", "<return>")).toBe(`/run ${C} `);
   });
+  it("a name typed in full is the one meant, whatever longer ones begin with it", () => {
+    const two: Choice[] = [
+      { value: A, label: "Weekly mix" },
+      { value: B, label: "Weekly" },
+    ];
+    expect(press(line({ names: () => two, history: [] }), "/off Weekly", "<return>")).toBe("/off Weekly");
+    expect(press(line({ names: () => two, history: [] }), `/off ${B}`, "<return>")).toBe(`/off ${B}`);
+    expect(press(line({ names: () => two, history: [] }), "/send --wallet weekly", "<return>")).toBe("/send --wallet weekly");
+  });
+  it("two Enters on a bare command choose nothing", () => {
+    expect(press(line({ history: [] }), "/off ", "<return>")).toBe("/off ");
+    expect(press(line({ history: [] }), "/new-strategy --percent ", "<return>")).toBe("/new-strategy --percent ");
+  });
+  it("options typed among the words of a name stay", () => {
+    for (const typed of ["/off Week --dry-run ", "/run Weekly --dry-run mi"])
+      for (const key of ["<tab>", "<return>"]) {
+        const w = line({ history: [] });
+        const done = press(w, typed, key) ?? press(w, "<return>");
+        expect(done).toContain("--dry-run");
+      }
+  });
+  it("a name that looks like an option, or like a word of one, goes in as its id", () => {
+    const odd: Choice[] = [
+      { value: A, label: "--yes" },
+      { value: B, label: "90d" },
+      { value: C, label: "all weather" },
+    ];
+    expect(press(line({ names: () => odd }), "/run ", "<tab>", "<return>")).toBe(`/run ${A} `);
+    expect(press(line({ names: () => odd, history: [] }), "/history 90", "<tab>", "<return>")).toBe(`/history ${B} `);
+    expect(press(line({ names: () => odd, history: [] }), "/history all w", "<tab>", "<return>")).toBe("/history 'all weather' ");
+  });
+  it("a yes given before is not offered again, nor a line that was refused", () => {
+    const w = line({ history: ["/run Weekly mix --yes", "/unlock hunter2"], accepted: ["/run Weekly mix --yes"] });
+    expect(press(w, "/run Weekly mix", "<end>", "<return>")).toBe("/run Weekly mix");
+    const refused = line({ history: ["/unlock hunter2"], accepted: [] });
+    press(refused, "/unlock");
+    expect(seen(refused)).not.toContain("hunter2");
+  });
+  it("in basis points the menu says percent and writes what the option takes", () => {
+    const w = line({ history: [] });
+    expect(press(w, "/swap --slippage-bps 15", "<down>")).toBeUndefined();
+    const of = (typed: string) => {
+      const one = line({ history: [] });
+      press(one, typed, "<down>", "<tab>");
+      return press(one, "<return>");
+    };
+    expect(of("/swap --slippage-bps ")).toBe("/swap --slippage-bps 20 ");
+    expect(of("/swap --slippage ")).toBe("/swap --slippage 0.2 ");
+  });
   it("a typed number stays as typed: 3 is not the beginning of 30", () => {
     expect(press(line({ history: [] }), "/buys --limit 3", "<return>")).toBe("/buys --limit 3");
     expect(press(line({ history: [] }), "/swap --slippage 2", "<return>")).toBe("/swap --slippage 2");
@@ -187,6 +241,16 @@ describe("arrows instead of typing", () => {
   it("a level the engine adds later is not hidden: the plain list is shown then", () => {
     expect(levelsOf("scope", ["read", "control", "admin", "full"])).not.toBeNull();
     expect(levelsOf("scope", ["read", "control", "admin", "full", "root"])).toBeNull();
+  });
+  it("no scale or level is left for a field that is gone", () => {
+    const names = new Set(
+      commands.flatMap((c) =>
+        Object.values(c.inputSchema).length > 0
+          ? JSON.stringify(z.toJSONSchema(z.object(c.inputSchema), { io: "input", unrepresentable: "any" })).match(/"\w+":/g)!
+          : [],
+      ),
+    );
+    for (const field of SCALED) expect(names, field).toContain(`"${field}":`);
   });
   it("every scale and level is of a field some command has, and its stops are numbers the schema takes", () => {
     for (const c of commands)
@@ -244,6 +308,9 @@ describe("weights of a basket", () => {
     expect(seen(w)).toContain("101%, 1% too much");
     expect(press(w, "<down>", "f", "<return>")).toEqual({ bps: [6100, 3900], gone: [], next: "done" });
   });
+  it("← never raises a weight", () => {
+    expect(press(ask(), "0.5", "<return>", "<up>", "<left>", "<down>", "f", "<return>")).toEqual({ bps: [50, 9950], gone: [], next: "done" });
+  });
   it("a typed weight, equal ones, one taken out", () => {
     expect(press(ask(), "12.5", "<return>", "f", "<return>")).toEqual({ bps: [1250, 8750], gone: [], next: "done" });
     expect(press(ask(), "e", "<return>")).toEqual({ bps: [5000, 5000], gone: [], next: "done" });
@@ -263,6 +330,7 @@ describe("windows of every size", () => {
         theme: t,
         entries: () => entriesFor(commands, null),
         history: [],
+        accepted: [],
         names: () => [{ value: A, label: long, note: "on" }],
         suggest: "/portfolio",
         status: () => "TEST",
@@ -317,7 +385,7 @@ describe("Tab in the shell", () => {
   });
   const urls: string[] = [];
   const engine = (async (url: string | URL | Request) => (urls.push(String(url)), new Response(JSON.stringify(strategies)))) as typeof fetch;
-  const values = async (words: string[], fetch = engine) => (await complete(words, commands, io(fetch))).map(([v]) => v);
+  const values = async (words: string[], fetch = engine) => (await complete("bash", words, commands, io(fetch))).map(([v]) => v);
   it("commands: the short ones first, all of them once a letter is there", async () => {
     expect(await values([""])).toContain("run");
     expect(await values([""])).not.toContain("run-strategy-now");
@@ -340,12 +408,59 @@ describe("Tab in the shell", () => {
     expect(await values(["unlock", "--password", ""])).toEqual([":files"]);
     expect(urls).toEqual([]);
   });
+  it("what somebody called a strategy never runs as a command", async () => {
+    const names = ["Weekly $(touch pwned)", "A';touch pwned;'b", '`id` "q" \\', "Ünï ~ * ? [x] {a,b} & | > #1", "Wow!"];
+    for (const name of names) {
+      const read = (word: string) => execFileSync("bash", ["-c", `printf %s ${word}`], { encoding: "utf8" });
+      expect(read(bashWord(name, "")!)).toBe(name);
+      expect(read(`'${bashWord(name, "'x")}'`)).toBe(name);
+      const inDouble = bashWord(name, '"x');
+      if (name.includes("!")) expect(inDouble).toBeNull();
+      else expect(read(`"${inDouble}"`)).toBe(name);
+    }
+    let out = "";
+    const evil = (async () =>
+      new Response(
+        JSON.stringify([
+          { ...strategies[0], name: names[0] },
+          { ...strategies[1], name: "--yes" },
+        ]),
+      )) as typeof fetch;
+    await answerShell(["bash", "run", '"'], commands, { ...io(evil), out: (x: string) => (out += x) } as never);
+    expect(out).toBe(`Weekly \\$(touch pwned)\ton\n${B}\t--yes\n`);
+  });
+  it("bash hands the words before as they were typed", async () => {
+    const seenUrls: string[] = [];
+    const wallet = {
+      id: A,
+      chain: "ethereum",
+      address: `0x${"a".repeat(40)}`,
+      label: "Main w",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      vault: null,
+      derivationPath: null,
+      enabled: true,
+      createdAt: "2026-12-01T00:00:00Z",
+    };
+    const eth = { asset: "native", symbol: "ETH", decimals: 18, amount: "1", usdValue: 1 };
+    const own = (async (url: string | URL | Request) => (
+      seenUrls.push(String(url)), new Response(JSON.stringify(String(url).endsWith("/balances") ? [eth] : [wallet]))
+    )) as typeof fetch;
+    for (const typed of ["Main\\ w", '"Main w"', A]) expect(await values(["send", "--wallet", typed, "--asset", ""], own)).toEqual(["native"]);
+    expect(await values(["send", "--wallet", "sk-canary", "--asset", ""], own)).toEqual([]);
+    expect(seenUrls.join()).not.toContain("canary");
+  });
   it("an engine that is away or slow leaves the line alone", async () => {
-    const never = ((_: unknown, init?: RequestInit) =>
-      new Promise((_ok, no) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason)))) as typeof fetch;
+    const never = ((_: unknown, init?: RequestInit) => {
+      const { signal } = init!;
+      if (signal!.aborted) return Promise.reject(signal!.reason);
+      return new Promise((_ok, no) => signal!.addEventListener("abort", () => no(signal!.reason)));
+    }) as typeof fetch;
     const start = Date.now();
-    expect(await values(["run", ""], never).catch(() => [])).toEqual([]);
-    expect(Date.now() - start).toBeLessThan(4_000);
+    expect(await values(["edit-strategy", "--strategy", "A", "--wallet", ""], never).catch(() => [])).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(2_500);
   });
   it("a script for each shell, and nothing for another", () => {
     for (const shell of SHELLS) expect(completionScript([shell])).toContain("__complete");

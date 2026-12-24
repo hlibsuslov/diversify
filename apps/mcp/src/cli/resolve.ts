@@ -26,6 +26,16 @@ export function bareOf(command: Command): Bare {
   };
 }
 
+/**
+ * Whether what is chosen may be written on the line by its name: not when another has the same one, and not when the line would read it as
+ * an option (somebody named a strategy "--yes") or as a word of another option.
+ */
+export const goesByName = (command: Command, field: Field, all: readonly Choice[], c: Choice, bare: boolean): boolean =>
+  isNamed(command, field) &&
+  all.filter((x) => plain(x.label) === plain(c.label)).length === 1 &&
+  !c.label.startsWith("-") &&
+  !(bare && bareOf(command).listed.some((f) => f.words.includes(c.label)));
+
 const plain = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
 /** The one thing of that id or name; a name two things share names neither. */
 export const called = (choices: readonly Choice[], typed: string): Choice[] => {

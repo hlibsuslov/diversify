@@ -64,3 +64,6 @@ export function levelsOf(field: string | undefined, words: readonly unknown[]): 
   const known = field !== undefined && Object.hasOwn(LEVELS, field) ? LEVELS[field]! : null;
   return known && known.order.length === words.length && words.every((w) => known.order.includes(String(w))) ? known : null;
 }
+
+/** Every field with a line of its own: a test looks for one that no command has any more. */
+export const SCALED = [...Object.keys(SCALES), ...Object.keys(LEVELS)];

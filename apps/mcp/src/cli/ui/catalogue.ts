@@ -146,7 +146,9 @@ export function hintAt(line: string, at: number, entries: readonly Entry[]): Hin
       !secrets.includes(f.name) &&
       [f.option, offered(f, command).option].some((o) => o.startsWith(current.text)),
   );
-  if (main && !used.has(main.name) && !current.text.startsWith("-") && (main.required || bare.length > 0 || !fresh)) {
+  // A name goes on only where nothing stands between its words: options typed among them must not be replaced with it.
+  const whole = bare.length === 0 || !done.slice(1).some((w) => w.start > bare[0]!.start && !bare.includes(w));
+  if (main && whole && !used.has(main.name) && !current.text.startsWith("-") && (main.required || bare.length > 0 || !fresh)) {
     const from = bare[0]?.start ?? current.start;
     const typed = [...bare, ...(fresh ? [] : [current])].map((w) => w.text).join(" ") + (fresh && bare.length > 0 ? " " : "");
     // Only the options when the name is there already: the prompt knows the names.

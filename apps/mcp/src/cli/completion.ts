@@ -5,11 +5,11 @@ import { resolveCredentials } from "./credentials.ts";
 import { usageError } from "./exit.ts";
 import { commandOf } from "./names.ts";
 import type { Command } from "./owner-commands.ts";
-import { namesFor } from "./resolve.ts";
+import { goesByName, namesFor } from "./resolve.ts";
 import type { CliIo } from "./run.ts";
 import { SHORT } from "./short.ts";
+import { splitLine } from "./words.ts";
 import { entriesFor, hintAt, offered, quoted } from "./ui/catalogue.ts";
-import { hasNames } from "./ui/sources.ts";
 
 /**
  * Tab in a person's own shell. The script the shell reads asks the hidden `diversify __complete` what may stand where the cursor is, so
@@ -18,15 +18,12 @@ import { hasNames } from "./ui/sources.ts";
 const SCRIPTS: Record<string, string> = {
   bash: `# diversify in bash. Add to ~/.bashrc:  source <(diversify completion bash)
 _diversify() {
-  local IFS=$'\\n' line value cur="\${COMP_WORDS[COMP_CWORD]}"
+  local line
   COMPREPLY=()
   while IFS= read -r line; do
     if [[ $line == :files ]]; then compopt -o default; return; fi
-    value="\${line%%$'\\t'*}"
-    # Inside an open quote the shell closes it itself; outside of one it is written as one word.
-    if [[ $cur != [\\"\\']* ]]; then printf -v value '%q' "$value"; fi
-    COMPREPLY+=("$value")
-  done < <("\${COMP_WORDS[0]}" __complete "\${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
+    COMPREPLY+=("\${line%%$'\\t'*}")
+  done < <("\${COMP_WORDS[0]}" __complete bash "\${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
 }
 complete -o nosort -F _diversify diversify
 `,
@@ -40,7 +37,7 @@ _diversify() {
     value="\${line%%$'\\t'*}"
     values+=("$value")
     if [[ $line == *$'\\t'?* ]]; then shown+=("$value  -- \${line#*$'\\t'}"); else shown+=("$value"); fi
-  done < <("\${(Q)words[1]}" __complete "\${(@Q)words[2,CURRENT]}" 2>/dev/null)
+  done < <("\${(Q)words[1]}" __complete zsh "\${(@Q)words[2,CURRENT]}" 2>/dev/null)
   (( \${#values} )) && compadd -V diversify -M 'm:{a-zA-Z}={A-Za-z}' -l -d shown -a values
 }
 compdef _diversify diversify
@@ -49,7 +46,7 @@ compdef _diversify diversify
 function __diversify_complete
     set -l words (commandline -opc)
     set -l current (commandline -ct)
-    set -l found ($words[1] __complete $words[2..-1] "$current" 2>/dev/null)
+    set -l found ($words[1] __complete fish $words[2..-1] "$current" 2>/dev/null)
     if test "$found[1]" = ":files"
         __fish_complete_path "$current"
     else
@@ -98,12 +95,27 @@ const OWN_OPTIONS: Record<string, readonly string[]> = {
 /** The shell waits at every Tab: a slow engine gives no names rather than a stuck line. */
 const PATIENCE_MS = 1_500;
 
+/**
+ * A name as bash has to find it on the line: what somebody called a strategy must not run as a command. Zsh and fish quote what they are given
+ * themselves. Null: it can't be written in that quote.
+ */
+export function bashWord(value: string, typed: string): string | null {
+  if (typed.startsWith("'")) return value.replaceAll("'", "'\\''");
+  // In double quotes the backslash that keeps "!" from the history stays in the text.
+  if (typed.startsWith('"')) return value.includes("!") ? null : value.replace(/[\\$`"]/g, "\\$&");
+  return value.replace(/[^\w@%+=:,./\u0080-\uffff-]/g, "\\$&");
+}
+
 const starts = (offers: readonly Offer[], typed: string): Offer[] => offers.filter(([v]) => v.toLowerCase().startsWith(typed.toLowerCase()));
 
-/** The last word is the one the cursor is at, "" when it is not begun. It may come as typed, with its open quote. */
-export async function complete(words: readonly string[], tools: Command[], io: Pick<CliIo, "env" | "files" | "fetch">): Promise<Offer[]> {
-  const current = (words.at(-1) ?? "").replace(/^["']/, "").replace(/\\(.)/g, "$1");
-  const before = words.slice(0, -1);
+/**
+ * The last word is the one the cursor is at, "" when it is not begun. It comes as typed, with its open quote; bash gives the ones before it so
+ * too, zsh gives all of them without their backslashes.
+ */
+export async function complete(shell: string, words: readonly string[], tools: Command[], io: Pick<CliIo, "env" | "files" | "fetch">): Promise<Offer[]> {
+  const bare = (words.at(-1) ?? "").replace(/^["']/, "");
+  const current = shell === "zsh" ? bare : bare.replace(/\\(.)/g, "$1");
+  const before = words.slice(0, -1).map((w) => (shell === "bash" ? (splitLine(w).words[0]?.text ?? "") : w));
   const short = SHORT.map(([word, tool, title]) => [word, title ?? tools.find((t) => t.name === tool)?.title ?? ""] as const);
   const full = tools.map((t) => [commandOf(t.name), t.title] as const);
   const [name] = before;
@@ -145,18 +157,18 @@ export async function complete(words: readonly string[], tools: Command[], io: P
   if (field.types.size === 1 && field.types.has("number")) return [];
 
   const c = resolveCredentials(io.env, io.files);
-  const patient: typeof fetch = (url, init) =>
-    (io.fetch ?? fetch)(url, { ...init, signal: AbortSignal.any([AbortSignal.timeout(PATIENCE_MS), ...(init?.signal ? [init.signal] : [])]) });
+  // One limit for all it has to ask.
+  const enough = AbortSignal.timeout(PATIENCE_MS);
+  const patient: typeof fetch = (url, init) => (io.fetch ?? fetch)(url, { ...init, signal: AbortSignal.any([enough, ...(init?.signal ? [init.signal] : [])]) });
   const api: DiversifyClient = createClient(c, patient);
   const choices = await namesFor(api, command, field.name, line);
-  const named = hasNames(command, field.name);
   // Of a name in several words, those that are there already stay.
   const there = hint.bare ? hint.typed.slice(0, hint.typed.length - current.length) : "";
   const offers = choices.flatMap((x): Offer[] => {
-    const twice = choices.filter((y) => y.label.toLowerCase() === x.label.toLowerCase()).length > 1;
-    const value = named && !twice ? x.label : String(x.value);
+    const named = goesByName(command, field, choices, x, hint.bare === true);
+    const value = named ? x.label : String(x.value);
     return value.toLowerCase().startsWith(there.toLowerCase()) && value.length > there.length
-      ? [[value.slice(there.length), named && !twice ? (x.note ?? "") : x.label]]
+      ? [[value.slice(there.length), named ? (x.note ?? "") : x.label]]
       : [];
   });
   const whole = hint.bare && current === "" && choices.some((x) => x.label.toLowerCase() === hint.typed.trim().toLowerCase());
@@ -164,14 +176,16 @@ export async function complete(words: readonly string[], tools: Command[], io: P
 }
 
 /** What the shell's script reads. Whatever goes wrong, the line a person is typing stays as it is. */
-export async function answerShell(words: readonly string[], tools: Command[], io: CliIo): Promise<void> {
-  const offers = await complete(words, tools, io).catch(() => []);
+export async function answerShell([shell = "", ...words]: readonly string[], tools: Command[], io: CliIo): Promise<void> {
+  const offers = await complete(shell, words, tools, io).catch(() => []);
+  const typed = words.at(-1) ?? "";
   io.out(
     offers
       .map(([value, note]) => {
         const text = safeText(value, 200);
         // Changed by making it safe to print: it would not be the same value any more.
-        return text === value ? `${text}${note ? `\t${safeText(note, 80)}` : ""}\n` : "";
+        const written = shell === "bash" && text !== ":files" ? bashWord(text, typed) : text;
+        return text === value && written !== null ? `${written}${note ? `\t${safeText(note, 80)}` : ""}\n` : "";
       })
       .join(""),
   );

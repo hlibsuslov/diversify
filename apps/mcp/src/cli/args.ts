@@ -298,6 +298,8 @@ export async function parseArgs(
       } else if (inPercent.has(option)) {
         const share = PERCENT.exec(value())?.[1];
         if (share === undefined) throw usageError(`${option} takes percent, for example ${option} 1.5.`);
+        // Rounded, 0.001% would be nothing.
+        if (/\.\d\d\d*[1-9]/.test(share)) throw usageError(`${option} goes in steps of 0.01 percent.`);
         args[field.name] = Math.round(Number(share) * 100);
       } else args[field.name] = plain(value(), field.types);
       continue;

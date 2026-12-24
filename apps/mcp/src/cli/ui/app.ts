@@ -87,6 +87,8 @@ class App {
   readonly #stack: Layer[] = [];
   #ahead: Key[] = [];
   readonly #typed: string[];
+  /** Those of them that were read as a command: only these are offered in grey. */
+  readonly #accepted: string[];
   #said: string[] = [];
   #state: State = { url: "http://127.0.0.1", who: null, problem: null };
   #credentials!: Credentials;
@@ -122,6 +124,7 @@ class App {
     this.#t = theme(io.env);
     this.#mascot = director(this.#t.motion);
     this.#typed = this.#readHistory();
+    this.#accepted = [...this.#typed];
   }
 
   async run(open?: { watch: string | null }): Promise<number> {
@@ -740,6 +743,7 @@ class App {
       theme: this.#t,
       entries: () => this.#entries,
       history: this.#typed,
+      accepted: this.#accepted,
       names: (hint: Hint, line: string) => this.#namesFor(hint, line),
       suggest: this.#suggested(),
       status: (columns: number) => {
@@ -815,7 +819,8 @@ class App {
           words[0]!.text.replace(/^\//, ""),
           this.#entries.map((e) => e.word),
         );
-        if (close) this.#next = [`/${close}`, text.slice(words[0]!.end).trim()].filter(Boolean).join(" ");
+        // Without what followed: it may be a password typed after a slip.
+        if (close) this.#next = `/${close}`;
         throw usageError(
           `No such command.${suggestion(
             words[0]!.text.replace(/^\//, ""),
@@ -1059,6 +1064,8 @@ class App {
       case "exit":
         return "leave";
       case "clear":
+        // Its own echo too.
+        this.#said.length = 0;
         this.#screen.clear();
         this.#home = { mood: null };
         this.#readAgain();
@@ -1143,6 +1150,7 @@ class App {
   #remember(line: string, kept: boolean): void {
     if (this.#typed.at(-1) !== line) this.#typed.push(line);
     if (!kept) return;
+    this.#accepted.push(line);
     const file = this.#readHistory().filter((l) => l !== line);
     try {
       this.#io.files.write(HISTORY, JSON.stringify([...file, line].slice(-MOST_HISTORY)));
