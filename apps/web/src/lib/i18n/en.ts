@@ -2686,7 +2686,7 @@ export const en = {
     },
     attach: {
       title: 'Attach "{label}" to a strategy',
-      desc: "The strategy takes its deposits at this address from now on. A strategy that already has deposits or trades keeps its own address.",
+      desc: "The strategy takes its deposits at this address from now on. A strategy that already has deposits or trades keeps its own address. Money already here is not invested by itself: add it with Use wallet balance.",
       strategy: "Strategy",
       current: "Now at {label}",
       none: "No strategy on {chain} yet.",

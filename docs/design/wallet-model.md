@@ -38,7 +38,7 @@ setup, Wallets grouped by strategy, Unassigned with Attach and Sweep) and chain 
    other strategy on that wallet can still be edited; before, every edit of it was refused with `lane_wallet_taken`. Whether a shared
    wallet may get lanes at all is still open.
 3. **Attach doesn't invest what is already there.** A strategy picks up deposits made after it was created; a balance that was on
-   an unassigned wallet before needs "Use wallet balance" (a one-time run). The panel doesn't say so.
+   an unassigned wallet before needs "Use wallet balance" (a one-time run). Since 2026-12-24 the Attach dialog says so.
 4. **The Unassigned count** includes the hidden empty index-0 wallets (issue comment).
 5. **Sweeping a token the receiving strategy doesn't pay with**: recorded on arrival, never invested, and Send doesn't warn
    (issue comment).
