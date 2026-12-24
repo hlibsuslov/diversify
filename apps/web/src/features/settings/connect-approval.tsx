@@ -1,26 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { type DeviceLoginRequest, NO_KEY_BOUNDS, type Settings, withBounds } from "@diversify/shared";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { DeviceLoginRequest, Settings } from "@diversify/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FlaskConicalIcon, OctagonXIcon } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { ExpandableDetails } from "@/components/common/expandable-details";
-import { Notice } from "@/components/common/notice";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { VaultUsername } from "@/features/auth/auth-layout";
 import { useSettings } from "@/hooks/use-settings";
 import { api, ApiError } from "@/lib/api";
-import { formatUsd, timeAgo } from "@/lib/format";
+import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { serverText } from "@/lib/i18n/server-text";
 import { qk } from "@/lib/query-keys";
-import type { ApiKeyScope } from "@/lib/types";
-import { BoundsLine, KeyBoundsFields } from "./key-bounds-fields";
-import { type BoundsErrors, chosenBounds, sharedAsOwn } from "./key-bounds-model";
-import { ScopeField } from "./scope-field";
+import { GrantForm, type Granted } from "./grant-form";
+import { sharedAsOwn } from "./key-bounds-model";
 import { codeFromHash, pageFor } from "./terminal-code";
 
 type Asking = DeviceLoginRequest & { userCode: string };
@@ -119,43 +112,20 @@ export function ConnectByCode() {
 function Approval({ asking, settings, onDone, onClose }: { asking: Asking; settings: Settings; onDone: () => void; onClose: () => void }) {
   const t = useT();
   const qc = useQueryClient();
-  const [name, setName] = useState(asking.name.slice(0, 64));
-  const [scope, setScope] = useState<ApiKeyScope>(asking.scope ?? "read");
-  const [draft, setDraft] = useState(() => sharedAsOwn(settings));
-  const [errors, setErrors] = useState<BoundsErrors>({});
-  const [password, setPassword] = useState("");
-  const { change } = chosenBounds(draft, scope);
-  const full = scope === "full";
-
   const approve = useMutation({
     meta: { silent: true },
     // The variables hold the password: not kept once the dialog is closed.
     gcTime: 0,
-    mutationFn: (withPassword: string | null) =>
-      api.post("/auth/device/approve", {
-        userCode: asking.userCode,
-        key: { name: name.trim(), scope, bounds: change },
-        ...(withPassword && { password: withPassword }),
-      }),
-    onSuccess: () => {
-      toast.success(t("settings.connect.done", { name: name.trim() }));
+    mutationFn: ({ password, ...key }: Granted) => api.post("/auth/device/approve", { userCode: asking.userCode, key, ...(password && { password }) }),
+    onSuccess: (_, { name }) => {
+      toast.success(t("settings.connect.done", { name }));
       const read = () => void qc.invalidateQueries({ queryKey: qk.apiKeys });
       read();
       setTimeout(read, COLLECTED_MS);
       onDone();
     },
   });
-  const failed = approve.error instanceof ApiError ? approve.error.code : null;
-  const wrongPassword = failed === "wrong_password" ? t("auth.vault.wrongPassword") : failed === "too_many_attempts" ? t("auth.vault.tooManyAttempts") : null;
-  const problem = approve.error && !wrongPassword ? (failed === "unknown_code" ? t("settings.connect.unknownCode") : serverText(approve.error.message)) : null;
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    const found = chosenBounds(draft, scope).errors;
-    setErrors(found);
-    if (!name.trim() || (full && !password) || approve.isPending || Object.keys(found).length > 0) return;
-    approve.mutate(full ? password : null);
-  }
+  const unknown = approve.error instanceof ApiError && approve.error.code === "unknown_code";
 
   return (
     <>
@@ -166,67 +136,18 @@ function Approval({ asking, settings, onDone, onClose }: { asking: Asking; setti
           <span className="mt-2 block font-mono text-lg tracking-widest text-foreground">{asking.userCode.toUpperCase()}</span>
         </DialogDescription>
       </DialogHeader>
-      <form onSubmit={submit} className="flex min-w-0 flex-col gap-5" noValidate>
-        <ScopeField id="connect-scope" scope={scope} onChange={setScope} />
-        <div className="flex flex-col gap-1.5">
-          <ExpandableDetails summary={t("settings.connect.limits")} defaultOpen={Object.keys(errors).length > 0}>
-            <div className="flex flex-col gap-5">
-              <Field>
-                <FieldLabel htmlFor="connect-name">{t("settings.keys.name")}</FieldLabel>
-                <Input id="connect-name" size="lg" value={name} maxLength={64} autoComplete="off" onChange={(e) => setName(e.target.value)} />
-              </Field>
-              <KeyBoundsFields id="connect-key" scope={scope} value={draft} errors={errors} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
-              {(scope === "admin" || full) && (
-                <p className="text-sm text-muted-foreground">
-                  {t("settings.connect.shared", { buy: formatUsd(settings.keyBuys.dailyUsd), send: formatUsd(settings.keySends.dailyUsd) })}
-                </p>
-              )}
-            </div>
-          </ExpandableDetails>
-          <BoundsLine bounds={withBounds(NO_KEY_BOUNDS, change)} scope={scope} />
-        </div>
-        <InTheWay settings={settings} trades={scope === "admin" || full} />
-        {full && (
-          <Field data-invalid={wrongPassword !== null || undefined}>
-            <VaultUsername />
-            <FieldLabel htmlFor="connect-password">{t("auth.vault.masterPassword")}</FieldLabel>
-            <Input
-              id="connect-password"
-              name="password"
-              size="xl"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (approve.isError) approve.reset();
-              }}
-              aria-invalid={wrongPassword !== null || undefined}
-              aria-describedby="connect-password-note"
-            />
-            <div id="connect-password-note" aria-live="polite">
-              {wrongPassword && <FieldError>{wrongPassword}</FieldError>}
-            </div>
-          </Field>
-        )}
-        {problem && <FieldError role="alert">{problem}</FieldError>}
-        <DialogFooter>
-          <Button type="button" variant="outline" size="xl" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" size="xl" disabled={!name.trim() || (full && !password)} loading={approve.isPending}>
-            {t("settings.connect.approve")}
-          </Button>
-        </DialogFooter>
-      </form>
+      <GrantForm
+        id="connect"
+        start={{ name: asking.name.slice(0, 64), scope: asking.scope ?? "read", bounds: sharedAsOwn(settings) }}
+        settings={settings}
+        error={approve.error}
+        problem={unknown ? t("settings.connect.unknownCode") : null}
+        pending={approve.isPending}
+        action={t("settings.connect.approve")}
+        onSubmit={approve.mutate}
+        onEdit={approve.reset}
+        onClose={onClose}
+      />
     </>
   );
-}
-
-/** What the agent would run into after the approval, said before it. The vault is open whenever the panel is. */
-function InTheWay({ settings, trades }: { settings: Settings; trades: boolean }): ReactNode {
-  const t = useT();
-  if (!trades) return null;
-  if (settings.killSwitch) return <Notice tone="warning" icon={OctagonXIcon} title={t("settings.connect.stopped")} />;
-  return settings.tradingMode === "paper" ? <Notice icon={FlaskConicalIcon} title={t("settings.connect.paper")} /> : null;
 }

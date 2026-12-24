@@ -1,0 +1,25 @@
+# The public side of the door for AI apps (service `public-caddy`, docs/HOSTED_APPS.md): the MCP address and the sign-in, nothing else.
+# The certificate is asked for over port 443 itself, so port 80 stays closed.
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$DIVERSIFY_PUBLIC_MCP_HOST} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	@mcp path /mcp /.well-known/oauth-protected-resource* /.well-known/oauth-authorization-server* /oauth/*
+	handle @mcp {
+		reverse_proxy mcp-public:8789
+	}
+	handle {
+		respond 404
+	}
+}

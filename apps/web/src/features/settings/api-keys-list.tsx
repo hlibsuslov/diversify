@@ -10,7 +10,7 @@ import type { ApiKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { keyRef } from "./integrations-model";
 import { BoundsLine } from "./key-bounds-fields";
-import { ScopeBadge } from "./scope-badge";
+import { InternetBadge, ScopeBadge } from "./scope-badge";
 import { SURFACE } from "./settings-section";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
@@ -51,15 +51,19 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
                   acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
                 </span>
                 <BoundsLine bounds={k.bounds} scope={k.scope} />
-                <span className="mt-1 block sm:hidden">
+                <span className="mt-1 flex flex-wrap gap-1 sm:hidden">
                   <ScopeBadge scope={k.scope} />
+                  {k.remote && <InternetBadge />}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground sm:hidden">
                   {t("settings.keys.colLastUsed")}: {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
                 </span>
               </TableCell>
               <TableCell className="hidden py-3 sm:table-cell">
-                <ScopeBadge scope={k.scope} />
+                <span className="flex flex-wrap gap-1">
+                  <ScopeBadge scope={k.scope} />
+                  {k.remote && <InternetBadge />}
+                </span>
               </TableCell>
               <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">{formatDateTime(k.createdAt)}</TableCell>
               <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>

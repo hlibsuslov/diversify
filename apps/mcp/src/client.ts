@@ -1,4 +1,4 @@
-import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
+import { DOOR_HEADER, EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 
@@ -11,6 +11,8 @@ export interface ClientConfig {
   apiKey?: string;
   session?: string;
   userAgent?: string;
+  /** The public door asks: the engine then takes only a key made for the internet (ADR 0023). */
+  door?: boolean;
   timeoutMs?: number;
 }
 
@@ -143,6 +145,7 @@ export class DiversifyApiError extends Error {
 export const requestHeaders = (c: ClientConfig): Record<string, string> => ({
   ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : c.session ? { cookie: `diversify_session=${c.session}` } : {}),
   ...(c.userAgent && { "user-agent": c.userAgent }),
+  ...(c.door && { [DOOR_HEADER]: "1" }),
 });
 
 /** The same refusal in the words of whoever is signed in: an owner has no key to check and no scope to widen. */

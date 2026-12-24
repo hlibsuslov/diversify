@@ -7,6 +7,7 @@ import { ApiKeysCard } from "./api-keys-card";
 import { ConnectByCode } from "./connect-approval";
 import { AgentsIntegration, TelegramIntegration } from "./integrations-cards";
 import { HelpLink } from "@/features/help/help-link";
+import { HostedApps } from "./hosted-apps";
 import { McpSnippet } from "./mcp-snippet";
 import { SettingsPage, SettingsSection } from "./settings-section";
 
@@ -33,6 +34,7 @@ export default function IntegrationsSection() {
           <ConnectByCode />
         </McpSnippet>
       </SettingsSection>
+      <HostedApps />
       <ApiKeysCard />
     </SettingsPage>
   );

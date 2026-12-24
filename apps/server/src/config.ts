@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { ChainKey, resolveEnv } from "@diversify/shared";
+import { ChainKey, publicHost, resolveEnv } from "@diversify/shared";
 import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
 import { PUBLIC_SOLANA_RPC } from "./lib/public-rpc.ts";
 
@@ -35,6 +35,8 @@ const Env = z.object({
   /** Extra host names the panel answers to (comma-separated), e.g. a Tailscale name or a LAN hostname. */
   DIVERSIFY_ALLOWED_HOSTS: z.string().optional(),
   DIVERSIFY_PORT: z.coerce.number().int().default(8787),
+  /** The name on the internet of the MCP server's public door (ADR 0023), e.g. mcp.example.com. It opens nothing by itself. */
+  DIVERSIFY_PUBLIC_MCP_HOST: z.string().optional(),
   DIVERSIFY_DATA_DIR: z.string().default("./data"),
   DIVERSIFY_WEB_DIR: z.string().optional(),
   DIVERSIFY_ALLOW_LIVE: bool.default(false),
@@ -86,6 +88,8 @@ const Env = z.object({
 export interface Config extends Record<KeyField, string | undefined> {
   host: string;
   allowedHosts: string[];
+  /** Where hosted AI apps reach the MCP server (ADR 0023); null: they do not. */
+  publicMcpHost: string | null;
   port: number;
   dataDir: string;
   webDir: string | null;
@@ -137,6 +141,15 @@ function isLoopbackName(host: string): boolean {
 /** Every variable the server reads, taken from the schema: each is looked up as DIVERSIFY_X, then as ACCRUE_X. */
 const ENV_NAMES = Env.keyof().options;
 
+/** Wrong or without sign-in is refused at the start: the owner would otherwise look for the fault at the app that can't connect. */
+function publicMcpHostOf(raw: string | undefined, auth: Config["authMode"]): string | null {
+  if (!raw) return null;
+  const host = publicHost(raw);
+  if (!host) throw new Error("DIVERSIFY_PUBLIC_MCP_HOST takes a name on the internet alone, for example mcp.example.com: no https://, no port, no IP address");
+  if (auth === "none") throw new Error("DIVERSIFY_PUBLIC_MCP_HOST needs DIVERSIFY_AUTH=wallet");
+  return host;
+}
+
 /** Throws EnvConflictError when a variable is set under both names with different values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const { values, deprecated } = resolveEnv(ENV_NAMES, env);
@@ -147,6 +160,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (e.DIVERSIFY_AUTH === "none" && !isLoopback) {
     throw new Error("DIVERSIFY_AUTH=none is only allowed when DIVERSIFY_HOST is a loopback address");
   }
+  const publicMcpHost = publicMcpHostOf(e.DIVERSIFY_PUBLIC_MCP_HOST?.trim(), e.DIVERSIFY_AUTH);
   const extraHosts = (e.DIVERSIFY_ALLOWED_HOSTS ?? "")
     .split(",")
     .map((h) => h.trim())
@@ -166,6 +180,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: e.DIVERSIFY_HOST,
     allowedHosts: [...extraHosts, ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST])],
     port: e.DIVERSIFY_PORT,
+    publicMcpHost,
     dataDir: resolve(e.DIVERSIFY_DATA_DIR),
     webDir: e.DIVERSIFY_WEB_DIR ? resolve(e.DIVERSIFY_WEB_DIR) : null,
     allowLive: e.DIVERSIFY_ALLOW_LIVE,

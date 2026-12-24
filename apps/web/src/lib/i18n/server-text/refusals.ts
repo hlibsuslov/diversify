@@ -907,6 +907,16 @@ export const REFUSALS: ServerTextTable = [
     "Only its owner can move this vault's money",
   ],
 
+  // ---- keys for the internet
+  ["Set the master password first, then create a key for the internet", "Спершу задайте головний пароль, а потім створіть ключ для інтернету"],
+  [
+    "Hosted apps can't reach this engine yet",
+    "Застосунки з інтернету ще не мають доступу до цього сервера",
+    "Apps on the internet can't reach this server yet",
+  ],
+  ["A key for the internet needs a last day at most {n} days away", "Ключу для інтернету потрібен останній день, не пізніше ніж за {n} днів"],
+  ["A key for the internet needs a daily limit of its own for buying", "Ключу для інтернету потрібен власний денний ліміт на купівлі"],
+  ["A key for the internet needs a daily limit of its own for sends", "Ключу для інтернету потрібен власний денний ліміт на надсилання"],
   // ---- limits of API keys
   [
     "This API key may only change the strategies it was given or created, and this is not one of them",

@@ -36,6 +36,7 @@ export const MCP_HELP = `mcp: connect an AI client (${MCP_CLIENTS.join(", ")})
 
 The key stays in a file only you can read (~/.config/diversify), never in the client's settings.
 serve also takes --http [host:port], --allow-remote and --allow-host <name>: one server for many clients, each with its own key.
+--door [host] makes it the public door for ChatGPT, Claude and others on the internet (docs/HOSTED_APPS.md).
 `;
 
 const SCOPES = ["local", "user", "project"];

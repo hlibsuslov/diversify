@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMcpHandler, validateHostHeader, validateOriginHeader, type McpHttpHandler } from "@modelcontextprotocol/server";
+import { HOSTED_CLIENTS } from "@diversify/shared";
 import { createClient, type DiversifyClient } from "./client.ts";
+import { Arrivals, Budget, Queue, Refusal } from "./http-request.ts";
+import { OAuthDoor, strangerLine } from "./oauth.ts";
 import type { HttpOptions } from "./options.ts";
 import { checkKey } from "./scope.ts";
 import { createMcpServer, logLine } from "./server.ts";
@@ -19,6 +23,10 @@ import { DRAIN_MS } from "./transport.ts";
  */
 
 const PATH = "/mcp";
+/** At the door only: the apps' own pages may name themselves. Nothing there depends on it, because only a key lets anyone in. */
+const HOSTED_ORIGINS = HOSTED_CLIENTS.map((c) => new URL(c.redirectUri).hostname);
+/** A key as the engine makes them (api/key-issue.ts): anything else can't be one, and strangers don't get to ask the engine about it. */
+const KEY_SHAPE = /^acr_[\w-]{32}$/;
 
 export const HTTP_LIMITS = {
   /** The engine's own limit of a request's body. */
@@ -31,6 +39,13 @@ export const HTTP_LIMITS = {
   calls: { total: 64, perKey: 16 },
   /** Open `subscriptions/listen` streams: they last as long as the client likes, so they have places of their own. */
   streams: { total: 64, perKey: 4 },
+  /**
+   * At the public door: keys the engine has not accepted yet, being checked there at once and begun in any second (it trades in the same
+   * process), and how many accepted ones are remembered.
+   */
+  unproven: { total: 16, perKey: 1 },
+  unprovenPerSecond: 50,
+  proven: 256,
   /** From the start of a request to the end of its header, and to the end of its body. */
   headersMs: 5_000,
   requestMs: 10_000,
@@ -62,31 +77,6 @@ export class Slots {
   }
 }
 
-/**
- * Places where the newcomer always gets in and the oldest one makes room: for what has not said yet what it wants. Turning newcomers away
- * would let a few slow senders keep an emergency stop out.
- */
-class Queue<T> {
-  private readonly held = new Map<T, { key: string; drop: () => void }>();
-  private readonly limit: { total: number; perKey: number };
-  constructor(limit: { total: number; perKey: number }) {
-    this.limit = limit;
-  }
-
-  add(item: T, drop: () => void, key = ""): void {
-    this.held.set(item, { key, drop });
-    const mine = [...this.held].filter(([, h]) => h.key === key);
-    const oldest = mine.length > this.limit.perKey ? mine[0] : this.held.size > this.limit.total ? [...this.held][0] : undefined;
-    if (!oldest) return;
-    this.held.delete(oldest[0]);
-    oldest[1].drop();
-  }
-
-  delete(item: T): void {
-    this.held.delete(item);
-  }
-}
-
 /** Closes the connections that wait longest when too many do. One with a request at work is not among them. */
 function boundWaiting(server: Server): void {
   const { waiting: total } = HTTP_LIMITS.connections;
@@ -113,57 +103,37 @@ function boundWaiting(server: Server): void {
   });
 }
 
-/** An answer of this layer, before MCP has a say. */
-class Refusal extends Error {
-  readonly status: number;
-  readonly headers: Record<string, string>;
-  readonly code: number;
-  constructor(status: number, message: string, headers: Record<string, string> = {}, code = -32_000) {
-    super(message);
-    this.status = status;
-    this.headers = headers;
-    this.code = code;
-  }
-}
-
 const unauthorized = (message: string, detail = "") =>
   new Refusal(401, `${message} Send your diversify API key as "Authorization: Bearer <key>"; the owner makes keys in the panel, Settings > API keys.`, {
     "www-authenticate": `Bearer realm="diversify"${detail}`,
   });
 
 /** The key of this request, from its Authorization header alone. */
-function keyOf(req: IncomingMessage): string {
+function keyOf(req: IncomingMessage, refused: typeof unauthorized): string {
   const header = req.headers.authorization;
-  if (!header) throw unauthorized("No API key.");
+  if (!header) throw refused("No API key.");
   // Only what a header can carry again, unchanged.
   const key = /^bearer +([\x21-\x7e]+) *$/i.exec(header)?.[1];
-  if (!key) throw unauthorized("The Authorization header is not a Bearer key.", ', error="invalid_request"');
+  if (!key) throw refused("The Authorization header is not a Bearer key.", ', error="invalid_request"');
   return key;
 }
 
 /** Whom the request is for and where it comes from: a page that points its own name at this machine (DNS rebinding) stops here. */
-function checkAddress(req: IncomingMessage, hostnames: string[]): void {
+function checkAddress(req: IncomingMessage, { hostnames, door }: HttpOptions): void {
   const host = validateHostHeader(req.headers.host, hostnames);
   if (!host.ok) throw new Refusal(403, `${host.message.slice(0, 200)}. A name clients use for this server is allowed with --allow-host.`);
-  const origin = validateOriginHeader(req.headers.origin, hostnames);
+  const origin = validateOriginHeader(req.headers.origin, door ? [...hostnames, ...HOSTED_ORIGINS] : hostnames);
   if (!origin.ok) throw new Refusal(403, origin.message.slice(0, 200));
+}
+
+function checkEndpoint(req: IncomingMessage): void {
   if (req.url?.split("?")[0] !== PATH) throw new Refusal(404, `Not found: the MCP endpoint is ${PATH}.`);
   if (req.method !== "POST") throw new Refusal(405, "Method not allowed: this server keeps no sessions, every message is a POST.", { allow: "POST" });
 }
 
-async function readBody(req: IncomingMessage): Promise<unknown> {
-  const tooLarge = new Refusal(413, `The request is larger than ${HTTP_LIMITS.bodyBytes / 1024} KB.`);
-  if (Number(req.headers["content-length"]) > HTTP_LIMITS.bodyBytes) throw tooLarge;
-  const chunks: Buffer[] = [];
-  let size = 0;
-  // The connection stays open for the answer: the rest of a body that is too large is read and dropped.
-  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > HTTP_LIMITS.bodyBytes) throw tooLarge;
-    chunks.push(chunk);
-  }
+function parseBody(text: string): unknown {
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(text);
   } catch {
     throw new Refusal(400, "The body is not valid JSON.", {}, -32_700);
   }
@@ -239,10 +209,12 @@ function refuse(res: ServerResponse, error: unknown): void {
   res.end(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }));
 }
 
+const keyId = (key: string) => createHash("sha256").update(key).digest("base64url");
+
 export class McpHttpServer {
   private readonly calls = new Slots(HTTP_LIMITS.calls);
   private readonly streams = new Slots(HTTP_LIMITS.streams);
-  private readonly bodies = new Queue<IncomingMessage>(HTTP_LIMITS.bodies);
+  private readonly bodies = new Arrivals(HTTP_LIMITS.bodies);
   private readonly tools = createTools();
   /** Requests to finish before the program ends; an open stream is not one. */
   private readonly open = new Set<Promise<void>>();
@@ -250,11 +222,28 @@ export class McpHttpServer {
   private readonly server: Server;
   private readonly baseUrl: string;
   private readonly options: HttpOptions;
+  private readonly oauth: OAuthDoor | null;
+  private readonly unproven = new Slots(HTTP_LIMITS.unproven);
+  private readonly checks = new Budget(HTTP_LIMITS.unprovenPerSecond, 1_000);
+  /** Keys the engine made here or accepted last time, by their hash, the latest one last: they never wait among strangers. The engine is still asked. */
+  private readonly proven = new Set<string>();
+  /** Checks of other keys under way: an app's first calls come together, and share one. */
+  private readonly checking = new Map<string, Promise<Scope | null>>();
   private stopping = false;
 
   constructor(baseUrl: string, options: HttpOptions) {
     this.baseUrl = baseUrl;
     this.options = options;
+    const { door } = options;
+    this.oauth = door?.host
+      ? new OAuthDoor(
+          door.host,
+          createClient({ baseUrl, door: true }),
+          (line) => process.stderr.write(`diversify-mcp: ${strangerLine(line)}\n`),
+          // An app that has just signed in never waits among strangers.
+          (key) => this.remember(keyId(key)),
+        )
+      : null;
     this.handler = createMcpHandler(
       ({ authInfo }) => {
         const { api, scope, work } = authInfo!.extra!.client as Client;
@@ -307,17 +296,20 @@ export class McpHttpServer {
     // From the first moment: a client that is gone before its call begins gets nothing done.
     const gone = new AbortController();
     res.once("close", () => gone.abort());
-    checkAddress(req, this.options.hostnames);
-    const key = keyOf(req);
-    const body = await this.bodyOf(req, key);
+    checkAddress(req, this.options);
+    if (await this.oauth?.answer(req, res)) return;
+    checkEndpoint(req);
+    const key = this.keyOf(req);
+    const api = createClient({ baseUrl: this.baseUrl, apiKey: key, door: this.options.door !== null });
+    // From the internet nobody sends a body, or takes a place, before the engine knows the key.
+    const known = this.options.door ? await this.provenScope(api, key) : undefined;
+    const body = parseBody(await this.bodies.text(req, HTTP_LIMITS.bodyBytes, key));
     const asked = whatIsAsked(body);
     const release = asked.stop ? () => {} : (asked.stream ? this.streams : this.calls).take(key, asked.count);
     if (!release) throw new Refusal(429, "Too many requests at once. Wait for earlier ones to finish, then repeat this one.", { "retry-after": "2" });
     if (asked.stream) forget();
     try {
-      const api = createClient({ baseUrl: this.baseUrl, apiKey: key });
-      const scope = await checkKey(api);
-      if (scope === "refused") throw unauthorized("The engine does not accept this API key.", ', error="invalid_token"');
+      const scope = known === undefined ? await this.scopeOf(api) : known;
       if (gone.signal.aborted && !asked.stop) return;
       // The engine can't be asked: a call still goes to it and comes back with what is wrong, and a stop may yet get through.
       const client: Client = { api, scope: scope ?? (asked.calls ? "full" : "read"), work };
@@ -327,17 +319,58 @@ export class McpHttpServer {
     }
   }
 
-  /** The body, unless too many others come in meanwhile: the oldest one still on its way makes room. */
-  private async bodyOf(req: IncomingMessage, key: string): Promise<unknown> {
-    const dropped = new Promise<never>((_, drop) => {
-      const late = new Refusal(408, "This request took too long to arrive while others waited. Repeat it.", { connection: "close" });
-      this.bodies.add(req, () => drop(late), key);
-    });
+  /** 401 as this server gives it: at the door it also says where an app can sign in. */
+  private unauthorized(message: string, detail = ""): Refusal {
+    return unauthorized(message, detail + (this.oauth?.challenge ?? ""));
+  }
+
+  private keyOf(req: IncomingMessage): string {
+    const key = keyOf(req, (message, detail) => this.unauthorized(message, detail));
+    if (this.options.door && !KEY_SHAPE.test(key)) throw this.unauthorized("This is not a diversify API key.", ', error="invalid_token"');
+    return key;
+  }
+
+  private async scopeOf(api: DiversifyClient): Promise<Scope | null> {
+    const scope = await checkKey(api);
+    if (scope === "refused") throw this.unauthorized("The engine does not accept this API key.", ', error="invalid_token"');
+    return scope;
+  }
+
+  /**
+   * The key's scope at the public door. A key the engine accepted last time is checked at once and passes even when the engine can't be
+   * asked: a stop may yet get through. Any other one waits for a place among the strangers, and gets nothing until the engine has said yes.
+   */
+  private async provenScope(api: DiversifyClient, key: string): Promise<Scope | null> {
+    const id = keyId(key);
+    const known = this.proven.has(id);
     try {
-      return await Promise.race([readBody(req), dropped]);
-    } finally {
-      this.bodies.delete(req);
+      const scope = await (known ? this.scopeOf(api) : this.firstCheck(api, id));
+      if (scope === null && !known) throw new Refusal(503, "The diversify engine doesn't answer. Try again later.", { "retry-after": "10" });
+      if (scope !== null) this.remember(id);
+      return scope;
+    } catch (error) {
+      if (error instanceof Refusal && error.status === 401) this.proven.delete(id);
+      throw error;
     }
+  }
+
+  private firstCheck(api: DiversifyClient, id: string): Promise<Scope | null> {
+    const underWay = this.checking.get(id);
+    if (underWay) return underWay;
+    const release = this.checks.take() ? this.unproven.take(id) : null;
+    if (!release) throw new Refusal(429, "Too many requests at once. Repeat this one.", { "retry-after": "2" });
+    const check = this.scopeOf(api).finally(() => {
+      this.checking.delete(id);
+      release();
+    });
+    this.checking.set(id, check);
+    return check;
+  }
+
+  private remember(id: string): void {
+    this.proven.delete(id);
+    this.proven.add(id);
+    if (this.proven.size > HTTP_LIMITS.proven) this.proven.delete([...this.proven][0]!);
   }
 
   /** The request as the SDK takes it, without the key: nothing behind this line can quote it. */

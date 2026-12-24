@@ -274,3 +274,61 @@ test("integrations: a code typed on the wrong page goes to the right one; less a
   await expect(page).toHaveURL(/\/settings\/account/);
   await expect(page.getByLabel(t("settings.terminal.code"))).toHaveValue("BCDF-GHJK");
 });
+
+test("integrations: ChatGPT gets a code once its limits and the password are in, and its key says Internet", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/401/);
+  await page.goto("/settings/integrations#hosted");
+  await page.locator("#hosted").getByRole("button", { name: "ChatGPT" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(t("settings.hosted.anywhere"));
+  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$100.00" }));
+  const get = dialog.getByRole("button", { name: t("settings.hosted.getCode"), exact: true });
+  await expect(get).toBeDisabled();
+  const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  await password.fill("wrong");
+
+  // It can't go without a limit of its own or an end.
+  await dialog.getByText(t("settings.connect.limits")).click();
+  await dialog.getByLabel(t("settings.keys.ownBuy")).fill("");
+  await dialog.getByLabel(t("settings.keys.lastDay")).fill("");
+  await get.click();
+  await expect(dialog.getByText(t("settings.keys.limitNeeded"))).toBeVisible();
+  await expect(dialog.getByText(t("settings.keys.lastDayNeeded", { days: "90" }))).toBeVisible();
+  await dialog.getByLabel(t("settings.keys.ownBuy")).fill("40");
+  await dialog.getByLabel(t("settings.keys.lastDay")).fill(new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10));
+  await get.click();
+  await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
+  await password.fill("Correct-Horse-Battery-9");
+  await get.click();
+
+  await expect(dialog.getByLabel(t("settings.hosted.address"), { exact: true })).toHaveValue("https://mcp.example.com/mcp");
+  await expect(dialog.getByLabel(t("settings.hosted.code"), { exact: true })).toHaveValue(/^[\w-]{43}$/);
+  await expect(dialog).toContainText(t("settings.hosted.onlyThere", { host: "mcp.example.com" }));
+  await dialog.getByRole("button", { name: t("settings.hosted.done"), exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const row = keysTable(page).getByRole("row").filter({ hasText: "ChatGPT" });
+  await expect(row).toContainText("$40");
+  await expect(row.getByText(t("settings.keys.internet")).filter({ visible: true })).toHaveCount(1);
+
+  // Even a Read key takes the password: it works from anywhere.
+  await page.locator("#hosted").getByRole("button", { name: "Claude" }).click();
+  await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await expect(password).toBeVisible();
+});
+
+test("integrations: without a public address there is a key for a tunnel, and how to get an address", async ({ page }) => {
+  await page.goto("/settings/integrations?mock=empty");
+  const hosted = page.locator("#hosted");
+  await expect(hosted).toContainText(t("settings.hosted.noAddress"));
+  await expect(hosted.getByRole("button", { name: "ChatGPT" })).toHaveCount(0);
+  await hosted.getByRole("button", { name: t("settings.hosted.makeKey") }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(t("settings.connect.limits")).click();
+  await dialog.getByLabel(t("settings.keys.name")).fill("Tunnel");
+  await dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true }).fill("Correct-Horse-Battery-9");
+  await dialog.getByRole("button", { name: t("settings.keys.create"), exact: true }).click();
+  await expect(dialog.getByLabel(t("settings.hosted.key"), { exact: true })).toHaveValue(/^acr_/);
+  await dialog.getByRole("button", { name: t("settings.hosted.done"), exact: true }).click();
+  await hosted.getByRole("link", { name: t("help.learnMore") }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t("help.topics.hostedApps.title"));
+});

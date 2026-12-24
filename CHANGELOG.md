@@ -11,6 +11,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (connecting)
 
+- ChatGPT, Claude and other AI apps that run on the internet can use diversify ([guide](docs/HOSTED_APPS.md),
+  [ADR 0023](docs/adr/0023-a-public-door-for-hosted-apps.md)). Off until you start it: a door for MCP alone, through Tailscale Funnel, your own domain or
+  OpenAI's tunnel. You connect an app in Settings › Integrations with a one-time code. Not yet tried with real accounts.
+- Keys for the internet: always with an end within 90 days and daily limits of their own, and the only ones the door takes. Making or widening one
+  takes the master password.
 - An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
   Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
 - `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).

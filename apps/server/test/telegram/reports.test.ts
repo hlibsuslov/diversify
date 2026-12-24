@@ -438,6 +438,17 @@ describe("reports", () => {
     expect(textsSince(sent)).toHaveLength(3);
   });
 
+  it("a key for the internet is told the moment it is made; another key is not", async () => {
+    await configureAndBind(h);
+    h.bot.start();
+    const sent = h.tg.sent().length;
+    h.app.bus.log("warn", "settings.audit", "API key 'home' created (full)", { scope: "full" });
+    h.app.bus.log("warn", "settings.audit", "API key 'Chat<b>' created (full, for the internet)", { remoteKey: "Chat<b>", scope: "full" });
+    await vi.waitFor(() => expect(textsSince(sent)).toHaveLength(1));
+    await settle();
+    expect(textsSince(sent)).toEqual([expect.stringMatching(/over the internet[\s\S]*Chat&lt;b&gt;[\s\S]*Not you\?/)]);
+  });
+
   it("a master password change leaves the bot working after a restart, locked or not", async () => {
     await configureAndBind(h);
     h.bot.start();

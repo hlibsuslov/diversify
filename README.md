@@ -359,6 +359,10 @@ diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker
 claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
 ```
 
+**ChatGPT, Claude and other apps on the internet** run on their makers' computers and can't see your network. A separate door lets them in, through
+Tailscale Funnel, your own domain or OpenAI's tunnel: only MCP, only keys made for it, each with an end and daily limits. Off until you start it:
+[docs/HOSTED_APPS.md](docs/HOSTED_APPS.md).
+
 A new strategy is created switched off. Every write of a key is in the log, names from outside are marked as data, and errors
 carry a code and the next step. How it all fits together, in Russian: [docs/AI_AGENTS.ru.md](docs/AI_AGENTS.ru.md). Tools, other
 clients and rules for agents: [apps/mcp/README.md](apps/mcp/README.md).

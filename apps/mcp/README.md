@@ -209,6 +209,7 @@ Claude Desktop over HTTP is not verified: use stdio there.
 | `--http [host:port]` | Serve HTTP, by default on `127.0.0.1:8788`. |
 | `--allow-remote` | Needed to listen on anything but this machine's loopback. The keys then cross the network in clear text: put TLS in front (a reverse proxy or a private network such as Tailscale). |
 | `--allow-host <name>` | A further name clients may use for this server (repeatable), such as the proxy's. Any other `Host` or a foreign `Origin` is refused, so a web page can't reach the server through a browser. |
+| `--door [name]` | This server is the public door for apps on the internet: only keys made for the internet pass. With its public name, ChatGPT and Claude can sign in with a code from the panel. Behind TLS only: [HOSTED_APPS.md](../../docs/HOSTED_APPS.md). |
 
 Limits: 256 KB per request, 64 calls at once and 16 per key (a batch holds at most 16), 64 open listen streams and 4 per key. A request has
 5 seconds for its header and 10 for all of it. Unfinished ones and idle connections are bounded too, and there the oldest makes room for the
