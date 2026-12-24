@@ -21,11 +21,12 @@ import {
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
+import { calendarDraft, calendarErrors, calendarOf, emptyCalendar, type CalendarDraft } from "./calendar-draft";
 import { familyLabel, type DeliveryFamily } from "./lane-model";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
 /** Form-friendly shape: numbers stay strings until submit so people can type freely. */
-export interface StrategyDraft {
+export interface StrategyDraft extends CalendarDraft {
   name: string;
   enabled: boolean;
   /** "new": the server gives the strategy an address on Create (a free one of the pool, or a new one). "existing": use `walletId`. */
@@ -149,6 +150,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   // Blank is "auto": as many tokens as the fee limit allows, never a buy below the smallest one it allows.
   maxAssetsPerBuy: "",
   executionMode: "adaptive",
+  ...emptyCalendar(),
   scheduleMode: "interval",
   every: "day",
   atUtc: "12:00",
@@ -220,6 +222,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     catchUpBps: s.catchUpBps,
     maxAssetsPerBuy: s.maxAssetsPerBuy === "auto" ? "" : String(s.maxAssetsPerBuy),
     executionMode: s.executionMode,
+    ...calendarDraft(sched),
     scheduleMode: sched.mode,
     every: sched.mode === "interval" ? sched.every : d.every,
     atUtc: sched.mode === "interval" ? sched.atUtc : d.atUtc,
@@ -272,9 +275,18 @@ function allocationOf(d: StrategyDraft): Allocation {
     : { mode: "rotation", period: d.rotationPeriod, basketIds: d.rotationBasketIds, anchor: `${d.rotationAnchor}T00:00:00.000Z` };
 }
 
-function scheduleOf(d: StrategyDraft): Schedule {
+function scheduleErrors(d: StrategyDraft): DraftErrors {
+  if (d.scheduleMode === "calendar") return calendarErrors(d);
+  if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) return { atUtc: tNow("strategies.errors.time") };
+  if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) return { thresholdUsd: tNow("strategies.errors.threshold") };
+  return {};
+}
+
+/** The schedule the form asks for, as it is typed (buildInput refuses one that isn't whole). */
+export function scheduleOf(d: StrategyDraft): Schedule {
   if (d.scheduleMode === "per_deposit") return { mode: "per_deposit" };
   if (d.scheduleMode === "threshold") return { mode: "threshold", minBatchUsd: Number(d.thresholdUsd) };
+  if (d.scheduleMode === "calendar") return calendarOf(d);
   return { mode: "interval", every: d.every, atUtc: d.atUtc, weekday: Number(d.weekday) };
 }
 
@@ -344,8 +356,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     if (d.rotationBasketIds.length < 2) errors.rotationBasketIds = tNow("strategies.errors.rotationMin");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.rotationAnchor)) errors.rotationAnchor = tNow("strategies.errors.anchor");
   }
-  if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
-  if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
+  Object.assign(errors, scheduleErrors(d));
   // An address given in advance is sent once there is one; the others are needed.
   const others = families.filter((f) => !f.own && !(f.later && !d[familyField(f)].trim()));
   if (d.destMode === "forward") {

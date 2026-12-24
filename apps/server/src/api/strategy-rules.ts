@@ -60,11 +60,11 @@ export function chainFor(app: App, input: StrategyDraft): ChainKey {
 function assertWallet(app: App, walletId: string, existing?: StrategyRow): void {
   const w = app.store.getWallet(walletId)!;
   if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
-  // A wallet that is a chain of another strategy's lanes is that strategy's: it splits and credits every deposit there by its own
-  // basket (lane-wallets.ts never hands such a wallet out twice), so a second strategy on it would be credited the same deposit.
+  // A wallet that is a lane of another strategy is that strategy's: a second one on it would be credited the same deposit. One that
+  // shared it before the other got lanes keeps it and stays editable: together they can't take more than all (assertNotOverAllocated).
   const laneOwner = openLeases(app.store.db, w.id)
     .map((l) => app.store.getStrategy(l.strategyId)!)
-    .find((x) => x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
+    .find((x) => existing?.walletId !== walletId && x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
   if (laneOwner)
     throw new HttpError(
       409,
@@ -278,7 +278,7 @@ export function freeWallet(app: App, chain: ChainKey, allocation: StrategyInput[
       app,
       chain,
       strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
-      facts.holding,
+      facts,
     ).id;
   } catch (err) {
     throw toHttp(err);

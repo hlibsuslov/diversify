@@ -9,20 +9,21 @@ export interface ConfigFiles {
   write(name: string, text: string): void;
 }
 
+const Credential = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("session"), token: z.string(), address: z.string(), expiresAt: z.string() }),
+  z.object({ kind: z.literal("key"), key: z.string() }),
+]);
+export type SavedCredential = z.infer<typeof Credential>;
+
 const Saved = z.object({
   version: z.literal(1),
   /** The engine used when DIVERSIFY_URL is not set: the last one signed in to. */
   current: z.string().nullable(),
-  engines: z.record(
-    z.string(),
-    z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("session"), token: z.string(), address: z.string(), expiresAt: z.string() }),
-      z.object({ kind: z.literal("key"), key: z.string() }),
-    ]),
-  ),
+  engines: z.record(z.string(), Credential),
+  /** Sign-ins by name, beside the one each engine has: several keys for one engine, one per agent. Files from before profiles have none. */
+  profiles: z.record(z.string(), z.object({ url: z.string(), credential: Credential })).optional(),
 });
 type Saved = z.infer<typeof Saved>;
-export type SavedCredential = Saved["engines"][string];
 
 const FILE = "credentials.json";
 const nothing = (): Saved => ({ version: 1, current: null, engines: {} });
@@ -44,8 +45,21 @@ export interface Credentials extends ClientConfig {
   /** Where it comes from, for `status` and for what a refusal advises. */
   source: "env" | "session" | "key" | "none";
   address: string | null;
+  /** The name it is saved under (--profile), when one was asked for. With source "none": nothing is saved under it for this engine. */
+  profile: string | null;
   warnings: string[];
 }
+
+/** The profile asked for, or null. An empty name is refused as an empty key is: a script must not become somebody else for want of it. */
+function profileIn(env: Record<string, string | undefined>): string | null {
+  const name = env.DIVERSIFY_PROFILE;
+  if (name === undefined) return null;
+  if (!/^[a-z0-9][a-z0-9._-]{0,39}$/i.test(name))
+    throw new ConfigError("A profile's name (--profile, DIVERSIFY_PROFILE) is 1 to 40 letters, digits, dots, dashes or underscores.");
+  return name;
+}
+
+const own = <T>(all: Record<string, T> | undefined, key: string): T | undefined => (all && Object.hasOwn(all, key) ? all[key] : undefined);
 
 /**
  * Which engine, and as whom. DIVERSIFY_API_KEY wins over a saved sign-in, and then the address is the environment's too: a narrow key
@@ -59,6 +73,7 @@ export function resolveCredentials(env: Record<string, string | undefined>, file
     if (error instanceof EnvConflictError) throw new ConfigError(error.message);
     throw error;
   }
+  const profile = profileIn(env);
   const userAgent = cliUserAgent();
   const insecure = (baseUrl: string, what: string) =>
     isInsecureRemote(baseUrl) ? [`${baseUrl} is plain http on a non-local host, so ${what} travels unencrypted. Use https.`] : [];
@@ -66,22 +81,33 @@ export function resolveCredentials(env: Record<string, string | undefined>, file
   if (["DIVERSIFY_API_KEY", "ACCRUE_API_KEY"].some((name) => env[name] !== undefined) && !values.DIVERSIFY_API_KEY?.trim())
     throw new ConfigError("DIVERSIFY_API_KEY is set but empty. Give it a key, or unset it to use the saved sign-in.", "key");
   if (values.DIVERSIFY_API_KEY?.trim()) {
+    // Two answers to "as whom": neither is guessed.
+    if (profile !== null) throw new ConfigError("DIVERSIFY_API_KEY and a profile are both set. Unset one of them.");
     const { deprecatedEnv, ...config } = loadConfig(env, "Set it in this shell's environment.");
-    return { ...config, userAgent, source: "env", address: null, warnings: [...deprecatedEnv, ...insecure(config.baseUrl, "the API key")] };
+    return { ...config, userAgent, source: "env", address: null, profile, warnings: [...deprecatedEnv, ...insecure(config.baseUrl, "the API key")] };
   }
   const saved = load(files, forgiving);
-  const baseUrl = parseBaseUrl(values.DIVERSIFY_URL?.trim() || saved.current || DEFAULT_URL);
-  const mine = Object.hasOwn(saved.engines, baseUrl) ? saved.engines[baseUrl] : undefined;
-  if (mine?.kind === "session")
-    return { baseUrl, userAgent, session: mine.token, source: "session", address: mine.address, warnings: insecure(baseUrl, "your sign-in") };
-  if (mine?.kind === "key") return { baseUrl, userAgent, apiKey: mine.key, source: "key", address: null, warnings: insecure(baseUrl, "the API key") };
-  return { baseUrl, userAgent, source: "none", address: null, warnings: [] };
+  const asked = values.DIVERSIFY_URL?.trim();
+  const named = profile === null ? undefined : own(saved.profiles, profile);
+  const baseUrl = parseBaseUrl(asked || named?.url || saved.current || DEFAULT_URL);
+  // A profile's key goes only to the engine it was made for, and what is not saved under the name is never replaced by another sign-in.
+  const mine = profile === null ? own(saved.engines, baseUrl) : named?.url === baseUrl ? named.credential : undefined;
+  const as = { baseUrl, userAgent, address: null, profile };
+  if (mine?.kind === "session") return { ...as, session: mine.token, source: "session", address: mine.address, warnings: insecure(baseUrl, "your sign-in") };
+  if (mine?.kind === "key") return { ...as, apiKey: mine.key, source: "key", warnings: insecure(baseUrl, "the API key") };
+  return { ...as, source: "none", warnings: [] };
 }
 
-/** The session saved for an engine, if there is one. */
-export function savedSession(files: ConfigFiles, baseUrl: string): string | null {
+/** The profiles there are: where each goes and what kind of sign-in it is. Never the key. */
+export const savedProfiles = (files: ConfigFiles): { name: string; engine: string; signedInBy: SavedCredential["kind"] }[] =>
+  Object.entries(load(files).profiles ?? {}).map(([name, p]) => ({ name, engine: p.url, signedInBy: p.credential.kind }));
+
+/** The session saved for an engine, or under a name, if there is one. */
+export function savedSession(files: ConfigFiles, baseUrl: string, profile: string | null = null): string | null {
   try {
-    const mine = load(files).engines[baseUrl];
+    const saved = load(files);
+    const named = profile === null ? undefined : own(saved.profiles, profile);
+    const mine = profile === null ? own(saved.engines, baseUrl) : named?.url === baseUrl ? named.credential : undefined;
     return mine?.kind === "session" ? mine.token : null;
   } catch {
     return null;
@@ -100,13 +126,22 @@ export function checkWritable(files: ConfigFiles): void {
   }
 }
 
-export function saveCredential(files: ConfigFiles, baseUrl: string, credential: SavedCredential): void {
+const save = (files: ConfigFiles, saved: Saved): void => files.write(FILE, `${JSON.stringify(saved, null, 2)}\n`);
+
+/** Under a name it stands beside the others: which engine is used without one stays as it was. */
+export function saveCredential(files: ConfigFiles, baseUrl: string, credential: SavedCredential, profile: string | null = null): void {
   const saved = load(files, true);
-  files.write(FILE, `${JSON.stringify({ ...saved, current: baseUrl, engines: { ...saved.engines, [baseUrl]: credential } }, null, 2)}\n`);
+  if (profile !== null) save(files, { ...saved, profiles: { ...saved.profiles, [profile]: { url: baseUrl, credential } } });
+  else save(files, { ...saved, current: baseUrl, engines: { ...saved.engines, [baseUrl]: credential } });
 }
 
-export function forgetCredential(files: ConfigFiles, baseUrl: string): void {
+export function forgetCredential(files: ConfigFiles, baseUrl: string, profile: string | null = null): void {
   const saved = load(files, true);
+  if (profile !== null) {
+    const { [profile]: _gone, ...profiles } = saved.profiles ?? {};
+    save(files, { ...saved, profiles });
+    return;
+  }
   const { [baseUrl]: _gone, ...engines } = saved.engines;
-  files.write(FILE, `${JSON.stringify({ ...saved, engines }, null, 2)}\n`);
+  save(files, { ...saved, engines });
 }

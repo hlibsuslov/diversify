@@ -157,7 +157,6 @@ export const EVENTS: ServerTextTable = [
   ],
   ["looks expired, without a proof", "термін, схоже, минув", "seems to have expired"],
   ["looked expired but is {_}", "виявилася чинною", "turned out to be valid"],
-  ["Not signed: the API key that asked for it was revoked", "Не підписано: API-ключ, який про це просив, відкликано"],
   ["{dex} can't pay {to} directly; buying through {other} instead", "{dex} не платить одразу на {to}, тож купуємо через {other}"],
   [
     "{token}: {route} pays better than any route that pays {to} directly; buying to the wallet and forwarding",
@@ -216,6 +215,11 @@ export const EVENTS: ServerTextTable = [
     "{kind:say} {id:short}: {_} of {asset:short} returned to the pot",
     "Операція «{kind}» {id}: гроші повернулися до стратегії",
     "{kind} {id}: the money went back to the strategy",
+  ],
+  [
+    "{strategy}: {why:say}. Send at least {amount:name} to {address:short}; its buys wait until then, and the engine can't buy the first {coin} itself.",
+    "{strategy}: {why}. Надішліть щонайменше {amount} на {address}: купівлі чекають, а перші {coin} рушій сам купити не може.",
+    "{strategy}: {why}. Send at least {amount} to {address}: its buys wait, and the engine can't buy the first {coin} itself.",
   ],
   [
     "{strategy}: {why:say}. Send a little {coin} to its wallet; its buys wait until then.",
@@ -476,6 +480,7 @@ export const EVENTS: ServerTextTable = [
   ["API key '{key}' puts wallet money into {strategy}", "API-ключ «{key}» додає гроші з гаманця до «{strategy}»"],
   ["API key '{key}' sends from {wallet} to {to:short}", "API-ключ «{key}» надсилає з {wallet} на {to}"],
   ["API key '{key}' created ({scope})", "API-ключ «{key}» створено ({scope})"],
+  ["Bounds of API key '{key}' changed", "Обмеження API-ключа «{key}» змінено", "Limits of the API key '{key}' changed"],
   ["API key '{key}' revoked ({scope})", "API-ключ «{key}» відкликано ({scope})"],
 
   // ---- signing in, the vault, settings
@@ -670,6 +675,7 @@ export const EVENTS: ServerTextTable = [
   ["alternatives changed", "змінено запасні токени"],
   ["{n:num} unsigned buy{_} returned to the pot", "непідписані купівлі скасовано: {n}", "{n} unsigned {n|buy|buys} cancelled"],
   ["set ({how:say})", "змінено ({how})"],
+  ["widen a full API key", "розширити права API-ключа з повним доступом", "give an API key with full access more rights"],
   ["create a full API key", "створити API-ключ із повним доступом", "create an API key with full access"],
   ["API key ({name})", "API-ключ ({name})"],
 

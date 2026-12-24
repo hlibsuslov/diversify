@@ -1,4 +1,3 @@
-import { randomBytes, randomUUID } from "node:crypto";
 import {
   DeviceLoginApprove,
   DeviceLoginCode,
@@ -7,11 +6,6 @@ import {
   DeviceLoginResult,
   DeviceLoginStart,
   DeviceLoginStarted,
-  ApiKey,
-  Whoami,
-  ApiKeyCreate,
-  ApiKeyCreated,
-  type ApiKeyScope,
   AuthAdmin,
   AuthChallenge,
   AuthChallengeRequest,
@@ -46,17 +40,14 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { errorMessage } from "../chains/registry.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
-import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
+import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { DeviceLogins } from "./device-login.ts";
+import { confirmMasterPassword } from "./password-gate.ts";
 import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./request.ts";
 import { vaultStatus } from "./vault-status.ts";
-import { NOT_CONVERSION, publicExecution } from "../db/store.ts";
+import { NOT_CONVERSION } from "../db/store.ts";
 import { getBridgeOp, publicBridgeOp } from "../db/bridge-store.ts";
-import { keyBuyLimit } from "../engine/key-buys.ts";
-import { cancelKeySends, keySendLimit } from "../engine/key-sends.ts";
-import { modeOf } from "./convert-preview.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -110,19 +101,7 @@ function moveOfEvent(app: App, data: unknown): BridgeOp | null {
 }
 
 export function registerAdminRoutes(r: ZodApi, app: App): void {
-  /** What the session alone must not do. Before there is a vault there is no password, and nothing to protect with it. */
-  const withPassword = async (req: FastifyRequest, password: string | undefined, action: string): Promise<void> => {
-    if (!app.vault.initialized) return;
-    if (!password) throw new HttpError(400, "password_required", `Enter the master password to ${action}`);
-    await app.passwords.check(
-      req,
-      () => app.vault.verifyPassword(password),
-      (err) => {
-        app.bus.log("warn", "auth.refused", `Refused to ${action}: wrong master password`, { by: req.principal?.address ?? null, ip: req.ip });
-        return new HttpError(401, "wrong_password", errorMessage(err));
-      },
-    );
-  };
+  const withPassword = (req: FastifyRequest, password: string | undefined, action: string) => confirmMasterPassword(app, req, password, action);
 
   r.get("/api/health", { schema: { response: { 200: z.object({ ok: z.boolean(), version: z.string() }) } } }, async () => ({ ok: true, version: pkg.version }));
 
@@ -262,7 +241,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.delete("/api/auth/sessions", { config: authLimit, schema: { body: AuthPasswordIfNeeded, response: { 200: z.array(AuthSession) } } }, async (req) => {
     const owner = walletSession(req);
     if (app.auth.startedAfter(owner)) await withPassword(req, req.body?.password, "end a newer session");
-    const ended = app.auth.endOtherSessions(owner);
+    const ended = app.auth.endOtherSessions(owner) + devices.withdrawApprovals();
     if (ended > 0) app.bus.log("warn", "auth.audit", `Signed out of ${ended} other session${ended === 1 ? "" : "s"}`, { by: owner.address, ip: req.ip });
     return app.auth.sessions(owner);
   });
@@ -354,32 +333,6 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   // ---------------- settings ----------------
 
   r.get("/api/settings", { schema: { response: { 200: Settings } } }, async (req) => settingsView(app, req.principal));
-
-  // What this caller may do (MCP get_permissions). Derived from the same rules the routes enforce; nothing secret in it.
-  r.get("/api/whoami", { schema: { response: { 200: Whoami } } }, async (req) => {
-    const p = req.principal!;
-    const owner = p.kind !== "apikey";
-    const scope = owner ? "admin" : p.scope;
-    const settings = app.store.getSettings();
-    return {
-      kind: owner ? ("owner" as const) : ("apikey" as const),
-      scope,
-      permissions: {
-        read: true,
-        control: scope !== "read",
-        manageStrategies: scope === "admin" || scope === "full",
-        trade: scope === "admin" || scope === "full",
-        transfer: owner,
-        withdraw: owner,
-        send: owner || scope === "full",
-      },
-      sendLimit: scope === "full" ? keySendLimit(app.store, modeOf(app)) : null,
-      buyLimit: !owner && (scope === "admin" || scope === "full") ? keyBuyLimit(app.store, modeOf(app)) : null,
-      vaultUnlocked: app.vault.unlocked,
-      tradingMode: settings.tradingMode,
-      killSwitch: settings.killSwitch,
-    };
-  });
 
   r.patch("/api/settings", { schema: { body: SettingsPatch, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);
@@ -500,65 +453,5 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     );
     app.bus.publish({ type: "state", tradingMode: s.tradingMode, killSwitch: s.killSwitch });
     return settingsView(app, req.principal);
-  });
-
-  // ---------------- API keys ----------------
-
-  r.get("/api/api-keys", { schema: { response: { 200: z.array(ApiKey) } } }, async (req) => {
-    requireAdmin(req);
-    return (
-      app.store.db.prepare("SELECT id, name, scope, created_at, last_used_at FROM api_keys ORDER BY created_at").all() as Record<string, string | null>[]
-    ).map((k) => ({
-      id: k.id!,
-      name: k.name!,
-      scope: k.scope as ApiKeyScope,
-      createdAt: k.created_at!,
-      lastUsedAt: k.last_used_at ?? null,
-    }));
-  });
-
-  r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
-    requireOwner(req);
-    if (req.body.scope === "full") {
-      // It outlives the vault's set-up: made before there is a password, it would be a key nobody confirmed.
-      if (!app.vault.initialized) throw new HttpError(409, "not_initialized", "Set the master password first, then create a full key");
-      await withPassword(req, req.body.password, "create a full API key");
-    }
-    const id = randomUUID();
-    const secret = `acr_${randomBytes(24).toString("base64url")}`;
-    const createdAt = new Date().toISOString();
-    app.store.db
-      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
-    const [level, type] = req.body.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
-    app.bus.log(level, type, `API key '${req.body.name}' created (${req.body.scope})`, {
-      by: req.principal?.address ?? "local",
-      ip: req.ip,
-      keyId: id,
-      scope: req.body.scope,
-    });
-    return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
-  });
-
-  r.delete("/api/api-keys/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
-    requireAdmin(req);
-    const { cancelled } = app.store.transaction(() => {
-      const key = app.store.db.prepare("SELECT name, scope FROM api_keys WHERE id = ?").get(req.params.id) as { name: string; scope: ApiKeyScope } | undefined;
-      app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
-      const sends = cancelKeySends(app.store, req.params.id);
-      if (key) {
-        const [level, type] = key.scope === "full" ? (["warn", "settings.audit"] as const) : (["info", "api-keys"] as const);
-        app.bus.log(level, type, `API key '${key.name}' revoked (${key.scope})`, {
-          by: req.principal?.address ?? "local",
-          ip: req.ip,
-          keyId: req.params.id,
-          cancelled: sends.cancelled.map((e) => e.id),
-          inFlight: sends.inFlight,
-        });
-      }
-      return sends;
-    });
-    for (const e of cancelled) app.bus.publish({ type: "execution", execution: publicExecution(e) });
-    return { ok: true as const };
   });
 }

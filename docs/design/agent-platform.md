@@ -25,7 +25,7 @@ makes an allowed action easier; nothing widens one.
 | Read everything, make baskets and strategies, fund, run, retry | built: MCP tools, each a CLI command |
 | Spend by a key | built: `admin`, `full` (ADR 0009), with one daily limit for buying and one for sending, **shared by all keys** |
 | Several agents apart from each other | missing: any `admin` key may edit every strategy and use up the shared limit |
-| Connect a client that can't start a process | missing: MCP speaks stdio only |
+| Connect a client that can't start a process | built 2026-12-24: MCP over HTTP ([mcp.md](mcp.md)) |
 | A basket checked before it is saved | `check_basket` (agent-workbench, PR 8) |
 | A setup as a file: review, repeat, copy | missing |
 | Flexible timing | hour, day, week, one time of day in UTC; per deposit; by size |
@@ -103,6 +103,12 @@ A failing server test is named in the CI log (the blob reporter hides it); the c
 Proposals (agent-workbench PR 9 to 12, now ADR 0018), history of any asset and comparison (PR 6, 7), history check (PR 13, 14, ADR 0019),
 webhooks for agents that sleep between events, waves C to E of the refactoring, OAuth for hosted clients that can't send a key.
 
+A version check on edits: `PUT /api/strategies/:id` and baskets take the last write, so `update_strategy` (read, merge, write back, `enabled`
+included) can undo a change made in between. `diversify apply` only narrows that window. The version belongs to the proposals, which need it too.
+
+An analysis of what is missing beyond this plan (2026-12-24, in Russian): [2026-12-24-ai-agents.ru.md](../research/2026-12-24-ai-agents.ru.md). It
+asks for proposals, a ledger per key with events, and runs of a real agent before anything else on this list.
+
 ## Decisions for the owner
 
 | # | Question | Until answered |
@@ -111,3 +117,5 @@ webhooks for agents that sleep between events, waves C to E of the refactoring, 
 | 2 | Wait for cheaper gas on Ethereum, at most how long? | no waiting |
 | 3 | Reach MCP over HTTP from outside the home network? | loopback only; [tunnels.md](tunnels.md) |
 | 4 | Should a new `admin` or `full` key have bounds by default? | no: offered, not required |
+| 5 | Must the server check the owner's approval before a bounded key enables a strategy or edits an enabled one? | no: a rule for the agent only |
+| 6 | Do scheduled buys of a key's strategies count towards its daily limit? | no (ADR 0009, 0020) |

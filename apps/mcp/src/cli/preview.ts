@@ -86,7 +86,7 @@ export function previewClient(real: DiversifyClient): { api: DiversifyClient; ca
   };
 }
 
-const shown = (v: unknown): string => (v === undefined ? "not set" : safeText(JSON.stringify(v), 100_000));
+export const shown = (v: unknown): string => (v === undefined ? "not set" : safeText(JSON.stringify(v), 100_000));
 
 /** Weights of a basket, token by token: two JSON lists side by side tell nobody what changes. Null: it is not such a list. */
 export function weightLines(from: unknown, to: unknown): string[] | null {
@@ -120,10 +120,12 @@ export function writeText(w: CaughtWrite): string {
   const head = `${w.method} ${safeText(w.path, 300)}`;
   if (w.changes === null) return w.body === undefined ? head : `${head}\n  ${shown(w.body)}`;
   if (w.changes.length === 0) return `${head}\n  nothing would change`;
-  const lines = (c: NonNullable<CaughtWrite["changes"]>[number]) => {
-    const weights = c.reset ? null : weightLines(c.from, c.to);
-    return weights && weights.length > 0 ? [`  ${c.field}:`, ...weights.map((l) => `    ${l}`)] : [one(c)];
-  };
-  return [head, ...w.changes.flatMap(lines)].join("\n");
+  return [head, ...w.changes.flatMap((c) => changeLines(c).map((l) => `  ${l}`))].join("\n");
 }
-const one = (c: NonNullable<CaughtWrite["changes"]>[number]): string => `  ${c.field}: ${shown(c.from)} -> ${c.reset ? "the engine's default" : shown(c.to)}`;
+type Change = NonNullable<CaughtWrite["changes"]>[number];
+/** One field, was -> will be; a basket's weights token by token. */
+export function changeLines(c: Change): string[] {
+  const weights = c.reset ? null : weightLines(c.from, c.to);
+  if (weights && weights.length > 0) return [`${c.field}:`, ...weights.map((l) => `  ${l}`)];
+  return [`${c.field}: ${shown(c.from)} -> ${c.reset ? "the engine's default" : shown(c.to)}`];
+}

@@ -11,7 +11,7 @@ import { mascot, type Mood } from "../src/cli/ui/mascot.ts";
 import { newsOf } from "../src/cli/ui/news.ts";
 import { sourceOf, TYPED_IDS } from "../src/cli/ui/sources.ts";
 import { box, cut, safeLines, theme, width, wrap } from "../src/cli/ui/text.ts";
-import { fakeApi, overviewFixture, tokenFixture } from "./helpers.ts";
+import { fakeApi, overviewFixture, strategyFixture, tokenFixture } from "./helpers.ts";
 import { bought, buy, liveEngine, STRATEGY } from "./live-engine.ts";
 import { terminal } from "./terminal.ts";
 
@@ -530,9 +530,65 @@ describe("what the review of the interactive mode found", () => {
     expect(a.window()).toContain("In whole units");
     await a.enter("5");
     await a.enter();
-    expect(a.window()).toMatch(/amount +5 /);
+    expect(a.window()).toMatch(/amount +5 \(5000000 base units\)/);
     await a.key("1");
     expect(a.writes()[0]!.body).toMatchObject({ asset: usdc.asset, amount: "5000000" });
+  });
+  it("an amount is converted once, whatever unit was typed, and the question says what is sent", async () => {
+    const usdc = { ...balance, asset: `0x${"d".repeat(40)}`, symbol: "USDC", decimals: 6, amount: "9000000", usdValue: 9 };
+    const engine = {
+      "GET /api/strategies": { body: [strategy] },
+      "GET /api/strategies/s1": { body: strategyFixture({ chain: "ethereum" }) },
+      "GET /api/wallets/w1/balances": { body: [usdc] },
+      [`GET /api/tokens/ethereum/${usdc.asset}`]: { body: tokenFixture({ address: usdc.asset, symbol: "USDC", decimals: 6 }) },
+      "POST /api/strategies/s1/fund": { body: {} },
+      "POST /api/runs": { body: {} },
+    };
+    for (const unit of [" --unit token", " --unit base"]) {
+      const a = await app(engine);
+      await a.enter(`/fund-strategy --strategy-id s1${unit}`);
+      await a.enter();
+      await a.enter("5");
+      expect(a.window()).toMatch(/amount +5 \(5000000 base units\)/);
+      await a.key("1");
+      expect(a.writes()[0]!.body).toMatchObject({ amount: "5000000" });
+      const b = await app(engine);
+      await b.enter(`/prepare-run --strategy-id s1${unit}`);
+      await b.enter();
+      await b.enter("5");
+      if (b.writes().length === 0) await b.enter();
+      expect(b.writes()[0]!.body).toMatchObject({ amount: "5000000" });
+    }
+    // Typed in full, in either unit: the box says what the engine gets.
+    const whole = await app(engine);
+    await whole.enter(`/fund-strategy --strategy-id s1 --asset ${usdc.asset} --amount 5 --unit token`);
+    expect(whole.window()).toMatch(/amount +5 \(5000000 base units\)/);
+    const base = await app(engine);
+    await base.enter(`/fund-strategy --strategy-id s1 --asset ${usdc.asset} --amount 5`);
+    await base.enter();
+    expect(base.window()).toMatch(/amount +5 base units/);
+  });
+  it("an amount belongs to the wallet it was asked for: another wallet asks for it again", async () => {
+    const sol = { ...wallet, id: "w2", label: "Sol lane", chain: "solana" };
+    const coin = (decimals: number) => [{ ...balance, asset: "native", symbol: decimals === 9 ? "SOL" : "ETH", decimals, amount: `9${"0".repeat(decimals)}` }];
+    const a = await app({
+      "GET /api/strategies": { body: [strategy] },
+      "GET /api/wallets": { body: [wallet, sol] },
+      "GET /api/wallets/w1/balances": { body: coin(18) },
+      "GET /api/wallets/w2/balances": { body: coin(9) },
+      "POST /api/runs": { body: {} },
+    });
+    await a.enter("/prepare-run --strategy-id s1");
+    await a.enter();
+    await a.enter("0.01");
+    await a.key("2");
+    expect(a.window()).toContain("Sol lane");
+    await a.key("2");
+    expect(a.window()).toContain("holds 9");
+    await a.enter();
+    await a.enter("0.01");
+    if (a.writes().length === 0) await a.enter();
+    expect(a.writes()[0]!.body).toMatchObject({ walletId: "w2", asset: "native", amount: "10000000" });
   });
   it("/api takes its two words, and what looks like a secret is shown on the other screen only", async () => {
     const key = `0x${"9".repeat(64)}`;
@@ -615,6 +671,31 @@ describe("what the review of the interactive mode found", () => {
     const row = /(\d)\. Min batch usd/.exec(a.window())!;
     await a.key(row[1]!);
     expect(a.window()).toContain("◂ $500 ▸  as it is now");
+  });
+  it("a schedule on several days is picked by the days' names, and what is missing is said before it is sent", async () => {
+    const now = { id: S1, name: "Weekly", chain: "ethereum", walletId: "w1", enabled: true, schedule: { mode: "per_deposit" } };
+    const a = await app({ "GET /api/strategies": { body: [now] }, [`GET /api/strategies/${S1}`]: { body: now } });
+    const pick = async (label: string) => {
+      const row = new RegExp(`(\\d)\\. ${label}`).exec(a.window());
+      expect(row, `${label} in\n${a.window()}`).not.toBeNull();
+      await a.key(row![1]!);
+    };
+    await a.enter("/edit-strategy weekly");
+    await a.type("schedule");
+    await a.key("return");
+    await pick("Calendar");
+    await pick("week");
+    await a.enter("09:00");
+    await pick("Done");
+    await pick("Continue");
+    expect(a.window()).toContain('Not complete yet: weekdays: every "week" needs weekdays');
+    await pick("Weekdays");
+    await pick("Thursday");
+    await pick("Monday");
+    expect(a.window()).toMatch(/Thursday +chosen/);
+    await pick("Done");
+    expect(a.window()).toContain("now Monday; Thursday");
+    expect(a.window()).not.toContain("Not complete");
   });
   it("a slip offers the command it meant, without what was typed after it", async () => {
     const a = await app();

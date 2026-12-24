@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./request.ts";
 import { assertStillFree, auditKeyFunding, fundingSources, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { keyTransaction } from "./key-reach.ts";
 import { countKeyFunding, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { takeFromScanGap } from "../engine/scan-gaps.ts";
 import type { RunForce } from "../engine/scheduler.ts";
@@ -54,7 +55,7 @@ export function registerStrategyFundingRoutes(r: ZodApi, app: App): void {
       if (wanted <= 0n) throw new HttpError(400, "bad_amount", "Nothing available to add");
       if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
       const usd = key ? await keyBuyUsd(app, w.chain, asset, wanted) : 0;
-      app.store.transaction(() => {
+      keyTransaction(app, req, () => {
         // Checked again: the balance and the price were waited for, and a closed strategy's wallet may be another's by now.
         const current = strategyOr404(app, s.id);
         if (isClosed(current)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");

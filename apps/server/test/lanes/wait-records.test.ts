@@ -6,7 +6,7 @@ import { loadConfig } from "../../src/config.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { ethUsdc, FakeRelay, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
-import { depositOf } from "./rig.ts";
+import { depositOf, stubLaneChains } from "./rig.ts";
 
 // Why owed money waits is the funder's own last word, everywhere it is shown: a code with figures, the same after a restart, gone once
 // it no longer applies.
@@ -83,6 +83,7 @@ describe("a quote over the owner's limit", () => {
     const before = await owed();
     const env = { DIVERSIFY_DATA_DIR: w.rig.dir, DIVERSIFY_CHAINS: "mock,ethereum,bsc,solana", DIVERSIFY_AUTH: "none", DIVERSIFY_ALLOW_LIVE: "true" };
     const app = await createApp(loadConfig(env));
+    stubLaneChains(app); // prices of its own, as the first one has
     // The restarted app starts locked: that is what holds the money, and once unlocked it is the stored reason again.
     const server = await buildServer(app);
     const read = async () => {

@@ -6,7 +6,20 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createToolContext, createTools, registerTools } from "../src/tools.ts";
 import { registerPrompts } from "../src/prompts.ts";
-import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";
+import {
+  USDC,
+  WETH,
+  basketFixture,
+  executionFixture,
+  fakeApi,
+  noted,
+  overviewFixture,
+  strategyFixture,
+  textOf,
+  tokenFixture,
+  tool,
+  walletFixture,
+} from "./helpers.ts";
 
 const usdcToken = tokenFixture();
 
@@ -311,6 +324,37 @@ describe("read tool handlers", () => {
     expect(textOf(result)).toContain("May still spend $400.00 of $500.00 on buying and funding strategies in 24 hours.");
     expect(textOf(result)).toContain("Vault unlocked, live mode.");
     expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
+  });
+
+  it("get_permissions says what the owner holds this one key to", async () => {
+    const whoami = {
+      kind: "apikey",
+      scope: "full",
+      permissions: { read: true, control: true, manageStrategies: true, trade: true, transfer: false, withdraw: false, send: true },
+      vaultUnlocked: true,
+      tradingMode: "live",
+      killSwitch: false,
+      buyLimit: { dailyUsd: 500, usedUsd: 100, remainingUsd: 400 },
+      sendLimit: { dailyUsd: 500, usedUsd: 0, remainingUsd: 500 },
+      bounds: {
+        strategies: ["s1"],
+        dailyBuyUsd: 50,
+        dailySendUsd: null,
+        expiresAt: "2027-01-31T00:00:00.000Z",
+        buyLimit: { dailyUsd: 50, usedUsd: 20, remainingUsd: 30 },
+        sendLimit: null,
+      },
+    };
+    const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
+    const result = await tool("get_permissions").call({}, createToolContext(api));
+    expect(textOf(result)).toContain(
+      "This key alone, may change only strategies s1 and ones it creates, for buying $30.00 left of its own $50.00 in 24 hours, ends 2027-01-31T00:00:00.000Z.",
+    );
+    expect(textOf(result)).toContain("Scheduled buys of its strategies are not counted.");
+    expect(textOf(result)).toContain(
+      "changes no settings, tokens or benchmarks, adds no wallets, and spends free money only from wallets that its strategies alone",
+    );
+    expect(result.structuredContent).toMatchObject({ bounds: { strategies: ["s1"], buyLimit: { remainingUsd: 30 } } });
   });
 
   it("get_overview summarises mode, kill switch and unhealthy chains", async () => {
@@ -643,39 +687,9 @@ describe("read tool handlers", () => {
       simulated: false,
       detectedAt: "2026-01-01T00:00:00.000Z",
     };
-    const execution = {
-      id: "e1",
-      kind: "auto_buy",
-      mode: "paper",
-      status: "confirmed",
-      chain: "ethereum",
-      walletId: "w1",
-      depositId: "d1",
-      strategyId: "s1",
-      batchId: "bt1",
-      parentId: null,
-      assetIn: "native",
-      assetOut: USDC.toLowerCase(),
-      amountIn: "125000000000000000",
-      expectedOut: "375000000",
-      minOut: "371000000",
-      actualOut: "374000000",
-      toAddress: null,
-      dex: "uniswap-v3",
-      route: null,
-      priceImpactBps: 3,
-      usdValue: 375,
-      txHash: null,
-      feeNative: null,
-      feeUsd: null,
-      error: null,
-      attempts: 1,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
     const { api, calls } = fakeApi({
       "GET /api/deposits": { body: { items: [deposit], total: 41 } },
-      "GET /api/executions": { body: { items: [execution], total: 7 } },
+      "GET /api/executions": { body: { items: [executionFixture], total: 7 } },
       [`GET /api/tokens/ethereum/${USDC.toLowerCase()}`]: { body: usdcToken },
     });
     const ctx = createToolContext(api);

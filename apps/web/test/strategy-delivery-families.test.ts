@@ -5,8 +5,9 @@
 import { describe, expect, it, afterEach } from "vitest";
 import { type Basket, Destination, ErrorBody, StrategyInput, type Strategy } from "@diversify/shared";
 import { buildStrategies } from "../src/dev/mock-data.ts";
+import { CALENDAR_FIELDS } from "../src/features/strategies/calendar-draft.ts";
 import { deliveryFamilies } from "../src/features/strategies/lane-model.ts";
-import { buildInput, draftFromStrategy, familyField, newStrategyDraft } from "../src/features/strategies/strategy-draft.ts";
+import { buildInput, draftFromStrategy, familyField, newStrategyDraft, type StrategyDraft } from "../src/features/strategies/strategy-draft.ts";
 import { changesRouting, sanitizeStrategyDraft, strategyBase } from "../src/features/strategies/strategy-draft-store.ts";
 import { fingerprint } from "../src/lib/drafts.ts";
 import { loadMock, unloadMock } from "./mock-api.ts";
@@ -101,9 +102,11 @@ describe("a saved destination and its draft", () => {
     const old: Strategy = { ...lanesStrategy(), destination: { mode: "forward", address: EVM, delivery: "forward" } };
     const draft = draftFromStrategy(old);
     expect([draft.forwardEvm, draft.forwardSolana]).toEqual(["", ""]);
+    // The calendar's fields came later still and are left out the same way.
     // The base a draft is compared with: without another family it is what it was before the two fields existed, so no draft of an
     // older strategy turns stale; with one, it changes when the address does.
     const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...before } = draft;
+    for (const field of CALENDAR_FIELDS) delete (before as Partial<StrategyDraft>)[field];
     expect(strategyBase(old)).toBe(fingerprint({ ...before, enabled: null, rotationAnchor: "" }));
     expect(strategyBase(withFamily())).not.toBe(strategyBase(old));
     expect(strategyBase({ ...withFamily(), destination: { mode: "forward", address: EVM, delivery: "direct_or_forward", family: { solana: EVM } } })).not.toBe(

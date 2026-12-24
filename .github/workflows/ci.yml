@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    # TEMPORARY, removed before the merge: checks this branch without a pull request.
-    branches: [main, claude/gracious-darwin-lasauy]
+    branches: [main]
   pull_request:
   # By hand, for a branch without a pull request: gh workflow run ci.yml --ref <branch>
   workflow_dispatch:

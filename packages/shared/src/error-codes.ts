@@ -825,7 +825,7 @@ const SPECIFIC: readonly Rule[] = [
   [/USD price unavailable|can't be valued in dollars|Waiting for a \S+ price to check/i, "DVF-FND-006"],
   [/^(?:.*: )?fee ~\$|smallest buy within the [\d.]+% fee limit/i, "DVF-FND-003"],
   [/daily cap of \$|(?:Deposit|Trade) \$\S+ is below the/i, "DVF-FND-004"],
-  [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|for network fees$/i, "DVF-FND-002"],
+  [/Waiting for \S+(?: on the wallet to pay|: each token new to the wallet)|Not enough \S+ for network fees|for network fees$/i, "DVF-FND-002"],
   [/emergency stop is on/i, "DVF-TX-012"],
   [/disabled wallet|wallet (?:is|was) disabled/i, "DVF-TX-009"],
   [/Wallet (?:was deleted|not found)/i, "DVF-TX-002"],
@@ -840,7 +840,7 @@ const SPECIFIC: readonly Rule[] = [
 
 /** What an operation may note without anything having failed: a restart, a cancel, a wait for its turn, a pot still filling. */
 const NO_FAILURE =
-  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Its API key was revoked|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
+  /^(?:[\w ]+: )?(?:Restarted before signing|Cancelled\b|Its API key (?:was revoked|has expired|may no longer send)|Waiting for the other assets of this withdrawal|Not bought: its money was already returned|Accumulating: |The pot is empty|Nothing to buy|Next run )/;
 
 /**
  * Outside services named in the text: their HTTP failures are the provider's, not the RPC's. After the engine's own code (a

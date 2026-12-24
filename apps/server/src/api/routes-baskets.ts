@@ -7,6 +7,7 @@ import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { leaseFacts } from "../engine/wallet-pool.ts";
 import { releaseStrandedReservations, movesOffOnNewChain, strategyChains } from "../engine/lanes.ts";
 import { isClosed } from "../engine/lifecycle.ts";
+import { keyTransaction, walletsFor } from "./key-reach.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 import { configVersion } from "../engine/replan.ts";
 import { namesOf, usedBy, assertDeliveryFamilies, promisedBy, assertNotOverAllocated, ensureLanes, logMovesOff } from "./strategy-rules.ts";
@@ -45,16 +46,14 @@ export function registerBasketRoutes(r: ZodApi, app: App): void {
     };
     const seen = editable();
     const checked = await validateBasket(app, req.body, seen);
-    const facts = await leaseFacts(
-      app,
-      basketChains(checked).filter((c) => !basketChains(seen).includes(c)),
-    );
+    const added = basketChains(checked).filter((c) => !basketChains(seen).includes(c));
+    const facts = await leaseFacts(app, added, walletsFor(app, req));
     // Read again: it may have been edited, deleted or taken into use while the network answered. Nothing waits from here to the commit.
     const existing = editable();
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
     for (const s of usedBy(app, existing.id)) configVersion(app.store, s);
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
-    const { saved, movesOff } = app.store.transaction(() => {
+    const { saved, movesOff } = keyTransaction(app, req, () => {
       const chainsBefore = new Map(usedBy(app, req.params.id).map((s) => [s.id, strategyChains(app.store, s)]));
       const promised = new Map(usedBy(app, req.params.id).map((s) => [s.id, promisedBy(app, s)]));
       const movesOff: StrategyRow[] = [];

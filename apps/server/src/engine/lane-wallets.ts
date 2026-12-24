@@ -35,7 +35,7 @@ export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts): 
       continue;
     }
     if (!app.chains.enabled(chain)) throw new WalletPoolError("chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
-    app.store.addLane(s.id, chain, takeLaneWallet(app, chain, primary.hdIndex, facts.holding).id, facts.from.get(chain));
+    app.store.addLane(s.id, chain, takeLaneWallet(app, chain, primary.hdIndex, facts).id, facts.from.get(chain));
   }
   return app.store.lanesOf(s);
 }

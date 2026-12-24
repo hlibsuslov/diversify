@@ -9,6 +9,24 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (strategies)
+
+- A strategy can buy on several weekdays and at several times a day, every Nth day or week, on days of the month, and in a time zone with its
+  daylight saving ([ADR 0021](docs/adr/0021-flexible-schedules.md)). The panel has it behind "More days, times or a time zone", MCP and the
+  command line as `schedule.mode: "calendar"`. Schedules saved before run and read back as they did. An older MCP server or command line can't
+  read a strategy with a calendar: update it too.
+- The next run is shown while the schedule is edited, by your clock and by the schedule's. API: `state.nextRuns`, the next five times.
+
+### Added (API keys)
+
+- Bounds of one key ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)): only chosen strategies (and those it creates), its own daily limits for buying
+  and for sends under the shared ones, and an end. Set in Settings › API keys or with `PATCH /api/api-keys/:id`; `GET /api/whoami` and the MCP tool
+  `get_permissions` tell an agent its bounds and what is left today. Keys that exist have none and work as before.
+
+### Fixed (API keys)
+
+- `POST /api/executions/release-all` with a key counted the held buys it released twice toward the daily limit for buying and could refuse what fit.
+
 ### Added (command line)
 
 - `diversify`, the engine from a terminal (`apps/mcp/src/cli.ts`, [design](docs/design/cli.md)). Without a command it stays open: a `/` menu,
@@ -25,6 +43,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   keeps only the fields that are needed.
 - The brand's mascot on the first screen, while signing in and beside a buy: its face and hands show what the engine does, and it stands still when
   nothing happens.
+- A setup as a file: `diversify export-setup` writes baskets and strategies by name, `plan` shows what an edited file would change, `apply` makes
+  exactly that. Repeating it changes nothing, a run that broke off is finished by the next one, nothing is ever deleted, and somebody else's change
+  in between stops it.
+- `diversify check`: one look whether anything needs attention (the vault, the stop, failing or stuck buys, missing money or fees, the books), with
+  an exit code for cron.
+- Lists as a table for a spreadsheet (`--csv`) or as ids (`--ids`). Profiles (`--profile`, `DIVERSIFY_PROFILE`) keep several engines and several
+  agents' keys side by side. All commands on one page: [docs/CLI.md](docs/CLI.md).
 - For scripts, every command takes `--json`, `--dry-run`, `--yes` and has fixed exit codes. Stopping never asks.
 
 ### Added (MCP)
@@ -34,6 +59,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   placement rules say, its liquidity, whether its price is believed, halts and look-alikes. What isn't known is said to be unknown.
 - `get_portfolio_history`: how the portfolio did over a period and because of what, by asset, strategy, kind or chain, apart from money added;
   the yearly return from 180 days on. `GET /api/portfolio` takes `groupBy` and `days`.
+
+- MCP over HTTP (`main.ts --http`, or the compose profile `mcp`) for clients that can't start a process. Off by default, on this machine only
+  unless told otherwise; every client sends its own API key ([setup](apps/mcp/README.md#over-http)).
+- `prepare_run` and `fund_strategy` take whole tokens with `unit: "token"`; `get_run_status` waits with `waitSeconds`. More refusals say what to do
+  next, and answers give the ids, addresses and readable amounts the next step needs.
 
 ### Changed (MCP)
 

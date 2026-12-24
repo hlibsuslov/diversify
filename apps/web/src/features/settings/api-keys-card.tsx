@@ -1,28 +1,27 @@
 import { useState, type FormEvent } from "react";
-import { KeyRoundIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
+import { KeyRoundIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
-import { ErrorState } from "@/components/common/states";
-import { useApiKeys, useCreateApiKey, useDeleteApiKey } from "@/hooks/use-api-keys";
+import { ExpandableDetails } from "@/components/common/expandable-details";
+import { useCreateApiKey, useDeleteApiKey } from "@/hooks/use-api-keys";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
-import { formatDateTime, timeAgo } from "@/lib/format";
+import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { ApiKeysList } from "./api-keys-list";
 import { keyRef, needsConfirmation } from "./integrations-model";
+import { KeyBoundsDialog } from "./key-bounds-dialog";
+import { KeyBoundsFields } from "./key-bounds-fields";
+import { type BoundsErrors, changeOf, NO_BOUNDS_DRAFT } from "./key-bounds-model";
 import { KeyLimits } from "./key-limits";
 import { ScopeBadge, SCOPES } from "./scope-badge";
-import { SettingsPanel, SettingsSection, SURFACE } from "./settings-section";
-
-const HEAD = "h-10 text-xs font-medium text-muted-foreground";
+import { SettingsPanel, SettingsSection } from "./settings-section";
 
 /** What a level may do, and (for Admin and Full) what it never may: said before the key exists. */
 function ScopeRights({ scope }: { scope: ApiKeyScope }) {
@@ -50,7 +49,6 @@ function ScopeRights({ scope }: { scope: ApiKeyScope }) {
  */
 export function ApiKeysCard() {
   const t = useT();
-  const keys = useApiKeys();
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
   const [scope, setScope] = useState<ApiKeyScope>("full");
@@ -58,19 +56,25 @@ export function ApiKeysCard() {
   // The level being confirmed: the form itself goes back to Full as soon as the key exists.
   const [confirming, setConfirming] = useState<ApiKeyScope | null>(null);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
+  const [bounds, setBounds] = useState(NO_BOUNDS_DRAFT);
+  const [errors, setErrors] = useState<BoundsErrors>({});
+  const [editing, setEditing] = useState<ApiKey | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
 
   async function createKey(password?: string) {
-    const key = await create.mutateAsync({ name: name.trim(), scope, ...(password ? { password } : {}) });
+    const key = await create.mutateAsync({ name: name.trim(), scope, bounds: changeOf(bounds).change, ...(password ? { password } : {}) });
     setCreated(key);
     setName("");
     setScope("full");
+    setBounds(NO_BOUNDS_DRAFT);
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || create.isPending) return;
+    const found = changeOf(bounds).errors;
+    setErrors(found);
+    if (!name.trim() || create.isPending || Object.keys(found).length > 0) return;
     if (needsConfirmation(scope)) setConfirming(scope);
     else void createKey().catch(() => undefined);
   }
@@ -118,6 +122,9 @@ export function ApiKeysCard() {
               <ScopeRights scope={scope} />
             </div>
           </Field>
+          <ExpandableDetails summary={t("settings.keys.boundsOptional")}>
+            <KeyBoundsFields id="new-key" scope={scope} value={bounds} errors={errors} onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))} />
+          </ExpandableDetails>
           <div className="flex justify-end">
             <Button type="submit" size="lg" loading={create.isPending && confirming === null} disabled={!name.trim()}>
               {t("settings.keys.create")}
@@ -128,70 +135,9 @@ export function ApiKeysCard() {
 
       <KeyLimits />
 
-      {keys.isPending ? (
-        <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.keys.loading")} />
-      ) : keys.isError ? (
-        <ErrorState error={keys.error} onRetry={() => void keys.refetch()} className="rounded-2xl" />
-      ) : keys.data.length === 0 ? (
-        <div className={cn(SURFACE, "flex items-center gap-3 px-5 py-4 text-sm text-muted-foreground")}>
-          <KeyRoundIcon className="size-4 shrink-0" aria-hidden="true" />
-          {t("settings.keys.none")}
-        </div>
-      ) : (
-        <div className={SURFACE}>
-          <Table aria-label={t("settings.keys.listLabel")}>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className={`${HEAD} pl-4 sm:pl-5`}>{t("settings.keys.colName")}</TableHead>
-                <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colAccess")}</TableHead>
-                <TableHead className={`${HEAD} hidden md:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
-                <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colLastUsed")}</TableHead>
-                <TableHead className={`${HEAD} w-12 pr-4 sm:pr-5`}>
-                  <span className="sr-only">{t("settings.keys.colRevoke")}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {keys.data.map((k) => (
-                <TableRow key={k.id}>
-                  <TableCell className="max-w-0 min-w-32 py-3 pl-4 sm:pl-5">
-                    <span className="block truncate font-medium">{k.name}</span>
-                    <span className="block truncate font-mono text-xs text-muted-foreground">
-                      acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
-                    </span>
-                    <span className="mt-1 block sm:hidden">
-                      <ScopeBadge scope={k.scope} />
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground sm:hidden">
-                      {t("settings.keys.colLastUsed")}: {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden py-3 sm:table-cell">
-                    <ScopeBadge scope={k.scope} />
-                  </TableCell>
-                  <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">
-                    {formatDateTime(k.createdAt)}
-                  </TableCell>
-                  <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
-                    {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
-                  </TableCell>
-                  <TableCell className="py-2 pr-3 text-right sm:pr-4">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-muted-foreground hover:text-destructive"
-                      aria-label={t("settings.keys.revokeAria", { name: k.name })}
-                      onClick={() => setRevoking(k)}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <ApiKeysList onEdit={setEditing} onRevoke={setRevoking} />
+
+      <KeyBoundsDialog apiKey={editing} onClose={() => setEditing(null)} />
 
       <MasterPasswordDialog
         open={confirming === "full"}

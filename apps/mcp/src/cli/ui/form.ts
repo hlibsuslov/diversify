@@ -111,6 +111,26 @@ const issues = (error: z.ZodError, share: boolean): string => {
   return share ? said.replace(/\d+/g, (n) => `${Number(n) / 100}%`) : said;
 };
 
+function take(args: Record<string, unknown>, f: Field, picked: Choice): void {
+  args[f.name] = picked.value;
+  // Worked out for the engine already: a unit typed before would have it converted a second time.
+  if (picked.converted) delete args.unit;
+}
+
+/** Another wallet was chosen after the asset and the amount were: on another chain the same number is another sum, so both are asked again. */
+async function askAgain(
+  chosen: Field,
+  fields: Field[],
+  given: Record<string, unknown>,
+  args: Record<string, unknown>,
+  ask: (f: Field) => Promise<void>,
+): Promise<void> {
+  if (chosen.name !== "walletId" || args.walletId === undefined) return;
+  const again = fields.filter((f) => f.required && ["asset", "amount"].includes(f.name) && given[f.name] === undefined);
+  for (const f of again) delete args[f.name];
+  for (const f of again) await ask(f);
+}
+
 /** The missing arguments of a command, asked for one by one. What was typed already is kept; secrets are asked for later, once agreed. */
 export async function complete(ui: Asker, command: Command, given: Record<string, unknown>): Promise<Completed> {
   const args = { ...given };
@@ -127,7 +147,8 @@ export async function complete(ui: Asker, command: Command, given: Record<string
     const picked = await askField(ui, command, f, json.properties![f.name]!, { ...args, ...(chain !== undefined && { chain }) }, current?.[f.name]);
     // Nothing of it was chosen: it stays as it is.
     if (picked.value === undefined) return;
-    args[f.name] = picked.value;
+    take(args, f, picked);
+    delete names[f.name];
     if (picked.label && picked.label !== picked.value) names[f.name] = [picked.label, picked.note].filter(Boolean).join(", ");
     for (const [name, value] of Object.entries(picked.also ?? {})) if (name in command.inputSchema && args[name] === undefined) args[name] = value;
     detail = picked.detail ?? detail;
@@ -150,7 +171,9 @@ export async function complete(ui: Asker, command: Command, given: Record<string
       fields
         .filter(
           (f) =>
-            !f.required && args[f.name] === undefined && !["amount", "amountBaseUnits", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
+            !f.required &&
+            args[f.name] === undefined &&
+            !["amount", "amountBaseUnits", "unit", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
         )
         // What a basket is about comes before its description.
         .sort((a, b) => Number(hasWeights(json.properties![b.name]!)) - Number(hasWeights(json.properties![a.name]!)));
@@ -178,7 +201,7 @@ export async function complete(ui: Asker, command: Command, given: Record<string
       );
       if (next === null) throw new GaveUp();
       if (next === "go") more = false;
-      else await ask(next);
+      else await ask(next).then(() => askAgain(next, fields, given, args, ask));
     }
   }
   return { args, names, detail };
@@ -267,7 +290,7 @@ async function askAmount(ui: Asker, title: string, decimals: number, check: (v: 
   );
   if (text === null) throw new GaveUp();
   const value = read(text);
-  return { value, label: value === "max" ? "all there is" : formatUnits(BigInt(value), decimals) };
+  return { value, label: value === "max" ? "all there is" : formatUnits(BigInt(value), decimals), converted: true };
 }
 
 async function askFile(ui: Asker, title: string, check: (v: unknown) => string | null): Promise<unknown> {
@@ -295,9 +318,11 @@ async function chainOf(ui: Asker, args: Record<string, unknown>): Promise<string
   return own.find((w) => w.id === args.walletId)?.chain;
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 /** A value in words: a share in percent, an object as its parts. */
 export function spoken(field: string, value: unknown): string {
-  if (typeof value === "number" && isShare(field)) return `${value / 100}%`;
+  if (typeof value === "number") return isShare(field) ? `${value / 100}%` : (/^weekdays?$/.test(field) && WEEKDAYS[value]) || String(value);
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (Array.isArray(value)) return value.map((v) => spoken(field, v)).join("; ");
   if (typeof value === "object" && value !== null)
@@ -413,7 +438,9 @@ async function askValue(
       return pick(listed.map((v) => ({ label: v === null ? "None" : words(String(v)), value: v })));
     if (variants.every((v) => v.type === "object" && tagOf(v))) {
       const variant = await pick(variants.map((v) => ({ label: capital(tagOf(v)!), value: v })));
-      return askValue(ui, command, variant, about, checkOf(variant, false), args, tagOf(variant) === tagIn(variant, now) ? now : undefined);
+      // The variant's own shape first, for what is missing; then the rules between its parts, which only the command's schema has.
+      const shape = checkOf(variant, false);
+      return askValue(ui, command, variant, about, (v) => shape(v) ?? check(v), args, tagOf(variant) === tagIn(variant, now) ? now : undefined);
     }
     const plain = variants.filter((v) => v.type !== "null");
     if (plain.length === 1) {
@@ -601,6 +628,7 @@ const partOf = (about: About, name: string, part: Json): About => ({
 async function askPart(ui: Asker, command: Command, name: string, part: Json, about: About, args: Record<string, unknown>, now?: unknown): Promise<unknown> {
   if (part.const !== undefined) return part.const;
   const inner = partOf(about, name, part);
+  if (name === "weekday" || name === "weekdays") return askDays(ui, inner, name === "weekdays", now);
   const source = /^basketId$|^walletId$|^strategyId$/.test(name) ? sourceOf(command, name) : null;
   if (source) {
     const found = await ui.busy("Reading", source(ui.api, args));
@@ -613,6 +641,23 @@ async function askPart(ui: Asker, command: Command, name: string, part: Json, ab
     }
   }
   return askValue(ui, command, part, inner, checkOf(part, inner.share ?? false), args, now);
+}
+
+/** A day of the week by its name, or several: each pick puts one in or takes it out. */
+async function askDays(ui: Asker, about: About, several: boolean, now: unknown): Promise<unknown> {
+  const days = new Set(Array.isArray(now) ? now.map(Number) : []);
+  const week = [1, 2, 3, 4, 5, 6, 0];
+  let at = 0;
+  for (;;) {
+    const options: Option<number>[] = week.map((d) => ({ label: WEEKDAYS[d]!, value: d, note: days.has(d) || d === now ? "chosen" : "" }));
+    if (days.size > 0) options.push({ label: "Done", value: -1 });
+    const picked = await ui.show(choice(ui.theme, { ...about, options, at }));
+    if (picked === null) throw new GaveUp();
+    if (!several) return picked;
+    if (picked === -1) return week.filter((d) => days.has(d));
+    if (!days.delete(picked)) days.add(picked);
+    at = week.indexOf(picked);
+  }
 }
 
 /** One line of text, read as what the schema takes. */

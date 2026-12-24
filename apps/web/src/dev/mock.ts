@@ -23,6 +23,7 @@ import {
   LIVE_CONFIRM_PHRASE,
   marketPhaseAt,
   NATIVE,
+  nextRunAfter,
   needsPremiumLimit,
   nextMarketPhaseChange,
   nextPolicyBuy,
@@ -31,6 +32,7 @@ import {
   stockCompany,
   stockRulesWithPolicy,
   tradabilitySummary,
+  upcomingRuns,
   type AssetRepresentationGroup,
   type AuthSession,
   type SplitPreview,
@@ -102,6 +104,9 @@ import {
   type ErrorAbout,
   subBasket,
   type TokenPricing,
+  NO_KEY_BOUNDS,
+  widensBounds,
+  withBounds,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -1670,9 +1675,15 @@ function stockWaitsOf(s: Strategy): StockWait[] {
   });
 }
 
+/** As the server: the next run counts from the last buy, or from the strategy's creation, so an edit may be due at once. */
+function runTimes(s: Strategy): Pick<Strategy["state"], "nextRunAt" | "nextRuns"> {
+  const next = nextRunAfter(s.schedule, new Date(s.state.lastBatchAt ?? s.createdAt));
+  return { nextRunAt: next?.toISOString() ?? null, nextRuns: upcomingRuns(s.schedule, new Date()).map((at) => at.toISOString()) };
+}
+
 function withState(s: Strategy): Strategy {
   const placed = placeState(s);
-  return { ...placed, laneTransfers: placed.laneTransfers ?? true, state: { ...placed.state, stockWaits: stockWaitsOf(placed) } };
+  return { ...placed, laneTransfers: placed.laneTransfers ?? true, state: { ...placed.state, ...runTimes(placed), stockWaits: stockWaitsOf(placed) } };
 }
 
 function usdToBase(chain: ChainKey, asset: string, usd: number): string {
@@ -2451,7 +2462,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
       amount: share.toString(),
       usd: shareUsd,
       reason: buys ? null : s.state.waitingReason,
-      nextAt: buys ? null : s.state.nextRunAt,
+      nextAt: buys ? null : runTimes(s).nextRunAt,
     };
     allocations.push({
       strategyId: s.id,
@@ -2522,7 +2533,7 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
           usd: buy,
           status: "scheduled",
           reason: s.state.waitingReason,
-          nextAt: s.state.nextRunAt,
+          nextAt: runTimes(s).nextRunAt,
         });
       }
       if (kept > 0n) {
@@ -2634,9 +2645,18 @@ function requireMasterPassword(password: unknown): void {
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
   if (body.scope === "full") requireMasterPassword(body.password);
-  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
+  const bounds = withBounds(NO_KEY_BOUNDS, body.bounds ?? {});
+  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null, bounds };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
+});
+route("PATCH", "/api-keys/:id", ({ params, body }) => {
+  const key = db.apiKeys.find((k) => k.id === params.id);
+  if (!key) throw new MockHttpError(404, "not_found", "API key not found");
+  const bounds = withBounds(key.bounds, body.bounds);
+  if (key.scope === "full" && widensBounds(key.bounds, bounds)) requireMasterPassword(body.password);
+  key.bounds = bounds;
+  return key;
 });
 route("DELETE", "/api-keys/:id", ({ params }) => {
   db.apiKeys = db.apiKeys.filter((k) => k.id !== params.id);

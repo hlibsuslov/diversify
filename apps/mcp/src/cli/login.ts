@@ -20,6 +20,8 @@ export async function loginInPanel(o: {
   baseUrl: string;
   name: string;
   files: ConfigFiles;
+  /** The name to save it under. */
+  profile: string | null;
   fetch?: typeof fetch | undefined;
   show: (login: PanelLogin) => void;
   wait: (ms: number) => Promise<void>;
@@ -62,9 +64,9 @@ export async function loginInPanel(o: {
       throw error;
     }
     if (answer.status === "approved") {
-      const former = savedSession(o.files, o.baseUrl);
+      const former = savedSession(o.files, o.baseUrl, o.profile);
       try {
-        saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt });
+        saveCredential(o.files, o.baseUrl, { kind: "session", token: answer.token, address: answer.address, expiresAt: answer.expiresAt }, o.profile);
       } catch (error) {
         await end(answer.token);
         throw error;
@@ -84,10 +86,16 @@ export async function loginInPanel(o: {
 }
 
 /** Signs this terminal in with an API key: checked with the engine before it is saved. */
-export async function loginWithKey(o: { baseUrl: string; key: string; files: ConfigFiles; fetch?: typeof fetch | undefined }): Promise<{ scope: string }> {
+export async function loginWithKey(o: {
+  baseUrl: string;
+  key: string;
+  files: ConfigFiles;
+  profile: string | null;
+  fetch?: typeof fetch | undefined;
+}): Promise<{ scope: string }> {
   const key = o.key.trim();
   if (!/^[\x21-\x7e]+$/.test(key)) throw new CliError(EXIT.usage, "invalid_key", "That is not an API key. Copy it again, in one piece.");
   const who = await createClient({ baseUrl: o.baseUrl, apiKey: key, userAgent: cliUserAgent() }, o.fetch).get("/api/whoami", Whoami);
-  saveCredential(o.files, o.baseUrl, { kind: "key", key });
+  saveCredential(o.files, o.baseUrl, { kind: "key", key }, o.profile);
   return { scope: who.scope };
 }

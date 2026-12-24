@@ -2,11 +2,20 @@
  * Settings › Integrations: an AI agent is "used", not "connected", and only when a key was really used; access is counted per
  * key, not given to all; the setup templates never carry a key.
  */
+import { NO_KEY_BOUNDS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { agentsState, KEY_PLACEHOLDER, keyRef, keysByScope, lastUsedKey, mcpTemplate, needsConfirmation } from "../src/features/settings/integrations-model.ts";
 import type { ApiKey } from "../src/lib/types.ts";
 
-const key = (over: Partial<ApiKey>): ApiKey => ({ id: "k", name: "k", scope: "read", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: null, ...over });
+const key = (over: Partial<ApiKey>): ApiKey => ({
+  id: "k",
+  name: "k",
+  scope: "read",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  lastUsedAt: null,
+  bounds: NO_KEY_BOUNDS,
+  ...over,
+});
 
 describe("agents state", () => {
   it("has nothing to say without keys, and a key alone is not a connection", () => {

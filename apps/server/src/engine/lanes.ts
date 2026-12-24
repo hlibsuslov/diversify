@@ -1,7 +1,18 @@
-import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, utcMinute, type Basket, type ChainKey } from "@diversify/shared";
+import {
+  basketChains,
+  destinationOn,
+  hasClock,
+  laneCoinAddress,
+  nextRunAfter,
+  normalizeAsset,
+  StableCoin,
+  subBasket,
+  utcMinute,
+  type Basket,
+  type ChainKey,
+} from "@diversify/shared";
 import { laneBatchId, listBridgeOps, transitionBridgeOp } from "../db/bridge-store.ts";
 import type { Store, StrategyRow } from "../db/store.ts";
-import { nextIntervalRun } from "./allocator.ts";
 
 /**
  * Lanes of a strategy with a basket on several chains (docs/CHAIN_LANES.md, phase 2). The scheduler, the executor and settlement
@@ -145,9 +156,9 @@ export function isRemoteLane(s: Pick<StrategyRow, "lane" | "primary">): boolean 
  * with no clock (per deposit, threshold): those spend whenever there is money (or enough of it).
  */
 export function nextRunOf(store: Store, s: StrategyRow): Date | null {
-  if (s.schedule.mode !== "interval") return null;
+  if (!hasClock(s.schedule)) return null;
   const last = s.lane ? store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : store.lastBatchAt(s.id);
-  return nextIntervalRun(s.schedule, new Date(last ?? s.createdAt));
+  return nextRunAfter(s.schedule, new Date(last ?? s.createdAt));
 }
 
 /**

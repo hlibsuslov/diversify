@@ -100,6 +100,8 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent", "DVF-FND-001"],
     ["Only 5 of USDC is credited to strategies on this wallet, not 10", "DVF-FND-001"],
     ["Operator 0x12 needs BNB for network fees", "DVF-FND-002"],
+    ["Not enough SOL for network fees", "DVF-FND-002"],
+    [defer("Not enough MOCK for network fees"), "DVF-FND-002"],
     ["Vault balance is zero", "DVF-FND-001"],
     ["Simulation failed (transfer): InsufficientFundsForRent { account_index: 0 }", "DVF-FND-002"],
     ['Simulation failed (swap): {"InsufficientFundsForRent":{"account_index":3}}', "DVF-FND-002"],
@@ -230,6 +232,13 @@ describe("every reachable failure has a specific code", () => {
         }
       });
 
+  it("a reason keeps its code inside the engine's own sentences: deferred to the pot, a pause, a warning, two lanes' reasons in one line", () => {
+    for (const [text, code] of Object.values(BUY).flat()) {
+      for (const said of [defer(text), `Paused until 14:05 UTC: ${text}`, `solana: ${text}; bsc: ${text}`]) expect.soft(errorCodeOf(said), said).toBe(code);
+    }
+    expect(errorCodeOf("Weekly: Not enough SOL for network fees. Send a little SOL to its wallet; its buys wait until then.")).toBe("DVF-FND-002");
+  });
+
   it("the errors the code throws, built by their own classes", () => {
     const of = (err: Error) => errorCodeOf(err.message);
     expect(
@@ -291,6 +300,8 @@ describe("every reachable failure has a specific code", () => {
       "Cancelled: superseded by a change of the strategy's configuration",
       "Cancelled by the owner; nothing was sent",
       "Its API key was revoked",
+      "Its API key has expired",
+      "Its API key may no longer send from this wallet",
       "Waiting for the other assets of this withdrawal to go first",
       "Not bought: its money was already returned to the pot",
       "Accumulating: $3.00 in the pot, the smallest buy within the 2% fee limit is $12.00 (network fee ~$0.24 a buy)",

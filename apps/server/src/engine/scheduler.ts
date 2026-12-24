@@ -9,6 +9,7 @@ import {
   type BasketItem,
   type ChainKey,
   type StrategyState,
+  upcomingRuns,
   waitRecord,
   type WaitCode,
   type WaitRecord,
@@ -35,6 +36,7 @@ import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { assertKeyStrategy } from "./key-bounds.ts";
 import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
@@ -294,7 +296,7 @@ export class BatchScheduler {
     // A key's run is held to the limit as a whole: every lane is planned first, then all of it is queued, or nothing.
     const planned: PlannedBatch[] = [];
     await this.runLanes(s, force, planned);
-    return this.commitForKey(planned, force === "owner", key);
+    return this.commitForKey(s.id, planned, force === "owner", key);
   }
 
   /** With `planned`, the batches are collected there instead of committed. */
@@ -322,7 +324,7 @@ export class BatchScheduler {
   }
 
   /** Queues what a key's run planned, if the limit for buying by keys has room for all of it (ADR 0009). */
-  private async commitForKey(planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
+  private async commitForKey(strategyId: string, planned: PlannedBatch[], forced: boolean, key: KeyBuyer): Promise<string[]> {
     const spends = planned.map(({ s, group, plan }) => ({ s, group, plan, usdPerUnit: new Map<string, number>() }));
     for (const { s, group, plan, usdPerUnit } of spends) {
       if (group.simulated) continue;
@@ -333,7 +335,8 @@ export class BatchScheduler {
         usdPerUnit.set(asset, usd / Number(unit));
       }
     }
-    // Nothing is awaited from here on: the limit read now still holds when the last batch is queued.
+    // Nothing is awaited from here on: the bounds and the limit read now still hold when the last batch is queued.
+    assertKeyStrategy(this.store, key.keyId, strategyId);
     let total = 0;
     let buys = false;
     const batches = spends.map(({ s, group, plan, usdPerUnit }) => {
@@ -349,7 +352,7 @@ export class BatchScheduler {
       if (plan.gasTopUp && !group.simulated) total += usdOf(plan.gasTopUp.asset, plan.gasTopUp.amount);
       return { s, group, plan, mark: group.simulated ? null : (asset: string, amount: bigint): KeyBuy => ({ ...key, usd: usdOf(asset, amount) }) };
     });
-    if (buys || total > 0) assertKeyBuyLimit(this.store, key.mode, total);
+    if (buys || total > 0) assertKeyBuyLimit(this.store, key, total);
     const created: string[] = [];
     let failure: unknown = null;
     for (const { s, group, plan, mark } of batches) {
@@ -559,6 +562,7 @@ export class BatchScheduler {
       activeBasketId: active?.basketId ?? null,
       nextBasketAt: active?.nextSwitchAt?.toISOString() ?? null,
       nextRunAt,
+      nextRuns: upcomingRuns(s.schedule, now).map((at) => at.toISOString()),
       lastBatchAt: this.store.lastBatchAt(s.id),
       waitingReason: this.waitingReason(s, views),
       stockWaits: (views.length ? views : [s]).flatMap((v) => stockWaits(this.store, this.health ?? null, v, this.catalog.references.coverage(), now)),
@@ -569,14 +573,19 @@ export class BatchScheduler {
 
   /** Why a lane (or a strategy on one chain) is paused now: a cooldown that holds it back, or its own retry storm; null when it may run. */
   private pausedReason(s: StrategyRow): string | null {
+    const pause = this.cooldown(s);
+    return pause ? this.because(s, pause.reason, "cooldown", { at: pause.at }) : this.retryStorm(s);
+  }
+
+  /** The pause that a round of this lane on its own waits out (the owner's own run doesn't), or null. */
+  cooldown(s: StrategyRow): { reason: string; at: string } | null {
     for (const key of cooldownKeysOf(s)) {
       const cooldown = this.store.getKv<{ until: number; reason: string }>(key);
-      if (cooldown && cooldown.until > Date.now()) {
-        const reason = `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`;
-        return this.because(s, reason, "cooldown", { at: new Date(cooldown.until).toISOString() });
-      }
+      if (!cooldown || cooldown.until <= Date.now()) continue;
+      const at = new Date(cooldown.until).toISOString();
+      return { reason: `Paused until ${at.slice(11, 16)} UTC: ${cooldown.reason}`, at };
     }
-    return this.retryStorm(s);
+    return null;
   }
 
   /** Pauses a lane caught in a retry storm (see STORM_MIN_BUYS; a lane counts the buys of its own chain) and says why; null when there is none. */

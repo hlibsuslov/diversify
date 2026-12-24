@@ -322,7 +322,9 @@ describe("migration v30", () => {
   it("takes the unchecked prices and the closes noted from them away, and nothing else", () => {
     const path = join(dir, "old.sqlite");
     const old = openDb(path);
-    old.exec("DROP TABLE price_witnesses; PRAGMA user_version = 29");
+    old.exec(
+      "DROP TABLE price_witnesses; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; PRAGMA user_version = 29",
+    );
     const quote = {
       priceUsd: 393.15,
       marketCapUsd: 1e12,

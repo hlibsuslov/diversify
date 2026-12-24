@@ -1,15 +1,16 @@
 import { useMemo } from "react";
 import { TrendingUpIcon } from "lucide-react";
-import { marketFigures, NATIVE } from "@diversify/shared";
+import { CASH, marketFigures, NATIVE } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
 import { MarketValue } from "@/components/common/market-value";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
-import { useAnalytics } from "@/hooks/use-analytics";
+import { usePortfolio } from "@/hooks/use-portfolio";
 import { formatPriceUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { heldTokens } from "./home-stats-model";
 import { useTokenLookups, type TokenRef } from "./use-token-lookups";
 import { PriceChange, Widget, WidgetEmpty } from "./widget-parts";
 
@@ -19,26 +20,17 @@ const SHOWN = 5;
 /** Which of the tokens you hold moved most in the last 24 hours, by the market data in our token catalog. */
 export function TopMovers() {
   const t = useT();
-  const analytics = useAnalytics("30d", true);
+  const portfolio = usePortfolio({});
 
-  // The biggest holdings by value; native coins have no catalog entry, so they are left out.
-  const held = useMemo<TokenRef[]>(() => {
-    const byToken = new Map<string, TokenRef & { value: number }>();
-    for (const s of analytics.data?.strategies ?? []) {
-      // Real and test trades are never added up.
-      if (s.mode !== analytics.data?.totals.mode) continue;
-      for (const h of s.holdings) {
-        if (!h.valueUsd || h.valueUsd <= 0 || h.token === NATIVE) continue;
-        const chain = h.chain ?? s.chain;
-        const key = `${chain}:${h.token}`;
-        byToken.set(key, { chain, address: h.token, value: (byToken.get(key)?.value ?? 0) + h.valueUsd });
-      }
-    }
-    return [...byToken.values()]
-      .sort((a, b) => b.value - a.value)
-      .slice(0, CHECKED)
-      .map(({ chain, address }) => ({ chain, address }));
-  }, [analytics.data]);
+  // The biggest holdings by value; native coins and kept stablecoins have no catalog entry, so they are left out.
+  const held = useMemo<TokenRef[]>(
+    () =>
+      (portfolio.data ? heldTokens(portfolio.data) : [])
+        .filter((h) => h.token !== NATIVE && h.token !== CASH)
+        .slice(0, CHECKED)
+        .map(({ chain, token }) => ({ chain, address: token })),
+    [portfolio.data],
+  );
 
   const lookups = useTokenLookups(held);
   const changeOf = (l: (typeof lookups)[number]) => (l.token ? marketFigures(l.token).change.value : null);
@@ -46,14 +38,14 @@ export function TopMovers() {
     .filter((l) => changeOf(l) !== null)
     .sort((a, b) => Math.abs(changeOf(b) ?? 0) - Math.abs(changeOf(a) ?? 0))
     .slice(0, SHOWN);
-  const loading = analytics.isPending || (held.length > 0 && lookups.every((l) => l.pending));
+  const loading = portfolio.isPending || (held.length > 0 && lookups.every((l) => l.pending));
 
   return (
     <Widget id="home-w-movers" title={t("home.widget.movers.name")} description={t("home.movers.desc")}>
       {loading ? (
         <Skeleton className="h-64 rounded-3xl" role="status" aria-label={t("home.movers.loading")} />
-      ) : analytics.isError ? (
-        <ErrorState error={analytics.error} onRetry={() => void analytics.refetch()} className="rounded-3xl" />
+      ) : portfolio.isError ? (
+        <ErrorState error={portfolio.error} onRetry={() => void portfolio.refetch()} className="rounded-3xl" />
       ) : movers.length === 0 ? (
         <WidgetEmpty icon={TrendingUpIcon} title={t("home.movers.emptyTitle")} description={t("home.movers.emptyDesc")} />
       ) : (
