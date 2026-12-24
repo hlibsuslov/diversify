@@ -25,7 +25,7 @@ interface Props {
   found?: string | undefined;
   autoFocus?: boolean;
   inputRef?: Ref<HTMLInputElement>;
-  /** Beside the cells: the way on when the code doesn't go by itself. */
+  /** Under the cells: the way on when the code doesn't go by itself. */
   children?: ReactNode;
   className?: string;
 }
@@ -70,59 +70,53 @@ export function CodeField({
     if (code?.length === codeLength(format)) onComplete?.(code);
   }
 
-  const small = "-mr-2.5 text-muted-foreground pointer-coarse:-my-1 pointer-coarse:h-control-form";
+  const act = "text-foreground pointer-coarse:h-control-form";
   return (
-    <Field ref={field} data-invalid={status === "error" || undefined} className={cn("gap-2.5", className)}>
-      <FieldLabel htmlFor={id} className={cn(hideLabel && "sr-only")}>
+    <Field ref={field} data-invalid={status === "error" || undefined} className={cn("items-center gap-2.5", className)}>
+      <FieldLabel htmlFor={id} className={cn("w-fit!", hideLabel && "sr-only")}>
         {label}
       </FieldLabel>
-      {/* Eight cells stop growing at 27rem, a little taller than wide; the button stands beside them without squeezing them. */}
-      <div
-        className={cn(
-          "grid gap-x-3 gap-y-2.5 sm:items-center",
-          codeLength(format) <= 8 && "grid-cols-[minmax(0,27rem)] sm:grid-cols-[minmax(0,27rem)_auto] sm:justify-start",
-        )}
-      >
-        <CodeInput
-          id={id}
-          format={format}
-          value={value}
-          onChange={change}
-          onComplete={onComplete}
-          onRefuse={() => setHint(format === SETUP_CODE ? "common.code.onlyHex" : "common.code.onlyLetters")}
-          status={status}
-          autoFocus={autoFocus}
-          ref={inputRef}
-          aria-describedby={`${id}-note`}
-        />
-        {children}
-        <div className="flex min-h-control-dense items-start justify-between gap-3 text-sm text-muted-foreground sm:col-start-1">
-          <div id={`${id}-note`} aria-live="polite" className="min-w-0 flex-1 self-center">
-            <Note status={status} problem={problem} found={found} hint={hint ? t(hint) : next} />
-          </div>
-          {value ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={small}
-              disabled={status === "checking"}
-              onClick={() => {
-                change("");
-                focus();
-              }}
-            >
-              {t("common.code.clear")}
-            </Button>
-          ) : (
-            canPaste() && (
-              <Button type="button" variant="ghost" size="sm" className={small} onClick={() => void paste()}>
-                {t("common.code.paste")}
+      <CodeInput
+        id={id}
+        format={format}
+        value={value}
+        onChange={change}
+        onComplete={onComplete}
+        onRefuse={() => setHint(format === SETUP_CODE ? "common.code.onlyHex" : "common.code.onlyLetters")}
+        status={status}
+        autoFocus={autoFocus}
+        ref={inputRef}
+        aria-describedby={`${id}-note`}
+        // Eight cells stop growing a little taller than wide.
+        className={cn(codeLength(format) <= 8 && "max-w-[27rem]")}
+      />
+      <div className="flex min-h-control-dense w-full flex-wrap items-center justify-center gap-x-1 text-center text-sm text-muted-foreground">
+        <div id={`${id}-note`} aria-live="polite" className="max-w-full min-w-0">
+          <Note status={status} problem={problem} found={found} hint={hint ? t(hint) : next} />
+        </div>
+        {value
+          ? status !== "checking" &&
+            status !== "success" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={act}
+                onClick={() => {
+                  change("");
+                  focus();
+                }}
+              >
+                {t("common.code.clear")}
               </Button>
             )
-          )}
-        </div>
+          : canPaste() && (
+              <Button type="button" variant="ghost" size="sm" className={act} onClick={() => void paste()}>
+                {t("common.code.paste")}
+              </Button>
+            )}
       </div>
+      {children && <div className="flex justify-center">{children}</div>}
     </Field>
   );
 }
@@ -139,7 +133,7 @@ function Note({
   hint: string | undefined;
 }): ReactNode {
   const t = useT();
-  if (status === "error") return problem && <FieldError>{problem}</FieldError>;
+  if (status === "error") return problem && <FieldError className="text-left">{problem}</FieldError>;
   // Said only once it takes long enough to be read.
   if (status === "checking") return <span className="animate-in fade-in fill-mode-both delay-200">{t("common.code.checking")}</span>;
   if (status === "success" && found)

@@ -70,7 +70,7 @@ export function McpSnippet({ children }: { children?: ReactNode }) {
         <Step n={1} title={t("settings.mcp.step1")}>
           <CommandLine command={here} label={t("settings.mcp.commandLabel", { client: name })} />
         </Step>
-        <Step n={2} title={t("settings.mcp.step2")}>
+        <Step n={2} wide title={t("settings.mcp.step2")}>
           {children}
         </Step>
       </ol>

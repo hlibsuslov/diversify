@@ -107,11 +107,15 @@ function ReturningSignIn({ ended }: { ended: boolean }) {
   );
 }
 
+/** The last character is seen in its cell before the next step. */
+const SEEN_MS = 280;
+
 function FirstSignIn() {
   const t = useT();
   const [code, setCode] = useState(() => typedCode(setupCodeFromHash(window.location.hash) ?? "", SETUP_CODE));
   const [step, setStep] = useState<"code" | "wallet">(code ? "wallet" : "code");
   const [tried, setTried] = useState(false);
+  const [going, setGoing] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const region = useRef<HTMLDivElement>(null);
   const signIn = useWalletSignIn();
@@ -133,6 +137,7 @@ function FirstSignIn() {
   }, []);
 
   function show(next: "code" | "wallet") {
+    setGoing(false);
     setStep(next);
     // After the new step is on the page: to its field, or to the step itself so it is announced.
     requestAnimationFrame(() => (next === "code" ? input : region).current?.focus({ preventScroll: true }));
@@ -171,12 +176,19 @@ function FirstSignIn() {
                 }}
                 status={wrongCode || looksOff ? "error" : "idle"}
                 problem={wrongCode ? signIn.error?.message : t("auth.signIn.setupCodeLooksOff")}
+                onComplete={() => {
+                  setGoing(true);
+                  setTimeout(() => show("wallet"), SEEN_MS);
+                }}
                 autoFocus
                 inputRef={input}
               />
-              <Button type="submit" size="2xl" className="w-full">
-                {t("common.continue")} <ArrowRightIcon data-icon="inline-end" />
-              </Button>
+              {/* Only for a full code that was here already: after a refusal, or to change one character. */}
+              {looksLikeSetupCode(code) && !going && (
+                <Button type="submit" size="2xl" className="w-full animate-in fade-in">
+                  {t("common.continue")} <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              )}
             </form>
           </>
         ) : (

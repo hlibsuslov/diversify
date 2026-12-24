@@ -77,14 +77,17 @@ export function CodeInput({ format, value, onChange, onComplete, onRefuse, statu
     if (document.activeElement === input.current) select(at);
   });
 
-  // A refused code is typed again more often than mended: all of it is selected, and a click still picks one character. A short one goes on.
+  // A refused code is typed again more often than mended: all of it is selected, and a click still picks one character. One that is being
+  // mended keeps its place, and a short one goes on.
   useEffect(() => {
     const el = input.current;
     if (status !== "error" || !el || (document.activeElement !== el && document.activeElement !== document.body)) return;
     el.focus({ preventScroll: true });
-    const from = el.value.length < length ? el.value.length : 0;
-    el.setSelectionRange(from, el.value.length);
-    setRange({ from, to: el.value.length });
+    const at = el.selectionStart ?? 0;
+    const from = el.value.length < length || at < length ? at : 0;
+    const to = from === 0 ? el.value.length : Math.min(from + 1, el.value.length);
+    el.setSelectionRange(from, to);
+    setRange({ from, to });
   }, [status, length]);
 
   function refuse() {
@@ -293,11 +296,11 @@ function ActiveFrame({ cells, index }: { cells: { current: HTMLSpanElement | nul
   );
 }
 
-/** A code to compare with the one on another screen, in the same cells. Read out and copied as it is printed. */
+/** A code to compare with the one on another screen, in the middle, in the same cells. Read out and copied as it is printed. */
 export function CodeDisplay({ code, format, className }: { code: string; format: CodeFormat; className?: string }) {
   let at = 0;
   return (
-    <span className={cn("flex h-11 w-full items-stretch gap-1 text-lg", className)}>
+    <span className={cn("flex h-11 w-full items-stretch justify-center gap-1 text-lg", className)}>
       <span className="sr-only">{formatCode(code, format)}</span>
       {format.groups.map((n, g) => (
         <span key={g} aria-hidden="true" className="contents">

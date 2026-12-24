@@ -23,7 +23,6 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
   await test.step("the first wallet to sign with the setup code becomes the owner", async () => {
     await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle") })).toBeVisible();
     await page.getByRole("textbox", { name: t("auth.signIn.setupCode") }).fill(realServer.setupCode);
-    await page.getByRole("button", { name: t("common.continue") }).click();
     await page.getByRole("button", { name: OWNER.name }).click();
     await expect(page.getByRole("heading", { name: t("auth.vault.createTitle") })).toBeVisible();
     expect(await api(page, "GET", "/api/auth/session")).toMatchObject({ authenticated: true, setupRequired: false, address: OWNER.address.toLowerCase() });

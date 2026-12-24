@@ -52,7 +52,14 @@ export function ConnectByCode() {
         }}
       />
       <Dialog open={device.asking !== null && settings !== undefined} onOpenChange={(open) => !open && device.close()}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+          // Starts at the question, not at a choice that is already made.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).focus();
+          }}
+        >
           {device.asking && settings && (
             <Approval key={device.asking.userCode} asking={device.asking} settings={settings} onDone={device.finish} onClose={device.close} />
           )}
@@ -92,7 +99,7 @@ function Approval({ asking, settings, onDone, onClose }: ApprovalProps) {
         <DialogTitle>{t("settings.connect.title", { name: asking.name })}</DialogTitle>
         <DialogDescription>
           {t("settings.connect.compare", { ip: asking.ip, when: timeAgo(asking.startedAt) })}
-          <CodeDisplay code={typedCode(asking.userCode, DEVICE_CODE)} format={DEVICE_CODE} className="mt-3" />
+          <CodeDisplay code={typedCode(asking.userCode, DEVICE_CODE)} format={DEVICE_CODE} className="mt-3 w-[calc(100%+2.5rem)]" />
         </DialogDescription>
       </DialogHeader>
       <GrantForm

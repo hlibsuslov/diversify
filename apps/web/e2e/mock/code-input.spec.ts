@@ -39,8 +39,8 @@ test("code input: one character is mended without retyping the rest, and a wrong
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.type("k");
   await expect(field(page)).toHaveValue("BCDFGHJK");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.keyboard.press("Enter");
+  // Mended, it goes by itself too: no button to press.
+  await expect(page.getByRole("button", { name: t("settings.terminal.next") })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toContainText("BCDF-GHJK");
   // Closed without a yes: the code waits for another try.
   await page.keyboard.press("Escape");

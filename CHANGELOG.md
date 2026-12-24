@@ -40,6 +40,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - One-time codes (a terminal, an agent, the first sign-in) are entered in cells. A whole code goes by itself; the line or the link it stands in can be
   pasted; one wrong character is changed without retyping the rest; a Cyrillic keyboard layout works. A terminal's code from a link still waits
   for your button, and every approval asks what it asked before.
+- Settings, the approval dialogs and the first sign-in say the same in fewer words, most of all on a phone. Choices and text fields are no longer
+  framed when they have the focus. The account menu is smaller.
 
 ### Fixed (command line)
 

@@ -123,7 +123,8 @@ export function SettingsPage({ page, action, children }: { page: SettingsPageId;
               <h1 ref={title} tabIndex={-1} className="text-2xl leading-tight font-semibold tracking-tight text-balance outline-none md:text-[1.75rem]">
                 {t(def.title ?? def.label)}
               </h1>
-              <p className="text-sm text-muted-foreground md:text-base">{t(def.description)}</p>
+              {/* On a phone the first card says it again right below. */}
+              <p className={cn("text-sm text-muted-foreground md:text-base", page !== "overview" && "max-md:hidden")}>{t(def.description)}</p>
             </div>
             {action && <div className="flex shrink-0 items-center gap-2 pb-0.5">{action}</div>}
           </div>

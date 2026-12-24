@@ -47,7 +47,7 @@ export function TerminalSection() {
             <Step n={1} title={t("settings.terminal.step1")}>
               <CommandLine command="diversify login" />
             </Step>
-            <Step n={2} title={t("settings.terminal.step2")}>
+            <Step n={2} wide title={t("settings.terminal.step2")}>
               <DeviceCodeForm
                 id="terminal-code"
                 label={t("settings.terminal.code")}
@@ -70,7 +70,7 @@ export function TerminalSection() {
           asking && (
             <>
               {t("settings.terminal.confirm", { name: asking.name, ip: asking.ip })}
-              <CodeDisplay code={typedCode(asking.userCode, DEVICE_CODE)} format={DEVICE_CODE} className="mt-3" />
+              <CodeDisplay code={typedCode(asking.userCode, DEVICE_CODE)} format={DEVICE_CODE} className="mt-3 w-[calc(100%+2.5rem)]" />
             </>
           )
         }

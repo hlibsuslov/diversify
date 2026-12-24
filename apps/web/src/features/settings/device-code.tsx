@@ -12,6 +12,8 @@ import { useT } from "@/lib/i18n";
 import { pageFor } from "./terminal-code";
 
 export type DeviceAsking = DeviceLoginRequest & { userCode: string };
+/** A changed character of a full code goes by itself too, once there was time to change another. */
+const MENDED_MS = 900;
 /** The found code is seen before the question about it opens over it. */
 const FOUND_MS = 420;
 
@@ -33,6 +35,15 @@ export function useDeviceCode(grant: DeviceGrant, linked: string | null = null) 
     },
   });
   const { data, variables, mutate, reset } = look;
+  const [mended, setMended] = useState<string | null>(null);
+  useEffect(() => {
+    if (!mended) return;
+    const timer = setTimeout(() => {
+      setMended(null);
+      mutate(formatCode(mended, DEVICE_CODE));
+    }, MENDED_MS);
+    return () => clearTimeout(timer);
+  }, [mended, mutate]);
   const found = data?.grant === grant ? data : null;
   useEffect(() => {
     if (!found || !variables) return;
@@ -48,13 +59,17 @@ export function useDeviceCode(grant: DeviceGrant, linked: string | null = null) 
     found,
     asking,
     done,
+    /** Nothing will happen to a full code by itself: it came by a link, its question was closed, or the server didn't answer. */
+    waits: code.length === codeLength(DEVICE_CODE) && mended === null && (status === "idle" || (look.isError && !unknownCode(look.error))),
     type: (next: string) => {
       setCode(next);
+      setMended(next.length === codeLength(DEVICE_CODE) ? next : null);
       if (status !== "idle") reset();
     },
     /** `next`: the code as it was just typed, before it is in the state. */
     lookUp: (next: string) => {
       setCode(typedCode(next, DEVICE_CODE));
+      setMended(null);
       mutate(formatCode(typedCode(next, DEVICE_CODE), DEVICE_CODE));
     },
     /** The question was closed without a yes: the code stays. */
@@ -72,6 +87,8 @@ export function useDeviceCode(grant: DeviceGrant, linked: string | null = null) 
   };
 }
 
+const unknownCode = (error: Error | null) => error instanceof ApiError && error.code === "unknown_code";
+
 interface FormProps {
   id: string;
   label: string;
@@ -79,13 +96,12 @@ interface FormProps {
   texts: { after: string; next: string; unknownCode: string; done: (name: string) => string };
 }
 
-/** The cells and what becomes of the code. Typed or pasted in full it goes by itself; one from a link waits for the button. */
+/** The cells and what becomes of the code. Typed or pasted in full it goes by itself; the button shows only for one that waits. */
 export function DeviceCodeForm({ id, label, device, texts }: FormProps) {
   const t = useT();
   const { code, status, error, found, done } = device;
   const input = useRef<HTMLInputElement>(null);
   const full = code.length === codeLength(DEVICE_CODE);
-  const unknown = error instanceof ApiError && error.code === "unknown_code";
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -122,12 +138,12 @@ export function DeviceCodeForm({ id, label, device, texts }: FormProps) {
         onComplete={device.lookUp}
         status={status}
         next={texts.after}
-        problem={error && (unknown ? texts.unknownCode : error.message)}
+        problem={error && (unknownCode(error) ? texts.unknownCode : error.message)}
         found={found ? t("common.code.found", { name: found.name }) : undefined}
         inputRef={input}
       >
-        {full && (status === "idle" || (status === "error" && !unknown)) && (
-          <Button type="submit" size="xl" className="animate-in fade-in">
+        {device.waits && (
+          <Button type="submit" size="xl" className="min-w-40 animate-in self-center fade-in">
             {texts.next}
           </Button>
         )}

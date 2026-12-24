@@ -34,9 +34,8 @@ and inputs a read-only look. `Button loading` keeps the width and the name, show
 second press; report the outcome with a toast or an inline status, not only a colour. Badges are labels: never style them
 as buttons, never make them clickable.
 
-Focus: buttons, links, switches, checkboxes and segmented controls show a 3 px `ring` halo on `:focus-visible`
-(keyboard). Text fields (`Input`, `InputGroup`, `Textarea`, `SelectTrigger`) never get a ring or a glow: focus only
-turns the border to `foreground/40`.
+Focus: buttons, links, switches and checkboxes show a 3 px `ring` halo on `:focus-visible` (keyboard). Choices and fields never get a
+frame: a segment, tab or toggle is tinted for the keyboard, a text field or select changes its fill a little and shows the caret.
 
 ## Switch
 
@@ -66,8 +65,10 @@ under them and Paste, which becomes Clear. `CodeDisplay` shows a code to compare
 - One real field lies over drawn cells: paste, autofill and screen readers see a text field. In a test click a cell with `force: true`.
 - `status`: `checking` (a slow wave, typing is off, the focus stays), `error` (one shake, all selected; one wrong character is mended with a
   click), `success` (green from left to right, short). The line below says each state in words.
-- `onComplete` fires when the last character comes in or a whole code is pasted, not after changing one character of a full code: show a button
-  for that. A code from a link never goes by itself where the next step gives access.
+- It stands in the middle of its card or dialog, and so does a `CodeDisplay`.
+- `onComplete` fires when the last character comes in or a whole code is pasted, not after changing one character of a full code: the form sends
+  that itself after a pause. No button beside it, except for a code that waits: from a link that gives access, after a cancelled question or
+  when the server didn't answer.
 
 ## Close, clear, remove
 
