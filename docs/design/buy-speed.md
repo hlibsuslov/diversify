@@ -254,7 +254,7 @@ buy with forwarding makes about 340 urgent requests, at most that many of them t
 
 ## What is left (research, 2026-12-24)
 
-Everything here is from a simulated clock, not from real batches: the whole engine with the real drivers against a fake node
+The times here are from a simulated clock, not from real batches, and what is marked estimate was not measured at all: the whole engine with the real drivers against a fake node
 (`test/evm/buy-speed.test.ts`, `test/solana/parallel-speed.test.ts`). A real node is slower and less even.
 
 **Where an EVM buy waits.** One node that answers in 100 ms, transactions that land with the next block, one approval for the batch:
@@ -279,7 +279,7 @@ instead of 19. Not taken. **On Ethereum the wait is the block, so nothing done t
 |---|---|---|---|---|
 | 1 | Turn on `DIVERSIFY_PARALLEL_LEGS` and `DIVERSIFY_SWEEP` (built, off) | Solana, 15 buys with forwards: 74 → 38 s without a key | built and tested, small amounts first (ADR 0015) | owner |
 | 2 | A free Jupiter key, with 1 | 15 buys: 38 → 16 s | none for money | service, free (limits as documented 2026-12-22, not measured) |
-| 3 | An own Solana RPC endpoint | makes the numbers of 1 and 2 real: they ask a node for up to ~155 requests in 10 s, a public one takes 100 | none for money | service |
+| 3 | An own Solana RPC endpoint | makes the numbers of 1 and 2 real: they ask a node for up to ~155 requests in 10 s, a public one takes 100 (2026-12-22, above) | none for money | service |
 | 4 | Several EVM buys in flight, with nonces in a row | Ethereum, 4 buys: 61 s to about 25 to 30 s (estimate: the approval's block, then one for all swaps) | high: one stuck transaction holds all after it, and nonce, resend and expiry rules change | owner, an ADR |
 | 5 | One transaction per batch on EVM (option E of evm-small-buys.md) | Ethereum, any batch: about two blocks; and the least gas | high: one signature for several buys, one failure reverts all, Permit2 | owner, an ADR, a security review |
 | 6 | Remember which V3 pools exist for an hour | one of eight reads (0.1 s here), and one request less per V3 DEX and quote | low: a pool opened meanwhile is seen later | nobody; worth it for the requests more than for the time |
