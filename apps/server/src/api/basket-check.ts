@@ -73,25 +73,25 @@ const keyOf = (chain: ChainKey, token: string) => `${chain}:${token}`;
 
 /** Every token named by its address is looked at once, together, before anything else; only so many are read on their chains. */
 async function lookAhead(app: App, req: BasketCheckRequest): Promise<ReadToken> {
-  const looked = new Map<string, Promise<Token>>();
-  let reads = 0;
+  const named = new Map<string, { chain: ChainKey; token: string }>();
   for (const item of req.items) {
     const chain = chainOf(req, item);
     if (!app.chains.enabled(chain)) continue;
     for (const asked of [item.token, ...(item.alternatives ?? [])]) {
       if (asked === undefined || asked === CASH || asked === NATIVE || !app.chains.get(chain).isValidAddress(asked)) continue;
       const token = normalizeAsset(chain, asked);
-      if (looked.has(keyOf(chain, token))) continue;
-      if (!app.store.getToken(chain, token) && ++reads > MAX_CHECKED_READS)
-        throw new HttpError(
-          400,
-          "too_many_unknown",
-          `More than ${MAX_CHECKED_READS} tokens of this basket are not in the catalog`,
-          "Check fewer at a time, or have them imported first (import_token, admin scope).",
-        );
-      looked.set(keyOf(chain, token), app.catalog.look(chain, token));
+      named.set(keyOf(chain, token), { chain, token });
     }
   }
+  // Counted before the first read: a refused check asks the chains nothing.
+  if ([...named.values()].filter((t) => !app.store.getToken(t.chain, t.token)).length > MAX_CHECKED_READS)
+    throw new HttpError(
+      400,
+      "too_many_unknown",
+      `More than ${MAX_CHECKED_READS} tokens of this basket are not in the catalog`,
+      "Check fewer at a time, or have them imported first (import_token, admin scope).",
+    );
+  const looked = new Map([...named].map(([key, t]) => [key, app.catalog.look(t.chain, t.token)]));
   await Promise.allSettled(looked.values());
   return (chain, token) => looked.get(keyOf(chain, token)) ?? app.catalog.look(chain, token);
 }

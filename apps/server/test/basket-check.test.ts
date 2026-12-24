@@ -350,6 +350,7 @@ describe("a read key", () => {
     const some = (n: number) => Array.from({ length: n }, (_, i) => ({ token: addr(200 + i), chain: "ethereum" as const }));
     const refused = await post<Refused>("/api/baskets/check", { chain: "mock", amountUsd: 100, items: some(11), weights: { mode: "equal" } }, await readKey());
     expect(refused).toMatchObject({ status: 400, body: { error: "too_many_unknown" } });
+    expect(meta).not.toHaveBeenCalled();
     expect((await check({ items: some(10), weights: { mode: "equal" } })).saves).toBe(true);
     // Each is read once, whatever asks about it.
     meta.mockClear();
