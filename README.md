@@ -328,12 +328,14 @@ diversify help                           # the rest
 ```
 
 - **Names, not ids.** A strategy, basket or wallet goes by its name.
+- **A setup as a file.** `diversify export-setup`, edit it, `plan` shows the difference, `apply` makes it; repeating changes nothing.
+- **For cron.** `diversify check` says by its exit code whether anything needs attention.
 - **For scripts.** `--json`, `--pick`, `--dry-run`, `--yes`, `--wait` and fixed exit codes: 5 means accepted and still going,
   so nothing is sent twice.
 - **Rights.** Signed in, the terminal is the owner for 12 hours, and so is every program under your user. Scripts and agents get
   an API key in `DIVERSIFY_API_KEY` instead; it keeps its scope. `diversify logout` ends the session.
 
-Manual: [apps/mcp/README.md](apps/mcp/README.md#in-a-terminal-diversify). Design and exit codes:
+Manual: [apps/mcp/README.md](apps/mcp/README.md#in-a-terminal-diversify), every command: [docs/CLI.md](docs/CLI.md). Design and exit codes:
 [docs/design/cli.md](docs/design/cli.md). `pnpm cli` is another tool: maintenance of the data file on the server (backup, owner
 reset, offline stop).
 
@@ -353,6 +355,11 @@ Both limits are $500 by default, shared by all keys, and only you raise them. Th
 schedule after an `admin` or `full` key changed its basket or caps ([ADR 0009](docs/adr/0009-full-api-key-scope.md)): give those
 scopes only to an agent you trust with the strategies' money. For every key the server refuses live
 mode, moves between chains, new recipients, a strategy's destination, API keys and the vault.
+
+**One key per agent, each with its own bounds.** A key can be held to chosen strategies (those it creates join them), to its own
+daily limits under the shared ones and to an end date: in *Settings → API keys*, or `diversify create-api-key --name Bot
+--scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
+([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
 ```bash
 # Claude Code over MCP
