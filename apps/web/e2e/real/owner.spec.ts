@@ -1,5 +1,5 @@
 import type { Execution, Wallet } from "@diversify/shared";
-import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, goToSettingsPage, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
@@ -35,7 +35,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
   });
 
   await test.step("the default pricing policy of new strategies is stored on the server", async () => {
-    await goTo(page, "settings");
+    await goToSettingsPage(page, "buying");
     const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
     const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
     await expect(choose).toContainText(t("strategies.policy.ANY_TIME_DEX.name"));
