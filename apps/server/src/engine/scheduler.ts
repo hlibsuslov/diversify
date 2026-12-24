@@ -29,7 +29,21 @@ import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import type { PotNeed, WaitNote } from "./lane-waits.ts";
-import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
+import {
+  buyFee,
+  feeFloor,
+  feeOnRoute,
+  legFloor,
+  legNeeds,
+  legsFeeUsd,
+  legsWithin,
+  minBuyUsd,
+  partsFeeUsd,
+  plannedFeeRatio,
+  usdText,
+  type AssetFee,
+  type PlannedRoute,
+} from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
@@ -814,17 +828,10 @@ export class BatchScheduler {
         : "The pot is empty";
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
     const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
-    // A token the batch buys anyway takes its kept money along, in the assets the batch spends: no swap is added, the buy is only larger.
-    // Where kept money doesn't gather, only a token with a venue's minimum has such money to take along.
-    const joins = new Map<string, Set<string>>();
-    if (typeof base !== "string")
-      for (const { token } of base.legs) {
-        if (!gathers(s) && this.venueNeed(s, token) === null) continue;
-        const assets = [...base.pot.keys()].filter((asset) => !staysKept(base, token, asset));
-        if (assets.length) joins.set(token, new Set(assets));
-      }
+    const feeRatios = this.feeRatios(s);
+    const joins = typeof base === "string" ? new Map<string, Set<string>>() : this.joinedBuys(s, base);
     // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
-    const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, items, joins);
+    const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, items, joins, feeRatios);
     if (!informational) this.withinAssetLimit(s, typeof base === "string" ? null : base, ready);
     const substitutes = new Map(typeof base === "string" ? [] : (base.substitutes ?? []));
     for (const token of ready.keys()) {
@@ -967,6 +974,7 @@ export class BatchScheduler {
     items: BasketItem[],
     /** The buys of this batch the kept money can go along with: token → the coins they spend. */
     joins: ReadonlyMap<string, ReadonlySet<string>>,
+    feeRatios: ReadonlyMap<string, number>,
   ): Promise<Map<string, CreditRow[]>> {
     const out = new Map<string, CreditRow[]>();
     const gather = gathers(s);
@@ -1003,12 +1011,43 @@ export class BatchScheduler {
       const fees = await this.assetFees(s, pot.usdByAsset);
       if (typeof fees === "string") continue;
       // Worth a buy of its own: within the fee limit the mode plans with and, where kept money gathers, the minimum trade.
-      const worth = (f: AssetFee) => f.usd >= minBuyUsd(f.feeUsd, feePct) && (!gather || s.minTradeUsd === null || f.usd >= s.minTradeUsd);
+      const worth = (f: AssetFee) =>
+        f.usd >= minBuyUsd(feeOnRoute(f, feeRatios.get(bought)), feePct) && (!gather || s.minTradeUsd === null || f.usd >= s.minTradeUsd);
       const fine = new Set(fees.filter((f) => along?.has(f.asset) || worth(f)).map((f) => f.asset));
       const spend = list.filter((c) => fine.has(c.asset));
       if (spend.length) out.set(token, spend);
     }
     return out;
+  }
+
+  /**
+   * A token the batch buys anyway takes its kept money along, in the assets the batch spends: no swap is added, the buy is only larger.
+   * Where kept money doesn't gather, only a token whose buys need more than the others' (a venue's minimum), or one that may have been planned
+   * below a buy of its own (approvals are shared, a route's gas is weighed), has such money.
+   */
+  private joinedBuys(s: StrategyRow, base: PlanDraft): Map<string, Set<string>> {
+    const joins = new Map<string, Set<string>>();
+    for (const { token } of base.legs) {
+      if (!gathers(s) && !this.sharesApprovals(s) && this.venueNeed(s, token) === null) continue;
+      const assets = [...base.pot.keys()].filter((asset) => !staysKept(base, token, asset));
+      if (assets.length) joins.set(token, new Set(assets));
+    }
+    return joins;
+  }
+
+  /**
+   * Whether buys of this strategy share approvals (ChainDriver.sharesApprovals). Not a vault's, whose every swap approves inside itself, nor
+   * the buys of a shared fee budget, which is split equally over them.
+   */
+  private sharesApprovals(s: StrategyRow): boolean {
+    return this.chains.get(s.chain).sharesApprovals === true && !pooledFees(s) && this.store.getWallet(s.walletId)?.keySource !== "contract";
+  }
+
+  /** Per token, what its last quote's swap costs over a typical one: 1 or more. */
+  private feeRatios(s: StrategyRow): Map<string, number> {
+    const typical = this.sharesApprovals(s) ? this.chains.get(s.chain).typicalSwapGas : undefined;
+    if (typical === undefined) return new Map();
+    return new Map([...this.store.lastSwapRoutes(s.id, s.walletId)].map(([token, { gas }]) => [token, plannedFeeRatio(gas ?? 0, typical)]));
   }
 
   /** Whether money kept for a token can't be spent now whatever its size: a stock outside its session, or the pause after a slice (ADR 0004). Run now skips both. */
@@ -1127,6 +1166,7 @@ export class BatchScheduler {
     const credits = spend ? group.credits.filter((c) => spend.has(c.asset)) : group.credits;
     const spendFees = fees?.filter((f) => spend?.has(f.asset)) ?? null;
     const batchUsd = spendFees ? spendFees.reduce((sum, f) => sum + f.usd, 0) : usd;
+    const needsOf = this.sharedApprovals(s, basket.items, substitutes, exclude, ownerForced);
     // Catch-up off has no holdings to remember a token the floor left out: what it is owed does (real money only).
     const owes = spendFees !== null && s.catchUpBps === 0;
     let input: SplitInput = {
@@ -1136,6 +1176,7 @@ export class BatchScheduler {
       batchUsd,
       maxAssets: s.maxAssetsPerBuy,
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
+      ...needsOf(spendFees),
       owedUsd: owes ? readOwed(this.store, laneKey(s)) : null,
       // Policy "redistribute": a token set aside gets no leg and its share goes to the others. "keep": it keeps its leg, which
       // buys nothing now: its money stays in the pot, reserved for it (held below).
@@ -1222,11 +1263,7 @@ export class BatchScheduler {
     let minimums: Map<string, SliceWait>;
     let short: Set<string>;
     ({ legs, minimums, short } = holdForVenue(legs, spentNow));
-    if (!legs.length) {
-      if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
-      const reason = `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
-      return this.because(s, reason, "size", { haveUsd: batchUsd, needUsd: s.minTradeUsd });
-    }
+    if (!legs.length) return this.nothingFits(s, input);
 
     // A gas refill comes out of the batch first, and its own swap counts against the batch's fee limit. The legs are planned
     // again from what is left, each still at the floor, with the refill's fee taken from the batch's fee budget. If no leg
@@ -1249,12 +1286,13 @@ export class BatchScheduler {
         : null;
     if (refill && spendFees && batchUsd !== null) {
       const rest = spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
-      const budget = legFeeUsd > 0 ? Math.floor(((feePct / 100) * batchUsd - refill.feeUsd) / legFeeUsd + 1e-9) : undefined;
+      const budget = legFeeUsd > 0 ? legsWithin((feePct / 100) * batchUsd - refill.feeUsd, spendFees, input, buyingOf(legs)) : undefined;
       if (rest.every((f) => f.usd > 0) && (budget === undefined || budget >= 1)) {
         const refilled: SplitInput = {
           ...input,
           batchUsd: batchUsd - refill.usd,
           minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legPct)) || null,
+          ...needsOf(rest),
           ...(budget !== undefined ? { maxLegs: Math.min(budget, input.maxLegs ?? budget) } : {}),
         };
         const again = holdForVenue(splitBatch(refilled), rest);
@@ -1331,7 +1369,7 @@ export class BatchScheduler {
 
     // One swap per leg and spent asset (each within the limit by construction), and the refill's: reported with the batch.
     const keptParts = buying.flatMap((l) => (spentNow ?? []).filter((f) => short.has(sliceKey(l.token, f.asset))).map((f) => ({ l, f })));
-    const feeEstimateUsd = spendFees ? buying.length * legFeeUsd - keptParts.reduce((n, p) => n + p.f.feeUsd, 0) + refillFeeUsd : null;
+    const feeEstimateUsd = spendFees ? legsFeeUsd(buying, spendFees, input.needs) - partsFeeUsd(keptParts, input.needs) + refillFeeUsd : null;
 
     const boughtUsd =
       (batchUsd ?? 0) * (buying.reduce((n, l) => n + l.shareBps, 0) / 10_000) - keptParts.reduce((n, p) => n + (p.l.shareBps / 10_000) * p.f.usd, 0);
@@ -1372,14 +1410,58 @@ export class BatchScheduler {
     };
   }
 
+  /**
+   * The smallest leg of each token by the route its last quote showed (fees.ts legNeeds), for what a batch spends. Only where buys share
+   * approvals.
+   */
+  private sharedApprovals(
+    s: StrategyRow,
+    items: readonly BasketItem[],
+    substitutes: ReadonlyMap<string, string>,
+    exclude: ReadonlySet<string>,
+    ownerForced: boolean,
+  ): (fees: AssetFee[] | null) => Pick<SplitInput, "needs"> {
+    if (!this.sharesApprovals(s)) return () => ({});
+    const last = this.store.lastSwapRoutes(s.id, s.walletId);
+    const feeRatios = this.feeRatios(s);
+    const pinned = s.dex === "auto" ? null : s.dex;
+    const stocksWait = !ownerForced && !this.stockWindow(s).open;
+    const routes = new Map<string, PlannedRoute>();
+    for (const { token } of items) {
+      const bought = substitutes.get(token) ?? token;
+      const router = pinned ?? last.get(bought)?.router;
+      if (!router || token === CASH) continue;
+      // A leg that may buy nothing now, or only when the market opens, sends no approval for the others (nor gets one of theirs).
+      const alone = exclude.has(token) || this.sizeFloor(s, bought) !== null || (stocksWait && this.store.getToken(s.chain, bought)?.assetClass === "stock");
+      routes.set(token, { router: alone ? null : router, feeRatio: feeRatios.get(bought) ?? 1 });
+    }
+    return (fees) => (fees && routes.size > 0 ? { needs: legNeeds(fees, legFeePct(s), s.minTradeUsd ?? 0, routes) } : {});
+  }
+
+  /** Why a batch that got no leg waits. */
+  private nothingFits(s: StrategyRow, { batchUsd, minLegUsd, needs }: SplitInput): string {
+    if (batchUsd === null || minLegUsd === null) return "Nothing to buy";
+    if (batchUsd < minLegUsd) {
+      const reason = `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
+      return this.because(s, reason, "size", { haveUsd: batchUsd, needUsd: s.minTradeUsd });
+    }
+    const needUsd = Math.min(...[...(needs?.values() ?? [])].map((n) => n.alone));
+    if (!(batchUsd < needUsd) || needUsd === Number.POSITIVE_INFINITY) return "Nothing to buy";
+    const reason = `Accumulating: ${usdText(batchUsd)} in the pot, the smallest buy within the ${legFeePct(s)}% fee limit is ${usdText(needUsd)} (the route costs more gas than a typical swap)`;
+    return this.because(s, reason, "size", { haveUsd: batchUsd, needUsd, limitPct: legFeePct(s) });
+  }
+
   /** Rent each leg's token needs before the wallet can hold it (0 when it can already); null when the chain has no such rent. */
   private async accountRent(s: StrategyRow, legs: Leg[], substitutes: Map<string, string>): Promise<Map<string, bigint> | null | string> {
     const driver = this.chains.get(s.chain);
     const wallet = this.store.getWallet(s.walletId);
     if (!driver.accountSetupCost || !wallet || wallet.keySource === "contract") return null;
     const out = new Map<string, bigint>();
+    const boughtFor = (l: Leg) => substitutes.get(l.token) ?? l.token;
+    const buys = legs.filter((l) => l.token !== CASH);
     try {
-      for (const l of legs) if (l.token !== CASH) out.set(l.token, await driver.accountSetupCost(wallet.address, substitutes.get(l.token) ?? l.token));
+      const known = await driver.accountSetupCosts?.(wallet.address, buys.map(boughtFor));
+      for (const l of buys) out.set(l.token, known?.get(boughtFor(l)) ?? (await driver.accountSetupCost(wallet.address, boughtFor(l))));
     } catch (err) {
       return `Waiting for the RPC to tell which token accounts exist: ${errorMessage(err)}`;
     }
@@ -1479,14 +1561,20 @@ export class BatchScheduler {
   private async assetFees(s: StrategyRow, usdByAsset: Map<string, number>): Promise<AssetFee[] | string> {
     const driver = this.chains.get(s.chain);
     const vault = this.store.getWallet(s.walletId)?.keySource === "contract";
+    const level = s.feeLevel as FeeLevel;
     const out: AssetFee[] = [];
     try {
       for (const [asset, usd] of usdByAsset) {
         // With the send of its output where the strategy forwards it (one rule with the executor's fee check, see plannedTransfers).
-        const fee = await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault, transfers: plannedTransfers(s.destination) });
+        const fee = await buyFee(driver, level, asset, { vault, transfers: plannedTransfers(s.destination) });
         const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, fee);
         if (feeUsd === null) return `Waiting for a ${CHAINS[s.chain].nativeSymbol} price to check the fee limit`;
-        out.push({ asset, usd, feeUsd });
+        const share = (part: bigint) => (fee === 0n ? 0 : (feeUsd * Number(part)) / Number(fee));
+        const parts = this.sharesApprovals(s);
+        // Read after the whole fee, from the same reading of the fee market: no request of their own.
+        const swapUsd = parts ? share(await driver.estimateSwapFee(level)) : undefined;
+        const approvalUsd = parts && asset !== NATIVE && driver.estimateApprovalFee ? share(await driver.estimateApprovalFee(level)) : undefined;
+        out.push({ asset, usd, feeUsd, swapUsd, approvalUsd });
       }
     } catch (err) {
       this.bus.logThrottled(`fee:${s.chain}`, 600_000, "warn", "scheduler.fee", `Fee estimate failed on ${CHAINS[s.chain].name}: ${errorMessage(err)}`);

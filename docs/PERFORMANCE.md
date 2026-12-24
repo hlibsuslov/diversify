@@ -85,6 +85,11 @@ decide what arrived. Measured on a simulated node, one idle wallet with 3 token 
 a deposit found after 2.1 s instead of 19.7 s at the worst moment. The look stops for 5 minutes when the node answers 429. A coin
 that is no deposit coin, on a wallet that never held it, is found by the timer's scan as before.
 
+**Buys (2026-12-24, simulated clock).** A Solana plan reads which token accounts exist in two requests (`getMultipleAccounts`) in place of two or
+three a token, and a transaction's fee is asked for beside its simulation. 20 buys with shared forwards over production's endpoints, median of
+six timings: last buy after 31.3 s before, 28.3 s now; 338 requests answered before, 315 now; 99 refused before, 93 now. On EVM chains the same was
+measured and not taken: [design/buy-speed.md](design/buy-speed.md), "What is left".
+
 **Loops (2026-12-22).** What one loop produces wakes the next (`engine/loop.ts`): a deposit the scheduler and the lane funder, a
 batch the executor, a finished step the wallet's next one, a filled transfer the scheduler. The timers stay as the safety net. 8 buys and
 8 forwards on the simulator: over 45 s before, 3 s now. `GET /api/diagnostics/books` lists each loop with the seconds since its

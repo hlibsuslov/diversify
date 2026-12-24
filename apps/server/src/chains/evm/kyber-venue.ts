@@ -155,8 +155,8 @@ export class KyberVenue {
     const expectedOut = BigInt(route.routeSummary.amountOut);
     const pinnedOut = await against.pinnedOut;
     // No transaction for a route that would not be chosen: a quote that does not win is not a reason to ask market makers to sign.
-    const gas = route.routeSummary.gas;
-    const gasEstimate = against.gasPrice && gas && /^\d+$/.test(gas) ? BigInt(gas) * against.gasPrice : null;
+    const gas = route.routeSummary.gas && /^\d+$/.test(route.routeSummary.gas) ? BigInt(route.routeSummary.gas) : null;
+    const gasEstimate = against.gasPrice && gas !== null ? gas * against.gasPrice : null;
     const net = expectedOut - (gasEstimate === null ? 0n : feeInOut(gasEstimate, req.outPerNative));
     if (pinnedOut !== null && !beatsBy(net, pinnedOut, against.marginBps)) return null;
     const minOut = minOutFor(expectedOut, req.slippageBps);
@@ -196,6 +196,7 @@ export class KyberVenue {
       route: `${symbols[0]} → ${symbols[1]} via KyberSwap (${exchangesOf(route.routeSummary)})`,
       liquidityUsd: null,
       gasEstimate,
+      ...(gas !== null ? { swapGas: gas } : {}),
       payload,
       quotedAt: Date.now(),
     };

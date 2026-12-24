@@ -1,7 +1,53 @@
-# Small buys on Ethereum (design, awaits the owner)
+# Small buys on Ethereum (design; A and B built, C to E await the owner)
 
-Status: proposal, 2026-12-19. Issue #26. Nothing here is built. It starts from main `9ed6f66`, where #30 (approvals and nonces)
-and #32 (fee-aware planning) are merged, and covers what #26 still lists as open.
+Status: proposal of 2026-12-19 (issue #26), written against main `9ed6f66`. **Options A and B are built** (2026-12-24, "What was built"
+below); C, D and E are not, and D and E are the owner's decisions. The sections after it describe the engine of 2026-12-19.
+
+## What was built (2026-12-24)
+
+| Part | State |
+|---|---|
+| A: approval counted once | built, per router: the first leg of each router pays the approval (`legNeeds` in `engine/fees.ts`, `dropSmall` in `allocator.ts`) |
+| A: headroom of 25% | built (`PLAN_FEE_ROOM`), given up where it would cost a leg |
+| A: the route's own gas | built: what the quote tells and what the built swap is simulated at raise the fee that is checked, never lower it |
+| A: actual fee % of a batch | built: `fees` in a batch's trace, shown in the panel in place of the estimate |
+| B: a surplus is remembered | was already built by [ADR 0016](../adr/0016-auto-spends-a-thin-pot.md) for `maxAssetsPerBuy: "auto"`; with a fixed number of tokens it is forgotten on purpose |
+| The preview follows the floor and the carry-over | was already built (the preview runs the planner) |
+
+**What a plan knows of a route.** The router is not chosen until a buy is quoted, so the plan uses the last quote of each token on this
+wallet (`params.swapRoute`, `Store.lastSwapRoutes`). The gas in it is a provider's word, so a plan believes it for 6 hours and up to 4 times a typical
+swap (600k gas): at 0.1 gwei and 2% it holds a pot back until $4.68 at most, and after that a quote is asked again. Both figures are choices, not
+measurements. The executor checks the gas as quoted and simulated, without that cap. A token never quoted before is planned as before: its own approval, no headroom. So the
+first batch of a strategy is planned as it always was, and the next ones by what it showed. A strategy held to one DEX needs no history.
+
+**Same legs, less bounce.** #26's basket, legs in one deposit, before and after (`test/shared-approval.test.ts`); a property test over
+pots of $1 to $40, two baskets, four gas prices and three sets of routes finds no pot with fewer legs, and some with more:
+
+| Gas, limit | $4.40 | $10 | $25 | $50 | $100 | $500 |
+|---|---|---|---|---|---|---|
+| 0.1 gwei, 2% | 2 = 2 | 5 = 5 | 7 = 7 | 7 = 7 | 7 = 7 | 7 = 7 |
+| 0.1 gwei, 1% | 1 = 1 | 2 = 2 | 5 = 5 | 7 = 7 | 7 = 7 | 7 = 7 |
+| 1 gwei, 2% | 0 = 0 | 0 = 0 | 1 = 1 | 2 = 2 | 5 = 5 | 7 = 7 |
+| 8 gwei, 2% | 0 = 0 | 0 = 0 | 0 = 0 | 0 = 0 | 0 = 0 | 3 = 3 |
+
+At 0.1 gwei and 2% a leg that follows another one's approval needs $1.35 (the swap × 1.25) where it needed $1.44; a leg that opens a router
+needs $1.44, or $1.80 when that costs no leg.
+
+**The executor** holds each buy to `maxFeePct` itself, as before. It counts an approval only when the built transactions hold one, so
+a buy whose allowance is there is checked without it. The check runs before the build, after it, and once more before signing with the
+simulated gas.
+
+**Left as it was, on purpose or for lack of a cheap way:**
+- Shared fee budgets (`portfolio`, `hybrid`) and vaults count an approval for every buy: the budget is split equally over the buys, and a
+  vault's swaps approve inside themselves. A shared budget doesn't weigh a route's gas either.
+- Clearing a stale allowance first (`approve-reset`) is not counted, as before.
+- The Uniswap API tells no gas for its quotes; the simulation of the built swap does.
+- A swap that follows its own approval is not refused for its gas, after a restart in between either: the approval is paid by then. The next plan
+  knows the gas. A buy quoted again after its approval is still held to `maxFeePct` with a typical swap's fee and what it paid, as always.
+- A follower that needs an approval of its own (the payer is tried again later, another strategy raised what the allowance has to cover, the 30
+  minutes of a Permit2 allowance are over) and can't pay for it waits behind an open buy planned before it through the same router, up to an
+  hour in all. With none left it goes back to the pot; under `keep` that money joins the token's next buy.
+- The smallest deposit, previews' costs, the gas refill and the depth cut still count an approval per buy: they ask for a little more than needed.
 
 ## Problem, in numbers
 

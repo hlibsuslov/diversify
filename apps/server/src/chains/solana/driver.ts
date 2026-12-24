@@ -1162,15 +1162,55 @@ export class SolanaDriver implements ChainDriver {
    */
   async accountSetupCost(wallet: string, asset: string): Promise<bigint> {
     if (asset === NATIVE) return 0n;
-    const key = `${wallet}:${asset}`;
-    const hit = this.setupCostCache.get(key);
-    if (hit && (hit.cost === 0n || Date.now() - hit.at < 60_000)) return hit.cost;
+    const known = this.knownSetupCost(wallet, asset);
+    if (known !== null) return known;
     const mint = await this.fetchMint(asset);
     if (!mint) return 0n; // not a mint: the quote refuses it before any rent matters
     const [ata] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(asset), tokenProgram: mint.programId });
     const cost = (await this.readAccount(ata)) !== null ? 0n : await this.rentOf(recipientAccountSize(mint.programId));
-    this.setupCostCache.set(key, { cost, at: Date.now() });
+    this.setupCostCache.set(`${wallet}:${asset}`, { cost, at: Date.now() });
     return cost;
+  }
+
+  private knownSetupCost(wallet: string, asset: string): bigint | null {
+    const hit = this.setupCostCache.get(`${wallet}:${asset}`);
+    return hit && (hit.cost === 0n || Date.now() - hit.at < 60_000) ? hit.cost : null;
+  }
+
+  async accountSetupCosts(wallet: string, assets: readonly string[]): Promise<Map<string, bigint>> {
+    const unknown = assets.filter((a) => a !== NATIVE && this.knownSetupCost(wallet, a) === null);
+    // One alone takes as many requests either way. What isn't a mint here is asked alone below.
+    if (unknown.length > 1) {
+      const programs = (await this.readAccounts(unknown)).map((a) => a?.owner);
+      const mints = unknown.flatMap((asset, i) => {
+        const program = programs[i];
+        return program === TOKEN_PROGRAM_ADDRESS || program === TOKEN_2022_PROGRAM ? [{ asset, program }] : [];
+      });
+      const atas = await Promise.all(
+        mints.map(async (m) => (await findAssociatedTokenPda({ owner: address(wallet), mint: address(m.asset), tokenProgram: m.program }))[0]),
+      );
+      const accounts = await this.readAccounts(atas);
+      for (const [i, { asset, program }] of mints.entries()) {
+        const cost = accounts[i] ? 0n : await this.rentOf(recipientAccountSize(program));
+        this.setupCostCache.set(`${wallet}:${asset}`, { cost, at: Date.now() });
+      }
+    }
+    const out = new Map<string, bigint>();
+    for (const asset of assets) out.set(asset, await this.accountSetupCost(wallet, asset));
+    return out;
+  }
+
+  /** Which program owns each account, in the order asked; null where nothing is there. */
+  private async readAccounts(addresses: readonly string[]): Promise<({ owner: Address } | null)[]> {
+    const out: ({ owner: Address } | null)[] = [];
+    for (let i = 0; i < addresses.length; i += MULTIPLE_ACCOUNTS_MAX) {
+      const part = addresses.slice(i, i + MULTIPLE_ACCOUNTS_MAX).map((a) => address(a));
+      const { value } = await send(
+        this.rpc.getMultipleAccounts(part, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, commitment: this.commitment }),
+      );
+      out.push(...value);
+    }
+    return out;
   }
 
   private rents = new Map<number, { rent: Promise<bigint>; at: number }>();
@@ -1566,6 +1606,16 @@ export class SolanaDriver implements ChainDriver {
 
   // ── simulate / sign / broadcast / status ───────────────────────────────────
 
+  /** The network fee of a built transaction; null when its blockhash is already too old for one (the simulation's own fee is the fallback). */
+  private async messageFee(txBase64: string): Promise<bigint | null> {
+    try {
+      const messageBytes = Buffer.from(decodeWireTransaction(txBase64).messageBytes).toString("base64");
+      return (await send(this.rpc.getFeeForMessage(messageBytes as TransactionMessageBytesBase64, { commitment: "confirmed" }))).value;
+    } catch {
+      return null;
+    }
+  }
+
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
     const payload = readPayload(tx);
     if (payload.order) return this.simulateOrder(payload.txBase64, payload.order, wallet);
@@ -1584,24 +1634,18 @@ export class SolanaDriver implements ChainDriver {
         return { ok: false, error: `Safety check failed: ${err instanceof Error ? err.message : String(err)}`, fee: null, amountOut: null };
       }
     }
-    const { value } = await send(
-      this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
-        encoding: "base64",
-        sigVerify: false,
-        replaceRecentBlockhash: true,
-        commitment: "confirmed",
-      }),
-    );
-
-    let fee: bigint | null = null;
-    try {
-      const messageBytes = Buffer.from(decodeWireTransaction(payload.txBase64).messageBytes).toString("base64");
-      const response = await send(this.rpc.getFeeForMessage(messageBytes as TransactionMessageBytesBase64, { commitment: "confirmed" }));
-      fee = response.value;
-    } catch {
-      // The blockhash may already be too old for a fee quote; the simulation's own fee is the fallback.
-    }
-    fee ??= value.fee;
+    const [{ value }, messageFee] = await Promise.all([
+      send(
+        this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
+          encoding: "base64",
+          sigVerify: false,
+          replaceRecentBlockhash: true,
+          commitment: "confirmed",
+        }),
+      ),
+      this.messageFee(payload.txBase64),
+    ]);
+    const fee = messageFee ?? value.fee;
 
     let amountOut: bigint | null = null;
     if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {

@@ -1,4 +1,5 @@
 import {
+  batchFees,
   batchHealth,
   batchProgress,
   batchTiming,
@@ -195,6 +196,7 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
     legs,
     health: batchHealth([...l.executions, ...l.forwardOf.values()]),
     timing: timingOf(store, batch.id, batch.createdAt),
+    fees: batchFees(l.executions, [...l.forwardOf.values()]),
   };
 }
 

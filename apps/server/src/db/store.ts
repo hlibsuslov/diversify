@@ -1171,7 +1171,7 @@ export class Store {
   dueExecutions(statuses: ExecutionStatus[], limit = 50): ExecutionRow[] {
     return (
       this.db
-        .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
+        .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at, rowid LIMIT ?`)
         .all(...statuses, Date.now(), limit) as Row[]
     ).map(executionRow);
   }
@@ -1188,6 +1188,37 @@ export class Store {
            ORDER BY created_at`,
         )
         .all(walletId, asset, exceptId) as Row[]
+    ).map(executionRow);
+  }
+  /**
+   * The route the last quote of each token showed (SwapRoute), among the latest buys the strategy planned on this wallet, refused ones too.
+   * Its gas is left out once it is older than GAS_SEEN_FOR_MS: a pot it holds back asks for no quote that would correct it.
+   */
+  lastSwapRoutes(strategyId: string, walletId: string): Map<string, SwapRoute> {
+    const rows = this.db
+      .prepare(
+        `SELECT asset_out AS token, json_extract(params, '$.swapRoute.router') AS router, json_extract(params, '$.swapRoute.gas') AS gas, updated_at
+         FROM (SELECT rowid AS n, asset_out, params, wallet_id, created_at, updated_at FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' ORDER BY created_at DESC, n DESC LIMIT 200)
+         WHERE wallet_id = ? AND router IS NOT NULL ORDER BY created_at DESC, n DESC`,
+      )
+      .all(strategyId, walletId) as { token: string; router: string; gas: number | null; updated_at: string }[];
+    const since = new Date(Date.now() - GAS_SEEN_FOR_MS).toISOString();
+    const out = new Map<string, SwapRoute>();
+    for (const { token, router, gas, updated_at } of rows)
+      if (!out.has(token)) out.set(token, { router, ...(gas !== null && updated_at >= since ? { gas } : {}) });
+    return out;
+  }
+  /** The open buys its batch planned before this one, paid with the same asset from the same wallet, in that order. */
+  openBuysAhead(e: ExecutionRow): ExecutionRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM executions WHERE batch_id = ? AND wallet_id = ? AND lower(asset_in) = lower(?) AND kind = 'auto_buy'
+             AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')
+             AND (created_at, rowid) < (SELECT created_at, rowid FROM executions WHERE id = ?)
+           ORDER BY created_at, rowid`,
+        )
+        .all(e.batchId, e.walletId, e.assetIn, e.id) as Row[]
     ).map(executionRow);
   }
   /** What an earlier request with this idempotency key queued for the wallet (kind `close_accounts`), oldest first. */
@@ -1933,6 +1964,15 @@ export function publicExecution(e: ExecutionRow): Execution {
     retry: retryStateOf(e.status, params, nextAttemptAt),
   };
 }
+
+/** What a buy's last quote said of its swap (params.swapRoute): who spends the input token, and the gas it uses (EVM). */
+export interface SwapRoute {
+  router: string;
+  gas?: number;
+}
+/** How long a plan believes the gas a route was seen to use: routes change by the hour, and a fresh quote corrects it. */
+export const GAS_SEEN_FOR_MS = 6 * 3_600_000;
+export const swapRouteOf = (params: Record<string, unknown>): SwapRoute | null => (params.swapRoute as SwapRoute | undefined) ?? null;
 
 /** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
 export interface MarketRetry {

@@ -9,12 +9,24 @@ executor lets through unless fees rose since.
 
 | Part | Where it comes from |
 |---|---|
-| swap | `estimateSwapFee(level)`. Solana: a real Jupiter `/swap` build at the level's priority (base fee per signature plus priority), cached 30 s, a stale value for up to 30 min when Jupiter is slow, never a guess. EVM: typical swap gas × the current gas price. |
-| approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. |
+| swap | `estimateSwapFee(level)`. Solana: a real Jupiter `/swap` build at the level's priority (base fee per signature plus priority), cached 30 s, a stale value for up to 30 min when Jupiter is slow, never a guess. EVM: typical swap gas × the current gas price; more when the quote, or the simulation of the built swap, says the swap uses more. Less never lowers it. |
+| approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. Once per router in a batch, see below. |
 | delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units). EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
 
 `plannedTransfers(destination)`: a forward pays one send; a direct buy whose policy may fall back to forwarding is counted with it;
 direct-or-defer never sends; hold never sends.
+
+### On EVM chains: one approval for the buys of a batch, and room for a rising fee (2026-12-24)
+
+The first buy through a router approves what all open buys of the wallet need, so the others pay their swap only. The plan (`legNeeds`)
+counts it that way for every token whose router its last quote showed; a token never quoted yet is planned with an approval of its own.
+The plan also leaves room for the fee to rise by 25% (`PLAN_FEE_ROOM`) before a buy runs, except where that would cost a leg. The gas of a
+route counts for 6 hours and up to 4 typical swaps in a plan. This only makes a plan stricter: the executor holds each buy to `maxFeePct`
+itself, and counts an approval exactly when the buy sends one. Not for shared fee budgets and vaults. Numbers and what is left:
+[design/evm-small-buys.md](design/evm-small-buys.md).
+
+What a batch really paid is in its trace (`fees`: approvals, failed tries, the gas refill and forwards included, against what was bought), once
+its buys confirmed; nothing is shown while a fee that was paid has no known value.
 
 Not fees, and kept apart:
 

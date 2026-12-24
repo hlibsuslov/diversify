@@ -77,6 +77,18 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   trades to real ones ([UPGRADING](UPGRADING.md)). Assets without a price are named with the value.
 - `preview_next_split` takes a `basket` that is not saved yet. Agents are told to ask before editing a basket an enabled strategy buys.
 
+### Changed (buys)
+
+- Ethereum and BNB Smart Chain: a batch counts one approval per router instead of one per buy, so a small pot is planned closer to what it
+  really costs, and it leaves room for the network fee to rise by 25% before a buy runs. Fewer buys go back to the pot; none pays more than its
+  fee limit ([FEES](docs/FEES.md)).
+- The fee check counts the gas a swap really needs when that is more than a typical swap's.
+- A finished batch shows the network fees it paid and their share of what it bought, in place of the estimate (`fees` in
+  `GET /api/activity/trace/:id`).
+- Ethereum and BNB Smart Chain: a buy that counts on another one's approval waits while that one is tried again, instead of going back to the pot.
+- Buys side by side: an approval that looked expired and landed after all leads to a new quote, so two buys can't count on the same money.
+- Solana: a batch asks the network which token accounts exist in two requests instead of two or three per token.
+
 ### Fixed (prices)
 
 - A false DEX price no longer reaches the portfolio, profit, weights, the split of the next batch, limits, routes or charts. $0.82 of TSLAB was

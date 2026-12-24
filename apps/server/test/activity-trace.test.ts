@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  batchFees,
   legDelivery,
   NATIVE,
   StepTiming,
@@ -184,6 +185,10 @@ describe("activity trace: deposit → batch → buys → forwards", () => {
     }
     expect(t.legs.find((l) => l.execution.assetOut === mBTC)!.priceUsd).toBeCloseTo(97_000, -3);
     expect(t.health).toBe("completed");
+    // What the batch paid: two approvals and swaps, and both transfers, against the $100 it bought.
+    const paid = [...buyLegs.map((l) => l.execution), ...forwards].reduce((n, e) => n + e.feeUsd!, 0);
+    expect(paid).toBeGreaterThan(0);
+    expect(t.fees).toEqual({ paidUsd: expect.closeTo(paid, 9), boughtUsd: expect.closeTo(100, 1), pct: expect.closeTo(paid, 2) });
 
     // The same story from the batch, from a buy, and from a forward.
     expect(await trace(t.batch.id)).toEqual(t);
@@ -505,6 +510,32 @@ describe("activity feed", () => {
     expect(waiting.items.map((i) => i.kind)).toEqual(["deposit"]);
     await deposit(w.id, mUSD, usd(20));
     expect((await feed(`?strategyId=${s.id}`)).items.map((i) => i.kind)).toEqual(["batch"]);
+  });
+});
+
+describe("batchFees", () => {
+  const e = (kind: Execution["kind"], status: Execution["status"], feeUsd: number | null, usdValue: number | null) => ({ kind, status, feeUsd, usdValue });
+
+  it("counts what a refill and a failed try cost, and only what was bought", () => {
+    const all = [
+      e("gas_topup", "confirmed", 0.02, 5),
+      e("auto_buy", "confirmed", 0.03, 10),
+      e("auto_buy", "failed", 0.01, 10),
+      e("auto_buy", "skipped", null, 10),
+    ];
+    expect(batchFees(all, [{ feeUsd: 0.04 }, { feeUsd: null }])).toEqual({ paidUsd: expect.closeTo(0.1, 9), boughtUsd: 10, pct: expect.closeTo(1, 9) });
+  });
+  it("says nothing before a buy confirmed, nor when a confirmed one has no known fee (paper)", () => {
+    expect(batchFees([e("auto_buy", "submitted", null, 10)], [])).toBeNull();
+    expect(batchFees([e("auto_buy", "confirmed", 0.03, 10), e("auto_buy", "confirmed", null, 10)], [])).toBeNull();
+  });
+  it("says nothing while any row paid a fee whose value isn't known: a refused buy's approval, a refill, a forward", () => {
+    const paid = { ...e("auto_buy", "skipped", null, 10), feeNative: "63000000000000" };
+    const bought = e("auto_buy", "confirmed", 0.03, 10);
+    expect(batchFees([bought, paid], [])).toBeNull();
+    expect(batchFees([bought, { ...paid, kind: "gas_topup" }], [])).toBeNull();
+    expect(batchFees([bought], [{ feeUsd: null, feeNative: "5000" }])).toBeNull();
+    expect(batchFees([bought, { ...paid, feeUsd: 0.01 }, { ...paid, feeNative: "0" }], [{ feeUsd: null, feeNative: null }])?.paidUsd).toBeCloseTo(0.04, 9);
   });
 });
 

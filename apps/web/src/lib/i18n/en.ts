@@ -4095,6 +4095,7 @@ export const en = {
         gas: "includes a gas top-up",
         cash: "{amount} kept in stablecoins",
         fee: "estimated fee {amount}",
+        feePaid: "fees {amount} ({pct})",
         stablecoins: "Stablecoins",
         test: "paper test",
       },

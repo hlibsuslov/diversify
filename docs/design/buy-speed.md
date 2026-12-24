@@ -2,7 +2,8 @@
 
 Status: proposal, 2026-12-18; step 1 (options 0 and 1) built 2026-12-19, see "Reading the measurement"; fewer requests and a sooner
 look at a sent transaction built 2026-12-22, see "What one buy asks Jupiter". Option 2 and
-the parallel buys of option 4 built 2026-12-22, off until the owner turns them on: "Parallel buys and shared forwards". Option 3 is not built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
+the parallel buys of option 4 built 2026-12-22, off until the owner turns them on: "Parallel buys and shared forwards". Option 3 is not built.
+What is left, ranked: "What is left (research, 2026-12-24)". Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
 
 ## Problem, in numbers
 
@@ -250,3 +251,41 @@ second; helius.dev/docs/billing/rate-limits, 2026-12-23):
 On a simulated clock: an idle engine with three wallets sends the own one 0 requests an hour (about 3,600 go to the public ones);
 150 urgent requests after a rate limit take 2.8 s (16.4 s before the spill to public nodes), `test/solana/own-rpc.test.ts`. A 20-token
 buy with forwarding makes about 340 urgent requests, at most that many of them to the own one.
+
+## What is left (research, 2026-12-24)
+
+The times here are from a simulated clock, not from real batches, and what is marked estimate was not measured at all: the whole engine with the real drivers against a fake node
+(`test/evm/buy-speed.test.ts`, `test/solana/parallel-speed.test.ts`). A real node is slower and less even.
+
+**Where an EVM buy waits.** One node that answers in 100 ms, transactions that land with the next block, one approval for the batch:
+
+| | batch | a buy | before it is sent | until it is confirmed | requests |
+|---|---|---|---|---|---|
+| 4 buys on Ethereum | 60.6 s | 12.1 s | 0.9 s | 11.2 s | 191 |
+| 4 buys on BNB Smart Chain | 8.1 s | 2.4 s | 0.9 s | 1.5 s | 101 |
+| 15 buys on BNB Smart Chain | 24.5 s | 1.6 s | 0.9 s | 0.7 s | 337 |
+
+Before a buy is sent, eight reads follow one another, and nearly each needs the one before: balances, pools, quotes, impact, allowance,
+simulation, its gas, nonce and gas for the signature. The only pair that doesn't is the simulation and its gas. Asked at once they took 15 buys
+on BNB Smart Chain from 24.5 to 24.3 s, because a buy then waits for its block a little longer, and gave the node 23 requests in its busiest second
+instead of 19. Not taken. **On Ethereum the wait is the block, so nothing done to the reads makes a batch faster.**
+
+**On Solana** the plan read two or three accounts per token one after another, and a transaction's fee after its simulation: changed, see
+`docs/PERFORMANCE.md`. The prices, balances and quotes of a buy were already read together where they don't depend on each other.
+
+**Ranked, gain against risk.** "Owner": needs the owner's decision first. "Service": needs a key or an endpoint of the owner's.
+
+| # | What | Expected gain | Risk | Needs |
+|---|---|---|---|---|
+| 1 | Turn on `DIVERSIFY_PARALLEL_LEGS` and `DIVERSIFY_SWEEP` (built, off) | Solana, 15 buys with forwards: 74 → 38 s without a key | built and tested, small amounts first (ADR 0015) | owner |
+| 2 | A free Jupiter key, with 1 | 15 buys: 38 → 16 s | none for money | service, free (limits as documented 2026-12-22, not measured) |
+| 3 | An own Solana RPC endpoint | makes the numbers of 1 and 2 real: they ask a node for up to ~155 requests in 10 s, a public one takes 100 (2026-12-22, above) | none for money | service |
+| 4 | Several EVM buys in flight, with nonces in a row | Ethereum, 4 buys: 61 s to about 25 to 30 s (estimate: the approval's block, then one for all swaps) | high: one stuck transaction holds all after it, and nonce, resend and expiry rules change | owner, an ADR |
+| 5 | One transaction per batch on EVM (option E of evm-small-buys.md) | Ethereum, any batch: about two blocks; and the least gas | high: one signature for several buys, one failure reverts all, Permit2 | owner, an ADR, a security review |
+| 6 | Remember which V3 pools exist for an hour | one of eight reads (0.1 s here), and one request less per V3 DEX and quote | low: a pool opened meanwhile is seen later | nobody; worth it for the requests more than for the time |
+| 7 | On Ethereum look at a sent transaction once a block instead of every 1.5 s | no time; most of the 191 requests above are these looks (three each) | low, but it is the code that decides "expired" | nobody; on its own, with its own tests |
+| 8 | A subscription (WebSocket) for a landed transaction instead of asking | up to half a second a buy on Solana, about a second on Ethereum (estimate) | medium: a second path beside the polling, which has to stay | service: public nodes that offer it reliably were not looked for |
+| 9 | Solana bundles, or several buys in one transaction | the confirmations of the extra buys, which 1 already runs side by side | high, a third party and a tip | not recommended (option 3) |
+
+Ordered by what to do: 1 with 2 and 3 are switches and keys and bring the most. 4 and 5 are the only ones that make Ethereum faster, and both
+change money rules. 5 saves gas as well, so it is the one to design if either.

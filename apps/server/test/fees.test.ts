@@ -23,6 +23,15 @@ describe("buyFee", () => {
     expect(await buyFee(driver(false), "economy", "0xtoken", { vault: false })).toBe(100n);
   });
 
+  it("weighs a swap seen to use more gas than a typical one, and never less for one that used less", async () => {
+    const evm = { ...driver(true), typicalSwapGas: 150_000n } as ChainDriver;
+    const fee = (gas: bigint, d = evm) => buyFee(d, "economy", "0xtoken", { vault: false, gas });
+    expect(await fee(300_000n)).toBe(220n);
+    expect(await fee(100_000n)).toBe(120n);
+    // A chain that doesn't say what a typical swap uses.
+    expect(await fee(300_000n, driver(true))).toBe(120n);
+  });
+
   it("counts a send of the output at the price of a swap where the chain can't price a transfer, and about 2.1 times all of it through a vault", async () => {
     expect(await buyFee(driver(true), "economy", "0xtoken", { vault: false, transfers: 1 })).toBe(220n);
     expect(await buyFee(driver(true), "economy", "0xtoken", { vault: true })).toBe(252n);
