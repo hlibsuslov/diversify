@@ -72,8 +72,9 @@ diversify update-basket --basket-id BASKET_ID --items @items.json --dry-run
 1. It is always created switched off. Leave the wallet out: the engine gives it one of its own. An error \`no_seed\` means there is no recovery
    phrase to make wallets from: only the owner can create it (\`diversify create-seed-phrase\`), so ask. Do not put the strategy on a wallet
    another one uses: both would spend every deposit there. \`--max-assets-per-buy\` is 1 by default; "all" buys the whole basket every time.
+   The schedule can name weekdays, times and a time zone; the answer lists the next times (\`state.nextRuns\`): show them to the owner.
 
-diversify create-strategy --name "Weekly core" --percent-bps 10000 --max-assets-per-buy all --allocation '{"mode":"basket","basketId":"BASKET_ID"}' --schedule '{"mode":"interval","every":"week"}'
+diversify create-strategy --name "Weekly core" --percent-bps 10000 --max-assets-per-buy all --allocation '{"mode":"basket","basketId":"BASKET_ID"}' --schedule '{"mode":"calendar","every":"week","weekdays":[1],"times":["09:00"],"timeZone":"Europe/Kyiv"}'
 
 2. Check it before anybody switches it on: what blocks it, the smallest deposit that works, where to send money.
 

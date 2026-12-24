@@ -17,7 +17,7 @@ import {
   defaultTriggerAssets,
   normalizeAsset,
 } from "@diversify/shared";
-import { basketLine, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
+import { basketLine, nextRunsText, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
 import type { DiversifyClient } from "./client.ts";
 import {
   ADDS,
@@ -66,7 +66,7 @@ const STRATEGY_DOCS: Record<string, string> = {
   executionMode:
     'How eagerly the strategy spends: "instant" (buys what is buyable now within its limits: what strategies made before this setting do), "adaptive" (buys the legs worth their network fee; with a number of tokens or "all" it accumulates the rest per token, with "auto" the money buys as many tokens as it is worth and the others go first next time; the default for a new strategy) or "economy" (like adaptive, but a leg is bought only once its fee is within half of maxFeePct). Leave it out when updating to keep the current mode.',
   schedule:
-    'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
+    'When the pot is spent (never how much of it, nor at what price): {"mode":"per_deposit"} (default) | {"mode":"threshold","minBatchUsd":N} | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6}, one time in UTC | {"mode":"calendar","every":"day"|"week"|"month","times":["HH:MM",...],"timeZone":"Europe/Kyiv"} with "weekdays":[0-6] (0 = Sunday) for week or "monthDays":[1-31] for month, and "everyN" with "anchorDate" for every Nth day or week. Example, every other Monday and Thursday at 9 in Kyiv: {"mode":"calendar","every":"week","weekdays":[1,4],"everyN":2,"anchorDate":"2027-01-04","times":["09:00"],"timeZone":"Europe/Kyiv"}. The answer gives the next times (state.nextRuns): show them to the human. Counted from the last buy: a time already past since then makes the pot buy at once.',
   minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
   maxFeePct:
     "No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2). A pot smaller than that smallest buy keeps accumulating and waitingReason gives the numbers; a buy whose fee rose above the limit after planning goes back to the pot.",
@@ -235,7 +235,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, [])}`
+            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, [])}${nextRunsText(strategy.data)}`
             : "Strategy created disabled.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
@@ -261,7 +261,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}`
+            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}${nextRunsText(strategy.data)}`
             : "Strategy updated.",
           data: { strategy: strategy.success ? strategy.data : result },
         };

@@ -309,7 +309,7 @@ function readTools(): Tool[] {
     defineTool({
       name: "get_strategy",
       title: "Strategy details",
-      description: "One strategy in full, including its live state: pot contents, next scheduled run, last batch and the reason it is waiting, if it is.",
+      description: "One strategy in full, with its live state: pot, next run and the times after it (nextRuns), last batch and the reason it waits, if any.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
