@@ -529,6 +529,14 @@ describe("batchFees", () => {
     expect(batchFees([e("auto_buy", "submitted", null, 10)], [])).toBeNull();
     expect(batchFees([e("auto_buy", "confirmed", 0.03, 10), e("auto_buy", "confirmed", null, 10)], [])).toBeNull();
   });
+  it("says nothing while any row paid a fee whose value isn't known: a refused buy's approval, a refill, a forward", () => {
+    const paid = { ...e("auto_buy", "skipped", null, 10), feeNative: "63000000000000" };
+    const bought = e("auto_buy", "confirmed", 0.03, 10);
+    expect(batchFees([bought, paid], [])).toBeNull();
+    expect(batchFees([bought, { ...paid, kind: "gas_topup" }], [])).toBeNull();
+    expect(batchFees([bought], [{ feeUsd: null, feeNative: "5000" }])).toBeNull();
+    expect(batchFees([bought, { ...paid, feeUsd: 0.01 }, { ...paid, feeNative: "0" }], [{ feeUsd: null, feeNative: null }])?.paidUsd).toBeCloseTo(0.04, 9);
+  });
 });
 
 describe("legDelivery before a buy is quoted", () => {

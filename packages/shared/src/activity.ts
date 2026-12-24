@@ -294,11 +294,14 @@ export function legDelivery(
   return { ...base, state: "waiting", reason: null };
 }
 
+type PaidFee = Pick<Execution, "feeUsd"> & Partial<Pick<Execution, "feeNative">>;
 /** See BatchFees; `forwards`: the transfers that followed the batch's buys. */
 export function batchFees(
-  executions: readonly Pick<Execution, "kind" | "status" | "feeUsd" | "usdValue">[],
-  forwards: readonly Pick<Execution, "feeUsd">[],
+  executions: readonly (Pick<Execution, "kind" | "status" | "feeUsd" | "usdValue"> & PaidFee)[],
+  forwards: readonly PaidFee[],
 ): BatchFees | null {
+  // A fee that was paid and isn't valued is not counted as nothing.
+  if ([...executions, ...forwards].some((e) => e.feeUsd === null && BigInt(e.feeNative ?? "0") > 0n)) return null;
   const buys = executions.filter((e) => e.kind === "auto_buy" && e.status === "confirmed");
   if (buys.length === 0 || buys.some((e) => e.feeUsd === null || e.usdValue === null)) return null;
   const paidUsd = [...executions, ...forwards].reduce((n, e) => n + (e.feeUsd ?? 0), 0);
