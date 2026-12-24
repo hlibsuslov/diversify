@@ -14,6 +14,10 @@ export interface GlobalFlags {
   full: boolean;
   /** Follow what the command started until it is over. */
   wait: boolean;
+  /** A list as a table for a spreadsheet. */
+  csv: boolean;
+  /** Only the ids of a list, a line each. */
+  ids: boolean;
   /** How long to follow it, as typed. */
   timeout: string | null;
   /** Only these fields of the result, as JSON. */
@@ -31,6 +35,8 @@ const GLOBALS: Record<string, Exclude<keyof GlobalFlags, "out" | "timeout" | "pi
   "-h": "help",
   "--full": "full",
   "--wait": "wait",
+  "--csv": "csv",
+  "--ids": "ids",
 };
 export const GLOBAL_OPTIONS = [...Object.keys(GLOBALS), "--out", "--pick", "--timeout"];
 
@@ -42,6 +48,8 @@ export const noFlags = (): GlobalFlags => ({
   help: false,
   full: false,
   wait: false,
+  csv: false,
+  ids: false,
   timeout: null,
   pick: null,
   out: null,

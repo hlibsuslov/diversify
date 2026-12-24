@@ -7,6 +7,7 @@ import { ToolError } from "../toolkit.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { apply, APPLY_HELP } from "./apply.ts";
 import { checkArgs, fieldsOf, GLOBAL_OPTIONS, parseArgs, type ArgSources, type GlobalFlags } from "./args.ts";
+import { checkCommand } from "./check.ts";
 import { answerShell, completionScript, COMPLETION_HELP } from "./completion.ts";
 import { forgetCredential, resolveCredentials, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
@@ -21,6 +22,7 @@ import { gravity, phraseFor } from "./consent.ts";
 import { targetOf } from "./live.ts";
 import { pick, pickPaths } from "./output.ts";
 import { writeText } from "./preview.ts";
+import { checkRows, csvText, idsText, leftOut, type RowForm } from "./rows.ts";
 import { fileWords, outWords, setupCommands } from "./setup-commands.ts";
 import { cannotWait, exitOf, followLive, idsIn, parseDuration, startedBy, targetFor, wellFor, WATCH_HELP, watchLines, watchOptions } from "./watch.ts";
 import { changeLines, type LiveItem } from "./live.ts";
@@ -75,7 +77,7 @@ The sign-in is kept in a file only you can read (~/.config/diversify). diversify
 const OWN_COMMANDS = ["login", "logout", "status", "watch", "apply", "guide", "help", "commands", "completion", "version"];
 const OWN_HELP: Record<string, string> = { login: LOGIN_HELP, watch: WATCH_HELP, apply: APPLY_HELP, completion: COMPLETION_HELP };
 
-export const allCommands = (): Command[] => [...createTools(), ...setupCommands(), ...ownerCommands(), apiCommand()];
+export const allCommands = (): Command[] => [...createTools(), checkCommand(), ...setupCommands(), ...ownerCommands(), apiCommand()];
 
 /** An engine nobody trusts yet may answer anything: its words keep their lines and nothing else. */
 const plainLines = (text: string): string => text.replace(/[^\P{C}\n]/gu, " ");
@@ -295,6 +297,16 @@ function personAt(
   };
 }
 
+const rowForm = (flags: GlobalFlags): RowForm | null => (flags.csv ? "csv" : flags.ids ? "ids" : null);
+/** The forms of an answer that go together, and with this command. */
+function checkForm(tool: Command, flags: GlobalFlags): void {
+  const form = rowForm(flags);
+  if (form === null) return;
+  const other = (["ids", "json"] as const).find((f) => f !== form && flags[f]) ?? (form === "ids" && flags.pick !== null ? "pick" : null);
+  if (other) throw usageError(`Choose one: --${form} or --${other}.`);
+  checkRows(tool.name, form);
+}
+
 /** The answer where it was asked for: a file, or stdout as JSON or text. */
 async function deliver(
   io: CliIo,
@@ -306,6 +318,7 @@ async function deliver(
   file: NewFile | null,
 ): Promise<void> {
   let answer: unknown = data;
+  const rows = rowForm(flags);
   if (flags.pick !== null)
     try {
       answer = pick(data, flags.pick);
@@ -315,11 +328,23 @@ async function deliver(
       const { message, info } = asCliError(error);
       io.err(`Done, not to be repeated. ${message}${info.nextAction ? ` ${info.nextAction}` : ""}\nThe whole answer:\n`);
     }
+  const text = rows === "csv" ? csvText(tool.name, answer) : rows === "ids" ? idsText(tool.name, data) : null;
+  const left = rows === null ? 0 : leftOut(tool.name, data ?? {});
+  if (left > 0) io.err(`diversify: ${left} more are not in this answer (--limit, --offset).\n`);
   if (file) {
-    file.save(`${jsonText(answer, 2)}\n`);
+    file.save(text ?? `${jsonText(answer, 2)}\n`);
     io.err(`Saved to ${safeText(flags.out!, 300)}\n`);
-  } else if (flags.json || flags.pick !== null) printJson(io, answer);
+  } else if (text !== null) io.out(text);
+  else if (flags.json || flags.pick !== null) printJson(io, answer);
   else io.out(`${await humanText(io, tool, result, c)}\n`);
+}
+
+/** Whether what the command starts is followed, and for how long. */
+function waitAsked(tool: Command, args: Record<string, unknown>, flags: GlobalFlags): { waits: "before" | "after" | null; timeout: number } {
+  const waits = flags.wait ? startedBy(tool, args) : null;
+  if (flags.wait && !waits) throw cannotWait(commandOf(tool.name));
+  if (flags.timeout !== null && !flags.wait) throw usageError("--timeout goes with --wait.");
+  return { waits, timeout: flags.timeout === null ? 600_000 : parseDuration(flags.timeout, "--timeout") };
 }
 
 async function runTool(tool: Command, words: readonly string[], io: CliIo, onJson: () => void, preset: Record<string, unknown> = {}): Promise<number> {
@@ -336,16 +361,14 @@ async function runTool(tool: Command, words: readonly string[], io: CliIo, onJso
     return EXIT.ok;
   }
   if (flags.full) throw usageError("--full goes with help.");
+  checkForm(tool, flags);
   if (flags.dryRun && tool.annotations.readOnlyHint) throw usageError("--dry-run is for commands that change something; this one only reads.");
   let found: Credentials | null = null;
   // Warned of once, however often it is asked for.
   const credentials = () => (found ??= credentialsOf(io));
   const names = await resolveNames(tool, args, () => createClient(credentials(), io.fetch));
   prepareArgs(tool, args);
-  const waits = flags.wait ? startedBy(tool, args) : null;
-  if (flags.wait && !waits) throw cannotWait(commandOf(tool.name));
-  if (flags.timeout !== null && !flags.wait) throw usageError("--timeout goes with --wait.");
-  const timeout = flags.timeout === null ? 600_000 : parseDuration(flags.timeout, "--timeout");
+  const { waits, timeout } = waitAsked(tool, args, flags);
   if (flags.pick !== null) {
     onJson();
     pickPaths(flags.pick);

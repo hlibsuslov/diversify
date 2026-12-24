@@ -337,7 +337,14 @@ const reportOf = (plan: Planned, outcomes: readonly Outcome[], finished: boolean
 });
 
 function refuseFlags(flags: ParsedArgs["flags"]): void {
-  const wrong = [flags.wait && "--wait", flags.timeout !== null && "--timeout", flags.pick !== null && "--pick", flags.out !== null && "--out"].find(Boolean);
+  const wrong = [
+    flags.wait && "--wait",
+    flags.csv && "--csv",
+    flags.ids && "--ids",
+    flags.timeout !== null && "--timeout",
+    flags.pick !== null && "--pick",
+    flags.out !== null && "--out",
+  ].find(Boolean);
   if (wrong) throw usageError(`${wrong} is not for apply.`, "diversify apply --help");
 }
 

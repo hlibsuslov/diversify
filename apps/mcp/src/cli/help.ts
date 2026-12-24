@@ -48,6 +48,7 @@ export const mainHelp = (count: number): string => `diversify: your engine from 
 Options for every command:
   --json        the full result as JSON on stdout
   --pick A,B.C  only these fields of the result, as JSON
+  --csv, --ids  a list as a table for a spreadsheet, or only its ids
   --wait        follow the buy or the send the command starts to its end (--timeout 10m)
   --out FILE    save the result as JSON to a new file only you can read
   --args JSON   all arguments as one JSON object (or @file, or - for stdin)

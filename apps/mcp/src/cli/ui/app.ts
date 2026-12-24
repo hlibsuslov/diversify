@@ -53,6 +53,12 @@ const clock = (ms: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/** What makes sense only in a line of a script. */
+function refuseHere(flags: GlobalFlags): void {
+  if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
+  if (flags.csv || flags.ids) throw usageError("--csv and --ids are for the shell: diversify strategies --csv > strategies.csv");
+}
+
 const HISTORY = "history.json";
 const MOST_HISTORY = 500;
 
@@ -872,7 +878,7 @@ class App {
     const { args, names, detail } = await complete(this.#asker, command, typed);
     prepareArgs(command, args);
     // What starts something is followed here in any case.
-    if (flags.timeout !== null) throw usageError("--timeout is for scripts: here Esc leaves the live screen.");
+    refuseHere(flags);
     if ((this.#plan || flags.dryRun) && !command.annotations.readOnlyHint) {
       const write = await this.#busy("Working out what would be sent", (f) => previewOf(command, args, createClient(this.#credentials, f)));
       this.#answer(t.warn, `${command.title}: not sent`, wrap(write ? writeText(write) : "Nothing would be sent.", this.#room));
