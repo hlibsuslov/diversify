@@ -91,6 +91,38 @@ function topUpOf(app: App, s: StrategyRow, chain: ChainKey, walletId: string, no
   return null;
 }
 
+type InTransit = ReturnType<App["store"]["inTransitCredits"]>;
+
+/** Owed to a lane: credits on other lanes' wallets reserved for it, per source chain and coin. */
+async function owedToLane(app: App, s: StrategyRow, chain: ChainKey, credits: ReturnType<App["store"]["openCredits"]>): Promise<LaneOwed[]> {
+  const owed = new Map<string, LaneOwed>();
+  for (const c of credits) {
+    if (c.reservedForLane !== chain) continue;
+    const from = chainOf(app, c.walletId, s);
+    const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(from, k) === c.asset);
+    const v = await app.prices.valueUsd(from, c.asset, BigInt(c.amount)).catch(() => null);
+    if (!coin || v === null) continue;
+    const k = `${from}:${coin}`;
+    owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
+  }
+  return [...owed.values()];
+}
+
+/** Money for a lane that a proposal set aside, waiting for the owner. */
+function approvalRow(app: App, s: StrategyRow, chain: ChainKey, waiting: number, proposed: InTransit): StrategyState["lanes"][number]["owed"][number] {
+  const first = proposed.find((c) => c.toChain === chain);
+  const from = first ? chainOf(app, first.walletId, s) : chain;
+  const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
+  return {
+    from: { chain: from, coin },
+    toChain: chain,
+    usd: waiting,
+    minTransferUsd: waiting,
+    reason: "Waits for your approval of its first move",
+    wait: waitRecord("approval", { haveUsd: waiting }),
+  };
+}
+
 /**
  * Per lane: what the lane can spend (its wallet's credits not owed elsewhere, priced on its chain) and what is owed to it from
  * deposits that landed on another chain, each with the amount it would take to move at the owner's limit (the cheapest known
@@ -119,19 +151,9 @@ export async function laneStates(app: App, s: StrategyRow, chains: ChainKey[]): 
     const usd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === null));
     const cashUsd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === CASH));
     const inTransitUsd = await sum(moving.filter((c) => c.toChain === chain));
-    // Owed to this lane: credits on other lanes' wallets reserved for it, per source chain and coin.
-    const owed = new Map<string, LaneOwed>();
-    for (const c of credits) {
-      if (c.reservedForLane !== chain) continue;
-      const from = chainOf(app, c.walletId, s);
-      const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(from, k) === c.asset);
-      const v = await app.prices.valueUsd(from, c.asset, BigInt(c.amount)).catch(() => null);
-      if (!coin || v === null) continue;
-      const k = `${from}:${coin}`;
-      owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
-    }
+    const owed = await owedToLane(app, s, chain, credits);
     const maxFeePct = settings.crossChain.maxBridgeFeePct;
-    const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
+    const plan = planOwed(owed, routes, maxFeePct, undefined, false);
     const view = lane ? laneView(s, lane) : null;
     // Why each row waits is the funder's own answer (engine/lane-waits.ts); real money's where test money is owed the same way.
     const noteOf = (from: LaneOwed["from"]): WaitNote | null => {
@@ -156,23 +178,7 @@ export async function laneStates(app: App, s: StrategyRow, chains: ChainKey[]): 
       inTransitUsd,
       potWait: !view || potEmpty ? null : s.lifecycle !== "active" ? waitRecord("paused", { haveUsd: usd }) : (potNote?.wait ?? null),
       owed: [
-        ...(waiting
-          ? (() => {
-              const first = proposed.find((c) => c.toChain === chain);
-              const from = first ? chainOf(app, first.walletId, s) : chain;
-              const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
-              return [
-                {
-                  from: { chain: from, coin },
-                  toChain: chain,
-                  usd: waiting,
-                  minTransferUsd: waiting,
-                  reason: "Waits for your approval of its first move",
-                  wait: waitRecord("approval", { haveUsd: waiting }),
-                },
-              ];
-            })()
-          : []),
+        ...(waiting ? [approvalRow(app, s, chain, waiting, proposed)] : []),
         ...plan.waits.map((w) => ({ ...w, ...rowNote(w.from) })),
         ...plan.transfers.map((t) => ({
           from: t.from,
