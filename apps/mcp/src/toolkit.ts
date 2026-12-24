@@ -377,7 +377,14 @@ export async function payAmount(
     return amount;
   }
   const chain = await chainOf();
-  return toBaseUnits({ amount }, (await resolveAssets([{ chain, asset }]))(chain, asset), asset);
+  const info = (await resolveAssets([{ chain, asset }]))(chain, asset);
+  // The lookup doesn't say why it found nothing, so neither does this.
+  if (!info)
+    throw new ToolError(
+      `Cannot convert ${amount}: the decimals of ${asset} on ${chain} could not be read (not a token of the catalog, or the engine did not answer). Nothing was sent.`,
+      'Check the address with search_tokens and repeat, or pass the amount in base units with unit "base".',
+    );
+  return toBaseUnits({ amount }, info, asset);
 }
 
 /** The server pages deposits and executions as { items, total }; a bare array is accepted too. */

@@ -72,6 +72,13 @@ describe("amounts of prepare_run and fund_strategy", () => {
       const refused = await ask(name, path, answer, amount, "token", known);
       expect(refused.sent).toEqual([]);
       expect(refused.result.isError).toBe(true);
+      // These tools have no such field.
+      expect(textOf(refused.result)).not.toContain("amountBaseUnits");
+      if (!known) {
+        // A failed lookup looks the same from here: it doesn't claim the token is not in the catalog.
+        expect(textOf(refused.result)).toContain("could not be read");
+        expect(errorOf(refused.result).nextAction).toContain('unit "base"');
+      }
     }
   });
 
