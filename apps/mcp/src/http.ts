@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,13 +23,17 @@ const PATH = "/mcp";
 export const HTTP_LIMITS = {
   /** The engine's own limit of a request's body. */
   bodyBytes: 256 * 1024,
-  connections: 256,
+  /** Open connections, and those among them that wait: for the rest of a header, or for the next request. Past that the oldest one closes. */
+  connections: { total: 512, waiting: 128 },
+  /** Requests whose body is still coming, before anything is known of them but a key. Past that the oldest one is dropped. */
+  bodies: { total: 64, perKey: 16 },
   /** Requests at work at once, of all clients and of one key: one agent's loop leaves room for the others. */
   calls: { total: 64, perKey: 16 },
   /** Open `subscriptions/listen` streams: they last as long as the client likes, so they have places of their own. */
   streams: { total: 64, perKey: 4 },
-  headersMs: 10_000,
-  requestMs: 30_000,
+  /** From the start of a request to the end of its header, and to the end of its body. */
+  headersMs: 5_000,
+  requestMs: 10_000,
   /** Silence on a connection: longer than the longest call to the engine. */
   idleMs: DRAIN_MS + 60_000,
 };
@@ -56,6 +60,57 @@ export class Slots {
       else this.byKey.delete(key);
     };
   }
+}
+
+/**
+ * Places where the newcomer always gets in and the oldest one makes room: for what has not said yet what it wants. Turning newcomers away
+ * would let a few slow senders keep an emergency stop out.
+ */
+class Queue<T> {
+  private readonly held = new Map<T, { key: string; drop: () => void }>();
+  private readonly limit: { total: number; perKey: number };
+  constructor(limit: { total: number; perKey: number }) {
+    this.limit = limit;
+  }
+
+  add(item: T, drop: () => void, key = ""): void {
+    this.held.set(item, { key, drop });
+    const mine = [...this.held].filter(([, h]) => h.key === key);
+    const oldest = mine.length > this.limit.perKey ? mine[0] : this.held.size > this.limit.total ? [...this.held][0] : undefined;
+    if (!oldest) return;
+    this.held.delete(oldest[0]);
+    oldest[1].drop();
+  }
+
+  delete(item: T): void {
+    this.held.delete(item);
+  }
+}
+
+/** Closes the connections that wait longest when too many do. One with a request at work is not among them. */
+function boundWaiting(server: Server): void {
+  const { waiting: total } = HTTP_LIMITS.connections;
+  const waiting = new Queue<Socket>({ total, perKey: total });
+  // A client may send its next request before the answer to the last one.
+  const atWork = new Map<Socket, number>();
+  const wait = (socket: Socket) => waiting.add(socket, () => socket.destroy());
+  server.on("connection", (socket: Socket) => {
+    wait(socket);
+    socket.once("close", () => {
+      waiting.delete(socket);
+      atWork.delete(socket);
+    });
+  });
+  server.on("request", ({ socket }: IncomingMessage, res: ServerResponse) => {
+    waiting.delete(socket);
+    atWork.set(socket, (atWork.get(socket) ?? 0) + 1);
+    res.once("close", () => {
+      const left = (atWork.get(socket) ?? 0) - 1;
+      if (left > 0) return void atWork.set(socket, left);
+      atWork.delete(socket);
+      if (!socket.destroyed) wait(socket);
+    });
+  });
 }
 
 /** An answer of this layer, before MCP has a say. */
@@ -114,23 +169,35 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+interface Message {
+  method?: unknown;
+  id?: unknown;
+  params?: { name?: unknown };
+}
+
 interface Asked {
   /** Requests that want an answer: one, or as many as an old client put in a batch. */
   count: number;
   calls: boolean;
   stream: boolean;
-  /** Stopping never waits for a place. */
+  /** Stopping never waits for a place, and is done even when its client is gone. */
   stop: boolean;
 }
 
 function whatIsAsked(body: unknown): Asked {
-  const messages = (Array.isArray(body) ? body : [body]) as ({ method?: unknown; id?: unknown; params?: { name?: unknown } } | null)[];
+  const messages = (Array.isArray(body) ? body : [body]) as (Message | null)[];
   const is = (method: string) => messages.some((m) => m?.method === method);
+  const count = Math.max(1, messages.filter((m) => m?.id !== undefined).length);
+  const alone = messages.length === 1;
+  // Refused for good, not "later": it would never fit.
+  if (count > HTTP_LIMITS.calls.perKey) throw new Refusal(400, `A batch holds at most ${HTTP_LIMITS.calls.perKey} requests: send it in parts.`);
+  // A stream is cut when the program ends, and a call must not be: they never share an answer.
+  if (!alone && is("subscriptions/listen")) throw new Refusal(400, "subscriptions/listen can't be part of a batch: send it by itself.");
   return {
-    count: Math.max(1, messages.filter((m) => m?.id !== undefined).length),
+    count,
     calls: is("tools/call"),
     stream: is("subscriptions/listen"),
-    stop: messages.length === 1 && is("tools/call") && messages[0]?.params?.name === "emergency_stop",
+    stop: alone && is("tools/call") && messages[0]?.params?.name === "emergency_stop",
   };
 }
 
@@ -175,6 +242,7 @@ function refuse(res: ServerResponse, error: unknown): void {
 export class McpHttpServer {
   private readonly calls = new Slots(HTTP_LIMITS.calls);
   private readonly streams = new Slots(HTTP_LIMITS.streams);
+  private readonly bodies = new Queue<IncomingMessage>(HTTP_LIMITS.bodies);
   private readonly tools = createTools();
   /** Requests to finish before the program ends; an open stream is not one. */
   private readonly open = new Set<Promise<void>>();
@@ -198,7 +266,9 @@ export class McpHttpServer {
       { maxSubscriptions: HTTP_LIMITS.streams.total, onerror: (error) => process.stderr.write(logLine(error)) },
     );
     const { headersMs, requestMs, idleMs, connections } = HTTP_LIMITS;
-    this.server = createServer({ headersTimeout: headersMs, requestTimeout: requestMs }, (req, res) => {
+    // Node looks for requests that are late only this often, by itself every 30 s.
+    const late = { headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000 };
+    this.server = createServer(late, (req, res) => {
       if (this.stopping) res.setHeader("connection", "close");
       const work: Client["work"] = new Set();
       const done: Promise<void> = this.serve(req, res, work, () => this.open.delete(done))
@@ -208,7 +278,8 @@ export class McpHttpServer {
       this.open.add(done);
     });
     this.server.setTimeout(idleMs);
-    this.server.maxConnections = connections;
+    this.server.maxConnections = connections.total;
+    boundWaiting(this.server);
   }
 
   /** The address clients use, once it listens. */
@@ -233,9 +304,12 @@ export class McpHttpServer {
 
   private async serve(req: IncomingMessage, res: ServerResponse, work: Client["work"], forget: () => void): Promise<void> {
     if (this.stopping) throw new Refusal(503, "This server is stopping.", { "retry-after": "5" });
+    // From the first moment: a client that is gone before its call begins gets nothing done.
+    const gone = new AbortController();
+    res.once("close", () => gone.abort());
     checkAddress(req, this.options.hostnames);
     const key = keyOf(req);
-    const body = await readBody(req);
+    const body = await this.bodyOf(req, key);
     const asked = whatIsAsked(body);
     const release = asked.stop ? () => {} : (asked.stream ? this.streams : this.calls).take(key, asked.count);
     if (!release) throw new Refusal(429, "Too many requests at once. Wait for earlier ones to finish, then repeat this one.", { "retry-after": "2" });
@@ -244,22 +318,34 @@ export class McpHttpServer {
       const api = createClient({ baseUrl: this.baseUrl, apiKey: key });
       const scope = await checkKey(api);
       if (scope === "refused") throw unauthorized("The engine does not accept this API key.", ', error="invalid_token"');
+      if (gone.signal.aborted && !asked.stop) return;
       // The engine can't be asked: a call still goes to it and comes back with what is wrong, and a stop may yet get through.
       const client: Client = { api, scope: scope ?? (asked.calls ? "full" : "read"), work };
-      await send(res, await this.handler.fetch(this.request(req, res), { parsedBody: body, authInfo: authInfo(client) }));
+      await send(res, await this.handler.fetch(this.request(req, asked.stop ? null : gone.signal), { parsedBody: body, authInfo: authInfo(client) }));
     } finally {
       void Promise.allSettled(work).then(release);
     }
   }
 
+  /** The body, unless too many others come in meanwhile: the oldest one still on its way makes room. */
+  private async bodyOf(req: IncomingMessage, key: string): Promise<unknown> {
+    const dropped = new Promise<never>((_, drop) => {
+      const late = new Refusal(408, "This request took too long to arrive while others waited. Repeat it.", { connection: "close" });
+      this.bodies.add(req, () => drop(late), key);
+    });
+    try {
+      return await Promise.race([readBody(req), dropped]);
+    } finally {
+      this.bodies.delete(req);
+    }
+  }
+
   /** The request as the SDK takes it, without the key: nothing behind this line can quote it. */
-  private request(req: IncomingMessage, res: ServerResponse): Request {
+  private request(req: IncomingMessage, signal: AbortSignal | null): Request {
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers))
       if (value !== undefined && name !== "authorization" && name !== "cookie") headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-    const gone = new AbortController();
-    res.once("close", () => gone.abort());
-    return new Request(`http://${req.headers.host}${PATH}`, { method: "POST", headers, signal: gone.signal });
+    return new Request(`http://${req.headers.host}${PATH}`, { method: "POST", headers, signal });
   }
 }
 

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect as connectTo, type AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport, type ClientOptions } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -101,16 +101,26 @@ async function connect(key: string, options: ClientOptions = {}, to: Running = s
   return client;
 }
 
-/** One raw request: what no client library would send. */
-async function raw(o: { headers?: OutgoingHttpHeaders; body?: string; method?: string; path?: string; to?: Running } = {}) {
+interface Raw {
+  headers?: OutgoingHttpHeaders;
+  body?: string;
+  method?: string;
+  path?: string;
+  to?: Running;
+}
+function post(o: Raw) {
   const { url } = o.to ?? server;
-  const req = request({
+  return request({
     host: url.hostname,
     port: url.port,
     path: o.path ?? "/mcp",
     method: o.method ?? "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...o.headers },
   });
+}
+/** One raw request: what no client library would send. */
+async function raw(o: Raw = {}) {
+  const req = post(o);
   req.end(o.body ?? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }));
   const [res] = (await once(req, "response")) as [IncomingMessage];
   let text = "";
@@ -205,6 +215,80 @@ describe("MCP over HTTP", () => {
     letGo();
     for (const r of await Promise.all(waiting)) expect(r.structuredContent).toMatchObject({ tradingMode: "paper" });
     expect((await raw({ headers: auth(CONTROL) })).status).toBe(200);
+  });
+
+  const call = (name: string, args: Record<string, unknown>, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+  const fund = call("fund_strategy", { strategyId: "s1", asset: "native", amount: "5" });
+  const stop = call("emergency_stop", { reason: "x" });
+  const posts = () => seen.filter((s) => s.method === "POST").map((s) => s.url);
+
+  it("a client that hung up before its call began gets nothing done; an emergency stop goes through all the same", async () => {
+    for (const [body, sent] of [
+      [fund, []],
+      [stop, ["/api/settings/kill-switch"]],
+    ] as const) {
+      const letGo = hold("/api/whoami");
+      seen.length = 0;
+      const req = post({ headers: auth(ADMIN) });
+      req.on("error", () => {});
+      req.end(JSON.stringify(body));
+      await vi.waitFor(() => expect(seen).toHaveLength(1), 10_000);
+      req.destroy();
+      await new Promise((r) => setTimeout(r, 200));
+      letGo();
+      if (sent.length > 0) await vi.waitFor(() => expect(posts()).toEqual(sent), 10_000);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(posts()).toEqual(sent);
+    }
+    // The same request from a client that waits does write.
+    seen.length = 0;
+    await raw({ headers: auth(ADMIN), body: JSON.stringify(fund) });
+    expect(posts()).toEqual(["/api/strategies/s1/fund"]);
+  });
+
+  it("connections that send no whole request keep nobody out: neither half a header nor half a body", async () => {
+    const own = await run(["--http", "0"]);
+    const port = Number(own.url.port);
+    const halves = [
+      "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n",
+      `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${CONTROL}\r\nContent-Length: 500\r\n\r\n{`,
+    ];
+    for (const half of halves) {
+      const sockets = await Promise.all(
+        Array.from({ length: 400 }, async () => {
+          const socket = connectTo(port, "127.0.0.1");
+          socket.on("error", () => {});
+          socket.write(half);
+          await Promise.race([once(socket, "connect"), once(socket, "close")]);
+          return socket;
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const at = Date.now();
+      for (const key of [CONTROL, ADMIN]) {
+        const answer = await raw({ to: own, headers: auth(key), body: JSON.stringify(stop) });
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain("killSwitch");
+      }
+      expect(Date.now() - at).toBeLessThan(HTTP_LIMITS.headersMs);
+      // What never comes to an end is not kept: the last one goes with the time for a request.
+      const last = sockets.at(-1)!;
+      if (!last.destroyed) await once(last.resume(), "close");
+      expect(Date.now() - at).toBeLessThan(HTTP_LIMITS.requestMs + 3_000);
+      for (const socket of sockets) socket.destroy();
+    }
+  }, 40_000);
+
+  it("a batch that can never be served is refused as such: more than one key's places, or a stream beside other calls", async () => {
+    seen.length = 0;
+    const many = Array.from({ length: HTTP_LIMITS.calls.perKey + 1 }, (_, i) => call("get_overview", {}, i + 1));
+    const listen = { jsonrpc: "2.0", id: 9, method: "subscriptions/listen", params: {} };
+    for (const body of [many, [listen, fund], [fund, listen]]) {
+      const refused = await raw({ headers: auth(ADMIN), body: JSON.stringify(body) });
+      expect(refused.status).toBe(400);
+      expect(refused.text).toMatch(/batch/i);
+    }
+    expect(seen).toEqual([]);
   });
 
   it("no key in an answer or in the log", async () => {

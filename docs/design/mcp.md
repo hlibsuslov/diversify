@@ -12,7 +12,11 @@
 - **Flags, not variables**, turn it on and open it: an environment inherited from elsewhere can't. An argument it doesn't know stops the start.
 - **Loopback** unless `--allow-remote`. `Host` and `Origin` are checked against the names allowed. No CORS and no OAuth: browsers are not clients,
   and a key is the only credential the engine knows.
-- **Bounds** per key as well as in all, so one agent can't take every place. `emergency_stop` never waits for one.
+- **Bounds** per key as well as in all, so one agent can't take every place. `emergency_stop` sent by itself takes none.
+  Before a request says what it is (a header or a body on its way, an idle connection) newcomers aren't refused: the oldest one makes room.
+  A flood of new connections can still crowd a stop out; the ways to stop that don't use this server (panel, CLI, Telegram) stay.
+- **A client that is gone** before its call began gets nothing done, but for `emergency_stop`. A call that began is finished.
+- **Batches** (clients from before 2026): at most one key's places, and never with `subscriptions/listen`, which is cut when the program ends.
 - **A write under way is finished** when the process stops, also when its client is gone: as over stdio (`src/transport.ts`).
 - **Engine not reachable**: the read tools are listed and a call answers with the usual network error and its next step, not with a 401 that would
   read as a bad key.

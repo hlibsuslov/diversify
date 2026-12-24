@@ -170,7 +170,11 @@ Claude Desktop over HTTP is not verified: use stdio there.
 | `--allow-remote` | Needed to listen on anything but this machine's loopback. The keys then cross the network in clear text: put TLS in front (a reverse proxy or a private network such as Tailscale). |
 | `--allow-host <name>` | A further name clients may use for this server (repeatable), such as the proxy's. Any other `Host` or a foreign `Origin` is refused, so a web page can't reach the server through a browser. |
 
-Limits: 256 KB per request, 64 calls at once and 16 per key, 64 open listen streams and 4 per key. `emergency_stop` never waits for a place.
+Limits: 256 KB per request, 64 calls at once and 16 per key (a batch holds at most 16), 64 open listen streams and 4 per key. A request has
+5 seconds for its header and 10 for all of it. Unfinished ones and idle connections are bounded too, and there the oldest makes room for the
+newest, so slow or silent clients keep nobody out. `emergency_stop` sent by itself takes no place, and is carried out even if its client hangs
+up; any other call whose client is gone before it began is not. Someone who opens connections faster than you can send one can still get in
+the way of a stop here: the panel, `diversify emergency-stop` and Telegram don't go through this server.
 Stopped with SIGTERM or Ctrl+C, it takes no new calls and finishes those under way (up to 2 minutes); a second signal stops it at once.
 
 | Answer | Meaning |
@@ -178,6 +182,8 @@ Stopped with SIGTERM or Ctrl+C, it takes no new calls and finishes those under w
 | `401` | No key, or the engine doesn't know it. |
 | `403` | The `Host` or `Origin` is not allowed: `--allow-host`. |
 | `405`, `404` | Only `POST /mcp` is served. |
+| `400` | Not JSON, a batch of more than 16 requests, or `subscriptions/listen` in a batch. Repeating it does not help. |
+| `408` | The request took too long to arrive. |
 | `413` | The request is over 256 KB. |
 | `429`, `503` | Too many calls at once, or the server is stopping: retry later. |
 
@@ -303,7 +309,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 
 Tool annotations tell the client what is safe to auto-approve: every tool states all four hints. Read tools are `readOnlyHint`; `emergency_stop` only restricts; tools that replace or delete configuration, enable strategies or spend are marked destructive, and those that sign transactions (`run_strategy_now`, `fund_strategy`, `execute_run`, `manage_execution`, `send_assets`, `execute_convert`) also `openWorldHint`. The newer tools declare an `outputSchema`, and the SDK checks every result against it.
 
-Only the tools the key's scope allows are listed: at start (over HTTP: at every request) the server reads `/api/whoami` and hides the rest (read tools only until it can, then `get_permissions` lists the others). The diversify server still decides every call.
+Only the tools the key's scope allows are listed: the server reads `/api/whoami` and hides the rest. Over stdio it reads it at start, shows read tools only until it can, and `get_permissions` brings the list up to date. Over HTTP it reads it at every request: list the tools again. The diversify server still decides every call.
 
 Every write an API key makes is logged on the server as an `apikey.audit` event (key id, scope, method, route, ids, status), shown under Security in the event log. Repeated refusals of one key fold into one row with a count, and a key below `admin` sees only its own rows.
 
