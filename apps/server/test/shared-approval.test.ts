@@ -120,7 +120,7 @@ describe("which leg pays the approval", () => {
 
   it("asks for the smallest trade the owner set, and for no more room than a leg of its own had", () => {
     const [need] = [...legNeeds(fees, 2, 5, allVia("a")).values()];
-    expect(need).toEqual({ router: "a", alone: 5, opening: 5, after: 5 });
+    expect(need).toEqual({ router: "a", feeRatio: 1, alone: 5, opening: 5, after: 5 });
     // A native pot approves nothing: its legs need what they always did.
     const native = legNeeds([{ asset: "native", usd: 10, feeUsd: 0.0216, swapUsd: 0.0216, approvalUsd: 0 }], 2, 0, allVia("a")).get("UNI")!;
     expect(native.after).toBe(native.alone);
@@ -144,6 +144,18 @@ describe("what a batch pays together", () => {
     expect(legsWithin(0.105, fee, one)).toBe(5);
     expect(legsWithin(0.03, fee, one)).toBe(1);
     expect(legsWithin(0.02, fee, one)).toBe(0);
+  });
+  it("counts the gas the plan knows of a route", () => {
+    const dear = legNeeds(feesAt(0.1, 10), 2, 0, new Map([...allVia("a"), ["AAVE", via("a", 3)]]));
+    // Three swaps' worth for AAVE, one for ENA, and one approval.
+    expect(legsFeeUsd(legs("AAVE", "ENA"), fee, dear)).toBeCloseTo(3 * 0.02 + 0.02 + 0.005, 12);
+    // $0.105 pays for five typical legs and their approval; with the dear one among them for three.
+    const items = legs("AAVE", "ENA", "ONDO", "LIT", "FT");
+    expect(legsWithin(0.105, fee, { items, needs: dear })).toBe(3);
+    expect(legsWithin(0.145, fee, { items, needs: dear })).toBe(5);
+    expect(legsWithin(0.06, fee, { items, needs: dear })).toBe(0);
+    // It isn't among the legs to be bought.
+    expect(legsWithin(0.105, fee, { items, needs: dear }, legs("ENA", "ONDO", "LIT", "FT"))).toBe(5);
   });
 });
 

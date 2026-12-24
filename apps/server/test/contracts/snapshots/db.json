@@ -454,6 +454,7 @@
   "address",
   "apiBuy",
   "apiSend",
+  "approvalWaitSince",
   "bridgeOpId",
   "carries",
   "cash",

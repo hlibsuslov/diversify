@@ -541,6 +541,11 @@ export const ENGINE: ServerTextTable = [
   ["Not signed: {why:say}", "Не підписано: {why}"],
   ["the shared one fails", "спільна не проходить перевірку", "the shared one fails its check"],
   ["Signed, not sent: {why:say}", "Підписано, але не надіслано: {why}"],
+  [
+    "Waiting for the approval another buy of this batch sends first",
+    "Чекаємо на дозвіл (approve) іншої купівлі цієї закупівлі",
+    "Waiting for another buy's approval",
+  ],
   ["Waiting for the other work of this batch", "Чекаємо на інші операції цієї закупівлі", "Waiting for the rest of this batch"],
   ["Goes in a transaction of its own: {why:say}", "Піде окремою транзакцією: {why}"],
   [

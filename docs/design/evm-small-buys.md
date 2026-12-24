@@ -15,7 +15,9 @@ below); C, D and E are not, and D and E are the owner's decisions. The sections 
 | The preview follows the floor and the carry-over | was already built (the preview runs the planner) |
 
 **What a plan knows of a route.** The router is not chosen until a buy is quoted, so the plan uses the last quote of each token on this
-wallet (`params.swapRoute`, `Store.lastSwapRoutes`). A token never quoted before is planned as before: its own approval, no headroom. So the
+wallet (`params.swapRoute`, `Store.lastSwapRoutes`). The gas in it is a provider's word, so a plan believes it for 6 hours and up to 4 times a typical
+swap (600k gas): at 0.1 gwei and 2% it holds a pot back until $4.68 at most, and after that a quote is asked again. Both figures are choices, not
+measurements. The executor checks the gas as quoted and simulated, without that cap. A token never quoted before is planned as before: its own approval, no headroom. So the
 first batch of a strategy is planned as it always was, and the next ones by what it showed. A strategy held to one DEX needs no history.
 
 **Same legs, less bounce.** #26's basket, legs in one deposit, before and after (`test/shared-approval.test.ts`); a property test over
@@ -40,9 +42,11 @@ simulated gas.
   vault's swaps approve inside themselves. A shared budget doesn't weigh a route's gas either.
 - Clearing a stale allowance first (`approve-reset`) is not counted, as before.
 - The Uniswap API tells no gas for its quotes; the simulation of the built swap does.
-- A swap that follows its own approval is not refused for its gas: the approval is paid by then. The next plan knows the gas.
-- If another strategy's buy of the same wallet raises what the approval has to cover between plan and buy, a follower may need one of its own,
-  goes over its limit and back to the pot once.
+- A swap that follows its own approval is not refused for its gas, after a restart in between either: the approval is paid by then. The next plan
+  knows the gas. A buy quoted again after its approval is still held to `maxFeePct` with a typical swap's fee and what it paid, as always.
+- A follower that needs an approval of its own (the payer is tried again later, another strategy raised what the allowance has to cover, the 30
+  minutes of a Permit2 allowance are over) and can't pay for it waits behind an open buy planned before it through the same router, up to an
+  hour in all. With none left it goes back to the pot; under `keep` that money joins the token's next buy.
 - The smallest deposit, previews' costs, the gas refill and the depth cut still count an approval per buy: they ask for a little more than needed.
 
 ## Problem, in numbers

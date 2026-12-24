@@ -85,6 +85,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - The fee check counts the gas a swap really needs when that is more than a typical swap's.
 - A finished batch shows the network fees it paid and their share of what it bought, in place of the estimate (`fees` in
   `GET /api/activity/trace/:id`).
+- Ethereum and BNB Smart Chain: a buy that counts on another one's approval waits while that one is tried again, instead of going back to the pot.
+- Buys side by side: an approval that looked expired and landed after all leads to a new quote, so two buys can't count on the same money.
 - Solana: a batch asks the network which token accounts exist in two requests instead of two or three per token.
 
 ### Fixed (prices)

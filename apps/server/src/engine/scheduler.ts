@@ -29,7 +29,21 @@ import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import type { PotNeed, WaitNote } from "./lane-waits.ts";
-import { buyFee, feeFloor, feeOnRoute, legFloor, legNeeds, legsFeeUsd, legsWithin, minBuyUsd, usdText, type AssetFee, type PlannedRoute } from "./fees.ts";
+import {
+  buyFee,
+  feeFloor,
+  feeOnRoute,
+  legFloor,
+  legNeeds,
+  legsFeeUsd,
+  legsWithin,
+  minBuyUsd,
+  partsFeeUsd,
+  plannedFeeRatio,
+  usdText,
+  type AssetFee,
+  type PlannedRoute,
+} from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
@@ -815,7 +829,7 @@ export class BatchScheduler {
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
     const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
     const feeRatios = this.feeRatios(s);
-    const joins = typeof base === "string" ? new Map<string, Set<string>>() : this.joinedBuys(s, base, feeRatios);
+    const joins = typeof base === "string" ? new Map<string, Set<string>>() : this.joinedBuys(s, base);
     // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
     const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced, items, joins, feeRatios);
     if (!informational) this.withinAssetLimit(s, typeof base === "string" ? null : base, ready);
@@ -1008,12 +1022,13 @@ export class BatchScheduler {
 
   /**
    * A token the batch buys anyway takes its kept money along, in the assets the batch spends: no swap is added, the buy is only larger.
-   * Where kept money doesn't gather, only a token whose buys need more than the others' (a venue's minimum, a route's gas) has such money.
+   * Where kept money doesn't gather, only a token whose buys need more than the others' (a venue's minimum), or one that may have been planned
+   * below a buy of its own (approvals are shared, a route's gas is weighed), has such money.
    */
-  private joinedBuys(s: StrategyRow, base: PlanDraft, feeRatios: ReadonlyMap<string, number>): Map<string, Set<string>> {
+  private joinedBuys(s: StrategyRow, base: PlanDraft): Map<string, Set<string>> {
     const joins = new Map<string, Set<string>>();
     for (const { token } of base.legs) {
-      if (!gathers(s) && this.venueNeed(s, token) === null && (feeRatios.get(base.substitutes?.get(token) ?? token) ?? 1) <= 1) continue;
+      if (!gathers(s) && !this.sharesApprovals(s) && this.venueNeed(s, token) === null) continue;
       const assets = [...base.pot.keys()].filter((asset) => !staysKept(base, token, asset));
       if (assets.length) joins.set(token, new Set(assets));
     }
@@ -1032,7 +1047,7 @@ export class BatchScheduler {
   private feeRatios(s: StrategyRow): Map<string, number> {
     const typical = this.sharesApprovals(s) ? this.chains.get(s.chain).typicalSwapGas : undefined;
     if (typical === undefined) return new Map();
-    return new Map([...this.store.lastSwapRoutes(s.id, s.walletId)].map(([token, { gas }]) => [token, Math.max(1, (gas ?? 0) / Number(typical))]));
+    return new Map([...this.store.lastSwapRoutes(s.id, s.walletId)].map(([token, { gas }]) => [token, plannedFeeRatio(gas ?? 0, typical)]));
   }
 
   /** Whether money kept for a token can't be spent now whatever its size: a stock outside its session, or the pause after a slice (ADR 0004). Run now skips both. */
@@ -1271,7 +1286,7 @@ export class BatchScheduler {
         : null;
     if (refill && spendFees && batchUsd !== null) {
       const rest = spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
-      const budget = legFeeUsd > 0 ? legsWithin((feePct / 100) * batchUsd - refill.feeUsd, spendFees, input) : undefined;
+      const budget = legFeeUsd > 0 ? legsWithin((feePct / 100) * batchUsd - refill.feeUsd, spendFees, input, buyingOf(legs)) : undefined;
       if (rest.every((f) => f.usd > 0) && (budget === undefined || budget >= 1)) {
         const refilled: SplitInput = {
           ...input,
@@ -1354,7 +1369,7 @@ export class BatchScheduler {
 
     // One swap per leg and spent asset (each within the limit by construction), and the refill's: reported with the batch.
     const keptParts = buying.flatMap((l) => (spentNow ?? []).filter((f) => short.has(sliceKey(l.token, f.asset))).map((f) => ({ l, f })));
-    const feeEstimateUsd = spendFees ? legsFeeUsd(buying, spendFees, input.needs) - keptParts.reduce((n, p) => n + p.f.feeUsd, 0) + refillFeeUsd : null;
+    const feeEstimateUsd = spendFees ? legsFeeUsd(buying, spendFees, input.needs) - partsFeeUsd(keptParts, input.needs) + refillFeeUsd : null;
 
     const boughtUsd =
       (batchUsd ?? 0) * (buying.reduce((n, l) => n + l.shareBps, 0) / 10_000) - keptParts.reduce((n, p) => n + (p.l.shareBps / 10_000) * p.f.usd, 0);

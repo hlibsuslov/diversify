@@ -110,6 +110,14 @@ export function legFloor(assets: AssetFee[], maxFeePct: number): number {
  */
 export const PLAN_FEE_ROOM = 1.25;
 
+/**
+ * How dear a plan may take a route for (600k gas on EVM chains; a choice, not a measurement). The gas is a provider's word: one absurd
+ * figure would hold a pot back until it is forgotten. The executor checks the figure as it is.
+ */
+const MAX_FEE_RATIO = 4;
+/** What a swap of `gas` costs over a typical one, for planning: 1 to MAX_FEE_RATIO. */
+export const plannedFeeRatio = (gas: number, typical: bigint): number => Math.min(MAX_FEE_RATIO, Math.max(1, gas / Number(typical)));
+
 /** The fee of a buy whose swap costs `feeRatio` times a typical one, USD. */
 export const feeOnRoute = (f: AssetFee, feeRatio = 1): number => f.feeUsd + (f.swapUsd ?? f.feeUsd) * (Math.max(1, feeRatio) - 1);
 
@@ -124,6 +132,8 @@ export interface PlannedRoute {
 /** The smallest leg of one token, USD. */
 export interface LegNeed {
   router: string | null;
+  /** Its swap's fee over a typical swap's (PlannedRoute). */
+  feeRatio: number;
   /** The leg pays its own approval. */
   alone: number;
   /** The same with room for the fee to rise: for the leg whose approval the others of its router use. */
@@ -151,6 +161,7 @@ export function legNeeds(assets: AssetFee[], maxFeePct: number, minTradeUsd: num
     const alone = need(full);
     out.set(token, {
       router,
+      feeRatio,
       alone,
       opening: need((f) => full(f) * PLAN_FEE_ROOM),
       after: Math.min(
@@ -165,6 +176,13 @@ export function legNeeds(assets: AssetFee[], maxFeePct: number, minTradeUsd: num
 type Needs = ReadonlyMap<string, LegNeed> | undefined;
 const sum = (assets: readonly AssetFee[], of: (f: AssetFee) => number) => assets.reduce((n, f) => n + of(f), 0);
 
+/** Network fee of buying a token with one asset, its own approval included, USD. */
+const legFee = (token: string, f: AssetFee, needs: Needs): number => feeOnRoute(f, needs?.get(token)?.feeRatio);
+
+/** The same of several (what a batch leaves out of its legs). */
+export const partsFeeUsd = (parts: readonly { l: { token: string }; f: AssetFee }[], needs: Needs): number =>
+  parts.reduce((n, { l, f }) => n + legFee(l.token, f, needs), 0);
+
 /** Approvals a batch buying `legs` sends per input token: one for each router, and one for each token whose router isn't known. */
 export function approvalsOf(legs: readonly { token: string }[], needs: Needs): number {
   return new Set(legs.map((l) => needs?.get(l.token)?.router ?? l)).size;
@@ -173,11 +191,32 @@ export function approvalsOf(legs: readonly { token: string }[], needs: Needs): n
 /** Network fee of buying `legs` with every asset of `spend`, USD. */
 export function legsFeeUsd(legs: readonly { token: string }[], spend: readonly AssetFee[], needs: Needs): number {
   const spared = legs.length - approvalsOf(legs, needs);
-  return legs.length * sum(spend, (f) => f.feeUsd) - spared * sum(spend, (f) => f.approvalUsd ?? 0);
+  const whole = legs.reduce((n, l) => n + sum(spend, (f) => legFee(l.token, f, needs)), 0);
+  return whole - spared * sum(spend, (f) => f.approvalUsd ?? 0);
 }
 
-/** The most legs of `batch` whose fees, paid with every asset of `spend`, fit `budgetUsd` (more than zero a leg). */
-export function legsWithin(budgetUsd: number, spend: readonly AssetFee[], batch: { items: readonly { token: string }[]; needs?: Needs }): number {
+/**
+ * The most legs of `batch` whose fees, paid with every asset of `spend`, fit `budgetUsd` (more than zero a leg). `buying`: the legs it has
+ * now; the dear routes among them are counted first, so the legs it ends up with fit whichever they are.
+ */
+export function legsWithin(
+  budgetUsd: number,
+  spend: readonly AssetFee[],
+  batch: { items: readonly { token: string }[]; needs?: Needs },
+  buying: readonly { token: string }[] = batch.items,
+): number {
+  const extra = buying
+    .map((l) => sum(spend, (f) => legFee(l.token, f, batch.needs) - f.feeUsd))
+    .filter((usd) => usd > 0)
+    .sort((a, b) => b - a);
+  let n = typicalLegs(budgetUsd, spend, batch);
+  const left = (legs: number) => budgetUsd - extra.slice(0, legs).reduce((a, b) => a + b, 0);
+  while (n > 0 && extra.length > 0 && typicalLegs(left(n), spend, batch) < n) n--;
+  return n;
+}
+
+/** The same where every swap costs what a typical one does. */
+function typicalLegs(budgetUsd: number, spend: readonly AssetFee[], batch: { items: readonly { token: string }[]; needs?: Needs }): number {
   const eachUsd = sum(spend, (f) => f.feeUsd);
   const alone = Math.floor(budgetUsd / eachUsd + 1e-9);
   const approvals = batch.needs ? approvalsOf(batch.items, batch.needs) : Number.POSITIVE_INFINITY;

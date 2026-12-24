@@ -20,12 +20,13 @@ direct-or-defer never sends; hold never sends.
 
 The first buy through a router approves what all open buys of the wallet need, so the others pay their swap only. The plan (`legNeeds`)
 counts it that way for every token whose router its last quote showed; a token never quoted yet is planned with an approval of its own.
-The plan also leaves room for the fee to rise by 25% (`PLAN_FEE_ROOM`) before a buy runs, except where that would cost a leg. This only
-makes a plan stricter: the executor holds each buy to `maxFeePct` itself, and counts an approval exactly when the buy sends one. Not for shared
-fee budgets and vaults. Numbers and what is left: [design/evm-small-buys.md](design/evm-small-buys.md).
+The plan also leaves room for the fee to rise by 25% (`PLAN_FEE_ROOM`) before a buy runs, except where that would cost a leg. The gas of a
+route counts for 6 hours and up to 4 typical swaps in a plan. This only makes a plan stricter: the executor holds each buy to `maxFeePct`
+itself, and counts an approval exactly when the buy sends one. Not for shared fee budgets and vaults. Numbers and what is left:
+[design/evm-small-buys.md](design/evm-small-buys.md).
 
 What a batch really paid is in its trace (`fees`: approvals, failed tries, the gas refill and forwards included, against what was bought), once
-its buys confirmed.
+its buys confirmed; nothing is shown while a fee that was paid has no known value.
 
 Not fees, and kept apart:
 

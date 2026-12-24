@@ -12,6 +12,7 @@ import { loadConfig } from "../src/config.ts";
 import { setVaultMeta, type ExecutionRow } from "../src/db/store.ts";
 import { configFingerprint } from "../src/engine/replan.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
+import { settleUnspent } from "../src/engine/settlement.ts";
 import { walletAad } from "../src/vault/vault.ts";
 
 /**
@@ -788,6 +789,12 @@ describe("one approval for the buys of a batch through one router", () => {
   const share = (on = true) => {
     app.chains.mock.sharesApprovals = on;
   };
+  beforeEach(() => {
+    // Nothing of an earlier test runs beside these: no open buy, no token set aside.
+    switchOffEarlier();
+    app.store.db.exec("UPDATE executions SET status = 'cancelled' WHERE status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')");
+    app.store.db.exec("DELETE FROM asset_status");
+  });
   afterEach(() => {
     share(false);
     app.chains.mock.allowances.clear();
@@ -938,5 +945,254 @@ describe("one approval for the buys of a batch through one router", () => {
     expect(refused).toMatchObject({ status: "skipped", txs: [] });
     expect(refused.error).toMatch(/over the 2% limit/);
     expect(refused.params.swapRoute).toEqual({ router: "mock", gas: 300_000 });
+  });
+
+  /** The simulator's own fees, which it also charges: $0.0378 a swap and $0.0378 an approval, so $3.78 is the smallest buy at 2%. */
+  const approvedThen = async (before: (legs: ExecutionRow[]) => void = () => {}) => {
+    share();
+    const w = await wallet(1000n * E18);
+    await strategy(w, {}, [{ token: AAVE!, weightBps: 10_000 }]);
+    const legs = await deposit(w, mUSD, usd(3.8));
+    before(legs);
+    return legs[0]!;
+  };
+  /** What the swap (not its approval) uses when it is simulated; `at` runs at that moment. */
+  const swapUses = (gas: bigint, at: () => void = () => {}) => {
+    const simulate = app.chains.mock.simulate.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => {
+      if (tx.label === "swap") at();
+      return { ...(await simulate(tx, from)), gas };
+    });
+  };
+
+  describe("a buy whose approval is paid", () => {
+    it("goes on whatever gas its swap turns out to use, and the next plan knows it", async () => {
+      swapUses(180_000n);
+      const done = await app.executor.drive((await approvedThen()).id);
+      expect(labels(done)).toEqual(["approve", "swap"]);
+      expect(done).toMatchObject({ status: "confirmed", params: { swapRoute: { gas: 180_000 } } });
+    });
+
+    it("goes on when the fee rose, or can't be read, between the approval and the swap", async () => {
+      for (const change of [
+        () => vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.0378 * 1.12)),
+        () => vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("fee history unavailable")),
+      ]) {
+        vi.restoreAllMocks();
+        swapUses(130_000n, change);
+        const done = await app.executor.drive((await approvedThen()).id);
+        expect(done.status, done.error ?? "").toBe("confirmed");
+      }
+    });
+
+    it("gets the same answer after a restart in between", async () => {
+      const quote = app.chains.mock.quote.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "quote").mockImplementation(async (r) => ({ ...(await quote(r)), swapGas: 140_000n }));
+      let stopped = false;
+      swapUses(180_000n, () => {
+        if (!stopped) app.store.updateSettings({ killSwitch: true });
+        stopped = true;
+      });
+      const e = await approvedThen();
+      const held = await vi.waitFor(async () => {
+        await app.executor.tick();
+        const row = app.store.getExecution(e.id)!;
+        expect(row).toMatchObject({ status: "pending", error: expect.stringMatching(/Not signed/) });
+        return row;
+      }, 10_000);
+      expect(labels(held)).toEqual(["approve"]);
+      app.store.updateSettings({ killSwitch: false });
+      app.executor.recover();
+      // The route quoted now is a dear one too.
+      vi.spyOn(app.chains.mock, "quote").mockImplementation(async (r) => ({ ...(await quote(r)), swapGas: 180_000n }));
+      const done = await app.executor.drive(e.id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(labels(done)).toEqual(["approve", "swap"]);
+    });
+  });
+
+  const PAIR = [
+    { token: AAVE!, weightBps: 7_000 },
+    { token: UNI!, weightBps: 3_000 },
+  ];
+  const cooldownOf = (s: Strategy) => app.store.getKv<{ until: number }>(`cooldown:${s.id}`);
+  const row = (e: ExecutionRow) => app.store.getExecution(e.id)!;
+  const setParams = (e: ExecutionRow, values: Record<string, unknown>) =>
+    app.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify({ ...row(e).params, ...values }), e.id);
+  const setDue = (...rows: ExecutionRow[]) => {
+    for (const e of rows) app.store.updateExecution(e.id, { nextAttemptAt: 0 });
+  };
+
+  it("money kept for a token below a buy of its own goes along with its next buy", async () => {
+    const { w, s } = await known({ unavailableFunds: "keep" }, PAIR);
+    const [large, small] = await deposit(w, mUSD, usd(4.7));
+    await app.executor.drive(large!.id);
+    app.chains.mock.allowances.clear();
+    expect((await app.executor.drive(small!.id)).status).toBe("skipped");
+    expect(app.store.openCredits(s.id).map((c) => [c.reservedFor, Number(c.amount) / 1e6])).toEqual([[UNI, expect.closeTo(1.41, 2)]]);
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
+    const next = await deposit(w, mUSD, usd(100));
+    expect(next.map((e) => [e.assetOut, amountUsd(e)])).toEqual([
+      [AAVE, expect.closeTo(70, 2)],
+      [UNI, expect.closeTo(31.41, 2)],
+    ]);
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  describe("a buy counted on another one's approval", () => {
+    /** $3.29 and $1.41, and one failed quote of the first, which pays the approval: it is tried again in some seconds. */
+    async function payerPostponed() {
+      const { w, s } = await known({}, PAIR);
+      const [payer, follower] = (await deposit(w, mUSD, usd(4.7))) as [ExecutionRow, ExecutionRow];
+      const quote = app.chains.mock.quote.bind(app.chains.mock);
+      const spy = vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("socket hang up"));
+      spy.mockImplementation((r) => quote(r));
+      await app.executor.tick();
+      expect(row(payer)).toMatchObject({ status: "pending", txs: [] });
+      expect(row(payer).nextAttemptAt).toBeGreaterThan(Date.now());
+      await app.executor.tick();
+      return { w, s, payer, follower, spy };
+    }
+
+    it("waits behind it while it is tried again, then both are bought with one approval", async () => {
+      const { s, payer, follower, spy } = await payerPostponed();
+      expect(row(follower)).toMatchObject({ status: "pending", attempts: 0, txs: [], error: expect.stringMatching(/approval/) });
+      expect(row(follower).nextAttemptAt).toBeGreaterThanOrEqual(row(payer).nextAttemptAt);
+      expect(cooldownOf(s)?.until ?? 0).toBeLessThanOrEqual(Date.now());
+      // Not due: nothing is asked meanwhile.
+      const asked = spy.mock.calls.length;
+      for (let i = 0; i < 5; i++) await app.executor.tick();
+      expect(spy.mock.calls.length).toBe(asked);
+      setDue(payer, follower);
+      await vi.waitFor(async () => {
+        await app.executor.tick();
+        expect([row(payer).status, row(follower).status]).toEqual(["confirmed", "confirmed"]);
+      }, 10_000);
+      expect([labels(row(payer)), labels(row(follower))]).toEqual([["approve", "swap"], ["swap"]]);
+      expect(app.store.openCredits(s.id)).toEqual([]);
+    });
+
+    it("gives its money back once when that buy is cancelled", async () => {
+      const { s, payer, follower } = await payerPostponed();
+      app.store.transaction(() => {
+        const gone = app.store.transitionExecution(payer.id, ["pending"], { status: "cancelled" })!;
+        settleUnspent(app.store, gone, "cancelled");
+      });
+      const done = await app.executor.drive(follower.id, 1);
+      expect(done).toMatchObject({ status: "skipped", txs: [], error: expect.stringMatching(/over the 2% limit.*returned to the pot/) });
+      expect(app.store.openCredits(s.id).reduce((n, c) => n + BigInt(c.amount), 0n)).toBe(usd(4.7));
+      expect(books(s.id).unexplained).toBe(0n);
+    });
+
+    it("waits for no longer than an hour in all", async () => {
+      const { payer, follower } = await payerPostponed();
+      const since = row(follower).params.approvalWaitSince as number;
+      expect(since).toBeGreaterThan(Date.now() - 60_000);
+      setParams(follower, { approvalWaitSince: since - 3_600_001 });
+      expect(await app.executor.drive(follower.id, 1)).toMatchObject({ status: "skipped", txs: [] });
+      expect(row(payer).status).toBe("pending");
+    });
+
+    it("doesn't wait for a buy through another router", async () => {
+      const { payer, follower } = await payerPostponed();
+      setParams(payer, { swapRoute: { router: "other" } });
+      expect((await app.executor.drive(follower.id, 1)).status).toBe("skipped");
+    });
+
+    it("doesn't wait for a buy planned after it: no two wait for each other", async () => {
+      const { payer, follower } = await payerPostponed();
+      app.store.db.prepare("UPDATE executions SET created_at = ? WHERE id = ?").run(new Date(Date.now() + 1_000).toISOString(), payer.id);
+      expect((await app.executor.drive(follower.id, 1)).status).toBe("skipped");
+    });
+
+    it("pays for the approval itself when it can, and the next one uses it", async () => {
+      const items = [
+        { token: AAVE!, weightBps: 6_000 },
+        { token: UNI!, weightBps: 2_500 },
+        { token: LINK!, weightBps: 1_500 },
+      ];
+      const { w, s } = await known({}, items);
+      // $5.46, $2.28 and $1.37: the first is gone, the second is worth an approval, the third isn't.
+      const [gone, second, third] = (await deposit(w, mUSD, usd(9.1))) as [ExecutionRow, ExecutionRow, ExecutionRow];
+      app.store.transaction(() => settleUnspent(app.store, app.store.transitionExecution(gone.id, ["pending"], { status: "cancelled" })!, "cancelled"));
+      await vi.waitFor(async () => {
+        await app.executor.tick();
+        expect([row(second).status, row(third).status]).toEqual(["confirmed", "confirmed"]);
+      }, 10_000);
+      expect([labels(row(second)), labels(row(third))]).toEqual([["approve", "swap"], ["swap"]]);
+      expect(books(s.id).unexplained).toBe(0n);
+    });
+  });
+
+  it("a slice of a thin token is cut to a size its route's gas allows", async () => {
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (r) => ({ ...(await quote(r)), swapGas: 300_000n }));
+    share();
+    mainnetFees();
+    const size = (at: number, cost: number) => ({
+      usd: at,
+      amountIn: String(at),
+      status: "TRADABLE",
+      reason: null,
+      buy: null,
+      sell: null,
+      alternatives: [],
+      roundTripCostPct: cost,
+      referenceDeviationPct: null,
+    });
+    const sizes = [size(1, 0.2), size(10, 30), size(100, 60)];
+    const w = await wallet();
+    const s = await strategy(w, {}, [{ token: ENA!, weightBps: 10_000 }]);
+    app.store.setKv(`tradability:mock:${ENA!.toLowerCase()}`, {
+      chain: "mock",
+      token: ENA,
+      symbol: "mENA",
+      quoteAsset: "musd",
+      checkedAt: new Date().toISOString(),
+      sizes,
+      maxTradableUsd: 1,
+      status: "TRADABLE",
+    });
+    const [first] = await deposit(w, mUSD, usd(50));
+    // The route's gas isn't known yet: a cut to $1.44 is over the limit with it.
+    await app.executor.drive(first!.id);
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
+    const [again] = row(first!).status === "skipped" ? await deposit(w, mUSD, usd(1)) : [first];
+    const done = await app.executor.drive(again!.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    // Two swaps' worth of gas and an approval: $0.0504 at 2%.
+    expect(done.usdValue).toBeCloseTo(2.52, 2);
+  });
+
+  it("a figure of gas nobody believes holds a pot back for four swaps' worth at most, and an old one not at all", async () => {
+    share();
+    mainnetFees();
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    let gas = 5_000_000_000n;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (r) => ({ ...(await quote(r)), swapGas: gas }));
+    const w = await wallet();
+    const s = await strategy(w, {}, [{ token: AAVE!, weightBps: 10_000 }]);
+    const [odd] = await deposit(w, mUSD, usd(1.5));
+    expect(await app.executor.drive(odd!.id)).toMatchObject({ status: "skipped", txs: [] });
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
+    gas = 100_000n;
+    expect(await deposit(w, mUSD, usd(2))).toEqual([]);
+    expect(await waiting(s)).toMatch(/smallest buy within the 2% fee limit is \$4\.68/);
+    const old = new Date(Date.now() - 6 * 3_600_000 - 1_000).toISOString();
+    app.store.db.prepare("UPDATE executions SET updated_at = ? WHERE id = ?").run(old, odd!.id);
+    const [buy] = await deposit(w, mUSD, usd(0.6));
+    expect(amountUsd(buy!)).toBeGreaterThan(1.5);
+    expect((await app.executor.drive(buy!.id)).status).toBe("confirmed");
+  });
+
+  it("a buy that stopped after its approval was paid says what that cost", async () => {
+    const simulate = app.chains.mock.simulate.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) =>
+      tx.label === "swap" ? { ok: false, amountOut: null, fee: null, error: "execution reverted" } : simulate(tx, from),
+    );
+    const done = await app.executor.drive((await approvedThen()).id);
+    expect(done.status).not.toBe("confirmed");
+    expect(labels(done)).toEqual(["approve"]);
+    expect(done.feeUsd).toBeCloseTo(0.0378, 6);
   });
 });
