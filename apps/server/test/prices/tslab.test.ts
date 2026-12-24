@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BasketInput, type ChainKey, marketFigures, type StockInfo, StrategyInput } from "@diversify/shared";
-import { analytics } from "../../src/api/routes-strategies.ts";
+import { analytics } from "../../src/api/routes-analytics.ts";
 import { createApp, type App } from "../../src/app.ts";
 import type { SwapQuote } from "../../src/chains/types.ts";
 import { loadConfig } from "../../src/config.ts";
