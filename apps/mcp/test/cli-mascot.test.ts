@@ -90,6 +90,10 @@ describe("where it is", () => {
   it("leaves out what does not fit, and never cuts a sum", () => {
     expect(bare(header(exact, state, sum, 80)[3]!)).toMatch(/\$123,459\.67 in wallets · \$1,234,558\.25 bought -\$1\.75 test$/);
     expect(bare(header(exact, state, sum, 50)[3]!)).toMatch(/\$123,459\.67 in wallets$/);
+    const unknown = { ...sum, walletsUsd: null, pnlUsd: -1_234.75 };
+    expect(bare(header(exact, state, unknown, 39)[3]!)).toMatch(/\$1,234,558\.25 bought test$/);
+    for (let columns = 20; columns < 130; columns++)
+      for (const s of [sum, unknown]) expect(header(exact, state, s, columns).map(bare)[3] ?? "").not.toContain("…");
     for (let columns = 20; columns < 130; columns++) for (const l of header(exact, state, sum, columns)) expect(width(l)).toBeLessThanOrEqual(columns);
   });
   it("wears the face of how things stand, and none of these moves", () => {

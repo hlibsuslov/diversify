@@ -58,24 +58,24 @@ export function moodOfState(s: State): Mood {
 export function header(t: Theme, s: State, sum: Summary | null, columns: number, mood: Mood = moodOfState(s), ms = 0): string[] {
   const dot = t.dim(" · ");
   const room = Math.max(20, columns - MASCOT.width - 4);
+  const bought = (pnl: boolean): string =>
+    `${sum?.valueUsd == null ? t.dim("no price for what was") : t.bold(usd(sum.valueUsd))} bought${pnl && sum?.pnlUsd != null ? ` ${signed(t, sum.pnlUsd)}` : ""}${sum?.paper ? t.dim(" test") : ""}`;
   const parts = sum
     ? [
         ...(sum.walletsUsd === null ? [] : [`${t.bold(usd(sum.walletsUsd))} in wallets`]),
-        ...(sum.investedUsd
-          ? [
-              `${sum.valueUsd === null ? t.dim("no price for what was") : t.bold(usd(sum.valueUsd))} bought${sum.pnlUsd === null ? "" : ` ${signed(t, sum.pnlUsd)}`}${sum.paper ? t.dim(" test") : ""}`,
-            ]
-          : []),
+        ...(sum.investedUsd ? [bought(true)] : []),
         ...(sum.strategies === null ? [] : [`${sum.strategiesOn} of ${sum.strategies} strategies on`]),
       ]
     : [];
   // A sum is never cut in the middle: what does not fit is left out, the last first.
   while (parts.length > 1 && width(parts.join(dot)) > room) parts.pop();
+  if (parts[0] === bought(true) && width(parts[0]) > room) parts[0] = bought(false);
+  if (parts[0] && width(parts[0]) > room) parts.pop();
   const money = parts.join(dot);
   const [first, ...rest] = sum?.waiting ?? [];
   const next = first ? `${t.warn("›")} ${first}${rest.length > 0 ? t.dim(` · ${rest.length} more: /status`) : ""}` : "";
   // Mode, vault, rights and address are under the prompt all the time: said here only while there is no prompt to say them.
-  const about = s.who ? [money, next].filter(Boolean) : [`${s.problem ?? "Connecting"}${dot}${t.dim(host(s.url))}`];
+  const about = s.who ? [money, next].filter(Boolean) : [`${s.problem ? `${s.problem}${dot}` : ""}${t.dim(host(s.url))}`];
   const lines = [`${t.bold("Diversify")} ${t.dim(`v${pkg.version}`)}`, ...(about.length > 0 ? about : [t.dim("Type / for commands")])];
   // Level with the face: the first row is the tip of the head. Where there is no room for the mascot, no gap for it either.
   const art = mascot(t, mood, ms);

@@ -22,7 +22,7 @@ import { listen } from "../stream.ts";
 import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type Target } from "../live.ts";
 import { exitOf, followLive, startedBy, targetFor, wellFor } from "../watch.ts";
 import { newsOf } from "./news.ts";
-import { itemView, liveView, liveWidget, moodOf, type Scene } from "./live-view.ts";
+import { itemView, liveView, liveWidget, moodOf, roomForMascot, type Scene } from "./live-view.ts";
 import { lengthOf, moodClock, type Mood } from "./mascot.ts";
 import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
@@ -160,9 +160,13 @@ class App {
   #compose(widget: Widget<unknown>): View {
     const { width: columns, height: rows } = this.#screen;
     if (this.#home && !this.#screen.away) {
+      // Waved: from here on it shows how things stand.
+      if (this.#home.mood === "hello" && Date.now() - this.#home.since > lengthOf("hello")!) this.#home.mood = null;
       const { mood, since } = this.#home;
       const above = header(this.#t, this.#state, this.#sum, columns, mood ?? undefined, Date.now() - since);
-      const { lines, cursor } = widget.view(columns, rows - above.length);
+      const { lines, cursor } = widget.view(columns, rows - above.length - 1);
+      // A box begins at once, everything else with an empty line of its own.
+      if (lines[0]) above.push("");
       if (above.length + lines.length < rows) return { lines: [...above, ...lines], ...(cursor && { cursor: { ...cursor, row: cursor.row + above.length } }) };
     }
     return widget.view(columns, rows);
@@ -325,7 +329,7 @@ class App {
       else this.#say("", ...itemView(this.#t, item, { since: live!.since }, this.#screen.width, Date.now()));
     };
     try {
-      const { ending } = await followLive({
+      const { ending, over: ended } = await followLive({
         api: this.#api,
         config: this.#credentials,
         fetch: this.#io.fetch ?? fetch,
@@ -362,8 +366,13 @@ class App {
           return narrower;
         },
       });
-      if (last && (ending === "done" || ending === "not_done")) {
-        const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: last, moodSince };
+      if (last && (ending === "done" || ending === "not_done") && roomForMascot(this.#screen.width, this.#screen.height)) {
+        // How all of it went, not only what ended last.
+        const some = ended.some((i) => i.type !== "deposit" && ["done", "partial"].includes(i.state));
+        const state = ending === "done" ? "done" : some ? "partial" : "failed";
+        const scene: Scene = { going: [], last: null, since: () => null, away: false, about: null, over: { ...(last as LiveItem), state }, moodSince };
+        // The live screen goes first: what is typed from here on is for the next line.
+        if (entry) this.#stack.splice(this.#stack.indexOf(entry), 1);
         await this.#moment((lengthOf(moodOf(scene)) ?? 0) + 600, (columns, rows) => liveView(this.#t, scene, columns, rows, Date.now()));
       }
       if (ending === "nothing") this.#say(this.#t.dim("  ⎿  Nothing was started that could be watched."));
@@ -399,6 +408,20 @@ class App {
     this.#api = createClient(this.#credentials, this.#io.fetch);
     this.#state = { url: this.#credentials.baseUrl, who: null, problem: null };
     this.#names.clear();
+    this.#sum = null;
+  }
+
+  /** The greeting's money and what waits, read again while it is looked at. Nothing waits for it. */
+  #readAgain(): void {
+    const api = this.#api;
+    if (!this.#home || !this.#state.who) return;
+    void this.#summary(this.#io.fetch ?? fetch)
+      .catch(() => null)
+      .then((sum) => {
+        if (api !== this.#api) return;
+        this.#sum = sum;
+        this.#draw();
+      });
   }
 
   async #refresh(): Promise<void> {
@@ -425,7 +448,6 @@ class App {
       await this.#refreshAfter(problem);
       if (problem === "signin") {
         this.#state.problem = "Not signed in";
-        this.#sum = null;
         if (await this.#login()) continue;
         return;
       }
@@ -448,12 +470,11 @@ class App {
           await this.#askAddress();
           continue;
         }
-        this.#sum = null;
         return;
       }
       this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
       // The mascot waves once to whoever has just signed in, then stands: the prompt is there already.
-      if (this.#greet) this.#home = { mood: "hello", since: Date.now() };
+      if (this.#greet && this.#t.motion) this.#home = { mood: "hello", since: Date.now() };
       this.#greet = false;
       this.#followNews();
       return;
@@ -556,6 +577,7 @@ class App {
         if (!news) return;
         if ("state" in news) {
           if (this.#state.who) this.#state = { ...this.#state, who: { ...this.#state.who, ...news.state } };
+          this.#readAgain();
           this.#draw();
           // The live screen tells it itself, and better.
         } else if (this.#news && !(this.#watching && news.of && covers(this.#watching, news.of))) {
@@ -997,7 +1019,7 @@ class App {
       case "clear":
         this.#screen.clear();
         this.#home = { mood: null, since: 0 };
-        this.#sum = await this.#busy("Reading your money", (f) => this.#summary(f)).catch(() => null);
+        this.#readAgain();
         return undefined;
       case "news":
         this.#news = !this.#news;

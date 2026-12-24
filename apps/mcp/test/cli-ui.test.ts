@@ -550,6 +550,30 @@ describe("what the review of the interactive mode found", () => {
     expect(a.writes()).toEqual([]);
     expect(a.window()).toContain("owner");
   });
+  it("a window made shorter keeps what is below the cursor", async () => {
+    const a = await app({}, { size: [80, 24] });
+    for (let i = 0; i < 5; i++) await a.enter("/status");
+    await a.resize(80, 22);
+    expect(a.window()).toContain("TEST · vault open · owner");
+    await a.enter("/live");
+    expect(a.window()).toContain("Enter to confirm");
+    await a.resize(80, 20);
+    expect(a.window()).toContain("Enter to confirm");
+    expect(a.window()).toContain("╰");
+  });
+  it("waves once to whoever has signed in, then shows how things stand", async () => {
+    const routes: Routes = {
+      "GET /api/whoami": (c) => (c.headers.authorization ? { body: who({ kind: "apikey", killSwitch: true }) } : { status: 401, body: {} }),
+    };
+    const a = await app(routes, { files: {}, env: { DIVERSIFY_URL: URL_, DIVERSIFY_REDUCED_MOTION: "" } });
+    await a.key("2");
+    await a.paste("dvk_x");
+    await a.enter();
+    const alarm = "  !  ▄▄  !";
+    expect(a.window()).not.toContain(alarm);
+    for (let i = 0; i < 300 && !a.window().includes(alarm); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(a.window()).toContain(alarm);
+  });
   it("leaving does not wait for the news", async () => {
     const a = await app({ "GET /api/stream": { status: 500 } });
     const from = Date.now();
@@ -602,6 +626,25 @@ describe("watching in the interactive mode", () => {
     await until(a, "0 of 1 bought");
     await until(a, "? for shortcuts");
     expect(a.text()).toContain("No route");
+  });
+  it("the end of several buys is told as all of them went, and what is typed meanwhile is kept", async () => {
+    const e: ReturnType<typeof liveEngine> = engine({
+      [`POST /api/strategies/${STRATEGY}/run-now`]: () => {
+        e.batch("b1", [buy()]);
+        e.batch("b2", [buy({ id: "x2", batchId: "b2" })]);
+        return { body: { executions: 2 } };
+      },
+    });
+    const a = await app({}, { fetch: e.fetch, size: [90, 50], env: { DIVERSIFY_REDUCED_MOTION: "" } });
+    await until(a, "? for shortcuts");
+    await a.enter(`/run-strategy-now --strategy-id ${STRATEGY} --yes`);
+    await until(a, "getting a quote");
+    e.step("x1", { status: "failed", error: "No route" });
+    await until(a, "0 of 1 bought");
+    e.step("x2", bought);
+    await until(a, "Partly done");
+    await Promise.all([..."/buys"].map((c) => a.key(c)));
+    await until(a, "❯ /buys");
   });
   it("says beside the prompt that something is under way", async () => {
     const e = engine();

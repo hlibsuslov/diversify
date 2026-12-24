@@ -41,11 +41,13 @@ export class Screen {
   #at = 0;
   #frame = "";
   #columns: number;
+  #rows: number;
   #other = false;
 
   constructor(tty: Tty) {
     this.#tty = tty;
     this.#columns = tty.size().columns;
+    this.#rows = tty.size().rows;
   }
 
   /** Columns to lay out in: one less than there are, so that no terminal wraps a full line by itself. */
@@ -90,8 +92,12 @@ export class Screen {
     }
     const above = said.map((l) => `${cut(coloursOnly(l), this.width)}\r\n`).join("");
     // A moving part changes a few lines of many: only those are written, so nothing flickers where 2026 is unknown.
+    // A window that was made shorter has dropped what was below the cursor, so after any change of size everything is written anew.
     const before = this.#shown;
-    if (said.length === 0 && before.length > 0 && this.#columns === this.#tty.size().columns) {
+    const { columns, rows: height } = this.#tty.size();
+    const same = this.#columns === columns && this.#rows === height;
+    this.#rows = height;
+    if (said.length === 0 && before.length > 0 && same) {
       const up = this.#at;
       const painted = this.#paint(view);
       if (this.#shown.length === before.length) {

@@ -123,20 +123,24 @@ const DOING: Partial<Record<Mood, string>> = {
   send: "Sending",
   confirm: "Waiting for the network",
   wait: "Waiting",
-  away: "The engine does not answer, trying again",
   happy: "Done",
   partial: "Partly done",
   sad: "It did not work",
 };
 
-function greeting(t: Theme, s: Scene, mood: Mood, now: number): string[] {
-  const word = DOING[mood] ?? "";
-  if (s.over) return [s.over.state === "done" ? t.good(word) : t.warn(word), t.dim(summaryLine(s.over))];
+/** Whether the mascot has room in a window with nothing else in it. */
+export const roomForMascot = (columns: number, rows: number): boolean => columns >= 60 && rows >= MASCOT.height + 4;
+
+function greeting(t: Theme, s: Scene, mood: Mood, now: number, room: number): string[] {
+  if (s.away) return [];
   const n = s.going.length;
-  if (n === 0 && !s.away)
-    return [t.dim("Nothing is being bought. A new buy shows up here by itself."), ...(s.last ? [t.dim(`Last: ${summaryLine(s.last)}`)] : [])];
-  const moves = s.going.some((i) => i.state === "going") && !s.away;
-  return [moves ? shimmer(t, word, now) : t.dim(word), ...(n > 0 ? [t.dim(`${n} under way`)] : [])];
+  if (n === 0)
+    return ["Nothing is being bought. A new buy shows up here by itself.", ...(s.last ? [`Last: ${summaryLine(s.last)}`] : [])]
+      .flatMap((l) => wrap(l, room))
+      .map((l) => t.dim(l));
+  const word = DOING[mood] ?? "";
+  const moves = s.going.some((i) => i.state === "going");
+  return [moves ? shimmer(t, word, now) : t.dim(word), t.dim(`${n} under way`)];
 }
 
 /** Everything under way, the oldest first; what does not fit is counted. */
@@ -156,9 +160,15 @@ export function liveView(t: Theme, s: Scene, columns: number, rows: number, now:
   };
   const [plain, tall] = [3, MASCOT.height + 2];
   // The mascot leaves first where there is little room: what is bought matters more.
-  const art = columns >= 60 && tall + (views[0]?.length ?? 0) + 2 <= rows && fitting(tall) === fitting(plain);
-  const lines = art ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), [head, ...greeting(t, s, mood, now)], columns), ""] : ["", head, ""];
-  if (s.over) return lines;
+  const art = roomForMascot(columns, rows) && tall + (views[0]?.length ?? 0) + 2 <= rows && fitting(tall) === fitting(plain);
+  // The end of a buy: what came of it has just been said above, so one word goes with the mascot.
+  if (s.over) {
+    const word = (s.over.state === "done" ? t.good : t.warn)(DOING[mood]!);
+    return art ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), ["", word], columns)] : ["", `  ${word}`];
+  }
+  const lines = art
+    ? ["", ...beside(mascot(t, mood, now - (s.moodSince?.(mood) ?? now)), [head, ...greeting(t, s, mood, now, columns - MASCOT.width - 4)], columns), ""]
+    : ["", head, ""];
   if (s.going.length === 0) {
     if (art) return [...lines, foot];
     lines.push(`  ${t.dim("Nothing is being bought. A new buy shows up here by itself.")}`);

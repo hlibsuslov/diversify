@@ -83,6 +83,9 @@ export function terminal(columns = 90, rows = 30) {
     raw: () => raw,
     cursor: () => ({ row: row - top(), col }),
     resize: async (columns_: number, rows_: number) => {
+      // As xterm does: a shorter window first drops the rows below the cursor.
+      const first = top();
+      while (lines.length - first > rows_ && lines.length - 1 > row) lines.pop();
       size = { columns: columns_, rows: rows_ };
       for (const l of resized) l();
       await settled();
