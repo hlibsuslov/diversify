@@ -123,6 +123,7 @@ const LEFT_OUT = new Set(
     "the engine",
     "{}; then {}",
     "Close {} token account{}",
+    "Rent back: close {} empty token account{}",
     "Solana RPC HTTP {}{}",
     "SolanaError {}: {}",
     "xStocks (issuer API)",

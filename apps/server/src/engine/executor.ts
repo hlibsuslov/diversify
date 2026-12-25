@@ -1896,8 +1896,15 @@ export class Executor {
       });
     }
     const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
-    const route = `${auto ? "Rent back: close" : "Close"} ${closable.length} ${auto ? "empty " : ""}token account${closable.length === 1 ? "" : "s"}`;
-    return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route } };
+    const many = closable.length === 1 ? "" : "s";
+    return {
+      txs,
+      patch: {
+        amountIn: rent.toString(),
+        usdValue: usd,
+        route: auto ? `Rent back: close ${closable.length} empty token account${many}` : `Close ${closable.length} token account${many}`,
+      },
+    };
   }
 
   /**
