@@ -45,8 +45,10 @@ deepest stock tokens on Solana on 2026-12-24 ($17.5M in pools against xStocks' $
    one share or the known part of one, a change waits two hours, a split a day. The check runs after the quote and before anything is signed.
 5. **The engine never chooses this issuer; the owner may** (`OWNER_PICKED_STOCK_PROVIDERS`). A placement ranks and checks a Backpack token like
    any other and never recommends it, however cheap; the answer says so (`ownerPicked`). It is bought only as a basket's own item or listed
-   fallback, which the owner puts there by hand: the basket editor's one-click fallbacks and the cross-chain preview of "this share" leave
-   it out (the preview compares it only when the token itself is named). It is never in the trusted universe, whatever CoinGecko ranks it (SPCX was 802nd).
+   fallback, which the owner puts there by hand: the basket editor's one-click fallbacks and "same company on your chain" offer, the fallbacks the server suggests for a
+   basket (`GET /api/baskets/:id/alternatives`, MCP `analyze_basket`) and the cross-chain preview of "this share" leave
+   it out (the preview compares it only when the token itself is named). It is never in the trusted universe, whatever CoinGecko ranks it (SPCX was 802nd): the rank sync
+   gives a contract with the issuer's CoinGecko id no rank, so it is no trusted coin before the stock sync takes it, or when that refuses it.
 6. **Nothing in a basket changes.** A basket names its tokens and its fallbacks by address; a new issuer adds a line to the comparison, marked as
    the owner's pick, nothing else.
 7. **The share price comes from the sources there are** (ADR 0017): the xStocks API's price of the same ticker, and Pyth with a key. A ticker

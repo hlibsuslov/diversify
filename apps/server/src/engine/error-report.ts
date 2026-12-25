@@ -15,6 +15,7 @@ import {
   itemChain,
   redactSecrets,
   type ReportStrategy,
+  isOwnerPicked,
 } from "@diversify/shared";
 import type { z } from "zod";
 import type { App } from "../app.ts";
@@ -184,7 +185,7 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
       const found = {
         symbol: t?.symbol ?? null,
         stock: t?.assetClass === "stock",
-        otherIssuers: Boolean(t?.stock && store.sameShare(t, chain).some((o) => o.address !== t.address)),
+        otherIssuers: Boolean(t?.stock && store.sameShare(t, chain).some((o) => o.address !== t.address && !isOwnerPicked(o))),
       };
       tokens.set(key, found);
       return found;

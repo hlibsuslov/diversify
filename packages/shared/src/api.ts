@@ -512,6 +512,14 @@ export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "on
  * its own terms were not read, and one key can freeze, pause, move or burn every token.
  */
 export const OWNER_PICKED_STOCK_PROVIDERS: readonly StockProvider[] = ["backpack"];
+/** CoinGecko's ids of those issuers' tokens ("spacex-backpack-securities", read 2026-12-25): CoinGecko ranks some of them as coins. */
+export const OWNER_PICKED_COINGECKO_ID = /-backpack-securities$/;
+/**
+ * Whether a token is one of an issuer the owner picks: by the issuer the stock sync gave it, or, before a sync took it (or when it
+ * refused the mint), by CoinGecko's id. Such a token is never ranked, trusted or recommended.
+ */
+export const isOwnerPicked = (t: { stock?: { provider: string } | null; coingeckoId?: string | null }): boolean =>
+  (OWNER_PICKED_STOCK_PROVIDERS as readonly string[]).includes(t.stock?.provider ?? "") || OWNER_PICKED_COINGECKO_ID.test(t.coingeckoId ?? "");
 
 /**
  * A yes/no query-string flag. z.coerce.boolean turns any non-empty string into true, "false" included; this reads "false" and "0"
