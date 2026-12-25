@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { basketRow, weightOf } from "../support/basket.ts";
+import { basketRow, openRow, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -131,42 +131,52 @@ test("asset finder: a token being measured reads Measuring… and fills in by it
   expect(await page.evaluate(() => (window as unknown as { liquidityChecks: boolean[] }).liquidityChecks)).toEqual([false, false]);
 });
 
+/** A basket row's One buy cell: the row's one line about a buy. */
+const cell = (dialog: Locator, n: number): Locator => basketRow(dialog, n).getByTestId("row-status");
+/** The cells that warn: what the owner should look at. */
+const warnings = (dialog: Locator): Locator => dialog.locator("[data-testid=row-status][data-tone=warning], [data-testid=row-status][data-tone=danger]");
+
 test("a token measured again keeps its last profile, with its age; Measuring… only where nothing was measured", async ({ page }) => {
   await page.goto("/strategies/baskets?mock=measuring");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await expect(chip(basketRow(dialog, 1), "Deep · up to $10K+")).toBeVisible();
-  await expect(chip(basketRow(dialog, 3), "Outdated · 3d")).toBeVisible();
+  const batch = dialog.getByRole("textbox", { name: t("liquidity.batch.label") });
+  // A batch whose buys carry Ethereum's network fee: the cell then says the grade.
+  await batch.fill("100");
+  await expect(cell(dialog, 1)).toHaveText("Deep · 0.07%");
+  await expect(cell(dialog, 3)).toHaveText("Outdated · 3d");
   await expect(dialog.getByText(t("liquidity.measuring"))).toHaveCount(0);
-  // The advice still reads the last profile while it is measured again.
-  await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("5000");
-  await expect(basketRow(dialog, 2).getByText(t("liquidity.advice.aboveComfortable", { buy: "$1.5K", bound: "$1K" }))).toBeVisible();
+  // The advice still reads the last profile while it is measured again: short on the line, whole in the details.
+  await batch.fill("5000");
+  await expect(cell(dialog, 2)).toHaveText(t("baskets.editor.costlyAt", { buy: "$1.5K" }));
+  await expect((await openRow(dialog, "UNI")).getByText(t("liquidity.advice.aboveComfortable", { buy: "$1.5K", bound: "$1K" }))).toBeVisible();
 });
 
-test("basket editor: a chip on every token row, and at most one advice line at the typical batch", async ({ page }) => {
+test("basket editor: a grade on every token row, and at most one advice line at the typical batch", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-
-  await test.step("every token row has its chip; an old measurement says so and claims nothing", async () => {
-    await expect(chip(basketRow(dialog, 1), "Deep · up to $10K+")).toBeVisible();
-    await expect(chip(basketRow(dialog, 2), "Deep · up to $1K")).toBeVisible();
-    await expect(chip(basketRow(dialog, 3), "Outdated · 3d")).toBeVisible();
-  });
-
   const batch = dialog.getByRole("textbox", { name: t("liquidity.batch.label") });
-  const advice = dialog.getByText(/^One buy ≈/);
 
-  await test.step("a batch starts from the strategies' own; no advice while every buy is comfortable", async () => {
+  await test.step("a batch starts from the strategies' own", async () => {
     await expect(batch).toHaveValue(/^\d+(\.\d+)?$/);
-    await batch.fill("100");
-    await expect(advice).toHaveCount(0);
   });
 
-  await test.step("a big batch puts one line under the row that can't take its share comfortably, and moves no weight", async () => {
+  await test.step("every token row has its grade and this buy's cost; an old measurement says so and claims nothing; no advice while every buy is comfortable", async () => {
+    await batch.fill("100");
+    await expect(cell(dialog, 1)).toHaveText("Deep · 0.07%");
+    await expect(cell(dialog, 1)).toHaveAccessibleName(
+      t("baskets.editor.statusName", { name: "LINK", status: t("baskets.editor.costsName", { grade: "Deep", pct: "0.07%" }) }),
+    );
+    await expect(cell(dialog, 2)).toHaveText("Deep · 0.20%");
+    await expect(cell(dialog, 3)).toHaveText("Outdated · 3d");
+    await expect(warnings(dialog)).toHaveCount(0);
+  });
+
+  await test.step("a big batch puts one line on the row that can't take its share comfortably, and moves no weight", async () => {
     await batch.fill("5000");
-    await expect(advice).toHaveCount(1);
-    await expect(basketRow(dialog, 2).getByText(t("liquidity.advice.aboveComfortable", { buy: "$1.5K", bound: "$1K" }))).toBeVisible();
+    await expect(warnings(dialog)).toHaveCount(1);
+    await expect(cell(dialog, 2)).toHaveText(t("baskets.editor.costlyAt", { buy: "$1.5K" }));
     for (const [n, value] of [
       [1, "40"],
       [2, "30"],
@@ -174,16 +184,19 @@ test("basket editor: a chip on every token row, and at most one advice line at t
     ] as const)
       await expect(weightOf(dialog, n)).toHaveValue(value);
     await batch.fill("100");
-    await expect(advice).toHaveCount(0);
+    await expect(warnings(dialog)).toHaveCount(0);
   });
 
   await test.step("the table of a row opens from the keyboard and Escape closes only the table", async () => {
-    const uni = chip(basketRow(dialog, 2), "Deep · up to $1K");
-    await uni.focus();
+    await dialog.getByRole("button", { name: t("baskets.editor.details", { name: "UNI" }), exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(table(page, "Deep · up to $1K")).toBeVisible();
+    const details = dialog.getByRole("region", { name: t("baskets.editor.details", { name: "UNI" }), exact: true });
+    const ladder = details.getByRole("table", { name: t("liquidity.cost") });
+    await expect(ladder.getByRole("row")).toHaveCount(4);
+    await expect(ladder.getByRole("row").filter({ hasText: "$1K" })).toContainText("0.40%");
+    await expect(details.getByText(t("baskets.editor.thisBuy", { usd: "$30", pct: "0.20%" }))).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(table(page, "Deep · up to $1K")).toBeHidden();
+    await expect(details).toBeHidden();
     await expect(dialog).toBeVisible();
   });
 });
@@ -192,30 +205,31 @@ test("a token never measured, waiting in the queue, says where it stands", async
   await page.goto("/strategies/baskets?mock=measuring");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Memes" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await expect(plainChip(basketRow(dialog, 2), "Measuring… · #2 in queue")).toBeVisible();
+  await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("1000");
+  await expect(cell(dialog, 2)).toHaveText("Measuring… · #2 in queue");
 });
 
-test("basket editor: a token that can't take its share says so, and the chip follows the buy size", async ({ page }) => {
+test("basket editor: a token that can't take its share says so, and the line follows the buy size", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Memes" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
   const batch = dialog.getByRole("textbox", { name: t("liquidity.batch.label") });
 
-  // PEPE is measured thin: fine for a small buy. SHIB was never measured: its pools are context, not a grade.
-  await batch.fill("10");
-  await expect(chip(basketRow(dialog, 1), "Thin · $100 max")).toBeVisible();
-  await expect(plainChip(basketRow(dialog, 2), "Not measured · pools $18.3M, not a quote")).toBeVisible();
+  // PEPE is measured thin: a $60 buy fills, dearly. SHIB was never measured: its pools are context, not a grade.
+  await batch.fill("100");
+  await expect(cell(dialog, 1)).toHaveText(t("baskets.editor.costlyAt", { buy: "$60" }));
+  await expect(cell(dialog, 2)).toHaveText("Not measured · pools $18.3M, not a quote");
 
   // $600 lies between $100, which fits, and $1,000, which doesn't: nothing is claimed until it is measured at its own size.
   await batch.fill("1000");
-  await expect(chip(basketRow(dialog, 1), "Not measured at $600")).toBeVisible();
-  await expect(dialog.getByText(/^One buy ≈|^Can't take/)).toHaveCount(0);
+  await expect(cell(dialog, 1)).toHaveText("Not measured at $600");
+  await expect(warnings(dialog)).toHaveCount(0);
 
   await batch.fill("2000");
-  await expect(basketRow(dialog, 1).getByText(t("liquidity.advice.aboveLimit", { buy: "$1.2K" }))).toBeVisible();
-  await expect(chip(basketRow(dialog, 1), "Not buyable")).toBeVisible();
+  await expect(cell(dialog, 1)).toHaveText(t("compare.why.costly", { pct: "2.20%" }));
+  await expect((await openRow(dialog, "PEPE")).getByText(t("liquidity.advice.aboveLimit", { buy: "$1.2K" }))).toBeVisible();
   // Nothing is said about a token that was never measured, and the weights stay as they were.
-  await expect(dialog.getByText(/^One buy ≈|^Can't take/)).toHaveCount(1);
+  await expect(warnings(dialog)).toHaveCount(1);
   await expect(weightOf(dialog, 1)).toHaveValue("60");
   await expect(weightOf(dialog, 2)).toHaveValue("40");
 });

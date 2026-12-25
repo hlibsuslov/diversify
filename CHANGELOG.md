@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (basket editor)
+
+- The basket window shows the weights first: one line per token (asset, chain, cost of one buy, weight), and the basket's total, chains, typical batch and
+  next buys always in view beside them. A row opens its details: where it is bought, its cost by size, its fallbacks. A new basket starts empty.
+
 ### Added (wide baskets, several chains)
 
 - A basket holds up to 60 tokens (was 20), the same number in the API, the panel, the command line and for agents. From 20 Solana tokens without a

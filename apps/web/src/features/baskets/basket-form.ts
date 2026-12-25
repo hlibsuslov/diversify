@@ -1,6 +1,6 @@
 import { CASH, ChainKey, type Basket } from "@diversify/shared";
 import { fingerprint } from "@/lib/drafts";
-import { allocated, equalWeights, rowKey, TOTAL, type WeightRow } from "./weight-math";
+import { allocated, rowKey, TOTAL, type WeightRow } from "./weight-math";
 
 /** Everything the basket editor edits; also what its draft keeps. */
 export interface BasketForm {
@@ -16,7 +16,15 @@ export interface BasketSeed {
   token?: string;
 }
 
-/** The form a basket editor opens with: the saved basket, or a new one (with a token from the catalog, or two empty rows). */
+/** What the basket editor opens on: a saved basket, a new one (with a seed from the catalog, maybe), or a duplicate. */
+export interface BasketTarget {
+  basket?: Basket;
+  seed?: BasketSeed;
+  /** Duplicate: a new basket filled with `of`'s contents. */
+  copy?: { of: Basket; name: string };
+}
+
+/** The form a basket editor opens with: the saved basket, or a new one (with the token it was opened for, else with no rows). */
 export function initialForm(basket: Basket | undefined, seed: BasketSeed | undefined): BasketForm {
   if (basket) {
     return {
@@ -38,7 +46,7 @@ export function initialForm(basket: Basket | undefined, seed: BasketSeed | undef
     chain: seed?.chain ?? "ethereum",
     sector: "",
     description: "",
-    rows: seed?.token ? [{ token: seed.token, bps: TOTAL, pinned: 0 }] : equalWeights(2).map((bps) => ({ token: "", bps, pinned: 0 })),
+    rows: seed?.token ? [{ token: seed.token, bps: TOTAL, pinned: 0 }] : [],
   };
 }
 
@@ -84,17 +92,17 @@ function rowOf(raw: unknown): WeightRow | null {
 
 /**
  * Stored draft values back in the form's shape, or null when they don't make a basket the editor can show: an unknown chain, a
- * damaged row, or weights that do not add up to 100%.
+ * damaged row, or weights that do not add up to 100%. A draft with no rows is a new basket nothing was added to yet.
  */
 export function sanitizeBasketDraft(raw: unknown): BasketForm | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const chain = ChainKey.safeParse(r.chain);
-  if (!chain.success || !Array.isArray(r.rows) || r.rows.length === 0) return null;
+  if (!chain.success || !Array.isArray(r.rows)) return null;
   const rows = r.rows.map(rowOf);
   if (rows.some((x) => x === null)) return null;
   const valid = rows as WeightRow[];
-  if (allocated(valid) !== TOTAL) return null;
+  if (valid.length > 0 && allocated(valid) !== TOTAL) return null;
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   return { name: text(r.name), chain: chain.data, sector: text(r.sector), description: text(r.description), rows: valid };
 }

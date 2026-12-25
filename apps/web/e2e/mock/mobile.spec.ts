@@ -40,7 +40,7 @@ test("phone: the account page is reachable from the Settings tab and fits the sc
   expect(overflow, "the account page scrolls sideways").toBeLessThanOrEqual(0);
 });
 
-test("phone: a liquidity chip opens its table inside a 360 px screen, in the finder and the basket editor", async ({ page }) => {
+test("phone: a token's liquidity opens inside a 360 px screen, from the finder's chip and in a basket row's details", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/strategies/baskets");
   const label = (text: string) => t("liquidity.aria", { label: text });
@@ -72,8 +72,12 @@ test("phone: a liquidity chip opens its table inside a 360 px screen, in the fin
 
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
   const editor = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await editor.getByRole("button", { name: label("Deep · up to $1K"), exact: true }).tap();
-  await insideScreen(label("Deep · up to $1K"));
+  const row = basketRow(editor, 1);
+  await row.getByTestId("row-status").tap();
+  const details = row.getByRole("region");
+  await expect(details.getByRole("heading", { name: t("liquidity.cost") })).toBeVisible();
+  const box = await details.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 360, "the details are wider than the screen").toBe(true);
   expect(await overflow(), "the basket editor scrolls sideways").toBeLessThanOrEqual(0);
 });
 
@@ -104,7 +108,7 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
   await link.click();
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 1) }).click();
   await expect(picker).toBeHidden();
-  await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
+  await expect(basketRow(dialog, 1)).toContainText("LINK");
 });
 
 test("phone: a wallet card keeps its actions inside it (Manage in the header, Receive | Send), and Send fits the screen at every step", async ({ page }) => {

@@ -105,8 +105,8 @@ describe("the form a basket editor opens with", () => {
   it("a new basket from the catalog holds that token at 100%", () => {
     expect(initialForm(undefined, { chain: "bsc", token: "0xabc" }).rows).toEqual([row("0xabc", 10_000)]);
   });
-  it("a new basket otherwise has two empty rows split equally", () => {
-    expect(initialForm(undefined, undefined).rows).toEqual([row("", 5000), row("", 5000)]);
+  it("a new basket otherwise starts with no rows", () => {
+    expect(initialForm(undefined, undefined).rows).toEqual([]);
   });
 });
 
@@ -120,10 +120,14 @@ describe("a basket draft", () => {
   it("is refused when it can't be a basket", () => {
     expect(sanitizeBasketDraft(null)).toBeNull();
     expect(sanitizeBasketDraft({ ...form, chain: "atlantis" })).toBeNull();
-    expect(sanitizeBasketDraft({ ...form, rows: [] })).toBeNull();
+    expect(sanitizeBasketDraft({ ...form, rows: "none" })).toBeNull();
     expect(sanitizeBasketDraft({ ...form, rows: [row("a", 6000), row("c", 3000)] })).toBeNull();
     expect(sanitizeBasketDraft({ ...form, rows: [{ token: "a", bps: "6000", pinned: 0 }, row("c", 4000)] })).toBeNull();
     expect(sanitizeBasketDraft({ ...form, rows: [row("a", 6000.5), row("c", 3999.5)] })).toBeNull();
+  });
+
+  it("may hold no rows yet: a new basket with only its name typed", () => {
+    expect(sanitizeBasketDraft({ ...form, rows: [] })).toEqual({ ...form, rows: [] });
   });
 
   it("keeps the chain of a row, and refuses a draft whose row names an unknown chain", () => {

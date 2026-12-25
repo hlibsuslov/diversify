@@ -14,6 +14,17 @@ test("basket chain: main networks first, test networks folded away, fixed once s
   const networks = dialog.getByRole("radiogroup", { name: t("baskets.dialog.baseNetwork"), exact: true });
   const tests = dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") });
 
+  await test.step("a new basket starts empty: what to do is said where the rows will be, and Create waits for a token", async () => {
+    await expect(dialog.getByRole("heading", { name: t("baskets.editor.empty") })).toBeVisible();
+    await expect(dialog.getByText(t("baskets.finder.desc"))).toBeVisible();
+    await expect(dialog.getByRole("button", { name: t("baskets.finder.trigger") })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: t("baskets.dialog.addToken") })).toBeEnabled();
+    await expect(dialog.getByRole("listitem")).toHaveCount(0);
+    const create = dialog.getByRole("button", { name: t("baskets.dialog.create") });
+    await expect(create).toBeDisabled();
+    await expect(create).toHaveAccessibleDescription(t("baskets.dialog.addOne"));
+  });
+
   await test.step("the main networks are in view, Ethereum chosen; the simulator is not", async () => {
     await expect(networks.getByRole("radio")).toHaveText(["Ethereum", "BNB Chain", "Solana"]);
     await expect(networks.getByRole("radio", { name: "Ethereum" })).toHaveAttribute("aria-checked", "true");
