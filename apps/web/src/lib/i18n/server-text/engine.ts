@@ -872,6 +872,11 @@ export const ENGINE: ServerTextTable = [
     "{chain} isn't answering right now: nothing is moved there until it does",
   ],
   [
+    "Waiting: the approval is mined but the node does not show the allowance yet",
+    "Чекаємо: дозвіл підтверджено, але вузол мережі ще не показує його",
+    "Waiting: the approval is confirmed, but the node doesn't show it yet",
+  ],
+  [
     "Waiting: another transaction of the destination wallet is in flight",
     "Чекаємо: гаманець-отримувач виконує іншу транзакцію",
     "Waiting: the destination wallet has another transaction under way",

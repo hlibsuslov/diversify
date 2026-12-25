@@ -30,6 +30,8 @@ export interface BridgeTxRecord {
   expiredChecks?: number;
   lastExpiredCheckAt?: number;
   fee?: string;
+  /** The block of its receipt: the transaction that depends on it is simulated and signed at that block or later. */
+  block?: string;
   /** What the destination received in this transaction, measured from its receipt (the mint). */
   amountOut?: string | null;
 }
@@ -445,6 +447,8 @@ export function insertLaneApproval(
 
 /** What a lane transfer writes into `credits.batch_id` of the credits it consumes: the way back from FAILED, and the sum its amount is checked against. */
 export const laneBatchId = (opId: string): string => `lane:${opId}`;
+/** The note of the credit the stepper writes for what a lane transfer paid (a fill, or a refund). One the owner settled says so after it. */
+export const laneCreditNote = (opId: string, byOwner = false): string => (byOwner ? `lane:${opId}:owner` : `lane:${opId}`);
 
 /** How long the last live lane transfers of a route took from approval to arrival, median seconds; null when none has arrived. */
 export function usualTransferSec(store: Store, from: ChainKey, to: ChainKey): number | null {
@@ -470,14 +474,15 @@ type MovedPair = readonly [strategyId: string, sourceWalletId: string, sourceAss
 /**
  * The live transfers of one lane that came to nothing in a row, newest first, back from `upTo` (or the last one): how many, how many of
  * them Relay refunded, and when the newest ended. A refund counts as a failure does: its money is owed again and the next transfer pays
- * the origin's fees again. A refunded transfer is one whose credit (transferred_from) is on its source wallet; one the owner settled
- * by hand ends the row like any other they stopped.
+ * the origin's fees again. A refunded transfer is one whose credit (transferred_from) is on its source wallet, written by the
+ * stepper (laneCreditNote); one the owner settled by hand ends the row like any other they stopped, and its credit's note says so for
+ * good (the transfer's own note is written over when it goes on to DELIVERED).
  */
 export function failedMovesInARow(store: Store, pair: MovedPair, upTo?: string): { count: number; refunded: number; endedAt: string | null } {
   const rows = store.db
     .prepare(
       `SELECT b.state, b.error, b.note, b.updated_at,
-         EXISTS (SELECT 1 FROM credits c WHERE c.transferred_from = b.id AND c.wallet_id = b.source_wallet_id) refunded
+         EXISTS (SELECT 1 FROM credits c WHERE c.transferred_from = b.id AND c.wallet_id = b.source_wallet_id AND c.note = 'lane:' || b.id) refunded
        FROM bridge_ops b WHERE b.kind = 'lane' AND b.mode = 'live' AND b.strategy_id = ? AND b.source_wallet_id = ? AND b.source_asset = ? AND b.dest_chain = ?
        AND b.approved_by IS NOT NULL ${upTo ? "AND b.rowid <= (SELECT rowid FROM bridge_ops WHERE id = ?)" : ""} ORDER BY b.rowid DESC LIMIT 20`,
     )

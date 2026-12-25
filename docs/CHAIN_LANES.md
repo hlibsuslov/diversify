@@ -477,8 +477,11 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   Every other failure, and the third in a row, is an error at once; after two in a row the next transfer waits 1, 2, 4... minutes, up to 30
   (`failurePause`, wait code `provider`). A transfer Relay refunded counts in that row like a failed one (its credit is on its source
   wallet): its money is owed again, and each try pays the origin's fees again. One that arrived ends the row; so does one the owner
-  cancelled or settled by hand, or a switch stopped.
-  The approval is followed by the deposit in the step that sees it mined, after the same checks as any signature.
+  cancelled or settled by hand (its credit's note says so for good: `lane:<id>:owner`), or a switch stopped.
+  The approval is followed by the deposit in the step that sees it mined, after the same checks as any signature. The node asked
+  next may be a block behind the one that gave the receipt, so the allowance is read first (a node that doesn't show it is asked
+  again 2 s later; nothing fails for it), and the deposit is simulated at the approval's block and signed above its nonce
+  (`atBlock`, `minNonce`, as the executor does for a swap after its approval).
   **One transaction with a nonce per wallet:** a source transaction is signed only when no other bridge operation under way has one
   signed or sent and not mined on that wallet (`nonceHolder`, read from the stored transactions, so a restart sees the same). The
   wallet's turn alone did not give that: the executor's "in flight" knows its own executions, and a node that doesn't hold the first
