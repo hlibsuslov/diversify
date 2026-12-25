@@ -15,8 +15,7 @@ import {
   isBridgedCopy,
   isLookalike,
   isUsMarketOpen,
-  LANE_RUNNABLE,
-  laneRoutes,
+  type LaneRoute,
   listingHold,
   normalizeAsset,
   placementQuote,
@@ -38,6 +37,7 @@ import {
 import type { FeeLevel } from "../chains/types.ts";
 import { plannedTransfers } from "./delivery.ts";
 import { buyFee } from "./fees.ts";
+import { laneRoutesNow } from "./lane-route-gas.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 import { MEASURED_PER_PLACEMENT, type LiquidityWatch } from "./liquidity-watch.ts";
@@ -255,7 +255,7 @@ export async function networkFees(
  * so only routes this engine can run count: a cheaper one that is plan-only brings no money.
  */
 export function fundingPcts(
-  routes: ReturnType<typeof laneRoutes>,
+  routes: LaneRoute[],
   chains: readonly ChainKey[],
   deposit: PlacementRequest["deposit"],
   buyUsd: number,
@@ -317,7 +317,7 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
   const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
   const networkFeeUsd = await networkFees(deps, chains, terms);
 
-  const routes = laneRoutes((c) => deps.chains.enabled(c), LANE_RUNNABLE);
+  const routes = await laneRoutesNow(deps.chains, req.deposit ? [req.deposit.chain, ...chains] : []);
   const fundingPct = fundingPcts(routes, chains, req.deposit, req.buyUsd, settings.crossChain.maxBridgeFeePct);
   if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
   else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))

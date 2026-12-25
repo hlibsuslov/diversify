@@ -61,9 +61,9 @@ describe("2. money that arrives on a chain the basket has left stays there", () 
     r = await w.report();
   };
 
-  it("today: $49.92 sits on Ethereum, owed to nobody, a day and a deposit later", async () => {
+  it("today: $49.94 sits on Ethereum, owed to nobody, a day and a deposit later", async () => {
     await run();
-    expect(r.potUsd).toBeCloseTo(49.92, 2);
+    expect(r.potUsd).toBeCloseTo(49.94, 2);
     expect(r.waits).toEqual({ "pot:other": 1 });
     expect(r.owedUsd).toBe(0);
   });
@@ -115,30 +115,44 @@ describe("3. a price that was off for a moment keeps a whole lane from buying fo
   });
 });
 
-describe("4. the smallest transfer the state names is not the one the funder moves, from Ethereum", () => {
+describe("4. the smallest transfer the state names is the one the funder moves, from Ethereum (fixed)", () => {
   type Owed = Strategy["state"]["lanes"][number]["owed"][number];
   let owed: Owed | undefined;
   let asked = 0;
-  const run = async () => {
+  const run = async (usd: number) => {
     w = await world({ tokens: 6, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
-    w.deposit("ethereum", "USDC", 45);
+    w.deposit("ethereum", "USDC", usd);
     await w.settle();
     await w.check();
     owed = (await w.state()).lanes.find((l) => l.chain === "bsc")!.owed[0];
     asked = w.provider.asked.filter((a) => a.to === "bsc").length;
   };
 
-  it("today: $14.99 is owed to BNB Smart Chain, 'waits until $13.21', and is refused for the room the signature needs", async () => {
-    await run();
-    expect(owed?.usd).toBeCloseTo(14.99, 2);
-    expect(owed?.minTransferUsd).toBeCloseTo(13.21, 2);
-    expect(owed?.wait?.code).toBe("fee");
-    expect(asked).toBe(1);
+  // Before: the state said "waits until $13.21" and the funder refused $14.99 for the room the signature needs (twice the network fee
+  // on Ethereum, lane-gas.ts). The figure now counts that room (packages/shared/src/lanes.ts, minTransferUsd): $12.89 at the stub's fees.
+  it("a third of $38 is under the figure: it waits with it, and nobody is asked for a quote", async () => {
+    await run(38);
+    expect(owed?.usd).toBeCloseTo(12.66, 2);
+    expect(owed?.minTransferUsd).toBeCloseTo(12.89, 2);
+    expect(owed?.wait).toMatchObject({ code: "size", needUsd: owed?.minTransferUsd });
+    // Its cost alone is under the limit: what holds it is the room, and the reason says so.
+    expect(owed?.wait?.costPct).toBeLessThan(0.5);
+    expect(owed?.reason).toMatch(/^Waits until \$12\.89: .* too close to the 0\.5% bridge fee limit/);
+    expect(asked).toBe(0);
   });
 
-  it.fails("should: an amount over the smallest transfer shown is moved (or the figure counts the room of the signature, about $16.6)", async () => {
-    await run();
+  it("a third of $39 is 10 cents over it: one quote, and it moves", async () => {
+    await run(39);
+    expect(owed).toBeUndefined();
+    expect(asked).toBe(1);
+    expect((await w.report()).buys.bsc).toBe(2);
+  });
+
+  it("an amount over the smallest transfer shown is moved (the scenario that found it: $14.99)", async () => {
+    await run(45);
     expect(owed === undefined || (owed.minTransferUsd ?? 0) > owed.usd).toBe(true);
+    expect(owed).toBeUndefined();
+    expect(asked).toBe(1);
   });
 });
 

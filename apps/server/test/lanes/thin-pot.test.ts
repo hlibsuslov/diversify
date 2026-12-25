@@ -142,7 +142,7 @@ describe("a pot too thin for every token's share", () => {
 });
 
 describe("a move for a pot that would buy nothing on arrival", () => {
-  // Leaving Ethereum takes about $1.50 at the 5% limit, so the smallest buy is made $3 here: what holds the move is the pot, not its cost.
+  // Leaving Ethereum takes about $1.14 at the 5% limit, so the smallest buy is made $3 here: what holds the move is the pot, not its cost.
   beforeEach(() => {
     feeUsd = 0.03;
     store().updateSettings({ crossChain: { ...store().getSettings().crossChain, maxBridgeFeePct: 5 } });
@@ -164,17 +164,17 @@ describe("a move for a pot that would buy nothing on arrival", () => {
   it("counts only what can move now: a coin too small to move justifies no move of the other", async () => {
     const inUsdc = (usd: number) =>
       planDeposit(store(), lane("ethereum"), depositOf(rig.app, lane("ethereum"), stable("ethereum", "USDC"), units("ethereum", usd)));
-    // $2 in USDT could move, $1.20 in USDC could not (from $1.30 at the 5% limit). Together they would buy a token ($3.04 on arrival);
-    // the $2 alone would arrive as $1.90 and buy nothing.
-    deposit("ethereum", 4);
-    inUsdc(2.4);
+    // $2.10 in USDT could move, $1.10 in USDC could not (from $1.14 at the 5% limit). Together they would buy a token ($3.04 on arrival);
+    // the $2.10 alone would arrive as $2.00 and buy nothing.
+    deposit("ethereum", 4.2);
+    inUsdc(2.2);
     const f = funder();
-    expect(await f.tick()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$1\.30/) }]);
+    expect(await f.tick()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$1\.14/) }]);
     expect(relay.asked).toHaveLength(0);
     const waits = (await state("bsc")).owed.map((o) => o.wait!).sort((a, b) => a.code.localeCompare(b.code));
     expect(waits).toMatchObject([
-      { code: "pot", needUsd: expect.closeTo(3, 4), haveUsd: expect.closeTo(1.9, 4) },
-      { code: "size", haveUsd: 1.2, needUsd: 1.3 },
+      { code: "pot", needUsd: expect.closeTo(3, 4), haveUsd: expect.closeTo(1.995, 4) },
+      { code: "size", haveUsd: 1.1, needUsd: 1.14 },
     ]);
     inUsdc(0.4);
     expect(await f.tick()).toMatchObject([{ outcome: "started" }, { outcome: "started" }]);

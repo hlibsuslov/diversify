@@ -4,8 +4,6 @@ import {
   type ChainKey,
   laneCoinAddress,
   lanePaths,
-  LANE_RUNNABLE,
-  laneRoutes,
   NATIVE,
   planOwed,
   smallestTransferUsd,
@@ -20,6 +18,7 @@ import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { overAllocations, topUpFor } from "../engine/planner.ts";
 import { laneView } from "../engine/lanes.ts";
+import { laneRoutesNow } from "../engine/lane-route-gas.ts";
 import { groupWaits, type WaitNote } from "../engine/lane-waits.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 
@@ -130,7 +129,7 @@ function approvalRow(app: App, s: StrategyRow, chain: ChainKey, waiting: number,
  */
 export async function laneStates(app: App, s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> {
   const settings = app.store.getSettings();
-  const routes = laneRoutes((chain) => app.chains.enabled(chain), LANE_RUNNABLE);
+  const routes = await laneRoutesNow(app.chains, chains);
   const credits = app.store.openCredits(s.id);
   const moving = app.store.inTransitCredits(s.id);
   // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
