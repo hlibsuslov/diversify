@@ -37,6 +37,11 @@ export const ENGINE: ServerTextTable = [
   ],
   ["The active basket no longer exists", "Кошика стратегії вже немає. Виберіть інший.", "The strategy's basket no longer exists. Pick another one."],
   ["The active basket has no tokens on {chain}", "У кошику немає токенів мережі {chain}", "The basket has no tokens on {chain}"],
+  [
+    "No basket of this strategy has tokens on {chain}: {pot:say} stays on this wallet until it is withdrawn or a basket buys here again",
+    "У кошиках стратегії немає токенів мережі {chain}: {pot} лишаються на цьому гаманці, їх можна вивести",
+    "No basket has tokens on {chain}: {pot} stays on this wallet and can be withdrawn",
+  ],
   ["{n:num} tokens ({names}, ...)", "{n} {n|токен|токени|токенів} ({names}…)", "{n} tokens ({names}…)"],
   [
     "Waiting for the US market session: the pot's money is kept for {who:name}; next check {at:time} UTC",
@@ -860,6 +865,16 @@ export const ENGINE: ServerTextTable = [
     "Waits for the {_} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it",
     "Чекаємо, доки мережа підтвердить попередній переказ із цього гаманця: до того з нього нічого не надсилається",
     "Waits until an earlier transfer from this wallet is confirmed: nothing else is sent from the wallet before that",
+  ],
+  [
+    "{chain} does not answer right now: nothing is moved there until it does",
+    "Мережа {chain} зараз не відповідає: туди нічого не переказуємо, доки не відповість",
+    "{chain} isn't answering right now: nothing is moved there until it does",
+  ],
+  [
+    "Waiting: the approval is mined but the node does not show the allowance yet",
+    "Чекаємо: дозвіл підтверджено, але вузол мережі ще не показує його",
+    "Waiting: the approval is confirmed, but the node doesn't show it yet",
   ],
   [
     "Waiting: another transaction of the destination wallet is in flight",

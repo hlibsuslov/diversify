@@ -79,6 +79,45 @@ describe("when a lane transfer may start", () => {
     expect(await funder.tick()).toMatchObject([{ outcome: "started", paper: false }]);
   });
 
+  describe("while the destination chain doesn't answer", () => {
+    beforeEach(() => void vi.useFakeTimers({ now: T0, toFake: ["Date"] }));
+    afterEach(() => void vi.useRealTimers());
+    const DOWN = "BNB Smart Chain does not answer right now: nothing is moved there until it does";
+    const at = (ms: number) => {
+      clock.now = ms;
+      vi.setSystemTime(ms);
+    };
+
+    it("starts nothing towards it and asks Relay for nothing, says why, and starts once the monitor reads the chain again", async () => {
+      deposit(40);
+      w.rig.app.chains.reportError("bsc", new Error("fetch failed")); // the monitor's last look at it
+      expect(await funder.tick()).toMatchObject([{ outcome: "waiting", reason: DOWN }]);
+      expect(relay.asked).toHaveLength(0);
+      expect(ops()).toHaveLength(0);
+      const [wait] = await groupWaits({ ...funder["deps"] }, store().getStrategy(w.strategy.id)!, clock.now);
+      expect(wait!.note).toMatchObject({ reason: DOWN, wait: { code: "other", haveUsd: 16 } });
+      at(T0 + 60_000);
+      w.rig.app.chains.reportOk("bsc", 1n);
+      expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+    });
+
+    it("doesn't hold on a look that has grown old: a monitor that stopped never keeps money where it is", async () => {
+      deposit(40);
+      w.rig.app.chains.reportError("bsc", new Error("fetch failed"));
+      at(T0 + 9 * 60_000);
+      expect(relay.asked).toHaveLength(0);
+      expect(await funder.tick()).toMatchObject([{ outcome: "waiting", reason: DOWN }]);
+      at(T0 + 11 * 60_000);
+      expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+    });
+
+    it("the source chain's own trouble, or a chain nobody looked at yet, holds nothing here", async () => {
+      deposit(40);
+      w.rig.app.chains.reportError("solana", new Error("fetch failed"));
+      expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+    });
+  });
+
   it.each(["source", "destination"])("makes none while its %s wallet is disabled, before the quote or during it", async (side) => {
     deposit(40);
     const { id } = side === "source" ? w.eth : w.bsc;

@@ -77,6 +77,7 @@ beforeEach(async () => {
   relay = new FakeRelay();
   relay.now = () => clock.now;
   eth = new FakeChain();
+  eth.allowance = 10n ** 30n; // the node shows what a mined approval allows
   bsc = new FakeChain();
   onStarted = vi.fn<() => void>();
   funder = new LaneFunder({

@@ -5,7 +5,7 @@ import type { ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/engine/residuals.ts";
-import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
+import { failedMovesInARow, getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { releaseHeldDeposits } from "../../src/engine/lane-holds.ts";
 import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
@@ -101,6 +101,7 @@ beforeEach(async () => {
   relay = new FakeRelay();
   relay.now = () => clock.now;
   eth = new FakeChain();
+  eth.allowance = 10n ** 30n; // the node shows what a mined approval allows
   bsc = new FakeChain();
   funder = new LaneFunder({
     store: store(),
@@ -309,6 +310,30 @@ describe("how soon a lane transfer goes on", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  it("a node that doesn't show the mined approval yet ends nothing: the deposit waits a moment, and is signed above the approval's nonce at its block", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    // The node asked is one block behind the one that gave the receipt.
+    eth.allowance = 0n;
+    eth.simulation = { ok: false, error: "execution reverted: ERC20: transfer amount exceeds allowance" };
+    const waiting = await step(id);
+    expect(waiting).toMatchObject({
+      state: "SOURCE_SUBMITTED",
+      attempts: 0,
+      note: "Waiting: the approval is mined but the node does not show the allowance yet",
+    });
+    expect(waiting.nextCheckAt - clock.now).toBeLessThanOrEqual(2_000);
+    expect(eth.labels()).toEqual(["approve"]);
+    eth.allowance = 10n ** 30n;
+    eth.simulation = { ok: true, error: null };
+    clock.now += 2_000;
+    await step(id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect(eth.readAt.at(-1)).toEqual({ atBlock: 100n });
+    expect(eth.signedWith.at(-1)).toMatchObject({ atBlock: 100n, minNonce: eth.signed[0]!.signed.validity.nonce! + 1 });
+  });
+
   it("signs the deposit in the step that sees the approval mined: no second look, no fixed wait", async () => {
     const { id } = await started();
     await step(id);
@@ -448,6 +473,19 @@ describe("a lane whose transfers Relay keeps refunding", () => {
     deposit(4_000);
     await refund(await startedId());
     expect(await round()).toHaveProperty("id");
+  });
+
+  it("a refund the owner settled by hand is no refund of Relay's in the lane's row, also once the transfer is DELIVERED", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "failure");
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    const back = depositOf(w.rig.app, w.eth, ethUsdc(), usd(16), { txHash: REFUND, status: "pending", note: "lane:held" });
+    expect(engine.resolveLane(id, { confirm: true, outcome: "refunded", amount: back.amount, txHash: REFUND }, "owner")).toMatchObject({ state: "SETTLED" });
+    const pair = [w.strategy.id, w.eth.id, ethUsdc(), "bsc"] as const;
+    expect(failedMovesInARow(store(), pair).count).toBe(0);
+    expect((await step(id)).state).toBe("DELIVERED"); // the note that said "Settled by" is written over here
+    expect(failedMovesInARow(store(), pair).count).toBe(0);
   });
 
   it("does not count a transfer the owner cancelled: the row of refunds ends there", async () => {

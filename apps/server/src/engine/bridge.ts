@@ -18,6 +18,7 @@ import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/typ
 import type { Config } from "../config.ts";
 import {
   hastenAwaited,
+  laneCreditNote,
   moveRetry,
   nonceHolder,
   bridgeHeldWallets,
@@ -37,7 +38,7 @@ import type { Store, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import { TurnTimeoutError, walletTurn } from "../lib/wallet-turn.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
-import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
+import { BridgeRefusal, NodeBehind, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "../db/events.ts";
 import { isRelayChain, LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
@@ -80,6 +81,8 @@ const QUICK_FOR_MS = 60_000;
 const REBROADCAST_MS = 15_000;
 /** A transfer that waits for another one's transaction to be mined before it signs looks again this often (a block on BNB Smart Chain is under a second, on Ethereum 12 s). */
 const NONCE_WAIT_MS = 3_000;
+/** A node that doesn't show a mined approval yet is asked again this soon: it is a block behind, not down. */
+const NODE_BEHIND_MS = 2_000;
 /** A sent transaction with a nonce that is still not mined after this long is told to the owner: it may wait for ever (stuckNote). */
 const STUCK_AFTER_MS = 30 * 60_000;
 const EXPIRY_CHECKS = 3;
@@ -106,6 +109,16 @@ export class BridgeError extends Error {
     this.code = code;
     this.nextAction = nextAction;
   }
+}
+
+const minedAt = (height: bigint | undefined): { block?: string } => (height === undefined ? {} : { block: height.toString() });
+
+/** Where the next transaction of a leg starts from: the block and the nonce of the last one of it that was mined. */
+function lastMined(txs: BridgeTxRecord[]): { atBlock?: bigint; minNonce?: number } {
+  const mined = txs.filter((t) => t.state === "confirmed").at(-1);
+  if (!mined) return {};
+  const nonce = mined.signed.validity.nonce;
+  return { ...(mined.block === undefined ? {} : { atBlock: BigInt(mined.block) }), ...(nonce === undefined ? {} : { minNonce: nonce + 1 }) };
 }
 
 const SIGNING_OFF = { killSwitch: "the emergency stop is on", live: "live trading is off", vault: "the vault is locked" } as const;
@@ -672,7 +685,10 @@ export class BridgeEngine {
       if (held) return this.wait(op, `Waiting: the ${held.tx.label} of another transfer from this wallet is not mined yet`, NONCE_WAIT_MS);
       if (!(await hasMoveGas(driver, w.source)))
         return this.wait(op, `Waiting for ${CHAINS[op.sourceChain].nativeSymbol} on the source wallet to pay network fees`, 60_000);
-      const tx = await this.adapterOf(op).nextSourceTx(op, w);
+      const tx = await this.adapterOf(op)
+        .nextSourceTx(op, w)
+        .catch((err: unknown) => (err instanceof NodeBehind ? err : Promise.reject(err)));
+      if (tx instanceof NodeBehind) return this.wait(op, tx.message, NODE_BEHIND_MS);
       if (!tx) return this.wait(op, null, TRACK_MS);
       await this.signAndStore(op, "source", tx, "SOURCE_SUBMITTED");
     });
@@ -1067,7 +1083,8 @@ export class BridgeEngine {
         simulated: op.mode === "paper",
         reservedForLane: side === "dest" || !owedAgain ? null : op.destChain,
         transferredFrom: op.id,
-        note: `lane:${op.id}`,
+        // Lasts when the transfer's own note is written over: a refund the owner settled by hand is not one Relay sent back by itself.
+        note: laneCreditNote(op.id, noteOverride !== undefined),
       });
       if (txHash) ignoreLanePayout(this.store, wallet.id, asset, txHash, amount, op.id);
       releaseHeldDeposits(this.store);
@@ -1106,7 +1123,10 @@ export class BridgeEngine {
   private async signAndStore(op: BridgeOpRow, side: Side, tx: PreparedTx, to: BridgeState): Promise<void> {
     const wallet = this.wallet(side === "source" ? op.sourceWalletId : op.destWalletId);
     const driver = this.deps.chains.get(wallet.chain);
-    const sim = await driver.simulate(tx, wallet.address);
+    // The transaction after one of ours that has a receipt is read at that block and signed above that nonce: a node a block behind
+    // would show the state from before it, and count its nonce as still free.
+    const after = side === "source" && tx.dependsOnPrevious ? lastMined(op.sourceTxs) : {};
+    const sim = await driver.simulate(tx, wallet.address, after.atBlock === undefined ? undefined : { atBlock: after.atBlock });
     if (!sim.ok) {
       if (side === "source") throw new SimulationFailed(`Simulation failed (${tx.label}): ${sim.error}`);
       throw new Error(`Simulation failed (${tx.label}): ${sim.error}`);
@@ -1121,6 +1141,7 @@ export class BridgeEngine {
     const signing = this.deps.vault.withSecret(wallet.secret, walletAad(wallet), (key) =>
       driver.sign(tx, key, {
         feeLevel: "standard",
+        ...after,
         ...(tx.maxFee === undefined ? {} : { maxFee: tx.maxFee }),
         // sign() reads the nonce and the gas first: a switch turned off meanwhile still stops the key.
         beforeSign: () => {
@@ -1273,7 +1294,12 @@ export class BridgeEngine {
       this.markTx(op, side, record.signed.hash, { state: "failed", ...(status.fee !== null ? { fee: status.fee.toString() } : {}) });
       return { kind: "failed", record, fee: status.fee, error: status.error };
     }
-    this.markTx(op, side, record.signed.hash, { state: "confirmed", fee: status.fee.toString(), amountOut: status.amountOut?.toString() ?? null });
+    this.markTx(op, side, record.signed.hash, {
+      state: "confirmed",
+      fee: status.fee.toString(),
+      amountOut: status.amountOut?.toString() ?? null,
+      ...minedAt(status.height),
+    });
     return { kind: "confirmed", record, amountOut: status.amountOut };
   }
 

@@ -1,5 +1,6 @@
 import {
   CASH,
+  CHAINS,
   LANE_RUNNABLE,
   LANE_SWITCH_WAIT,
   laneCoinAddress,
@@ -55,7 +56,7 @@ type LaneRef = { chain: ChainKey; walletId: string };
 
 export interface GateDeps {
   store: Store;
-  chains: { enabled(chain: ChainKey): boolean };
+  chains: { enabled(chain: ChainKey): boolean; down?(chain: ChainKey, nowMs: number): string | null };
   config: Pick<Config, "allowLive">;
   vault: Pick<Vault, "unlocked">;
 }
@@ -181,11 +182,14 @@ async function potNeed(
   owedUsd: number,
   limitPct: number,
 ): Promise<PotNeed | null> {
-  if (view.schedule.mode !== "threshold") return scheduler.shortOnArrival(view, simulated, owedUsd * (1 - limitPct / 100));
+  // What arrives is the owed part less the move's cost, taken at the most the owner allows: a sum that only just reaches the
+  // minimum would land below it, a paid move that buys nothing.
+  const arrivesUsd = owedUsd * (1 - limitPct / 100);
+  if (view.schedule.mode !== "threshold") return scheduler.shortOnArrival(view, simulated, arrivesUsd);
   // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
   const potUsd = (await scheduler.potUsd(view, simulated)) ?? 0;
-  const min = fundingWaitsForPot(view, potUsd, owedUsd);
-  return min === null ? null : { minUsd: min, haveUsd: potUsd + owedUsd };
+  const min = fundingWaitsForPot(view, potUsd, arrivesUsd);
+  return min === null ? null : { minUsd: min, haveUsd: potUsd + arrivesUsd };
 }
 
 export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(g.key) ?? null;
@@ -289,9 +293,20 @@ function nonceHeld(store: Store, g: Group, nowMs: number): WaitNote | null {
   };
 }
 
-/** Why a live transfer of this group would not start yet though its sum is enough: the wallet's nonce is held, or the lane keeps failing. */
-const startPause = (store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null =>
-  nonceHeld(store, g, nowMs) ?? failurePause(store, strategyId, g, nowMs);
+/**
+ * The destination's node doesn't answer, by the monitor's last look: nothing is started towards it. The money is safe either way,
+ * but on a chain that is down it can be neither bought with nor withdrawn, and where it landed it still can. A transfer already
+ * started is not asked: it finishes. The monitor's answer grows old (ChainRegistry.down), so this never waits on a monitor that stopped.
+ */
+function destinationDown(chains: GateDeps["chains"], g: Group, nowMs: number): WaitNote | null {
+  const error = chains.down?.(g.toChain, nowMs);
+  if (!error) return null;
+  return { reason: `${CHAINS[g.toChain].name} does not answer right now: nothing is moved there until it does`, wait: waitRecord("other") };
+}
+
+/** Why a live transfer of this group would not start yet though its sum is enough: its chain is down, the wallet's nonce is held, or the lane keeps failing. */
+const startPause = (deps: GateDeps, strategyId: string, g: Group, nowMs: number): WaitNote | null =>
+  destinationDown(deps.chains, g, nowMs) ?? nonceHeld(deps.store, g, nowMs) ?? failurePause(deps.store, strategyId, g, nowMs);
 
 export type Gate =
   | { open: false; blocked: boolean; note: WaitNote }
@@ -363,7 +378,7 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
     const w = plan.waits[0];
     return waits({ reason: w?.reason ?? "No route this engine can run", wait: w?.wait ?? waitRecord("noRoute", { haveUsd: usd }) });
   }
-  const pause = paper ? null : startPause(store, s.id, g, nowMs);
+  const pause = paper ? null : startPause(deps, s.id, g, nowMs);
   if (pause) return waits({ ...pause, wait: { ...pause.wait, haveUsd: usd } });
   const cap = paper ? null : laneCapWait(store, cc, usd, nowMs);
   if (cap) return waits(cap);

@@ -269,11 +269,14 @@ The invariants hold in all of them.
 1. **A threshold strategy pays for a move that then can't buy.** $50 in USDT on BNB Smart Chain, six equal tokens, threshold $25:
    Solana's share is exactly $25.00, the funder moves it "to reach the lane's threshold", $24.96 arrives and waits below $25 (`pot:size`).
    One transfer paid (about $0.04), nothing bought until the next deposit. The funder's "would it buy" (ADR 0016) counts the amount before
-   the move's cost.
+   the move's cost. **Fixed** (2026-12-25): the threshold is read with what would arrive, the owed sum less the most a move may cost;
+   the $25.00 stays owed (`pot`, $24.88 of $25) and moves with the next deposit.
 2. **Money that arrives on a chain the basket has left stays there.** A basket edit that takes Ethereum out frees what is owed to
    Ethereum (`docs/CHAIN_LANES.md`, "A chain that leaves the basket") but a transfer already under way still lands: $49.92 on Ethereum,
    reason "The active basket has no tokens on Ethereum", owed to nobody, still there a day and a deposit later. Only a withdrawal by
-   the owner gets it out.
+   the owner gets it out. **Decided** (2026-12-25): this is ADR 0011's rule (money on a chain where the basket has no token is that
+   lane's free money), and a move back would be a second paid move. The lane now says what it is, with the sum; it is in that lane's
+   pot and nowhere else.
 3. **A price that was off for a moment keeps a lane from buying for days.** Every Solana quote pays 5% under our prices once. On a buy
    under $25 with a shortfall under $1 this is read as the route's fixed cost (`buy-checks.ts:108-112`): "$8.34 or more would pass".
    That size is kept on the token until a buy confirms and is never asked again (`scheduler.ts:1539-1542` reads the hold without its
@@ -292,7 +295,8 @@ The invariants hold in all of them.
 Not bugs, worth knowing:
 
 - **A lane's share is moved to a chain that is down** (section 4). The money is safe and bought later; a destination health check before
-  the quote would keep it where it could still be withdrawn or re-planned.
+  the quote would keep it where it could still be withdrawn or re-planned. **Built** (2026-12-25): nothing is started towards a chain
+  the monitor's last look found down; section 4's row describes the behaviour before it.
 - **USDT against USDC is never netted.** BNB Smart Chain's USDT and Solana's USDC owing each other $50 and $12 make two moves where one
   of $38 would do: about $0.05 lost per pair. By design (`lane-netting.ts:13-15`).
 - **A move at the smallest size costs the whole limit.** That is what "smallest" means, and small daily deposits therefore pay about

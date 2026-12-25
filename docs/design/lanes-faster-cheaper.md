@@ -195,6 +195,9 @@ line 758 already does for the other branch. The checks before a signature (`star
 `sourceIdle`, and a mined approval goes into it in the same step. So the checks of that branch (a switch off waits 30 s, an order
 about to expire ends the transfer) run as they did one second later. Eight tests that put something between "approval seen" and
 "deposit signed" now set it before the one step; their assertions are unchanged.
+A review found what the one step had lost: a node a block behind the receipt shows no allowance, and the deposit's simulation then
+ended the transfer. The allowance is now read first (a wait of 2 s, never a failure), and the deposit is simulated at the approval's
+block and signed above its nonce.
 
 ### A3. Relay API key
 

@@ -20,6 +20,9 @@ interface Health {
   lastCheckedAt: string | null;
 }
 
+/** How long a failed look at a chain counts as "down now". */
+const DOWN_FRESH_MS = 10 * 60_000;
+
 /** Creates drivers lazily (no RPC traffic for chains without wallets) and tracks their health. */
 export class ChainRegistry {
   private drivers = new Map<ChainKey, ChainDriver>();
@@ -117,6 +120,18 @@ export class ChainRegistry {
   reportError(chain: ChainKey, err: unknown): void {
     const prev = this.health.get(chain);
     this.health.set(chain, { healthy: false, head: prev?.head ?? null, lastError: errorMessage(err), lastCheckedAt: new Date().toISOString() });
+  }
+
+  /**
+   * The chain's last error when the monitor's last look at it failed, or null: it answered, nobody looked yet, or the look is older
+   * than the monitor leaves a failing chain alone (it backs off to its idle interval at most). An old "down" says nothing: the monitor
+   * may have stopped, and whoever asks must not wait on it for ever.
+   */
+  down(chain: ChainKey, nowMs: number): string | null {
+    const h = this.health.get(chain);
+    if (!h || h.healthy || !h.lastCheckedAt) return null;
+    const fresh = Math.max(DOWN_FRESH_MS, 3 * this.config.pollIdleMs);
+    return nowMs - Date.parse(h.lastCheckedAt) > fresh ? null : (h.lastError ?? "no answer");
   }
 
   /** Health of each RPC endpoint of the chains in use (Solana: per-endpoint circuit breakers). */

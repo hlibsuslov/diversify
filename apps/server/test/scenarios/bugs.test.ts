@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Strategy } from "@diversify/shared";
+import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { basketItems, world, type Report, type World } from "./world.ts";
 
 /**
@@ -23,22 +24,29 @@ describe("1. a threshold strategy pays for a move that then can't buy", () => {
     solanaPot = (await w.state()).lanes.find((l) => l.chain === "solana")!.potUsd ?? 0;
   };
 
-  it("today: Solana's $25.00 is moved, arrives as $24.96, and waits below the $25 it was moved to reach", async () => {
+  it("what would arrive below the threshold is not moved: $25.00 less the most a move may cost stays owed, and says what it waits for", async () => {
     await run();
-    expect(r.transfers).toBe(1);
-    expect(r.boughtUsd).toBe(0);
-    expect(solanaPot).toBeGreaterThan(24.9);
-    expect(solanaPot).toBeLessThan(25);
-    expect(r.waits["pot:size"]).toBe(2);
+    expect(r.transfers).toBe(0);
+    expect(solanaPot).toBe(0);
+    const solana = (await w.state()).lanes.find((l) => l.chain === "solana")!;
+    expect(solana.owed.map((o) => Math.round(o.usd))).toEqual([25]);
+    const wait = solana.owed[0]!.wait!;
+    expect(wait).toMatchObject({ code: "pot", needUsd: 25 });
+    expect(wait.haveUsd).toBeCloseTo(24.88, 2); // $25.01 less 0.5%
   });
 
-  it.fails("should: what is moved to reach a threshold buys when it arrives (or is not moved yet)", async () => {
+  it("the next deposit makes up the sum: it is moved, and bought when it arrives", async () => {
     await run();
-    expect(r.transfers === 0 || r.buys.solana > 0).toBe(true);
+    w.deposit("bsc", "USDT", 10);
+    await w.settle();
+    await w.check();
+    r = await w.report();
+    expect(r.transfers).toBe(1);
+    expect(r.buys.solana).toBeGreaterThan(0);
   });
 });
 
-describe("2. money that arrives on a chain the basket has left stays there", () => {
+describe("2. money that arrives on a chain the basket has left is that lane's free money (ADR 0011)", () => {
   let r: Report;
   const run = async () => {
     w = await world({ tokens: 6, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
@@ -61,16 +69,21 @@ describe("2. money that arrives on a chain the basket has left stays there", () 
     r = await w.report();
   };
 
-  it("today: $49.92 sits on Ethereum, owed to nobody, a day and a deposit later", async () => {
+  it("stays on Ethereum, counted once, and the lane says what it is: nothing pays to move it back", async () => {
     await run();
     expect(r.potUsd).toBeCloseTo(49.92, 2);
-    expect(r.waits).toEqual({ "pot:other": 1 });
     expect(r.owedUsd).toBe(0);
-  });
-
-  it.fails("should: it is owed to the lanes that still have tokens (what is owed to a chain that left is freed already)", async () => {
-    await run();
-    expect(r.potUsd).toBeLessThan(1);
+    // No second, paid, move back.
+    expect(listBridgeOps(w.rig.app.store, {}).filter((op) => op.sourceChain === "ethereum")).toEqual([]);
+    const state = await w.state();
+    const lane = state.lanes.find((l) => l.chain === "ethereum")!;
+    expect(lane.potUsd).toBeCloseTo(49.92, 2);
+    expect(lane.potWait).toMatchObject({ code: "other", haveUsd: lane.potUsd });
+    expect(state.waitingReason).toBe(
+      "Ethereum: No basket of this strategy has tokens on Ethereum: $49.92 stays on this wallet until it is withdrawn or a basket buys here again",
+    );
+    // The lanes that still have tokens count none of it.
+    expect(state.lanes.filter((l) => l.chain !== "ethereum").reduce((n, l) => n + (l.potUsd ?? 0) + l.owed.reduce((m, o) => m + o.usd, 0), 0)).toBe(0);
   });
 });
 
