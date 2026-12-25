@@ -231,6 +231,14 @@
    "read": true
   },
   {
+   "route": "GET /api/auth/device/door",
+   "response": {
+    "200": "GET /api/auth/device/door 200"
+   },
+   "keys": [],
+   "read": true
+  },
+  {
    "route": "GET /api/auth/session",
    "response": {
     "200": "GET /api/auth/session 200"
@@ -1253,6 +1261,19 @@
    "read": false
   },
   {
+   "route": "POST /api/auth/device/invite",
+   "body": "POST /api/auth/device/invite body",
+   "response": {
+    "200": "POST /api/auth/device/invite 200"
+   },
+   "rateLimit": {
+    "max": 20,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "POST /api/auth/device/lookup",
    "body": "POST /api/auth/device/lookup body",
    "response": {
@@ -1285,7 +1306,6 @@
     "200": "POST /api/auth/device/token 200"
    },
    "rateLimit": {
-    "max": 60,
     "timeWindow": "1 minute"
    },
    "keys": [],
@@ -6658,6 +6678,10 @@
      "name": {
       "type": "string"
      },
+     "remote": {
+      "default": false,
+      "type": "boolean"
+     },
      "scope": {
       "enum": [
        "read",
@@ -6674,7 +6698,8 @@
      "scope",
      "createdAt",
      "lastUsedAt",
-     "bounds"
+     "bounds",
+     "remote"
     ],
     "type": "object"
    },
@@ -7588,6 +7613,22 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "GET /api/auth/device/door 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "mcpUrl": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "mcpUrl"
+   ],
+   "type": "object"
   },
   "GET /api/auth/session 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -26686,6 +26727,10 @@
     "name": {
      "type": "string"
     },
+    "remote": {
+     "default": false,
+     "type": "boolean"
+    },
     "scope": {
      "enum": [
       "read",
@@ -26702,7 +26747,8 @@
     "scope",
     "createdAt",
     "lastUsedAt",
-    "bounds"
+    "bounds",
+    "remote"
    ],
    "type": "object"
   },
@@ -27510,6 +27556,9 @@
      "minLength": 1,
      "type": "string"
     },
+    "remote": {
+     "type": "boolean"
+    },
     "scope": {
      "enum": [
       "read",
@@ -27607,6 +27656,10 @@
     "name": {
      "type": "string"
     },
+    "remote": {
+     "default": false,
+     "type": "boolean"
+    },
     "scope": {
      "enum": [
       "read",
@@ -27627,6 +27680,7 @@
     "createdAt",
     "lastUsedAt",
     "bounds",
+    "remote",
     "secret"
    ],
    "type": "object"
@@ -28348,6 +28402,133 @@
    ],
    "type": "object"
   },
+  "POST /api/auth/device/invite body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "client": {
+     "enum": [
+      "chatgpt",
+      "claude"
+     ],
+     "type": "string"
+    },
+    "key": {
+     "additionalProperties": false,
+     "properties": {
+      "bounds": {
+       "additionalProperties": false,
+       "properties": {
+        "dailyBuyUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "dailySendUsd": {
+         "anyOf": [
+          {
+           "maximum": 1000000,
+           "minimum": 0,
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "expiresAt": {
+         "anyOf": [
+          {
+           "format": "date-time",
+           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "strategies": {
+         "anyOf": [
+          {
+           "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+           },
+           "maxItems": 500,
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "type": "object"
+      },
+      "name": {
+       "maxLength": 64,
+       "minLength": 1,
+       "type": "string"
+      },
+      "scope": {
+       "enum": [
+        "read",
+        "control",
+        "admin",
+        "full"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "scope",
+      "bounds"
+     ],
+     "type": "object"
+    },
+    "password": {
+     "maxLength": 1024,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "client",
+    "key"
+   ],
+   "type": "object"
+  },
+  "POST /api/auth/device/invite 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "code": {
+     "type": "string"
+    },
+    "expiresAt": {
+     "type": "string"
+    },
+    "mcpUrl": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "code",
+    "mcpUrl",
+    "expiresAt"
+   ],
+   "type": "object"
+  },
   "POST /api/auth/device/lookup body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
@@ -28461,6 +28642,13 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "client": {
+     "enum": [
+      "chatgpt",
+      "claude"
+     ],
+     "type": "string"
+    },
     "deviceCode": {
      "maxLength": 100,
      "minLength": 20,
@@ -28519,6 +28707,12 @@
     {
      "additionalProperties": false,
      "properties": {
+      "expiresAt": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
       "key": {
        "type": "string"
       },

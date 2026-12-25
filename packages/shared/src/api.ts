@@ -2,6 +2,7 @@ import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { FundInfo } from "./funds.ts";
+import { HostedClientId } from "./hosted-clients.ts";
 import { KeyBounds, KeyBoundsInput, NO_KEY_BOUNDS } from "./key-bounds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
@@ -104,11 +105,20 @@ export const DeviceLoginStarted = z.object({
   intervalSeconds: z.number(),
 });
 export type DeviceLoginStarted = z.infer<typeof DeviceLoginStarted>;
-export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100) });
+/** `client`: the hosted app the code is for, sent by the door alone. A code of another kind stays unspent. */
+export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100), client: HostedClientId.optional() });
 export const DeviceLoginResult = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["pending", "expired"]) }),
   z.object({ status: z.literal("approved"), token: z.string(), address: z.string(), expiresAt: Iso }),
-  z.object({ status: z.literal("approved_key"), key: z.string(), keyId: Id, name: z.string(), scope: ApiKeyScope }),
+  z.object({
+    status: z.literal("approved_key"),
+    key: z.string(),
+    keyId: Id,
+    name: z.string(),
+    scope: ApiKeyScope,
+    /** When the key ends; null: it doesn't. */
+    expiresAt: Iso.nullable().optional(),
+  }),
 ]);
 export type DeviceLoginResult = z.infer<typeof DeviceLoginResult>;
 const UserCode = z.string().min(8).max(20);
@@ -133,6 +143,22 @@ export const DeviceLoginApprove = z.strictObject({
   key: z.strictObject({ name: z.string().min(1).max(64), scope: ApiKeyScope, bounds: KeyBoundsInput.optional() }).optional(),
 });
 export type DeviceLoginApprove = z.infer<typeof DeviceLoginApprove>;
+
+/** Where hosted apps reach this engine's MCP server; null until the owner has set a public name (ADR 0023). */
+export const PublicDoor = z.object({ mcpUrl: z.string().nullable() });
+export type PublicDoor = z.infer<typeof PublicDoor>;
+/**
+ * Letting a hosted app in: the other way round than a terminal. The panel shows a code once and the owner pastes it on the page the app
+ * opened, so a stranger's page has nothing to have confirmed. Always takes the master password.
+ */
+export const HostedInvite = z.strictObject({
+  client: HostedClientId,
+  key: z.strictObject({ name: z.string().min(1).max(64), scope: ApiKeyScope, bounds: KeyBoundsInput }),
+  password: z.string().min(1).max(1024).optional(),
+});
+export type HostedInvite = z.infer<typeof HostedInvite>;
+export const HostedInvited = z.object({ code: z.string(), mcpUrl: z.string(), expiresAt: Iso });
+export type HostedInvited = z.infer<typeof HostedInvited>;
 
 // ---------- Vault (encrypted key storage) ----------
 
@@ -1994,6 +2020,8 @@ export const ApiKey = z.object({
   lastUsedAt: Iso.nullable(),
   /** What narrows this one key beside its scope (ADR 0020). A server older than them has none. */
   bounds: KeyBounds.default(NO_KEY_BOUNDS),
+  /** Made for use from the internet: the public door takes only these (ADR 0023). Set when the key is made, for good. */
+  remote: z.boolean().default(false),
 });
 /** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
 export const ApiKeyCreate = z.object({
@@ -2001,6 +2029,8 @@ export const ApiKeyCreate = z.object({
   scope: ApiKeyScope,
   password: z.string().min(1).max(1024).optional(),
   bounds: KeyBoundsInput.optional(),
+  /** For use from the internet: takes the master password whatever the scope, an end, and daily limits of its own. */
+  remote: z.boolean().optional(),
 });
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });

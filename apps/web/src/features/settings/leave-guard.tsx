@@ -6,6 +6,8 @@ import { leaveTarget } from "./settings-model";
 
 type Report = (id: string, dirty: boolean) => void;
 const UnsavedContext = createContext<Report | null>(null);
+/** Opens an in-app address, asking first while a form on the page has unsaved changes. */
+const LeaveContext = createContext<((to: string) => void) | null>(null);
 
 /** Guards holding unsaved changes right now, so an action outside the page (sign out, lock the vault) can ask first. */
 let guardsWithChanges = 0;
@@ -22,7 +24,17 @@ export function useUnsavedChanges(dirty: boolean) {
 }
 
 /**
- * One guard per settings page. While any form on it has unsaved changes, an in-app link asks "leave without saving?" and
+ * Navigation from code (the settings search, a keyboard shortcut): the same question a clicked link gets. Outside a guard it
+ * is plain navigation.
+ */
+export function useGuardedNavigate(): (to: string) => void {
+  const ask = useContext(LeaveContext);
+  const navigate = useNavigate();
+  return useCallback((to: string) => (ask ? ask(to) : void navigate(to)), [ask, navigate]);
+}
+
+/**
+ * One guard for the whole of Settings (and one per strategy dialog). While any form on it has unsaved changes, an in-app link asks "leave without saving?" and
  * a reload or closing the tab gets the browser's own prompt. Settings here are money limits and keys: no draft is kept,
  * so the choice is to stay (and save) or to drop the changes. The browser's Back button is not intercepted (the app uses
  * a plain BrowserRouter, which has no blocker).
@@ -44,6 +56,14 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     [],
   );
   const guarding = dirty.size > 0;
+  const ask = useCallback(
+    (to: string) => {
+      const here = `${window.location.pathname}${window.location.search}`;
+      if (guarding && to.split("#")[0] !== here) setTarget(to);
+      else void navigate(to);
+    },
+    [guarding, navigate],
+  );
 
   useEffect(() => {
     if (!guarding) return;
@@ -71,7 +91,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
 
   return (
     <UnsavedContext.Provider value={report}>
-      {children}
+      <LeaveContext.Provider value={ask}>{children}</LeaveContext.Provider>
       <ConfirmDialog
         open={target !== null}
         onOpenChange={(open) => !open && setTarget(null)}

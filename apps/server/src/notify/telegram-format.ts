@@ -397,6 +397,19 @@ export function signInWalletMessage(linked: boolean, kind: string, address: stri
   };
 }
 
+/** A key that works from anywhere on the internet: the owner hears of each one the moment it exists. */
+export function remoteKeyMessage(name: string, scope: string, now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      header("🔑", "AI app connected over the internet"),
+      `API key <b>${esc(name)}</b> (${esc(scope)}) was made. It works from any network.`,
+      "Not you? Revoke it in the admin panel and press Emergency stop.",
+      footer(esc(hhmm(now))),
+    ),
+  };
+}
+
 /** Coin that arrived with no visible transfer: it sits there until the owner invests it. */
 export function unexplainedMessage(message: string, now: Date): OutMessage {
   return { silent: true, text: join(`${header("⚠️", "Unexplained arrival")}\n${esc(message)}`, footer(esc(hhmm(now)))) };

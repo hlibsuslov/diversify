@@ -1,4 +1,4 @@
-import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
+import { DOOR_HEADER, EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 
@@ -11,6 +11,8 @@ export interface ClientConfig {
   apiKey?: string;
   session?: string;
   userAgent?: string;
+  /** The public door asks: the engine then takes only a key made for the internet (ADR 0023). */
+  door?: boolean;
   timeoutMs?: number;
 }
 
@@ -49,7 +51,7 @@ export function loadConfig(
   const { values, deprecated } = resolved;
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
-    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys. ${keyHint}`, "key");
+    throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > Agents & API keys. ${keyHint}`, "key");
   }
   // A header can't carry these, and the error fetch gives for it quotes the key.
   if (!/^[\x21-\x7e]+$/.test(apiKey)) {
@@ -143,6 +145,7 @@ export class DiversifyApiError extends Error {
 export const requestHeaders = (c: ClientConfig): Record<string, string> => ({
   ...(c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : c.session ? { cookie: `diversify_session=${c.session}` } : {}),
   ...(c.userAgent && { "user-agent": c.userAgent }),
+  ...(c.door && { [DOOR_HEADER]: "1" }),
 });
 
 /** The same refusal in the words of whoever is signed in: an owner has no key to check and no scope to widen. */
@@ -251,7 +254,7 @@ function mapStatus(status: number, message: string, retryAfter: string | null, c
   if (status === 401) {
     return new DiversifyApiError(
       "auth",
-      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > API keys.",
+      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > Agents & API keys.",
       status,
     );
   }

@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../src/lib/i18n/core.ts";
 import type { StrategySettingsSection } from "../../src/features/strategies/strategy-sections.ts";
+import { settingsPage, type SettingsPageId } from "../../src/features/settings/settings-map.ts";
 import { t, tPattern } from "./i18n.ts";
 
 export type PageName = "home" | "portfolio" | "strategies" | "wallets" | "activity" | "settings";
@@ -32,6 +33,20 @@ export async function goTo(page: Page, name: PageName, locale: Locale = "en"): P
     .getByRole("link", { name: t(`nav.${name}`, undefined, locale) })
     .click();
   await expectCurrentPage(page, name, locale);
+}
+
+/**
+ * Opens Settings from the main navigation and then one of its pages from the sidebar (a wide screen). The mock keeps its
+ * state in the page, so tests move through the app instead of loading an address.
+ */
+export async function goToSettingsPage(page: Page, id: SettingsPageId, locale: Locale = "en"): Promise<void> {
+  await goTo(page, "settings", locale);
+  const def = settingsPage(id);
+  await page
+    .getByRole("navigation", { name: t("settings.nav.label", undefined, locale) })
+    .getByRole("link", { name: t(def.label, undefined, locale) })
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: t(def.label, undefined, locale) })).toBeVisible();
 }
 
 /** Waits until `name` is the current page of the main navigation. */

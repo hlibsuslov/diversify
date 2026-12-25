@@ -1,6 +1,7 @@
 import { chooseStrategySection, expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
+import { SETTINGS_PAGES } from "../../src/features/settings/settings-map.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
 // Runs in the "mobile" project (a phone viewport); the desktop project leaves this file out.
@@ -164,23 +165,28 @@ test("phone: a wallet card keeps its actions inside it (Manage in the header, Re
   await fits("result");
 });
 
-test("phone: every settings page opens from the section bar, the last one too, and fits the screen", async ({ page }) => {
-  const pages = [
-    ["settings.nav.general", /\/settings$/],
-    ["settings.nav.notifications", /\/settings\/notifications$/],
-    ["settings.nav.integrations", /\/settings\/integrations$/],
-    ["settings.connections.nav", /\/settings\/connections$/],
-    ["settings.sources.nav", /\/settings\/sources$/],
-    ["settings.nav.advanced", /\/settings\/advanced$/],
-  ] as const;
-  await page.goto("/settings/account");
-  const bar = page.getByRole("navigation", { name: t("settings.nav.label") });
-  for (const [label, url] of pages) {
-    await bar.getByRole("link", { name: t(label) }).click();
-    await expect(page).toHaveURL(url);
-    await expect(page.getByRole("heading", { level: 1, name: t(label) })).toBeVisible();
+test("phone: every settings page opens from the index, leads back to it, and fits the screen", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: t("nav.settings") })).toBeVisible();
+  const index = page.getByRole("navigation", { name: t("settings.nav.label") });
+  const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const fits = async (what: string) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
+    expect(overflow, `${what} scrolls sideways`).toBeLessThanOrEqual(0);
+  };
+  await fits("the index");
+  for (const def of SETTINGS_PAGES.filter((p) => p.group !== null)) {
+    await index.getByRole("link", { name: new RegExp(`^${escapeRegExp(t(def.label))}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`${def.to}$`));
+    await expect(page.getByRole("heading", { level: 1, name: t(def.label) })).toBeVisible();
+    // No sidebar and no tab bar on a phone: the page itself is all there is, with one way back.
+    await expect(index).toHaveCount(0);
+    await fits(t(def.label));
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: t("settings.shell.back"), exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/settings$/);
   }
 });
 

@@ -21,6 +21,12 @@
 # MCP over HTTP for AI agents on this machine (service `mcp`, off unless you ask; docs in apps/mcp/README.md): add
 # DIVERSIFY_ALLOWED_HOSTS=diversify to .env, the name it calls the engine by, then
 #   docker compose --profile mcp up -d --build                       http://127.0.0.1:8788/mcp
+#
+# ChatGPT, Claude and other AI apps that run on the internet (off unless you ask; steps: docs/HOSTED_APPS.md). One of:
+#   docker compose --profile public-funnel up -d --build             at home, no public IP: Tailscale Funnel
+#   docker compose --profile public-caddy up -d --build              a public IP and a domain: Caddy on port 443
+#   docker compose --profile chatgpt-tunnel up -d --build            ChatGPT alone, no public address: OpenAI's tunnel
+# Each starts the same door for MCP (service `mcp-public`). The panel and the engine's API are never published.
 name: diversify
 services:
   diversify:
@@ -106,6 +112,105 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }
 
+  # The door for AI apps on the internet (ADR 0023): takes only keys made "for the internet". No port of its own: one of the three below brings
+  # the requests, and they share the network `edge` with it alone, so none of them can reach the engine.
+  mcp-public:
+    extends:
+      service: mcp
+    profiles: !override ["public-caddy", "public-funnel", "chatgpt-tunnel"]
+    container_name: diversify-mcp-public
+    command:
+      - node
+      - apps/mcp/src/main.ts
+      - --http=0.0.0.0:8789
+      - --allow-remote
+      - --allow-host=mcp-public
+      - --door=${DIVERSIFY_PUBLIC_MCP_HOST:-}
+    ports: !override []
+    networks: [default, edge]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8789/mcp',{method:'POST'}).then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+
+  # A public IP and a domain: port 443 with its own certificate. It passes on the four paths in deploy/caddy/Caddyfile and nothing else.
+  public-caddy:
+    image: caddy:2.11.9-alpine
+    profiles: ["public-caddy"]
+    restart: unless-stopped
+    depends_on: { mcp-public: { condition: service_healthy } }
+    environment:
+      DIVERSIFY_PUBLIC_MCP_HOST: ${DIVERSIFY_PUBLIC_MCP_HOST:-}
+    ports: ["443:443"]
+    networks: [edge]
+    volumes:
+      - ./deploy/caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    logging: &small-log
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # At home without a public IP: a free name of Tailscale's. TLS ends in this container, so Tailscale passes on what it can't read.
+  # A node of its own: the rest of your tailnet and this machine are not published.
+  public-funnel:
+    image: tailscale/tailscale:v1.104.7
+    profiles: ["public-funnel"]
+    restart: unless-stopped
+    depends_on: { mcp-public: { condition: service_healthy } }
+    environment:
+      TS_HOSTNAME: ${DIVERSIFY_FUNNEL_NAME:-diversify-mcp}
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    networks: [edge]
+    volumes:
+      - ./deploy/tailscale:/config:ro
+      - tailscale-state:/var/lib/tailscale
+    read_only: true
+    tmpfs: [/tmp, /var/run]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *small-log
+
+  # ChatGPT alone, with nothing published: OpenAI's client calls OpenAI and brings the requests back. OpenAI sees them in clear text, as it
+  # does whatever ChatGPT reads. Checked in the source of v0.0.23 on 2026-12-24.
+  chatgpt-tunnel:
+    image: ghcr.io/openai/tunnel-client:v0.0.23@sha256:6142bf2ce43d806076f2feaeb1517c526117febd68a6b458b7b9dc9d3225a1b7
+    profiles: ["chatgpt-tunnel"]
+    restart: unless-stopped
+    depends_on: { mcp-public: { condition: service_healthy } }
+    user: "65532:65532" # the image names none and would run as root
+    command: ["--control-plane.api-key=file:/run/secrets/openai_tunnel_key"] # a file is read only from the flag, not from the variable
+    environment:
+      CONTROL_PLANE_TUNNEL_ID: ${CHATGPT_TUNNEL_ID:-}
+      MCP_SERVER_URL: http://mcp-public:8789/mcp
+      MCP_EXTRA_HEADERS: "Authorization: file:/run/secrets/chatgpt_mcp_header"
+      MCP_OAUTH_DISCOVERY: disabled
+      MCP_STARTUP_WAIT_TIMEOUT: 2m
+      HEALTH_LISTEN_ADDR: 127.0.0.1:8080
+      LOG_LEVEL: info
+      LOG_FORMAT: json
+    secrets: [openai_tunnel_key, chatgpt_mcp_header]
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "/usr/bin/tunnel-client", "health", "--port", "8080", "--require-control-plane-poll"]
+      interval: 60s
+      timeout: 10s
+      start_period: 150s
+      start_interval: 5s
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *small-log
+
+networks:
+  edge: {}
+
 volumes:
   # A fixed name, so the volume no longer depends on the folder the project was cloned into. To keep using the volume
   # of a 0.2.x installation instead of copying it (UPGRADING.md, option B), set DIVERSIFY_DATA_VOLUME in .env.
@@ -113,7 +218,15 @@ volumes:
     name: ${DIVERSIFY_DATA_VOLUME:-diversify-data}
   diversify-cli:
     name: ${DIVERSIFY_CLI_VOLUME:-diversify-cli}
+  caddy-data:
+  caddy-config:
+  tailscale-state:
 
-# secrets:
-#   master_password:
-#     file: ./secrets/master_password.txt
+secrets:
+  # The two of chatgpt-tunnel; the files are needed only when it runs.
+  openai_tunnel_key:
+    file: ./secrets/openai-tunnel.key
+  chatgpt_mcp_header:
+    file: ./secrets/chatgpt-mcp.header
+  # master_password:
+  #   file: ./secrets/master_password.txt

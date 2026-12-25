@@ -648,7 +648,12 @@ class App {
     try {
       if (how === "key") {
         const key = await this.#show(
-          question(t, { title: "API key", body: ["From the panel: Settings > API keys."], secret: true, check: (v) => (v.trim() ? null : "Paste the key.") }),
+          question(t, {
+            title: "API key",
+            body: ["From the panel: Settings > Agents & API keys."],
+            secret: true,
+            check: (v) => (v.trim() ? null : "Paste the key."),
+          }),
         );
         if (key === null) return false;
         const { scope } = await this.#busy("Checking the key", (f) => loginWithKey({ baseUrl, key, files: this.#io.files, profile, fetch: f }));

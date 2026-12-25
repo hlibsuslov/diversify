@@ -1,10 +1,12 @@
 import { type ReactNode, useState } from "react";
 import { MCP_CLIENT_FILES, MCP_CLIENT_NAMES, MCP_CLIENTS, type McpClientId } from "@diversify/shared";
+import { CommandLine } from "@/components/common/command-line";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import { HOST_PLACEHOLDER, KEY_PLACEHOLDER, mcpCommands, mcpTemplate, PATH_PLACEHOLDER } from "./integrations-model";
+import { Step } from "./step";
 
 const PLACEHOLDERS = new RegExp(`(${[KEY_PLACEHOLDER, PATH_PLACEHOLDER, HOST_PLACEHOLDER].map((p) => p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})`);
 const INSTALL = 'ln -s "$PWD/bin/diversify" ~/.local/bin/diversify';
@@ -64,9 +66,14 @@ export function McpSnippet({ children }: { children?: ReactNode }) {
           ))}
         </SelectContent>
       </Select>
-      <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.commandLabel", { client: name })} text={here} />
-      <p className="text-sm text-muted-foreground">{t("settings.mcp.note")}</p>
-      {children}
+      <ol className="flex flex-col gap-5">
+        <Step n={1} title={t("settings.mcp.step1")}>
+          <CommandLine command={here} label={t("settings.mcp.commandLabel", { client: name })} />
+        </Step>
+        <Step n={2} wide title={t("settings.mcp.step2")}>
+          {children}
+        </Step>
+      </ol>
       <ExpandableDetails summary={t("settings.mcp.elsewhere")}>
         <div className="flex flex-col gap-3">
           <Snippet caption={t("settings.mcp.terminalHere")} label={t("settings.mcp.elsewhereLabel", { client: name })} text={elsewhere} />
