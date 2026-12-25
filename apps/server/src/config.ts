@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { ChainKey, resolveEnv } from "@diversify/shared";
+import { ChainKey, MAINNET_CHAINS, resolveEnv } from "@diversify/shared";
 import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
 import { PUBLIC_SOLANA_RPC } from "./lib/public-rpc.ts";
 
@@ -42,7 +42,7 @@ const Env = z.object({
   DIVERSIFY_ADMIN_ADDRESSES: list.default([]),
   DIVERSIFY_MASTER_PASSWORD_FILE: z.string().optional(),
   // Production default: the three mainnets. Add "mock" (simulator) or testnets for development only.
-  DIVERSIFY_CHAINS: list.pipe(z.array(ChainKey)).default(["ethereum", "bsc", "solana"]),
+  DIVERSIFY_CHAINS: list.pipe(z.array(ChainKey)).default([...MAINNET_CHAINS]),
   DIVERSIFY_POLL_MS: z.coerce.number().int().min(500).default(4000),
   // Polling slows to this when no deposit or open execution was seen for a while; it speeds back up on activity.
   DIVERSIFY_POLL_IDLE_MS: z.coerce.number().int().min(500).default(20_000),

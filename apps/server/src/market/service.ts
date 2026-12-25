@@ -1,4 +1,4 @@
-import type { ChainKey, TokenMarket } from "@diversify/shared";
+import { MAINNET_CHAINS, type ChainKey, type TokenMarket } from "@diversify/shared";
 import { errorMessage } from "../chains/registry.ts";
 import { MarketStore, type TokenRef } from "../db/market-store.ts";
 import type { Store } from "../db/store.ts";
@@ -17,7 +17,7 @@ import { ShareFigures } from "./shares.ts";
  * coingecko.com/en/api/pricing, read 2026-12-19). The daily rank sync writes the same figures and counts as a sweep.
  */
 export const COINGECKO_SWEEP_MS = 30 * 60_000;
-const QUOTE_CHAINS: readonly ChainKey[] = ["ethereum", "bsc", "solana"];
+const QUOTE_CHAINS = MAINNET_CHAINS;
 
 /** How often `tick` runs (app.ts). */
 export const MARKET_TICK_MS = 30_000;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NATIVE, TRUSTED_RANK_MAX, type ChainKey, type MarketQuote } from "@diversify/shared";
+import { CHAINS, MAINNET_CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type MarketQuote } from "@diversify/shared";
 import { cleanText, createPacer, getJson, httpsUrlOrNull, type JsonResult, type ProviderOptions } from "./http.ts";
 
 export interface CoinGeckoOptions extends ProviderOptions {
@@ -46,9 +46,12 @@ const COIN_LIST_MAX_BYTES = 30_000_000;
 /** A page of /coins/markets with fewer than this share of its rows was cut: four pages of exactly 250 were read on 2026-12-22. */
 const MIN_PAGE_SHARE = 0.9;
 
-const CHAIN_BY_PLATFORM: Record<string, RankedChain> = { ethereum: "ethereum", "binance-smart-chain": "bsc", solana: "solana" };
+const bySlug = (slug: "coingeckoPlatform" | "coingeckoCoin"): Record<string, RankedChain> =>
+  Object.fromEntries(MAINNET_CHAINS.flatMap((chain) => (CHAINS[chain].slugs?.[slug] ? [[CHAINS[chain].slugs[slug], chain as RankedChain]] : [])));
+
+const CHAIN_BY_PLATFORM = bySlug("coingeckoPlatform");
 /** Coins that are the gas token of one of our chains. They have no contract there: the asset is "native". */
-const NATIVE_CHAIN_BY_COIN: Record<string, RankedChain> = { ethereum: "ethereum", binancecoin: "bsc", solana: "solana" };
+const NATIVE_CHAIN_BY_COIN = bySlug("coingeckoCoin");
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;

@@ -10,6 +10,7 @@ import {
   CLOSE_CONFIRMATION,
   Capabilities,
   ChainKey,
+  MAINNET_CHAINS,
   MarketStatus,
   Operation,
   StrategyClosePreview,
@@ -31,6 +32,8 @@ import {
   type MeasureWait,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
+
+const MainnetChain = z.enum(MAINNET_CHAINS as [ChainKey, ...ChainKey[]]);
 
 const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
 
@@ -381,10 +384,10 @@ export function assetReadTools(): Tool[] {
         kind: AssetKind.optional().describe(
           "With query: crypto, stock, etf or commodity. Give it whenever you know it: SUI, NEAR and others are both a coin and a share, and without a kind such a query is refused with the candidates (code ambiguous). Never pick one for the owner: ask.",
         ),
-        chain: z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]).optional().describe("With token."),
+        chain: ChainKey.optional().describe("With token."),
         token: z.string().min(20).max(100).optional().describe("With chain: one token's address."),
         buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
-        depositChain: z.enum(["ethereum", "bsc", "solana"]).optional().describe("Where the strategy's money lands."),
+        depositChain: MainnetChain.optional().describe("Where the strategy's money lands."),
         depositCoin: z.enum(["USDT", "USDC"]).optional().describe("With depositChain."),
         strategyId: z.string().max(64).optional().describe("The strategy that buys it: its fee limit, vault and sends to a recipient are then counted."),
         maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default: the strategy's, else 2."),

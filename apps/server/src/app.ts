@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
-import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
+import { MAINNET_CHAINS, setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
 import { ChainRegistry } from "./chains/registry.ts";
@@ -272,7 +272,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         void selfCheck({ store, chains, prices, liquidity, bus }).catch((err) =>
           bus.log("warn", "selfcheck", `The daily check of known assets stopped: ${(err as Error).message}`),
         );
-      if (config.mode === "always" && (["ethereum", "bsc", "solana"] as const).some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
+      if (config.mode === "always" && MAINNET_CHAINS.some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {

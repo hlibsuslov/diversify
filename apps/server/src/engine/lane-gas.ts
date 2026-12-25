@@ -35,7 +35,7 @@ export function gasUsdOf(gas: OriginGas, quote: unknown): number {
  * How many times the estimate the limit must have room for before anything is signed: where the base fee floats, a transaction carries a
  * ceiling of about twice it (chains/evm/fees.ts) and is never signed with less.
  */
-export const signingRoom = (chain: ChainKey): 1 | 2 => (chain === "ethereum" ? 2 : 1);
+export const signingRoom = (chain: ChainKey): 1 | 2 => CHAINS[chain].signingRoom ?? 1;
 
 /**
  * The approval (where the chain has one) and the deposit, at the level they are signed with. A Relay deposit is one token transfer into
