@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
-import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
+import { MAINNET_CHAINS, setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
 import { ChainRegistry } from "./chains/registry.ts";
@@ -111,6 +111,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
     sweepCatalog: config.mode === "always",
   });
+  const credited = () => [scheduler, laneFunder].forEach((loop) => loop.wake());
   const monitor = new DepositMonitor({
     store,
     chains,
@@ -119,10 +120,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     catalog,
     pollMs: config.pollMs,
     pollIdleMs: config.pollIdleMs,
-    onCredited: () => {
-      scheduler.wake();
-      laneFunder.wake();
-    },
+    onCredited: credited,
+    onHeld: (walletId) => bridge.arrivalSeen(walletId),
   });
   const depositWatch = new DepositWatch({ store, chains, monitor });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
@@ -147,7 +146,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
     executor,
-    onCredited: () => scheduler.wake(),
+    onCredited: credited,
     onAwaited: (chain) => monitor.boost(chain),
     onNeverLanded: () => laneFunder.wake(),
   });
@@ -272,7 +271,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         void selfCheck({ store, chains, prices, liquidity, bus }).catch((err) =>
           bus.log("warn", "selfcheck", `The daily check of known assets stopped: ${(err as Error).message}`),
         );
-      if (config.mode === "always" && (["ethereum", "bsc", "solana"] as const).some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
+      if (config.mode === "always" && MAINNET_CHAINS.some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {

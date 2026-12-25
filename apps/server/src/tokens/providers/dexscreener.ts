@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   accepted,
   CHAIN_STABLES,
+  CHAINS,
   judgePrice,
   normalizeAsset,
   type ChainKey,
@@ -68,8 +69,10 @@ const DEFAULT_MIN_INTERVAL_MS = 250;
 /** DexScreener accepts up to 30 comma-separated addresses per request. */
 export const BATCH_SIZE = 30;
 
-const DEXSCREENER_CHAIN: Partial<Record<ChainKey, string>> = { ethereum: "ethereum", bsc: "bsc", solana: "solana" };
-const CHAIN_BY_DEXSCREENER_ID: Record<string, ChainKey> = { ethereum: "ethereum", bsc: "bsc", solana: "solana" };
+const dexscreenerChain = (chain: ChainKey): string | undefined => CHAINS[chain].slugs?.dexscreener;
+const CHAIN_BY_DEXSCREENER_ID: Record<string, ChainKey> = Object.fromEntries(
+  (Object.keys(CHAINS) as ChainKey[]).flatMap((chain) => (CHAINS[chain].slugs?.dexscreener ? [[CHAINS[chain].slugs.dexscreener, chain]] : [])),
+);
 
 /**
  * Coins that count as the other side of a pool besides the chain's stablecoins: the wrapped native coin, BTC and ETH wrappers, and
@@ -197,7 +200,7 @@ function poolsOf(chain: ChainKey, token: string, pairs: readonly Pair[]): Pool[]
   const self = normalizeAsset(chain, token);
   const seen = new Set<string>();
   return pairs.flatMap((pair) => {
-    const pool = pair.chainId === DEXSCREENER_CHAIN[chain] ? toPool(chain, self, pair) : null;
+    const pool = pair.chainId === dexscreenerChain(chain) ? toPool(chain, self, pair) : null;
     if (!pool || (pool.id !== null && seen.has(pool.id))) return [];
     if (pool.id !== null) seen.add(pool.id);
     return [pool];
@@ -276,7 +279,7 @@ async function fetchPools(chain: ChainKey, dexChain: string, address: string, op
  */
 export async function fetchMarketData(chain: ChainKey, addresses: readonly string[], opts: MarketDataOptions = {}): Promise<Map<string, TokenMarket>> {
   const result = new Map<string, TokenMarket>();
-  const dexChain = DEXSCREENER_CHAIN[chain];
+  const dexChain = dexscreenerChain(chain);
   if (!dexChain) return result;
 
   const wanted = [...new Set(addresses.map((a) => normalizeAsset(chain, a)))].filter((a) => isValidAddress(chain, a));

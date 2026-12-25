@@ -103,7 +103,6 @@
     "apps/server/src/engine/asset-readiness.ts strategyReadiness": 42,
     "apps/server/src/engine/bridge.ts resolveLane": 28,
     "apps/server/src/engine/bridge.ts stepBridgePending": 31,
-    "apps/server/src/engine/bridge.ts stepSourceSubmitted": 37,
     "apps/server/src/engine/bridge.ts track": 28,
     "apps/server/src/engine/buy-checks.ts checkQuote": 122,
     "apps/server/src/engine/convert.ts out": 39,
@@ -134,7 +133,7 @@
     "apps/server/src/engine/liquidity-watch.ts queueBaskets": 43,
     "apps/server/src/engine/monitor.ts rows": 66,
     "apps/server/src/engine/monitor.ts runTick": 50,
-    "apps/server/src/engine/monitor.ts scanWallet": 30,
+    "apps/server/src/engine/monitor.ts scanWallet": 29,
     "apps/server/src/engine/monitor.ts syncStatus": 26,
     "apps/server/src/engine/reconcile.ts reconcileStrategy": 55,
     "apps/server/src/engine/reconcile.ts repairOrphans": 49,
@@ -276,5 +275,12 @@
     "apps/web/src/features/home/customize-motion.ts useCustomizeDrag": 161,
     "apps/web/src/features/live/notify.tsx createNotifier": 131,
     "apps/web/src/features/strategies/strategy-dialog.tsx Editor": 499
+  },
+  "chainLiterals": {
+    "apps/server/src/chains/cctp/config.ts": 1,
+    "apps/server/src/chains/relay/contracts.ts": 1,
+    "apps/server/src/tokens/catalog.ts": 1,
+    "apps/web/src/features/settings/venues-card.tsx": 2,
+    "packages/shared/src/chains.ts": 1
   }
 }

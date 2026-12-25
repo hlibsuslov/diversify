@@ -30,6 +30,31 @@ export interface ChainMeta {
   defaultConfirmations: number;
   /** Default amount of native coin kept untouched for fees, in base units. */
   defaultGasReserve: string;
+  /**
+   * Typical time between blocks, ms, for the chains that count blocks. An estimate only: a missed slot or a slow node makes a real
+   * wait longer. Absent: no estimate is shown rather than a guessed one (Solana counts commitment, the simulator nothing).
+   */
+  blockTimeMs?: number;
+  /** How many times the fee estimate a lane transfer needs room for before it is signed (engine/lane-gas.ts). Absent: 1. */
+  signingRoom?: 2;
+  /** Network fees are large enough to shape the protection limits (protection.ts). Absent: false. */
+  costlyGas?: true;
+  /** A testnet's mainnet: its coin looks like that one's (tokens/icons.ts). */
+  mainnet?: ChainKey;
+  /** This chain's name at each provider. Absent: the provider is not asked for this chain. */
+  slugs?: ChainSlugs;
+}
+
+export interface ChainSlugs {
+  /** DEX Screener, API and site. */
+  dexscreener?: string;
+  /** DEX Screener, site only: a testnet the API is never asked about. */
+  dexscreenerSite?: string;
+  defillama?: string;
+  trustwallet?: string;
+  coingeckoPlatform?: string;
+  coingeckoCoin?: string;
+  kyber?: string;
 }
 
 export const CHAINS: Record<ChainKey, ChainMeta> = {
@@ -47,6 +72,17 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://etherscan.io/token/{}",
     defaultConfirmations: 12, // ~2.4 min: a deposit is acted on only once a short reorg can no longer undo it
     defaultGasReserve: "500000000000000", // 0.0005 ETH: ~40 economy swaps at Dec-2026 gas
+    blockTimeMs: 12_000, // proof of stake: one slot every 12 s (ethereum.org, "Blocks"); Sepolia runs the same consensus rules
+    signingRoom: 2,
+    costlyGas: true,
+    slugs: {
+      dexscreener: "ethereum",
+      defillama: "ethereum",
+      trustwallet: "ethereum",
+      coingeckoPlatform: "ethereum",
+      coingeckoCoin: "ethereum",
+      kyber: "ethereum",
+    },
   },
   bsc: {
     key: "bsc",
@@ -62,6 +98,15 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://bscscan.com/token/{}",
     defaultConfirmations: 15, // ~7 s at 0.45 s blocks
     defaultGasReserve: "500000000000000", // 0.0005 BNB: ~70 swaps at the 0.05 gwei minimum
+    blockTimeMs: 450, // BEP-619, Fermi hard fork (BNB Chain docs, January 2026): 0.45 s blocks; forks reach the testnet first
+    slugs: {
+      dexscreener: "bsc",
+      defillama: "bsc",
+      trustwallet: "smartchain",
+      coingeckoPlatform: "binance-smart-chain",
+      coingeckoCoin: "binancecoin",
+      kyber: "bsc",
+    },
   },
   solana: {
     key: "solana",
@@ -76,6 +121,7 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://solscan.io/token/{}",
     defaultConfirmations: 1,
     defaultGasReserve: "10000000", // 0.01 SOL: fees plus rent for 13 new token accounts (754,475 lamports each, read 2026-12-24)
+    slugs: { dexscreener: "solana", defillama: "solana", trustwallet: "solana", coingeckoPlatform: "solana", coingeckoCoin: "solana" },
   },
   sepolia: {
     key: "sepolia",
@@ -91,6 +137,9 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://sepolia.etherscan.io/token/{}",
     defaultConfirmations: 2,
     defaultGasReserve: "5000000000000000",
+    blockTimeMs: 12_000,
+    mainnet: "ethereum",
+    slugs: { dexscreenerSite: "sepolia" },
   },
   "bsc-testnet": {
     key: "bsc-testnet",
@@ -106,6 +155,8 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://testnet.bscscan.com/token/{}",
     defaultConfirmations: 3,
     defaultGasReserve: "5000000000000000",
+    blockTimeMs: 450,
+    mainnet: "bsc",
   },
   "solana-devnet": {
     key: "solana-devnet",
@@ -120,6 +171,7 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerToken: "https://solscan.io/token/{}?cluster=devnet",
     defaultConfirmations: 1,
     defaultGasReserve: "20000000",
+    mainnet: "solana",
   },
   mock: {
     key: "mock",
@@ -141,6 +193,7 @@ export interface ChainStable {
   /** Canonical asset id (see normalizeAsset): lowercase for EVM, the mint for Solana. */
   address: string;
   symbol: string;
+  decimals: number;
 }
 
 /**
@@ -150,21 +203,21 @@ export interface ChainStable {
  */
 export const CHAIN_STABLES: Record<ChainKey, readonly ChainStable[]> = {
   ethereum: [
-    { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", symbol: "USDC" },
-    { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", symbol: "USDT" },
+    { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", symbol: "USDC", decimals: 6 },
+    { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", symbol: "USDT", decimals: 6 },
   ],
   bsc: [
-    { address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", symbol: "USDC" },
-    { address: "0x55d398326f99059ff775485246999027b3197955", symbol: "USDT" },
+    { address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", symbol: "USDC", decimals: 18 },
+    { address: "0x55d398326f99059ff775485246999027b3197955", symbol: "USDT", decimals: 18 },
   ],
   solana: [
-    { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC" },
-    { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT" },
+    { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", decimals: 6 },
+    { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", decimals: 6 },
   ],
-  sepolia: [{ address: "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", symbol: "USDC" }],
+  sepolia: [{ address: "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", symbol: "USDC", decimals: 6 }],
   "bsc-testnet": [],
   "solana-devnet": [],
-  mock: [{ address: "0x00000000000000000000000000000000000000a1", symbol: "mUSD" }],
+  mock: [{ address: "0x00000000000000000000000000000000000000a1", symbol: "mUSD", decimals: 6 }],
 };
 
 export interface WrappedNative {
@@ -185,6 +238,14 @@ export const WRAPPED_NATIVE: Partial<Record<ChainKey, WrappedNative>> = {
   sepolia: { address: "0xfff9976782d46cc05630d1f6ebab18b2324d6b14", symbol: "WETH" },
   "bsc-testnet": { address: "0xae13d989dac2f0debff460ac112a837c89baa7cd", symbol: "WBNB" },
 };
+
+/** The chains real money is on, in CHAINS order. */
+export const MAINNET_CHAINS: readonly ChainKey[] = (Object.keys(CHAINS) as ChainKey[]).filter((chain) => !CHAINS[chain].testnet);
+
+/** "bsc-testnet" becomes "BSC_TESTNET": the suffix of DIVERSIFY_RPC_* and DIVERSIFY_VAULT_FACTORY_*. */
+export function envSuffix(chain: ChainKey): string {
+  return chain.toUpperCase().replaceAll("-", "_");
+}
 
 /** What a new strategy on this chain pays with: its stablecoins, or any token (never the native coin) where the chain has none. */
 export function defaultTriggerAssets(chain: ChainKey): string[] {
@@ -228,4 +289,10 @@ export function explorerUrl(chain: ChainKey, type: "tx" | "address" | "token", v
 export function normalizeAsset(chain: ChainKey, asset: string): string {
   if (asset === NATIVE) return NATIVE;
   return CHAINS[chain].kind === "solana" ? asset : asset.toLowerCase();
+}
+
+/** The pinned stablecoin `asset` is on `chain`, or null. `asset` in any case; compared as normalizeAsset gives it. */
+export function stableOf(chain: ChainKey, asset: string): ChainStable | null {
+  const id = normalizeAsset(chain, asset);
+  return CHAIN_STABLES[chain].find((s) => s.address === id) ?? null;
 }

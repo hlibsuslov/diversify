@@ -8,6 +8,7 @@ import {
   type BridgeState,
   type ChainKey,
   type CrossChainSettings,
+  laneSwitchOff,
   transferErrorCode,
   redactSecrets,
 } from "@diversify/shared";
@@ -299,6 +300,19 @@ export function dueBridgeOps(store: Store, nowMs: number): BridgeOpRow[] {
   ).map(bridgeRow);
 }
 
+/**
+ * Makes the lane transfers that wait for a payment on this wallet (a fill on their destination, a refund on their source) due now
+ * instead of at their next poll. How many there were.
+ */
+export function hastenAwaited(store: Store, walletId: string): number {
+  const res = store.db
+    .prepare(
+      "UPDATE bridge_ops SET next_check_at = 0 WHERE kind = 'lane' AND state = 'BRIDGE_PENDING' AND next_check_at > 0 AND (dest_wallet_id = ? OR source_wallet_id = ?)",
+    )
+    .run(walletId, walletId);
+  return Number(res.changes);
+}
+
 /** Operations whose wallets must not take part in anything else: a transaction of theirs may be in a node's hands. */
 export function bridgeHeldWallets(store: Store): Set<string> {
   const held = new Set<string>();
@@ -307,6 +321,22 @@ export function bridgeHeldWallets(store: Store): Set<string> {
     if (hasInFlight(op.destTxs)) held.add(op.destWalletId);
   }
   return held;
+}
+
+/**
+ * Another operation's transaction that holds this wallet's nonce: signed or sent, not known to be mined, by an operation under way.
+ * A transaction signed meanwhile would take the number the node reports, and a node that doesn't hold the first one (a balanced public
+ * endpoint) reports the same one: one of the two is then dropped. A transaction without a nonce (Solana's) holds nothing. One that
+ * waits for the owner (RECOVERY_REQUIRED) doesn't either, as for the executor (bridgeHeldWallets): it would hold the wallet until they come.
+ */
+export function nonceHolder(store: Store, walletId: string, exceptOpId: string | null): { opId: string; tx: BridgeTxRecord } | null {
+  for (const op of listBridgeOps(store, { states: ["SOURCE_SUBMITTED", "BRIDGE_PENDING"] })) {
+    if (op.id === exceptOpId) continue;
+    const txs = [...(op.sourceWalletId === walletId ? op.sourceTxs : []), ...(op.destWalletId === walletId ? op.destTxs : [])];
+    const tx = txs.find((t) => inFlight(t) && t.signed.validity.nonce !== undefined);
+    if (tx) return { opId: op.id, tx };
+  }
+  return null;
 }
 
 /** What a step may write without another step's decision being any less true: where the operation stands in its waiting. */
@@ -437,16 +467,25 @@ const RETRIES_SHOWN_AS_ERROR = 3;
 
 type MovedPair = readonly [strategyId: string, sourceWalletId: string, sourceAsset: string, destChain: string];
 
-/** The live transfers of one lane that failed in a row, newest first, back from `upTo` (or the last one): how many, and when the newest ended. */
-export function failedMovesInARow(store: Store, pair: MovedPair, upTo?: string): { count: number; endedAt: string | null } {
+/**
+ * The live transfers of one lane that came to nothing in a row, newest first, back from `upTo` (or the last one): how many, how many of
+ * them Relay refunded, and when the newest ended. A refund counts as a failure does: its money is owed again and the next transfer pays
+ * the origin's fees again. A refunded transfer is one whose credit (transferred_from) is on its source wallet; one the owner settled
+ * by hand ends the row like any other they stopped.
+ */
+export function failedMovesInARow(store: Store, pair: MovedPair, upTo?: string): { count: number; refunded: number; endedAt: string | null } {
   const rows = store.db
     .prepare(
-      `SELECT state, error, updated_at FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND strategy_id = ? AND source_wallet_id = ? AND source_asset = ? AND dest_chain = ?
-       AND approved_by IS NOT NULL ${upTo ? "AND rowid <= (SELECT rowid FROM bridge_ops WHERE id = ?)" : ""} ORDER BY rowid DESC LIMIT 20`,
+      `SELECT b.state, b.error, b.note, b.updated_at,
+         EXISTS (SELECT 1 FROM credits c WHERE c.transferred_from = b.id AND c.wallet_id = b.source_wallet_id) refunded
+       FROM bridge_ops b WHERE b.kind = 'lane' AND b.mode = 'live' AND b.strategy_id = ? AND b.source_wallet_id = ? AND b.source_asset = ? AND b.dest_chain = ?
+       AND b.approved_by IS NOT NULL ${upTo ? "AND b.rowid <= (SELECT rowid FROM bridge_ops WHERE id = ?)" : ""} ORDER BY b.rowid DESC LIMIT 20`,
     )
-    .all(...pair, ...(upTo ? [upTo] : [])) as { state: string; error: string | null; updated_at: string }[];
-  const end = rows.findIndex((r) => r.state !== "FAILED" || STOPPED.test(r.error ?? ""));
-  return { count: end < 0 ? rows.length : end, endedAt: rows[0]?.updated_at ?? null };
+    .all(...pair, ...(upTo ? [upTo] : [])) as { state: string; error: string | null; note: string | null; updated_at: string; refunded: number }[];
+  const refund = (r: (typeof rows)[number]) => (r.state === "SETTLED" || r.state === "DELIVERED") && r.refunded === 1 && !STOPPED.test(r.note ?? "");
+  const end = rows.findIndex((r) => !refund(r) && (r.state !== "FAILED" || STOPPED.test(r.error ?? "")));
+  const row = end < 0 ? rows : rows.slice(0, end);
+  return { count: row.length, refunded: row.filter(refund).length, endedAt: rows[0]?.updated_at ?? null };
 }
 
 /**
@@ -468,8 +507,9 @@ export function moveRetry(store: Store, op: BridgeOpRow): "pending" | "done" | n
     .get(...pair, op.id);
   if (next) return "done";
   const s = store.getStrategy(op.strategyId);
-  const { crossChain, killSwitch, tradingMode } = store.getSettings();
-  if (s?.lifecycle !== "active" || !s.laneTransfers || !crossChain.enabled || !crossChain.autoLanes || killSwitch || tradingMode !== "live") return null;
+  // The switches the store knows: the server's own one for live trading and the vault are not its to read.
+  const off = laneSwitchOff(store.getSettings(), { paper: false, allowLive: true, vaultUnlocked: true });
+  if (s?.lifecycle !== "active" || !s.laneTransfers || off) return null;
   const owed = store.db
     .prepare(
       "SELECT 1 FROM credits WHERE strategy_id = ? AND wallet_id = ? AND asset = ? AND reserved_for_lane = ? AND batch_id IS NULL AND simulated = 0 LIMIT 1",

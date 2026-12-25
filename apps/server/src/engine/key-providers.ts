@@ -1,7 +1,10 @@
-import { CHAINS, type ChainKey, type ProviderKeyRole, type Settings } from "@diversify/shared";
+import { CHAINS, MAINNET_CHAINS, type ChainKey, type ProviderKeyRole, type Settings } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { KYBER_GATEWAY_URL } from "../chains/evm/kyber-api.ts";
+import { KYBER_ROUTER } from "../chains/evm/kyber-guard.ts";
+import { UNIVERSAL_ROUTER } from "../chains/evm/uniswap-guard.ts";
 import { relayKeyProbe } from "../chains/relay/client.ts";
+import { RELAY_CHAINS } from "../chains/relay/contracts.ts";
 
 /**
  * The service keys this server can take, in one table: what each is called, where its value comes from (DIVERSIFY_*, else the
@@ -43,6 +46,12 @@ interface KeyProviderDef {
 }
 
 const chainsOfKind = (kind: "evm" | "solana") => (Object.keys(CHAINS) as ChainKey[]).filter((c) => CHAINS[c].kind === kind);
+/** The mainnets a venue's router is pinned for, as the registry offers it (uniswapRouterPinned, kyberRouterPinned). */
+const pinnedOn = (routers: Readonly<Record<number, unknown>>) =>
+  MAINNET_CHAINS.filter((c) => {
+    const id = CHAINS[c].evmChainId;
+    return id !== undefined && routers[id] !== undefined;
+  });
 /** The drivers read their key when they are created: dropping them makes the next use take the new one. */
 const rebuildDrivers =
   (kind: "evm" | "solana"): Rebuild =>
@@ -75,7 +84,7 @@ export const KEY_PROVIDERS = [
     purpose: "Ethereum and BNB Chain swap quotes from Uniswap's router. Quotes are read-only until the Uniswap venue is turned on in Settings.",
     freeTier: "Free developer key",
     getItAt: "https://developers.uniswap.org/dashboard",
-    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+    unlocks: { role: "swaps", chains: pinnedOn(UNIVERSAL_ROUTER) },
     venue: "uniswapApi",
     applies: rebuildDrivers("evm"),
     probe: (key) => ({
@@ -104,7 +113,7 @@ export const KEY_PROVIDERS = [
     purpose: "Ethereum and BNB Chain quotes from KyberSwap's aggregator. Without a key the public host answers about three requests a second.",
     freeTier: "Key on request",
     getItAt: "https://docs.kyberswap.com/developer-guide/start-here/rate-limits-and-client-id",
-    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+    unlocks: { role: "swaps", chains: pinnedOn(KYBER_ROUTER) },
     // One KyberSwap client is shared by every chain and keeps its cool-down, so a new key is read at the next start.
     applies: "restart",
     probe: (key) => ({
@@ -121,7 +130,7 @@ export const KEY_PROVIDERS = [
     purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
     freeTier: "Free key, self-serve",
     getItAt: "https://dashboard.relay.link",
-    unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] },
+    unlocks: { role: "transfers", chains: [...RELAY_CHAINS] },
     applies: (app) => app.relay.setApiKey(app.config.relayApiKey),
     probe: (key) => ({ target: "api.relay.link", ...relayKeyProbe(key) }),
   },

@@ -1,4 +1,4 @@
-import type { ChainKey } from "./chains.ts";
+import { CHAINS, type ChainKey } from "./chains.ts";
 
 /**
  * Protection modes: named sets of the limits a strategy already has (docs/adr/0008-execution-and-protection-modes.md). Picking one only
@@ -36,7 +36,7 @@ export interface ProtectionContext {
 
 /** The limits of a mode. A basket of both kinds gets the stocks' numbers: they are never tighter than crypto's. */
 export function protectionLimits(mode: ProtectionMode, { stocks, chain }: ProtectionContext): ProtectionLimits {
-  const costlyGas = chain === "ethereum";
+  const costlyGas = chain !== null && CHAINS[chain].costlyGas === true;
   switch (mode) {
     case "careful":
       return {

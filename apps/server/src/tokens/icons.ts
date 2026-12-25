@@ -43,7 +43,6 @@ const SOURCE_TIER: Readonly<Record<string, number>> = {
   trustwallet: 2,
 };
 
-const TRUSTWALLET: Partial<Record<ChainKey, string>> = { ethereum: "ethereum", bsc: "smartchain", solana: "solana" };
 const TRUSTWALLET_BASE = "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains";
 /** A coin has no contract: its logo is the wrapped token's, then the chain's own mark. */
 const WRAPPED_COIN: Partial<Record<ChainKey, string>> = {
@@ -51,8 +50,6 @@ const WRAPPED_COIN: Partial<Record<ChainKey, string>> = {
   bsc: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
   solana: "So11111111111111111111111111111111111111112",
 };
-/** A testnet's coin looks like the mainnet's. */
-const COIN_HOME: Partial<Record<ChainKey, ChainKey>> = { sepolia: "ethereum", "bsc-testnet": "bsc", "solana-devnet": "solana" };
 /** The simulator's tokens stand in for real assets and borrow their logos. Keyed by the simulator's own addresses, not by symbol. */
 const SIMULATOR_STAND_IN: Readonly<Record<string, { chain: ChainKey; address: string }>> = {
   "0x00000000000000000000000000000000000000a1": { chain: "ethereum", address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" }, // USDC
@@ -168,9 +165,9 @@ export class IconService {
   /** Every source worth trying for this token, most trusted first. */
   private candidates(chain: ChainKey, asset: string): Candidate[] {
     if (asset === NATIVE) {
-      const home = COIN_HOME[chain] ?? chain;
+      const home = CHAINS[chain].mainnet ?? chain;
       const wrapped = WRAPPED_COIN[home];
-      const mark = TRUSTWALLET[home];
+      const mark = CHAINS[home].slugs?.trustwallet;
       return ranked([...(wrapped ? this.listed(home, wrapped) : []), ...(mark ? [trustWallet(`${mark}/info/logo.png`)] : [])]);
     }
     const own = [...this.listed(chain, asset), ...this.trustWalletFor(chain, asset)];
@@ -192,7 +189,7 @@ export class IconService {
   }
 
   private trustWalletFor(chain: ChainKey, address: string): Candidate[] {
-    const dir = TRUSTWALLET[chain];
+    const dir = CHAINS[chain].slugs?.trustwallet;
     if (!dir) return [];
     const id = CHAINS[chain].kind === "evm" ? checksum(address) : address;
     return id ? [trustWallet(`${dir}/assets/${id}/logo.png`)] : [];

@@ -24,11 +24,9 @@ export function dexName(id: string | null | undefined): string {
   return DEX_NAMES[id as Exclude<DexId, "mock">] ?? id;
 }
 
-const DEXSCREENER_SLUG: Partial<Record<ChainKey, string>> = { ethereum: "ethereum", bsc: "bsc", solana: "solana", sepolia: "sepolia" };
-
 export function dexscreenerUrl(chain: ChainKey, address: string, topPairUrl?: string | null): string | null {
   if (topPairUrl) return topPairUrl;
-  const slug = DEXSCREENER_SLUG[chain];
+  const slug = CHAINS[chain].slugs?.dexscreener ?? CHAINS[chain].slugs?.dexscreenerSite;
   return slug ? `https://dexscreener.com/${slug}/${address}` : null;
 }
 

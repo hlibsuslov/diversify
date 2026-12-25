@@ -219,9 +219,6 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
   };
 }
 
-/** BNB Chain makes a block every 0.45 s (2026-12): a transaction is mined a block or two after it was sent. */
-const BSC_POLL_MS = 750;
-
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
@@ -258,9 +255,9 @@ export class EvmDriver implements ChainDriver {
     }
 
     this.chain = options.chain;
-    if (options.chain === "bsc" || options.chain === "bsc-testnet") this.pollMs = BSC_POLL_MS;
     this.meta = CHAINS[options.chain];
     this.cfg = evmChainConfig(options.chain);
+    this.pollMs = this.cfg.pollMs;
     this.client = createEvmClient(options.chain, options.rpcUrls);
     this.confirmations = BigInt(confirmations);
     const api = options.uniswapApi;
