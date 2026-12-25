@@ -13,6 +13,9 @@ executor lets through unless fees rose since.
 | approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. Once per router in a batch, see below. |
 | delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units). EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
 
+On Ethereum and BNB Smart Chain a buy through KyberSwap pays the recipient of a direct delivery itself (2026-12-25,
+[DIRECT_DELIVERY.md](DIRECT_DELIVERY.md)): no send follows, 65k of about 215k gas and one of two transactions less.
+
 `plannedTransfers(destination)`: a forward pays one send; a direct buy whose policy may fall back to forwarding is counted with it;
 direct-or-defer never sends; hold never sends.
 

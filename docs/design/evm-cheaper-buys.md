@@ -1,6 +1,6 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1 (each built proposal says what was built and
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap (each built proposal says what was built and
 what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
@@ -209,7 +209,22 @@ Rule: a batch never plans more legs than the wallet's coin can pay for, and asks
 - A question for the owner, outside the build: the reserve is a fixed amount of coin, worth 25 swaps at the median fee and 1 at
   2.6 gwei. A reserve stated in buys ("coin for 20 buys at today's gas") would follow gas, and changes what the setting means.
 
-### 4.2 The aggregator venues pay the recipient (build)
+### 4.2 The aggregator venues pay the recipient (KyberSwap built 2026-12-25; the Uniswap API not)
+
+**Built for KyberSwap** (`kyber-venue.ts`, `kyber-guard.ts`, `driver.buildKyberSwap` and `sign`, `SwapQuoteRequest.recipient`;
+tests in `evm/kyber-guard.test.ts`, `evm/kyber-venue.test.ts`, `direct-delivery.test.ts`). Where it differs from the plan below:
+
+- The transaction is built with the quote, so the quote request names the recipient; the venue is offered to a direct delivery
+  only then, and only for a token output (the coin's arrival at a recipient is not read from such a receipt).
+- It applies to strategies whose delivery is `direct_or_forward` or `direct_or_defer`. Policy `forward` is the owner's choice and
+  still buys to the wallet: the saving comes when the owner picks a direct policy.
+- `dstReceiver` is checked at the quote, at the build and on the signed bytes; the engine's own address-book check before the
+  signature compares the decoded address. A buy falling back to forwarding asks again without the recipient.
+- Not verified: a live build with another recipient (recorded builds with the field rewritten were used; the API is not
+  reachable from here). The guard refuses anything else that differs, and the buy then takes the on-chain routes.
+- The Uniswap Trading API is unchanged (not offered for direct delivery).
+
+The plan as written:
 
 A buy through KyberSwap or the Uniswap Trading API always lands on the wallet and is sent on (`driver.ts:562`, `:607`), while the
 on-chain routers pay the recipient themselves (`driver.ts:644`).

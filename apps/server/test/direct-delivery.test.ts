@@ -246,6 +246,24 @@ describe("a direct buy", () => {
     expect(await balance(w.address, mBTC)).toBe(BigInt(kept.actualOut!));
   });
 
+  it("names the recipient in the quote it asks for, so a venue that builds with the quote builds for that address; never for a forward or a hold", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    const asked: { directDelivery?: boolean; recipient?: string }[] = [];
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation((req) => (asked.push(req), quote(req)));
+    await strategy(w.id, { destination: direct() });
+    for (const l of await deposit(w.id, NATIVE, E18)) await app.executor.drive(l.id);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((r) => r.directDelivery === true && r.recipient === COLD)).toBe(true);
+    asked.length = 0;
+    const other = await setupWallet("Forwarding");
+    await strategy(other.id, { destination: direct(COLD, "forward") });
+    for (const l of await deposit(other.id, NATIVE, E18)) await app.executor.drive(l.id);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((r) => r.directDelivery !== true && r.recipient === undefined)).toBe(true);
+  });
+
   it("A = B: the buy stays on the wallet and no transfer is made", async () => {
     const w = await setupWallet();
     await toBook(w.address, "Same wallet");
@@ -361,6 +379,23 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
     expect(child).toMatchObject({ kind: "forward", toAddress: COLD, amountIn: done.actualOut });
     expect(await app.executor.drive(child!.id)).toMatchObject({ status: "confirmed" });
     expect(await balance(COLD, mBTC)).toBe(BigInt(done.actualOut!));
+  });
+
+  it("the quote asked again for the fallback names no recipient: a transaction built for the recipient is not what a buy to the wallet signs", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    await strategy(w.id, { destination: direct(COLD, "direct_or_forward") });
+    app.chains.mock.directUnsupported.add(mBTC);
+    const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    const asked: { directDelivery?: boolean; recipient?: string }[] = [];
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    // Every quote is already six seconds old, so each step asks again.
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => (asked.push(req), { ...(await quote(req)), quotedAt: Date.now() - 6_000 }));
+    expect(await app.executor.drive(e!.id)).toMatchObject({ status: "confirmed", delivery: "forward" });
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    expect(asked.slice(0, 2).every((r) => r.recipient === COLD)).toBe(true);
+    expect(asked.at(-1)).toMatchObject({ directDelivery: true });
+    expect(asked.at(-1)!.recipient).toBeUndefined();
   });
 
   it("the fallback's forward counts against the strategy's fee limit: too dear, the money goes back to the pot unsigned", async () => {

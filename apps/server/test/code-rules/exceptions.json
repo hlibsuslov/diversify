@@ -73,7 +73,7 @@
     "apps/server/src/api/routes-transfer-requests.ts checkTransfer": 29,
     "apps/server/src/api/routes-vaults.ts policies": 29,
     "apps/server/src/chains/cctp/message.ts verifyBurnMessage": 26,
-    "apps/server/src/chains/evm/kyber-guard.ts assertSafeKyberSwap": 30,
+    "apps/server/src/chains/evm/kyber-guard.ts assertSafeKyberSwap": 29,
     "apps/server/src/chains/evm/logs.ts read": 47,
     "apps/server/src/chains/evm/scan.ts scanDeposits": 73,
     "apps/server/src/chains/evm/uniswap-guard.ts assertSafeUniswapSwap": 80,

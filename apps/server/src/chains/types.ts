@@ -467,10 +467,15 @@ export interface SwapQuoteRequest {
   wallet: string;
   /**
    * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
-   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap) are not offered then, so the owner's delivery policy keeps its
+   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap without a `recipient`) are not offered then, so the owner's delivery policy keeps its
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
+  /**
+   * With `directDelivery`: who the swap is to pay. A venue that builds its transaction with the quote (KyberSwap) builds it for this
+   * address, and is offered only when it is given; the transaction is held to it when the swap is built and when it is signed.
+   */
+  recipient?: string;
   /**
    * How much more a venue must pay than the pinned route to be chosen, instead of the owner's `minAdvantageBps`: 0 when the pinned
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).

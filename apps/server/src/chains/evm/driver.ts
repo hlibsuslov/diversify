@@ -67,7 +67,7 @@ import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuot
 import type { SwapPayload } from "./swap.ts";
 import { EvmCctp } from "./cctp.ts";
 import { KyberApiClient } from "./kyber-api.ts";
-import { KYBER_ROUTER, KyberGuardError, assertSafeKyberSwap } from "./kyber-guard.ts";
+import { KYBER_ROUTER, KyberGuardError, assertKyberPays, assertSafeKyberSwap, kyberPaysWallet } from "./kyber-guard.ts";
 import { KyberQuotePayload, KyberVenue, isKyberPayload } from "./kyber-venue.ts";
 import { UniswapApiClient } from "./uniswap-api.ts";
 import { PERMIT2, UNIVERSAL_ROUTER, UniswapGuardError, assertSafeUniswapSwap } from "./uniswap-guard.ts";
@@ -599,18 +599,23 @@ export class EvmDriver implements ChainDriver {
   /**
    * KyberSwap's transaction, with the approval it needs built here, never taken from the API: the token's allowance to the pinned router for this
    * swap's amount (or the total of the wallet's open buys of the token) and no more. The swap itself is the transaction the guard read when the
-   * quote was made, read again. It pays the wallet; a recipient is served by the forward that follows the buy.
+   * quote was made, read again, and held to whom this buy pays: the wallet, or the recipient of a direct delivery, for which the quote must
+   * have been asked (SwapQuoteRequest.recipient). The native coin is paid to the wallet only (see KyberVenue.usableFor).
    */
   private async buildKyberSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     // The owner may have turned the venue off since the quote: a quote taken while it was on is not signed after.
     if (!this.kyber.active) throw new Error("KyberSwap was turned off after this quote; request a new one");
     const owner = toAddress(wallet);
-    if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("KyberSwap's transactions are bought to the wallet and sent on afterwards");
+    const to = toAddress(recipient);
     const age = Date.now() - quote.quotedAt;
     if (age > QUOTE_MAX_AGE_MS) throw new Error(`Quote is ${Math.round(age / 1000)}s old (limit ${QUOTE_MAX_AGE_MS / 1000}s); request a new one`);
     const { tx } = KyberQuotePayload.parse(quote.payload);
+    // A transaction built for the wallet can't be turned towards a recipient, nor can the coin be measured there: the owner's policy decides.
+    if (to !== owner && (quote.assetOut === NATIVE || kyberPaysWallet(tx, owner)))
+      throw new DirectUnsupportedError("This KyberSwap transaction was built to pay the wallet; its output is sent on afterwards");
+    let paid: string;
     try {
-      assertSafeKyberSwap(tx, this.kyber.intentOf({ ...quote, wallet: owner }, quote.minOut));
+      paid = assertSafeKyberSwap(tx, this.kyber.intentOf({ ...quote, wallet: owner, recipient: to }, quote.minOut)).recipient.toLowerCase();
     } catch (err) {
       if (err instanceof KyberGuardError) throw new Error(`KyberSwap's transaction fails the safety check: ${err.message}`);
       throw err;
@@ -628,7 +633,8 @@ export class EvmDriver implements ChainDriver {
         txs.push(approveTx("approve", token, router, need, txs.length > 0));
       }
     }
-    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: owner });
+    // Who the swap pays, read from its own bytes: the engine holds it against the recipient it chose, and sign() reads the bytes again.
+    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: paid });
     return txs;
   }
 
@@ -761,6 +767,7 @@ export class EvmDriver implements ChainDriver {
       throw new Error(`This transaction must be signed by ${toAddress(tx.from)}, but the key belongs to ${account.address.toLowerCase()}`);
     }
     const { to, data, value, gas: fixedGas } = parseTxPayload(tx.payload);
+    assertKyberPays(this.cfg.evmChainId, to, data, tx.recipient ?? tx.from ?? account.address);
 
     const estimateGas = async (): Promise<bigint> => {
       if (fixedGas !== undefined) return fixedGas;

@@ -210,6 +210,16 @@ interface Prepared {
 }
 
 /**
+ * What a quote is asked about a buy's delivery. A venue that builds its transaction with the quote (KyberSwap) builds it for the
+ * recipient named here, and the built swap is held to that address before it is signed.
+ */
+const directAsk = (mode: DeliveryMode, toAddress: string | null): Pick<SwapQuoteRequest, "directDelivery" | "recipient"> =>
+  mode === "direct" && toAddress ? { directDelivery: true, recipient: toAddress } : { directDelivery: mode === "direct" };
+
+/** The same request for a buy that falls back to the wallet: no venue builds a transaction for the recipient it will not pay. */
+const forWallet = ({ recipient: _recipient, ...ask }: SwapQuoteRequest): SwapQuoteRequest => ask;
+
+/**
  * Advances executions through: pending → (quote, limits, price impact, simulate) → signed → submitted →
  * confirmed. Every transition is persisted before the side effect that follows it; the signed raw
  * transaction is stored before broadcast, so after a crash the same transaction is re-broadcast or
@@ -1095,7 +1105,7 @@ export class Executor {
     let ask: SwapQuoteRequest = {
       ...base,
       // A venue whose transactions can't be proven to pay a third party is not offered to a buy that is to be delivered directly.
-      directDelivery: choice.mode === "direct",
+      ...directAsk(choice.mode, e.toAddress),
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     };
@@ -1300,10 +1310,10 @@ export class Executor {
     this.noteRoute(e, driver, quote);
     if (checkFees) await guardFees(operation);
 
-    const refresh = async () => {
+    const refresh = async (asked = ask) => {
       if (!realFunds || Date.now() - quote.quotedAt <= FRESH_QUOTE_MS) return;
       // No answer now: the quote in hand is still inside the driver's own age limit, or refused by it.
-      const again = await fairQuote(ask).catch(() => null);
+      const again = await fairQuote(asked).catch(() => null);
       if (again) {
         const fresh = again.quote;
         ask = again.ask;
@@ -1352,8 +1362,8 @@ export class Executor {
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
           delivery = this.directFallback(e, strategy, choice.policy, err.reason);
-          // The refused direct build took its own requests: the quote is older by them.
-          await refresh();
+          // The refused direct build took its own requests: the quote is older by them. Asked again for the wallet, it names no recipient.
+          await refresh(forWallet(ask));
           txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
           // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
           operation = { transfers: 1 };
