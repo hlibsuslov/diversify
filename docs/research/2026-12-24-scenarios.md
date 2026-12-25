@@ -274,7 +274,8 @@ The invariants hold in all of them.
    Ethereum (`docs/CHAIN_LANES.md`, "A chain that leaves the basket") but a transfer already under way still lands: $49.92 on Ethereum,
    reason "The active basket has no tokens on Ethereum", owed to nobody, still there a day and a deposit later. Only a withdrawal by
    the owner gets it out.
-3. **A price that was off for a moment keeps a lane from buying for days.** Every Solana quote pays 5% under our prices once. On a buy
+3. **A price that was off for a moment keeps a lane from buying for days.** *Fixed 2026-12-25: the size is no longer a floor of the
+   scheduler's; the token waits out its hold (15 minutes, doubling to two hours) and is asked again at any size.* Every Solana quote pays 5% under our prices once. On a buy
    under $25 with a shortfall under $1 this is read as the route's fixed cost (`buy-checks.ts:108-112`): "$8.34 or more would pass".
    That size is kept on the token until a buy confirms and is never asked again (`scheduler.ts:1539-1542` reads the hold without its
    `nextCheckAt`). With every token of the lane held, the second $100 deposit buys nothing on Solana either ($100 in the pot), and the

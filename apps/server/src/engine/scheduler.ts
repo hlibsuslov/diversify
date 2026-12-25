@@ -991,10 +991,7 @@ export class BatchScheduler {
       }
       const pot = await this.potOf(s, list, false);
       if (!pot.usdByAsset) continue;
-      // Kept for a token whose buys were too small for the price check: it waits until what is kept reaches the size that passes.
       const venueNeed = this.venueNeed(s, bought);
-      const floorUsd = venueNeed === null ? this.sizeFloor(s, bought) : null;
-      if (floorUsd !== null && !along && [...pot.usdByAsset.values()].reduce((a, b) => a + b, 0) < floorUsd) continue;
       // Each asset is a swap of its own, so each has to make up the venue's smallest order, unless it joins a buy that does.
       if (venueNeed !== null) {
         const enough = ([asset, usd]: [string, number]) =>
@@ -1188,11 +1185,10 @@ export class BatchScheduler {
     const pooledLegFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
     const sharing = pooled && batchUsd !== null && pooledLegFeeUsd > 0;
     if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
-    // "auto": a token whose money could only be kept now (set aside, or a buy its venue or its last price check found too small) takes no
+    // "auto": a token whose money could only be kept now (set aside, or a buy its venue finds too small) takes no
     // place in the batch while what is due to it is itself below the smallest buy. It is owed it, and the money buys the others (ADR 0016).
     if (s.maxAssetsPerBuy === "auto" && !group.simulated) {
-      const cantBuy = (token: string, dueUsd: number) =>
-        exclude.has(token) || (this.sizeFloor(s, token) ?? 0) > dueUsd || this.venueNeed(s, substitutes.get(token) ?? token, dueUsd) !== null;
+      const cantBuy = (token: string, dueUsd: number) => exclude.has(token) || this.venueNeed(s, substitutes.get(token) ?? token, dueUsd) !== null;
       const due = splitBatch({ ...input, hold: true, maxLegs: Number.POSITIVE_INFINITY });
       const later = due.filter((l) => l.small && l.token !== CASH && cantBuy(l.token, (l.shareBps / 10_000) * (batchUsd ?? 0))).map((l) => l.token);
       if (later.length > 0 && later.length < due.length) input = { ...input, later: new Set(later) };
@@ -1215,14 +1211,6 @@ export class BatchScheduler {
         input = { ...input, maxLegs: n };
         legs = splitBatch(input);
       }
-    }
-    // A token whose last buy was too small for the price check (the route's fixed cost) is held, like a leg below the fee floor,
-    // until its share reaches the size that check said would pass: asking again sooner only fails again.
-    if (gathers(s) && batchUsd !== null) {
-      legs = legs.map((l) => {
-        const floorUsd = this.venueNeed(s, l.token) === null ? this.sizeFloor(s, l.token) : null;
-        return floorUsd !== null && !l.small && (l.shareBps / 10_000) * batchUsd < floorUsd ? { ...l, small: true as const } : l;
-      });
     }
     // In every mode: a leg only one venue fills, below that venue's smallest order, keeps its share in the pot until it reaches it.
     // Each asset the batch spends is a swap of its own, so only the part of a leg that is too small is kept. What is kept for the token
@@ -1432,7 +1420,7 @@ export class BatchScheduler {
       const router = pinned ?? last.get(bought)?.router;
       if (!router || token === CASH) continue;
       // A leg that may buy nothing now, or only when the market opens, sends no approval for the others (nor gets one of theirs).
-      const alone = exclude.has(token) || this.sizeFloor(s, bought) !== null || (stocksWait && this.store.getToken(s.chain, bought)?.assetClass === "stock");
+      const alone = exclude.has(token) || (stocksWait && this.store.getToken(s.chain, bought)?.assetClass === "stock");
       routes.set(token, { router: alone ? null : router, feeRatio: feeRatios.get(bought) ?? 1 });
     }
     return (fees) => (fees && routes.size > 0 ? { needs: legNeeds(fees, legFeePct(s), s.minTradeUsd ?? 0, routes) } : {});
@@ -1553,15 +1541,6 @@ export class BatchScheduler {
       legs = next;
     }
     return { input: { ...input, exclude }, legs, rent: 0n, waits };
-  }
-
-  /**
-   * The smallest buy of a token its last price check said would pass, USD, when that check refused it for being too small (the
-   * route's fixed cost on a tiny buy, see smallBuyMinimum); null otherwise. A confirmed buy clears it.
-   */
-  private sizeFloor(s: StrategyRow, token: string): number | null {
-    const status = this.health?.get(s.chain, token);
-    return status?.state === "unavailable" && status.reasonCode === "independent_price" ? (status.detail?.minUsd ?? null) : null;
   }
 
   /** The basket's tokens that are set aside right now, each with why and until when (asset health). */

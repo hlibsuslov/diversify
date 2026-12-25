@@ -74,44 +74,44 @@ describe("2. money that arrives on a chain the basket has left stays there", () 
   });
 });
 
-describe("3. a price that was off for a moment keeps a whole lane from buying for days", () => {
-  const days: Report[] = [];
+describe("3. a price that was off for a moment holds a lane for its hold, not for days (fixed)", () => {
+  let held: Report;
+  let askedWhileHeld = 0;
   let reason: string | null = null;
-  const run = async () => {
-    days.length = 0;
+  const run = async (laterBps: number) => {
     w = await world({ tokens: 20, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
-    // Every Solana quote pays 5% under our own prices, for the first pass only.
+    // Every Solana quote pays 5% under our own prices: $4.75 for $5.00, read as a route's fixed cost ("$8.34 or more would pass").
     w.impactBps.solana = 500;
     w.deposit("solana", "USDC", 100);
     await w.settle();
-    w.impactBps.solana = 5;
+    held = await w.report();
+    reason = (await w.state()).waitingReason;
+    askedWhileHeld = w.quotes.solana;
+    w.impactBps.solana = laterBps;
     w.wait(6 * 3_600_000);
     await w.settle();
-    days.push(await w.report());
-    for (let day = 2; day <= 3; day++) {
-      w.wait(DAY);
-      w.deposit("solana", "USDC", 100);
-      await w.settle();
-      await w.check();
-      days.push(await w.report());
-      if (day === 2) reason = (await w.state()).waitingReason;
-    }
   };
 
-  it("today: the $5 buys are read as too small for the route ($8.34 would pass), never asked again, and wait for the third deposit", async () => {
-    await run();
-    const [first, second, third] = days as [Report, Report, Report];
-    expect(first.buys.solana).toBe(0);
-    expect(w.quotes.solana).toBe(20); // ten refused on day one, none on day two, ten on day three
-    expect([second.buys.solana, second.potUsd]).toEqual([0, 100]);
-    // The reason names the network fee's smallest buy, not the $8.34 the shares are held to.
-    expect(reason).toMatch(/share of each token is below the smallest buy \(\$0\.043/);
-    expect([third.buys.solana, third.potUsd]).toEqual([10, 0]); // $15 a token at once
+  it("while the hold is on nothing is asked again, and the reason is the price check's own", async () => {
+    await run(5);
+    expect([held.buys.solana, held.potUsd, askedWhileHeld]).toEqual([0, 50, 10]);
+    expect(reason).toMatch(/Quote pays \$4\.75 for \$5\.00, more than 3\.00% below our own prices/);
+    expect(reason).not.toMatch(/below the smallest buy/);
   });
 
-  it.fails("should: the size a refused buy 'would pass at' is tried again once its hold is over, as any other hold is", async () => {
-    await run();
-    expect(days[0]!.buys.solana).toBeGreaterThan(0);
+  it("the size a refused buy 'would pass at' is tried again once its hold is over, as any other hold is", async () => {
+    await run(5);
+    await w.check();
+    const r = await w.report();
+    expect([r.buys.solana, r.potUsd]).toEqual([10, 0]); // the same $5 a token, no second deposit needed
+  });
+
+  it("a price that stays off is asked once per hold, and the money waits in the pot", async () => {
+    await run(500);
+    await w.check();
+    const r = await w.report();
+    expect([r.buys.solana, r.potUsd]).toEqual([0, 50]);
+    expect(w.quotes.solana).toBe(20); // ten on the first pass, ten when the hold was over; none in the rounds between
   });
 });
 

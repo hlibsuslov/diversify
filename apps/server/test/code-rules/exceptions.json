@@ -139,7 +139,7 @@
     "apps/server/src/engine/reconcile.ts repairOrphans": 49,
     "apps/server/src/engine/scheduler.ts fitRent": 27,
     "apps/server/src/engine/scheduler.ts plan.legs.forEach((leg, i) => {": 30,
-    "apps/server/src/engine/scheduler.ts planFree": 170,
+    "apps/server/src/engine/scheduler.ts planFree": 168,
     "apps/server/src/engine/scheduler.ts planPot": 46,
     "apps/server/src/engine/scheduler.ts this.store.transaction(() => {": 121,
     "apps/server/src/engine/stock-waits.ts stockWaits": 32,

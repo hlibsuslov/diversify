@@ -586,35 +586,28 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
     expect(b.report.balanced).toBe(true);
   });
 
-  it("a token whose last buy was too small for the price check is kept for until it reaches the size that check passes", async () => {
+  it("a token whose last buy was too small for the price check waits out its hold, and is asked again when the hold is over", async () => {
     issueFees();
     const w = await wallet();
     const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
-    // AAVE's last buy came back: the route's fixed cost made it fail the price check; about $5 would pass. Its wait is over.
-    app.executor.health.recordFailure(
-      "mock",
-      AAVE!,
-      { code: "independent_price", class: "market", reason: "Quote pays $0.39 for $0.44", detail: { minUsd: 5 } },
-      Date.now() - 6 * 3_600_000,
-    );
-    // $14.40: AAVE's $3.24 share is worth its fee but not the $5 the check needs: kept for it, not tried again.
+    // AAVE's last buy came back: the price check read the shortfall as the route's fixed cost; about $5 would pass.
+    const failure = { code: "independent_price", class: "market" as const, reason: "Quote pays $0.39 for $0.44", detail: { minUsd: 5 } };
+    app.executor.health.recordFailure("mock", AAVE!, failure);
+    // $14.40 while the hold is on: AAVE's $3.24 share is kept for it, not tried.
     const first = await deposit(w, mUSD, usd(14.4));
     expect(first.map((e) => e.assetOut)).not.toContain(AAVE);
     expect(keptFor(s.id, AAVE!)).toBe(usd(3.24));
     await driveAll(first);
     await app.scheduler.tick();
-    const pendingAave = app.store
-      .listExecutions({ kind: "auto_buy", status: "pending", limit: 100, offset: 0 })
-      .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
-    expect(pendingAave).toEqual([]);
-    // +$10: its share ($2.25) joins what is kept ($5.49 in all): now worth the check, it is bought once.
-    const second = await deposit(w, mUSD, usd(10));
-    await driveAll(second);
+    const aaveBuys = () =>
+      app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    expect(aaveBuys()).toEqual([]);
+    // The hold is over: what is kept is asked again as it is, below the $5 the check named (a price off for a moment is not a size).
+    app.executor.health.release("mock", [AAVE!], new Set(["independent_price"]));
     await app.scheduler.tick();
-    const aave = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    const aave = aaveBuys();
     expect(aave).toHaveLength(1);
-    expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24) + usd(2.25));
-    // A confirmed buy clears the floor: the tests after this one see AAVE as any other token.
+    expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24));
     expect(await app.executor.drive(aave[0]!.id)).toMatchObject({ status: "confirmed" });
     expect(app.store.getAssetStatus("mock", AAVE!)).toMatchObject({ state: "available", detail: null });
     expect(books(s.id).unexplained).toBe(0n);

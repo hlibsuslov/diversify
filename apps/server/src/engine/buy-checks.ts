@@ -104,6 +104,8 @@ const refuse = (
  * A buy refused because the aggregator pays less than our own prices say may only be too small: a route's fixed costs (an account,
  * a hop's minimum fee) weigh more on a tiny buy. When the shortfall is a few cents on a small buy, about the buy at which that cost
  * stays within the limit; null when it doesn't look like a fixed cost (a large buy, a large shortfall: the price itself is off).
+ * An estimate for the owner, kept on the token's hold: a price that was off for a moment reads the same, so the buy is asked again
+ * when the hold is over, whatever its size (docs/research/2026-12-24-scenarios.md, finding 3).
  */
 export function smallBuyMinimum(inUsd: number, outUsd: number, maxImpactBps: number): number | null {
   const shortfall = inUsd - outUsd;
