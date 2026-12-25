@@ -17,6 +17,7 @@ import {
   type PricingPolicy,
   type Schedule,
   type Strategy,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
@@ -50,7 +51,7 @@ export interface StrategyDraft extends CalendarDraft {
   rotationAnchor: string;
   /** Share of each batch that goes to the tokens under target, bps (CatchUpBps). */
   catchUpBps: number;
-  /** Blank: auto. A whole number from 1 to 20, or "all". */
+  /** Blank: auto. A whole number from 1 to MAX_BASKET_ITEMS, or "all". */
   maxAssetsPerBuy: string;
   /** How eagerly it spends: a new strategy starts adaptive, a saved one keeps what it has. */
   executionMode: ExecutionMode;
@@ -345,8 +346,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     errors.stockLastClosePremium = tNow("strategies.errors.lastClose");
   const maxAssetsText = d.maxAssetsPerBuy.trim().toLowerCase();
   const maxAssets = maxAssetsText === "" ? "auto" : maxAssetsText === "all" ? "all" : Number(maxAssetsText);
-  if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20))
-    errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
+  if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > MAX_BASKET_ITEMS))
+    errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets", { max: MAX_BASKET_ITEMS });
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");

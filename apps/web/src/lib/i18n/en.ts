@@ -1044,7 +1044,7 @@ export const en = {
       premium: "Use between 0.1% and 50%, or leave blank for no limit.",
       premiumNeeded: "Set a highest premium: this option needs a share price to check each buy against.",
       lastClose: "Use between 0.1% and 50%, or leave blank to turn it off.",
-      maxAssets: 'Use a whole number from 1 to 20, "all", or leave it blank for auto.',
+      maxAssets: 'Use a whole number from 1 to {max}, "all", or leave it blank for auto.',
       name: "Give the strategy a name.",
       wallet: "Choose the wallet that receives the deposits.",
       triggers: "Pick at least one token to pay with.",
@@ -1792,7 +1792,7 @@ export const en = {
     },
     help: {
       mostTokens:
-        'The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
+        'The most tokens one batch may buy, from 1 to {max}. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
       executionMode:
         'With a set number of tokens, or "all", Adaptive keeps the money of shares not yet worth their network fee for their tokens. Instant drops them. With Auto, both buy as many tokens as the money is worth, and the rest go first next time. Economy waits until the fee is within half of your limit.',
       maxFee: "A smaller buy waits in the pot until its fee fits.",

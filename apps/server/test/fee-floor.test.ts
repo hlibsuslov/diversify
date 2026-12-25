@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
+import { MAX_BASKET_ITEMS, NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -247,7 +247,7 @@ describe('maxAssetsPerBuy "auto"', () => {
 
   it("is refused in any other spelling, and numbers keep their range", async () => {
     const w = await wallet();
-    for (const maxAssetsPerBuy of ["Auto", "max", 0, 21, 2.5]) {
+    for (const maxAssetsPerBuy of ["Auto", "max", 0, MAX_BASKET_ITEMS + 1, 2.5]) {
       const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items: BASKET });
       const res = await call("POST", "/api/strategies", {
         name: `Bad ${seq}`,

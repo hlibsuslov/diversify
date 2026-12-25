@@ -366,7 +366,7 @@ Can these tokens be bought and sold back, at which sizes. Quotes each token both
 
 ### get-liquidity
 
-How liquid these tokens are, in one look. Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size.
+How liquid these tokens are, in one look. Liquidity profile of up to 60 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size.
 
 - `--tokens <json>` (required)
 - `--check`: Queue a measurement for tokens not measured lately.
@@ -672,7 +672,7 @@ Create a basket. Create a basket. It asks nothing. For people also `new-basket`.
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>` (required): The basket's own chain.
 - `--description <text>`: Short description (up to 300 characters).
 - `--sector <text>`: Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".
-- `--items <json>` (required): 1-20 tokens.
+- `--items <json>` (required): 1-60 tokens.
 
 ### update-basket
 
@@ -683,7 +683,7 @@ Update a basket. Change a basket. It asks for consent. For people also `edit-bas
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>`: The basket's own chain.
 - `--description <text>`: Short description (up to 300 characters).
 - `--sector <text>`: Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".
-- `--items <json>`: 1-20 tokens.
+- `--items <json>`: 1-60 tokens.
 
 ### delete-basket
 
@@ -702,7 +702,7 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 - `--allocation <json>` (required): What to buy.
 - `--rebalance <weights|drift>`: Older form of catchUpBps, still accepted.
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
-- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
+- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-60, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
 - `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
@@ -737,7 +737,7 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 - `--allocation <json>`: What to buy.
 - `--rebalance <weights|drift>`: Older form of catchUpBps, still accepted.
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
-- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
+- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-60, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
 - `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).

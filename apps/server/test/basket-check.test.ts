@@ -9,6 +9,7 @@ import {
   CASH,
   type ChainKey,
   type MarketQuote,
+  MAX_BASKET_ITEMS,
   NATIVE,
   type PriceStatus,
   type StockProvider,
@@ -245,7 +246,7 @@ describe("weights", () => {
     ["neither", { items: [{ weightBps: 1 }] }],
     ["a chain for an asset", { items: [{ asset: "BTC", chain: "bsc", weightBps: 1 }] }],
     ["the mode that waits for price history", { items: [{ token: mBTC }], weights: { mode: "inverse_volatility" } }],
-    ["more than 20 items", { items: Array.from({ length: 21 }, (_, i) => ({ token: addr(100 + i), weightBps: 1 })) }],
+    ["more items than a basket holds", { items: Array.from({ length: MAX_BASKET_ITEMS + 1 }, (_, i) => ({ token: addr(100 + i), weightBps: 1 })) }],
     ["no amount", { items: [{ token: mBTC, weightBps: 10_000 }], amountUsd: undefined }],
   ])("a malformed request answers 400: %s", async (_, body) => {
     expect((await post("/api/baskets/check", { chain: "mock", amountUsd: 100, ...body })).status).toBe(400);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Strategy } from "@diversify/shared";
-import { basketItems, world, type Report, type World } from "./world.ts";
+import { MAX_BASKET_ITEMS, type Strategy } from "@diversify/shared";
+import { basketItems, seedToken, world, type Report, type World } from "./world.ts";
 
 /**
  * What the scenarios found (docs/research/2026-12-24-scenarios.md, "Found"). Each has the run that shows it, pinned as it behaves today,
@@ -142,15 +142,20 @@ describe("4. the smallest transfer the state names is not the one the funder mov
   });
 });
 
-describe("5. a basket of more than 20 tokens", () => {
-  it("is refused by the API at 21", async () => {
+describe("5. a basket of up to 60 tokens (MAX_BASKET_ITEMS)", () => {
+  it("is refused by the API at 61, and saved at 60", async () => {
     w = await world({ tokens: 6, weights: "equal", moves: false, schedule: { mode: "per_deposit" } });
-    const items = basketItems({ tokens: 21, weights: "equal", mix: { solana: 10, bsc: 0, ethereum: 0 } }).map((i) => ({
-      token: i.token,
-      weightBps: i.weightBps,
-    }));
-    const res = await w.rig.call("POST", "/api/baskets", { name: "Wide", chain: "solana", items });
-    expect(res.status).toBe(400);
+    const save = (tokens: number) => {
+      const items = basketItems({ tokens, weights: "equal", mix: { solana: 10, bsc: 0, ethereum: 0 } });
+      items.forEach((i, n) => seedToken(w.rig.app, "solana", i.token, `W${n}`, 18));
+      return w.rig.call("POST", "/api/baskets", {
+        name: `Wide ${tokens}`,
+        chain: "solana",
+        items: items.map((i) => ({ token: i.token, weightBps: i.weightBps })),
+      });
+    };
+    expect((await save(MAX_BASKET_ITEMS + 1)).status).toBe(400);
+    expect((await save(MAX_BASKET_ITEMS)).status).toBe(200);
   });
 
   it("60 tokens over three chains, stored below the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
@@ -170,14 +175,11 @@ describe("5. a basket of more than 20 tokens", () => {
     expect((performance.now() - t) / 20).toBeLessThan(50);
   });
 
-  it("today: the strategy can be read with 60 tokens, the basket can't (the response has the same limit of 20)", async () => {
+  it("every answer that carries a basket takes 60 tokens: the baskets, the strategy's state, the split preview", async () => {
     w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
     expect((await w.state()).lanes.length).toBe(3);
-    expect((await w.rig.call("GET", "/api/baskets")).status).toBe(500);
-  });
-
-  it.fails("should: every answer that carries a basket takes what the store holds", async () => {
-    w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
-    expect((await w.rig.call("GET", "/api/baskets")).status).toBe(200);
+    const baskets = await w.rig.call<{ items: unknown[] }[]>("GET", "/api/baskets");
+    expect([baskets.status, baskets.body.map((b) => b.items.length)]).toEqual([200, [60]]);
+    expect((await w.rig.call("POST", `/api/strategies/${w.strategy.id}/next-split`, {})).status).toBe(200);
   });
 });

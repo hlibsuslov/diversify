@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_BASKET_ITEMS } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, MeasureWait, provesFailure, sizeFails } from "./placement.ts";
@@ -314,11 +315,11 @@ export const LiquidityRequest = z
         }),
       )
       .min(1)
-      .max(40),
+      .max(MAX_BASKET_ITEMS),
     /** Queue a measurement for tokens never measured or measured too long ago. Default true: looking is enough to measure. */
     check: z.boolean().default(true),
   })
-  .describe("Liquidity profiles of up to 40 tokens; unmeasured ones are queued for a measurement. Reads quotes only.");
+  .describe(`Liquidity profiles of up to ${MAX_BASKET_ITEMS} tokens; unmeasured ones are queued for a measurement. Reads quotes only.`);
 export type LiquidityRequest = z.input<typeof LiquidityRequest>;
 
 export const LiquidityAnswer = z.object({

@@ -1503,7 +1503,7 @@
      },
      "tokens": {
       "minItems": 1,
-      "maxItems": 50,
+      "maxItems": 60,
       "type": "array",
       "items": {
        "type": "string",
@@ -1540,13 +1540,13 @@
   {
    "name": "get_liquidity",
    "title": "How liquid these tokens are, in one look",
-   "description": "Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
+   "description": "Liquidity profile of up to 60 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "tokens": {
       "minItems": 1,
-      "maxItems": 40,
+      "maxItems": 60,
       "type": "array",
       "items": {
        "type": "object",
@@ -1901,7 +1901,7 @@
      },
      "items": {
       "minItems": 1,
-      "maxItems": 20,
+      "maxItems": 60,
       "type": "array",
       "items": {
        "type": "object",
@@ -4909,7 +4909,7 @@
        },
        "items": {
         "minItems": 1,
-        "maxItems": 20,
+        "maxItems": 60,
         "type": "array",
         "items": {
          "type": "object",
@@ -10739,7 +10739,7 @@
      },
      "items": {
       "minItems": 1,
-      "maxItems": 20,
+      "maxItems": 60,
       "type": "array",
       "items": {
        "type": "object",
@@ -10788,7 +10788,7 @@
        ],
        "additionalProperties": false
       },
-      "description": "1-20 tokens: [{token: address, weightBps, chain?, alternatives?: [address]}]. A basket can buy on several chains: give `chain` to each item that is not on the basket's own chain (for example \"bsc\" in a Solana basket) and keep it on such items when you resend the list. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens on the item's chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight."
+      "description": "1-60 tokens: [{token: address, weightBps, chain?, alternatives?: [address]}]. A basket can buy on several chains: give `chain` to each item that is not on the basket's own chain (for example \"bsc\" in a Solana basket) and keep it on such items when you resend the list. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens on the item's chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight."
      }
     },
     "required": [
@@ -10849,9 +10849,9 @@
       "maxLength": 40
      },
      "items": {
-      "description": "1-20 tokens: [{token: address, weightBps, chain?, alternatives?: [address]}]. A basket can buy on several chains: give `chain` to each item that is not on the basket's own chain (for example \"bsc\" in a Solana basket) and keep it on such items when you resend the list. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens on the item's chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
+      "description": "1-60 tokens: [{token: address, weightBps, chain?, alternatives?: [address]}]. A basket can buy on several chains: give `chain` to each item that is not on the basket's own chain (for example \"bsc\" in a Solana basket) and keep it on such items when you resend the list. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens on the item's chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
       "minItems": 1,
-      "maxItems": 20,
+      "maxItems": 60,
       "type": "array",
       "items": {
        "type": "object",
@@ -11049,12 +11049,12 @@
      },
      "maxAssetsPerBuy": {
       "default": 1,
-      "description": "At most this many different tokens per batch (1-20, default 1), \"auto\": as many as the fee limit allows, or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
+      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as the fee limit allows, or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
       "anyOf": [
        {
         "type": "integer",
         "minimum": 1,
-        "maximum": 20
+        "maximum": 60
        },
        {
         "type": "string",
@@ -11643,12 +11643,12 @@
       "maximum": 10000
      },
      "maxAssetsPerBuy": {
-      "description": "At most this many different tokens per batch (1-20, default 1), \"auto\": as many as the fee limit allows, or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
+      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as the fee limit allows, or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
       "anyOf": [
        {
         "type": "integer",
         "minimum": 1,
-        "maximum": 20
+        "maximum": 60
        },
        {
         "type": "string",

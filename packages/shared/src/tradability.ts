@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BaseUnits } from "./api.ts";
+import { BaseUnits, MAX_BASKET_ITEMS } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
@@ -121,7 +121,7 @@ export type Tradability = z.infer<typeof Tradability>;
 
 export const TradabilityRequest = z.strictObject({
   chain: ChainKey,
-  tokens: z.array(z.string().min(1)).min(1).max(50),
+  tokens: z.array(z.string().min(1)).min(1).max(MAX_BASKET_ITEMS),
   /** USD sizes to quote; default [1, 10, 100]. At most 11. */
   sizesUsd: z.array(z.number().positive().max(1_000_000)).min(1).max(11).optional(),
   /** Above this price impact a size is EXCESSIVE_PRICE_IMPACT (default 300 = 3%). */

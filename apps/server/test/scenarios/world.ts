@@ -40,6 +40,9 @@ vi.mock("../../src/chains/relay/checks.ts", async (original) => {
   };
 });
 
+// For the tests here: importing the rig before this file would load Relay's checks before the mock above.
+export { seedToken };
+
 interface ScenarioQuote {
   requestId: string;
   usd: number;

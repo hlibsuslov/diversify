@@ -1,6 +1,6 @@
 /** The basket editor's liquidity: which rows are looked at and at what size, the batch to start from, and the one line a row may carry. */
 import { beforeEach, describe, expect, it } from "vitest";
-import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
+import { CASH, MAX_BASKET_ITEMS, type LiquidityAdvice, type Strategy } from "@diversify/shared";
 import { adviceText, batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
 import {
@@ -73,9 +73,9 @@ describe("rows to look at", () => {
     ]);
   });
 
-  it("asks about at most 40 tokens", () => {
-    const many = Array.from({ length: 55 }, (_, i) => ({ chain: "ethereum" as const, address: `0x${String(i).padStart(40, "0")}` }));
-    expect(liquidityTokens(many)).toHaveLength(40);
+  it("asks about a whole basket's tokens and no more", () => {
+    const many = Array.from({ length: 75 }, (_, i) => ({ chain: "ethereum" as const, address: `0x${String(i).padStart(40, "0")}` }));
+    expect(liquidityTokens(many)).toHaveLength(MAX_BASKET_ITEMS);
   });
 });
 
@@ -228,10 +228,10 @@ describe("advice text", () => {
 
 describe("a picker's liquidity lookup (issue #65)", () => {
   const addr = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;
-  it("asks 40 tokens a request, each token once, with no buy size", () => {
-    const tokens = Array.from({ length: 95 }, (_, i) => ({ chain: "bsc" as const, address: addr(i % 90) }));
+  it("asks a request's limit at a time, each token once, with no buy size", () => {
+    const tokens = Array.from({ length: 135 }, (_, i) => ({ chain: "bsc" as const, address: addr(i % 130) }));
     const chunks = lookupChunks(tokens);
-    expect(chunks.map((c) => c.length)).toEqual([40, 40, 10]);
+    expect(chunks.map((c) => c.length)).toEqual([60, 60, 10]);
     expect(chunks.flat().every((c) => c.buyUsd === undefined)).toBe(true);
   });
   it("reads a token's state from its request: waiting, failed or answered", () => {

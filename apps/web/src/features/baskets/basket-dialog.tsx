@@ -12,6 +12,7 @@ import {
   type ChainKey,
   type PlacementOption,
   type Token,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -108,7 +109,7 @@ export interface BasketTarget {
   copy?: { of: Basket; name: string };
 }
 
-const MAX_ITEMS = 20;
+const MAX_ITEMS = MAX_BASKET_ITEMS;
 /** From this many rows the list tightens up so a long basket still fits on a screen or two. */
 const LONG_BASKET = 8;
 const LABEL = "text-sm font-normal text-muted-foreground";

@@ -286,7 +286,7 @@ The invariants hold in all of them.
    funder refuses: "the network fee is too close to the bridge fee limit". It needs room for twice the network fee before signing on
    Ethereum (`lane-gas.ts:38`, `lane-funder.ts:587`), which `minTransferUsd` (`packages/shared/src/lanes.ts:185`) doesn't count. With the
    stub's fees the real figure is about $16.6. In the month runs a share on Ethereum waits about a quarter longer than shown.
-5. **A basket over 20 can be bought but not read.** `GET /api/baskets` answers 500 (response validation: `Basket` carries
+5. **A basket over 20 can be bought but not read.** *Closed 2026-12-25 with the limit of 60 (section 7).* `GET /api/baskets` answers 500 (response validation: `Basket` carries
    `BasketInput`'s `.max(20)`), while the strategy's state reads fine. Only reachable below the API today; it is the first thing the
    cap's change has to cover.
 
@@ -335,6 +335,10 @@ Where cost grows with the count of tokens:
 ## 7. Proposal: baskets of up to 60 tokens
 
 Needs the owner's decision (a limit of the product; rules change by ADR). The engine needs no change.
+
+*Done 2026-12-25 (the owner asked for baskets of 50 and more): points 1 to 5, and finding 3 of point 6. `MAX_BASKET_ITEMS` in
+`packages/shared/src/api.ts` is the one figure; the liquidity and tradability requests take a whole basket. Finding 5 is closed by it.
+Open: findings 1, 2 and 4, the editor's warning of point 6, and section 8.*
 
 1. `packages/shared/src/api.ts`: `export const MAX_BASKET_ITEMS = 60`; use it in `BasketInput.items` and `MaxAssetsPerBuy`.
 2. `packages/shared/src/basket-check.ts`, `liquidity.ts`, `tradability.ts`: take the constant (the last two at least 60).
