@@ -1,5 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { CHAINS, nextNetting, pegHolds, StableCoin, stepKey, laneCoinAddress, type ChainKey, type LaneDebt, type NettingStep, type PegPrice } from "@diversify/shared";
+import {
+  CHAINS,
+  nextNetting,
+  pegHolds,
+  StableCoin,
+  stepKey,
+  laneCoinAddress,
+  type ChainKey,
+  type LaneDebt,
+  type NettingStep,
+  type PegPrice,
+} from "@diversify/shared";
 import { relayStable } from "../chains/relay/contracts.ts";
 import { RELEASED_LANE, type Store, type StrategyRow } from "../db/store.ts";
 import { isRelayChain } from "./bridge-relay.ts";
@@ -134,11 +145,16 @@ function pointAt(store: Store, id: string, part: bigint | null, from: ChainKey, 
   if (!c || (part !== null && BigInt(c.amount) <= part)) throw new Error(CHANGED);
   const joins = c.deposit_id
     ? (store.db
-        .prepare("SELECT id, amount FROM credits WHERE deposit_id = ? AND strategy_id = ? AND reserved_for_lane = ? AND batch_id IS NULL AND reserved_for IS NULL")
+        .prepare(
+          "SELECT id, amount FROM credits WHERE deposit_id = ? AND strategy_id = ? AND reserved_for_lane = ? AND batch_id IS NULL AND reserved_for IS NULL",
+        )
         .get(c.deposit_id, c.strategy_id, to) as { id: string; amount: string } | undefined)
     : undefined;
   if (!joins) {
-    if (part !== null) return splitOff(store, id, part, from, to);
+    if (part !== null) {
+      splitOff(store, id, part, from, to);
+      return;
+    }
     const moved = store.db.prepare("UPDATE credits SET reserved_for_lane = ? WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").run(to, id, from);
     if (moved.changes !== 1) throw new Error(CHANGED);
     return;
@@ -157,8 +173,9 @@ function pointAt(store: Store, id: string, part: bigint | null, from: ChainKey, 
 /**
  * Makes one step in the books, for as much of it as the credits allow: one that can't be split may leave a side short, and both then
  * settle for what the shorter one can give. Returns what was netted, in millionths of a dollar; 0 when nothing could be.
+ * `onward`: the debt a chain would point on has one to join.
  */
-function applyStep(store: Store, passes: Side, keeps: Side, step: NettingStep): bigint {
+function applyStep(store: Store, passes: Side, keeps: Side, step: NettingStep, onward: boolean): bigint {
   let want = step.micros;
   for (;;) {
     const kept = pickUpTo(store, keeps.g, want * keeps.unit);
@@ -167,6 +184,8 @@ function applyStep(store: Store, passes: Side, keeps: Side, step: NettingStep): 
     const got = gotKept < gotPassed ? gotKept : gotPassed;
     if (got === 0n) return 0n;
     if (got < want) {
+      // A debt is pointed on only in place of one that ends: a part of it would leave three debts where there were two.
+      if (step.kind === "chain" && !onward) return 0n;
       want = got;
       continue;
     }
@@ -190,7 +209,11 @@ function netKind(store: Store, s: StrategyRow, simulated: boolean, pegs: PegRead
     const step = nextNetting(debtsOf(sides), { tried, sameValue: (a, b) => pegHolds(peg(a.key), peg(b.key), now) });
     if (!step) break;
     const [passes, keeps] = [sides.get(step.passes)!, sides.get(step.keeps)!];
-    const got = applyStep(store, passes, keeps, step);
+    // Whether the first lane already owes the third in this coin: the debt pointed on then joins one that exists.
+    const onward = [...sides.values()].some(
+      (x) => x.g.walletId === passes.g.walletId && x.g.asset === passes.g.asset && x.g.toChain === keeps.g.toChain && x.g.amount >= x.unit,
+    );
+    const got = applyStep(store, passes, keeps, step, onward);
     if (got === 0n) {
       tried.add(stepKey(step));
       continue;

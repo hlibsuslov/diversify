@@ -160,7 +160,7 @@ describe("a restart in the middle of two transfers", () => {
 });
 
 describe("deposits while transfers are under way", () => {
-  it("start transfers of their own; opposite debts in different coins both move (only the same coin is netted)", async () => {
+  it("are netted first, across coins and lanes, and only what is left starts transfers of its own", async () => {
     w = await twenty();
     w.provider.extraSec = 120;
     w.deposit("bsc", "USDT", 100);
@@ -170,20 +170,29 @@ describe("deposits while transfers are under way", () => {
     await w.round();
     await w.check();
     expect(transfers().map((op) => `${op.sourceChain}>${op.destChain} $${op.usdValue}`)).toEqual([
+      // BNB Smart Chain owed Solana $50 in USDT and Ethereum $20; Solana owed BNB Smart Chain $12 and Ethereum $8 in USDC. Solana keeps
+      // its $20 (ADR 0023): $12 against what BNB Smart Chain owed it, and its $8 for Ethereum is BNB Smart Chain's to send instead.
+      "bsc>solana $30",
+      "bsc>ethereum $28",
       "bsc>solana $50",
       "bsc>ethereum $20",
-      // Solana owes BNB Smart Chain $12 in USDC while BNB Smart Chain owes Solana $50 in USDT: two moves where $38 one way would do.
-      "solana>bsc $12",
-      // Ethereum's $8 of the Solana deposit: just over the smallest transfer worth its fee ($7.91 from Solana at the stub's fees).
-      "solana>ethereum $8",
-      "bsc>solana $50",
-      "bsc>ethereum $20",
+    ]);
+    expect(
+      w.rig.app.store
+        .listEvents({ type: "lanes.netted", limit: 5 })
+        .map((e) => e.message.replace(/^[^:]*: /, ""))
+        .sort(),
+    ).toEqual([
+      "BNB Smart Chain owed Solana $12.00 in USDT and was owed it in USDC; each keeps its own",
+      "Solana keeps $8.00 in USDC it owed Ethereum; BNB Smart Chain now owes Ethereum its $8.00 in USDT",
     ]);
 
     await w.settle();
     const r = await w.report();
-    expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 12 });
-    expect([r.transfers, r.owedUsd, r.waits]).toEqual([6, 0, {}]);
+    // Fewer buys than three deposits made before: what a lane kept joined the batch of its own share, and Ethereum got one sum for two.
+    expect(r.buys).toEqual({ solana: 30, bsc: 12, ethereum: 8 });
+    expect([r.transfers, r.owedUsd, r.potUsd, r.waits]).toEqual([4, 0, 0, {}]);
+    expect(r.boughtUsd).toBeGreaterThan(239.7);
     await w.check();
   });
 });

@@ -102,7 +102,7 @@ function scenarioVerdict(q: ScenarioQuote, asked: { maxFeePct: number; ownGasUsd
  * | Ethereum | $0.0288, an approval $0.0072 | docs/design/evm-small-buys.md (0.1 gwei, ETH at $1,440, 2026-12-11) |
  * | a move | the route model of packages/shared/src/lane-routes.ts at the stub's network fees | Relay's price list and the fees of both sides, quotes read 2026-12-24 (docs/CHAIN_LANES.md) |
  *
- * A token is $10 with 18 decimals on every chain; USDT and USDC are $1 (6 decimals, 18 on BNB Smart Chain).
+ * A token is $10 with 18 decimals on every chain; USDT and USDC are $1 (6 decimals, 18 on BNB Smart Chain) and hold their peg.
  */
 
 export type Chain3 = "solana" | "bsc" | "ethereum";
@@ -330,6 +330,8 @@ export async function world(o: WorldOptions): Promise<World> {
       const coin = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;
       return coin ? Number(amount) / 10 ** STABLE_DECIMALS[c] : (Number(amount) / 1e18) * 10;
     });
+    // USDT and USDC hold their peg, read a second ago: what one lane owes in one cancels what it is owed in the other (ADR 0023).
+    vi.spyOn(rig.app.prices, "pegPrice").mockImplementation(async () => ({ usd: 1, readAt: Date.now() - 1_000 }));
     // The route model reads the stubs' network fees from here on, not what the chains answered before they were stubbed.
     followRouteGas(rig.app.chains, rig.app.prices);
     funder = new LaneFunder({

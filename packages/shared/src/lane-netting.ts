@@ -56,6 +56,30 @@ export function pegHolds(a: PegPrice | null | undefined, b: PegPrice | null | un
 const meet = (passes: LaneDebt, keeps: LaneDebt): boolean =>
   keeps !== passes && passes.micros > 0n && keeps.micros > 0n && passes.from !== passes.to && keeps.from !== keeps.to && keeps.from === passes.to;
 
+interface Candidate {
+  step: NettingStep;
+  rank: number;
+  order: string;
+}
+
+function candidate(passes: LaneDebt, keeps: LaneDebt): Candidate {
+  const kind = keeps.to === passes.from ? "pair" : "chain";
+  const micros = passes.micros < keeps.micros ? passes.micros : keeps.micros;
+  return {
+    step: { passes: passes.key, keeps: keeps.key, kind, micros },
+    rank: (passes.coin === keeps.coin ? 0 : 2) + (kind === "pair" ? 0 : 1),
+    // Lanes and coins before the keys, which a caller may make of random ids: the same books net the same way.
+    order: [passes.from, passes.to, passes.coin, keeps.to, keeps.coin, pairKey(passes.key, keeps.key)].join("|"),
+  };
+}
+
+/** Whether `a` is taken before `b`: by rank, then the larger sum, then a fixed order. */
+function before(a: Candidate, b: Candidate): boolean {
+  if (a.rank !== b.rank) return a.rank < b.rank;
+  if (a.step.micros !== b.step.micros) return a.step.micros > b.step.micros;
+  return a.order < b.order;
+}
+
 const pairKey = (passes: string, keeps: string): string => `${passes}>${keeps}`;
 /** How a step is remembered as tried. */
 export const stepKey = (s: Pick<NettingStep, "passes" | "keeps">): string => pairKey(s.passes, s.keeps);
@@ -69,19 +93,13 @@ export function nextNetting(
   debts: readonly LaneDebt[],
   opts: { sameValue?: (a: LaneDebt, b: LaneDebt) => boolean; tried?: ReadonlySet<string> } = {},
 ): NettingStep | null {
-  let best: { step: NettingStep; rank: number; order: string } | null = null;
+  let best: Candidate | null = null;
   for (const passes of debts) {
     for (const keeps of debts) {
       if (!meet(passes, keeps) || opts.tried?.has(pairKey(passes.key, keeps.key))) continue;
-      const sameCoin = passes.coin === keeps.coin;
-      if (!sameCoin && !opts.sameValue?.(passes, keeps)) continue;
-      const kind = keeps.to === passes.from ? "pair" : "chain";
-      const rank = (sameCoin ? 0 : 2) + (kind === "pair" ? 0 : 1);
-      const micros = passes.micros < keeps.micros ? passes.micros : keeps.micros;
-      // Lanes and coins before the keys, which a caller may make of random ids: the same books net the same way.
-      const order = [passes.from, passes.to, passes.coin, keeps.to, keeps.coin, pairKey(passes.key, keeps.key)].join("|");
-      const better = best === null || rank < best.rank || (rank === best.rank && (micros > best.step.micros || (micros === best.step.micros && order < best.order)));
-      if (better) best = { step: { passes: passes.key, keeps: keeps.key, kind, micros }, rank, order };
+      if (passes.coin !== keeps.coin && !opts.sameValue?.(passes, keeps)) continue;
+      const next = candidate(passes, keeps);
+      if (best === null || before(next, best)) best = next;
     }
   }
   return best?.step ?? null;

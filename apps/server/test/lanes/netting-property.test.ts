@@ -9,7 +9,10 @@ import { stable } from "./rig.ts";
 /** A linear congruential generator: the same books on every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
-  const next = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const next = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
   return { next, int: (n: number) => Math.floor(next() * n), pick: <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)]! };
 }
 
@@ -52,7 +55,7 @@ describe("which debts cancel (pure)", () => {
   });
 
   it("random books netted to the end: balances kept, no debt grows, never more debts, and none left that meet", () => {
-    const chains: ChainKey[] = ["solana", "bsc", "ethereum", "base"];
+    const chains: ChainKey[] = ["solana", "bsc", "ethereum", "sepolia"];
     const r = rng(7);
     for (let run = 0; run < 400; run++) {
       const lanes = chains.slice(0, 2 + r.int(3));
@@ -151,21 +154,24 @@ describe("netting in the books keeps every unit, whatever the debts (property)",
   const rows = () =>
     store()
       .db.prepare(
-        "SELECT id, wallet_id, asset, amount, deposit_id, batch_id, reserved_for, reserved_for_lane lane, simulated, transferred_from FROM credits WHERE strategy_id = ? ORDER BY id",
+        "SELECT id, wallet_id, asset, amount, deposit_id, batch_id, reserved_for, reserved_for_lane lane, simulated, transferred_from FROM credits WHERE strategy_id = ? ORDER BY rowid",
       )
       .all(w.strategy.id) as unknown as Row[];
   /** Face value in 1e-18 dollars: the one unit every chain's coins add up in exactly. */
   const face = (r: Row) => BigInt(r.amount) * 10n ** BigInt(18 - DECIMALS[laneOf(r.wallet_id)]);
   const isOwed = (r: Row) => r.batch_id === null && r.reserved_for === null && r.lane !== null && r.lane !== "cash" && !r.lane.startsWith("released:");
-  const sumBy = (list: Row[], keyOf: (r: Row) => string, valueOf: (r: Row) => bigint = (r) => BigInt(r.amount)) => {
+  const sumBy = (list: Row[], keyOf: (r: Row) => string, amountOf: (r: Row) => bigint = (r) => BigInt(r.amount)) => {
     const out: Record<string, string> = {};
-    for (const r of list) out[keyOf(r)] = (BigInt(out[keyOf(r)] ?? "0") + valueOf(r)).toString();
+    for (const r of list) out[keyOf(r)] = (BigInt(out[keyOf(r)] ?? "0") + amountOf(r)).toString();
     return out;
   };
   /** Per lane and kind of money: what it owes others, what others owe it. */
   const positions = (list: Row[], perCoin: boolean) => {
     const out: Record<string, { owes: bigint; owed: bigint; debts: number }> = {};
-    const at = (key: string) => (out[key] ??= { owes: 0n, owed: 0n, debts: 0 });
+    const at = (key: string) => {
+      out[key] ??= { owes: 0n, owed: 0n, debts: 0 };
+      return out[key];
+    };
     const coinOf = (r: Row) => (perCoin ? (r.asset === stable(CHAIN[laneOf(r.wallet_id)], "USDT") ? ":USDT" : ":USDC") : "");
     const groups = sumBy(list.filter(isOwed), (r) => `${r.wallet_id}|${r.asset}|${r.lane}|${r.simulated}`, face);
     for (const r of list.filter(isOwed)) {
@@ -227,8 +233,15 @@ describe("netting in the books keeps every unit, whatever the debts (property)",
       const label = `run ${run}`;
 
       // 1. Every unit where it was: per wallet, coin and kind of money, and per deposit.
-      expect(sumBy(after, (c) => `${c.wallet_id}|${c.asset}|${c.simulated}`), label).toEqual(sumBy(before, (c) => `${c.wallet_id}|${c.asset}|${c.simulated}`));
-      const perDeposit = (list: Row[]) => sumBy(list.filter((c) => c.deposit_id), (c) => `${c.deposit_id}|${c.wallet_id}|${c.asset}`);
+      expect(
+        sumBy(after, (c) => `${c.wallet_id}|${c.asset}|${c.simulated}`),
+        label,
+      ).toEqual(sumBy(before, (c) => `${c.wallet_id}|${c.asset}|${c.simulated}`));
+      const perDeposit = (list: Row[]) =>
+        sumBy(
+          list.filter((c) => c.deposit_id),
+          (c) => `${c.deposit_id}|${c.wallet_id}|${c.asset}`,
+        );
       expect(perDeposit(after), label).toEqual(perDeposit(before));
       // 2. What is in a transfer, in a batch or kept for a token is as it was, row for row.
       const busy = (list: Row[]) => list.filter((c) => c.batch_id !== null || c.reserved_for !== null);
@@ -251,12 +264,16 @@ describe("netting in the books keeps every unit, whatever the debts (property)",
       // 6. Without prices, each coin's balances are what they were: no value passed from one coin to the other.
       if (!across) {
         const [wasCoin, isCoin] = [positions(before, true), positions(after, true)];
-        for (const key of Object.keys(wasCoin)) expect((isCoin[key]?.owes ?? 0n) - (isCoin[key]?.owed ?? 0n), `${label} ${key}`).toBe(wasCoin[key]!.owes - wasCoin[key]!.owed);
+        for (const key of Object.keys(wasCoin))
+          expect((isCoin[key]?.owes ?? 0n) - (isCoin[key]?.owed ?? 0n), `${label} ${key}`).toBe(wasCoin[key]!.owes - wasCoin[key]!.owed);
       }
       // 7. A deposit still has one credit per lane (the guard against crediting a part twice), and no credit is empty or negative.
       const slots = after.filter((c) => c.deposit_id).map((c) => `${c.deposit_id}|${c.lane}`);
       expect(new Set(slots).size, label).toBe(slots.length);
-      expect(after.every((c) => BigInt(c.amount) > 0n), label).toBe(true);
+      expect(
+        after.every((c) => BigInt(c.amount) > 0n),
+        label,
+      ).toBe(true);
       // 8. Done once: a second look finds nothing.
       expect(netDebts(store(), store().getStrategy(w.strategy.id)!, pegs), label).toEqual([]);
       expect(rows(), label).toEqual(after);

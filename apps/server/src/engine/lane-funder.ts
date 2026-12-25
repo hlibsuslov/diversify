@@ -483,17 +483,26 @@ export class LaneFunder {
         }
         continue;
       }
-      // USDT cancels USDC only while both hold their peg (ADR 0023): their prices are read like the values above, before the books are touched.
-      const coins = s.laneTransfers ? pegsToRead(this.store, s).filter((c) => !pegs.has(`${c.chain}:${c.asset}`)) : [];
-      if (coins.length > 0) {
-        for (const c of coins) pegs.set(`${c.chain}:${c.asset}`, (await this.deps.prices.pegPrice?.(c.chain, c.asset).catch(() => null)) ?? null);
-        continue;
-      }
+      if (await this.readPegs(s, pegs)) continue;
       for (const d of owed) setAsideDust(this.store, this.deps.bus, s, d, values.get(d) ?? null);
       const netted = netDebts(this.store, s, (chain, asset) => pegs.get(`${chain}:${asset}`) ?? null, this.now());
       for (const n of netted) this.deps.bus.log("info", "lanes.netted", nettedText(s.name, n), { strategyId: s.id, ...n });
       return { strategy: s, groups: owedGroups(this.store, s) };
     }
+  }
+
+  /**
+   * USDT cancels USDC only while both hold their peg (ADR 0023): the prices of the coins that could are read like the deposits'
+   * values, before the books are touched. Returns whether it waited for any, so the books are read again. A price that can't be
+   * read stays unknown for this round, and unknown nets nothing.
+   */
+  private async readPegs(s: StrategyRow, pegs: Map<string, PegPrice | null>): Promise<boolean> {
+    const coins = s.laneTransfers ? pegsToRead(this.store, s).filter((c) => !pegs.has(`${c.chain}:${c.asset}`)) : [];
+    for (const c of coins) {
+      const read = this.deps.prices.pegPrice?.(c.chain, c.asset);
+      pegs.set(`${c.chain}:${c.asset}`, read ? await read.catch(() => null) : null);
+    }
+    return coins.length > 0;
   }
 
   /** A group whose attempt came to nothing: why is stored, and it is not asked again before `waitMs` (or a growing pause) has passed. */

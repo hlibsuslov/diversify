@@ -43,14 +43,22 @@ const TWO = { solana: 7, bsc: 3, ethereum: 0 };
 /** The model's generator (a linear congruential one), so a stream here is the stream there. */
 function rng(seed: number): () => number {
   let s = seed >>> 0;
-  return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
 }
 function stream(n: number, usd: number, where: Shares, seed = 1): Case["deposits"] {
   const r = rng(seed);
   const chains = Object.entries(where) as [Chain3, number][];
   return Array.from({ length: n }, () => {
-    let x = r();
-    return { chain: chains.find(([, p]) => (x -= p) < 0)?.[0] ?? chains.at(-1)![0], usd };
+    const x = r();
+    let upTo = 0;
+    const hit = chains.find(([, p]) => {
+      upTo += p;
+      return x < upTo;
+    });
+    return { chain: (hit ?? chains.at(-1)!)[0], usd };
   });
 }
 /** The panel's "split your deposit" advice: every round one deposit per chain, in proportion to the shares. */
@@ -99,13 +107,18 @@ const WHERE3 = { solana: 0.5, bsc: 0.4, ethereum: 0.1 };
 const WHERE2 = { solana: 0.6, bsc: 0.4 };
 
 describe("what netting saves", () => {
-  it("three lanes, one coin, $10 deposits: debts that pass through a lane are settled there", { timeout: 120_000 }, async () => {
+  it("three lanes, one coin, $10 deposits: a debt that passes through a lane is settled there, and a third less money waits", {
+    timeout: 120_000,
+  }, async () => {
     const r = await measure({ name: "3 lanes 60/20/20, one coin, $10", mix: THREE, coins: ONE, deposits: stream(40, 10, WHERE3) });
-    expect(r.transfersPer100).toBeLessThan(40);
+    // Pairs alone left $9.85 owed on average, with as many transfers.
+    expect(r.waitingUsd).toBeLessThan(7);
+    expect(r.transfersPer100).toBeLessThanOrEqual(25);
   });
 
   it("a deposit split over two chains in their own coins, $10 a round: nothing has to move", { timeout: 120_000 }, async () => {
     const r = await measure({ name: "split rounds, 2 lanes, $10", mix: TWO, coins: NATURAL, deposits: splitRounds(20, 10, TWO) });
+    // Same coin only: 30 transfers per 100 deposits, 0.17% of the money.
     expect(r.transfersPer100).toBe(0);
     expect(r.costPct).toBe(0);
   });

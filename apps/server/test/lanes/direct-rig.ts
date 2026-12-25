@@ -43,7 +43,16 @@ export const ethToken = (i: number): string => `0xe${(i + 1).toString(16).repeat
 const even = (total: number, n: number): number[] => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
 
 export async function directWorld(
-  o: { solBps?: number; bnbBps?: number; ethBps?: number; cashBps?: number; solTokens?: number; bnbTokens?: number; on?: boolean; over?: Record<string, unknown> } = {},
+  o: {
+    solBps?: number;
+    bnbBps?: number;
+    ethBps?: number;
+    cashBps?: number;
+    solTokens?: number;
+    bnbTokens?: number;
+    on?: boolean;
+    over?: Record<string, unknown>;
+  } = {},
 ): Promise<DirectWorld> {
   const { solBps = 7_000, bnbBps = 3_000, ethBps = 0, cashBps = 0, solTokens = 8, bnbTokens = 3, on = true } = o;
   const rig = await bootLanes();

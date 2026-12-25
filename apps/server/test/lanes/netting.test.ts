@@ -361,6 +361,20 @@ describe("three lanes", () => {
     expect(store().db.prepare("SELECT * FROM credits ORDER BY rowid").all()).toEqual(before);
   });
 
+  it("a debt that can go on only in part stays whole: two debts never become three", async () => {
+    w = await three();
+    owe("sol", "bnb", 3);
+    owe("sol", "bnb", 7, { transferredFrom: "t1" }); // a refund: never pointed elsewhere
+    owe("bnb", "eth", 10);
+    const before = creditLines(w);
+    expect(net()).toEqual([]);
+    expect(creditLines(w)).toEqual(before);
+    // Once Solana owes Ethereum anyway, the part joins that debt: three debts before, three after, $3 less owed.
+    owe("sol", "eth", 1);
+    await unchangedBy(() => expect(net()).toMatchObject([{ kind: "chain", usd: 3 }]));
+    expect(debts()).toEqual(["bsc>ethereum USDT 7", "solana>bsc USDT 7", "solana>ethereum USDT 4"]);
+  });
+
   it("is one transaction over all its steps: a crash in the second leaves the first undone too", async () => {
     w = await three();
     owe("sol", "bnb", 5);
@@ -388,7 +402,13 @@ describe("USDT against USDC", () => {
     await split();
     await unchangedBy(() => expect(netWith(pegged)).toMatchObject([{ kind: "pair", usd: 2.1 }]));
     expect(debts()).toEqual([]);
-    const coins = (walletId: string) => [...new Set(store().spendableCredits(w.strategy.id, walletId).map((c) => c.asset))];
+    const coins = (walletId: string) => [
+      ...new Set(
+        store()
+          .spendableCredits(w.strategy.id, walletId)
+          .map((c) => c.asset),
+      ),
+    ];
     expect(coins(w.sol.id)).toEqual([stable("solana", "USDC")]);
     expect(coins(w.bnb.id)).toEqual([stable("bsc", "USDT")]);
   });
