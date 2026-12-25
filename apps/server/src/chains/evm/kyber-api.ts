@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHAINS } from "@diversify/shared";
 
 /**
  * KyberSwap Aggregator API, as documented at docs.kyberswap.com (read 2026-12-18): GET /{chain}/api/v1/routes prices a swap and returns the
@@ -16,7 +17,9 @@ export const KYBER_CLIENT_ID = "diversify-selfhosted";
 /** Kyber's stand-in for a chain's native coin (the docs' tokenIn/tokenOut description). */
 export const KYBER_NATIVE = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
 /** Chain names in the API's paths, by EVM chain id. */
-export const KYBER_CHAIN: Readonly<Record<number, string>> = { 1: "ethereum", 56: "bsc" };
+export const KYBER_CHAIN: Readonly<Record<number, string>> = Object.fromEntries(
+  Object.values(CHAINS).flatMap((c) => (c.evmChainId !== undefined && c.slugs?.kyber ? [[c.evmChainId, c.slugs.kyber]] : [])),
+);
 
 const REQUEST_TIMEOUT_MS = 10_000;
 /** The public limit is three requests a second (docs); this stays under it. */

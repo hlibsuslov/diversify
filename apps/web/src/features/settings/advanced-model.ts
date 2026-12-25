@@ -11,18 +11,10 @@ import { CHAINS, type ChainKey } from "@diversify/shared";
  * A change resets the chain drivers (routes-admin PATCH /settings), so it applies to deposits still waiting as well.
  */
 
-/**
- * Typical time between blocks, in ms, for the chains that count blocks. An estimate only: a missed slot or a slow node makes
- * a real wait longer. A chain missing here gets no estimate rather than a guessed one.
- */
-export const BLOCK_TIME_MS: Partial<Record<ChainKey, number>> = {
-  // Proof of stake: one slot every 12 s (ethereum.org, "Blocks"); Sepolia runs the same consensus rules.
-  ethereum: 12_000,
-  sepolia: 12_000,
-  // BEP-619, Fermi hard fork (BNB Chain docs, January 2026): 0.45 s blocks; forks reach the testnet first.
-  bsc: 450,
-  "bsc-testnet": 450,
-};
+/** Typical time between blocks, in ms, for the chains that count blocks (CHAINS[chain].blockTimeMs has the sources). */
+export const BLOCK_TIME_MS: Partial<Record<ChainKey, number>> = Object.fromEntries(
+  Object.values(CHAINS).flatMap((c) => (c.blockTimeMs === undefined ? [] : [[c.key, c.blockTimeMs]])),
+);
 
 /**
  * Solana: a block is "confirmed" once a supermajority voted for it, about a second after it is produced, and "finalized" once

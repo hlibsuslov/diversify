@@ -7,6 +7,7 @@ import {
   executablePrices,
   independentPrice,
   knownSharesPerToken,
+  MAINNET_CHAINS,
   NATIVE,
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
@@ -99,7 +100,7 @@ const OLD_AFTER = 2;
 const MAX_NEWLY_CLOSED = 20;
 /** How CoinGecko's id names each issuer's tokens: all 4,068 stock tokens it lists have it, and no list of an issuer writes it (read 2026-12-22). */
 const COINGECKO_ISSUER: Partial<Record<StockProvider, RegExp>> = { xstocks: /xstock|backed/, ondo: /ondo-/, bstocks: /bstock/ };
-const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
+const RANKED_CHAINS = MAINNET_CHAINS as readonly RankedChain[];
 
 /** Why a token has no reference price now: a code for the hold, the words, the check that said no, and when to look again if known. */
 export interface ReferenceFailure {
@@ -171,7 +172,7 @@ export class TokenCatalog {
       });
     }
     if (!this.store.getSettings().marketData.tokenLists) return;
-    for (const chain of ["ethereum", "bsc", "solana"] as const) {
+    for (const chain of MAINNET_CHAINS) {
       if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
     }
     await this.refreshStocks(true);
@@ -240,7 +241,7 @@ export class TokenCatalog {
       });
       this.bus.log("info", "tokens.sync", `Token lists for ${CHAINS[c].name}: ${seeds.length} tokens`, { chain: c, count: seeds.length });
     }
-    if (!chain || chain === "ethereum" || chain === "bsc" || chain === "solana") added += await this.syncStocks();
+    if (!chain || MAINNET_CHAINS.includes(chain)) added += await this.syncStocks();
     return added;
   }
 
