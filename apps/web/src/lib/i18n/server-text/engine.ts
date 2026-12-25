@@ -560,6 +560,11 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Not closed: live trading is off", "Не закрито: торгівлю наживо вимкнено"],
   [
+    "Not closed: it waited more than a day; the accounts are looked at again",
+    "Не закрито: очікування тривало понад добу, рахунки буде перевірено знову",
+    "Not closed: it waited more than a day; the accounts will be checked again",
+  ],
+  [
     "Not closed: the rent returned ({rent:num}) is less than {n:num} times the network fee ({fee:num})",
     "Не закрито: застава менша за {n} комісій мережі",
     "Not closed: the deposit is less than {n} times the network fee",

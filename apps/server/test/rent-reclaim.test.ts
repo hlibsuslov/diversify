@@ -12,6 +12,8 @@ import type { PreparedTx, TokenAccountInfo } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
 import { reconcile } from "../src/engine/reconcile.ts";
+import { walletResiduals } from "../src/engine/residuals.ts";
+import { coinClaimedByOthers, flyingOn, inMotion } from "../src/engine/wallet-claims.ts";
 import { RECLAIM_EVERY_MS, RECLAIM_IDLE_MS, RECLAIM_MIN_RENT_TO_FEE, RentReclaimer, worthClosing } from "../src/engine/rent-reclaim.ts";
 
 // ADR 0026: the engine closes the wallets' own empty token accounts by itself. The simulator chain stands in for Solana, as in
@@ -508,5 +510,74 @@ describe("what happened since it was queued", () => {
     expect(app.store.db.prepare("SELECT COUNT(*) n FROM credits").get()).toEqual(credits);
     // The day's one try is used: the next look is tomorrow.
     expect(await pass()).toBeUndefined();
+  });
+});
+
+describe("a close that waits claims nothing of the wallet (review A1)", () => {
+  const free = async (w: Wallet) => BigInt((await walletResiduals(app, app.store.getWallet(w.id)!, [NATIVE])).assets.find((a) => a.asset === NATIVE)!.free);
+  const untouched = (w: Wallet) => {
+    expect(flyingOn(app.store, w.id).get(NATIVE) ?? 0n).toBe(0n);
+    expect(coinClaimedByOthers(app.store, w.id)).toBe(0n);
+    expect(inMotion(app.store, w.id)).toBe(false);
+  };
+
+  it("the engine's own, held by the emergency stop: the rent it will return is not money in flight, and the wallet is not in motion", async () => {
+    const w = await keyedWallet();
+    const before = await free(w);
+    hold(w.address, ...Array.from({ length: 20 }, (_, i) => account(w.address, i + 1, stray(i + 1), { rentLamports: 2_039_280n })));
+    await switchOn();
+    const e = (await pass())!;
+    expect(e.amountIn).toBe((20n * 2_039_280n).toString());
+    app.store.updateSettings({ killSwitch: true });
+    expect((await app.executor.drive(e.id, 3)).status).toBe("pending");
+    untouched(w);
+    expect(await free(w)).toBe(before);
+  });
+
+  it("the owner's own, waiting for the vault: the same", async () => {
+    const w = await keyedWallet();
+    const before = await free(w);
+    hold(w.address, account(w.address, 1, stray(1)));
+    const res = await call<{ executions: { id: string }[] }>("POST", `/api/wallets/${w.id}/close-token-accounts`, { idempotencyKey: "review-a1-button" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    app.vault.lock();
+    expect((await app.executor.drive(res.body.executions[0]!.id, 3)).status).toBe("pending");
+    untouched(w);
+    expect(await free(w)).toBe(before);
+  });
+
+  it("once its transaction is signed the wallet is in motion, so a balance read then is not compared: the rent on its way is no lost deposit", async () => {
+    const w = await keyedWallet();
+    hold(w.address, account(w.address, 1, stray(1)));
+    await switchOn();
+    const e = (await pass())!;
+    let duringSend: boolean | undefined;
+    const send = app.chains.mock.broadcast.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "broadcast").mockImplementation(async (signed) => {
+      duringSend = inMotion(app.store, w.id);
+      return send(signed);
+    });
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(duringSend).toBe(true);
+    expect(flyingOn(app.store, w.id).get(NATIVE) ?? 0n).toBe(0n);
+  });
+
+  it("the engine's own does not wait for days: held for more than a day it ends, and the next look decides afresh", async () => {
+    const w = await keyedWallet();
+    hold(w.address, account(w.address, 1, stray(1)));
+    await switchOn();
+    const e = (await pass())!;
+    app.store.updateSettings({ killSwitch: true });
+    expect((await app.executor.drive(e.id, 3)).status).toBe("pending");
+    app.store.db.prepare("UPDATE executions SET created_at = ? WHERE id = ?").run(new Date(Date.now() - RECLAIM_EVERY_MS - 60_000).toISOString(), e.id);
+    app.store.updateSettings({ killSwitch: false });
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    expect(await app.executor.drive(e.id)).toMatchObject({
+      status: "skipped",
+      error: "Not closed: it waited more than a day; the accounts are looked at again",
+    });
+    expect(sign).not.toHaveBeenCalled();
+    reclaimer = newReclaimer();
+    expect((await pass())!.params.accounts).toEqual([hex(1)]);
   });
 });

@@ -56,7 +56,7 @@ import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
-import { autoKeeper, isAutoClose, RECLAIM_MIN_RENT_TO_FEE, worthClosing } from "./rent-reclaim.ts";
+import { autoKeeper, isAutoClose, RECLAIM_EVERY_MS, RECLAIM_MIN_RENT_TO_FEE, worthClosing } from "./rent-reclaim.ts";
 import { applyLimits } from "./limits.ts";
 import { buyFee, plannedFeeRatio } from "./fees.ts";
 import { markSliceBought } from "./liquidity-pace.ts";
@@ -1870,6 +1870,9 @@ export class Executor {
     const requested = Array.isArray(e.params.accounts) ? e.params.accounts.filter((a): a is string => typeof a === "string") : [];
     if (requested.length === 0) throw new PermanentError("No token accounts to close");
     const auto = isAutoClose(e);
+    // Nobody asked for it, so it does not wait for days (an emergency stop, a locked vault): the next daily look decides afresh.
+    if (auto && e.txs.length === 0 && Date.now() - Date.parse(e.createdAt) > RECLAIM_EVERY_MS)
+      throw new SkipError("Not closed: it waited more than a day; the accounts are looked at again");
     // The engine's own close exists to bring real rent back: with live trading off there is nothing to show, not even a paper fill.
     if (auto && e.chain !== "mock" && this.modeFor(e) !== "live") throw new SkipError("Not closed: live trading is off");
     const { closable, dropped } = await closableNow(this.store, driver, wallet, requested, e.id, auto ? autoKeeper(this.store, wallet) : undefined);

@@ -59,6 +59,12 @@ transaction (`chains/solana/balances.ts`, `extractDeposits`). The execution has 
 identity has no term for it. It is free balance of the wallet, as after the button. History shows it as the button's close, "Reclaimed account rent" with
 the amount; its route reads "Rent back: close N empty token accounts".
 
+**8. A close claims nothing.** The rent a close will return is not counted as the wallet's money in flight, for the owner's close and
+the engine's alike (`engine/wallet-claims.ts`): while one waits, the free balance, forwards of bought SOL and the lost-block balance
+comparison go on as if it were not there. Once its transaction is being made the wallet counts as in motion, so the rent on its way is
+never compared as a lost deposit. An automatic close that has waited more than a day (the emergency stop, a locked vault) ends
+unsigned, and the next daily look decides afresh.
+
 ## Consequences
 
 - A forwarding wallet's accounts for tokens still in a basket stay open: P5's "close with the forward" (the strategy rule waived, the
