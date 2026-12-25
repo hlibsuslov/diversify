@@ -103,7 +103,6 @@
     "apps/server/src/engine/asset-readiness.ts strategyReadiness": 42,
     "apps/server/src/engine/bridge.ts resolveLane": 28,
     "apps/server/src/engine/bridge.ts stepBridgePending": 31,
-    "apps/server/src/engine/bridge.ts stepSourceSubmitted": 37,
     "apps/server/src/engine/bridge.ts track": 28,
     "apps/server/src/engine/buy-checks.ts checkQuote": 122,
     "apps/server/src/engine/convert.ts out": 39,

@@ -726,54 +726,53 @@ export class BridgeEngine {
         }
         return this.wait(fresh, "The approval expired; signing it again", 1_000);
       case "confirmed":
-        if (tracked.record.label !== money) return this.wait(fresh, "Approval confirmed", 1_000);
-        return this.afterBurn(fresh);
-      case "idle": {
-        if (fresh.sourceTxs.some((t) => t.label === money && t.state === "confirmed")) return this.afterBurn(fresh);
-        if (fresh.sourceTxs.filter((t) => t.state === "expired").length >= MAX_EXPIRED_SIGNINGS) {
-          return this.move(
-            fresh,
-            ["SOURCE_SUBMITTED"],
-            { state: "FAILED", error: `Source transactions kept expiring; nothing was ${this.past(fresh)}.` },
-            "error",
-          );
-        }
-        // Reverted, but the end of the operation wasn't stored with it (a crash in an older version): it ends now, never signed again.
-        const reverted = fresh.sourceTxs.find((t) => t.state === "failed");
-        if (reverted)
-          return this.move(
-            fresh,
-            ["SOURCE_SUBMITTED"],
-            { state: "FAILED", error: `${reverted.label} reverted on chain. Nothing was ${this.past(fresh)}.` },
-            "error",
-          );
-        // Dropped unsent, but the end of the transfer wasn't stored with it (a crash in an older version): it ends now, never signed again.
-        // One that expired in tracking carries its checks, one that was sent its time.
-        if (fresh.kind === "lane" && fresh.sourceTxs.some((t) => t.state === "expired" && t.sentAt === undefined && !t.expiredChecks))
-          return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: "It was dropped before anything was sent. Nothing was deposited." }, "error");
-        const blocked = this.startBlocker(fresh, true);
-        // Nothing of the money is out: past its time the operation ends instead of waiting for gas, a switch or the wallet for ever.
-        if (fresh.kind !== "lane" && fresh.deadlineAt && this.now() > Date.parse(fresh.deadlineAt)) {
-          return this.move(
-            fresh,
-            ["SOURCE_SUBMITTED"],
-            { state: "FAILED", error: `Not finished in time${blocked ? ` (${blocked})` : ""}; nothing was ${this.past(fresh)}.` },
-            "warn",
-          );
-        }
-        if (this.laneOrderExpiring(fresh)) {
-          // Turning a switch off never strands money: with no deposit out and its order gone, the transfer ends and its credits return.
-          return this.move(
-            fresh,
-            ["SOURCE_SUBMITTED"],
-            { state: "FAILED", error: `Stopped (${blocked ?? fresh.note ?? "waiting"}) until its Relay order expired; nothing was deposited.` },
-            "warn",
-          );
-        }
-        if (blocked) return this.wait(fresh, `Waiting: ${blocked}`, 30_000);
-        return this.signNextSource(fresh);
-      }
+        // The approval is mined: the money's transaction is signed in this step, after the same checks as in any other.
+        return tracked.record.label === money ? this.afterBurn(fresh) : this.sourceIdle(fresh, money);
+      case "idle":
+        return this.sourceIdle(fresh, money);
     }
+  }
+
+  /** Nothing of the source leg is in flight: the operation goes on to its money's receipt, ends, waits for a switch, or signs its next transaction. */
+  private async sourceIdle(fresh: BridgeOpRow, money: string): Promise<void> {
+    if (fresh.sourceTxs.some((t) => t.label === money && t.state === "confirmed")) return this.afterBurn(fresh);
+    if (fresh.sourceTxs.filter((t) => t.state === "expired").length >= MAX_EXPIRED_SIGNINGS) {
+      return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: `Source transactions kept expiring; nothing was ${this.past(fresh)}.` }, "error");
+    }
+    // Reverted, but the end of the operation wasn't stored with it (a crash in an older version): it ends now, never signed again.
+    const reverted = fresh.sourceTxs.find((t) => t.state === "failed");
+    if (reverted)
+      return this.move(
+        fresh,
+        ["SOURCE_SUBMITTED"],
+        { state: "FAILED", error: `${reverted.label} reverted on chain. Nothing was ${this.past(fresh)}.` },
+        "error",
+      );
+    // Dropped unsent, but the end of the transfer wasn't stored with it (a crash in an older version): it ends now, never signed again.
+    // One that expired in tracking carries its checks, one that was sent its time.
+    if (fresh.kind === "lane" && fresh.sourceTxs.some((t) => t.state === "expired" && t.sentAt === undefined && !t.expiredChecks))
+      return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: "It was dropped before anything was sent. Nothing was deposited." }, "error");
+    const blocked = this.startBlocker(fresh, true);
+    // Nothing of the money is out: past its time the operation ends instead of waiting for gas, a switch or the wallet for ever.
+    if (fresh.kind !== "lane" && fresh.deadlineAt && this.now() > Date.parse(fresh.deadlineAt)) {
+      return this.move(
+        fresh,
+        ["SOURCE_SUBMITTED"],
+        { state: "FAILED", error: `Not finished in time${blocked ? ` (${blocked})` : ""}; nothing was ${this.past(fresh)}.` },
+        "warn",
+      );
+    }
+    if (this.laneOrderExpiring(fresh)) {
+      // Turning a switch off never strands money: with no deposit out and its order gone, the transfer ends and its credits return.
+      return this.move(
+        fresh,
+        ["SOURCE_SUBMITTED"],
+        { state: "FAILED", error: `Stopped (${blocked ?? fresh.note ?? "waiting"}) until its Relay order expired; nothing was deposited.` },
+        "warn",
+      );
+    }
+    if (blocked) return this.wait(fresh, `Waiting: ${blocked}`, 30_000);
+    return this.signNextSource(fresh);
   }
 
   /** The burn is mined: its message is read and held against the plan before anything depends on it. */

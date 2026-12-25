@@ -309,6 +309,28 @@ describe("how soon a lane transfer goes on", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  it("signs the deposit in the step that sees the approval mined: no second look, no fixed wait", async () => {
+    const { id } = await started();
+    await step(id);
+    expect(eth.labels()).toEqual(["approve"]);
+    eth.confirm(eth.last().hash);
+    expect((await step(id)).note).toBe("deposit signed");
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect(eth.sent).toContain(eth.last().hash);
+  });
+
+  it("still signs no deposit after a mined approval while a switch is off, and signs it once the switch is back", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    store().updateSettings({ killSwitch: true });
+    expect((await step(id)).note).toBe("Waiting: the emergency stop is on");
+    expect(eth.labels()).toEqual(["approve"]);
+    store().updateSettings({ killSwitch: false });
+    await step(id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+  });
+
   it("does not spin on an operation whose step changes nothing", async () => {
     const id = await running();
     const steps = vi.spyOn(engine, "step").mockResolvedValue(undefined);
@@ -803,7 +825,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.afterSign = () => store().updateSettings({ killSwitch: true });
     await step(id);
     eth.afterSign = null;
@@ -867,7 +888,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.broadcastError = new Error("node unreachable");
     await step(id);
     eth.broadcastError = null;
@@ -893,7 +913,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.broadcastError = new Error("node unreachable");
     await step(id); // signed, the first send is tried (and fails): from now on a node may hold it
     eth.broadcastError = null;
@@ -935,7 +954,6 @@ describe("the owner's switches", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.afterSign = () => store().updateSettings({ killSwitch: true });
     await step(id);
     eth.afterSign = null;
@@ -1373,7 +1391,6 @@ describe("a lane deposit that looks expired", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.native = 0n; // no gas for the deposit
     await step(id);
     expect(op(id).state).toBe("SOURCE_SUBMITTED");
