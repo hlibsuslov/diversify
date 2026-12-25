@@ -203,7 +203,7 @@
     "apps/web/src/features/strategies/strategy-list-page.tsx StrategyListPage": 46,
     "apps/web/src/features/strategies/strategy-overview.tsx StrategySummary": 30,
     "apps/web/src/features/strategies/strategy-performance.tsx StrategyPerformance": 41,
-    "apps/web/src/features/strategies/wait-text.ts waitText": 44,
+    "apps/web/src/features/strategies/wait-text.ts waitText": 38,
     "apps/web/src/features/tokens/tokens-page.tsx TokensPage": 35,
     "apps/web/src/features/tokens/use-token-filters.ts (change: FilterChange) => {": 55,
     "apps/web/src/features/wallets/reclaim-dialog.tsx ReclaimModal": 39,
