@@ -12,7 +12,6 @@ test("an open tab outlives a failed check, an absent server and an upgrade", asy
   await installWallet(page, OWNER);
   await page.goto("/");
   await page.getByRole("textbox", { name: t("auth.signIn.setupCode") }).fill(realServer.setupCode);
-  await page.getByRole("button", { name: t("common.continue") }).click();
   await page.getByRole("button", { name: OWNER.name }).click();
   await finishFirstRun(page, "Correct-Horse-Battery-9");
   consoleGuard.allow(/status of (404|502)|ERR_FAILED|dynamically imported module/);
