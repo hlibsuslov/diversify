@@ -1,6 +1,6 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.3, 4.4 steps 1 and 2 (each built proposal says what was built and
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.3, 4.4 (each built proposal says what was built and
 what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
@@ -156,7 +156,7 @@ estimates (approval 50k against 46.5k to 56.4k: USDC's approve is 6k over, insid
 | 4.1 | Coin for the whole batch (D1, D2) | no refused legs, pause or false alarm in batches of 20 to 50 | none: the refill is an existing, limited step | S | build |
 | 4.2 | The aggregator venues pay the recipient | 65k of 215k gas (30%) and one of two transactions for every forwarded leg bought through KyberSwap | low: one more checked field | S | build |
 | 4.3 | Plan what is sent (D3, D4) | up to 25% more legs from a small pot with direct delivery; the opening leg 20% smaller | none: the executor's check is unchanged | S | build |
-| 4.4 | Buy when Ethereum gas is low (option D) | measured on 14 days: 32% less fee for a wait of up to 6 hours, 58% for up to 12; 5 times more legs from a $50 pot | none (time only) | M | steps 1 and 2 build; step 3 **owner**: the longest wait |
+| 4.4 | Buy when Ethereum gas is low (option D) | measured on 14 days: 32% less fee for a wait of up to 6 hours, 58% for up to 12; 5 times more legs from a $50 pot | none (time only) | M | built (ADR 0025: off by default, 12 hours at most) |
 | 4.5 | One transaction per batch by EIP-7702 (replaces option E) | estimated 10 to 15% of gas held, 15 to 19% forwarded; a batch in one block at one gas price; no standing allowance | high: the wallet runs delegate code | L | **owner**: ADR, security review |
 | 4.6 | CoW Protocol as a venue | no coin needed, nothing paid for a failed order; price unknown until quoted | medium: a new signed object | M to L | step 1 build; then **owner** |
 | 4.7 | Fewer, larger legs on Ethereum | fees per dollar fall with the limit: 0.25% in place of 1% is 4 times less | none | none or S | the owner's setting |
@@ -270,7 +270,7 @@ The plan as written:
   with a history of direct delivery and 16 without.
 - Files: `engine/{fees,scheduler,executor}.ts`, `chains/evm/driver.ts`, `db/store.ts`.
 
-### 4.4 Buy when Ethereum gas is low (step 3: owner)
+### 4.4 Buy when Ethereum gas is low (built 2026-12-25)
 
 The engine does not do this: a pot waits only for more money, and a schedule is a clock (no rule in `engine/` reads a fee
 history). Option D of evm-small-buys.md proposed it; here is the measurement and a design in three steps.
@@ -293,7 +293,12 @@ nothing. For a small pot this is more than a price: $50 into 20 tokens buys 16 l
 `gas-history.test.ts` on the 14-day sample as a fixture). Where they differ from the plan: Ethereum only; 7 days kept, not 14, as at most 1008 samples whatever their stamps (the
 advice reads 7, and the list is rewritten whole in the settings table: step 3 can widen it); no request of its own, so an idle
 server has gaps; the advice does not count the tokens the batch would buy, and the hours are named only when the samples show
-them (1.5 times or more). Shown by the API and the agent tool; the panel does not show it yet. Step 3 is not built.
+them (1.5 times or more). Shown by the API and the agent tool; the panel does not show it yet.
+
+**Step 3 built 2026-12-25** ([ADR 0025](../adr/0025-wait-for-cheap-ethereum-gas.md); `engine/gas-wait.ts`, `gasWait` in
+`engine/gas-history.ts`; tests `lanes/gas-wait.test.ts`). Where it differs from the plan: the setting is `gasWaitHours`, 0 to 12, not
+`gasWait.maxHours` up to 72; the chains are those marked `costlyGas`, not every EIP-1559 chain; a batch with stock legs is bought 30
+minutes before its session ends at the latest; the panel has a switch (12 hours), not a number.
 
 1. **Record (build).** The scheduler stores one base-fee sample per chain with a floating fee every 10 minutes, 14 days kept, in
    one small table (the driver reads the fee market every 30 s anyway). `engine/gas-history.ts`, pure: quartiles of a window.

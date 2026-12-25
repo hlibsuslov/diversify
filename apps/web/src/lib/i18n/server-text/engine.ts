@@ -19,6 +19,11 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Paused until {at} UTC: {why:say}", "Пауза до {at} UTC: {why}"],
   [
+    "Waiting for a cheaper network fee on {chain}: {now:num} gwei now; it buys at {line:num} or lower, or at {at:time} UTC at the latest",
+    "Чекаємо дешевшої комісії мережі {chain}: зараз {now} gwei; купимо за {line} або нижче, найпізніше о {at} UTC",
+    "Waiting for cheaper gas on {chain}: {now} gwei now; buys at {line} or lower, or at {at} UTC at the latest",
+  ],
+  [
     "Not enough {coin} for network fees: the wallet holds {amount:name}",
     "Не вистачає {coin} на комісії мережі: на гаманці {amount}",
     "Not enough {coin} for network fees: the wallet holds {amount}",

@@ -61,6 +61,8 @@ export function waitText(
       return plain(time ? t("strategies.wait.marketUntil", { time }) : t("strategies.wait.market"));
     case "cooldown":
       return plain(time ? t("strategies.wait.cooldownUntil", { time }) : t("strategies.wait.cooldown"));
+    case "gas":
+      return plain(time ? t("strategies.wait.gasUntil", { time }) : t("strategies.wait.gas"));
     case "stopped":
     case "paused":
     case "inTransitCap":

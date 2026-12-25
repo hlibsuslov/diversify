@@ -1,7 +1,8 @@
 import type { ChainKey, DexId, ProtectionMode } from "@diversify/shared";
-import { CHAINS, PROTECTION_MODES } from "@diversify/shared";
+import { CHAINS, MAX_GAS_WAIT_HOURS, PROTECTION_MODES } from "@diversify/shared";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useBuyFee } from "@/hooks/use-wallets";
 import { dexName } from "@/lib/chains";
 import { formatPriceUsd, formatUsd } from "@/lib/format";
@@ -95,6 +96,19 @@ export function CostFields({ draft, errors, chain, onChange }: Props & { chain: 
         error={errors.minBatchUsd}
         onChange={(minBatchUsd) => onChange({ minBatchUsd })}
       />
+      <SettingRow
+        id="s-gas-wait"
+        label={t("strategies.costs.gasWait")}
+        help={t("strategies.costs.gasWaitHelp", { hours: draft.gasWaitHours || MAX_GAS_WAIT_HOURS })}
+        controlClassName="sm:justify-self-end"
+      >
+        <Switch
+          id="s-gas-wait"
+          checked={draft.gasWaitHours > 0}
+          onCheckedChange={(on) => onChange({ gasWaitHours: on ? MAX_GAS_WAIT_HOURS : 0 })}
+          aria-describedby="s-gas-wait-help"
+        />
+      </SettingRow>
     </>
   );
 }
