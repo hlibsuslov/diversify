@@ -42,13 +42,21 @@ $0.0288 on Ethereum; limit 2%):
   than 1.2 buys worth making (the bound held is 2); none waited longer than 2.1 times what its own share takes to add up to one
   such buy (the bound held is 3). In days that is up to 330 for a token with a twentieth of the largest weight on a lane that gets
   $0.20 a day: its share is a buy's worth once in five months, with this rule or without it.
-- The engine itself: `apps/server/test/lanes/thin-pot.test.ts` (the pot of 2026-12-22, the move that waits for its pot) and the
-  month of `apps/server/test/scenarios/month.test.ts`.
+- The engine itself, on the simulator with moves between chains (`apps/server/test/scenarios/month.test.ts`): $10 a day from Solana
+  into 55 tokens for 20 days, 744 transactions and 1.26% of the deposits in costs before, 607 and 0.69% after; 49 of the 55 tokens
+  bought by day 20 where it was 55 (Ethereum's lane gets a transfer every fourth day and buys one of its 11 tokens with it), the
+  furthest token 2.2 points from its weight where it was 0.5. $10 a day into 20 tokens for 30 days: 390 transactions and 0.86%
+  before, 255 and 0.48% after; 0.02 points off before, 3.0 after.
+- One deposit into 55 tokens (`scenarios/matrix.test.ts`): 5 / 27 / 40 / 46 / 55 tokens from $2 / $10 / $50 / $100 / $1,000 on Solana,
+  where it was 22 / 27 / 49 / 55 / 55.
+- `apps/server/test/lanes/thin-pot.test.ts` (the pot of 2026-12-22; the move that waits for its pot asks for the same sum),
+  `venue-minimum.test.ts` (point 3), `fee-floor.test.ts` (the count with a shared approval).
 
 ## Consequences
 
 - Fewer transactions and lower fees for a thin pot; between deposits a token can be further off its weight, by at most two buys
-  worth making.
+  worth making. On Ethereum that buy is about $6 at a 2% limit, so a small strategy's weights there come together over months, not
+  weeks.
 - The pot of ADR 0016 ($2.48 on BNB Smart Chain, five tokens, smallest buy $0.61): one token for $2.48 where it was four for $0.62
   each; the others follow with the next deposits, the ones most behind first.
 - A wide basket on a lane with little money is filled over more deposits. An owner who wants every token in every batch sets "all";
