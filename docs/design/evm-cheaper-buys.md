@@ -1,6 +1,6 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap (each built proposal says what was built and
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.4 steps 1 and 2 (each built proposal says what was built and
 what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
@@ -272,6 +272,12 @@ the wait whose base fee is at or under a line drawn from the 7 days before, else
 
 The median line with 12 hours takes nearly all there is; the lower quartile needs 24. A buy due in the cheap hours waits for
 nothing. For a small pot this is more than a price: $50 into 20 tokens buys 16 legs at 0.10 gwei and 3 at 0.46.
+
+**Steps 1 and 2 built 2026-12-25** (`engine/gas-history.ts`, `ChainDriver.lastBaseFee`, readiness `gasAdvice`; tests in
+`gas-history.test.ts` on the 14-day sample as a fixture). Where they differ from the plan: Ethereum only; 7 days kept, not 14 (the
+advice reads 7, and the list is rewritten whole in the settings table: step 3 can widen it); no request of its own, so an idle
+server has gaps; the advice does not count the tokens the batch would buy, and the hours are named only when the samples show
+them (1.5 times or more). Shown by the API and the agent tool; the panel does not show it yet. Step 3 is not built.
 
 1. **Record (build).** The scheduler stores one base-fee sample per chain with a floating fee every 10 minutes, 14 days kept, in
    one small table (the driver reads the fee market every 30 s anyway). `engine/gas-history.ts`, pure: quartiles of a window.

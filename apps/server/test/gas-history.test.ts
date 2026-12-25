@@ -1,0 +1,123 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChainRegistry } from "../src/chains/registry.ts";
+import { openDb } from "../src/db/db.ts";
+import { Store } from "../src/db/store.ts";
+import { type GasSample, gasAdvice, gasAdviceFor, gasSamples, gasStanding, MAX_GAS_SAMPLES, recordBaseFees, withSample } from "../src/engine/gas-history.ts";
+
+/**
+ * Ethereum block headers, every 100th block for 14 days to 2026-12-24 23:44 UTC (publicnode RPC): [block, unix seconds, base fee in
+ * gwei, gas used, gas limit]. The advice is worded from the last 7 days of such samples.
+ */
+const HEADERS = (JSON.parse(readFileSync(new URL("./fixtures/gas/ethereum-base-fee-2026-12-24.json", import.meta.url), "utf8")) as number[][])
+  .map(([, at, gwei]) => [at, gwei] as GasSample)
+  .sort((a, b) => a[0] - b[0]);
+const upTo = (iso: string): GasSample[] => HEADERS.filter(([t]) => t <= Date.parse(iso) / 1000);
+const at = (samples: GasSample[]): number => samples.at(-1)![0];
+
+describe("where the base fee stands in its last 7 days", () => {
+  it("the afternoon of 2026-12-23 is in the dearest quarter, and the samples show which hours are dear", () => {
+    const samples = upTo("2026-12-23T15:00:00Z");
+    const standing = gasStanding(samples, at(samples))!;
+    expect(standing.dear).toBe(true);
+    expect(standing.gwei).toBeGreaterThan(standing.medianGwei);
+    // 13:00 to 18:00 UTC against the other hours: about three times (the module's header).
+    expect(standing.dearHoursRatio).toBeGreaterThan(2);
+    expect(standing.dearHoursRatio).toBeLessThan(5);
+  });
+
+  it("the night after is not, and nothing is advised", () => {
+    const samples = upTo("2026-12-24T03:00:00Z");
+    expect(gasStanding(samples, at(samples))!.dear).toBe(false);
+    expect(gasAdviceFor("ethereum", samples, at(samples), false)).toBeNull();
+  });
+
+  it("says nothing on less than a day of samples, or when the last reading is old", () => {
+    const samples = upTo("2026-12-23T15:00:00Z");
+    expect(gasStanding(samples.slice(-30), at(samples))).toBeNull();
+    expect(gasStanding(samples, at(samples) + 3600)).toBeNull();
+    expect(gasStanding([], 1)).toBeNull();
+  });
+
+  it("flat fees name no hours", () => {
+    const flat: GasSample[] = Array.from({ length: 300 }, (_, i) => [1_800_000_000 + i * 600, i === 299 ? 2 : 1]);
+    const standing = gasStanding(flat, at(flat))!;
+    expect(standing).toMatchObject({ dear: true, dearHoursRatio: null });
+    expect(gasAdviceFor("ethereum", flat, at(flat), false)!.nextAction).toMatch(/^Nothing has to be done/);
+  });
+});
+
+describe("the advice", () => {
+  const samples = upTo("2026-12-23T15:00:00Z");
+
+  it("names the fee, the usual fee and a calendar outside the dear hours; nothing in it waits", () => {
+    const advice = gasAdviceFor("ethereum", samples, at(samples), false)!;
+    expect(advice.message).toMatch(/^The network fee on ethereum is in the dearest quarter of the last 7 days: [\d.]+ gwei now, [\d.]+ as a rule\./);
+    expect(advice.nextAction).toMatch(/13:00 to 18:00 UTC was [\d.]+ times that of the other hours: a calendar schedule with run times outside them/);
+    expect(advice.baseFeeGwei).toBeGreaterThan(advice.medianGwei);
+  });
+
+  it("a strategy on a calendar already is told about its run times, not to get a calendar", () => {
+    expect(gasAdviceFor("ethereum", samples, at(samples), true)!.nextAction).toMatch(/: run times outside them/);
+  });
+});
+
+describe("the samples kept", () => {
+  it("one per 10 minutes, never more than 7 days of them", () => {
+    let kept: GasSample[] = [];
+    for (let i = 0; i < 3 * MAX_GAS_SAMPLES; i++) kept = withSample(kept, 1_800_000_000 + i * 300, 1 + (i % 7));
+    expect(kept).toHaveLength(MAX_GAS_SAMPLES);
+    expect(at(kept) - kept[0]![0]).toBeLessThan(7 * 86_400);
+    for (let i = 1; i < kept.length; i++) expect(kept[i]![0] - kept[i - 1]![0]).toBeGreaterThanOrEqual(600);
+    // A gap (the server was off) drops what is older than the window, and a reading of nothing is not a sample.
+    expect(withSample(kept, at(kept) + 8 * 86_400, 3)).toEqual([[at(kept) + 8 * 86_400, 3]]);
+    expect(withSample(kept, at(kept) + 600, 0)).toBe(kept);
+  });
+
+  describe("in the database", () => {
+    let dir: string;
+    let store: Store;
+    let read: { wei: bigint; at: number } | null;
+    let asked: number;
+    const chains = {
+      enabled: (chain: string) => chain === "ethereum",
+      get: () => ({ lastBaseFee: () => (asked++, read) }),
+    } as unknown as ChainRegistry;
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "diversify-gas-"));
+      store = new Store(openDb(join(dir, "db.sqlite")));
+      read = null;
+      asked = 0;
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it("keeps what the driver read last, once, and survives a restart", () => {
+      recordBaseFees(store, chains);
+      expect(gasSamples(store, "ethereum")).toEqual([]);
+      read = { wei: 250_000_000n, at: 1_800_000_000_000 };
+      recordBaseFees(store, chains);
+      recordBaseFees(store, chains);
+      read = { wei: 300_000_000n, at: 1_800_000_300_000 };
+      recordBaseFees(store, chains);
+      read = { wei: 90_000_000n, at: 1_800_000_600_000 };
+      recordBaseFees(store, chains);
+      expect(asked).toBe(5);
+      const reopened = new Store(openDb(join(dir, "db.sqlite")));
+      expect(gasSamples(reopened, "ethereum")).toEqual([
+        [1_800_000_000, 0.25],
+        [1_800_000_600, 0.09],
+      ]);
+    });
+
+    it("advises a strategy only for the chains it buys on", () => {
+      const samples = upTo("2026-12-23T15:00:00Z");
+      store.setKv("gasHistory:ethereum", samples.slice(-MAX_GAS_SAMPLES));
+      const now = at(samples) * 1000;
+      expect(gasAdvice(store, ["bsc", "ethereum"], false, now).map((a) => a.chain)).toEqual(["ethereum"]);
+      expect(gasAdvice(store, ["bsc", "solana"], false, now)).toEqual([]);
+    });
+  });
+});

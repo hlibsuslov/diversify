@@ -56,6 +56,7 @@ import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneVie
 import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { type CoinBudget, coinInFlight, feeReserve, legsCoinPaysFor } from "./fee-coin.ts";
+import { recordBaseFees } from "./gas-history.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -301,6 +302,7 @@ export class BatchScheduler {
     if (this.running) return;
     // Closed strategies whose buys have settled are archived (book-keeping only: nothing is signed, so not under the kill switch).
     for (const name of finishClosing(this.store)) this.bus.log("info", "strategies", `Strategy '${name}' archived: its last buys settled`);
+    recordBaseFees(this.store, this.chains);
     if (this.store.getSettings().killSwitch) return;
     this.running = true;
     try {

@@ -111,7 +111,11 @@ export { ToolError } from "./toolkit.ts";
 /** What the pot waits for, and each wallet that can't pay network fees. */
 function potLines(r: StrategyReadiness): string[] {
   const pot = `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`;
-  return [pot, ...(r.needsGas ?? []).map((n) => `needs_gas: ${n.message}. Next: ${n.nextAction}`)];
+  return [
+    pot,
+    ...(r.needsGas ?? []).map((n) => `needs_gas: ${n.message}. Next: ${n.nextAction}`),
+    ...(r.gasAdvice ?? []).map((g) => `gas_advice: ${g.message}. ${g.nextAction}`),
+  ];
 }
 
 /** What it takes to buy the whole basket in one batch (readiness basketMinimum). */

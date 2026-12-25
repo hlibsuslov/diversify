@@ -401,6 +401,7 @@
   "cooldown:*:*",
   "funds.directory",
   "funds.triedAt",
+  "gasHistory:*",
   "lane-waits:*",
   "liquidity-budget",
   "liquidity-pace:*:*:*",

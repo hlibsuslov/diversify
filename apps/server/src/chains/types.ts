@@ -168,6 +168,8 @@ export interface ChainDriver {
    * chains whose swaps need none (Solana).
    */
   estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  /** The base fee this driver read last and when (ms), without a request; null before any read. Only chains with a base fee have it. */
+  lastBaseFee?(): { wei: bigint; at: number } | null;
   /**
    * What a transaction expected to pay `fee` at `level` must find on the wallet beyond that fee when it is signed (EVM: the gas limit at
    * the ceiling price). Absent: nothing beyond the fee.

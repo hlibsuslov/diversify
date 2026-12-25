@@ -702,6 +702,11 @@ export class EvmDriver implements ChainDriver {
 
   private feeCache: { at: number; snapshot: FeeSnapshot } | null = null;
 
+  lastBaseFee(): { wei: bigint; at: number } | null {
+    const cached = this.feeCache;
+    return cached?.snapshot.model === "eip1559" ? { wei: cached.snapshot.baseFee, at: cached.at } : null;
+  }
+
   /** One read of the fee market; `maxAgeMs` 0 forces a fresh read (signing), FEE_CACHE_MS allows reuse (estimates). */
   private async feeSnapshot(maxAgeMs: number): Promise<FeeSnapshot> {
     const cached = this.feeCache;

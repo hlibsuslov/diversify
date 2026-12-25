@@ -59,6 +59,17 @@ Not fees, and kept apart:
 - **Price impact, spread, slippage**: in the quote's `amountOut` and checked by `maxPriceImpactBps` and the route's minimum; never added
   to the fee again.
 
+### When Ethereum's fee is high: an advice, not a wait (2026-12-25)
+
+The engine keeps the base fee of Ethereum that its driver read last, one sample per 10 minutes, 7 days of them at most (1008;
+`engine/gas-history.ts`, setting `gasHistory:ethereum`). No request is made for it: a stretch in which nothing asked the driver
+for a fee has no samples. With a day of samples or more, readiness (`gasAdvice`, and the agent tool's `gas_advice` line) says when
+the fee is in the dearest quarter of its last 7 days, with the fee now and the median, and, when the samples show that 13:00 to
+18:00 UTC was at least 1.5 times as dear as the other hours, suggests a calendar schedule with run times outside them. Measured:
+median 0.24 gwei in those hours against 0.08 in the others over 7 days (block headers to 2026-12-24,
+`test/fixtures/gas/ethereum-base-fee-2026-12-24.json`). No batch waits for a fee: that is the owner's decision
+([design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), 4.4 step 3).
+
 ## Fee limit: per buy or per batch
 
 `maxFeePct` with `feePolicy`:
