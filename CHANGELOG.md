@@ -27,10 +27,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Changed (fees and transfers between chains)
 
 - **"auto" buys fewer tokens at a time, each larger**, so that a buy's network fee stays within a quarter of the limit. The other tokens get their turn
-  with later deposits, and weights take longer to settle. Choose "all" to buy the whole basket every time
+  with later deposits, and weights take longer to settle. Choose "all" to buy the whole basket every time; a strategy with a catch-up speed keeps the old count
   ([ADR 0024](docs/adr/0024-auto-buys-fewer-larger.md)).
-- What the chains of a strategy owe each other is netted over all of them, and USDT against USDC while both are within 0.25% of $1. Small deposits
-  need fewer transfers ([ADR 0028](docs/adr/0028-net-debts-over-all-lanes-and-both-coins.md)).
+- What the chains of a strategy owe each other is netted over all of them, and USDT against USDC while two price sources agree that both are within
+  0.25% of $1. Small deposits need fewer transfers ([ADR 0028](docs/adr/0028-net-debts-over-all-lanes-and-both-coins.md)).
 - The buy's fee limit is checked against the fee of the Solana transaction that is signed, not only against the estimate.
 - On BNB Smart Chain and Ethereum one refill brings coin for the whole batch: 20 of 20 buys go through where 16 did. A refill too small to
   start a buy isn't bought; the pot says how much coin is missing.
