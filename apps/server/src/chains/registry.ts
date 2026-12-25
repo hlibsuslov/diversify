@@ -99,7 +99,7 @@ export class ChainRegistry {
     });
   }
 
-  /** RPC endpoints for a chain: the owner's own (Settings › Data sources), else DIVERSIFY_RPC_*, else the public defaults. */
+  /** RPC endpoints for a chain: the owner's own (Settings › Networks & keys), else DIVERSIFY_RPC_*, else the public defaults. */
   rpcUrls(chain: ChainKey, own: Sources["rpc"] = this.store.getSettings().sources.rpc): string[] {
     const urls = own[chain];
     return urls && urls.length > 0 ? urls : this.config.rpc[chain];

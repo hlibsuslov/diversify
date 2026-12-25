@@ -1,35 +1,18 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import type { AuthSession } from "@diversify/shared";
-import {
-  KeyRoundIcon,
-  LockKeyholeIcon,
-  LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
-  PaletteIcon,
-  ShieldCheckIcon,
-  SmartphoneIcon,
-  SunIcon,
-  UserRoundIcon,
-  WalletIcon,
-} from "lucide-react";
-import { toast } from "sonner";
+import { LogOutIcon, MonitorIcon, MoonIcon, PaletteIcon, SmartphoneIcon, SunIcon, UserRoundIcon, WalletIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
-import { ACCOUNT_STATE_LABEL, accountState, KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "@/components/layout/account-status";
+import { KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "@/components/layout/account-status";
 import { browserName } from "@/features/auth/browser-name";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
-import { VaultStateBadge } from "@/features/wallets/security/vault-state";
 import { useStreamStatus } from "@/hooks/use-live-stream";
 import { useEndSessions, useLogout, useSession, useSessions } from "@/hooks/use-session";
-import { useSettings } from "@/hooks/use-settings";
-import { useVault, useVaultLock } from "@/hooks/use-vault";
 import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
 import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
@@ -43,15 +26,15 @@ const THEMES = [
   ["system", MonitorIcon],
 ] as const;
 
-/** The signed-in account: who it is, who else may sign in, the way to the vault, appearance and language, the signed-in browsers. */
+/** The signed-in account: who it is, who else may sign in, appearance and language, the signed-in browsers. */
 export default function AccountSection() {
   const t = useT();
   const { data: session } = useSession();
   const canLink = session?.authMode === "wallet" && (session.kind === "evm" || session.kind === "solana");
   return (
-    <SettingsPage title={t("settings.nav.account")} description={t("settings.pages.account")}>
+    <SettingsPage page="account">
       <IdentitySection />
-      <SettingsSection title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
+      <SettingsSection id="sign-in-wallets" title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
         {canLink ? (
           <SettingsPanel>
             <SignInWalletsPanel />
@@ -62,7 +45,6 @@ export default function AccountSection() {
           </SettingsGroup>
         )}
       </SettingsSection>
-      <VaultSection />
       <AppearanceSection />
       {session?.authMode === "wallet" && <TerminalSection />}
       {session?.authMode === "wallet" && <SessionSection />}
@@ -73,16 +55,11 @@ export default function AccountSection() {
 function IdentitySection() {
   const t = useT();
   const { data: session } = useSession();
-  const settings = useSettings();
   const stream = useStreamStatus();
   const address = session?.address ?? null;
   const kind = t(session?.kind ? KIND_LABEL[session.kind] : "account.signedIn");
-  // The mode on its own; a stop is shown beside it, not in its place.
-  const mode = accountState(settings.data && { ...settings.data, killSwitch: false });
-  const stopped = settings.data?.killSwitch === true;
-  const live = mode === "live";
   return (
-    <SettingsSection title={t("settings.account.identityTitle")} icon={UserRoundIcon}>
+    <SettingsSection id="identity" title={t("settings.account.identityTitle")} icon={UserRoundIcon}>
       <SettingsGroup>
         <SettingsRow
           label={kind}
@@ -96,20 +73,6 @@ function IdentitySection() {
           inline
         >
           {address && <CopyButton value={address} label={t("account.copyAddress")} className="size-9" />}
-        </SettingsRow>
-        <SettingsRow
-          label={
-            <>
-              {t("settings.account.tradingMode")}
-              <StatusBadge state={mode} />
-              {stopped && <StatusBadge state="stopped" />}
-            </>
-          }
-          help={settings.data ? (live ? t("modeIndicator.realFunds") : t("modeIndicator.simulation")) : undefined}
-        >
-          <Button asChild variant="outline">
-            <Link to="/settings">{t("settings.account.change")}</Link>
-          </Button>
         </SettingsRow>
         <SettingsRow
           label={
@@ -128,62 +91,12 @@ function IdentitySection() {
   );
 }
 
-/** Trading state in words, never by colour alone; unknown until settings load. */
-function StatusBadge({ state }: { state: ReturnType<typeof accountState> }) {
-  const t = useT();
-  const variant = state === "stopped" ? "danger" : state === "live" ? "warning" : "neutral";
-  return <Badge variant={variant}>{t(ACCOUNT_STATE_LABEL[state])}</Badge>;
-}
-
-/** Only the lock and the way to Security: the phrase, password, backup and passkeys stay on their own page. */
-function VaultSection() {
-  const t = useT();
-  const vault = useVault();
-  const lock = useVaultLock();
-  const v = vault.data;
-  const canLock = Boolean(v?.unlocked) && !v?.autoUnlock;
-  return (
-    <SettingsSection title={t("settings.account.vaultTitle")} icon={ShieldCheckIcon}>
-      <SettingsGroup>
-        <SettingsRow
-          label={
-            <>
-              {t("wallets.security.vaultTitle")}
-              {v && <VaultStateBadge unlocked={v.unlocked} />}
-            </>
-          }
-          help={v?.autoUnlock ? t("wallets.security.autoUnlock") : t("wallets.security.lockHint")}
-        >
-          {canLock && (
-            <Button
-              variant="outline"
-              loading={lock.isPending}
-              onClick={() => lock.mutate(undefined, { onSuccess: () => toast.success(t("account.vaultLocked")) })}
-            >
-              <LockKeyholeIcon data-icon="inline-start" />
-              {t("account.lockVault")}
-            </Button>
-          )}
-        </SettingsRow>
-        <SettingsRow label={t("wallets.security.title")} help={t("settings.account.securityHelp")}>
-          <Button asChild variant="outline">
-            <Link to="/wallets/security">
-              <KeyRoundIcon data-icon="inline-start" />
-              {t("settings.account.openSecurity")}
-            </Link>
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
-    </SettingsSection>
-  );
-}
-
 function AppearanceSection() {
   const t = useT();
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   return (
-    <SettingsSection title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
+    <SettingsSection id="appearance" title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
       <SettingsGroup>
         <SettingsRow label={t("theme.title")} help={t("settings.account.themeHelp")}>
           <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} width="full" className="sm:w-fit">
@@ -226,6 +139,7 @@ function SessionSection() {
   const signOut = (id: string, which: AuthSession[]) => (which.some((s) => !mine || s.createdAt >= mine.createdAt) ? setConfirming(id) : end.mutate({ id }));
   return (
     <SettingsSection
+      id="sessions"
       title={t("settings.account.sessionTitle")}
       description={t("settings.account.sessionDesc")}
       icon={LogOutIcon}

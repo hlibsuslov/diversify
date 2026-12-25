@@ -40,6 +40,7 @@ export const qk = {
   events: (q: object) => ["events", q] as const,
   eventsAll: ["events"] as const,
   apiKeys: ["api-keys"] as const,
+  publicDoor: ["public-door"] as const,
   addressBook: ["address-book"] as const,
   bridges: ["bridges"] as const,
   telegram: ["telegram"] as const,

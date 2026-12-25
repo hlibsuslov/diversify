@@ -4,6 +4,11 @@ Status: **narrowed by [connect.md](connect.md), 2026-12-24.** Own machines conne
 hosted client and the panel on a phone, and that **waits for the owner** (issue #69). Built so far: the `DIVERSIFY_TUNNEL` flag (off by default), which only
 refuses unsafe settings and opens nothing. Everything else here is the plan.
 
+**The hosted client is built, 2026-12-24**, by [ADR 0023](../adr/0023-a-public-door-for-hosted-apps.md); setup: [HOSTED_APPS.md](../HOSTED_APPS.md). What was read then
+corrects this page: Claude and ChatGPT call port 443, so Funnel must use 443 and not 8443 or 10000; with a node of its own in a container only the paths
+that are mounted answer; Tailscale documents Funnel in Docker through `TS_SERVE_CONFIG`. The door takes any scope within the bounds of ADR 0023, not `read` alone,
+and a one-time code from the panel replaces the pairing described here.
+
 ## Problem
 
 diversify runs on the owner's machine. The panel listens on `127.0.0.1:8787`; the README and `docker-compose.yml` say to

@@ -48,17 +48,17 @@ export function ConnectionsPanel() {
   const rpc = view.items.filter((i) => i.kind === "rpc");
   const keys = view.items.filter((i) => i.kind === "key");
   return (
-    <div className="flex flex-col gap-8 xl:gap-10">
+    <div className="flex flex-col gap-6">
       {view.restartRequired && <Notice role="alert" tone="warning" icon={RefreshCwIcon} title={t("settings.connections.restartTitle")} />}
       {rpc.length > 0 && (
-        <Group icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
+        <Group id="rpc" icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
           {rpc.map((item) => (
             <RpcRow key={item.id} item={item} />
           ))}
         </Group>
       )}
       {keys.length > 0 && (
-        <Group icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
+        <Group id="keys" icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
           {keys.map((item) => (
             <KeyRow key={item.id} item={item} />
           ))}
@@ -69,9 +69,9 @@ export function ConnectionsPanel() {
 }
 
 /** A titled list of rows. */
-function Group({ icon, title, help, children }: { icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
+function Group({ id, icon, title, help, children }: { id: string; icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
   return (
-    <SettingsSection icon={icon} title={title} action={<HelpLink topic={help} />}>
+    <SettingsSection id={id} icon={icon} title={title} action={<HelpLink topic={help} />}>
       <SettingsGroup list>{children}</SettingsGroup>
     </SettingsSection>
   );

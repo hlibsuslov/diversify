@@ -8,7 +8,7 @@ import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 
 /**
  * The look of a segmented control, apart from its behaviour, so a menu can wear it on its own radio items (account menu).
- * The track scrolls sideways when its segments do not fit; the focus ring is inset because a scrolling box would clip an outer one.
+ * The track scrolls sideways when its segments do not fit; the keyboard's place is a tint (a thin underline on the chosen one), not a frame.
  */
 const segmentedTrack = cva(
   "relative isolate inline-flex max-w-full min-w-0 shrink-0 items-stretch overflow-x-auto rounded-lg bg-foreground/6 p-[2px] [scrollbar-width:none]",
@@ -22,7 +22,7 @@ const segmentedTrack = cva(
 const segment = cva(
   [
     "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none select-none",
-    "hover:text-foreground aria-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    "hover:text-foreground aria-checked:text-foreground decoration-foreground/50 underline-offset-4 focus-visible:text-foreground aria-checked:focus-visible:underline not-aria-checked:focus-visible:bg-foreground/8",
     "disabled:pointer-events-none disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   ],

@@ -141,7 +141,7 @@ function quoteBody(move: RelayMove, slippageBps: number, api: "v2" | "v3") {
 }
 
 /**
- * The request that proves a key (Settings › Connections › Test): the first recorded quote, ten USDC from Ethereum to Solana between
+ * The request that proves a key (Settings › Networks & keys › Test): the first recorded quote, ten USDC from Ethereum to Solana between
  * two public exchange wallets, asked of /quote/v3, which checks the key before it looks at anything else (a bad or missing key is a
  * 401 UNAUTHORIZED_QUOTE). Read-only: nothing is signed, and the wallets are not ours.
  */
@@ -275,8 +275,8 @@ export class RelayClient {
           throw new RelayError(
             "http",
             apiKey
-              ? `Relay refused the API key (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): check the Relay key in Settings › Connections`
-              : `Relay needs an API key for ${what} requests (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): add one in Settings › Connections`,
+              ? `Relay refused the API key (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): check the Relay key in Settings › Networks & keys`
+              : `Relay needs an API key for ${what} requests (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): add one in Settings › Networks & keys`,
             { status: res.status, errorCode: detail.errorCode },
           );
         throw new RelayError("http", refusal(what, res.status, detail), {

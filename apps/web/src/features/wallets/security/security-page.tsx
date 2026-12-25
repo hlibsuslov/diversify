@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 import {
   ArchiveRestoreIcon,
   DownloadIcon,
@@ -37,7 +37,19 @@ import { VaultStateBadge } from "./vault-state";
  * (phrase, backup file, restore), and the ways to unlock (password, passkeys). States come from /vault and /vault/passkeys
  * only; nothing secret is fetched to draw this page.
  */
-export default function SecurityPage() {
+/** Wallets › Security: its own title and the way back to Wallets. */
+function WalletsFrame({ children }: { children: ReactNode }) {
+  const t = useT();
+  return (
+    <div className={PAGE.form}>
+      <PageHeader title={t("wallets.security.title")} description={t("wallets.security.intro")} back={{ to: "/wallets", label: t("nav.wallets") }} />
+      {children}
+    </div>
+  );
+}
+
+/** `Frame` is what goes around the cards: Wallets › Security by default, the settings page for Settings › Security. */
+export default function SecurityPage({ Frame = WalletsFrame }: { Frame?: ComponentType<{ children: ReactNode }> }) {
   const t = useT();
   const vault = useVault();
   const [seedFlow, setSeedFlow] = useState<SeedFlowMode | null>(null);
@@ -45,21 +57,20 @@ export default function SecurityPage() {
   const v = vault.data;
 
   return (
-    <div className={PAGE.form}>
-      <PageHeader title={t("wallets.security.title")} description={t("wallets.security.intro")} back={{ to: "/wallets", label: t("nav.wallets") }} />
+    <Frame>
       {vault.isPending ? (
         <Skeleton className="h-96 w-full rounded-2xl" role="status" aria-label={t("wallets.security.loading")} />
       ) : vault.isError || !v ? (
         <ErrorState error={vault.error} onRetry={() => void vault.refetch()} />
       ) : (
-        <div className="flex w-full min-w-0 flex-col gap-8 md:gap-10">
-          <SettingsSection title={t("wallets.security.accessTitle")}>
+        <div className="flex w-full min-w-0 flex-col gap-6">
+          <SettingsSection id="vault-access" title={t("wallets.security.accessTitle")}>
             <SettingsGroup list>
               <VaultRow unlocked={v.unlocked} autoUnlock={v.autoUnlock} />
             </SettingsGroup>
           </SettingsSection>
 
-          <SettingsSection title={t("wallets.security.recoveryTitle")} action={<HelpLink topic="backup" label="help.learnMore" />}>
+          <SettingsSection id="recovery" title={t("wallets.security.recoveryTitle")} action={<HelpLink topic="backup" label="help.learnMore" />}>
             <SettingsGroup list>
               <SecurityRow
                 icon={ScrollTextIcon}
@@ -118,7 +129,7 @@ export default function SecurityPage() {
             </SettingsGroup>
           </SettingsSection>
 
-          <SettingsSection title={t("wallets.security.unlockTitle")}>
+          <SettingsSection id="unlock" title={t("wallets.security.unlockTitle")}>
             <PasswordGroup onChange={() => setDialog("password")} />
             <PasskeysGroup unlocked={v.unlocked} />
           </SettingsSection>
@@ -128,7 +139,7 @@ export default function SecurityPage() {
       <ChangePasswordDialog open={dialog === "password"} onOpenChange={(o) => !o && setDialog(null)} />
       <DownloadBackupDialog open={dialog === "download"} onOpenChange={(o) => !o && setDialog(null)} />
       <RestoreBackupDialog open={dialog === "restore"} onOpenChange={(o) => !o && setDialog(null)} />
-    </div>
+    </Frame>
   );
 }
 

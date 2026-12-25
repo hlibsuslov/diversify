@@ -17,7 +17,7 @@ export function TopTabs({ className }: { className?: string }) {
             to={tab.to}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex h-10 items-center rounded-full px-4 text-[15px] font-medium outline-none transition-colors focus-visible:bg-foreground/10",
+              "inline-flex h-10 items-center rounded-full px-3 text-[15px] font-medium whitespace-nowrap outline-none transition-colors focus-visible:bg-foreground/10 lg:px-4",
               active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
