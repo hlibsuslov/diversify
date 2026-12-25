@@ -56,6 +56,7 @@ import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
+import { autoKeeper, isAutoClose, RECLAIM_MIN_RENT_TO_FEE, worthClosing } from "./rent-reclaim.ts";
 import { applyLimits } from "./limits.ts";
 import { buyFee, plannedFeeRatio } from "./fees.ts";
 import { markSliceBought } from "./liquidity-pace.ts";
@@ -929,7 +930,8 @@ export class Executor {
    * own withdrawals and forwards of what was already bought stay possible.
    */
   private stoppable(e: ExecutionRow): boolean {
-    return e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup" || startedByKey(this.store, e);
+    // The owner's own close of token accounts goes on during the stop; the one the engine started by itself does not (ADR 0026).
+    return e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup" || isAutoClose(e) || startedByKey(this.store, e);
   }
 
   /** A send that its API key may no longer make: cancelled before anything (more) of it is signed, its money stays on the wallet. True when so. */
@@ -969,8 +971,10 @@ export class Executor {
 
   /** Defense in depth: nothing real is signed unless every switch agrees. */
   private assertLiveAllowed(e: ExecutionRow): void {
-    if (e.chain === "mock") return;
     const settings = this.store.getSettings();
+    // The engine's own close of token accounts is signed only while the owner's switch for it is on (ADR 0026), on every network.
+    if (isAutoClose(e) && !settings.reclaimRent.enabled) throw new PermanentError("The automatic return of rent was switched off: not signed");
+    if (e.chain === "mock") return;
     if (!(this.config.allowLive && settings.tradingMode === "live" && e.mode === "live")) {
       throw new PermanentError("Live trading is not enabled");
     }
@@ -1865,10 +1869,20 @@ export class Executor {
     if (!supportsClosingAccounts(driver)) throw new PermanentError("This network has no token accounts to close");
     const requested = Array.isArray(e.params.accounts) ? e.params.accounts.filter((a): a is string => typeof a === "string") : [];
     if (requested.length === 0) throw new PermanentError("No token accounts to close");
-    const { closable, dropped } = await closableNow(this.store, driver, wallet, requested, e.id);
+    const auto = isAutoClose(e);
+    // The engine's own close exists to bring real rent back: with live trading off there is nothing to show, not even a paper fill.
+    if (auto && e.chain !== "mock" && this.modeFor(e) !== "live") throw new SkipError("Not closed: live trading is off");
+    const { closable, dropped } = await closableNow(this.store, driver, wallet, requested, e.id, auto ? autoKeeper(this.store, wallet) : undefined);
     if (closable.length === 0) {
       const why = [...new Set(dropped.map((d) => d.why))].join("; ");
       throw new SkipError(`Nothing left to close: ${why}`);
+    }
+    // Nobody confirmed this close: it goes only while what is left of it still pays several times its fee.
+    if (auto) {
+      const fee = await driver.estimateCloseAccountsFee(closable.length, this.feeLevel(e));
+      const back = closable.reduce((sum, a) => sum + a.rentLamports, 0n);
+      if (!worthClosing(back, fee))
+        throw new SkipError(`Not closed: the rent returned (${back}) is less than ${RECLAIM_MIN_RENT_TO_FEE} times the network fee (${fee})`);
     }
     const txs = await driver.buildCloseAccounts(
       wallet.address,
@@ -1882,7 +1896,15 @@ export class Executor {
       });
     }
     const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
-    return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route: `Close ${closable.length} token account${closable.length === 1 ? "" : "s"}` } };
+    const many = closable.length === 1 ? "" : "s";
+    return {
+      txs,
+      patch: {
+        amountIn: rent.toString(),
+        usdValue: usd,
+        route: auto ? `Rent back: close ${closable.length} empty token account${many}` : `Close ${closable.length} token account${many}`,
+      },
+    };
   }
 
   /**

@@ -617,6 +617,8 @@ export interface TokenAccountInfo {
   isNative: boolean;
   /** Who may close it besides the owner's key: null = the owner. */
   closeAuthority: string | null;
+  /** Who may move its tokens besides the owner; absent or null = nobody. It never stops a close; the engine's own close leaves such an account alone. */
+  delegate?: string | null;
   /** The rent deposit closing returns (the account's lamports, less the wrapped SOL of a native account). */
   rentLamports: bigint;
   /** Token-2022 TransferFeeAmount extension with a withheld amount above zero: such an account can't be closed. */

@@ -73,6 +73,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
       { id: "emergency-stop", label: "settings.shell.stop.title", words: "kill switch stop pause аварійна зупинка" },
       { id: "limits", label: "settings.form.limitsTitle", words: "max swap daily total cap usd ліміт денний" },
       { id: "gas", label: "settings.form.gasReserve", words: "gas fee native refill top up газ резерв поповнення" },
+      { id: "rent", label: "settings.rent.title", words: "rent reclaim close empty token accounts sol оренда застава рахунки закрити повернення" },
     ],
   },
   {

@@ -29,7 +29,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 173 commands, or those about something
+  diversify commands [words]                 all 174 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -1163,6 +1163,12 @@ Moving money between networks: switch and limits. Moving money between networks.
 - `--auto-lanes`
 - `--max-in-transit-usd <number>`
 - `--daily-transfer-usd <number>`
+
+### set-rent-reclaim
+
+Reclaim Solana account deposits automatically: on or off. Let the engine close the wallets' empty Solana token accounts by itself; their rent returns to the same wallet. It asks nothing, or asks for consent, because it moves money or lets it move.
+
+- `--enabled` (required): On or off.
 
 ### create-bridge
 

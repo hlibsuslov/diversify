@@ -205,6 +205,14 @@ an open buy or transfer moves it. The executor reads the chain and the strategie
 out what changed since, and the driver refuses to sign anything but CloseAccount instructions of the two token
 programs that name an approved account, the wallet as destination and the wallet as the only authority.
 
+The engine can do the same by itself ([ADR 0026](adr/0026-reclaim-solana-rent.md); `engine/rent-reclaim.ts`): an owner switch, off by
+default (`PATCH /api/settings/reclaim-rent`, owner session only). It queues the same `close_accounts` execution, marked `params.auto`,
+through the same path. Besides everything above it keeps the coins buys are paid in (USDC, USDT, wrapped SOL), any token the wallet
+ever received as a deposit or traded in the last 7 days, and an account with a delegate: an account reopened soon returns nothing and
+costs the fee. Per wallet at most one transaction a day, up to 20 accounts, and only when the rent is at least 20 times the fee. It is
+queued only in live mode with the vault unlocked, obeys the emergency stop, and is not signed once the switch is off. The rent arrives
+in a transaction the wallet signed, which the deposit scan never counts.
+
 Errors, restarts and the operator's actions:
 
 ```mermaid

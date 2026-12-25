@@ -111,6 +111,15 @@ describe("listTokenAccounts", () => {
     expect(list.find((a) => a.account === addr(4))?.hasWithheldFees).toBe(true);
   });
 
+  it("names an account's delegate: it never stops a close, and the engine's own close leaves such an account alone (ADR 0026)", async () => {
+    mockNetwork({ rpc: accountsRpc([empty(1, { delegate: addr(62) }), empty(2)]) });
+    const list = await driver().listTokenAccounts(WALLET.address);
+    expect(list.map((a) => [a.account, a.delegate ?? null, a.block])).toEqual([
+      [addr(1), addr(62), null],
+      [addr(2), null, null],
+    ]);
+  });
+
   it("returns a wrapped SOL account's rent without the SOL it wraps, and skips what it can't read", async () => {
     mockNetwork({
       rpc: {

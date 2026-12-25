@@ -457,6 +457,12 @@ export const EVENTS: ServerTextTable = [
     "You confirmed convert and send to the new address {address}",
   ],
   [
+    "Closing {n:num} empty token account{_} on {wallet}: the rent returns to the wallet",
+    "Закриваємо порожні токен-рахунки на {wallet}: {n}. Застава повернеться на гаманець.",
+    "Closing {n} empty token {n|account|accounts} on {wallet}; the deposit returns to the wallet",
+  ],
+  ["Rent not reclaimed on {wallet}: {why:say}", "Заставу на {wallet} не повернуто: {why}", "Deposits on {wallet} were not reclaimed: {why}"],
+  [
     "Closing {n:num} token account{_} on {wallet}; the rent returns to the wallet",
     "Закриваємо токен-рахунки на {wallet}: {n}. Застава повернеться на гаманець.",
     "Closing {n} token {n|account|accounts} on {wallet}; the deposit returns to the wallet",
@@ -514,6 +520,11 @@ export const EVENTS: ServerTextTable = [
     "Cross-chain {how:say} (max bridge fee {fee:num}%, min gain {_}%; automatic lane transfers {auto:say}, in transit up to {max:usd}, {day:usd} a day)",
     "Перекази між мережами {how}: комісія до {fee}%, автоматичні {auto}, у дорозі до {max}, за день до {day}",
     "Moves between chains {how}: fee up to {fee}%, automatic {auto}, up to {max} in transit, {day} a day",
+  ],
+  [
+    "Automatic return of Solana token-account rent {how:say}",
+    "Автоматичне повернення застави рахунків Solana {how}",
+    "Automatic reclaim of Solana account deposits {how}",
   ],
   ["Daily limit for {_} by API keys: {n:usd}", "Денний ліміт API-ключів: {n}", "Daily limit of API keys: {n}"],
   ["Trading mode set to {mode:say} by {_}", "Режим торгівлі: {mode}", "Trading mode: {mode}"],

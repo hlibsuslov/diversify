@@ -93,6 +93,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-(sends|buys)$/],
   // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
+  // The engine closing token accounts by itself signs live transactions nobody confirmed one by one: the owner's switch (ADR 0026).
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/reclaim-rent$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],

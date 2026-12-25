@@ -1708,6 +1708,10 @@ export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
 /** The most keys of any scope may spend on buying and funding strategies in any 24 hours, USD, all keys together (ADR 0009). Its own counter. */
 export const DEFAULT_KEY_BUYS: KeySendSettings = { dailyUsd: 500 };
 
+export const ReclaimRentSettings = z.object({ enabled: z.boolean() });
+export type ReclaimRentSettings = z.infer<typeof ReclaimRentSettings>;
+export const DEFAULT_RECLAIM_RENT: ReclaimRentSettings = { enabled: false };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -1757,6 +1761,11 @@ export const Settings = z.object({
   keySends: KeySendSettings.default(DEFAULT_KEY_SENDS),
   /** Changed only through PATCH /api/settings/key-buys (owner session). */
   keyBuys: KeySendSettings.default(DEFAULT_KEY_BUYS),
+  /**
+   * The engine closes the wallets' own empty Solana token accounts by itself and their rent returns to the same wallet (ADR 0026).
+   * Off by default. Changed only through PATCH /api/settings/reclaim-rent (owner session): it makes the engine sign live transactions.
+   */
+  reclaimRent: ReclaimRentSettings.default(DEFAULT_RECLAIM_RENT),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
@@ -1771,6 +1780,7 @@ export const SettingsPatch = Settings.omit({
   crossChain: true,
   keySends: true,
   keyBuys: true,
+  reclaimRent: true,
 })
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
