@@ -6,12 +6,13 @@ import { useSettings } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
 import { CrossChainCard } from "./cross-chain-card";
 import { PricingPolicyCard } from "./pricing-policy-card";
+import { ReclaimRentCard } from "./reclaim-rent-card";
 import { VenuesCard } from "./venues-card";
 import { SettingsForm } from "./settings-form";
 import { SettingsPage } from "./settings-section";
 import { TradingModeCard } from "./trading-mode-card";
 
-/** Trading: the mode, the global limits and gas (saved together), then the venues and bridging the engine may use. */
+/** Trading: the mode, the global limits and gas (saved together), then the venues and bridging the engine may use, and whether it reclaims Solana account deposits. */
 export default function GeneralSection() {
   const t = useT();
   const settings = useSettings();
@@ -39,6 +40,7 @@ export default function GeneralSection() {
           <PricingPolicyCard settings={s} />
           <VenuesCard settings={s} />
           <CrossChainCard key={JSON.stringify(s.crossChain)} settings={s} />
+          <ReclaimRentCard settings={s} />
         </>
       )}
     </SettingsPage>

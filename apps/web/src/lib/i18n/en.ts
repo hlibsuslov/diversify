@@ -3510,6 +3510,16 @@ export const en = {
       waitingForKey: "Has no effect until its key is set.",
       state: { off: "Off", on: "Allowed", onWaitingForKey: "Allowed, no key" },
     },
+    rent: {
+      title: "Solana account deposits",
+      label: "Reclaim automatically",
+      help: "Closes empty token accounts nothing needs. The deposit returns to the same wallet.",
+      confirmTitle: "Reclaim automatically?",
+      confirmDesc: "The engine signs these closes itself, at most once a day per wallet. Nothing is sold or burnt.",
+      confirmLabel: "Turn on",
+      onToast: "Empty accounts are now closed automatically.",
+      offToast: "Automatic reclaim off.",
+    },
     crossChain: {
       title: "Cross-chain",
       desc: "Move stablecoins between your own wallets on different chains. Strategy moves go through Relay.",

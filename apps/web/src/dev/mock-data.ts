@@ -2239,6 +2239,7 @@ export function buildSettings(): Settings {
     crossChain: { enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: true, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
     keySends: { dailyUsd: 500 },
     keyBuys: { dailyUsd: 500 },
+    reclaimRent: { enabled: false },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
