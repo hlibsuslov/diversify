@@ -77,7 +77,16 @@ import {
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, receivedAsset, type ParsedTransaction } from "./balances.ts";
+import {
+  WSOL_MINT,
+  exactSpendError,
+  extractDeposits,
+  lamportDelta,
+  receivedAmount,
+  receivedAsset,
+  type BalanceMeta,
+  type ParsedTransaction,
+} from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { isPublicRpc } from "../../lib/public-rpc.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
@@ -280,8 +289,16 @@ type DirectPayload = z.infer<typeof DirectPayload>;
 const PrepPayload = z.object({ recipient: z.string(), mint: z.string(), tokenProgram: z.string(), ata: z.string() });
 
 /** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
-/** Rent a program call that spends a coin may pay from the wallet: two token accounts (2,039,280 lamports each) and a margin. */
-const SPEND_RENT_ALLOWANCE_LAMPORTS = 5_000_000n;
+/**
+ * Rent a program call that spends a coin may pay from the wallet beyond its fee: two token accounts of this size at the rent the node
+ * names now, and a margin. 179 bytes: a Token-2022 account with the immutable-owner, transfer-hook and pausable extensions (165 + 1 + 4
+ * + 5 + 4). Read on 2026-12-24 (getMinimumBalanceForRentExemption, api.mainnet-beta.solana.com): 754,475 lamports for 165 bytes,
+ * 767,350 for 170, 790,525 for 179, so 1,681,050 in all where a fixed 5,000,000 stood.
+ */
+const SPEND_ACCOUNT_SIZE = 179;
+const SPEND_RENT_MARGIN_LAMPORTS = 100_000n;
+/** The balances of a simulation, as far as the node returned them. */
+type SpendBalances = { readonly [K in keyof BalanceMeta]?: BalanceMeta[K] | null | undefined };
 
 const TxPayload = z.object({
   txBase64: z.string().min(1),
@@ -1254,7 +1271,7 @@ export class SolanaDriver implements ChainDriver {
    * The 5000-lamport signature fee plus the priority fee of a typical swap (100k CU) at `level`, read from
    * Jupiter's own fee-market estimate and clamped to the level's cap. Not from the RPC's getRecentPrioritizationFees: asked for the same
    * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
-   * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
+   * Only the fee: the rent for a token account the wallet may need to open (754,475 lamports on 2026-12-24, refundable) is not included. Cached for 30 s.
    */
   async estimateSwapFee(level: FeeLevel, opts: { freshForMs?: number } = {}): Promise<bigint> {
     return (await this.estimateSwapFeeDetail(level, opts)).total;
@@ -1646,6 +1663,7 @@ export class SolanaDriver implements ChainDriver {
       this.messageFee(payload.txBase64),
     ]);
     const fee = messageFee ?? value.fee;
+    const exact = exactFeeOf(payload, fee);
 
     let amountOut: bigint | null = null;
     if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {
@@ -1660,26 +1678,11 @@ export class SolanaDriver implements ChainDriver {
       );
     }
     if (payload.spend && value.err === null) {
-      // The program may have changed since its accounts and arguments were checked: what it would take is read from the simulation.
-      // The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction may open.
-      const proof =
-        value.preBalances && value.postBalances && value.preTokenBalances && value.postTokenBalances
-          ? exactSpendError(
-              {
-                preBalances: value.preBalances,
-                postBalances: value.postBalances,
-                preTokenBalances: value.preTokenBalances,
-                postTokenBalances: value.postTokenBalances,
-              },
-              wallet,
-              0,
-              { ...payload.spend, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
-            )
-          : "the RPC did not return the simulation's balances";
+      const proof = await this.spendProof(payload.spend, value, wallet, exact.exactFee ?? fee ?? 0n);
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
     const logs = value.logs ?? undefined;
-    if (value.err === null) return { ok: true, error: null, fee, ...exactFeeOf(payload, fee), amountOut, logs };
+    if (value.err === null) return { ok: true, error: null, fee, ...exact, amountOut, logs };
     return {
       ok: false,
       error: describeError(value.err),
@@ -1689,6 +1692,23 @@ export class SolanaDriver implements ChainDriver {
       ...(await this.marketFailure(tx.label === "swap", value.err, logs)),
       ...(payload.sweep ? failedItem(value.err) : {}),
     };
+  }
+
+  /**
+   * What a program call that spends a coin would take, read from its simulation: the program may have changed since its accounts and
+   * arguments were checked. The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction
+   * may open, at the rent the node names now. That is only asked for when the fee alone doesn't explain what leaves; a node that can't
+   * say throws, and nothing is signed. Null: proven.
+   */
+  private async spendProof(spend: NonNullable<TxPayload["spend"]>, value: SpendBalances, wallet: string, fee: bigint): Promise<string | null> {
+    if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances)
+      return "the RPC did not return the simulation's balances";
+    const { preBalances, postBalances, preTokenBalances, postTokenBalances } = value;
+    const meta = { preBalances, postBalances, preTokenBalances, postTokenBalances };
+    const within = (maxLamports: bigint) => exactSpendError(meta, wallet, 0, { ...spend, amount: BigInt(spend.amount), maxLamports });
+    const feeOnly = within(fee);
+    if (feeOnly === null) return null;
+    return within(fee + 2n * (await this.rentOf(SPEND_ACCOUNT_SIZE)) + SPEND_RENT_MARGIN_LAMPORTS);
   }
 
   /**

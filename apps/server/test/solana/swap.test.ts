@@ -379,6 +379,8 @@ describe("the simulation proves what a swap to the wallet itself takes", () => {
         getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }),
         getFeeForMessage: () => rpcContext(5_000),
         simulateTransaction: () => simulation(balances),
+        // The rent of a 179-byte account at the rate these balances were recorded at (6,960 lamports a byte): what the allowance is made of.
+        getMinimumBalanceForRentExemption: () => 2_136_720,
       },
     });
     const [tx] = await driver().buildSwap(q, W, W);

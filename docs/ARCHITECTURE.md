@@ -192,7 +192,8 @@ Executions are created as `pending`: batch legs and gas top-ups by the scheduler
 account closings (`close_accounts`, below) by the API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
 live switches block its first broadcast. No current code creates `held`; the API can still release or cancel one.
 
-Reclaiming account deposits (Solana). A token account holds a rent deposit of about 0.002 SOL, which closing it returns.
+Reclaiming account deposits (Solana). A token account holds a rent deposit, which closing it returns: 754,475 lamports (0.00075 SOL) for one opened since 2026-12-10, up to
+2,039,280 for an older one (the rent per byte was lowered in steps from 2026-09-03; `getMinimumBalanceForRentExemption`, read 2026-12-24).
 `POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key) queues one `close_accounts` execution per
 transaction (at most 20 accounts each) and goes through the same prepare, simulate, sign, send and track path as a
 withdrawal. Only the wallet's own empty accounts are ever offered or closed, and the request carries no address: the rent

@@ -292,6 +292,20 @@ deposit, about 0.00075 SOL in December 2026". `chains.ts:78`: 0.01 SOL covers 13
 a dated note. The web mock's constants follow. `accountSetupCost` should size a Token-2022 account from the mint's extensions once
 an xStock account has been read (NOT VERIFIED above).
 
+**Built (2026-12-25).** The rent figures were read again by the owner's coordinator on 2026-12-24 from `api.mainnet-beta.solana.com`:
+754,475 / 767,350 / 790,525 lamports for 165 / 170 / 179 bytes.
+
+- The allowance is `2 × rentOf(179) + 100,000` (1,681,050 lamports today), asked of the node only when more than the fee leaves the
+  wallet in the simulation (`SolanaDriver.spendProof`). A node that can't name the rent proves nothing: the simulation throws and
+  nothing is signed. The fee it counts is the message's own where the node gives none.
+- Texts: the error note `DVF-FND-002` and its Ukrainian text, the panel's reclaim dialog (en, uk), the MCP tool description,
+  `ARCHITECTURE.md`, a dated note in ADR 0015 and in `DIRECT_DELIVERY.md`, `chains.ts`, the driver's comments. The web mock's new
+  recipient account costs 754,475; the accounts its reclaim dialog lists keep 2,039,280, as accounts opened before September do.
+- Left as it is: `ORDER_RENT_ALLOWANCE_PER_ACCOUNT` (3,000,000 lamports for each account an order fill opens, `order-guard.ts`), a
+  ceiling whose comment now says so; making it follow the node is the same change again in `simulateOrder`. Sizing a Token-2022
+  account from the mint's extensions: not before an xStock account has been read. Test fixtures with 2,039,280 are recorded data.
+- Contracts: the MCP tool description and the error note changed (`pnpm contracts:update`).
+
 ### P7. Fixed low priority on busy routes (owner decides; measure first)
 
 Stock routes already pay next to nothing, so this is for the gas refill and coins on busy pools. `patient`: build with a fixed

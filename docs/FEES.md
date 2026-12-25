@@ -55,7 +55,8 @@ its buys confirmed; nothing is shown while a fee that was paid has no known valu
 Not fees, and kept apart:
 
 - **Account deposits** (Solana token-account rent): refundable, paid in SOL, sized against the wallet's coin and the trade's USD caps
-  (`accountSetupCost`, `rentNative`). Rent paid for a recipient's account belongs to that account's owner: it is not promised back.
+  (`accountSetupCost`, `rentNative`). Always asked of the node: 754,475 lamports for a 165-byte account on 2026-12-24 (2,039,280 until
+  2026-09-03). Beyond its fee a swap may take the rent of two accounts and 100,000 lamports, no more (`spendProof`). Rent paid for a recipient's account belongs to that account's owner: it is not promised back.
 - **Price impact, spread, slippage**: in the quote's `amountOut` and checked by `maxPriceImpactBps` and the route's minimum; never added
   to the fee again.
 
