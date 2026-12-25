@@ -15,11 +15,22 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   Jupiter key the basket editor says that the buys come slowly.
 - KyberSwap pays the recipient of a direct delivery itself: one transaction instead of two. The address is checked at the quote, at the build and on the
   bytes that are signed; checked against live builds, not with real money.
-- Readiness says when Ethereum gas is in the dearest quarter of the last days and which hours were cheaper. Nothing waits for it. The API and agents
+- Readiness says when Ethereum gas is in the dearest quarter of the last days and which hours were cheaper. The API and agents
   show it, the panel doesn't yet.
+- Backpack Securities' tokenized stocks and ETFs on Solana (78 tokens). The engine never chooses or recommends them, you add them by hand: one key of the
+  issuer can freeze, pause or move them ([ADR 0027](docs/adr/0027-backpack-stocks-on-solana.md)).
+- A strategy may wait up to 12 hours for a cheaper network fee on Ethereum. Off by default; "Buy now" never waits
+  ([ADR 0025](docs/adr/0025-wait-for-cheap-ethereum-gas.md)).
+- The engine can close empty Solana token accounts by itself, so their deposit comes back: Settings › Mode & limits, off by default
+  ([ADR 0026](docs/adr/0026-reclaim-solana-rent.md)).
 
 ### Changed (fees and transfers between chains)
 
+- **"auto" buys fewer tokens at a time, each larger**, so that a buy's network fee stays within a quarter of the limit. The other tokens get their turn
+  with later deposits, and weights take longer to settle. Choose "all" to buy the whole basket every time
+  ([ADR 0024](docs/adr/0024-auto-buys-fewer-larger.md)).
+- What the chains of a strategy owe each other is netted over all of them, and USDT against USDC while both are within 0.25% of $1. Small deposits
+  need fewer transfers ([ADR 0028](docs/adr/0028-net-debts-over-all-lanes-and-both-coins.md)).
 - The buy's fee limit is checked against the fee of the Solana transaction that is signed, not only against the estimate.
 - On BNB Smart Chain and Ethereum one refill brings coin for the whole batch: 20 of 20 buys go through where 16 did. A refill too small to
   start a buy isn't bought; the pot says how much coin is missing.
