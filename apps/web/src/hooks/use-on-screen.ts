@@ -16,7 +16,7 @@ export function useOnScreen(element: Element | null, rootMargin = "300px"): bool
   const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (!element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => setOnScreen(entries.some((e) => e.isIntersecting)), { root: scrollParent(element), rootMargin });
+    const observer = new IntersectionObserver((entries) => setOnScreen(entries.at(-1)?.isIntersecting ?? false), { root: scrollParent(element), rootMargin });
     observer.observe(element);
     return () => observer.disconnect();
   }, [element, rootMargin]);
