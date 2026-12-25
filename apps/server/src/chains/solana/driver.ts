@@ -47,6 +47,7 @@ import {
   type TransactionMessageBytesBase64,
 } from "@solana/kit";
 import { DepositLook, MULTIPLE_ACCOUNTS_MAX } from "./deposit-look.ts";
+import { readMintControls } from "./mint-controls.ts";
 import { z } from "zod";
 import {
   DirectUnsupportedError,
@@ -57,6 +58,7 @@ import {
   type BroadcastOptions,
   type FeeLevel,
   type FeeOptions,
+  type MintControls,
   type PreparedTx,
   type ProgramInstruction,
   type ReadOnlyQuote,
@@ -864,6 +866,25 @@ export class SolanaDriver implements ChainDriver {
         if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return;
         const mint = MintInfo.safeParse(account.data);
         if (mint.success) out.set(batch[j]!, mint.data.parsed.info.decimals);
+      });
+    }
+    return out;
+  }
+
+  async getMintControls(assets: readonly string[]): Promise<Map<string, MintControls>> {
+    const out = new Map<string, MintControls>();
+    for (let i = 0; i < assets.length; i += MULTIPLE_ACCOUNTS_MAX) {
+      const batch = assets.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
+      const { value } = await send(
+        this.rpc.getMultipleAccounts(
+          batch.map((a) => address(a)),
+          { encoding: "jsonParsed", commitment: this.commitment },
+        ),
+      );
+      value.forEach((account, j) => {
+        if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return;
+        const controls = readMintControls(account.data, account.owner === TOKEN_2022_PROGRAM);
+        if (controls) out.set(batch[j]!, controls);
       });
     }
     return out;
@@ -2268,6 +2289,11 @@ export class SolanaDriver implements ChainDriver {
     if (mint.extensions.has("nonTransferable"))
       flags.push({ code: "non_transferable", severity: "danger", message: "Token is non-transferable: it cannot be sold or forwarded" });
     if (hookProgram(mint)) flags.push({ code: "transfer_hook", severity: "warn", message: "A transfer hook program runs on every transfer and can block it" });
+    const pausable = z.looseObject({ authority: z.string().nullable(), paused: z.boolean() }).safeParse(mint.extensions.get("pausableConfig"));
+    if (pausable.success && pausable.data.paused)
+      flags.push({ code: "paused", severity: "danger", message: "The issuer paused this token: it cannot be transferred, bought or sold now" });
+    else if (pausable.success && pausable.data.authority)
+      flags.push({ code: "pausable", severity: "warn", message: "The issuer can pause every transfer of this token" });
     const accountState = z.looseObject({ accountState: z.string() }).safeParse(mint.extensions.get("defaultAccountState"));
     if (accountState.success && accountState.data.accountState === "frozen") {
       flags.push({ code: "default_frozen", severity: "danger", message: "New token accounts start frozen until the issuer thaws them" });
