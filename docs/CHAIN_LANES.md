@@ -532,6 +532,13 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   next may be a block behind the one that gave the receipt, so the allowance is read first (a node that doesn't show it is asked
   again 2 s later; nothing fails for it), and the deposit is simulated at the approval's block and signed above its nonce
   (`atBlock`, `minNonce`, as the executor does for a swap after its approval).
+  A minute after the approval was seen mined a missing allowance is no late node: the transfer ends ("its allowance is gone"),
+  nothing deposited, its money owed again.
+  **One approval per coin and spender:** an ERC-20 approval is one number per spender, so a second transfer's approval would replace
+  the first one's and its deposit would spend it. From an approval's signature until its transfer leaves `SOURCE_SUBMITTED` (the
+  deposit is mined, or the transfer ends, at its order's deadline at the latest whatever holds it back) no other operation of the
+  same wallet, coin and adapter signs (`approvalHolder`, read from the stored rows). A held transfer signs nothing, so it holds
+  nobody; two that both have an approval out are ordered by age. Another coin, a swap or another adapter's spender is not held.
   **One transaction with a nonce per wallet:** a source transaction is signed only when no other bridge operation under way has one
   signed or sent and not mined on that wallet (`nonceHolder`, read from the stored transactions, so a restart sees the same). The
   wallet's turn alone did not give that: the executor's "in flight" knows its own executions, and a node that doesn't hold the first

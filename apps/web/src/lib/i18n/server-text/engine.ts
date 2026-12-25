@@ -906,6 +906,16 @@ export const ENGINE: ServerTextTable = [
     "{chain} isn't answering right now: nothing is moved there until it does",
   ],
   [
+    "Waiting: another transfer of this coin from this wallet has its approval out and its deposit not mined yet",
+    "Чекаємо: інший переказ цієї монети з цього гаманця ще не завершив свій депозит",
+    "Waiting: another transfer of this coin from this wallet hasn't finished its deposit yet",
+  ],
+  [
+    "The approval was mined, but its allowance is gone: something else from this wallet spent or replaced it",
+    "Дозвіл підтверджено, але його вже витрачено або замінено чимось іншим із цього гаманця",
+    "The approval was confirmed, but something else from this wallet spent or replaced it",
+  ],
+  [
     "Waiting: the approval is mined but the node does not show the allowance yet",
     "Чекаємо: дозвіл підтверджено, але вузол мережі ще не показує його",
     "Waiting: the approval is confirmed, but the node doesn't show it yet",
