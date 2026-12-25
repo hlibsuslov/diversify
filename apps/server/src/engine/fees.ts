@@ -1,5 +1,7 @@
 import { NATIVE } from "@diversify/shared";
 import type { ChainDriver, FeeLevel } from "../chains/types.ts";
+import type { SeenFee } from "../db/store.ts";
+import { plannedSwapFee } from "./seen-fees.ts";
 
 /**
  * The network fee of one buy, as the scheduler plans it and the executor checks it: one rule for both, so a leg the planner
@@ -36,10 +38,18 @@ export async function buyFee(
     approved?: boolean;
     /** Gas this swap was seen to use: more than a typical swap's raises the fee, less never lowers it. */
     gas?: bigint;
+    /** What the strategy's swaps were built to pay lately (seen-fees.ts): counted in place of the estimate where that says so. */
+    seen?: readonly SeenFee[];
+    /** The fee of the buy's own swap, known exactly (the built transaction's): it takes the place of one planned swap. */
+    swapFee?: bigint;
   },
 ): Promise<bigint> {
-  const typical = (await driver.estimateSwapFee(level)) * BigInt(opts.swaps ?? 1);
-  const swap = opts.gas !== undefined && driver.typicalSwapGas && opts.gas > driver.typicalSwapGas ? (typical * opts.gas) / driver.typicalSwapGas : typical;
+  const swaps = BigInt(opts.swaps ?? 1);
+  // A swap whose fee is known asks nobody: an estimate that can't be read then holds nothing back.
+  const planned = opts.swapFee !== undefined && swaps === 1n ? 0n : plannedSwapFee(await driver.estimateSwapFee(level), opts.seen ?? [], level);
+  const typical = opts.swapFee !== undefined ? opts.swapFee + planned * (swaps - 1n) : planned * swaps;
+  const weighs = opts.swapFee === undefined && opts.gas !== undefined && driver.typicalSwapGas && opts.gas > driver.typicalSwapGas;
+  const swap = weighs ? (typical * opts.gas!) / driver.typicalSwapGas! : typical;
   const approval = assetIn !== NATIVE && !opts.approved && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level) : 0n;
   const transfers = BigInt(opts.transfers ?? 0);
   const delivery = transfers > 0n ? transfers * (await deliveryFee(driver, level, opts.assetOut ?? null)) : 0n;

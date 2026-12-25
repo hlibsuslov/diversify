@@ -1,6 +1,6 @@
 import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
-import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
+import type { AssetHoldDetail, SeenFee, StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
@@ -366,6 +366,9 @@ export async function checkFee(
     approved?: boolean;
     /** Gas the swap was seen to use (buyFee). */
     gas?: bigint;
+    /** What the strategy's swaps were built to pay lately, and this buy's own built swap (buyFee). */
+    seen?: readonly SeenFee[];
+    swapFee?: bigint;
     /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
     paid?: bigint;
     maxFeePct: number;
@@ -381,6 +384,8 @@ export async function checkFee(
     ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
     approved: i.approved ?? false,
     ...(i.gas !== undefined ? { gas: i.gas } : {}),
+    ...(i.seen !== undefined ? { seen: i.seen } : {}),
+    ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
   }).catch(() => null);
   const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);

@@ -65,7 +65,11 @@ const ONDO_DISCRIMINATORS: readonly (readonly number[])[] = [
 /** A quote is signed within this many seconds of its expiry at most, and not when it is about to run out. */
 export const ORDER_MAX_TTL_SEC = 300;
 export const ORDER_MIN_TTL_SEC = 10;
-/** Rent the wallet may pay for each token account the transaction opens for it (a Token-2022 account with extensions is a little over 0.0021 SOL). */
+/**
+ * Rent the wallet may pay for each token account the transaction opens for it. A ceiling, not today's rent: a Token-2022 account with
+ * extensions was a little over 0.0021 SOL when this was set and is 790,525 lamports (179 bytes) on 2026-12-24; the rent only falls on
+ * the published schedule, and the simulation shows what is really taken.
+ */
 export const ORDER_RENT_ALLOWANCE_PER_ACCOUNT = 3_000_000n;
 
 /** What the owner's engine approved for one order, serialisable (amounts as decimal strings) so it is checked again at simulation and signing. */
