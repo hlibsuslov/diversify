@@ -169,6 +169,11 @@ export interface ChainDriver {
    */
   estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
   /**
+   * What a transaction expected to pay `fee` at `level` must find on the wallet beyond that fee when it is signed (EVM: the gas limit at
+   * the ceiling price). Absent: nothing beyond the fee.
+   */
+  signingRoom?(fee: bigint, level: FeeLevel): Promise<bigint>;
+  /**
    * buildSwap leaves the approval out while the allowance covers the buy (SwapBuildOptions.allowance), so the first buy of a batch through
    * a router can pay for all of them.
    */

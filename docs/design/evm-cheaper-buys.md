@@ -1,6 +1,7 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Nothing here is built. It continues
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1 (each built proposal says what was built and
+what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
 Proposals marked **owner** change a rule or an ADR and need the owner's decision before any code.
@@ -162,7 +163,31 @@ estimates (approval 50k against 46.5k to 56.4k: USDC's approve is 6k over, insid
 
 Looked at and left out: 4.8.
 
-### 4.1 Coin for the whole batch (build)
+### 4.1 Coin for the whole batch (built 2026-12-25)
+
+**Built** (`scheduler.coinFor`, `fitCoin`; `fee-coin.ts` `legsCoinPaysFor`, `coinInFlight`; `ChainDriver.signingRoom`; tests
+`batch-coin.test.ts`, `evm/ledger.test.ts`). Where it differs from the plan below:
+
+- A wallet below its reserve is refilled as before (back to the reserve plus what the batch spends). At or above it the refill is
+  only `need − coin`, so it never brings more than the batch's own buys spend; it is sized a second time when fewer legs fit.
+- The leg limit is the executor's own rule, not one leg stricter: a buy starts with a quarter of the reserve left and pays from it,
+  so `legs = min((coin − reserve / 4) / fee + 1, (coin − room) / fee)`. A wallet at exactly the floor still buys one token.
+- `signingRoom` is also 20% of the fee where the gas price is fixed (BNB Smart Chain): `sign()` gives every transaction 1.2 times
+  its gas.
+- Shared wallets (not in the plan): refills not yet over count as coin coming and the fees of open buys as spent, so two
+  strategies on one wallet never plan the same refill. A refill row carries what it was sized to bring (`params.coinOut`, a
+  new key of the database contract).
+- A wallet below the floor for a buy keeps today's path (readiness and the warning say how much to send); the warning is left out
+  when the pot can refill itself.
+- D2 is not removed, only made visible: above about 4 gwei no refill within 3 reserves lets a swap be signed. The pot then waits
+  and says how much a buy must find; raising the ceiling or the reserve is the owner's setting.
+- Before and after, on the simulator (reserve of 40 transaction fees, a wallet holding exactly that, 20 tokens, $1,000): before,
+  16 buys confirmed, 4 refused, no refill, a 10-minute pause and the warning; after, 20 confirmed, one refill of 12 fees, no
+  warning. With refills off or capped at the reserve: 16 planned and bought, none refused.
+- Not built: the property test on the whole simulator (the rule is tested as a pure function against the executor's rule, 2,000
+  random cases); the reserve stated in buys (the owner's question below).
+
+The plan as written:
 
 Rule: a batch never plans more legs than the wallet's coin can pay for, and asks for the refill that lets it plan them all.
 

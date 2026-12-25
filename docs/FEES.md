@@ -28,6 +28,27 @@ itself, and counts an approval exactly when the buy sends one. Not for shared fe
 What a batch really paid is in its trace (`fees`: approvals, failed tries, the gas refill and forwards included, against what was bought), once
 its buys confirmed; nothing is shown while a fee that was paid has no known value.
 
+### The coin a batch pays its fees with (2026-12-25)
+
+A buy starts only while the wallet holds a quarter of its gas reserve (`executor.clampToBalance`), and on Ethereum a transaction must
+find 1.2 times its gas at twice the base fee plus the tip when it is signed, about 2.4 times what it pays (`ChainDriver.signingRoom`).
+So a batch counts its coin before it plans (`scheduler.coinFor`, `fitCoin`, `fee-coin.ts`):
+
+- **The refill** (a swap of part of the batch's largest coin, `gasTopUp`) is planned when the wallet is below its reserve, as before, and
+  now also when it holds less than `reserve / 4 + the fees of the batch's buys + the signing room`: then only for that difference. Its
+  limits are unchanged and never raised: at most `reserve × refillMultiple`, at most 15% of that coin, its own fee inside the batch's
+  fee limit, never for a batch that buys nothing. It is sized again when fewer legs fit than it was asked for.
+- **No more legs than the coin pays for.** Where the refill is capped, off, or not affordable, the batch buys the legs the coin (with
+  the refill) pays for; the others stay owed or kept like any leg over the fee budget. Nothing is refused half way, the strategy is
+  not paused and the owner is not told to send coin. A wallet below the floor for a buy that cannot refill itself is still told so.
+- **Shared wallets.** Refills planned and not yet over count as coin coming, and the fees of buys not yet over as coin spent
+  (`coinInFlight`), so two strategies on one wallet never both plan the same refill.
+- When one buy cannot be signed with what the refill's ceiling allows (a base fee above about 4 gwei at the default reserve of
+  0.0005 ETH and a ceiling of 3 reserves), the pot waits and says how much coin a buy must find. The reserve is the owner's setting.
+
+Before: a wallet at its reserve got no refill, and a batch of 20 to 50 legs ran dry (in the test, 16 of 20 bought, 4 refused, a
+10-minute pause and a warning to send coin). Numbers: [design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), D1 and D2.
+
 Not fees, and kept apart:
 
 - **Account deposits** (Solana token-account rent): refundable, paid in SOL, sized against the wallet's coin and the trade's USD caps

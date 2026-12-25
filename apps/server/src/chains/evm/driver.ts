@@ -46,6 +46,8 @@ import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
 import {
   FEE_CACHE_MS,
+  GAS_BUFFER_DEN,
+  GAS_BUFFER_NUM,
   NATIVE_TRANSFER_GAS,
   TOKEN_TRANSFER_GAS,
   TYPICAL_APPROVAL_GAS,
@@ -53,6 +55,7 @@ import {
   assertUnderCeiling,
   feesFor,
   loadFeeSnapshot,
+  signingRoom,
 } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
@@ -107,8 +110,6 @@ export interface EvmDriverOptions {
 }
 
 const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
-const GAS_BUFFER_NUM = 12n;
-const GAS_BUFFER_DEN = 10n;
 const ALREADY_KNOWN = /already known|known transaction|already imported|already in mempool|already exists/;
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
@@ -712,6 +713,10 @@ export class EvmDriver implements ChainDriver {
   async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
     const approvals = this.uniswap.active ? 2n : 1n;
     return approvals * TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+  }
+
+  async signingRoom(fee: bigint, level: FeeLevel): Promise<bigint> {
+    return signingRoom(fee, feesFor(await this.feeSnapshot(FEE_CACHE_MS), level));
   }
 
   /** A send of `asset` at the typical gas of a native or ERC-20 transfer (not a swap's). */

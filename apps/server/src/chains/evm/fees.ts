@@ -78,6 +78,22 @@ export function eip1559Fees(baseFee: bigint, tip: bigint): Eip1559Fees {
   };
 }
 
+/** sign() gives a transaction this much of the estimated gas as its limit. */
+export const GAS_BUFFER_NUM = 12n;
+export const GAS_BUFFER_DEN = 10n;
+
+/**
+ * What a transaction expected to pay `fee` must find on its sender beyond that fee when it is signed: a node wants the gas limit at the
+ * ceiling price held (the limit is 1.2 times the estimate, the ceiling twice the base fee plus the tip), though only the gas used at
+ * base fee plus tip is paid.
+ */
+export function signingRoom(fee: bigint, fees: TxFees): bigint {
+  const ceiling = fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice;
+  if (fees.effectiveGasPrice <= 0n) return 0n;
+  const held = (fee * GAS_BUFFER_NUM * ceiling) / (GAS_BUFFER_DEN * fees.effectiveGasPrice);
+  return held > fee ? held - fee : 0n;
+}
+
 /** Legacy-gas-price chains (BSC): economy = the network minimum, standard = eth_gasPrice, fast = standard * 1.5. */
 export function gasPriceLevels(nodeGasPrice: bigint, minGasPrice: bigint): Record<FeeLevel, bigint> {
   const standard = nodeGasPrice > minGasPrice ? nodeGasPrice : minGasPrice;

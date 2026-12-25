@@ -460,6 +460,7 @@
   "cash",
   "chain",
   "chat_id",
+  "coinOut",
   "committed",
   "committedFee",
   "convertFor",

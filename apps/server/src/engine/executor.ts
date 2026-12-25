@@ -40,6 +40,7 @@ import { conversionFor, creditConversion } from "./conversion.ts";
 import { beatsBy, venueOf } from "../chains/venue.ts";
 import { SwapSimulationError, type ProgramFailure } from "../chains/solana/program-error.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { refillsItself } from "./fee-coin.ts";
 import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
@@ -1846,7 +1847,7 @@ export class Executor {
     if (native < reserve / 4n && !(e.kind === "gas_topup" && (await this.paysForTopUp(e, wallet, driver, native)))) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
       // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
-      if (e.strategyId) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
+      await this.warnOfCoin(e, wallet, driver, native, reason);
       if (isPotFunded(e)) this.deferToPot(e, reason, { scope: "strategy", cooldownMs: 10 * 60_000 });
       throw new SkipError(reason);
     }
@@ -1856,6 +1857,13 @@ export class Executor {
     if (amount > balance) amount = balance;
     claim(amount);
     return { amount, balance };
+  }
+
+  /** Tells the owner to send coin, unless the next batch of this pot can refill it by itself: then the buy only waits for that. */
+  private async warnOfCoin(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, native: bigint, reason: string): Promise<void> {
+    if (!e.strategyId) return;
+    const refills = isPotFunded(e) && (await refillsItself(this.store, driver, { token: e.assetIn, feeLevel: this.feeLevel(e) }, wallet, native));
+    if (!refills) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
   }
 
   /** The chain's coin a buy that shares its wallet may take: its network fee, and the rent of the accounts that receive what it buys. */

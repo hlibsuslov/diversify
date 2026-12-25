@@ -55,6 +55,7 @@ import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice
 import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
+import { type CoinBudget, coinInFlight, feeReserve, legsCoinPaysFor } from "./fee-coin.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -99,7 +100,8 @@ export interface BatchPlan {
    * when it is committed; "clear" when a catch-up speed (holdings) remembers instead; null leaves it alone.
    */
   owed: SplitInput | "clear" | null;
-  gasTopUp: { asset: string; amount: bigint } | null;
+  /** `coinOut`: what the refill was sized to bring, native base units. */
+  gasTopUp: { asset: string; amount: bigint; coinOut: bigint } | null;
   /** USD of stablecoin inputs that the "keep in stablecoins" share leaves untouched. */
   cashKeptUsd: number;
   /** Stock legs planned while the US market is closed: their buys may not start before the session opens (`at`). */
@@ -189,6 +191,30 @@ interface GasRefill {
   nativeOut: bigint;
   /** Network fee of the refill's own swap (and approval), USD. */
   feeUsd: number;
+}
+
+/** A refill's parameters. `coinOut` is read by the plans of other batches on its wallet while it is on its way (coinInFlight). */
+const refillParams = (s: StrategyRow, refill: NonNullable<BatchPlan["gasTopUp"]>, keyBuy: ((asset: string, amount: bigint) => KeyBuy) | null) => ({
+  feeLevel: s.feeLevel,
+  slippageBps: Math.max(s.slippageBps, 100),
+  coinOut: refill.coinOut.toString(),
+  ...(keyBuy ? { apiBuy: keyBuy(refill.asset, refill.amount) } : {}),
+});
+
+/** A batch's legs with those held for their venue's smallest order (planFree). */
+interface VenueHeld {
+  legs: Leg[];
+  minimums: Map<string, SliceWait>;
+  short: Set<string>;
+}
+/** A batch fitted to its wallet's coin (Scheduler.fitCoin). */
+interface CoinFit extends VenueHeld {
+  input: SplitInput;
+  spentNow: AssetFee[];
+  gasTopUp: BatchPlan["gasTopUp"];
+  refillFeeUsd: number;
+  /** What the refill brings, native base units. */
+  refillNative: bigint;
 }
 
 /** How long money that waits is still looked at as if a buy waited for it: a price or a balance that could not be read passes. */
@@ -1265,12 +1291,10 @@ export class BatchScheduler {
     ({ legs, minimums, short } = holdForVenue(legs, spentNow));
     if (!legs.length) return this.nothingFits(s, input);
 
-    // A gas refill comes out of the batch first, and its own swap counts against the batch's fee limit. The legs are planned
-    // again from what is left, each still at the floor, with the refill's fee taken from the batch's fee budget. If no leg
-    // fits then, the batch runs without the refill: it is never bought from a batch that buys nothing.
-    const legFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
+    // A gas refill comes out of the batch first, and the legs are fitted to the coin the wallet will have (fitCoin).
     let gasTopUp: BatchPlan["gasTopUp"] = null;
     let refillFeeUsd = 0;
+    let refillNative = 0n;
     // A token new to the wallet needs an account first (Solana): its rent is a refundable deposit paid in the chain's coin, not a fee.
     // The refill is sized to cover it too.
     // Legs held for their size buy nothing now: they need no account and no refill.
@@ -1280,30 +1304,11 @@ export class BatchScheduler {
     const rentOf = spendFees && !sizeOnly ? await this.accountRent(s, buyingOf(legs), substitutes) : null;
     if (typeof rentOf === "string") return rentOf;
     const rentWanted = rentOf ? buyingOf(legs).reduce((sum, l) => sum + (rentOf.get(l.token) ?? 0n), 0n) : 0n;
-    const refill =
-      spendFees && !sizeOnly && batchUsd !== null && buyingOf(legs).length > 0
-        ? await this.gasTopUp(s, pot, buyingOf(legs).length, spendFees, rentWanted)
-        : null;
-    if (refill && spendFees && batchUsd !== null) {
-      const rest = spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
-      const budget = legFeeUsd > 0 ? legsWithin((feePct / 100) * batchUsd - refill.feeUsd, spendFees, input, buyingOf(legs)) : undefined;
-      if (rest.every((f) => f.usd > 0) && (budget === undefined || budget >= 1)) {
-        const refilled: SplitInput = {
-          ...input,
-          batchUsd: batchUsd - refill.usd,
-          minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legPct)) || null,
-          ...needsOf(rest),
-          ...(budget !== undefined ? { maxLegs: Math.min(budget, input.maxLegs ?? budget) } : {}),
-        };
-        const again = holdForVenue(splitBatch(refilled), rest);
-        if (buyingOf(again.legs).length) {
-          input = refilled;
-          spentNow = rest;
-          ({ legs, minimums, short } = again);
-          gasTopUp = { asset: refill.asset, amount: refill.amount };
-          refillFeeUsd = refill.feeUsd;
-        }
-      }
+    if (spendFees && !sizeOnly && batchUsd !== null && buyingOf(legs).length > 0) {
+      const replan = (next: SplitInput, spent: AssetFee[]) => holdForVenue(splitBatch(next), spent);
+      const fitted = await this.fitCoin(s, { input, legs, pot, spendFees, batchUsd, rent: rentWanted, replan, needsOf });
+      if (typeof fitted === "string") return fitted;
+      if (fitted) ({ input, spentNow, legs, minimums, short, gasTopUp, refillFeeUsd, refillNative } = fitted);
     }
 
     // The rent of the accounts the batch opens has to fit what the wallet's coin can spare after the fees (and with the refill):
@@ -1311,7 +1316,7 @@ export class BatchScheduler {
     let rentNative = 0n;
     let rentWaits: string[] = [];
     if (rentOf && rentWanted > 0n) {
-      const fitted = await this.fitRent(s, input, legs, rentOf, pot, gasTopUp ? (refill?.nativeOut ?? 0n) : 0n, keep, substitutes);
+      const fitted = await this.fitRent(s, input, legs, rentOf, pot, refillNative, keep, substitutes);
       if (typeof fitted === "string") return fitted;
       ({ input, legs, rent: rentNative, waits: rentWaits } = fitted);
     }
@@ -1618,53 +1623,152 @@ export class BatchScheduler {
   }
 
   /**
-   * A refill of the native coin, carved out of the batch's largest token when the wallet is below its gas reserve. Sized for
-   * the swaps that are planned: back to the reserve plus what the batch's `legs` buys and the refill's own swap and approval
-   * will spend, never past reserve × refillMultiple and never more than GAS_MAX_SHARE_BPS of that token. Vault wallets get
-   * none: their operator pays the gas.
+   * Fits a batch to the coin its wallet will have: the refill comes out of the batch first, and its own swap counts against the batch's
+   * fee limit. The legs are planned again from what is left, each still at the floor, with the refill's fee taken from the batch's fee
+   * budget and no more legs than the coin pays for. A refill is never bought for a batch that buys nothing, and is sized again when
+   * fewer legs fit than it was asked for. Without a refill the batch plans the legs its coin pays for; the others stay owed or kept.
+   * Null: the batch stays as it is; a string: why no leg can be signed.
    */
-  private async gasTopUp(s: StrategyRow, pot: Map<string, bigint>, legs: number, fees: AssetFee[], rent = 0n): Promise<GasRefill | null> {
+  private async fitCoin(
+    s: StrategyRow,
+    c: {
+      input: SplitInput;
+      legs: Leg[];
+      pot: Map<string, bigint>;
+      spendFees: AssetFee[];
+      batchUsd: number;
+      rent: bigint;
+      replan: (next: SplitInput, spent: AssetFee[]) => VenueHeld;
+      needsOf: (fees: AssetFee[] | null) => Partial<SplitInput>;
+    },
+  ): Promise<CoinFit | string | null> {
+    const buying = (all: Leg[]) => all.filter((l) => !l.small).length;
+    const legFeeUsd = c.spendFees.reduce((sum, f) => sum + f.feeUsd, 0);
+    // Under the executor's floor nothing is limited here: such a wallet is told to send coin (fee-coin.ts), as before.
+    const paysFor = (b: CoinBudget | null, coin: bigint) => (!b || coin < b.floor ? Number.POSITIVE_INFINITY : legsCoinPaysFor(coin, b));
+    let wanted = buying(c.legs);
+    let budget: CoinBudget | null = null;
+    let fit: CoinFit | null = null;
+    for (let pass = 0; pass < 2; pass++) {
+      const coin = await this.coinFor(s, c.pot, wanted, c.spendFees, c.rent);
+      const refill = coin.refill;
+      budget = coin.budget;
+      fit = null;
+      if (!refill) break;
+      const rest = c.spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
+      const feeBudgetUsd = (planFeePct(s) / 100) * c.batchUsd - refill.feeUsd;
+      const most = Math.min(
+        legFeeUsd > 0
+          ? legsWithin(
+              feeBudgetUsd,
+              c.spendFees,
+              c.input,
+              c.legs.filter((l) => !l.small),
+            )
+          : Number.POSITIVE_INFINITY,
+        paysFor(budget, (budget?.native ?? 0n) + refill.nativeOut - (budget?.refillFee ?? 0n)),
+        c.input.maxLegs ?? Number.POSITIVE_INFINITY,
+      );
+      if (!rest.every((f) => f.usd > 0) || most < 1) break;
+      const input: SplitInput = {
+        ...c.input,
+        batchUsd: c.batchUsd - refill.usd,
+        minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legFeePct(s))) || null,
+        ...c.needsOf(rest),
+        ...(Number.isFinite(most) ? { maxLegs: most } : {}),
+      };
+      const again = c.replan(input, rest);
+      const now = buying(again.legs);
+      if (now === 0) break;
+      const gasTopUp = { asset: refill.asset, amount: refill.amount, coinOut: refill.nativeOut };
+      fit = { input, spentNow: rest, ...again, gasTopUp, refillFeeUsd: refill.feeUsd, refillNative: refill.nativeOut };
+      if (now >= wanted) break;
+      wanted = now;
+    }
+    if (fit || !budget) return fit;
+    const most = paysFor(budget, budget.native);
+    if (most >= buying(c.legs)) return null;
+    if (most < 1) return this.noCoinToSign(s, budget);
+    const input: SplitInput = { ...c.input, maxLegs: Math.min(most, c.input.maxLegs ?? most) };
+    const again = c.replan(input, c.spendFees);
+    return buying(again.legs) === 0 ? null : { input, spentNow: c.spendFees, ...again, gasTopUp: null, refillFeeUsd: 0, refillNative: 0n };
+  }
+
+  /** Why a wallet above the floor for a buy still signs none: a node wants more held than the transaction pays (ChainDriver.signingRoom). */
+  private noCoinToSign(s: StrategyRow, b: CoinBudget): string {
+    const coin = CHAINS[s.chain].nativeSymbol;
+    const text = (v: bigint) => formatUnits(v, CHAINS[s.chain].nativeDecimals, 6);
     const settings = this.store.getSettings();
-    if (!settings.gasTopUp.enabled) return null;
+    const ceiling = (feeReserve(this.store, s.chain) * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n;
+    const limit = settings.gasTopUp.enabled ? `the refill setting allows ${text(ceiling)}` : "refills are off";
+    return `Waiting for ${coin}: one buy must find ${text(b.perLeg + b.room)} ${coin} on the wallet when it is signed at this network fee; it will have ${text(b.native)}, and ${limit}`;
+  }
+
+  /**
+   * What a batch of `legs` buys may count on of its wallet's coin, and the refill it needs: carved out of the batch's largest token when
+   * the wallet is below its gas reserve, or holds less than the batch's own swaps will spend before the last of them may start (a buy
+   * starts only with a quarter of the reserve left, and its transaction must find its signing room). Below the reserve it is sized back
+   * to the reserve plus what the batch's buys and the refill's own swap and approval will spend; at or above it, only for what they
+   * spend. Never past reserve × refillMultiple and never more than GAS_MAX_SHARE_BPS of that token. Refills and buys of this wallet that
+   * are not over yet count as done (coinInFlight). Vault wallets get none: their operator pays the gas.
+   */
+  private async coinFor(
+    s: StrategyRow,
+    pot: Map<string, bigint>,
+    legs: number,
+    fees: AssetFee[],
+    rent = 0n,
+  ): Promise<{ refill: GasRefill | null; budget: CoinBudget | null }> {
+    const none = { refill: null, budget: null };
+    const settings = this.store.getSettings();
     const tokenAssets = [...pot.entries()].filter(([a]) => a !== NATIVE).sort((a, b) => (a[1] > b[1] ? -1 : 1));
     const largest = tokenAssets[0];
-    if (!largest) return null; // native pots pay their own gas
+    if (!largest) return none; // native pots pay their own gas
     const wallet = this.store.getWallet(s.walletId)!;
-    if (wallet.keySource === "contract") return null;
+    if (wallet.keySource === "contract") return none;
     const driver = this.chains.get(s.chain);
-    const reserve = BigInt(settings.gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
-    const native = await driver.getBalance(wallet.address, NATIVE);
+    const reserve = feeReserve(this.store, s.chain);
+    const held = await driver.getBalance(wallet.address, NATIVE);
     // Coin that was bought, kept here or still to be sent on, is not for fees: they are refilled before they eat it. A gap wider than
     // the reserve is not fees (the owner moved the coin out): then only the reserve is looked after.
     const bought = boughtCoinHeld(this.store, wallet.id) + coinOwed(this.store, wallet.id);
-    const kept = native >= bought ? bought : 0n;
+    const kept = held >= bought ? bought : 0n;
     const floor = reserve + kept;
-    if (native >= floor) return null;
-    let spent: bigint;
+    let budget: CoinBudget;
     try {
       const level = s.feeLevel as FeeLevel;
       const transfers = plannedTransfers(s.destination);
-      spent = await buyFee(driver, level, largest[0], { vault: false });
-      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false, transfers }));
+      const flight = await coinInFlight(this.store, driver, wallet.id);
+      const native = held + flight.coming > flight.going ? held + flight.coming - flight.going : 0n;
+      let perLeg = 0n;
+      for (const asset of pot.keys()) perLeg += await buyFee(driver, level, asset, { vault: false, transfers });
+      const room = (await driver.signingRoom?.(await driver.estimateSwapFee(level), level)) ?? 0n;
+      budget = { native, floor: reserve / 4n, perLeg, refillFee: await buyFee(driver, level, largest[0], { vault: false }), room };
     } catch {
-      return null;
+      return none;
     }
+    const native = budget.native;
+    const spent = budget.refillFee + BigInt(legs) * budget.perLeg;
+    // What the batch needs to hold, the refill's own fee included.
+    const need = budget.floor + kept + spent + rent + budget.room;
+    if (!settings.gasTopUp.enabled || (native >= floor && native >= need - budget.refillFee)) return { refill: null, budget };
     const ceiling = (reserve * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n + kept;
-    const wanted = floor + spent + rent;
+    const restored = floor + spent + rent;
+    const wanted = native >= floor || need > restored ? need : restored;
     const target = wanted < ceiling ? wanted : ceiling;
-    if (target <= native) return null;
+    if (target <= native) return { refill: null, budget };
     const needUsd = await this.prices.valueUsd(s.chain, NATIVE, target - native);
-    if (needUsd === null) return null;
+    if (needUsd === null) return { refill: null, budget };
     const amount = await this.prices.amountForUsd(s.chain, largest[0], needUsd);
-    if (amount === null || amount <= 0n) return null;
+    if (amount === null || amount <= 0n) return { refill: null, budget };
     const cap = (largest[1] * GAS_MAX_SHARE_BPS) / 10_000n;
     const capped = amount > cap ? cap : amount;
-    if (capped <= 0n) return null;
+    if (capped <= 0n) return { refill: null, budget };
     const usd = await this.prices.valueUsd(s.chain, largest[0], capped);
     const feeUsd = fees.find((f) => f.asset === largest[0])?.feeUsd;
     // What the capped refill brings in, in the coin: no more than asked for, scaled down with the cap.
     const nativeOut = ((target - native) * capped) / amount;
-    return usd === null || feeUsd === undefined ? null : { asset: largest[0], amount: capped, usd, feeUsd, nativeOut };
+    return { refill: usd === null || feeUsd === undefined ? null : { asset: largest[0], amount: capped, usd, feeUsd, nativeOut }, budget };
   }
 
   /**
@@ -1792,11 +1896,7 @@ export class BatchScheduler {
           assetIn: plan.gasTopUp.asset,
           assetOut: NATIVE,
           amountIn: plan.gasTopUp.amount.toString(),
-          params: {
-            feeLevel: s.feeLevel,
-            slippageBps: Math.max(s.slippageBps, 100),
-            ...(keyBuy ? { apiBuy: keyBuy(plan.gasTopUp.asset, plan.gasTopUp.amount) } : {}),
-          },
+          params: refillParams(s, plan.gasTopUp, keyBuy),
         });
         if (e) ids.push(e.id);
       }
