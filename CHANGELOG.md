@@ -9,6 +9,32 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (wide baskets, several chains)
+
+- A basket holds up to 60 tokens (was 20), the same number in the API, the panel, the command line and for agents. From 20 Solana tokens without a
+  Jupiter key the basket editor says that the buys come slowly.
+- KyberSwap pays the recipient of a direct delivery itself: one transaction instead of two. The address is checked at the quote, at the build and on the
+  bytes that are signed; checked against live builds, not with real money.
+- Readiness says when Ethereum gas is in the dearest quarter of the last days and which hours were cheaper. Nothing waits for it. The API and agents
+  show it, the panel doesn't yet.
+
+### Changed (fees and transfers between chains)
+
+- The buy's fee limit is checked against the fee of the Solana transaction that is signed, not only against the estimate.
+- On BNB Smart Chain and Ethereum one refill brings coin for the whole batch: 20 of 20 buys go through where 16 did. A refill too small to
+  start a buy isn't bought; the pot says how much coin is missing.
+- The cost of a transfer follows current network fees. The smallest transfer shown is the one the engine moves: Ethereum to BNB Smart Chain, $13.05.
+- A threshold strategy counts what arrives, not what is sent. Money no longer moves when the lane couldn't buy with it, or to a chain that is down.
+- A lane is told of money and approvals at once instead of on the next minute; a deposit is signed in the step that sees its approval mined.
+
+### Fixed (fees and transfers between chains)
+
+- A transfer that Relay kept refunding was started again at once, each time paying the origin's fees. Refunds now count towards the pause (up to 30 minutes).
+- Two transfers from one wallet could sign with the same nonce; one is in flight at a time now.
+- One bad quote on a small buy kept a token from being bought for several deposits.
+- Placement and the basket check priced moves by a route that the engine doesn't run.
+- Money left on a chain that the basket no longer uses is shown with its sum and reason.
+
 ### Added (connecting)
 
 - An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.

@@ -24,6 +24,39 @@ export const ENGINE: ServerTextTable = [
     "Not enough {coin} for network fees: the wallet holds {amount}",
   ],
   ["Not enough {coin} for network fees", "Не вистачає {coin} на комісії мережі", "Not enough {coin} for network fees"],
+  [
+    "Waiting for {coin} for network fees: a buy starts with {floor} {_} on the wallet, it holds {have}, and a refill may take {pct:num}% of the pot, which brings {brings}. Send {more} {_} or more to the wallet, or lower the gas reserve",
+    "Не вистачає {coin} на комісії: купівля починається з {floor}, на гаманці {have}, поповнення з депозиту додасть лише {brings}. Надішліть від {more} {coin} на гаманець або зменште запас на комісії.",
+    "Not enough {coin} for fees: a buy starts with {floor}, the wallet holds {have}, and a refill from the deposit adds only {brings}. Send {more} {coin} or more to the wallet, or lower the fee reserve.",
+  ],
+  [
+    "Waiting for {coin}: one buy must find {need} {_} on the wallet when it is signed at this network fee; it will have {have}, and {why:say}",
+    "Не вистачає {coin} на комісії: для купівлі зараз потрібно {need}, а буде {have}; {why}",
+    "Not enough {coin} for fees: a buy needs {need} right now, and there will be {have}; {why}",
+  ],
+  ["the refill setting allows {max}", "налаштування дозволяє поповнити до {max}", "the refill setting allows up to {max}"],
+  ["refills are off", "поповнення вимкнене"],
+  // ---- the network fee against the last days (readiness)
+  [
+    "The network fee on {chain} is in the dearest quarter of the last 7 days: {now:num} gwei now, {usual:num} as a rule. A small batch buys fewer tokens at it",
+    "Комісія мережі {chain} зараз висока: {now} gwei, зазвичай {usual}. З малого депозиту купиться менше токенів.",
+    "The {chain} network fee is high now: {now} gwei, usually {usual}. A small deposit buys fewer tokens.",
+  ],
+  [
+    "Nothing has to be done: a batch buys within the strategy's fee limit, and a later one may fit more tokens",
+    "Нічого робити не треба: ліміт комісії діє, а згодом може купитися більше токенів.",
+    "Nothing has to be done: the fee limit holds, and a later buy may fit more tokens.",
+  ],
+  [
+    "Over these 7 days the fee of {hours} was {n:num} times that of the other hours: run times outside them buy more tokens with a small batch",
+    "За 7 днів комісія у {hours} була в {n} раза вищою, ніж в інші години. Краще купувати поза ними.",
+    "Over 7 days the fee in {hours} was {n} times that of other hours. Buying outside them is cheaper.",
+  ],
+  [
+    "Over these 7 days the fee of {hours} was {n:num} times that of the other hours: a calendar schedule with run times outside them buys more tokens with a small batch",
+    "За 7 днів комісія у {hours} була в {n} раза вищою, ніж в інші години. Виберіть розклад за календарем поза ними.",
+    "Over 7 days the fee in {hours} was {n} times that of other hours. Pick a calendar schedule outside them.",
+  ],
   ["no asset pays for buys here", "тут немає активу, яким можна платити"],
   [
     "retry storm: {n:num} buys planned in the last hour and none went through; the money stays in the pot",

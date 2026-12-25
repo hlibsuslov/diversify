@@ -55,7 +55,7 @@ describe("the advice", () => {
   it("names the fee, the usual fee and a calendar outside the dear hours; nothing in it waits", () => {
     const advice = gasAdviceFor("ethereum", samples, at(samples), false)!;
     expect(advice.message).toMatch(/^The network fee on ethereum is in the dearest quarter of the last 7 days: [\d.]+ gwei now, [\d.]+ as a rule\./);
-    expect(advice.nextAction).toMatch(/13:00 to 18:00 UTC was [\d.]+ times that of the other hours: a calendar schedule with run times outside them/);
+    expect(advice.nextAction).toMatch(/13:00-18:00 UTC was [\d.]+ times that of the other hours: a calendar schedule with run times outside them/);
     expect(advice.baseFeeGwei).toBeGreaterThan(advice.medianGwei);
   });
 

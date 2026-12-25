@@ -93,7 +93,7 @@ const gweiText = (g: number): string => (g >= 10 ? g.toFixed(0) : g >= 1 ? g.toF
 export function gasAdviceFor(chain: ChainKey, samples: GasSample[], nowS: number, onClock: boolean): GasAdvice | null {
   const standing = gasStanding(samples, nowS);
   if (!standing?.dear) return null;
-  const hours = `${DEAR_HOURS.from}:00 to ${DEAR_HOURS.to}:00 UTC`;
+  const hours = `${DEAR_HOURS.from}:00-${DEAR_HOURS.to}:00 UTC`;
   const nextAction =
     standing.dearHoursRatio === null
       ? "Nothing has to be done: a batch buys within the strategy's fee limit, and a later one may fit more tokens"
