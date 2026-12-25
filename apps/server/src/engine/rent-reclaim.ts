@@ -45,7 +45,12 @@ export function autoKeeper(store: Store, wallet: WalletRow, now = Date.now()): (
   const mine = normalizeAsset(chain, wallet.address);
   const rows = store.db
     .prepare("SELECT wallet_id, to_address, asset_in, asset_out FROM executions WHERE chain = ? AND kind != 'close_accounts' AND updated_at > ?")
-    .all(chain, new Date(now - RECLAIM_IDLE_MS).toISOString()) as { wallet_id: string; to_address: string | null; asset_in: string; asset_out: string | null }[];
+    .all(chain, new Date(now - RECLAIM_IDLE_MS).toISOString()) as {
+    wallet_id: string;
+    to_address: string | null;
+    asset_in: string;
+    asset_out: string | null;
+  }[];
   for (const r of rows) {
     if (r.wallet_id !== wallet.id && (r.to_address === null || normalizeAsset(chain, r.to_address) !== mine)) continue;
     for (const asset of [r.asset_in, r.asset_out]) if (asset !== null && asset !== NATIVE) recent.add(asset);
@@ -92,9 +97,7 @@ export class RentReclaimer {
   private closedSince(walletId: string, since: number): boolean {
     return (
       this.d.store.db
-        .prepare(
-          "SELECT 1 FROM executions WHERE kind = 'close_accounts' AND wallet_id = ? AND created_at > ? AND json_extract(params, '$.auto') = 1 LIMIT 1",
-        )
+        .prepare("SELECT 1 FROM executions WHERE kind = 'close_accounts' AND wallet_id = ? AND created_at > ? AND json_extract(params, '$.auto') = 1 LIMIT 1")
         .get(walletId, new Date(since).toISOString()) !== undefined
     );
   }
@@ -107,9 +110,16 @@ export class RentReclaimer {
         const e = await this.reclaim(wallet);
         if (e) queued.push(e);
       } catch (err) {
-        this.d.bus.logThrottled(`reclaim:${wallet.id}`, RECLAIM_EVERY_MS, "warn", "close_accounts", `Rent not reclaimed on ${wallet.label}: ${errorMessage(err)}`, {
-          walletId: wallet.id,
-        });
+        this.d.bus.logThrottled(
+          `reclaim:${wallet.id}`,
+          RECLAIM_EVERY_MS,
+          "warn",
+          "close_accounts",
+          `Rent not reclaimed on ${wallet.label}: ${errorMessage(err)}`,
+          {
+            walletId: wallet.id,
+          },
+        );
       }
     }
     if (queued.length > 0) this.d.onQueued?.();
@@ -129,7 +139,9 @@ export class RentReclaimer {
       .filter((a) => a.closable && keep(a.info) === null)
       .map((a) => a.info);
     // One transaction a day: the accounts that hold the most rent first.
-    const chosen = idle.toSorted((a, b) => (a.rentLamports === b.rentLamports ? 0 : a.rentLamports > b.rentLamports ? -1 : 1)).slice(0, driver.closeAccountsPerTx);
+    const chosen = idle
+      .toSorted((a, b) => (a.rentLamports === b.rentLamports ? 0 : a.rentLamports > b.rentLamports ? -1 : 1))
+      .slice(0, driver.closeAccountsPerTx);
     const rent = chosen.reduce((sum, a) => sum + a.rentLamports, 0n);
     if (chosen.length === 0 || !worthClosing(rent, await driver.estimateCloseAccountsFee(chosen.length, this.d.feeLevel))) return null;
 
@@ -154,10 +166,15 @@ export class RentReclaimer {
       });
     });
     if (e) {
-      this.d.bus.log("info", "close_accounts", `Closing ${chosen.length} empty token account${chosen.length === 1 ? "" : "s"} on ${wallet.label}: the rent returns to the wallet`, {
-        executionId: e.id,
-        walletId: wallet.id,
-      });
+      this.d.bus.log(
+        "info",
+        "close_accounts",
+        `Closing ${chosen.length} empty token account${chosen.length === 1 ? "" : "s"} on ${wallet.label}: the rent returns to the wallet`,
+        {
+          executionId: e.id,
+          walletId: wallet.id,
+        },
+      );
     }
     return e;
   }

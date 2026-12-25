@@ -1126,6 +1126,15 @@
    "read": false
   },
   {
+   "route": "PATCH /api/settings/reclaim-rent",
+   "body": "PATCH /api/settings/reclaim-rent body",
+   "response": {
+    "200": "GET /api/settings 200"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PATCH /api/settings/sources",
    "body": "PATCH /api/settings/sources body",
    "response": {
@@ -17486,6 +17495,21 @@
      "minimum": 60,
      "type": "integer"
     },
+    "reclaimRent": {
+     "additionalProperties": false,
+     "default": {
+      "enabled": false
+     },
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "enabled"
+     ],
+     "type": "object"
+    },
     "sources": {
      "additionalProperties": false,
      "properties": {
@@ -17741,6 +17765,7 @@
     "venues",
     "keySends",
     "keyBuys",
+    "reclaimRent",
     "sources"
    ],
    "type": "object"
@@ -26953,6 +26978,18 @@
    },
    "required": [
     "dailyUsd"
+   ],
+   "type": "object"
+  },
+  "PATCH /api/settings/reclaim-rent body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "enabled"
    ],
    "type": "object"
   },

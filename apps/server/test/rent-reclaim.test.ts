@@ -38,7 +38,19 @@ let clock: number;
 let reclaimer: RentReclaimer;
 
 function account(wallet: string, n: number, mint: string, over: Partial<TokenAccountInfo> = {}): TokenAccountInfo {
-  return { account: hex(n), mint, program: "token", owner: wallet, amount: 0n, isNative: false, closeAuthority: null, rentLamports: RENT, hasWithheldFees: false, block: null, ...over };
+  return {
+    account: hex(n),
+    mint,
+    program: "token",
+    owner: wallet,
+    amount: 0n,
+    isNative: false,
+    closeAuthority: null,
+    rentLamports: RENT,
+    hasWithheldFees: false,
+    block: null,
+    ...over,
+  };
 }
 const hold = (wallet: string, ...accounts: TokenAccountInfo[]) => chain.set(wallet, accounts);
 
@@ -56,7 +68,12 @@ function installTokenAccounts(mock: MockDriver): void {
   });
 }
 
-async function call<T = unknown>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+async function call<T = unknown>(
+  method: "GET" | "POST" | "PATCH",
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
@@ -92,7 +109,8 @@ async function strategyBuying(w: Wallet, ...tokens: string[]): Promise<Strategy>
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
 }
-const turn = (on: boolean, headers?: Record<string, string>) => call<Settings & { error: string }>("PATCH", "/api/settings/reclaim-rent", { enabled: on }, headers);
+const turn = (on: boolean, headers?: Record<string, string>) =>
+  call<Settings & { error: string }>("PATCH", "/api/settings/reclaim-rent", { enabled: on }, headers);
 const switchOn = async () => expect((await turn(true)).status).toBe(200);
 const closes = () => app.store.listExecutions({ kind: "close_accounts", limit: 100, offset: 0 }).items.toReversed();
 const newReclaimer = () =>

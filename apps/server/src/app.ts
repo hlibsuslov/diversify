@@ -89,6 +89,16 @@ const DEFERRED_SYNC_MAX_WAIT_MS = 10 * 60_000;
 /** The first refresh of the baskets' liquidity waits for the engine to settle. */
 const FIRST_BASKET_LIQUIDITY_MS = 2 * 60_000;
 
+/** The hourly database upkeep; a failure is logged and the next hour tries again. */
+function upkeep(store: Store, config: Config, bus: EventBus): void {
+  try {
+    const removed = runMaintenance(store, config);
+    if (removed > 0) console.log(`[maintenance] removed ${removed} old events`);
+  } catch (err) {
+    bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
+  }
+}
+
 export async function createApp(config: Config, opts: { dbPath?: string; liquidity?: Partial<LiquidityWatchDeps> } = {}): Promise<App> {
   const store = new Store(openDb(opts.dbPath ?? dbPath(config.dataDir)));
   // The owner's own block explorers apply to every link the server builds (Telegram messages).
@@ -280,14 +290,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       if (config.mode === "always" && MAINNET_CHAINS.some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
-      const maintain = () => {
-        try {
-          const removed = runMaintenance(store, config);
-          if (removed > 0) console.log(`[maintenance] removed ${removed} old events`);
-        } catch (err) {
-          bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
-        }
-      };
+      const maintain = () => upkeep(store, config, bus);
       // Every wallet is read at most once a day (engine/rent-reclaim.ts); the hourly look only finds which one is due.
       timers.push(setInterval(() => void reclaimer.tick(), 3600_000));
       maintain();

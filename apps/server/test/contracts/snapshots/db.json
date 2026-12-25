@@ -456,6 +456,7 @@
   "apiBuy",
   "apiSend",
   "approvalWaitSince",
+  "auto",
   "bridgeOpId",
   "builtFee",
   "carries",

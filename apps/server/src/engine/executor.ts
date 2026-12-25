@@ -1881,7 +1881,8 @@ export class Executor {
     if (auto) {
       const fee = await driver.estimateCloseAccountsFee(closable.length, this.feeLevel(e));
       const back = closable.reduce((sum, a) => sum + a.rentLamports, 0n);
-      if (!worthClosing(back, fee)) throw new SkipError(`Not closed: the rent returned (${back}) is less than ${RECLAIM_MIN_RENT_TO_FEE} times the network fee (${fee})`);
+      if (!worthClosing(back, fee))
+        throw new SkipError(`Not closed: the rent returned (${back}) is less than ${RECLAIM_MIN_RENT_TO_FEE} times the network fee (${fee})`);
     }
     const txs = await driver.buildCloseAccounts(
       wallet.address,
