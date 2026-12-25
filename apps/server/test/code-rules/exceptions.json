@@ -276,5 +276,12 @@
     "apps/web/src/features/home/customize-motion.ts useCustomizeDrag": 161,
     "apps/web/src/features/live/notify.tsx createNotifier": 131,
     "apps/web/src/features/strategies/strategy-dialog.tsx Editor": 499
+  },
+  "chainLiterals": {
+    "apps/server/src/chains/cctp/config.ts": 1,
+    "apps/server/src/chains/relay/contracts.ts": 1,
+    "apps/server/src/tokens/catalog.ts": 1,
+    "apps/web/src/features/settings/venues-card.tsx": 2,
+    "packages/shared/src/chains.ts": 1
   }
 }
