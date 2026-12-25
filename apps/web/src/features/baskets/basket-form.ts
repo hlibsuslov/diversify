@@ -16,6 +16,14 @@ export interface BasketSeed {
   token?: string;
 }
 
+/** What the basket editor opens on: a saved basket, a new one (with a seed from the catalog, maybe), or a duplicate. */
+export interface BasketTarget {
+  basket?: Basket;
+  seed?: BasketSeed;
+  /** Duplicate: a new basket filled with `of`'s contents. */
+  copy?: { of: Basket; name: string };
+}
+
 /** The form a basket editor opens with: the saved basket, or a new one (with a token from the catalog, or two empty rows). */
 export function initialForm(basket: Basket | undefined, seed: BasketSeed | undefined): BasketForm {
   if (basket) {
