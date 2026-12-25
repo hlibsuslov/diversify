@@ -792,7 +792,7 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
 /**
- * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making, a buy whose network fee is at most a quarter
+ * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making: with the catch-up off, a buy whose network fee is at most a quarter
  * of the fee limit, and one token from a pot that pays for none of those (ADR 0024; the share of a token left out goes to the others, and it
  * goes first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until

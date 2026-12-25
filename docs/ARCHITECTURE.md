@@ -378,7 +378,7 @@ asset of the pot too small to pay for the legs stays in it. With catch-up off, t
 their share (`owed:<strategy>`) and go first next time; a buy sent back to the pot is owed again. A gas top-up comes
 out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
 counts against the limit, and it never shrinks a leg below the smallest. "auto" also remembers what a token got beyond its share
-(below zero in the ledger), so the weights come back (ADR 0016), and counts only buys worth making: a network fee of at most a quarter
+(below zero in the ledger), so the weights come back (ADR 0016), and with the catch-up off counts only buys worth making: a network fee of at most a quarter
 of the limit, or one token from a pot that pays for none of those (ADR 0024). A strategy with `gasWaitHours` lets a batch due on its
 schedule wait up to 12 hours while Ethereum's base fee is above its 7-day median (`engine/gas-wait.ts`, ADR 0025; off by default). With `maxAssetsPerBuy` "all", or a number in the adaptive
 or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every

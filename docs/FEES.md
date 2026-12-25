@@ -122,7 +122,9 @@ median 0.24 gwei in those hours against 0.08 in the others over 7 days (block he
 A strategy with `gasWaitHours` above 0 (0 to 12, off by default; the panel's "Wait for cheaper gas" sets 12) lets a batch that is due
 on its schedule wait while the base fee is above the median of those 7 days: it is bought when the fee is at or under the median, and
 when the hours are up whatever the fee ([ADR 0025](adr/0025-wait-for-cheap-ethereum-gas.md), `engine/gas-wait.ts`). The lane shows
-wait code `gas` with the latest time, which is stored and never moves later. With less than a day of samples nothing waits. "Buy now",
+wait code `gas` with the latest time, which is stored and never moves later. Money waits once: a batch that only goes on with an
+earlier batch's money (given back by a refused buy, kept for a token, the next slice) is bought now. With less than a day of samples
+(readings from 24 different hours) nothing waits. "Buy now",
 a manual buy, transfers between lanes, sends and withdrawals are never held; a batch with stocks is bought at least 30 minutes before
 its session ends. On the 14-day fixture a buy due every hour paid 0.52 of what buying at once paid. No limit changes.
 
@@ -139,7 +141,7 @@ its session ends. On the 14-day fixture a buy due every hour paid 0.52 of what b
 Money kept for a token (held legs) pays for no other buy: counting it would let fees over time exceed the limit. So with **equal
 weights a shared budget buys nothing more** than `individual` (every buy costs the same share of itself); it helps baskets with
 small weights. The engine never raises a limit on its own: `executionMode` adaptive/economy wait and accumulate within it;
-with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016), and only buys worth making: a network fee
+with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016), and with the catch-up off only buys worth making: a network fee
 of at most a quarter of the limit the mode plans with, or one token within the whole limit when the pot pays for none of those
 (ADR 0024; $10 a day into 55 tokens paid 1.26% of the deposits in costs before and 0.69% after, `test/scenarios/month.test.ts`).
 

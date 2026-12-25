@@ -267,3 +267,103 @@ describe("months of deposits into 55 to 60 tokens on three lanes", () => {
     console.info(`fewer-larger any basket: longest without a buy ${days} days, ${turns.toFixed(2)} of its own turn; most owed ${owed.toFixed(2)} buys`);
   });
 });
+
+// With a catch-up speed there is no ledger: the holdings are the memory, and the heavy tokens of a pot that makes one buy worth making
+// would take it every time. So the count of ADR 0024 is for catch-up off only; with catch-up "auto" counts as ADR 0016 has it.
+describe("with a catch-up speed the count is ADR 0016's", () => {
+  /** Daily batches into one lane; `drift` moves each token's price a little every day. */
+  function year(o: { weights: number[]; catchUpBps: number; worth: boolean; usd: number; feeUsd: number; days?: number; drift?: () => number }) {
+    const list = items(o.weights);
+    const min = minBuyUsd(o.feeUsd, LIMIT_PCT);
+    const held = new Map<string, number>();
+    const boughtOn = new Map<string, number>();
+    let owed = new Map<string, number>();
+    const picks: string[] = [];
+    for (let d = 0; d < (o.days ?? 365); d++) {
+      if (o.drift) for (const [t, usd] of held) held.set(t, usd * o.drift());
+      const i: SplitInput = {
+        items: list,
+        catchUpBps: o.catchUpBps,
+        holdingsUsd: o.catchUpBps > 0 ? held : null,
+        batchUsd: o.usd,
+        maxAssets: "auto",
+        minLegUsd: min,
+        owedUsd: o.catchUpBps > 0 ? undefined : owed,
+        ...(o.worth ? { worth: { minLegUsd: min * QUARTER } } : {}),
+      };
+      const legs = splitBatch(i);
+      picks.push(legs.map((l) => `${l.token}:${l.shareBps}`).join());
+      for (const l of legs) {
+        held.set(l.token, (held.get(l.token) ?? 0) + (l.shareBps / 10_000) * o.usd);
+        boughtOn.set(l.token, d);
+      }
+      if (o.catchUpBps === 0) owed = owedAfter(i, legs, owed);
+    }
+    const total = [...held.values()].reduce((a, b) => a + b, 0);
+    return { picks, share: (t: string) => (held.get(t) ?? 0) / total, never: list.filter((x) => !boughtOn.has(x.token)).map((x) => x.token), owed };
+  }
+  const ETH = 0.0288;
+
+  it.each([1_000, 3_000, 10_000])("80% / 20%, 10 dollars a batch on Ethereum, catch-up %i: the light token holds its weight after a year", (catchUpBps) => {
+    const now = year({ weights: [8_000, 2_000], catchUpBps, worth: true, usd: 10, feeUsd: ETH });
+    expect(now.share("T1")).toBeGreaterThan(0.19);
+    expect(now.picks).toEqual(year({ weights: [8_000, 2_000], catchUpBps, worth: false, usd: 10, feeUsd: ETH }).picks);
+  });
+
+  it("any weights down to 1%, any catch-up speed, any deposit, prices that move: the batches are those of ADR 0016", () => {
+    let checked = 0;
+    let thin = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const r = rng(seed * 104_729);
+      const n = 2 + Math.floor(r() * 12);
+      // One token at 1%, the others anywhere up to 40 times it.
+      const raw = Array.from({ length: n - 1 }, () => 1 + r() * 39);
+      const rest = raw.reduce((a, b) => a + b, 0);
+      const weights = [100, ...raw.map((w) => Math.floor((w / rest) * 9_900))];
+      weights[1]! += 10_000 - weights.reduce((a, b) => a + b, 0);
+      const catchUpBps = [3_000, 10_000, 1_000, 100 + Math.floor(r() * 9_900)][seed % 4]!;
+      const usd = [2, 5, 10, 25, 50, 100][Math.floor(r() * 6)]!;
+      const feeUsd = LANES[seed % 3]!.feeUsd;
+      const moves = () => {
+        const p = rng(seed * 31);
+        return () => 1 + (p() - 0.5) * 0.08;
+      };
+      const what = `seed ${seed}: ${n} tokens, catch-up ${catchUpBps}, $${usd}, fee $${feeUsd}`;
+      const now = year({ weights, catchUpBps, worth: true, usd, feeUsd, drift: moves() });
+      const was = year({ weights, catchUpBps, worth: false, usd, feeUsd, drift: moves() });
+      expect(now.picks, what).toEqual(was.picks);
+      // ADR 0016 itself, with no ledger, can leave a light token out where its share stays under the smallest buy and the catch-up is
+      // gentle: counted here, not changed here, and not made worse.
+      expect(now.never, what).toEqual(was.never);
+      if (was.never.length > 0) thin++;
+      checked++;
+    }
+    expect(checked).toBe(80);
+    console.info(`fewer-larger catch-up: in ${thin} of 80 runs ADR 0016 itself leaves a token out for a year`);
+  });
+
+  it("catch-up off, weights down to 1%: the ledger gives the 1% token its turn, and it is never owed two buys", () => {
+    let worst = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = rng(seed * 15_485_863);
+      const n = 2 + Math.floor(r() * 12);
+      const raw = Array.from({ length: n - 1 }, () => 1 + r() * 39);
+      const rest = raw.reduce((a, b) => a + b, 0);
+      const weights = [100, ...raw.map((w) => Math.floor((w / rest) * 9_900))];
+      weights[1]! += 10_000 - weights.reduce((a, b) => a + b, 0);
+      const usd = [2, 5, 10, 25, 50, 100][Math.floor(r() * 6)]!;
+      const feeUsd = LANES[seed % 3]!.feeUsd;
+      const worthUsd = minBuyUsd(feeUsd, LIMIT_PCT) * QUARTER;
+      // Long enough for the 1% token's share to add up to three buys worth making (or three pots).
+      const days = Math.max(365, Math.ceil((3 * Math.max(worthUsd, usd)) / (usd * 0.01)) + 1);
+      const what = `seed ${seed}: ${n} tokens, $${usd}, fee $${feeUsd}, ${days} days`;
+      if (usd < minBuyUsd(feeUsd, LIMIT_PCT)) continue;
+      const out = year({ weights, catchUpBps: 0, worth: true, usd, feeUsd, days });
+      expect(out.never, what).toEqual([]);
+      const most = Math.max(...out.owed.values()) / Math.max(worthUsd, usd);
+      expect(most, what).toBeLessThan(2);
+      worst = Math.max(worst, most);
+    }
+    console.info(`fewer-larger weights down to 1%: most owed ${worst.toFixed(2)} buys`);
+  });
+});

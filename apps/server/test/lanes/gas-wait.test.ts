@@ -6,6 +6,7 @@ import { type GasSample, MAX_GAS_SAMPLES } from "../../src/engine/gas-history.ts
 import { beforeMarketCloses } from "../../src/engine/gas-wait.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
+import { settleUnspent } from "../../src/engine/settlement.ts";
 import { approveLanes, FakeRelay } from "./funder-rig.ts";
 import { bootLanes, depositOf, deriveWallet, makeBasket, makeStrategy, seedToken, stable, stubLaneChains, withSeed, type LaneRig } from "./rig.ts";
 
@@ -306,6 +307,115 @@ describe("with a threshold and a clock", () => {
     expect(buys("ethereum")).toHaveLength(2);
     // The next run is the next day's, as the schedule has it: the wait moved this buy, not the clock.
     expect(Date.parse((await rig.call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state.nextRunAt!)).toBe(due + 24 * H);
+  });
+});
+
+describe("an interval schedule keeps its own times", () => {
+  it("daily at 09:00: bought 12 hours late at most, and the next run is 09:00 the next day, once", async () => {
+    await world({ gasWaitHours: 12, schedule: { mode: "interval", every: "day", atUtc: "09:00", weekday: 1 } });
+    gas(0.5);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    const due = Date.parse((await state("ethereum")).potWait!.at!);
+    expect(new Date(due).toISOString().slice(11, 16)).toBe("09:00");
+    vi.useFakeTimers({ now: due + 60_000, toFake: ["Date"] });
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect((await state("ethereum")).potWait).toMatchObject({ code: "gas", at: new Date(due + 60_000 + 12 * H).toISOString() });
+    vi.setSystemTime(due + 60_000 + 12 * H);
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(2);
+    const next = async () => Date.parse((await rig.call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state.nextRunAt!);
+    expect(await next()).toBe(due + 24 * H);
+    // Money that comes after the late buy waits for that run: no second buy today, none skipped tomorrow.
+    credit("ethereum", 50);
+    gas(0.1);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(2);
+    expect((await state("ethereum")).potWait).toMatchObject({ code: "nextBuy", at: new Date(due + 24 * H).toISOString() });
+    vi.setSystemTime(due + 24 * H + 60_000);
+    gas(0.1);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(4);
+    expect(await next()).toBe(due + 48 * H);
+  });
+
+  it("hourly: the runs that fall inside a wait are one buy, and the hour after it is bought on its minute", async () => {
+    await world({ gasWaitHours: 12, schedule: { mode: "interval", every: "hour", atUtc: "00:05", weekday: 1 } });
+    gas(0.5);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    const due = Date.parse((await state("ethereum")).potWait!.at!);
+    vi.useFakeTimers({ now: due + 60_000, toFake: ["Date"] });
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect((await state("ethereum")).potWait).toMatchObject({ code: "gas" });
+    // Three hours and a half on the fee is at the median: one batch for the four runs that were due.
+    vi.setSystemTime(due + 3.5 * H);
+    credit("ethereum", 30);
+    gas(0.1);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(2);
+    expect(Date.parse((await rig.call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state.nextRunAt!)).toBe(due + 4 * H);
+  });
+});
+
+describe("money waits once", () => {
+  beforeEach(() => world({ gasWaitHours: 12 }));
+
+  it("money that waited its 12 hours and came back from a refused buy is not held for 12 hours more", async () => {
+    gas(0.5);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    const { since } = store().getKv<{ since: number }>(waitKey())!;
+    vi.useFakeTimers({ now: since + 12 * H, toFake: ["Date"] });
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(2);
+    // The fee is still dear: one buy is refused and its money goes back to the pot, kept for its token.
+    const refused = buys("ethereum")[0]!;
+    store().transaction(() => settleUnspent(store(), store().transitionExecution(refused.id, ["pending"], { status: "failed" })!, "fee_limit"));
+    vi.setSystemTime(since + 12 * H + 5 * 60_000);
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect((await state("ethereum")).potWait?.code).not.toBe("gas");
+    expect(buys("ethereum")).toHaveLength(3);
+  });
+
+  it("given back to the whole pot (policy redistribute) it is not held again either; new money beside it is", async () => {
+    store().db.prepare("UPDATE strategies SET config = json_set(config, '$.unavailableFunds', 'redistribute') WHERE id = ?").run(s.id);
+    gas(0.1);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(2);
+    const refused = buys("ethereum")[0]!;
+    store().transaction(() => settleUnspent(store(), store().transitionExecution(refused.id, ["pending"], { status: "failed" })!, "slippage"));
+    gas(0.5);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(4);
+
+    const again = buys("ethereum").find((e) => e.status === "pending")!;
+    store().transaction(() => settleUnspent(store(), store().transitionExecution(again.id, ["pending"], { status: "failed" })!, "slippage"));
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(4);
+    expect((await state("ethereum")).potWait).toMatchObject({ code: "gas" });
+  });
+
+  it("a wait whose pot left without a batch (withdrawn) is not the next deposit's: that one waits its own 12 hours", async () => {
+    gas(0.5);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    expect((await state("ethereum")).potWait?.code).toBe("gas");
+    store().db.prepare("DELETE FROM credits WHERE strategy_id = ?").run(s.id);
+    const later = Date.now() + 72 * H;
+    vi.useFakeTimers({ now: later, toFake: ["Date"] });
+    gas(0.5);
+    credit("ethereum", 50);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toEqual([]);
+    expect((await state("ethereum")).potWait).toMatchObject({ code: "gas", at: new Date(later + 12 * H).toISOString() });
   });
 });
 

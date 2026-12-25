@@ -11052,7 +11052,7 @@
      },
      "maxAssetsPerBuy": {
       "default": 1,
-      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as are worth making (a buy whose network fee is at most a quarter of maxFeePct; a pot that pays for none of those buys one token), or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
+      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as are worth making (with catchUpBps 0: a buy whose network fee is at most a quarter of maxFeePct, and a pot that pays for none of those buys one token; with a catch-up speed: every buy within maxFeePct), or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
       "anyOf": [
        {
         "type": "integer",
@@ -11652,7 +11652,7 @@
       "maximum": 10000
      },
      "maxAssetsPerBuy": {
-      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as are worth making (a buy whose network fee is at most a quarter of maxFeePct; a pot that pays for none of those buys one token), or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
+      "description": "At most this many different tokens per batch (1-60, default 1), \"auto\": as many as are worth making (with catchUpBps 0: a buy whose network fee is at most a quarter of maxFeePct, and a pot that pays for none of those buys one token; with a catch-up speed: every buy within maxFeePct), or \"all\": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or \"auto\" a leg below it is dropped and its share goes to the others; with \"all\" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.",
       "anyOf": [
        {
         "type": "integer",

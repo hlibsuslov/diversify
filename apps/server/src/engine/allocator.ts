@@ -176,7 +176,8 @@ function dropSmall(raw: Scored[], batch: number, min: number, needs: SplitInput[
  */
 function legsWorth(raw: Scored[], batch: number, min: number, input: SplitInput): Scored[] {
   const usual = dropSmall(raw, batch, min, input.needs);
-  if (!input.worth || usual.length <= 1) return usual;
+  // With a catch-up speed there is no ledger of what a token is owed: a light token left out would be left out again, for ever.
+  if (!input.worth || input.catchUpBps > 0 || usual.length <= 1) return usual;
   const worth = dropSmall(raw, batch, Math.max(min, input.worth.minLegUsd), input.worth.needs ?? input.needs);
   return worth.length > 0 ? worth : usual.slice(0, 1);
 }
