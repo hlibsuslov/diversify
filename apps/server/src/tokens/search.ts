@@ -31,9 +31,12 @@ const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
  * A token of an issuer the owner picks by name (OWNER_PICKED_STOCK_PROVIDERS) is never in it, whatever CoinGecko ranks it: SpaceX by
  * Backpack was 802nd on 2026-12-25. Never NULL, so `NOT` of it is exactly everything else (TokenQuery.untrusted).
  */
+/** OWNER_PICKED_COINGECKO_ID in SQL: a row ranked before the rank sync knew the issuer (store.setTokenRanks) keeps its rank until the next one. */
+const NOT_OWNER_PICKED_ID = "COALESCE(coingecko_id, '') NOT LIKE '%-backpack-securities'";
+
 export function trustedCondition(): SqlPart {
   return {
-    sql: `COALESCE((mcap_rank <= ? AND COALESCE(json_extract(stock, '$.provider'), '') NOT IN (${marks(OWNER_PICKED_STOCK_PROVIDERS.length)})) OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN (${marks(TRUSTED_STOCK_PROVIDERS.length)}) AND COALESCE(json_extract(stock, '$.halted'), 0) = 0), 0)`,
+    sql: `COALESCE((mcap_rank <= ? AND COALESCE(json_extract(stock, '$.provider'), '') NOT IN (${marks(OWNER_PICKED_STOCK_PROVIDERS.length)}) AND ${NOT_OWNER_PICKED_ID}) OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN (${marks(TRUSTED_STOCK_PROVIDERS.length)}) AND COALESCE(json_extract(stock, '$.halted'), 0) = 0), 0)`,
     args: [TRUSTED_RANK_MAX, ...OWNER_PICKED_STOCK_PROVIDERS, ...TRUSTED_STOCK_PROVIDERS],
   };
 }
@@ -169,7 +172,7 @@ export function trustTierSql(): SqlPart {
     sql: `CASE
       WHEN (chain || ':' || address) IN (${marks(refused.length)}) THEN ${TrustTier.unverified}
       WHEN (asset_class = 'stock' AND json_extract(stock, '$.provider') IS NOT NULL AND COALESCE(json_extract(stock, '$.halted'), 0) = 0)
-        OR mcap_rank IS NOT NULL OR coingecko_id IS NOT NULL OR (chain || ':' || address) IN (${marks(pinned.length)}) THEN ${TrustTier.vouched}
+        OR ((mcap_rank IS NOT NULL OR coingecko_id IS NOT NULL) AND ${NOT_OWNER_PICKED_ID}) OR (chain || ':' || address) IN (${marks(pinned.length)}) THEN ${TrustTier.vouched}
       WHEN verified = 1 OR favorite = 1 THEN ${TrustTier.listed}
       ELSE ${TrustTier.unverified}
     END`,

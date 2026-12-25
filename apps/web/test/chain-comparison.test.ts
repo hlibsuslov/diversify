@@ -12,6 +12,7 @@ import {
   stateText,
 } from "../src/components/common/chain-comparison-model.ts";
 import { placementLine } from "../src/features/baskets/row-placement.tsx";
+import { homeOption } from "../src/features/baskets/same-company.tsx";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -80,6 +81,16 @@ describe("state", () => {
 
   it("an option not measured leaves it to its liquidity chip", () => {
     expect(stateText(option({ state: "unmeasured", eligible: null, why: { code: "not_measured", usd: null, pct: null, text: "" } }), best, t, 100)).toBeNull();
+  });
+});
+
+describe("same company on your chain", () => {
+  const placed = (options: PlacementOption[]) => ({ kind: "stock", options }) as Placement;
+  it("offers the first passing option the engine may choose, never an issuer the owner picks (ADR 0027)", () => {
+    const backpack = option({ chain: "solana", symbol: "DKNG", issuer: "backpack", ownerPicked: true });
+    const ondo = option({ chain: "solana", symbol: "DKNGon", address: addr(7) });
+    expect(homeOption(placed([backpack]), "solana")).toBeUndefined();
+    expect(homeOption(placed([backpack, ondo]), "solana")?.symbol).toBe("DKNGon");
   });
 });
 

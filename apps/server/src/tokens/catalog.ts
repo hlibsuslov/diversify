@@ -27,6 +27,7 @@ import {
   type Witness,
   witnessesOf,
   readableTokenName,
+  OWNER_PICKED_COINGECKO_ID,
 } from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
@@ -604,7 +605,8 @@ export class TokenCatalog {
         return 0;
       }
       const wanted = top.filter((r) => r.address !== NATIVE && chains.includes(r.chain));
-      const added = await this.addMissingRanked(wanted);
+      // A contract of an issuer the owner picks is the stock sync's to add, once the mint proves itself (ADR 0027).
+      const added = await this.addMissingRanked(wanted.filter((r) => !OWNER_PICKED_COINGECKO_ID.test(r.coingeckoId)));
       const ranked = this.store.setTokenRanks(wanted);
       if (quotes.size > 0) {
         this.store.setAssetQuotes(quotes);

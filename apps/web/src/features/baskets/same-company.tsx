@@ -7,10 +7,10 @@ import { usePlacement } from "@/hooks/use-tokens";
 import { chainName } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 
-/** The first option on `home` that passes every rule, for a share or fund; undefined otherwise, or while any of that isn't known. */
+/** The first option on `home` that passes every rule and the engine may choose (ADR 0027), for a share or fund; undefined otherwise, or while any of that isn't known. */
 export function homeOption(placement: Placement | undefined, home: ChainKey): PlacementOption | undefined {
   if (!placement || (placement.kind !== "stock" && placement.kind !== "etf")) return undefined;
-  return placement.options.find((o) => o.chain === home && o.eligible === true);
+  return placement.options.find((o) => o.chain === home && o.eligible === true && !o.ownerPicked);
 }
 
 /**

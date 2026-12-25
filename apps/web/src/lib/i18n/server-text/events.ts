@@ -790,11 +790,6 @@ export const EVENTS: ServerTextTable = [
     "Для {ticker} є лише токени емітента, якого застосунок сам не обирає",
     "{ticker} has only tokens of an issuer the engine never chooses for you",
   ],
-  [
-    "Backpack Securities is not a trusted issuer here: its terms were not read, and one key can freeze, pause, move or burn the token",
-    "Backpack Securities тут не належить до довірених емітентів: його умови не прочитано, а один ключ може заморозити, призупинити, переказати чи спалити токен",
-    "Backpack Securities is not a trusted issuer here: its terms were not read, and one key can freeze, pause, move or burn the token",
-  ],
   ["not a token mint", "за цією адресою немає токена", "no token at this address"],
   ["its freeze authority is not the issuer's key", "заморожувати його може не ключ емітента", "the key that can freeze it is not the issuer's"],
   ["another key controls it", "ним керує сторонній ключ", "a key that is not the issuer's controls it"],

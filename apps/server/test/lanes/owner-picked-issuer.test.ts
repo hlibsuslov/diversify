@@ -168,7 +168,7 @@ describe("on a server", () => {
     expect(page.rows.find((r) => r.ticker === "DKNG")?.best).toBeNull();
   });
 
-  it("a basket keeps its token and its fallbacks when the new issuer appears; the new token is only offered, with what is not known about it", async () => {
+  it("a basket keeps its token and its fallbacks when the new issuer appears; the new token is not suggested", async () => {
     seed(MUX, "MUx", "xstocks", "MU", 0.3);
     seed(MUON, "MUon", "ondo", "MU", 0.4);
     const saved = (
@@ -186,8 +186,7 @@ describe("on a server", () => {
     expect(await read()).toEqual(before);
     const offered = (await server.inject({ method: "GET", url: `/api/baskets/${saved.id}/alternatives` })).json() as BasketAlternatives;
     expect(offered.items[0]).toMatchObject({ token: MUX, listed: [MUON] });
-    expect(offered.items[0]!.suggestions).toMatchObject([
-      { token: MU, provider: "backpack", note: expect.stringMatching(/not a trusted issuer.*freeze, pause, move or burn/) },
-    ]);
+    // Not even suggested (ADR 0027, point 5): the owner adds it by its own search.
+    expect(offered.items[0]!.suggestions).toEqual([]);
   });
 });

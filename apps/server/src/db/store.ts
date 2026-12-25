@@ -51,6 +51,7 @@ import {
   redactSecrets,
   sameShare,
   shareTicker,
+  OWNER_PICKED_COINGECKO_ID,
 } from "@diversify/shared";
 import type { FeeLevel, SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
@@ -407,6 +408,7 @@ export class Store {
    * Replaces the market-cap ranking: every old rank is cleared first (a token that dropped out loses
    * it), then each listed token that exists in the catalog gets its rank, CoinGecko id, the "top1000"
    * tag and verified. Unknown addresses are ignored: a rank only ever lands on the exact contract given.
+   * A token of an issuer the owner picks (ADR 0027) gets its id and nothing else: it is no coin, so no reader finds it ranked.
    * Returns how many tokens are ranked afterwards.
    */
   setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
@@ -422,10 +424,15 @@ export class Store {
       }
       const find = this.db.prepare("SELECT sources, tags FROM tokens WHERE chain = ? AND address = ?");
       const mark = this.db.prepare("UPDATE tokens SET mcap_rank = ?, coingecko_id = ?, verified = 1, sources = ?, tags = ? WHERE chain = ? AND address = ?");
+      const known = this.db.prepare("UPDATE tokens SET coingecko_id = ? WHERE chain = ? AND address = ?");
       let ranked = 0;
       for (const r of ranks) {
         const row = find.get(r.chain, r.address) as Row | undefined;
         if (!row) continue;
+        if (OWNER_PICKED_COINGECKO_ID.test(r.coingeckoId)) {
+          known.run(r.coingeckoId, r.chain, r.address);
+          continue;
+        }
         const sources = new Set([...json<string[]>(row.sources, []), "coingecko"]);
         const tags = new Set([...json<string[]>(row.tags, []), TOP_TAG]);
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
@@ -518,7 +525,7 @@ export class Store {
     // Grouped, the order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows,
     // market data and all, was most of a search's time.
     const columns = grouped
-      ? `chain, address, symbol, liquidity_usd, mcap_rank, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
+      ? `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
       : "*";
     // Materialized: a flattened subquery would work out each tier again wherever the order and the filters name it.
     const scored = {
