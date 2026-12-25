@@ -11,13 +11,13 @@ import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bri
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
-import { groupWaits } from "../../src/engine/lane-waits.ts";
+import { gateOf, groupWaits } from "../../src/engine/lane-waits.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { stuckOperations } from "../../src/engine/stuck.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
-import { depositOf } from "./rig.ts";
+import { depositOf, stable } from "./rig.ts";
 
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 const FILL = `0x${"f1".repeat(32)}`;
@@ -437,6 +437,98 @@ describe("a lane whose transfers Relay keeps refunding", () => {
     expect((await step(id)).state).toBe("SETTLED");
     expect(store().listEvents({ type: "lanes.refund_short", limit: 5 })).toHaveLength(0);
   });
+});
+
+describe("two transfers from one wallet", () => {
+  /** A deposit in each coin on the Ethereum wallet: two groups owed to BNB Smart Chain, started in one round. */
+  async function startedTwo(): Promise<[string, string]> {
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(40)));
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", "USDT"), usd(50)));
+    const started = (await funder.tick()).flatMap((r) => (r.outcome === "started" ? [r.opId] : []));
+    expect(started).toHaveLength(2);
+    return started as [string, string];
+  }
+  const unmined = () => eth.signed.filter((s) => !eth.statuses.has(s.signed.hash));
+  const HELD = /^Waiting: the approve of another transfer from this wallet is not mined yet$/;
+
+  it("never have two transactions in flight: the second signs only once the first one's is mined", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    expect((await step(b)).note).toMatch(HELD);
+    expect(op(b)).toMatchObject({ state: "APPROVED", sourceTxs: [] });
+    for (let turn = 0; turn < 30 && !(op(a).state === "BRIDGE_PENDING" && op(b).state === "BRIDGE_PENDING"); turn++) {
+      await step(a);
+      await step(b);
+      expect(unmined().length).toBeLessThanOrEqual(1);
+      if (turn % 2) for (const s of unmined()) eth.confirm(s.signed.hash);
+    }
+    expect([op(a).state, op(b).state]).toEqual(["BRIDGE_PENDING", "BRIDGE_PENDING"]);
+    expect(eth.labels().sort()).toEqual(["approve", "approve", "deposit", "deposit"]);
+  });
+
+  it("waits the same after a restart: what holds the wallet is read from the stored transactions", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    engine = makeEngine();
+    expect((await step(b)).note).toMatch(HELD);
+    expect(eth.signed).toHaveLength(1);
+    eth.confirm(eth.last().hash);
+    await step(a);
+    if (unmined().length === 0) await step(b);
+    expect(unmined()).toHaveLength(1);
+  });
+
+  it("a transaction stuck for half an hour holds the wallet: the other transfer waits, ends unsigned, and no new one is started until it is mined", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    await step(b);
+    const asked = relay.asked.length;
+    // Inside the first minute the funder still starts: the transaction is about to be mined, and the new transfer signs right after it.
+    clock.now += 59_000;
+    expect(gateNote()).toBeNull();
+    clock.now += 31 * 60_000;
+    expect((await step(a)).note).toMatch(/^The approve is not mined after 30 minutes/);
+    // Its quote is long stale: nothing was signed for it, so it ends and its money is owed again.
+    expect(await step(b)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/^Not started in time \(Waiting: the approve of another transfer/) });
+    expect(eth.signed).toHaveLength(1);
+    for (let round = 0; round < 3; round++) {
+      expect(await funder.tick()).toMatchObject([
+        { outcome: "waiting", reason: expect.stringMatching(/^Waits for the approve of an earlier transfer from this wallet to be mined/) },
+      ]);
+      clock.now += 30_000;
+    }
+    expect(relay.asked).toHaveLength(asked);
+    expect(gateNote()).toMatchObject({ code: "other" });
+    // Mined at last: the wallet is free, and the money that waited moves.
+    eth.confirm(eth.last().hash);
+    await step(a);
+    await step(a);
+    expect(op(a).state).toBe("FAILED"); // its own quote grew old meanwhile; only the approval was mined
+    expect((await funder.tick()).map((r) => r.outcome)).toEqual(["started", "started"]);
+  });
+
+  it("does not hold a wallet whose transactions carry no nonce (Solana): both sign side by side", async () => {
+    const driver = eth.driver.bind(eth);
+    eth.driver = () => {
+      const d = driver();
+      return { ...d, sign: async (...args: Parameters<ChainDriver["sign"]>) => ({ ...(await d.sign(...args)), validity: { lastValidHeight: "1" } }) };
+    };
+    engine = makeEngine();
+    const [a, b] = await startedTwo();
+    await step(a);
+    await step(b);
+    expect(unmined()).toHaveLength(2);
+    clock.now += 31 * 60_000;
+    expect(gateNote()).toBeNull();
+  });
+
+  /** Why the funder would not start a group of the Ethereum wallet right now, if the wallet's nonce is what holds it. */
+  function gateNote(): { code: string } | null {
+    const s = store().getStrategy(w.strategy.id)!;
+    const group = { key: "probe", walletId: w.eth.id, asset: ethUsdc(), toChain: "bsc" as const, simulated: false, credits: [], amount: usd(20) };
+    const gate = gateOf({ store: store(), chains: w.rig.app.chains, config, vault }, s, store().lanesOf(s), group, null, clock.now);
+    return gate.open || !/earlier transfer from this wallet/.test(gate.note.reason) ? null : gate.note.wait;
+  }
 });
 
 describe("a refund Relay's order names on the destination chain", () => {

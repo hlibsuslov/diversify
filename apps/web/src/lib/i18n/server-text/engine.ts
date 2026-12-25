@@ -847,6 +847,16 @@ export const ENGINE: ServerTextTable = [
     "Waiting: the source wallet has another transaction under way",
   ],
   [
+    "Waiting: the {_} of another transfer from this wallet is not mined yet",
+    "Чекаємо: попередній переказ із цього гаманця ще не підтверджено в мережі",
+    "Waiting: an earlier transfer from this wallet is not confirmed on the network yet",
+  ],
+  [
+    "Waits for the {_} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it",
+    "Чекаємо, доки мережа підтвердить попередній переказ із цього гаманця: до того з нього нічого не надсилається",
+    "Waits until an earlier transfer from this wallet is confirmed: nothing else is sent from the wallet before that",
+  ],
+  [
     "Waiting: another transaction of the destination wallet is in flight",
     "Чекаємо: гаманець-отримувач виконує іншу транзакцію",
     "Waiting: the destination wallet has another transaction under way",

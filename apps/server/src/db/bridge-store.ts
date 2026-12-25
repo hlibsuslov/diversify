@@ -309,6 +309,22 @@ export function bridgeHeldWallets(store: Store): Set<string> {
   return held;
 }
 
+/**
+ * Another operation's transaction that holds this wallet's nonce: signed or sent, not known to be mined, by an operation under way.
+ * A transaction signed meanwhile would take the number the node reports, and a node that doesn't hold the first one (a balanced public
+ * endpoint) reports the same one: one of the two is then dropped. A transaction without a nonce (Solana's) holds nothing. One that
+ * waits for the owner (RECOVERY_REQUIRED) doesn't either, as for the executor (bridgeHeldWallets): it would hold the wallet until they come.
+ */
+export function nonceHolder(store: Store, walletId: string, exceptOpId: string | null): { opId: string; tx: BridgeTxRecord } | null {
+  for (const op of listBridgeOps(store, { states: ["SOURCE_SUBMITTED", "BRIDGE_PENDING"] })) {
+    if (op.id === exceptOpId) continue;
+    const txs = [...(op.sourceWalletId === walletId ? op.sourceTxs : []), ...(op.destWalletId === walletId ? op.destTxs : [])];
+    const tx = txs.find((t) => inFlight(t) && t.signed.validity.nonce !== undefined);
+    if (tx) return { opId: op.id, tx };
+  }
+  return null;
+}
+
 /** What a step may write without another step's decision being any less true: where the operation stands in its waiting. */
 const PROGRESS = new Set(["note", "error", "attempts", "nextCheckAt", "updatedAt"]);
 const factsOf = (op: BridgeOpRow): string => JSON.stringify(op, (key, value: unknown) => (PROGRESS.has(key) ? undefined : value));

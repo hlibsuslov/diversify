@@ -15,7 +15,7 @@ import {
 } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
-import { failedMovesInARow, policyHashOf } from "../db/bridge-store.ts";
+import { failedMovesInARow, nonceHolder, policyHashOf } from "../db/bridge-store.ts";
 import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Vault } from "../vault/vault.ts";
@@ -267,6 +267,29 @@ function failurePause(store: Store, strategyId: string, g: Group, nowMs: number)
   return { reason, wait: waitRecord("provider", { at: new Date(again).toISOString() }) };
 }
 
+/**
+ * A transaction this long in flight may stay there (network fees rose above what it may pay, engine/bridge.ts waitForTx), and nothing
+ * else of the wallet is signed before it is mined. Younger than this it is about to be mined, and a transfer started now signs right after it.
+ */
+export const NONCE_HELD_AFTER_MS = 60_000;
+
+/**
+ * Why nothing new starts from this wallet: an earlier transfer's transaction holds its nonce and is not mined. Started all the same,
+ * the transfer would wait unsigned until its quote grew old, end, and be started again, for as long as the first one is stuck.
+ */
+function nonceHeld(store: Store, g: Group, nowMs: number): WaitNote | null {
+  const held = nonceHolder(store, g.walletId, null);
+  if (!held || (held.tx.sentAt !== undefined && nowMs - held.tx.sentAt < NONCE_HELD_AFTER_MS)) return null;
+  return {
+    reason: `Waits for the ${held.tx.label} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it`,
+    wait: waitRecord("other"),
+  };
+}
+
+/** Why a live transfer of this group would not start yet though its sum is enough: the wallet's nonce is held, or the lane keeps failing. */
+const startPause = (store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null =>
+  nonceHeld(store, g, nowMs) ?? failurePause(store, strategyId, g, nowMs);
+
 export type Gate =
   | { open: false; blocked: boolean; note: WaitNote }
   | {
@@ -337,7 +360,7 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
     const w = plan.waits[0];
     return waits({ reason: w?.reason ?? "No route this engine can run", wait: w?.wait ?? waitRecord("noRoute", { haveUsd: usd }) });
   }
-  const pause = paper ? null : failurePause(store, s.id, g, nowMs);
+  const pause = paper ? null : startPause(store, s.id, g, nowMs);
   if (pause) return waits({ ...pause, wait: { ...pause.wait, haveUsd: usd } });
   const cap = paper ? null : laneCapWait(store, cc, usd, nowMs);
   if (cap) return waits(cap);

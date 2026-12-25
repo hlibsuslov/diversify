@@ -16,6 +16,7 @@ import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/typ
 import type { Config } from "../config.ts";
 import {
   moveRetry,
+  nonceHolder,
   bridgeHeldWallets,
   dueBridgeOps,
   getBridgeOp,
@@ -74,6 +75,8 @@ const TRACK_MS = 5_000;
 const QUICK_MS = 2_000;
 const QUICK_FOR_MS = 60_000;
 const REBROADCAST_MS = 15_000;
+/** A transfer that waits for another one's transaction to be mined before it signs looks again this often (a block on BNB Smart Chain is under a second, on Ethereum 12 s). */
+const NONCE_WAIT_MS = 3_000;
 /** A sent transaction with a nonce that is still not mined after this long is told to the owner: it may wait for ever (stuckNote). */
 const STUCK_AFTER_MS = 30 * 60_000;
 const EXPIRY_CHECKS = 3;
@@ -651,6 +654,9 @@ export class BridgeEngine {
     const driver = this.deps.chains.get(op.sourceChain);
     const done = await this.deps.executor.exclusive(op.sourceWalletId, async () => {
       if (this.deps.executor.inFlight(op.sourceWalletId)) return this.wait(op, "Waiting: another transaction of the source wallet is in flight", 10_000);
+      // One transaction with a nonce at a time per wallet, over every bridge operation: the executor's turn knows only its own.
+      const held = nonceHolder(this.store, op.sourceWalletId, op.id);
+      if (held) return this.wait(op, `Waiting: the ${held.tx.label} of another transfer from this wallet is not mined yet`, NONCE_WAIT_MS);
       if (!(await hasMoveGas(driver, w.source)))
         return this.wait(op, `Waiting for ${CHAINS[op.sourceChain].nativeSymbol} on the source wallet to pay network fees`, 60_000);
       const tx = await this.adapterOf(op).nextSourceTx(op, w);
