@@ -13,21 +13,18 @@ test("first run: setup code, master password, recovery phrase, then Home", async
   await test.step("sign in with the setup code", async () => {
     await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle") })).toBeVisible();
     const code = page.getByRole("textbox", { name: t("auth.signIn.setupCode") });
-    const next = page.getByRole("button", { name: t("common.continue") });
     // Something that cannot be a code is caught here, before the wallet is asked to sign.
     await code.fill("1A2B");
-    await next.click();
+    await page.keyboard.press("Enter");
     await expect(page.getByText(t("auth.signIn.setupCodeLooksOff"))).toBeVisible();
     await expect(code).toBeFocused();
-    // A code the server refuses leads back to its field.
+    // A whole code goes on by itself; one the server refuses leads back to its field.
     consoleGuard.allow(/401/);
     await code.fill("0000-0000-0000");
-    await next.click();
     await page.getByRole("button", { name: MOCK_WALLET.name }).click();
     await expect(page.getByText(t("auth.walletErrors.wrongCode"))).toBeVisible();
     await expect(code).toBeFocused();
     await code.fill("1a2b 3c4d 5e6f");
-    await next.click();
     await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
     await page.getByRole("button", { name: MOCK_WALLET.name }).click();
   });
@@ -103,7 +100,9 @@ test("first run: the link from the server log fills in the code and leaves the a
   await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   await page.getByRole("button", { name: t("auth.signIn.changeCode") }).click();
-  await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B-3C4D-5E6F");
+  await expect(page.getByRole("textbox", { name: t("auth.signIn.setupCode") })).toHaveValue("1A2B3C4D5E6F");
+  await page.getByRole("button", { name: t("common.continue") }).click();
+  await expect(page.getByRole("heading", { name: t("auth.signIn.ownerTitle") })).toBeVisible();
 });
 
 test("Home: a destination is optional, so its step can be taken off the list for good", async ({ page }) => {

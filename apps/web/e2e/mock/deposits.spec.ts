@@ -4,8 +4,8 @@ import { t, tPlural } from "../support/i18n.ts";
 const estimate = (seconds: string) => t("settings.advancedForm.estimate", { time: seconds });
 
 // The mock keeps its state in the page: move between pages through the app, never reload.
-test("advanced: confirmations show a predicted wait, a wrong value is refused, and the saved values stay", async ({ page }) => {
-  await page.goto("/settings/advanced");
+test("deposits: confirmations show a predicted wait, a wrong value is refused, and the saved values stay", async ({ page }) => {
+  await page.goto("/settings/deposits");
   const confirmations = page.locator("#confirmations");
   const deposits = page.getByRole("region", { name: t("settings.form.depositsTitle") });
   const bar = page.getByRole("region", { name: t("settings.form.unsaved") });
@@ -94,17 +94,17 @@ test("advanced: confirmations show a predicted wait, a wrong value is refused, a
 
   await test.step("the saved values come back after leaving the page", async () => {
     const nav = page.getByRole("navigation", { name: t("settings.nav.label") });
-    await nav.getByRole("link", { name: t("settings.nav.general") }).click();
-    await expect(page).toHaveURL(/\/settings$/);
-    await nav.getByRole("link", { name: t("settings.nav.advanced") }).click();
+    await nav.getByRole("link", { name: t("settings.shell.pages.trading") }).click();
+    await expect(page).toHaveURL(/\/settings\/trading$/);
+    await nav.getByRole("link", { name: t("settings.shell.pages.deposits") }).click();
     await expect(eth).toHaveValue("4");
     await expect(age).toHaveValue("1");
     await expect(unit).toHaveText(t("settings.advancedForm.unitNames.day"));
   });
 });
 
-test("advanced: Solana's level keeps the saved number when it already means that level", async ({ page }) => {
-  await page.goto("/settings/advanced");
+test("deposits: Solana's level keeps the saved number when it already means that level", async ({ page }) => {
+  await page.goto("/settings/deposits");
   const solana = page.getByRole("radiogroup", { name: t("settings.advancedForm.levelFor", { chain: "Solana" }), exact: true });
   const bar = page.getByRole("region", { name: t("settings.form.unsaved") });
   await solana.getByRole("radio", { name: t("settings.advancedForm.levelFinalized") }).click();
@@ -116,8 +116,8 @@ test("advanced: Solana's level keeps the saved number when it already means that
   await expect(bar).toBeHidden();
 });
 
-test("advanced: the deposit simulation names the strategies that may react and says buys stay paper", async ({ page }) => {
-  await page.goto("/settings/advanced");
+test("deposits: the deposit simulation names the strategies that may react and says buys stay paper", async ({ page }) => {
+  await page.goto("/settings/deposits");
   const tools = page.getByRole("region", { name: new RegExp(`^${t("settings.testTools")}`) });
   await expect(tools).toContainText(t("settings.advancedForm.testBadge"));
   await tools.getByRole("button", { name: t("activity.sim.trigger") }).click();

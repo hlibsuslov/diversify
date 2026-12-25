@@ -271,7 +271,7 @@ function RailButton({
       onClick={() => onOpen(section)}
       className={cn(
         "relative flex min-h-10 w-full items-center gap-3 rounded-md ps-3 pe-1 text-start text-sm wrap-anywhere outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50",
-        current && "font-semibold text-link before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-primary",
+        current && "bg-accent font-semibold text-link hover:bg-accent",
       )}
     >
       {mark}

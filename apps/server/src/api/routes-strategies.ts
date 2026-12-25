@@ -74,7 +74,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     },
     async (req) => {
       requireAdmin(req);
-      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
+      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings › Buying; ANY_TIME_DEX until
       // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
       // default that needs a premium limit is refused without one like a named policy is.
       const { laneTransfers, shareWallet, ...given } = req.body;

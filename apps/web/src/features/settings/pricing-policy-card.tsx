@@ -15,6 +15,7 @@ import { useApplyPricingPolicy, usePricingPolicyPreview } from "@/hooks/use-mark
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { RowStatus, trackRow } from "./row-status";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-section";
 
 function PolicySelect({
@@ -156,14 +157,22 @@ export function PricingPolicyCard({ settings }: { settings: Settings }) {
     <SettingsSection id="stock-buying" icon={ChartCandlestickIcon} title={t("settings.pricing.title")} description={t("settings.pricing.desc")}>
       <SettingsGroup>
         <SettingsRow label={t("settings.pricing.defaultLabel")} htmlFor="default-policy" help={t("settings.pricing.defaultHelp")}>
-          <PolicySelect
-            id="default-policy"
-            value={current}
-            disabled={mutation.isPending}
-            className="sm:w-72"
-            onChange={(defaultPricingPolicy) => void mutation.mutateAsync({ defaultPricingPolicy }).then(() => toast.success(t("settings.pricing.saved")))}
-          />
-          <PolicyStripPreview policy={current} className="mt-3 sm:w-72" />
+          {/* The week under the choice, both as wide as the row allows: side by side the strip ran out of the card. */}
+          <div className="flex w-full min-w-0 flex-col gap-3 sm:w-72">
+            <PolicySelect
+              id="default-policy"
+              value={current}
+              disabled={mutation.isPending}
+              onChange={(defaultPricingPolicy) =>
+                void trackRow("default-policy", () => mutation.mutateAsync({ defaultPricingPolicy })).then(
+                  () => toast.success(t("settings.pricing.saved")),
+                  () => undefined,
+                )
+              }
+            />
+            <PolicyStripPreview policy={current} />
+            <RowStatus id="default-policy" />
+          </div>
         </SettingsRow>
         <SettingsRow label={t("settings.pricing.applyLabel")} help={t("settings.pricing.applyHelp")}>
           <Button variant="outline" size="lg" onClick={() => setApplying(true)}>

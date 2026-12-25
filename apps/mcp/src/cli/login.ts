@@ -141,7 +141,7 @@ export async function pairKey(o: Asking & { profile: string; scope: ApiKeyScope;
       {
         lost: [
           "The code is no longer valid. If you approved it, the key was made and the answer was lost.",
-          "Revoke it in the panel (Settings > Integrations), then run the command again for a new code.",
+          "Revoke it in the panel (Settings > Agents & API keys), then run the command again for a new code.",
         ],
         expired: "Run the command again for a new code.",
         cancelled: "Stopped waiting. Run the command again to go on.",

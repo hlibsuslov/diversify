@@ -83,15 +83,15 @@ Only what is left after these (the browser and phone chat apps, ChatGPT, the ful
 | Tor onion service | Tor on every client | nobody | - | hosted clients and wallets can't use it | medium | **no** |
 | Engine or MCP process on a VPS | rent and harden a server | the VPS host | whoever owns the VPS: keys (engine) or the key's scope (MCP) | monthly cost | large | **no** as a default: it is custody elsewhere |
 | Private network (Tailscale Serve, WireGuard) | an account or keys per device | nobody else [T] | a device on the network, then sign-in still applies | a vendor's coordination, or a VPS | docs + sidecar | later, decision 3: the panel on a phone |
-| Public MCP endpoint, TLS ending on the box (Funnel, or frp/`ssh -R` to an own VPS) | start a sidecar, add a connector | the hosted client's vendor (key and all traffic); not the relay [T] | whoever holds that key, within its bounds | Funnel is beta [T] | medium | later, decision 1: the only real answer for journey 6 |
+| Public MCP endpoint, TLS ending on the box (Funnel, or frp/`ssh -R` to an own VPS) | start a sidecar, add a connector | the hosted client's vendor (key and all traffic); not the relay [T] | whoever holds that key, within its bounds | Funnel is beta [T] | medium | **built 2026-12-24**: [ADR 0023](../adr/0023-a-public-door-for-hosted-apps.md) |
 | Public endpoint through a TLS-ending edge (Cloudflare, ngrok) | account, domain | **the edge**, plus the vendor | the edge operator, within the key | free tiers [T] | medium | later, `read` keys only, as tunnels.md says |
 | Vendor's own relay (Anthropic "MCP tunnels") | - | Anthropic | - | "available in Claude Enterprise. On Claude Platform, they're in research preview" [9] | - | not for a personal plan today |
-| OAuth 2.1 for hosted clients | sign in on a consent page | - | - | RFC 9728 metadata, a client registry: CIMD preferred, DCR deprecated [3] | large | later, only for a client that can't send a header |
+| OAuth 2.1 for hosted clients | sign in on a consent page | - | - | RFC 9728 metadata, a client registry: CIMD preferred, DCR deprecated [3] | large | **built 2026-12-24** for ChatGPT and Claude alone, without a registry (ADR 0023) |
 
 A finding that changes tunnels.md: it assumed hosted clients need OAuth. Claude's custom connectors take a fixed header: "If your MCP
 server authenticates with an API key, bearer token, or other fixed credential instead of OAuth, add it … as a request header … Claude
 stores each header value securely … and sends it on every request" [5]. MCP over HTTP here already reads `Authorization: Bearer`. So
-for Claude the only missing piece is the public path, not an authorization server. ChatGPT: not verified.
+for Claude the only missing piece is the public path, not an authorization server. ChatGPT, read later the same day: OAuth or its own tunnel, no fixed header (ADR 0023).
 
 Sources, read 2026-12-24 unless a date is given:
 

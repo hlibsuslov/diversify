@@ -125,7 +125,7 @@ export const LIQUIDITY_STATUS_TEXT: Record<LiquidityStatusKey, Entry> = {
     action: "check_connections",
     label: "Service unavailable",
     meaning: "A venue or node didn't answer. This says nothing about the token.",
-    todo: "It is tried again by itself. If it lasts, check Connections.",
+    todo: "It is tried again by itself. If it lasts, check Networks & keys.",
   },
   halted: {
     tone: "attention",

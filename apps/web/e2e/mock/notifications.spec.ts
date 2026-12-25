@@ -119,13 +119,31 @@ test("notifications: delivering — reports counted the same on both pages, a us
     await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(1);
   });
 
-  await test.step("the Integrations page shows the same count", async () => {
+  await test.step("the Overview shows the same count", async () => {
     await page
       .getByRole("navigation", { name: t("settings.nav.label") })
-      .getByRole("link", { name: t("settings.nav.integrations") })
+      .getByRole("link", { name: t("settings.shell.pages.overview") })
       .click();
-    await expect(page.getByRole("link", { name: t("settings.integrations.reportsOn", { on: 6, total: 6 }) })).toBeVisible();
+    const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.nav.notifications")}`) });
+    await expect(card).toContainText(t("settings.integrations.reportsOn", { on: 6, total: 6 }));
   });
+});
+
+test("notifications: a report switch says what happened to it in its own row, and a failed save can be tried again", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/503/);
+  await page.goto("/settings/notifications?mock=tg-active,tg-save-fails");
+  const confirmations = page.getByRole("switch", { name: t("settings.telegram.evConfirmations") });
+  const row = reports(page).getByRole("listitem").filter({ has: confirmations });
+  await confirmations.click();
+  // The switch stays where the server has it; the row says so and the error toast is still shown.
+  await expect(row).toContainText(t("settings.shell.row.failed"));
+  await expect(confirmations).not.toBeChecked();
+  await expect(page.getByText("Couldn't save the report setting")).toBeVisible();
+  await row.getByRole("button", { name: t("settings.shell.row.retry") }).click();
+  await expect(row).toContainText(t("settings.shell.row.saved"));
+  await expect(confirmations).toBeChecked();
+  // "Saved" is said for a moment, not kept as a state.
+  await expect(row).not.toContainText(t("settings.shell.row.saved"));
 });
 
 test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {

@@ -153,7 +153,7 @@
     "apps/server/src/lib/errors.ts normalizeError": 26,
     "apps/server/src/market/service.ts refreshDex": 28,
     "apps/server/src/notify/telegram-screens.ts addressLines": 31,
-    "apps/server/src/notify/telegram.ts onStream": 73,
+    "apps/server/src/notify/telegram.ts onStream": 70,
     "apps/server/src/tokens/catalog.ts stockReference": 56,
     "apps/server/src/tokens/catalog.ts this.store.transaction(() => {": 57,
     "apps/server/src/tokens/providers/dexscreener.ts fetchMarketData": 41,

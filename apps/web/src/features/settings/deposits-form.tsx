@@ -1,22 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
-import {
-  ArrowDownToLineIcon,
-  ChartCandlestickIcon,
-  CheckCheckIcon,
-  CoinsIcon,
-  ListIcon,
-  MinusIcon,
-  PlusIcon,
-  TrendingUpIcon,
-  TriangleAlertIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { ArrowDownToLineIcon, CheckCheckIcon, MinusIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, SettingsPatch, type ChainKey, type Settings } from "@diversify/shared";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Hint } from "@/components/common/hint";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -39,35 +27,9 @@ import {
   type DurationUnit,
   type SolanaLevel,
 } from "./advanced-model";
-import { ChainName } from "./settings-form";
-import { ServiceName } from "./service-name";
-import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
-
-type MarketKey = keyof Settings["marketData"];
-
-const MARKET_SOURCES: { key: MarketKey; label: MessageKey | null; name?: string; icon: LucideIcon; description: MessageKey; effect?: MessageKey }[] = [
-  {
-    key: "dexscreener",
-    label: null,
-    name: "DexScreener",
-    icon: ChartCandlestickIcon,
-    description: "settings.form.dexscreenerDesc",
-    effect: "settings.advancedForm.dexscreenerOff",
-  },
-  {
-    key: "tokenLists",
-    label: "settings.form.tokenLists",
-    icon: ListIcon,
-    description: "settings.form.tokenListsDesc",
-    effect: "settings.advancedForm.tokenListsOff",
-  },
-  {
-    key: "jupiterTokens",
-    label: "settings.form.jupiter",
-    icon: CoinsIcon,
-    description: "settings.form.jupiterDesc",
-  },
-];
+import { ChainName } from "./number-field";
+import { markSaved } from "./saved-marks";
+import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection, SettingsSubhead } from "./settings-section";
 
 const UNIT_NAME: Record<DurationUnit, MessageKey> = {
   second: "settings.advancedForm.unitNames.second",
@@ -92,7 +54,6 @@ export function formatDuration(t: Translate, seconds: number): string {
 interface FormState {
   age: { text: string; unit: DurationUnit };
   conf: Record<string, string>;
-  marketData: Settings["marketData"];
 }
 
 /** The chains the server keeps a confirmations number for, mainnets first. */
@@ -106,13 +67,13 @@ function toForm(s: Settings, keys: ChainKey[]): FormState {
   const unit = ageUnitFor(s.maxDepositAgeSec);
   const conf: Record<string, string> = {};
   for (const k of keys) conf[k] = String(s.confirmations[k] ?? CHAINS[k].defaultConfirmations);
-  return { age: { text: String(s.maxDepositAgeSec / UNIT_SECONDS[unit]), unit }, conf, marketData: s.marketData };
+  return { age: { text: String(s.maxDepositAgeSec / UNIT_SECONDS[unit]), unit }, conf };
 }
 
 /** What the form would save, for the dirty check: a unit switch alone changes nothing. */
 function comparable(f: FormState) {
   const age = parseAge(f.age.text, f.age.unit);
-  return JSON.stringify([age.kind === "ok" ? age.seconds : `${f.age.text}|${f.age.unit}`, f.conf, f.marketData]);
+  return JSON.stringify([age.kind === "ok" ? age.seconds : `${f.age.text}|${f.age.unit}`, f.conf]);
 }
 
 const GROUPS: { key: "main" | "test" | "sim"; title: MessageKey; has: (k: ChainKey) => boolean }[] = [
@@ -121,8 +82,8 @@ const GROUPS: { key: "main" | "test" | "sim"; title: MessageKey; has: (k: ChainK
   { key: "sim", title: "settings.advancedForm.groupSim", has: (k) => k === "mock" },
 ];
 
-/** Settings › Advanced: the deposit age limit, the confirmations per chain and the market data sources, saved together. */
-export function AdvancedForm({ settings, children }: { settings: Settings; children?: ReactNode }) {
+/** Settings › Deposits: the deposit age limit and the confirmations per chain, saved together. */
+export function DepositsForm({ settings, children }: { settings: Settings; children?: ReactNode }) {
   const t = useT();
   const keys = useMemo(() => chainKeysOf(settings), [settings]);
   const initial = useMemo(() => toForm(settings, keys), [settings, keys]);
@@ -151,13 +112,15 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
     const parsed = SettingsPatch.safeParse({
       maxDepositAgeSec: age.seconds,
       confirmations: { ...settings.confirmations, ...confirmations },
-      marketData: form.marketData,
     });
     if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: serverText(parsed.error.issues[0]?.message) });
     // mutateAsync: a save remounts this form with the server state, and mutate's own callbacks would be dropped with it.
     // A failure is already reported by the query client's error toast.
     update.mutateAsync(parsed.data as Parameters<typeof update.mutate>[0]).then(
-      () => toast.success(t("settings.form.saved")),
+      () => {
+        markSaved("deposits");
+        toast.success(t("settings.form.saved"));
+      },
       () => undefined,
     );
   }
@@ -182,8 +145,8 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
           const chains = keys.filter(g.has);
           if (chains.length === 0) return null;
           return (
-            <div key={g.key} className="flex flex-col gap-2">
-              <h3 className="px-0.5 text-sm font-medium">{t(g.title)}</h3>
+            <Fragment key={g.key}>
+              <SettingsSubhead>{t(g.title)}</SettingsSubhead>
               <SettingsGroup list>
                 {chains.map((k) => (
                   <ConfirmationRow
@@ -196,35 +159,15 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
                   />
                 ))}
               </SettingsGroup>
-            </div>
+            </Fragment>
           );
         })}
       </SettingsSection>
 
-      <SettingsSection id="market-data" icon={TrendingUpIcon} title={t("settings.form.marketTitle")} description={t("settings.form.marketDesc")}>
-        <SettingsGroup list>
-          {MARKET_SOURCES.map((s) => (
-            <SettingsRow
-              as="li"
-              inline
-              key={s.key}
-              htmlFor={`md-${s.key}`}
-              label={<ServiceName name={s.label ? t(s.label) : (s.name ?? s.key)} icon={s.icon} />}
-              help={t(!form.marketData[s.key] && s.effect ? s.effect : s.description)}
-            >
-              <Switch
-                id={`md-${s.key}`}
-                checked={form.marketData[s.key]}
-                onCheckedChange={(v) => setForm((f) => ({ ...f, marketData: { ...f.marketData, [s.key]: v } }))}
-              />
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      </SettingsSection>
-      {children}
       <SettingsSaveBar
         dirty={dirty}
         pending={update.isPending}
+        savedKey="deposits"
         onSave={save}
         onDiscard={() => {
           setForm(initial);
@@ -233,6 +176,7 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
       >
         {t("settings.advancedForm.appliesNow")}
       </SettingsSaveBar>
+      {children}
     </>
   );
 }
