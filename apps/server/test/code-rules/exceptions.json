@@ -146,7 +146,6 @@
     "apps/server/src/engine/token-accounts.ts tokensInUse": 55,
     "apps/server/src/engine/tradability.ts assessTradability": 42,
     "apps/server/src/engine/wallet-balances.ts walletBalances": 39,
-    "apps/server/src/engine/wallet-claims.ts flyingOn": 26,
     "apps/server/src/engine/wallet-work.ts nextSteps": 42,
     "apps/server/src/engine/withdrawals.ts created": 34,
     "apps/server/src/lib/errors.ts normalizeError": 26,
