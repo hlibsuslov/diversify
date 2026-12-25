@@ -13,6 +13,7 @@ import {
   TRUSTED_STOCK_PROVIDERS,
   type ChainKey,
   type MarketQuote,
+  type PegReading,
   type PriceBasis,
   type PriceStatus,
   type PriceVerdict,
@@ -57,6 +58,8 @@ const STORED_PRICE_MAX_AGE_MS = 24 * 60 * 60_000;
 const WITNESS_DUE_MS = { doubted: 5 * 60_000, believed: 60 * 60_000 } as const;
 /** A buy may be waiting for the price: an independent source that is slower than this is left out. */
 const WITNESS_TIMEOUT_MS = 5_000;
+/** A coin's peg is asked of DefiLlama at most this often: the funder's rounds are seconds apart, a peg is not. */
+const PEG_ASK_MS = 60_000;
 const NO_PRICE: PriceVerdict = { status: "unproven", priceUsd: null, by: [], seenUsd: null, pool: null };
 /** How often a token's count of shares is read for its price's sake, and how many tokens at most in one refresh. */
 const SHARES_DUE_MS = 60 * 60_000;
@@ -927,6 +930,29 @@ export class TokenCatalog {
       llama: answer?.priceUsd != null ? { priceUsd: answer.priceUsd, at: answer.at } : null,
       tradability: this.store.getKv<Tradability>(`tradability:${t.chain}:${t.address}`),
     });
+  }
+
+  /**
+   * Every source's newest price of one coin, for judging a peg (ADR 0028): the believed pools' price (read again when older than
+   * `maxAgeMs`), DefiLlama's asked now (kept for a minute; its time is DefiLlama's own measurement), and what is stored of the
+   * other sources. A source that doesn't answer is absent; the caller decides what that means. Never throws.
+   */
+  async pegReadings(chain: ChainKey, address: string, maxAgeMs: number): Promise<PegReading[]> {
+    const out: PegReading[] = [];
+    const pools = await this.marketPrice(chain, address, maxAgeMs).catch(() => null);
+    const poolsAt = this.marketReadAt(chain, address);
+    if (pools !== null && poolsAt !== null) out.push({ source: "pools", usd: pools, readAt: poolsAt });
+    if (Date.now() - (this.priceWitnesses.get(chain, address)?.askedAt ?? 0) >= PEG_ASK_MS && this.llama.canTry()) {
+      const refs = [{ chain, address }];
+      const prices = await fetchLlamaPrices(refs, { timeoutMs: WITNESS_TIMEOUT_MS, onError: (m) => this.llama.failure(m) }).catch(() => null);
+      if (prices) {
+        this.llama.success();
+        this.priceWitnesses.save(refs, prices);
+      }
+    }
+    const t = this.store.getToken(chain, address);
+    for (const w of t ? this.witnesses(t) : []) out.push({ source: w.source, usd: w.priceUsd, readAt: w.at });
+    return out;
   }
 
   /** DefiLlama's prices of tokens nothing better confirms, and the share counts without which a stock's price can't be judged. Never throws. */

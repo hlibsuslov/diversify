@@ -15,6 +15,7 @@ import { relayStable } from "../chains/relay/contracts.ts";
 import { RELEASED_LANE, type Store, type StrategyRow } from "../db/store.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import { owedGroups, type Group } from "./lane-waits.ts";
+import { strategyChains } from "./lanes.ts";
 
 /**
  * Debts between a strategy's lanes, settled in the books (docs/CHAIN_LANES.md, ADR 0028). A deposit on Solana owes BNB Smart Chain its
@@ -56,7 +57,9 @@ interface Side {
 }
 
 function sidesOf(store: Store, s: StrategyRow, simulated: boolean): Map<string, Side> {
-  const lanes = store.lanesOf(s);
+  // The chains its baskets have now, read with the books: a debt of or to a lane that left is not netted (the funder frees it).
+  const chains = strategyChains(store, s);
+  const lanes = store.lanesOf(s).filter((l) => chains.includes(l.chain));
   const out = new Map<string, Side>();
   for (const g of owedGroups(store, s)) {
     const from = lanes.find((l) => l.walletId === g.walletId)?.chain;

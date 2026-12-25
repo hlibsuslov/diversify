@@ -282,16 +282,29 @@ const netWith = (pegs: PegReader) => netDebts(store(), strategy(), pegs);
 describe("three lanes", () => {
   it("a debt that passes through a lane: the lane keeps its own and the first debt goes on to the third", async () => {
     w = await three();
-    owe("sol", "bnb", 10);
-    owe("bnb", "eth", 4);
+    owe("sol", "bnb", 4);
+    owe("bnb", "eth", 10);
     await unchangedBy(() => expect(net()).toMatchObject([{ kind: "chain", lanes: ["solana", "bsc", "ethereum"], usd: 4 }]));
-    expect(debts()).toEqual(["solana>bsc USDT 6", "solana>ethereum USDT 4"]);
+    expect(debts()).toEqual(["bsc>ethereum USDT 6", "solana>ethereum USDT 4"]);
     expect(
       store()
         .spendableCredits(w.strategy.id, w.bnb.id)
         .reduce((n, c) => n + BigInt(c.amount), 0n),
     ).toBe(units("bsc", 4));
     expect(net()).toEqual([]);
+  });
+
+  it("a debt is not cut in two: each half could be too small to move, and money that would have moved would wait", async () => {
+    w = await three();
+    owe("sol", "bnb", 10);
+    owe("bnb", "eth", 4);
+    const before = creditLines(w);
+    expect(net()).toEqual([]);
+    expect(creditLines(w)).toEqual(before);
+    // Solana owes Ethereum already: the part joins that debt.
+    owe("sol", "eth", 1);
+    await unchangedBy(() => expect(net()).toMatchObject([{ kind: "chain", usd: 4 }]));
+    expect(debts()).toEqual(["solana>bsc USDT 6", "solana>ethereum USDT 5"]);
   });
 
   it("a circle of three closes: nobody owes anything, every unit where it was", async () => {
@@ -451,10 +464,10 @@ describe("USDT against USDC", () => {
 
   it("across coins over three lanes: Solana keeps its USDC, and BNB Smart Chain's USDT goes on to Ethereum", async () => {
     w = await three();
-    owe("bnb", "sol", 8, { coin: "USDT" });
-    owe("sol", "eth", 5, { coin: "USDC" });
+    owe("bnb", "sol", 5, { coin: "USDT" });
+    owe("sol", "eth", 8, { coin: "USDC" });
     await unchangedBy(() => expect(netWith(pegged)).toMatchObject([{ kind: "chain", coins: ["USDT", "USDC"], usd: 5 }]));
-    expect(debts()).toEqual(["bsc>ethereum USDT 5", "bsc>solana USDT 3"]);
+    expect(debts()).toEqual(["bsc>ethereum USDT 5", "solana>ethereum USDC 3"]);
   });
 });
 
@@ -514,8 +527,8 @@ describe("the funder's round, across coins", () => {
 
   it("a three-lane chain says which debt now goes where", async () => {
     w = await three();
-    owe("sol", "bnb", 10);
-    owe("bnb", "eth", 4);
+    owe("sol", "bnb", 4);
+    owe("bnb", "eth", 10);
     await funder().tick();
     expect(store().listEvents({ type: "lanes.netted", limit: 5 })[0]?.message).toBe(
       `${w.strategy.name}: BNB Smart Chain keeps $4.00 in USDT it owed Ethereum; Solana now owes Ethereum its $4.00 in USDT`,
