@@ -1,14 +1,12 @@
-import type { ReactNode } from "react";
-import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { CHAINS, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
+import { ArrowLeftRightIcon, EllipsisIcon, LockIcon, LockOpenIcon, NetworkIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { Slider as SliderPrimitive } from "radix-ui";
+import { MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -30,18 +28,41 @@ import { InlineAlert } from "@/components/ui/alert";
 import { adviceText } from "./basket-liquidity";
 import { clampBps } from "./weight-math";
 
+/** Up to this many rows the line carries a slider; a longer basket shows a bar of the share and keeps the slider in the details. */
+export const SLIDER_ROWS = 12;
+/** The id of a row's expander and of its details, by the row's index in the form. */
+export const expanderId = (i: number) => `b-x-${i}`;
+export const detailsId = (i: number) => `b-d-${i}`;
+
 /**
  * Percent box that commits on blur or Enter, so typing "12." does not jump around. An empty box is a row at 0%. A comma works as
- * the decimal mark; more than two decimals round to the nearest 0.01% (weights are whole basis points).
+ * the decimal mark; more than two decimals round to the nearest 0.01% (weights are whole basis points). With `onMove`, the arrows
+ * commit and go to the box above or below, and Enter goes down. Escape puts the saved value back (the list listens for it,
+ * `data-weight`). A box at 0% is outlined in warning: the row needs a share.
  */
-export function WeightInput({ id, label, bps, onCommit }: { id?: string; label: string; bps: number; onCommit: (bps: number) => void }) {
+export function WeightInput({
+  id,
+  label,
+  bps,
+  onCommit,
+  onMove,
+  className,
+}: {
+  id?: string;
+  label: string;
+  bps: number;
+  onCommit: (bps: number) => void;
+  onMove?: (by: 1 | -1) => void;
+  className?: string;
+}) {
   const shown = bps === 0 ? "" : String(bps / 100);
   return (
-    <InputGroup className="w-full min-w-0 shrink-0">
+    <InputGroup size="sm" className={cn("w-full min-w-0 shrink-0", bps === 0 && "border-warning", className)}>
       <InputGroupInput
         id={id}
         aria-label={label}
         inputMode="decimal"
+        data-weight=""
         key={bps}
         defaultValue={shown}
         placeholder="0"
@@ -53,18 +74,75 @@ export function WeightInput({ id, label, bps, onCommit }: { id?: string; label: 
           // Nothing changed, or the text was not a number: show the row's weight again.
           else e.currentTarget.value = shown;
         }}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        className="text-right tabular-nums"
+        onKeyDown={(e) => {
+          const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" || e.key === "Enter" ? 1 : null;
+          if (by === null) return;
+          if (e.key !== "Enter") e.preventDefault();
+          // Commit first: the weights it changes are drawn before the focus moves on.
+          e.currentTarget.blur();
+          onMove?.(by);
+        }}
+        className="text-right font-medium tabular-nums"
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupText>%</InputGroupText>
+        <InputGroupText className="font-normal">%</InputGroupText>
       </InputGroupAddon>
     </InputGroup>
   );
 }
 
+/**
+ * A row's weight as a slider. On the row's line it is for the pointer only (`inTabOrder` false): the percent box beside it is the
+ * keyboard's way, so a row costs one tab stop for its weight, not two. It stays a labelled slider for a screen reader.
+ */
+export function WeightSlider({
+  label,
+  bps,
+  onChange,
+  inTabOrder = false,
+  className,
+}: {
+  label: string;
+  bps: number;
+  onChange: (bps: number) => void;
+  inTabOrder?: boolean;
+  className?: string;
+}) {
+  return (
+    <SliderPrimitive.Root
+      data-slot="slider"
+      min={0}
+      max={100}
+      step={0.5}
+      value={[bps / 100]}
+      onValueChange={([v]) => onChange((v ?? 0) * 100)}
+      className={cn("relative flex h-control-dense w-full touch-none items-center select-none", className)}
+    >
+      <SliderPrimitive.Track data-slot="slider-track" className="relative h-1 w-full grow overflow-hidden rounded-full bg-muted-foreground/20">
+        <SliderPrimitive.Range data-slot="slider-range" className="absolute h-full bg-primary" />
+      </SliderPrimitive.Track>
+      <SliderPrimitive.Thumb
+        data-slot="slider-thumb"
+        aria-label={label}
+        {...(!inTabOrder && { tabIndex: -1 })}
+        className="relative block size-3.5 shrink-0 rounded-full border-2 border-primary bg-popover select-none after:absolute after:-inset-2 focus-visible:bg-primary focus-visible:outline-hidden"
+      />
+    </SliderPrimitive.Root>
+  );
+}
+
+/** In a long basket the line shows the weight as a bar against the largest one: decoration beside the number. */
+export function WeightShare({ bps, largest, className }: { bps: number; largest: number; className?: string }) {
+  const share = largest > 0 ? (bps / largest) * 100 : 0;
+  return (
+    <span aria-hidden="true" className={cn("flex h-control-dense items-center", className)}>
+      <span className="h-1.5 min-w-[3px] rounded-full bg-primary/55" style={{ width: `${share}%` }} />
+    </span>
+  );
+}
+
 /** Pinned rows keep their share when other weights change; setting a weight pins it, this button frees it again. */
-export function PinButton({ label, pinned, onClick }: { label: string; pinned: boolean; onClick: () => void }) {
+export function PinButton({ label, pinned, onClick, className }: { label: string; pinned: boolean; onClick: () => void; className?: string }) {
   const t = useT();
   return (
     <Tooltip>
@@ -76,7 +154,7 @@ export function PinButton({ label, pinned, onClick }: { label: string; pinned: b
           aria-label={label}
           aria-pressed={pinned}
           onClick={onClick}
-          className={cn(pinned ? "text-foreground" : "text-muted-foreground/60")}
+          className={cn(pinned ? "text-foreground" : "text-muted-foreground/60", className)}
         >
           {pinned ? <LockIcon /> : <LockOpenIcon />}
         </Button>
@@ -86,61 +164,140 @@ export function PinButton({ label, pinned, onClick }: { label: string; pinned: b
   );
 }
 
-/** The rest of a row's actions: add an alternative, check the contract, remove the row. */
+/**
+ * The rest of a row's actions: another token in its place, an alternative, the contract's checks, a token on another network,
+ * removing the row. `onReplace`, `onAddAlternative` and `onChooseChain` are given for rows that can do it.
+ */
 export function RowMenu({
   label,
   token,
+  chain,
   removeLabel,
   canRemove,
   onRemove,
   alternatives,
   onAddAlternative,
+  onReplace,
+  onChooseChain,
+  className,
 }: {
   label: string;
-  token?: Token;
+  token?: Token | undefined;
+  chain: ChainKey;
   removeLabel: string;
   canRemove: boolean;
   onRemove: () => void;
   /** How many alternatives the row lists; with `onAddAlternative`, the menu offers one more until the limit. */
   alternatives: number;
-  onAddAlternative?: () => void;
+  onAddAlternative?: (() => void) | undefined;
+  onReplace?: (() => void) | undefined;
+  /** Starts a fresh token choice on that network. */
+  onChooseChain?: ((chain: ChainKey) => void) | undefined;
+  className?: string;
 }) {
   const t = useT();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={label} className="text-muted-foreground">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={label} className={cn("text-muted-foreground", className)}>
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
+        {onReplace && (
+          <DropdownMenuItem onSelect={onReplace}>
+            <ArrowLeftRightIcon />
+            {t("baskets.editor.replace")}
+          </DropdownMenuItem>
+        )}
         {onAddAlternative && (
-          <>
-            <DropdownMenuItem disabled={alternatives >= MAX_ALTERNATIVES} onSelect={onAddAlternative}>
-              <PlusIcon />
-              {alternatives >= MAX_ALTERNATIVES ? t("baskets.dialog.alternativesFull", { max: MAX_ALTERNATIVES }) : t("baskets.dialog.addAlternative")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
+          <DropdownMenuItem disabled={alternatives >= MAX_ALTERNATIVES} onSelect={onAddAlternative}>
+            <PlusIcon />
+            {alternatives >= MAX_ALTERNATIVES ? t("baskets.dialog.alternativesFull", { max: MAX_ALTERNATIVES }) : t("baskets.dialog.addAlternative")}
+          </DropdownMenuItem>
         )}
-        {token && isCheckable(token.chain) && (
-          <>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <ScanSearchIcon />
-                {t("tokens.check.title")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="min-w-52">
-                <ContractCheckItems token={token} />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSeparator />
-          </>
-        )}
+        {token && isCheckable(token.chain) && <CheckContractSub token={token} />}
+        {onChooseChain && <OtherNetworkSub chain={chain} onChoose={onChooseChain} />}
+        {(onReplace || onAddAlternative || onChooseChain || (token && isCheckable(token.chain))) && <DropdownMenuSeparator />}
         <DropdownMenuItem variant="destructive" disabled={!canRemove} onSelect={onRemove}>
           <Trash2Icon />
           {removeLabel}
         </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CheckContractSub({ token }: { token: Token }) {
+  const t = useT();
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <ScanSearchIcon />
+        {t("tokens.check.title")}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-52">
+        <ContractCheckItems token={token} />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** The other main networks: choosing one opens the token choice there, and the row keeps its token until one is picked. */
+function OtherNetworkSub({ chain, onChoose }: { chain: ChainKey; onChoose: (chain: ChainKey) => void }) {
+  const t = useT();
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <NetworkIcon />
+        {t("baskets.editor.otherNetwork")}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        {MAINNET_KEYS.filter((key) => key !== chain).map((key) => (
+          <DropdownMenuItem key={key} onSelect={() => onChoose(key)}>
+            <ChainLabel chain={key} short />
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** The same actions as buttons, for the row's details: on a phone the line has no menu. */
+export function CheckContractButton({ token }: { token: Token }) {
+  const t = useT();
+  if (!isCheckable(token.chain)) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="sm">
+          <ScanSearchIcon data-icon="inline-start" />
+          {t("tokens.check.title")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-52">
+        <ContractCheckItems token={token} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function OtherNetworkButton({ chain, onChoose, className }: { chain: ChainKey; onChoose: (chain: ChainKey) => void; className?: string }) {
+  const t = useT();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className={className}>
+          <NetworkIcon data-icon="inline-start" />
+          {t("baskets.editor.otherNetwork")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {MAINNET_KEYS.filter((key) => key !== chain).map((key) => (
+          <DropdownMenuItem key={key} onSelect={() => onChoose(key)}>
+            <ChainLabel chain={key} short />
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -269,60 +426,8 @@ export function LiquidityAdviceLine({
   const t = useT();
   const issuers = useIssuerOptions(chain, token, listed, full).length > 0;
   return (
-    <InlineAlert variant={advice.code === "above_limit" ? "warning" : "info"} className="min-h-0 basis-full py-1 text-xs">
+    <InlineAlert variant={advice.code === "above_limit" ? "warning" : "info"} className="min-h-0 py-1 text-xs">
       <span className="text-muted-foreground">{adviceText(advice, t, issuers)}</span>
     </InlineAlert>
-  );
-}
-
-/**
- * One basket row on one line: what it holds, a slider, the exact percent, the pin and a menu. The percent column keeps one width,
- * so the numbers line up down a long basket. On a phone the slider moves to its own line under the rest.
- */
-export const WEIGHT_COLUMNS = "md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.85fr)_minmax(0,1.3fr)_5.5rem_2rem_2rem]";
-
-/** A token's chain is visible even for single-chain baskets; choosing another chain starts a fresh token choice. */
-export function RowChainField({ chain, label, fixed, onChange }: { chain: ChainKey; label: string; fixed?: boolean; onChange: (chain: ChainKey) => void }) {
-  if (fixed || CHAINS[chain].testnet) return <ChainLabel chain={chain} short className="min-w-0 text-xs text-muted-foreground sm:text-sm" />;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" aria-label={label} className="h-9 w-full min-w-0 justify-between gap-1 bg-transparent px-2 font-normal">
-          <ChainLabel chain={chain} short className="min-w-0 gap-1.5 [&>span:last-child]:truncate" />
-          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuRadioGroup value={chain} onValueChange={(value) => value !== chain && onChange(value as ChainKey)}>
-          {MAINNET_KEYS.map((key) => (
-            <DropdownMenuRadioItem key={key} value={key}>
-              <ChainLabel chain={key} short />
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-export function WeightRowLayout({
-  lead,
-  network,
-  slider,
-  input,
-  pin,
-  menu,
-  notes,
-}: Record<"lead" | "network" | "slider" | "input" | "pin" | "menu", ReactNode> & { notes?: ReactNode }) {
-  return (
-    <div className={cn("grid grid-cols-[minmax(0,1fr)_5rem_2rem_2rem] items-center gap-x-2 gap-y-2", WEIGHT_COLUMNS)}>
-      <div className="col-start-1 row-start-1 min-w-0">{lead}</div>
-      <div className="col-span-3 col-start-2 row-start-1 min-w-0 md:col-span-1">{network}</div>
-      <div className="col-start-1 row-start-2 min-w-0 px-1 md:col-start-3 md:row-start-1">{slider}</div>
-      <div className="col-start-2 row-start-2 md:col-start-4 md:row-start-1">{input}</div>
-      <div className="col-start-3 row-start-2 md:col-start-5 md:row-start-1">{pin}</div>
-      <div className="col-start-4 row-start-2 md:col-start-6 md:row-start-1">{menu}</div>
-      {notes && <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 md:pl-5">{notes}</div>}
-    </div>
   );
 }

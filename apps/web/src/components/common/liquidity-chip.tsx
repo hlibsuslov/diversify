@@ -4,14 +4,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import type { LiquidityView, LookupState } from "@/hooks/use-liquidity";
 import { formatCompactUsd, formatPct, timeAgo } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { type Translate, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { tradabilityStatusKey } from "@diversify/shared";
 import { type ChipModel, type ChipTone, chipLabel, chipText, ladderRows, lookupChipModel, sizeText } from "./liquidity-chip-model";
 import { type StatusWords, statusWords } from "./liquidity-status-words";
 
 /** The dot says the grade at a glance; the words beside it say the same, so colour is never the only signal. */
-const DOT: Record<ChipTone, string> = {
+export const LIQUIDITY_DOT: Record<ChipTone, string> = {
   deep: "bg-success",
   ok: "bg-success/55",
   thin: "bg-warning",
@@ -32,7 +32,7 @@ const CHIP = "h-6 max-w-full gap-1.5 rounded-full px-2 text-xs font-normal";
  * table says enough), a size that fills but costs over the limit has its cost in the table, and "thin" statuses at the size
  * (impact over the assessment's limit) are the table's no-fill rows.
  */
-function noFillAdvice(profile: LiquidityView | undefined, model: ChipModel, t: ReturnType<typeof useT>): StatusWords | null {
+export function noFillAdvice(profile: LiquidityView | undefined, model: Pick<ChipModel, "tone">, t: Translate): StatusWords | null {
   if (!profile || model.tone !== "none") return null;
   const covering = profile.steps.find((s) => s.usd >= profile.buyUsd);
   if (!covering || covering.costPct !== null) return null;
@@ -50,7 +50,7 @@ function Words({ model, name: own }: { model: ChipModel; name?: string | undefin
     <>
       <span
         aria-hidden="true"
-        className={cn("size-2 shrink-0 rounded-full", DOT[model.tone], model.refreshing && "animate-pulse motion-reduce:animate-none")}
+        className={cn("size-2 shrink-0 rounded-full", LIQUIDITY_DOT[model.tone], model.refreshing && "animate-pulse motion-reduce:animate-none")}
       />
       <span className={cn("truncate", model.muted ? "text-muted-foreground" : "font-medium text-foreground")}>{name}</span>
       {detail && <span className="truncate text-muted-foreground">· {detail}</span>}
@@ -134,11 +134,6 @@ function Ladder({
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const rows = ladderRows(profile.steps, profile.buyUsd);
-  const pools = profile.poolsUsd !== null ? `${t("liquidity.pools")} ${formatCompactUsd(profile.poolsUsd)}` : null;
-  const volume = profile.volume24hUsd !== null ? `${t("liquidity.volume")} ${formatCompactUsd(profile.volume24hUsd)}` : null;
-  const context = [pools, volume].filter(Boolean).join(" · ");
-
   return (
     <Popover open={open} onOpenChange={(o) => !o && setOpen(false)}>
       <PopoverTrigger asChild>
@@ -188,35 +183,52 @@ function Ladder({
             {advice.meaning} {advice.todo}
           </p>
         )}
-        <table className="w-full tabular-nums">
-          <caption className="pb-1 text-left text-muted-foreground">{t("liquidity.cost")}</caption>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.usd} className={r.covers ? "font-medium" : "text-muted-foreground"}>
-                <th scope="row" className="py-0.5 text-left font-[inherit]">
-                  {sizeText(r.usd)}
-                </th>
-                <td className={cn("py-0.5 text-right", r.dear && "text-warning")}>
-                  {r.costPct !== null ? formatPct(r.costPct, { digits: r.costPct < 1 ? 2 : 1 }) : r.closed ? t("liquidity.closedRow") : t("liquidity.noFill")}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="flex flex-col gap-1 text-muted-foreground">
-          <p>
-            {profile.testedUpToUsd !== null && <>{t("liquidity.tested", { usd: sizeText(profile.testedUpToUsd) })} · </>}
-            {t("liquidity.checked", { when: timeAgo(profile.checkedAt) })}
-          </p>
-          {profile.session === "closed" && <p>{t("liquidity.offSession")}</p>}
-          {context && (
-            <p>
-              {t("liquidity.context")}: {context}
-            </p>
-          )}
-          {profile.marketMaker && <p>{t("liquidity.marketMaker")}</p>}
-        </div>
+        <LiquidityTable profile={profile} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * What a buy costs at each measured size, how far it was tested and when, with pool size and volume as context only. `marked`
+ * (default): the size that covers this buy stands out and the others are quieter. `caption: false`: the caller has a heading.
+ */
+export function LiquidityTable({ profile, marked = true, caption = true }: { profile: LiquidityView; marked?: boolean; caption?: boolean }) {
+  const t = useT();
+  const rows = ladderRows(profile.steps, profile.buyUsd);
+  const pools = profile.poolsUsd !== null ? `${t("liquidity.pools")} ${formatCompactUsd(profile.poolsUsd)}` : null;
+  const volume = profile.volume24hUsd !== null ? `${t("liquidity.volume")} ${formatCompactUsd(profile.volume24hUsd)}` : null;
+  const context = [pools, volume].filter(Boolean).join(" · ");
+  return (
+    <>
+      <table className="w-full tabular-nums">
+        <caption className={caption ? "pb-1 text-left text-muted-foreground" : "sr-only"}>{t("liquidity.cost")}</caption>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.usd} className={marked ? (r.covers ? "font-medium" : "text-muted-foreground") : "font-normal"}>
+              <th scope="row" className={cn("py-0.5 text-left font-[inherit]", !marked && "font-normal")}>
+                {sizeText(r.usd)}
+              </th>
+              <td className={cn("py-0.5 text-right", r.dear && "text-warning")}>
+                {r.costPct !== null ? formatPct(r.costPct, { digits: r.costPct < 1 ? 2 : 1 }) : r.closed ? t("liquidity.closedRow") : t("liquidity.noFill")}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex flex-col gap-1 text-muted-foreground">
+        <p>
+          {profile.testedUpToUsd !== null && <>{t("liquidity.tested", { usd: sizeText(profile.testedUpToUsd) })} · </>}
+          {t("liquidity.checked", { when: timeAgo(profile.checkedAt) })}
+        </p>
+        {profile.session === "closed" && <p>{t("liquidity.offSession")}</p>}
+        {context && (
+          <p>
+            {t("liquidity.context")}: {context}
+          </p>
+        )}
+        {profile.marketMaker && <p>{t("liquidity.marketMaker")}</p>}
+      </div>
+    </>
   );
 }

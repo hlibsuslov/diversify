@@ -4,7 +4,6 @@ import type { ChainKey, Placement, PlacementOption, PlacementRequest } from "@di
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChainBadge } from "@/components/common/chain-badge";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
 import { RetryLine } from "@/components/common/states";
@@ -13,7 +12,6 @@ import { useOnScreen } from "@/hooks/use-on-screen";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT, type Translate } from "@/lib/i18n";
-import { SameCompany } from "./same-company";
 import { cn } from "@/lib/utils";
 
 type Line = { tone: "muted" | "warning"; text: string };
@@ -61,7 +59,7 @@ export function placementLine(placement: Placement | undefined, chain: ChainKey,
     : { tone: "muted", text: t("baskets.lanes.cheaperIssuer", { ...where, issuer: optionWho(best) }) };
 }
 
-interface PlacedToken {
+export interface PlacedToken {
   chain: ChainKey;
   token: string;
   buyUsd: number;
@@ -71,34 +69,8 @@ interface PlacedToken {
   onUse?: (option: PlacementOption) => void;
 }
 
-/**
- * A basket row's chain. When the basket spans chains (`named`): a chip with its name and the engine's reason. Either way the
- * comparison of every chain and issuer is one click away. With `home`, a token off the basket's chain also says what the same company
- * costs there. `compared: false` leaves only that. A row out of sight asks nothing: 60 rows would be 90 requests at once.
- */
-export function RowPlacement({ named, home, compared, ...placed }: PlacedToken & { named: boolean; home?: ChainKey; compared?: boolean }) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const seen = useOnScreen(anchor);
-  const offHome = home !== undefined && placed.chain !== home && placed.token.length >= 20;
-  return (
-    <>
-      {compared !== false && named && <ChainBadge chain={placed.chain} />}
-      {compared !== false && <PlacementReason {...placed} markOnly={!named} seen={{ anchor: setAnchor, onScreen: seen }} />}
-      {offHome && (
-        <SameCompany
-          token={{ chain: placed.chain, address: placed.token }}
-          home={home}
-          buyUsd={placed.buyUsd}
-          ask={compared === false || seen}
-          {...(placed.onUse && { onUse: placed.onUse })}
-        />
-      )}
-    </>
-  );
-}
-
 /** The placement of a row's asset. A slider dragged over many weights asks once it holds still, and a row out of sight doesn't ask. */
-function useRowPlacement({ chain, token, buyUsd, deposit }: PlacedToken, ask = true) {
+export function useRowPlacement({ chain, token, buyUsd, deposit }: Omit<PlacedToken, "onUse">, ask = true) {
   const buy = useDebounced(buyUsd, 400);
   return usePlacement(ask && token.length >= 20 ? compareRequest({ chain, address: token }, buy, deposit) : null);
 }
@@ -147,8 +119,11 @@ function CompareChains({ line, anchor, ...placed }: PlacedToken & { line: Line |
   );
 }
 
-/** Mounted with the popover: nothing is asked before it opens. */
-function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone: () => void }) {
+/**
+ * Every chain and issuer of a row's asset, a line each, with "Use" on the ones that may take this one's place. Mounted with the
+ * row's details (or the popover): nothing is asked before it opens. `onDone` runs after "Use".
+ */
+export function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone?: () => void }) {
   const t = useT();
   const placement = useRowPlacement(placed);
   const current = { chain: placed.chain, address: placed.token };
@@ -173,7 +148,7 @@ function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone: () => 
               aria-label={t("compare.useLabel", { name: `${optionWho(o)} · ${chainShortName(o.chain)}` })}
               onClick={() => {
                 onUse(o);
-                onDone();
+                onDone?.();
               }}
             >
               {t("compare.use")}
