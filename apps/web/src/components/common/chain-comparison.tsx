@@ -94,7 +94,7 @@ function Line({
   const state = [stateText(o, best, t, buyUsd), current ? t("compare.current") : null].filter(Boolean).join(" · ");
   return (
     <li data-state={o.state} className="flex min-w-0 items-center gap-3 py-2 text-xs">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 @lg:grid @lg:grid-cols-[minmax(0,1.1fr)_3.5rem_9.5rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 @lg:grid @lg:grid-cols-[minmax(0,1.2fr)_3.5rem_9.5rem_minmax(0,1fr)] @lg:gap-x-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           <ChainIcon chain={o.chain} size={14} />
           <span className="shrink-0 font-medium">{chainShortName(o.chain)}</span>

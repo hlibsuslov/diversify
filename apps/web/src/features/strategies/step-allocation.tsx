@@ -1,6 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
-import { CATCH_UP_PRESETS, laneShares, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
+import { CATCH_UP_PRESETS, laneShares, MAX_BASKET_ITEMS, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -273,7 +273,7 @@ export function BatchFields({ draft, errors, onChange }: Pick<Props, "draft" | "
       <IntField
         id="s-max-assets"
         label={t("strategies.batch.mostTokens")}
-        help={t("strategies.help.mostTokens")}
+        help={t("strategies.help.mostTokens", { max: MAX_BASKET_ITEMS })}
         placeholder={t("strategies.batch.mostTokensAuto")}
         value={draft.maxAssetsPerBuy}
         error={errors.maxAssetsPerBuy}

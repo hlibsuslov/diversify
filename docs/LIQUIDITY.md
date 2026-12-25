@@ -33,7 +33,7 @@ owner switches it on, PR #58). Natives and the big wrappers are deep where they 
 WBNB on BNB; SOL, cbBTC on Solana). Small coins can be thin: they are bought in slices at their measured depth, 30 minutes apart,
 and the weight never changes by itself (ADR 0004).
 
-**Tokenized stocks and ETFs (xStocks, Ondo, bStocks).** The same quotes, plus three things:
+**Tokenized stocks and ETFs (xStocks, Ondo, bStocks, Backpack).** The same quotes, plus three things:
 - *Session.* With a pricing policy that needs the share price, a stock waits for the US session (or extended hours, PR #45). With
   `ANY_TIME_DEX` (the default for new strategies, PR #46) it buys at the DEX price at any time, within the premium limits.
 - *Reference price.* The buy is compared with the share price; a premium over the strategy's limit sets the token aside.

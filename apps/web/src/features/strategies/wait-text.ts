@@ -50,17 +50,15 @@ export function waitText(
         need === null ? t("strategies.wait.potUnknown", { chain: chainShortName(chain) }) : t("strategies.wait.pot", { chain: chainShortName(chain), need }),
       );
     case "cap":
-      return plain(time ? t("strategies.wait.capUntil", { time }) : t("strategies.wait.cap"));
     case "declined":
-      return plain(time ? t("strategies.wait.declinedUntil", { time }) : t("strategies.wait.declined"));
+      return plain(time ? t(`strategies.wait.${code}Until`, { time }) : t(`strategies.wait.${code}`));
     case "locked":
       return plain(t(of === "owed" ? "strategies.wait.locked" : "strategies.wait.potLocked"));
     case "provider":
-      return plain(time ? t("strategies.wait.providerUntil", { time }) : t("strategies.wait.provider"));
     case "market":
-      return plain(time ? t("strategies.wait.marketUntil", { time }) : t("strategies.wait.market"));
     case "cooldown":
-      return plain(time ? t("strategies.wait.cooldownUntil", { time }) : t("strategies.wait.cooldown"));
+    case "gas":
+      return plain(time ? t(`strategies.wait.${code}Until`, { time }) : t(`strategies.wait.${code}`));
     case "stopped":
     case "paused":
     case "inTransitCap":

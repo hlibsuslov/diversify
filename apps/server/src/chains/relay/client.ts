@@ -279,7 +279,7 @@ export class RelayClient {
               : `Relay needs an API key for ${what} requests (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): add one in Settings › Networks & keys`,
             { status: res.status, errorCode: detail.errorCode },
           );
-        throw new RelayError("http", `Relay ${what} request answered ${res.status}${detail.message ? `: ${detail.message}` : ""}`, {
+        throw new RelayError("http", refusal(what, res.status, detail), {
           status: res.status,
           errorCode: detail.errorCode,
         });
@@ -324,6 +324,17 @@ export class RelayClient {
     const seconds = header !== null && /^\d{1,6}$/.test(header.trim()) ? Number(header) : null;
     return Math.min(seconds !== null ? seconds * 1000 : this.backoffBaseMs * 2 ** attempt, BACKOFF_MAX_MS);
   }
+}
+
+/**
+ * What Relay's refusal says. Relay tries the fill before it quotes: DESTINATION_TX_FAILED is that trial failing on the destination chain,
+ * for one, the coin's issuer blocking the recipient ("Blacklistable: account is blacklisted", read on 2026-12-24,
+ * docs/research/2026-12-24-bridge-routes.md). It is the receiving wallet's matter, not an outage, and the answer says so.
+ */
+function refusal(what: string, status: number, detail: { message: string | null; errorCode: string | null }): string {
+  if (detail.errorCode === "DESTINATION_TX_FAILED")
+    return `Relay could not pay the receiving wallet when it tried the transfer${detail.message ? ` (${detail.message})` : ""}: the coin or the chain refuses that payment. Nothing was sent`;
+  return `Relay ${what} request answered ${status}${detail.message ? `: ${detail.message}` : ""}`;
 }
 
 function errorDetail(text: string): { message: string | null; errorCode: string | null } {

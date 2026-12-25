@@ -216,6 +216,8 @@ export class OrderVenue {
       route: this.deps.describeRoute(req.assetIn, req.assetOut, [`${order.router} (Jupiter order)`]),
       liquidityUsd: null,
       gasEstimate: null,
+      // The maker is the fee payer of every order that passes the guard (order-guard.ts): the wallet pays no signature and no priority fee.
+      networkFee: 0n,
       payload,
       quotedAt: Date.now(),
     };

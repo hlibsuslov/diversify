@@ -19,6 +19,7 @@ import {
   normalizeAsset,
   stockCompany,
   tradabilitySummary,
+  isOwnerPicked,
 } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { representations } from "./execution-mode.ts";
@@ -64,7 +65,7 @@ const PROVIDER_NOTES: Record<string, string> = {
 
 /**
  * The other tokens of each basket stock's share on the basket's chain, by the share itself (shared sameShare), that the item doesn't list yet: what may be
- * added as its fallbacks. Halted ones last; tradable ones (by their last assessment), then deeper pools, first.
+ * added as its fallbacks; never a token of an issuer the owner picks (ADR 0027). Halted ones last; tradable ones (by their last assessment), then deeper pools, first.
  */
 export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "chain" | "items">): BasketAlternatives {
   const items: BasketAlternatives["items"] = [];
@@ -78,7 +79,7 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
     const taken = new Set([item.token, ...listed].map((a) => normalizeAsset(chain, a)));
     const suggestions = store
       .sameShare(token, chain)
-      .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock && basketHold(t) === null)
+      .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock && basketHold(t) === null && !isOwnerPicked(t))
       .map((t) => {
         const tradability = representationTradability(lastTradability(store, t.chain, t.address));
         return {

@@ -1134,6 +1134,15 @@
    "read": false
   },
   {
+   "route": "PATCH /api/settings/reclaim-rent",
+   "body": "PATCH /api/settings/reclaim-rent body",
+   "response": {
+    "200": "GET /api/settings 200"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PATCH /api/settings/sources",
    "body": "PATCH /api/settings/sources body",
    "response": {
@@ -7755,7 +7764,7 @@
        ],
        "type": "object"
       },
-      "maxItems": 20,
+      "maxItems": 60,
       "minItems": 1,
       "type": "array",
       "x-refinements": 4
@@ -11191,6 +11200,7 @@
               "ready",
               "market",
               "cooldown",
+              "gas",
               "other"
              ],
              "type": "string"
@@ -15615,6 +15625,46 @@
           },
           "type": "array"
          },
+         "gasAdvice": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "baseFeeGwei": {
+             "type": "number"
+            },
+            "chain": {
+             "enum": [
+              "ethereum",
+              "bsc",
+              "solana",
+              "sepolia",
+              "bsc-testnet",
+              "solana-devnet",
+              "mock"
+             ],
+             "type": "string"
+            },
+            "medianGwei": {
+             "type": "number"
+            },
+            "message": {
+             "type": "string"
+            },
+            "nextAction": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "chain",
+            "baseFeeGwei",
+            "medianGwei",
+            "message",
+            "nextAction"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
          "groups": {
           "items": {
            "additionalProperties": false,
@@ -16886,6 +16936,46 @@
          },
          "type": "array"
         },
+        "gasAdvice": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "baseFeeGwei": {
+            "type": "number"
+           },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
+           "medianGwei": {
+            "type": "number"
+           },
+           "message": {
+            "type": "string"
+           },
+           "nextAction": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "chain",
+           "baseFeeGwei",
+           "medianGwei",
+           "message",
+           "nextAction"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
         "groups": {
          "items": {
           "additionalProperties": false,
@@ -17447,6 +17537,21 @@
      "minimum": 60,
      "type": "integer"
     },
+    "reclaimRent": {
+     "additionalProperties": false,
+     "default": {
+      "enabled": false
+     },
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "enabled"
+     ],
+     "type": "object"
+    },
     "sources": {
      "additionalProperties": false,
      "properties": {
@@ -17702,6 +17807,7 @@
     "venues",
     "keySends",
     "keyBuys",
+    "reclaimRent",
     "sources"
    ],
    "type": "object"
@@ -17920,6 +18026,12 @@
       ],
       "type": "string"
      },
+     "gasWaitHours": {
+      "default": 0,
+      "maximum": 12,
+      "minimum": 0,
+      "type": "integer"
+     },
      "id": {
       "minLength": 1,
       "type": "string"
@@ -17976,7 +18088,7 @@
      "maxAssetsPerBuy": {
       "anyOf": [
        {
-        "maximum": 20,
+        "maximum": 60,
         "minimum": 1,
         "type": "integer"
        },
@@ -18449,6 +18561,7 @@
                  "ready",
                  "market",
                  "cooldown",
+                 "gas",
                  "other"
                 ],
                 "type": "string"
@@ -18545,6 +18658,7 @@
                 "ready",
                 "market",
                 "cooldown",
+                "gas",
                 "other"
                ],
                "type": "string"
@@ -19008,6 +19122,7 @@
      "minBatchUsd",
      "maxFeePct",
      "retryMinutes",
+     "gasWaitHours",
      "feePolicy",
      "maxLegFeePct",
      "feeLevel",
@@ -19251,6 +19366,12 @@
      ],
      "type": "string"
     },
+    "gasWaitHours": {
+     "default": 0,
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
+    },
     "id": {
      "minLength": 1,
      "type": "string"
@@ -19307,7 +19428,7 @@
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },
@@ -19780,6 +19901,7 @@
                 "ready",
                 "market",
                 "cooldown",
+                "gas",
                 "other"
                ],
                "type": "string"
@@ -19876,6 +19998,7 @@
                "ready",
                "market",
                "cooldown",
+               "gas",
                "other"
               ],
               "type": "string"
@@ -20339,6 +20462,7 @@
     "minBatchUsd",
     "maxFeePct",
     "retryMinutes",
+    "gasWaitHours",
     "feePolicy",
     "maxLegFeePct",
     "feeLevel",
@@ -21703,6 +21827,46 @@
        },
        "type": "array"
       },
+      "gasAdvice": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "baseFeeGwei": {
+          "type": "number"
+         },
+         "chain": {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
+         "medianGwei": {
+          "type": "number"
+         },
+         "message": {
+          "type": "string"
+         },
+         "nextAction": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "chain",
+         "baseFeeGwei",
+         "medianGwei",
+         "message",
+         "nextAction"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
       "groups": {
        "items": {
         "additionalProperties": false,
@@ -22308,6 +22472,46 @@
      },
      "type": "array"
     },
+    "gasAdvice": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "baseFeeGwei": {
+        "type": "number"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "medianGwei": {
+        "type": "number"
+       },
+       "message": {
+        "type": "string"
+       },
+       "nextAction": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "chain",
+       "baseFeeGwei",
+       "medianGwei",
+       "message",
+       "nextAction"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
     "groups": {
      "items": {
       "additionalProperties": false,
@@ -22541,7 +22745,8 @@
      "enum": [
       "xstocks",
       "ondo",
-      "bstocks"
+      "bstocks",
+      "backpack"
      ],
      "type": "string"
     },
@@ -23230,7 +23435,8 @@
             "enum": [
              "xstocks",
              "ondo",
-             "bstocks"
+             "bstocks",
+             "backpack"
             ],
             "type": "string"
            },
@@ -23878,7 +24084,8 @@
          "enum": [
           "xstocks",
           "ondo",
-          "bstocks"
+          "bstocks",
+          "backpack"
          ],
          "type": "string"
         },
@@ -26842,6 +27049,18 @@
    ],
    "type": "object"
   },
+  "PATCH /api/settings/reclaim-rent body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "type": "object"
+  },
   "PATCH /api/settings/sources body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "properties": {
@@ -27870,6 +28089,9 @@
          "null"
         ]
        },
+       "ownerPicked": {
+        "type": "boolean"
+       },
        "position": {
         "anyOf": [
          {
@@ -28740,7 +28962,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array",
      "x-refinements": 4
@@ -28839,7 +29061,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array",
      "x-refinements": 4
@@ -29047,7 +29269,7 @@
       "type": "object",
       "x-refinements": 3
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     },
@@ -31266,6 +31488,7 @@
              "ready",
              "market",
              "cooldown",
+             "gas",
              "other"
             ],
             "type": "string"
@@ -31401,6 +31624,10 @@
          "string",
          "null"
         ]
+       },
+       "roomUsd": {
+        "minimum": 0,
+        "type": "number"
        },
        "timeSec": {
         "minimum": 0,
@@ -32947,7 +33174,7 @@
   "POST /api/liquidity body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
-   "description": "Liquidity profiles of up to 40 tokens; unmeasured ones are queued for a measurement. Reads quotes only.",
+   "description": "Liquidity profiles of up to 60 tokens; unmeasured ones are queued for a measurement. Reads quotes only.",
    "properties": {
     "check": {
      "default": true,
@@ -32986,7 +33213,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 40,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     }
@@ -34801,6 +35028,11 @@
      ],
      "type": "string"
     },
+    "gasWaitHours": {
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
+    },
     "laneTransfers": {
      "default": false,
      "type": "boolean"
@@ -34808,7 +35040,7 @@
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },
@@ -35622,6 +35854,12 @@
        ],
        "type": "string"
       },
+      "gasWaitHours": {
+       "default": 0,
+       "maximum": 12,
+       "minimum": 0,
+       "type": "integer"
+      },
       "id": {
        "minLength": 1,
        "type": "string"
@@ -35678,7 +35916,7 @@
       "maxAssetsPerBuy": {
        "anyOf": [
         {
-         "maximum": 20,
+         "maximum": 60,
          "minimum": 1,
          "type": "integer"
         },
@@ -36151,6 +36389,7 @@
                   "ready",
                   "market",
                   "cooldown",
+                  "gas",
                   "other"
                  ],
                  "type": "string"
@@ -36247,6 +36486,7 @@
                  "ready",
                  "market",
                  "cooldown",
+                 "gas",
                  "other"
                 ],
                 "type": "string"
@@ -36710,6 +36950,7 @@
       "minBatchUsd",
       "maxFeePct",
       "retryMinutes",
+      "gasWaitHours",
       "feePolicy",
       "maxLegFeePct",
       "feeLevel",
@@ -36881,7 +37122,7 @@
         ],
         "type": "object"
        },
-       "maxItems": 20,
+       "maxItems": 60,
        "minItems": 1,
        "type": "array",
        "x-refinements": 4
@@ -37745,6 +37986,7 @@
               "ready",
               "market",
               "cooldown",
+              "gas",
               "other"
              ],
              "type": "string"
@@ -37849,6 +38091,7 @@
              "ready",
              "market",
              "cooldown",
+             "gas",
              "other"
             ],
             "type": "string"
@@ -38900,7 +39143,7 @@
       "minLength": 1,
       "type": "string"
      },
-     "maxItems": 50,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     }
@@ -41389,10 +41632,15 @@
      ],
      "type": "string"
     },
+    "gasWaitHours": {
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
+    },
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },

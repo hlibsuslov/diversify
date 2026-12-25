@@ -36,6 +36,13 @@ describe("settings map", () => {
     expect(searchScore("rpc", "Agents & API keys", "integrations mcp")).toBe(0);
   });
 
+  it("finds the automatic reclaim of Solana account deposits on Mode & limits, in both languages (ADR 0026)", () => {
+    const entry = searchEntries().find((e) => e.to === "/settings/trading#rent")!;
+    expect(entry.label).toBe("settings.rent.title");
+    for (const typed of ["rent", "solana", "reclaim", "застава", "рахунки"])
+      expect(searchScore(typed, "Solana account deposits", entry.words), typed).toBeGreaterThan(0);
+  });
+
   it("puts every page but the overview in a group the sidebar shows", () => {
     const groups = new Set(SETTINGS_GROUPS.map((g) => g.id));
     for (const p of SETTINGS_PAGES) {

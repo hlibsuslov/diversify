@@ -10,6 +10,7 @@ import { gasUsdOf, originGas, signingRoom, type OriginGas, type OriginGasDeps } 
 import { HELD_NOTE } from "./lane-holds.ts";
 import {
   BridgeRefusal,
+  NodeBehind,
   SourceRefusal,
   type ArrivalOutcome,
   type AttestationOutcome,
@@ -104,6 +105,9 @@ export interface RelayAdapterDeps {
   now?: () => number;
 }
 
+/** How long after its receipt a mined approval may still be missing on the node asked (Ethereum: five blocks). */
+const APPROVAL_SHOWN_WITHIN_MS = 60_000;
+
 export class RelayBridgeAdapter implements BridgeAdapter {
   readonly id = "relay";
   readonly moneyTxLabel = "deposit";
@@ -152,6 +156,7 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     const { quotedAt, expiresAt } = op.plan.lane!.quote;
     const signBy = Math.min(quotedAt + LANE_QUOTE_MAX_AGE_MS, (expiresAt - LANE_SEND_MARGIN_SEC) * 1000, readAt + gas.priceLeftMs);
     if (step.family === "evm") {
+      if (approve && step.id === "deposit") await this.approvalSeen(op, w, step.to, approve.minedSeenAt);
       const payload = { to: step.to, data: step.data, value: "0" };
       // The two transactions share what the limit leaves for the network fee: this one may take what the other doesn't need. The approval
       // leaves the deposit the room it will need to be signed, or its own fee would be spent for nothing.
@@ -164,6 +169,22 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     if (!build) throw new SourceRefusal(`${CHAINS[op.sourceChain].name} can't build a program call`);
     const tx = await build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
     return { ...tx, signBy };
+  }
+
+  /**
+   * The deposit is signed in the step that sees the approval mined, and the node that simulates it may be a block behind the one that
+   * gave the receipt: it would show no allowance, and a sound deposit would fail its simulation and end the transfer with the
+   * approval's fee spent. So the allowance is read first, and a node that doesn't show it is asked again (as the CCTP burn does).
+   */
+  private async approvalSeen(op: BridgeOpRow, w: BridgeWallets, spender: string, minedSeenAt: number | undefined): Promise<void> {
+    const reader = this.chains.get(op.sourceChain).cctp;
+    if (!reader) return;
+    if ((await reader.allowance(op.sourceAsset, w.source, spender)) >= BigInt(op.amount)) return;
+    // A node is a block or two behind, not a minute: after that the allowance is not late, it is gone (spent or replaced by something
+    // else from this wallet), and no deposit of this transfer can go through.
+    if (minedSeenAt !== undefined && this.clock() - minedSeenAt > APPROVAL_SHOWN_WITHIN_MS)
+      throw new SourceRefusal("The approval was mined, but its allowance is gone: something else from this wallet spent or replaced it");
+    throw new NodeBehind("Waiting: the approval is mined but the node does not show the allowance yet");
   }
 
   /** Verifies the stored quote against the operation alone. Throws SourceRefusal (nothing was signed) with the reason. */

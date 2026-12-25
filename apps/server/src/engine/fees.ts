@@ -1,5 +1,7 @@
 import { NATIVE } from "@diversify/shared";
 import type { ChainDriver, FeeLevel } from "../chains/types.ts";
+import type { SeenFee } from "../db/store.ts";
+import { plannedSwapFee } from "./seen-fees.ts";
 
 /**
  * The network fee of one buy, as the scheduler plans it and the executor checks it: one rule for both, so a leg the planner
@@ -36,11 +38,21 @@ export async function buyFee(
     approved?: boolean;
     /** Gas this swap was seen to use: more than a typical swap's raises the fee, less never lowers it. */
     gas?: bigint;
+    /** What the strategy's swaps were built to pay lately (seen-fees.ts): counted in place of the estimate where that says so. */
+    seen?: readonly SeenFee[];
+    /** The fee of the buy's own swap, known exactly (the built transaction's): it takes the place of one planned swap. */
+    swapFee?: bigint;
+    /** Approvals the built transactions hold (a cleared allowance among them): counted in place of the driver's own guess. */
+    approvals?: number;
   },
 ): Promise<bigint> {
-  const typical = (await driver.estimateSwapFee(level)) * BigInt(opts.swaps ?? 1);
-  const swap = opts.gas !== undefined && driver.typicalSwapGas && opts.gas > driver.typicalSwapGas ? (typical * opts.gas) / driver.typicalSwapGas : typical;
-  const approval = assetIn !== NATIVE && !opts.approved && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level) : 0n;
+  const swaps = BigInt(opts.swaps ?? 1);
+  // A swap whose fee is known asks nobody: an estimate that can't be read then holds nothing back.
+  const planned = opts.swapFee !== undefined && swaps === 1n ? 0n : plannedSwapFee(await driver.estimateSwapFee(level), opts.seen ?? [], level);
+  const typical = opts.swapFee !== undefined ? opts.swapFee + planned * (swaps - 1n) : planned * swaps;
+  const weighs = opts.swapFee === undefined && opts.gas !== undefined && driver.typicalSwapGas && opts.gas > driver.typicalSwapGas;
+  const swap = weighs ? (typical * opts.gas!) / driver.typicalSwapGas! : typical;
+  const approval = assetIn !== NATIVE && !opts.approved && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level, opts.approvals) : 0n;
   const transfers = BigInt(opts.transfers ?? 0);
   const delivery = transfers > 0n ? transfers * (await deliveryFee(driver, level, opts.assetOut ?? null)) : 0n;
   const fee = swap + approval + delivery;
@@ -62,6 +74,10 @@ export interface AssetFee {
   /** Of it, the swap itself and the approval before it. Absent: every buy is planned with the whole fee. */
   swapUsd?: number;
   approvalUsd?: number;
+  /** Of it, the send of the output that a buy paid straight to the recipient does not make. */
+  deliveryUsd?: number;
+  /** One approval. `approvalUsd` is what a swap may need on a route nobody knows yet (two of them while the Uniswap API venue is on). */
+  oneApprovalUsd?: number;
 }
 
 export interface FeeFloor {
@@ -127,13 +143,22 @@ export interface PlannedRoute {
   router: string | null;
   /** The swap's fee over a typical swap's: 1 or more. */
   feeRatio: number;
+  /** Its last buy was paid to the recipient by the swap itself: planned without the send. The executor checks the buy it builds. */
+  direct?: boolean;
+  /** Approvals a first swap through its router sends (ChainDriver.approvalsThrough). Absent: what a swap may need on any route. */
+  approvals?: number;
 }
 
+/** The approval of a buy on its route, USD: never more than what any route may need. */
+const approvalOn = (f: AssetFee, route?: Pick<PlannedRoute, "approvals">): number =>
+  route?.approvals === undefined || f.oneApprovalUsd === undefined ? (f.approvalUsd ?? 0) : Math.min(f.approvalUsd ?? 0, f.oneApprovalUsd * route.approvals);
+
+/** The fee of a buy on the route its token was last seen on, USD: feeOnRoute less the send and the approval that route does without. */
+export const routeFee = (f: AssetFee, route?: Omit<PlannedRoute, "router">): number =>
+  feeOnRoute(f, route?.feeRatio) - (route?.direct ? (f.deliveryUsd ?? 0) : 0) - ((f.approvalUsd ?? 0) - approvalOn(f, route));
+
 /** The smallest leg of one token, USD. */
-export interface LegNeed {
-  router: string | null;
-  /** Its swap's fee over a typical swap's (PlannedRoute). */
-  feeRatio: number;
+export interface LegNeed extends PlannedRoute {
   /** The leg pays its own approval. */
   alone: number;
   /** The same with room for the fee to rise: for the leg whose approval the others of its router use. */
@@ -156,17 +181,16 @@ export function legNeeds(assets: AssetFee[], maxFeePct: number, minTradeUsd: num
       ),
     );
   const out = new Map<string, LegNeed>();
-  for (const [token, { router, feeRatio }] of routes) {
-    const full = (f: AssetFee) => feeOnRoute(f, feeRatio);
+  for (const [token, route] of routes) {
+    const full = (f: AssetFee) => routeFee(f, route);
     const alone = need(full);
     out.set(token, {
-      router,
-      feeRatio,
+      ...route,
       alone,
       opening: need((f) => full(f) * PLAN_FEE_ROOM),
       after: Math.min(
         alone,
-        need((f) => (full(f) - (f.approvalUsd ?? 0)) * PLAN_FEE_ROOM),
+        need((f) => (full(f) - approvalOn(f, route)) * PLAN_FEE_ROOM),
       ),
     });
   }
@@ -177,7 +201,7 @@ type Needs = ReadonlyMap<string, LegNeed> | undefined;
 const sum = (assets: readonly AssetFee[], of: (f: AssetFee) => number) => assets.reduce((n, f) => n + of(f), 0);
 
 /** Network fee of buying a token with one asset, its own approval included, USD. */
-const legFee = (token: string, f: AssetFee, needs: Needs): number => feeOnRoute(f, needs?.get(token)?.feeRatio);
+const legFee = (token: string, f: AssetFee, needs: Needs): number => routeFee(f, needs?.get(token));
 
 /** The same of several (what a batch leaves out of its legs). */
 export const partsFeeUsd = (parts: readonly { l: { token: string }; f: AssetFee }[], needs: Needs): number =>
@@ -190,9 +214,16 @@ export function approvalsOf(legs: readonly { token: string }[], needs: Needs): n
 
 /** Network fee of buying `legs` with every asset of `spend`, USD. */
 export function legsFeeUsd(legs: readonly { token: string }[], spend: readonly AssetFee[], needs: Needs): number {
-  const spared = legs.length - approvalsOf(legs, needs);
-  const whole = legs.reduce((n, l) => n + sum(spend, (f) => legFee(l.token, f, needs)), 0);
-  return whole - spared * sum(spend, (f) => f.approvalUsd ?? 0);
+  // The first leg of a router pays its approval; the others are spared the one their own route would have sent.
+  const opened = new Set<unknown>();
+  let total = 0;
+  for (const l of legs) {
+    const route = needs?.get(l.token);
+    const key = route?.router ?? l;
+    total += sum(spend, (f) => legFee(l.token, f, needs) - (opened.has(key) ? approvalOn(f, route) : 0));
+    opened.add(key);
+  }
+  return total;
 }
 
 /**

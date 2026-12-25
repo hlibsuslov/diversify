@@ -38,6 +38,15 @@ export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "all
   return out;
 }
 
+/** Whether any basket of the strategy (all rotation slots) has a token on `chain`. */
+export function basketsTouch(store: Store, s: Pick<StrategyRow, "allocation">, chain: ChainKey): boolean {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  return ids.some((id) => {
+    const basket = store.getBasket(id);
+    return basket ? basketChains(basket).includes(chain) : false;
+  });
+}
+
 /**
  * Frees what is owed to a lane that will never get it: on a chain the strategy's baskets no longer touch (no lane there would spend
  * it, and the lane funder would pay to bridge it to a wallet that waits for tokens that are gone), or on any chain while the strategy's

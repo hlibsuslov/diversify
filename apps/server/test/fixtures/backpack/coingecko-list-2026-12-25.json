@@ -1,0 +1,719 @@
+{
+"source": "GET https://api.coingecko.com/api/v3/coins/list?include_platform=true: the 78 coins whose id ends in -backpack-securities, of 20,612, and six others",
+"readAt": "2026-12-25T08:53Z",
+"coins": [
+{
+"id": "1-800-flowers-com-backpack-securities",
+"symbol": "flws",
+"name": "1-800-FLOWERS.COM (Backpack Securities)",
+"platforms": {
+"solana": "FLWSojG1gB5VStYR3Sb4nQFRt43UBYkqih1j2CpVLqgd"
+}
+},
+{
+"id": "advanced-micro-devices-backpack-securities",
+"symbol": "amd",
+"name": "Advanced Micro Devices (Backpack Securities)",
+"platforms": {
+"solana": "AMD8XwJXgQ9WV45Wyj9yFLejxzf2J6VM1PJY8bJEjeES"
+}
+},
+{
+"id": "alibaba-group-holding-backpack-securities",
+"symbol": "baba",
+"name": "Alibaba Group Holding (Backpack Securities)",
+"platforms": {
+"solana": "BABANGA4JE7Kkam4nTrALAwAVgsNJUuFJnnkF7S16BZp"
+}
+},
+{
+"id": "alphabet-backpack-securities",
+"symbol": "googl",
+"name": "Alphabet (Backpack Securities)",
+"platforms": {
+"solana": "GooGLMvZtJZXHdNZy95RUrAMCCKxV6ghK3qE5ddBgVm5"
+}
+},
+{
+"id": "amazon-backpack-securities",
+"symbol": "amzn",
+"name": "Amazon (Backpack Securities)",
+"platforms": {
+"solana": "AMZNw7cwU9L9c7ewZXxTws2PwQYxBGm2Rxg3FLDBJz9B"
+}
+},
+{
+"id": "amc-entertainment-backpack-securities",
+"symbol": "amc",
+"name": "AMC Entertainment (Backpack Securities)",
+"platforms": {
+"solana": "AMC1qwR9KhiyrQBRPrxnfo4JfMeMZqEBvt5tgTytNNoc"
+}
+},
+{
+"id": "apple-backpack-securities",
+"symbol": "aapl",
+"name": "Apple (Backpack Securities)",
+"platforms": {
+"solana": "AAPLEDt8RpzPgXyhvFzkMBofvFSQw9gpeMCoUdPdLnB8"
+}
+},
+{
+"id": "blackberry-backpack-securities",
+"symbol": "bb",
+"name": "BlackBerry (Backpack Securities)",
+"platforms": {
+"solana": "BBosJLw8ZzoATiEyywiifx7AgmrD2Cm3XjFWbhbRhChy"
+}
+},
+{
+"id": "broadcom-backpack-securities",
+"symbol": "avgo",
+"name": "Broadcom (Backpack Securities)",
+"platforms": {
+"solana": "AVGoo4BQGsEfAmu4HU2deZTaTmLoqB3q3EzKXqAANGYD"
+}
+},
+{
+"id": "circle-internet-group-backpack-securities",
+"symbol": "crcl",
+"name": "Circle Internet Group (Backpack Securities)",
+"platforms": {
+"solana": "CRCL4kkDNmBCRjfrKJGqSnx7UsboEnjFpTTEvs5KmNmi"
+}
+},
+{
+"id": "coherent-backpack-securities",
+"symbol": "cohr",
+"name": "Coherent (Backpack Securities)",
+"platforms": {
+"solana": "CoHRpXjDRHiZ1EJKi6z5ugwpF8tcoCdWfdtMYgXGcR5X"
+}
+},
+{
+"id": "coinbase-global-backpack-securities",
+"symbol": "coin",
+"name": "Coinbase (Backpack Securities)",
+"platforms": {
+"solana": "CoiNzDC8qN2NiBy4ExBPHyVRFNq8J3Pvubq4HurSiVNq"
+}
+},
+{
+"id": "costco-wholesale-backpack-securities",
+"symbol": "cost",
+"name": "Costco Wholesale (Backpack Securities)",
+"platforms": {
+"solana": "CZEB3WNZuF2Yz1z2H81RcCk8T7fsw82KB33zqamASVsg"
+}
+},
+{
+"id": "cypherpunk-technologies-backpack-securities",
+"symbol": "cyph",
+"name": "Cypherpunk Technologies (Backpack Securities)",
+"platforms": {
+"solana": "CYPHuMmCL1GxJWa2tsPhLKykC7GrHJTCHwbXD4g5uawK"
+}
+},
+{
+"id": "dell-technologies-backpack-securities",
+"symbol": "dell",
+"name": "Dell Technologies (Backpack Securities)",
+"platforms": {
+"solana": "DELL2aRKQz7DMq5DrKLtkn47ZCnbxXPZXrSGbkmd13wy"
+}
+},
+{
+"id": "direxion-daily-semiconductor-bear-3x-etf-backpack-securities",
+"symbol": "soxs",
+"name": "Direxion Daily Semiconductor Bear 3X ETF (Backpack Securities)",
+"platforms": {
+"solana": "SoXSQS1y1d8UFUhJVr1WU9yUH5wnmok39GfRjASTnT4"
+}
+},
+{
+"id": "direxion-daily-semiconductor-bull-3x-etf-backpack-securities",
+"symbol": "soxl",
+"name": "Direxion Daily Semiconductor Bull 3X ETF (Backpack Securities)",
+"platforms": {
+"solana": "SoXLRsBe4uEwGPqqXsyaWJe8ecTpf5YMYtFgxwRU88n"
+}
+},
+{
+"id": "draftkings-backpack-securities",
+"symbol": "dkng",
+"name": "DraftKings (Backpack Securities)",
+"platforms": {
+"solana": "DKNGQFNGQmoBdXSRGKJ8tTu7uPDasw5JDcfMmWniNfow"
+}
+},
+{
+"id": "eli-lilly-and-company-backpack-securities",
+"symbol": "lly",
+"name": "Eli Lilly and Company (Backpack Securities)",
+"platforms": {
+"solana": "LLYuwZ33keFihgwoxXsBawy31AiRFLFSva32TYq5TvD"
+}
+},
+{
+"id": "firefly-aerospace-backpack-securities",
+"symbol": "fly",
+"name": "Firefly Aerospace (Backpack Securities)",
+"platforms": {
+"solana": "FLYRq3en8r2Z69gN3KyAnDrvnitEJNkwPYY7favinHeD"
+}
+},
+{
+"id": "forward-industries-inc-backpack-securities",
+"symbol": "fwdi",
+"name": "Forward Industries, Inc. (Backpack Securities)",
+"platforms": {
+"solana": "FWDtiB5fXHdVAewPqvHPL2dh4aBC1C6GacQbePoQXKjz"
+}
+},
+{
+"id": "global-x-copper-miners-etf-backpack-securities",
+"symbol": "copx",
+"name": "Global X Copper Miners ETF (Backpack Securities)",
+"platforms": {
+"solana": "CzLTZppPdZtTjyq3WGpHLstoc3GLhu7zH5Zg6xUa6Gv5"
+}
+},
+{
+"id": "global-x-uranium-etf-backpack-securities",
+"symbol": "ura",
+"name": "Global X Uranium ETF (Backpack Securities)",
+"platforms": {
+"solana": "URARfsinxCRw4JpvQhuT4CxavdZXZEMjv9ZwWmWpwag"
+}
+},
+{
+"id": "gopro-backpack-securities",
+"symbol": "gpro",
+"name": "GoPro (Backpack Securities)",
+"platforms": {
+"solana": "GPRR2u6NS5yBQHWGauoJ9HXgjrTH8dDsrBfTV5zAYvDH"
+}
+},
+{
+"id": "grindr-backpack-securities",
+"symbol": "grnd",
+"name": "Grindr (Backpack Securities)",
+"platforms": {
+"solana": "GRNDYDpqwpCm6jVxpbh4xT5AM4r3p391qYsKTHqgaET2"
+}
+},
+{
+"id": "hertz-global-holdings-inc-common-stock-backpack-securities",
+"symbol": "htz",
+"name": "Hertz Global Holdings, Inc Common Stock (Backpack Securities)",
+"platforms": {
+"solana": "HTZsLG4zqaNvWMwXSLHH3GG5KyJpKwpBRsKVdMG6hvzP"
+}
+},
+{
+"id": "hims-hers-health-backpack-securities",
+"symbol": "hims",
+"name": "Hims & Hers Health (Backpack Securities)",
+"platforms": {
+"solana": "HiMSSzzwkZkrXJ4PGVJRdtfLaANeAztjjcgk5Dxe7Lwx"
+}
+},
+{
+"id": "hyperliquid-strategies-backpack-securities",
+"symbol": "purr",
+"name": "Hyperliquid Strategies (Backpack Securities)",
+"platforms": {
+"solana": "PURRaGKXwD9rdZw851PnRDBMuDGopxrDGCM6GMHA9vh"
+}
+},
+{
+"id": "intel-backpack-securities",
+"symbol": "intc",
+"name": "Intel (Backpack Securities)",
+"platforms": {
+"solana": "iNTCy1qTsUEZQe3DSocLz1ZXXai34Gdw8THQh5rxFaF"
+}
+},
+{
+"id": "international-business-machines-backpack-securities",
+"symbol": "ibm",
+"name": "International Business Machines (Backpack Securities)",
+"platforms": {
+"solana": "BMKdM4yUxX12moFqVk195k7coMbaybd4RUKCUdm7D1Sk"
+}
+},
+{
+"id": "invesco-qqq-trust-backpack-securities",
+"symbol": "qqq",
+"name": "Invesco QQQ Trust (Backpack Securities)",
+"platforms": {
+"solana": "QQQvDYxG7g11Rr4rnaJqDddmP9ocH74YhE3mDaG37R9"
+}
+},
+{
+"id": "johnson-johnson-backpack-securities",
+"symbol": "jnj",
+"name": "Johnson & Johnson (Backpack Securities)",
+"platforms": {
+"solana": "JNJg1znKdF712Phe7L7z52AATAvEjEytBdN2w8Lnh1Y"
+}
+},
+{
+"id": "krispy-kreme-inc-common-stock-backpack-securities",
+"symbol": "dnut",
+"name": "Krispy Kreme, Inc. Common Stock (Backpack Securities)",
+"platforms": {
+"solana": "DNUTsCvKbKwu2RM72cUuW3TD9YpzArzACcqYQssjPLSk"
+}
+},
+{
+"id": "lockheed-martin-backpack-securities",
+"symbol": "lmt",
+"name": "Lockheed Martin (Backpack Securities)",
+"platforms": {
+"solana": "LMT3i1BHgixFqPUgcyteJhnEz2dpy9i3cYy4pi9BoeV"
+}
+},
+{
+"id": "lululemon-athletica-inc-backpack-securities",
+"symbol": "lulu",
+"name": "lululemon athletica inc. (Backpack Securities)",
+"platforms": {
+"solana": "LULUmT9VMttkfAJE236LXJcYJ2tTP7nunrSWR5G1BdS"
+}
+},
+{
+"id": "marvell-technology-backpack-securities",
+"symbol": "mrvl",
+"name": "Marvell Technology (Backpack Securities)",
+"platforms": {
+"solana": "MRVLSjkR2ceUBukujaD3xCyHP1H3B2SzpsNTZF546jo"
+}
+},
+{
+"id": "mastercard-backpack-securities",
+"symbol": "ma",
+"name": "Mastercard (Backpack Securities)",
+"platforms": {
+"solana": "MAmmpuFSY2QkdyFFe8YJmZ1rtJTYVx4B3cNCFxsPo2w"
+}
+},
+{
+"id": "meta-platforms-backpack-securities",
+"symbol": "meta",
+"name": "Meta Platforms (Backpack Securities)",
+"platforms": {
+"solana": "METAaH6MMZZgy2CTEJq3QdNi7AFVTV3NxHFBfFgLEDd"
+}
+},
+{
+"id": "mgm-resorts-international-backpack-securities",
+"symbol": "mgm",
+"name": "MGM Resorts International (Backpack Securities)",
+"platforms": {
+"solana": "MGMuubtUEirmkhfEQdmGUh4pr7HuUdMWcZXFtpPbVJD"
+}
+},
+{
+"id": "micron-technology-backpack-securities",
+"symbol": "mu",
+"name": "Micron Technology (Backpack Securities)",
+"platforms": {
+"solana": "MUxEsUKSMACyw5fZf68wxf5FLnZVhtU9CwH8uNNGay1"
+}
+},
+{
+"id": "moderna-backpack-securities",
+"symbol": "mrna",
+"name": "Moderna (Backpack Securities)",
+"platforms": {
+"solana": "MRNAzXzhNcaEXJPibHEn8cd4vyekCDiivTyEwswLUCT"
+}
+},
+{
+"id": "nebius-group-n-v-backpack-securities",
+"symbol": "nbis",
+"name": "Nebius Group N.V. (Backpack Securities)",
+"platforms": {
+"solana": "NBiSF3UaVUFtRzHwAfxyHsBCAZWGEKnMpewAE4oh7BG"
+}
+},
+{
+"id": "nike-backpack-securities",
+"symbol": "nke",
+"name": "NIKE (Backpack Securities)",
+"platforms": {
+"solana": "NKEda5nHhNGgjrE9nDdMvaEmkmJ96qqxzBVZEcKmjSg"
+}
+},
+{
+"id": "nvidia-backpack-securities",
+"symbol": "nvda",
+"name": "Nvidia (Backpack Securities)",
+"platforms": {
+"solana": "NVDAVuiB7hwd3m5Wa1JuHNovPaPG6BH1QNztbKFxNjv"
+}
+},
+{
+"id": "palantir-technologies-backpack-securities",
+"symbol": "pltr",
+"name": "Palantir Technologies (Backpack Securities)",
+"platforms": {
+"solana": "PLTRu9F7TDWqMePPuRSopGFm2tQbrYtiJsFpHQJjafF"
+}
+},
+{
+"id": "palatin-technologies-inc-common-stock-backpack-securities",
+"symbol": "ptn",
+"name": "Palatin Technologies, Inc. Common Stock (Backpack Securities)",
+"platforms": {
+"solana": "PTNzAfFAB4LvoUQEUUGrFMyUoRLExMYjH6CcfyQfsVP"
+}
+},
+{
+"id": "pfizer-backpack-securities",
+"symbol": "pfe",
+"name": "Pfizer (Backpack Securities)",
+"platforms": {
+"solana": "PFER6ENqP8r8NF3CqVt4mFowxsin3V5MLidBNQFCC3x"
+}
+},
+{
+"id": "quantum-computing-backpack-securities",
+"symbol": "qubt",
+"name": "Quantum Computing (Backpack Securities)",
+"platforms": {
+"solana": "QUBTAD8C9bMU9LvmMNgKPhrmBGbHvxpu6vfWQtThxxw"
+}
+},
+{
+"id": "reddit-backpack-securities",
+"symbol": "rddt",
+"name": "Reddit (Backpack Securities)",
+"platforms": {
+"solana": "RDDTGbhHwVXfyCvQMXzzowKjf5qrYBZAnehoXW83ooh"
+}
+},
+{
+"id": "rivian-automotive-backpack-securities",
+"symbol": "rivn",
+"name": "Rivian Automotive (Backpack Securities)",
+"platforms": {
+"solana": "RcZmt84VMJv9bDhKqmw1uWDahYrUT468VwAChTnfD8p"
+}
+},
+{
+"id": "robinhood-markets-backpack-securities",
+"symbol": "hood",
+"name": "Robinhood Markets (Backpack Securities)",
+"platforms": {
+"solana": "HooDYv5RewLRiMLnEVq3VJqdqxhuE6c5eYvqejMC3e9A"
+}
+},
+{
+"id": "roblox-backpack-securities",
+"symbol": "rblx",
+"name": "Roblox (Backpack Securities)",
+"platforms": {
+"solana": "RBLXDGRD64AtRamHMFVcjqne3Ar7NLWtFtYNtsrf1cE"
+}
+},
+{
+"id": "robostrategy-backpack-securities",
+"symbol": "bot",
+"name": "RoboStrategy (Backpack Securities)",
+"platforms": {
+"solana": "BoTx8y9ynfdxf5ZjWtCoBVkff52qKA82ysaLU8ZM6d8T"
+}
+},
+{
+"id": "rocket-lab-backpack-securities",
+"symbol": "rklb",
+"name": "Rocket Lab (Backpack Securities)",
+"platforms": {
+"solana": "RKLBnAXGqv31iZomqsuAWkQm1aqC7JwwvbCfzGdqAhz"
+}
+},
+{
+"id": "roundhill-memory-etf-backpack-securities",
+"symbol": "dram",
+"name": "Roundhill Memory ETF (Backpack Securities)",
+"platforms": {
+"solana": "DRAMjSWR7HRfJKjRkvQWYL2bcaejaVhuxEcjf4pAY4Cw"
+}
+},
+{
+"id": "rum-group-inc-backpack-securities",
+"symbol": "rum",
+"name": "RUM Group Inc. (Backpack Securities)",
+"platforms": {
+"solana": "RUMsPfFZFnN1ZmGANwP7FNMJMjKH4m9RiMePrtVtLe7"
+}
+},
+{
+"id": "sandisk-backpack-securities",
+"symbol": "sndk",
+"name": "Sandisk (Backpack Securities)",
+"platforms": {
+"solana": "SNDKbwMUQvZhnLnxLduradgLHG5KrPuKwpnrkkGRhfH"
+}
+},
+{
+"id": "schwab-u-s-reit-etf-backpack-securities",
+"symbol": "schh",
+"name": "Schwab U.S. REIT ETF (Backpack Securities)",
+"platforms": {
+"solana": "SCHHJ3jRdSjeFEVAaLrnYdx3Brphn92Ys7z1qkiCtPX"
+}
+},
+{
+"id": "shopify-backpack-securities",
+"symbol": "shop",
+"name": "Shopify (Backpack Securities)",
+"platforms": {
+"solana": "SH55hfaipFAbwT42nQYhRoM5o5t61QpkmJ6p62vXB3m"
+}
+},
+{
+"id": "sk-hynix-backpack-securities",
+"symbol": "skhy",
+"name": "SK Hynix (Backpack Securities)",
+"platforms": {
+"solana": "SKHYhSjuRWHgikq8eRKbtBbpABgJSkd7ytQV14i9EQ3"
+}
+},
+{
+"id": "snap-backpack-securities",
+"symbol": "snap",
+"name": "Snap (Backpack Securities)",
+"platforms": {
+"solana": "SNAPcESrvnH8yUdgeMF6xm1hym9b6hW6s8YeqeHdZFz"
+}
+},
+{
+"id": "southwest-airlines-co-backpack-securities",
+"symbol": "luv",
+"name": "Southwest Airlines Co. (Backpack Securities)",
+"platforms": {
+"solana": "LUV9GB51PNZNRyzzyYK3rtqFfvDvWtRiXZ34wVq2HrX"
+}
+},
+{
+"id": "spacex-backpack-securities",
+"symbol": "spcx",
+"name": "SpaceX (Backpack Securities)",
+"platforms": {
+"solana": "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb"
+}
+},
+{
+"id": "sphere-entertainment-co-backpack-securities",
+"symbol": "sphr",
+"name": "Sphere Entertainment Co. (Backpack Securities)",
+"platforms": {
+"solana": "SPHRp8cZaSQBTp1KMNP4V1X821SXhXWt4Q2yLdyHzju"
+}
+},
+{
+"id": "state-street-spdr-s-p-500-etf-trust-backpack-securities",
+"symbol": "spy",
+"name": "State Street SPDR S&P 500 ETF Trust (Backpack Securities)",
+"platforms": {
+"solana": "SPYBo66VJPFjh1pXMb9Le53kDYWTK1zzYVDeVRWtsbi"
+}
+},
+{
+"id": "strategy-backpack-securities",
+"symbol": "mstr",
+"name": "Strategy (Backpack Securities)",
+"platforms": {
+"solana": "MSTRdWXMeZxdE8osAQy3fA4rvTY5rgummDSMEx6U7Nz"
+}
+},
+{
+"id": "strategy-stretch-preferred-stock-backpack-securities",
+"symbol": "strc",
+"name": "Strategy Stretch Preferred Stock (Backpack Securities)",
+"platforms": {
+"solana": "STRCfnmWSabEJzhJdT1zNYv1Aub82Zf1JqeyzCHCsPT"
+}
+},
+{
+"id": "take-two-interactive-software-backpack-securities",
+"symbol": "ttwo",
+"name": "Take-Two Interactive Software (Backpack Securities)",
+"platforms": {
+"solana": "TTWofwAge91oFhZs7kpQdyrVRkmevgM88xijGvQFbKo"
+}
+},
+{
+"id": "terawulf-backpack-securities",
+"symbol": "wulf",
+"name": "TeraWulf (Backpack Securities)",
+"platforms": {
+"solana": "WULFeyfrj1VJKD9HhRTcW8R4g5HefUA11HDEdBv2WxD"
+}
+},
+{
+"id": "tesla-backpack-securities",
+"symbol": "tsla",
+"name": "Tesla (Backpack Securities)",
+"platforms": {
+"solana": "TSLAqBbv4CNCnzWFeB7LmydAyEiNMJtve7DYKLpdK4S"
+}
+},
+{
+"id": "the-boeing-company-backpack-securities",
+"symbol": "ba",
+"name": "The Boeing Company (Backpack Securities)",
+"platforms": {
+"solana": "BArimz1PcKZr8PcPh3tcZ2dg4S7FJLk3cw6R5F8GsHKg"
+}
+},
+{
+"id": "the-wendy-s-company-backpack-securities",
+"symbol": "wen",
+"name": "The Wendy's Company (Backpack Securities)",
+"platforms": {
+"solana": "WENAZ2WyPbmgvUcKfQ8hyMDfBQP9bZ65hsZ5KTFrRGZ"
+}
+},
+{
+"id": "trump-media-technology-group-corp-common-stock-backpack-securities",
+"symbol": "djt",
+"name": "Trump Media & Technology Group Corp. Common Stock (Backpack Securities)",
+"platforms": {
+"solana": "DJTu7vi8norVzdVAffgvb39VP7wjKeTsgaMBJrzfxvoF"
+}
+},
+{
+"id": "united-parcel-service-backpack-securities",
+"symbol": "ups",
+"name": "United Parcel Service (Backpack Securities)",
+"platforms": {
+"solana": "UPSqUeMHcWbkdg784XuBUEF9DtySSnW9ur5LAVdcuB9"
+}
+},
+{
+"id": "united-states-oil-fund-lp-backpack-securities",
+"symbol": "uso",
+"name": "United States Oil Fund, LP (Backpack Securities)",
+"platforms": {
+"solana": "USNv3NkKA27Dh4nsHJDPhW4VoEcTQmjoZyJt2dqdwFu"
+}
+},
+{
+"id": "warner-bros-discovery-backpack-securities",
+"symbol": "wbd",
+"name": "Warner Bros. Discovery (Backpack Securities)",
+"platforms": {
+"solana": "WBDnbJXKrzVEBan2h4EyxJGiPLCK7qru6AZS21sizyv"
+}
+},
+{
+"id": "webull-corporation-class-a-ordinary-shares-backpack-securities",
+"symbol": "bull",
+"name": "Webull Corporation Class A Ordinary Shares (Backpack Securities)",
+"platforms": {
+"solana": "BULL151gUXcFV5wXEUqu9Am2L7Qt4bTJRLRuAUjkcspC"
+}
+},
+{
+"id": "western-digital-backpack-securities",
+"symbol": "wdc",
+"name": "Western Digital (Backpack Securities)",
+"platforms": {
+"solana": "WDCAeonhdKy1STyAxvcFfmWsZknQTGnMPCz2Cw8tJzh"
+}
+},
+{
+"id": "backpack",
+"symbol": "bp",
+"name": "Backpack",
+"platforms": {
+"solana": "BPxxfRCXkUVhig4HS1Lh7kZqV6SPJhzfEk4x6fVBjPCy"
+}
+},
+{
+"id": "backpack-staked-sol",
+"symbol": "bpsol",
+"name": "Backpack Staked SOL",
+"platforms": {
+"solana": "BPSoLzmLQn47EP5aa7jmFngRL8KC3TWAeAwXwZD8ip3P"
+}
+},
+{
+"id": "micron-technology-bstock",
+"symbol": "mub",
+"name": "Micron Technology (bStocks Tokenized Stock)",
+"platforms": {
+"binance-smart-chain": "0xcdf2f3e0fa43c47a6662a91c9e4a7c5f69762699"
+}
+},
+{
+"id": "penguin-wif-backpack",
+"symbol": "wifbag",
+"name": "penguin wif backpack",
+"platforms": {
+"solana": "BHtY4w1m4gHLynDxx6RwmU75bNmBadfVcVcQmyWopump"
+}
+},
+{
+"id": "tesla-xstock",
+"symbol": "tslax",
+"name": "Tesla xStock",
+"platforms": {
+"arbitrum-one": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+"mantle": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+"solana": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+"ethereum": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+"binance-smart-chain": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+"the-open-network": "EQB4IwqWZPUczntdry8vSN2tsJKt-9F7iIb7gEFREYYOB563"
+}
+},
+{
+"id": "usd-coin",
+"symbol": "usdc",
+"name": "USDC",
+"platforms": {
+"ethereum": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+"starknet": "0x033068f6539f8e6e6b131e6b2b814e6c34a5224bc66947c47dab9dfee93b35fb",
+"plasma": "0x2d661c89d812261039af9764eceaaee884f5f67f",
+"xrp": "5553444300000000000000000000000000000000.rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE",
+"arc": "0x3600000000000000000000000000000000000000",
+"sonic": "0x29219dd400f2bf60e5a23d13be72b486d4038894",
+"algorand": "31566704",
+"hedera-hashgraph": "0.0.456858",
+"pharos": "0xc879c018db60520f4355c26ed1a6d572cdac1815",
+"avalanche": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+"hyperliquid": "0x6d1e7cde53ba9467b783cb7c530ce054",
+"injective": "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a",
+"elysium-kinetiq": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+"xdc-network": "0xfa2958cb79b0491cc627c1557f441ef849ca8eb1",
+"sei-v2": "0xe15fc38f6d8c56af07bbcbe3baf5708a2bf42392",
+"optimistic-ethereum": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+"arbitrum-one": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+"monad": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+"zksync": "0x1d17cbcf0d6d143135ae902365d2e5e2a16538d4",
+"cronos": "0x3d7f2c478aafdb65542bcb44bceec05849999d2d",
+"x-layer": "0xb6ceceab302e2e4948951ee7843fc24e92933061",
+"morph-l2": "0xcfb1186f4e93d60e60a8bdd997427d1f33bc372b",
+"polkadot": "1337",
+"canton-network": "usdc-admin::1220c1db488129c2daccd3c272d176a80a5b4b06e0079d6c0f2c4068bbba53019b75",
+"polygon-pos": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+"base": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+"aptos": "0xbae207659db88bea0cbead6da0ed00aac12edcdda169e591cd41c94180b46f3b",
+"plume-network": "0x222365ef19f7947e5484218551b56bb3965aa7af",
+"stellar": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+"sui": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+"solana": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"ink": "0x2d270e6886d130d724215a266106e6832161eaed",
+"unichain": "0x078d782b760474a361dda0af3839290b0ef57ad6",
+"hyperevm": "0xb88339cb7199b77e23db6e890353e22632ba630f",
+"world-chain": "0x79a02482a880bce3f13e09da970dc34db4cd24d1",
+"near-protocol": "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1",
+"celo": "0xceba9300f2b948710d2653dd7b07f33a8b32118c"
+}
+}
+]
+}

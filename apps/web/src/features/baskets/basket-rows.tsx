@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { CHAINS, compareIssuerTokens, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
+import { CHAINS, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,7 +22,7 @@ import { MAINNET_KEYS } from "@/lib/chains";
 import { ContractCheckItems } from "@/components/common/contract-check";
 import { normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { PROVIDER_NAME } from "@/lib/stocks";
+import { fallbackOptions, PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable } from "@/lib/token-check";
 import { useRepresentations } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
@@ -192,20 +192,15 @@ export function Alternatives({
   );
 }
 
-/** The same share from other issuers on the basket's chain, not listed yet: at most two, in the server's fallback order (compareIssuerTokens). */
 function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
   const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
   const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
   if (!ticker || full) return [];
-  const taken = new Set(listed.map((a) => a.toLowerCase()));
-  return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
-    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
-    .sort(compareIssuerTokens)
-    .slice(0, 2);
+  return fallbackOptions(groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [], chain, listed);
 }
 
 /**
- * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks), one click each to add as the row's fallback: bought
+ * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks; never Backpack, which the owner picks), one click each to add as the row's fallback: bought
  * only while the row's own token can't be (no route, a thin pool, a closed venue). Halted tokens and tokens the basket lists are left
  * out; at most two are offered, tradable ones, then the deepest pool, first.
  */

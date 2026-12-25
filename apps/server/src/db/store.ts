@@ -6,6 +6,7 @@ import {
   CHAINS,
   DEFAULT_CROSS_CHAIN,
   DEFAULT_KEY_BUYS,
+  DEFAULT_RECLAIM_RENT,
   DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
   eventCategory,
@@ -50,8 +51,9 @@ import {
   redactSecrets,
   sameShare,
   shareTicker,
+  OWNER_PICKED_COINGECKO_ID,
 } from "@diversify/shared";
-import type { SignedTx } from "../chains/types.ts";
+import type { FeeLevel, SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
 import { noteHdIndex, openLease, releaseLeases } from "./lease-store.ts";
 import { type Db, tx } from "./db.ts";
@@ -103,6 +105,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     crossChain: { ...DEFAULT_CROSS_CHAIN },
     keySends: { ...DEFAULT_KEY_SENDS },
     keyBuys: { ...DEFAULT_KEY_BUYS },
+    reclaimRent: { ...DEFAULT_RECLAIM_RENT },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -405,6 +408,7 @@ export class Store {
    * Replaces the market-cap ranking: every old rank is cleared first (a token that dropped out loses
    * it), then each listed token that exists in the catalog gets its rank, CoinGecko id, the "top1000"
    * tag and verified. Unknown addresses are ignored: a rank only ever lands on the exact contract given.
+   * A token of an issuer the owner picks (ADR 0027) gets its id and nothing else: it is no coin, so no reader finds it ranked.
    * Returns how many tokens are ranked afterwards.
    */
   setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
@@ -420,10 +424,15 @@ export class Store {
       }
       const find = this.db.prepare("SELECT sources, tags FROM tokens WHERE chain = ? AND address = ?");
       const mark = this.db.prepare("UPDATE tokens SET mcap_rank = ?, coingecko_id = ?, verified = 1, sources = ?, tags = ? WHERE chain = ? AND address = ?");
+      const known = this.db.prepare("UPDATE tokens SET coingecko_id = ? WHERE chain = ? AND address = ?");
       let ranked = 0;
       for (const r of ranks) {
         const row = find.get(r.chain, r.address) as Row | undefined;
         if (!row) continue;
+        if (OWNER_PICKED_COINGECKO_ID.test(r.coingeckoId)) {
+          known.run(r.coingeckoId, r.chain, r.address);
+          continue;
+        }
         const sources = new Set([...json<string[]>(row.sources, []), "coingecko"]);
         const tags = new Set([...json<string[]>(row.tags, []), TOP_TAG]);
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
@@ -516,7 +525,7 @@ export class Store {
     // Grouped, the order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows,
     // market data and all, was most of a search's time.
     const columns = grouped
-      ? `chain, address, symbol, liquidity_usd, mcap_rank, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
+      ? `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
       : "*";
     // Materialized: a flattened subquery would work out each tier again wherever the order and the filters name it.
     const scored = {
@@ -909,12 +918,16 @@ export class Store {
   /**
    * Frees the open credits of a strategy that are owed to a lane outside `keep` (a chain it no longer buys on): the lane they sit on
    * spends them (the column keeps a RELEASED_LANE marker). Credits already in a transfer (or spent) are not touched. Returns how many changed.
+   * A deposit may have had its part for that lane freed before (the lane left and came back, or debts were netted, ADR 0028): the
+   * marker then carries the credit's own id, so the guard against crediting a part twice never stops a release.
    */
   releaseLaneReservations(strategyId: string, keep: ChainKey[]): number {
     const marks = keep.map(() => "?").join(", ");
     const res = this.db
       .prepare(
-        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane
+        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane || CASE WHEN EXISTS (
+           SELECT 1 FROM credits o WHERE o.deposit_id = credits.deposit_id AND o.strategy_id = credits.strategy_id
+             AND o.reserved_for_lane = '${RELEASED_LANE}' || credits.reserved_for_lane) THEN ':' || credits.id ELSE '' END
          WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%'
            AND reserved_for_lane != '${CASH}' AND reserved_for_lane NOT IN (${marks})`,
       )
@@ -1192,21 +1205,40 @@ export class Store {
   }
   /**
    * The route the last quote of each token showed (SwapRoute), among the latest buys the strategy planned on this wallet, refused ones too.
-   * Its gas is left out once it is older than GAS_SEEN_FOR_MS: a pot it holds back asks for no quote that would correct it.
+   * Its gas and how it was delivered are left out once older than GAS_SEEN_FOR_MS: a pot it holds back asks for no quote that would correct it.
    */
   lastSwapRoutes(strategyId: string, walletId: string): Map<string, SwapRoute> {
     const rows = this.db
       .prepare(
-        `SELECT asset_out AS token, json_extract(params, '$.swapRoute.router') AS router, json_extract(params, '$.swapRoute.gas') AS gas, updated_at
+        `SELECT asset_out AS token, json_extract(params, '$.swapRoute.router') AS router, json_extract(params, '$.swapRoute.gas') AS gas,
+                json_extract(params, '$.swapRoute.delivery') AS delivery, updated_at
          FROM (SELECT rowid AS n, asset_out, params, wallet_id, created_at, updated_at FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' ORDER BY created_at DESC, n DESC LIMIT 200)
          WHERE wallet_id = ? AND router IS NOT NULL ORDER BY created_at DESC, n DESC`,
       )
-      .all(strategyId, walletId) as { token: string; router: string; gas: number | null; updated_at: string }[];
+      .all(strategyId, walletId) as { token: string; router: string; gas: number | null; delivery: SwapRoute["delivery"] | null; updated_at: string }[];
     const since = new Date(Date.now() - GAS_SEEN_FOR_MS).toISOString();
     const out = new Map<string, SwapRoute>();
-    for (const { token, router, gas, updated_at } of rows)
-      if (!out.has(token)) out.set(token, { router, ...(gas !== null && updated_at >= since ? { gas } : {}) });
+    for (const { token, router, gas, delivery, updated_at } of rows) {
+      if (out.has(token)) continue;
+      const fresh = updated_at >= since;
+      out.set(token, { router, ...(gas !== null && fresh ? { gas } : {}), ...(delivery && fresh ? { delivery } : {}) });
+    }
     return out;
+  }
+  /**
+   * The fee each swap of the strategy's latest buys on this wallet was built to pay (params.builtFee), newest first: what a plan counts
+   * in place of the estimate (engine/seen-fees.ts). Only where the chain's transaction names its whole fee.
+   */
+  seenSwapFees(strategyId: string, walletId: string): SeenFee[] {
+    const rows = this.db
+      .prepare(
+        `SELECT status, json_extract(params, '$.builtFee.fee') AS fee, json_extract(params, '$.builtFee.level') AS level,
+                json_extract(params, '$.builtFee.at') AS at, json_extract(params, '$.builtFee.refused') AS refused
+         FROM (SELECT rowid AS n, status, params, wallet_id, created_at FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' ORDER BY created_at DESC, n DESC LIMIT 200)
+         WHERE wallet_id = ? AND fee IS NOT NULL ORDER BY created_at DESC, n DESC`,
+      )
+      .all(strategyId, walletId) as { status: string; fee: string; level: string; at: number; refused: number | null }[];
+    return rows.map((r) => ({ fee: BigInt(r.fee), level: r.level as FeeLevel, at: r.at, paid: r.status === "confirmed", refused: r.refused === 1 }));
   }
   /** The open buys its batch planned before this one, paid with the same asset from the same wallet, in that order. */
   openBuysAhead(e: ExecutionRow): ExecutionRow[] {
@@ -1821,6 +1853,8 @@ function strategyRow(r: Row): StrategyRow {
     onClose: config.onClose ?? "ask",
     // Saved before the setting existed. It loosens no limit: only how long a refused swap is tried again within them.
     retryMinutes: config.retryMinutes ?? 30,
+    // Saved before the setting existed: a batch never waited for a cheaper network fee.
+    gasWaitHours: config.gasWaitHours ?? 0,
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,
@@ -1969,10 +2003,25 @@ export function publicExecution(e: ExecutionRow): Execution {
 export interface SwapRoute {
   router: string;
   gas?: number;
+  /** How the buy that took this quote handed its output over: paid to the recipient by the swap, or sent on from the wallet. */
+  delivery?: "direct" | "forward";
 }
 /** How long a plan believes the gas a route was seen to use: routes change by the hour, and a fresh quote corrects it. */
 export const GAS_SEEN_FOR_MS = 6 * 3_600_000;
 export const swapRouteOf = (params: Record<string, unknown>): SwapRoute | null => (params.swapRoute as SwapRoute | undefined) ?? null;
+
+/** What a buy's swap was built to pay (params.builtFee), on a chain whose transaction names its whole fee (Solana). */
+export interface SeenFee {
+  /** The whole network fee of the built swap, native base units. */
+  fee: bigint;
+  level: FeeLevel;
+  /** Unix ms. */
+  at: number;
+  /** The buy confirmed: the fee was paid. */
+  paid: boolean;
+  /** The fee limit refused it, built twice. */
+  refused: boolean;
+}
 
 /** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
 export interface MarketRetry {

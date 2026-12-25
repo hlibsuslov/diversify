@@ -121,3 +121,22 @@ describe("functions", () => {
     expect(excused).toEqual([]);
   });
 });
+
+describe("chain facts", () => {
+  it("are rows of the chain tables, not names in the code", () => {
+    // `=== "solana"` and `=== "mock"` are left out: they name a family or the simulator.
+    const COMPARED = /[!=]==\s*"(?:ethereum|bsc)"/;
+    const LISTED = /\[[^\]]*"(?:ethereum|bsc|solana)"[^\]]*"(?:ethereum|bsc|solana)"[^\]]*\]/;
+    const lines: Record<string, number> = {};
+    for (const path of globSync(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"], { cwd: ROOT, exclude: ["apps/web/src/dev/**"] }).sort()) {
+      const count = source(path)
+        .replace(/^\s*(?:\/?\*|\/\/).*$/gm, "")
+        .split("\n")
+        .filter((line) => COMPARED.test(line) || LISTED.test(line)).length;
+      if (count > 0) lines[path] = count;
+    }
+    expect(lines, "a new chain is a row: read the fact from CHAINS or the chain's config; where a line went, write the file's new number").toEqual(
+      exceptions.chainLiterals,
+    );
+  });
+});

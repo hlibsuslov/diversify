@@ -91,6 +91,21 @@ describe("extractDeposits", () => {
     expect(extractDeposits(sig(6), cosigned, WALLET)).toEqual([]);
   });
 
+  it("counts nothing when the wallet closes its own empty token accounts: the rent that comes back is not a deposit (ADR 0026)", () => {
+    const rent = 754_475;
+    const close = {
+      slot: 106,
+      others: [WALLET_ATA, OTHER_ATA, TOKEN_PROGRAM],
+      pre: [sol(1), rent, rent, 1],
+      post: [sol(1) + 2 * rent - 5000, 0, 0, 1],
+      fee: 5000,
+    };
+    expect(extractDeposits(sig(9), asTx({ ...close, signers: [WALLET] }), WALLET)).toEqual([]);
+    // What keeps it out is the signature: the same lamports in a transaction somebody else signed are a deposit.
+    const fromOutside = asTx({ slot: 107, signers: [SENDER], others: [WALLET], pre: [sol(5), sol(1)], post: [sol(5) - 2 * rent - 5000, sol(1) + 2 * rent] });
+    expect(extractDeposits(sig(10), fromOutside, WALLET).map((d) => [d.asset, d.amount])).toEqual([["native", BigInt(2 * rent)]]);
+  });
+
   it("ignores failed transactions, debits, other owners' accounts and missing metadata", () => {
     expect(
       extractDeposits(

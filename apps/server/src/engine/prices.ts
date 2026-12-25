@@ -1,4 +1,4 @@
-import { NATIVE, type PriceBasis, toFloat, type ChainKey } from "@diversify/shared";
+import { NATIVE, pegOf, type PegPrice, type PriceBasis, toFloat, type ChainKey } from "@diversify/shared";
 import { isStable, STABLECOINS, WRAPPED_NATIVE } from "../chains/coins.ts";
 import { findMockToken, MOCK_NATIVE_PRICE_USD } from "../chains/mock/driver.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
@@ -33,6 +33,16 @@ export class PriceService {
     const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
     this.cache.set(k, { price, readAt: this.catalog.marketReadAt(chain, lookup), at: Date.now() });
     return price;
+  }
+
+  /**
+   * Whether a stablecoin holds its $1 and at what price, for netting USDT against USDC alone (ADR 0028): stricter than a believed
+   * price, which one thin pool can set. Two sources must each say so now and none of the last day may contradict (`pegOf`); null
+   * otherwise. Nothing else reads it, and no limit or buy rests on it.
+   */
+  async pegPrice(chain: ChainKey, asset: string): Promise<PegPrice | null> {
+    if (chain === "mock") return null;
+    return pegOf(await this.catalog.pegReadings(chain, asset, TTL_MS), Date.now());
   }
 
   /** The price as it is stored now, without a request: for reads that show many assets at once (the market service keeps held ones fresh). */

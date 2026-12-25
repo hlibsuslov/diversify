@@ -31,12 +31,17 @@ export const LaneRoute = z.object({
   fixedUsd: z.number().min(0),
   /** Paid on the amount, basis points: protocol fee, pool fee, the price between the two coins. */
   bps: z.number().min(0),
+  /**
+   * What the fee limit must leave free beside the cost before the engine signs, USD: where a chain's base fee floats (Ethereum) a
+   * transaction is signed with room for twice its network fee, so the smallest transfer is larger than its cost alone says. Absent: none.
+   */
+  roomUsd: z.number().min(0).optional(),
   /** Typical time until the money can be spent on the destination, seconds. */
   timeSec: z.number().min(0),
   /** Whether this engine can carry it out now; a route that can't is still priced, so the owner sees what it would cost. */
   executable: z.boolean(),
   reason: z.string().nullable(),
-  /** measured: fitted from read-only quotes (asOf); live: a quote this server just read. */
+  /** measured: from read-only quotes (asOf), at the network fees the caller gave; live: a quote this server just read. */
   basis: z.enum(["measured", "live"]),
   asOf: z.string(),
 });
@@ -68,7 +73,7 @@ export type LaneTransfer = z.infer<typeof LaneTransfer>;
  * `stopped` (emergency stop), `paused` (the strategy isn't active), `cap` and `inTransitCap` (the owner's transfer limits), `approval`,
  * `declined` ("Not now"), `locked` (the vault), `provider` (no quote, or one that wasn't safe to use), `paper` (real money while live
  * trading is off), `wallet` (a lane wallet is off or can't sign), `ready` (moves in the next round). A lane's pot uses `size` (below its
- * smallest buy or minimum batch), `nextBuy`, `paused`, `locked`, `wallet`, `market` (the session is closed) and `cooldown`.
+ * smallest buy or minimum batch), `nextBuy`, `paused`, `locked`, `wallet`, `market` (the session is closed), `cooldown` and `gas` (a cheaper network fee is waited for until `at`, ADR 0025).
  * `other`: only `reason` says it.
  */
 export const WaitCode = z.enum([
@@ -91,6 +96,7 @@ export const WaitCode = z.enum([
   "ready",
   "market",
   "cooldown",
+  "gas",
   "other",
 ]);
 export type WaitCode = z.infer<typeof WaitCode>;
@@ -120,6 +126,43 @@ export const waitRecord = (code: WaitCode, over: Partial<Omit<WaitRecord, "code"
   at: null,
   ...over,
 });
+
+/** One of the owner's switches that stops money from moving between chains, in the order they are said. */
+export type LaneSwitch = "crossChain" | "autoLanes" | "killSwitch" | "live" | "vault";
+
+/** The wait code each switch is shown under. */
+export const LANE_SWITCH_WAIT: Record<LaneSwitch, WaitCode> = { crossChain: "off", autoLanes: "off", killSwitch: "stopped", live: "paper", vault: "locked" };
+
+interface SwitchSettings {
+  crossChain: { enabled: boolean; autoLanes: boolean };
+  killSwitch: boolean;
+  tradingMode: string;
+}
+
+/** The flags a new move between chains needs: cross-chain execution, and for a lane transfer the automatic transfers. Finishing one needs neither. */
+export function movesOff(cc: SwitchSettings["crossChain"], lane: boolean): "crossChain" | "autoLanes" | null {
+  if (!cc.enabled) return "crossChain";
+  return lane && !cc.autoLanes ? "autoLanes" : null;
+}
+
+/** What every signature needs: the emergency stop off, live trading on (the server's own switch and the owner's) and an unlocked vault. */
+export function signingOff(s: SwitchSettings, now: { allowLive: boolean; vaultUnlocked: boolean }): "killSwitch" | "live" | "vault" | null {
+  if (s.killSwitch) return "killSwitch";
+  if (!(now.allowLive && s.tradingMode === "live")) return "live";
+  return now.vaultUnlocked ? null : "vault";
+}
+
+/**
+ * Which switch stops a lane transfer from starting, or null: the one reading of the owner's switches that the funder (before a quote and
+ * inside the transaction that starts a transfer), the stepper (before every signature), the owner's approval and a transfer's `retry`
+ * all go by. On paper nothing is signed, so only the flags and the emergency stop count.
+ */
+export function laneSwitchOff(s: SwitchSettings, now: { paper: boolean; allowLive: boolean; vaultUnlocked: boolean }): LaneSwitch | null {
+  const flag = movesOff(s.crossChain, true);
+  if (flag) return flag;
+  if (now.paper) return s.killSwitch ? "killSwitch" : null;
+  return signingOff(s, now);
+}
 
 /**
  * The deposit that ends a wait for size: sent in this coin to this address, enough of it stays with the waiting pot after the strategy's
@@ -177,22 +220,34 @@ const round = (n: number, digits = 4) => {
 };
 const same = (a: LaneAsset, b: LaneAsset) => a.chain === b.chain && a.coin === b.coin;
 
+/** What the size rules read of a route or a path. */
+export type RouteCost = Pick<LaneRoute, "fixedUsd" | "bps" | "roomUsd">;
+
 export function routeCostUsd(r: Pick<LaneRoute, "fixedUsd" | "bps">, usd: number): number {
   return r.fixedUsd + (usd * r.bps) / 10_000;
 }
 
-/** The smallest amount whose cost on this route is at most `maxFeePct` of it; null when the share alone is above the limit. */
-export function minTransferUsd(r: Pick<LaneRoute, "fixedUsd" | "bps">, maxFeePct: number): number | null {
+/**
+ * The smallest amount this route moves within `maxFeePct`: its cost, and the room the signature needs (`roomUsd`), are at most that
+ * share of it. Null when the share alone is above the limit. The one figure the funder asks a quote from, the strategy's state names
+ * and a preview shows.
+ */
+export function minTransferUsd(r: RouteCost, maxFeePct: number): number | null {
   const room = maxFeePct / 100 - r.bps / 10_000;
   if (room <= 0) return null;
-  return r.fixedUsd / room;
+  return (r.fixedUsd + (r.roomUsd ?? 0)) / room;
+}
+
+/** Whether `usd` moves on this route within the limit, room for the signature included. */
+export function movesWithin(r: RouteCost, usd: number, maxFeePct: number): boolean {
+  return routeCostUsd(r, usd) + (r.roomUsd ?? 0) <= (usd * maxFeePct) / 100 + 1e-9;
 }
 
 /**
  * The smallest amount that moves within `maxFeePct` on whichever of these routes needs least, up to the next cent (a minimum rounded
  * down could still be over the limit); null when no route ever does.
  */
-export function smallestTransferUsd(paths: Pick<LaneRoute, "fixedUsd" | "bps">[], maxFeePct: number): number | null {
+export function smallestTransferUsd(paths: RouteCost[], maxFeePct: number): number | null {
   const mins = paths.map((p) => minTransferUsd(p, maxFeePct)).filter((m): m is number => m !== null);
   return mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
 }
@@ -202,6 +257,8 @@ interface Path {
   to: LaneAsset;
   fixedUsd: number;
   bps: number;
+  /** The first leg's: only the transfer between chains is signed with room. */
+  roomUsd?: number;
   timeSec: number;
   executable: boolean;
 }
@@ -214,7 +271,8 @@ export function lanePaths(routes: LaneRoute[], from: LaneAsset, toChain: ChainKe
   const out: Path[] = [];
   for (const r of routes) {
     if (!same(r.from, from) || r.to.chain !== toChain || r.to.chain === from.chain) continue;
-    const path: Path = { legs: [r], to: r.to, fixedUsd: r.fixedUsd, bps: r.bps, timeSec: r.timeSec, executable: r.executable };
+    const room = r.roomUsd === undefined ? {} : { roomUsd: r.roomUsd };
+    const path: Path = { legs: [r], to: r.to, fixedUsd: r.fixedUsd, bps: r.bps, ...room, timeSec: r.timeSec, executable: r.executable };
     if (preferred && r.to.coin !== preferred) {
       const swap = routes.find((s) => s.provider === "local_swap" && same(s.from, r.to) && s.to.chain === toChain && s.to.coin === preferred);
       if (!swap) continue;
@@ -223,6 +281,7 @@ export function lanePaths(routes: LaneRoute[], from: LaneAsset, toChain: ChainKe
         to: swap.to,
         fixedUsd: r.fixedUsd + swap.fixedUsd,
         bps: r.bps + swap.bps,
+        ...room,
         timeSec: r.timeSec + swap.timeSec,
         executable: r.executable && swap.executable,
       });
@@ -244,6 +303,17 @@ export function cheapestPath(paths: Path[], usd: number): Path | null {
     if (a < b - 1e-9 || (Math.abs(a - b) <= 1e-9 && p.timeSec < best.timeSec)) best = p;
   }
   return best;
+}
+
+/** Why a sum that doesn't move within the limit waits: for its cost, or, with the cost under the limit, for the room a signature needs. */
+function sizeReason(usd: number, min: number | null, pct: number, maxFeePct: number): string {
+  // Less than the smallest sum shown (a remainder of netting): its share of the cost says nothing.
+  if (usd === 0) return "Too little to move";
+  if (min === null) return `Moving it costs more than ${maxFeePct}% at any size`;
+  const [need, have, share] = [min.toFixed(2), usd.toFixed(2), pct.toFixed(2)];
+  return pct > maxFeePct + 1e-9
+    ? `Waits until $${need}: moving $${have} costs ${share}%, the bridge fee limit (Settings › Cross-chain) is ${maxFeePct}%`
+    : `Waits until $${need}: moving $${have} costs ${share}%, too close to the ${maxFeePct}% bridge fee limit (Settings › Cross-chain) to be signed safely`;
 }
 
 /**
@@ -284,20 +354,14 @@ export function planOwed(
     }
     const cost = routeCostUsd(best, usd);
     const pct = (100 * cost) / usd;
-    if (pct > maxFeePct + 1e-9) {
+    if (!movesWithin(best, usd, maxFeePct)) {
       // The cheapest route for this amount may not be the one with the smallest minimum: say the smallest the owner can reach.
       const min = smallestTransferUsd(paths, maxFeePct);
       waits.push({
         ...o,
         usd,
         minTransferUsd: min,
-        reason:
-          // Less than the smallest sum shown (a remainder of netting): its share of the cost says nothing.
-          usd === 0
-            ? "Too little to move"
-            : min === null
-              ? `Moving it costs more than ${maxFeePct}% at any size`
-              : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the bridge fee limit (Settings › Cross-chain) is ${maxFeePct}%`,
+        reason: sizeReason(usd, min, pct, maxFeePct),
         wait: waitRecord(min === null ? "noRoute" : "size", {
           haveUsd: usd,
           needUsd: min,
@@ -320,6 +384,15 @@ export function planOwed(
     });
   }
   return { transfers, waits };
+}
+
+/**
+ * Which of these owed amounts would move within the limit, each judged alone, as the transfer of its own it would be (rows are never
+ * merged here: real and test money of one source and destination are two transfers). What a lane can count on receiving now: an
+ * amount that can't move yet justifies no move of the others.
+ */
+export function movableOwed<T extends LaneOwed>(owed: T[], routes: LaneRoute[], maxFeePct: number): T[] {
+  return owed.filter((o) => planOwed([o], routes, maxFeePct, undefined, true).transfers.length > 0);
 }
 
 /**

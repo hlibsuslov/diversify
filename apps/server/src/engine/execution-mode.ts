@@ -25,6 +25,14 @@ export const gathers = (s: ModeSettings): boolean => s.maxAssetsPerBuy === "all"
 /** The share of a buy its network fee may take when a leg is planned: economy asks for half of what the strategy tolerates. */
 export const planFeePct = (s: ModeSettings): number => (s.executionMode === "economy" ? s.maxFeePct / 2 : s.maxFeePct);
 
+/**
+ * "auto" counts a buy as worth making when its network fee is at most this part of the limit the mode plans with (ADR 0024: a buy of
+ * $0.04 is a transaction, a quote and a rate-limit slot for very little). The limit itself is not changed: a pot that can't make one
+ * such buy still buys one token within it.
+ */
+const WORTH_FEE_SHARE = 4;
+export const worthFeePct = (s: ModeSettings): number => planFeePct(s) / WORTH_FEE_SHARE;
+
 interface FeeSettings extends ModeSettings {
   feePolicy?: FeePolicy | undefined;
   maxLegFeePct?: number | null | undefined;

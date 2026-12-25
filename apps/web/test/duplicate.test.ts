@@ -31,6 +31,7 @@ const settings: StrategyInput = {
   minBatchUsd: 15,
   maxFeePct: 4,
   retryMinutes: 90,
+  gasWaitHours: 12,
   feePolicy: "hybrid",
   maxLegFeePct: 9,
   feeLevel: "fast",

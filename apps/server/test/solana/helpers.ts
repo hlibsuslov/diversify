@@ -237,6 +237,7 @@ export function parsedTokenAccount(opts: {
   extensions?: { extension: string; state?: unknown }[];
   isNative?: boolean;
   closeAuthority?: string;
+  delegate?: string;
   lamports?: number;
 }) {
   const program = opts.program ?? TOKEN_PROGRAM;
@@ -251,6 +252,7 @@ export function parsedTokenAccount(opts: {
           state: opts.state ?? "initialized",
           tokenAmount: { amount: String(opts.amount ?? 0n), decimals: 6, uiAmount: 0, uiAmountString: "0" },
           ...(opts.closeAuthority ? { closeAuthority: opts.closeAuthority } : {}),
+          ...(opts.delegate ? { delegate: opts.delegate, delegatedAmount: { amount: "1", decimals: 6 } } : {}),
           ...(opts.extensions ? { extensions: opts.extensions } : {}),
         },
       },

@@ -3,6 +3,7 @@
 - Status: accepted; the owner ordered it on 2026-12-22
 - Date: 2026-12-22
 - Scope: `maxAssetsPerBuy` "auto" in every execution mode; `engine/{allocator,execution-mode,scheduler,lane-waits,planner}.ts`
+- Point 1 is changed by ADR 0024 (2026-12-25): "auto" counts only buys worth making. The rest stands
 - Changes what "auto" meant in the adaptive and economy modes. A number, "all", `minTradeUsd` and every limit keep their meaning
 
 ## Context

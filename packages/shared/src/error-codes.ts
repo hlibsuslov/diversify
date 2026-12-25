@@ -183,7 +183,7 @@ const NOTES: Record<string, readonly string[]> = {
     "Usual causes: a fast market, a thin pool, or a limit that is tight for a volatile token.",
     "Each new try takes a fresh quote, then other venues, then a smaller part. The engine never raises your limit.",
   ],
-  "DVF-FND-002": ["On Solana every token new to the wallet also needs about 0.002 SOL of account rent, a refundable deposit."],
+  "DVF-FND-002": ["On Solana every token new to the wallet also needs about 0.00075 SOL of account rent (December 2026), a refundable deposit."],
   "DVF-TX-006": [
     "6020 (0x1784) means something else in each program: InvalidProgramAuthority in Jupiter, NotConsumingFullAmountIn in Meteora DLMM Pro. When the error doesn't name its program, its cause is not known.",
   ],

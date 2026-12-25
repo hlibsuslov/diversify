@@ -9,6 +9,43 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (wide baskets, several chains)
+
+- A basket holds up to 60 tokens (was 20), the same number in the API, the panel, the command line and for agents. From 20 Solana tokens without a
+  Jupiter key the basket editor says that the buys come slowly.
+- KyberSwap pays the recipient of a direct delivery itself: one transaction instead of two. The address is checked at the quote, at the build and on the
+  bytes that are signed; checked against live builds, not with real money.
+- Readiness says when Ethereum gas is in the dearest quarter of the last days and which hours were cheaper. The API and agents
+  show it, the panel doesn't yet.
+- Backpack Securities' tokenized stocks and ETFs on Solana (78 tokens). The engine never chooses or recommends them, you add them by hand: one key of the
+  issuer can freeze, pause or move them ([ADR 0027](docs/adr/0027-backpack-stocks-on-solana.md)).
+- A strategy may wait up to 12 hours for a cheaper network fee on Ethereum. Off by default; "Buy now" never waits
+  ([ADR 0025](docs/adr/0025-wait-for-cheap-ethereum-gas.md)).
+- The engine can close empty Solana token accounts by itself, so their deposit comes back: Settings › Mode & limits, off by default
+  ([ADR 0026](docs/adr/0026-reclaim-solana-rent.md)).
+
+### Changed (fees and transfers between chains)
+
+- **"auto" buys fewer tokens at a time, each larger**, so that a buy's network fee stays within a quarter of the limit. The other tokens get their turn
+  with later deposits, and weights take longer to settle. Choose "all" to buy the whole basket every time; a strategy with a catch-up speed keeps the old count
+  ([ADR 0024](docs/adr/0024-auto-buys-fewer-larger.md)).
+- What the chains of a strategy owe each other is netted over all of them, and USDT against USDC while two price sources agree that both are within
+  0.25% of $1. Small deposits need fewer transfers ([ADR 0028](docs/adr/0028-net-debts-over-all-lanes-and-both-coins.md)).
+- The buy's fee limit is checked against the fee of the Solana transaction that is signed, not only against the estimate.
+- On BNB Smart Chain and Ethereum one refill brings coin for the whole batch: 20 of 20 buys go through where 16 did. A refill too small to
+  start a buy isn't bought; the pot says how much coin is missing.
+- The cost of a transfer follows current network fees. The smallest transfer shown is the one the engine moves: Ethereum to BNB Smart Chain, $13.05.
+- A threshold strategy counts what arrives, not what is sent. Money no longer moves when the lane couldn't buy with it, or to a chain that is down.
+- A lane is told of money and approvals at once instead of on the next minute; a deposit is signed in the step that sees its approval mined.
+
+### Fixed (fees and transfers between chains)
+
+- A transfer that Relay kept refunding was started again at once, each time paying the origin's fees. Refunds now count towards the pause (up to 30 minutes).
+- Two transfers from one wallet could sign with the same nonce; one is in flight at a time now.
+- One bad quote on a small buy kept a token from being bought for several deposits.
+- Placement and the basket check priced moves by a route that the engine doesn't run.
+- Money left on a chain that the basket no longer uses is shown with its sum and reason.
+
 ### Added (connecting)
 
 - ChatGPT, Claude and other AI apps that run on the internet can use diversify ([guide](docs/HOSTED_APPS.md),

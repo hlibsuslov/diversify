@@ -1,3 +1,4 @@
+import { MAX_BASKET_ITEMS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { runCli, type CliIo } from "../src/cli/run.ts";
 import { basketFixture, fakeApi, strategyFixture, timestamps, USDC, WETH, type RecordedCall } from "./helpers.ts";
@@ -117,6 +118,34 @@ describe("diversify export-setup and plan", () => {
     expect(JSON.parse((await cli(["export-setup", "--file", "setup.json"], e)).saved[0]!)).toEqual(doc);
     expect(await cli(["plan", "setup.json"], e, doc)).toMatchObject({ code: 0, out: expect.stringContaining("No change") });
     expect(text).not.toContain(CORE);
+  });
+
+  it("a full basket over three chains is exported whole, plans to nothing, and one changed weight is one step", async () => {
+    const e = engine();
+    const token = (chain: string, i: number) =>
+      chain === "solana" ? `So${"ABCDEFGHJK"[Math.floor(i / 10)]}${"ABCDEFGHJK"[i % 10]}${"1".repeat(40)}` : `0x${String(i).padStart(40, "0")}`;
+    const wide = Array.from({ length: MAX_BASKET_ITEMS }, (_, i) => {
+      const chain = i % 10 < 5 ? "solana" : i % 10 < 8 ? "bsc" : "ethereum";
+      return { token: token(chain, i), weightBps: i < 40 ? 167 : 166, ...(chain === "ethereum" ? {} : { chain }) };
+    });
+    Object.assign(e.baskets[0]!, { items: wide });
+    const exported = await cli(["export-setup"], e);
+    if (exported.code !== 0) throw new Error(exported.err);
+    const text = exported.out;
+    const doc = JSON.parse(text) as { baskets: { items: { weightBps: number }[] }[] };
+    expect(doc.baskets[0]!.items).toHaveLength(MAX_BASKET_ITEMS);
+    // Under 10 kB with its strategy: a file a person can still read, far below anything a shell or an agent's answer cuts.
+    expect(text.length).toBeLessThan(12_000);
+    const same = await cli(["plan", "setup.json"], e, doc);
+    expect(same).toMatchObject({ err: "", code: 0, out: expect.stringContaining("No change") });
+    doc.baskets[0]!.items[0]!.weightBps += 1;
+    doc.baskets[0]!.items[1]!.weightBps -= 1;
+    const plan = await cli(["plan", "-", "--json"], e, doc);
+    expect(JSON.parse(plan.out)).toMatchObject({ changes: 1, steps: [{ command: "update-basket" }] });
+    // One token more than a basket holds is refused before anything is asked of the engine.
+    doc.baskets[0]!.items[2]!.weightBps -= 1;
+    doc.baskets[0]!.items.push({ token: token("bsc", 99), weightBps: 1, chain: "bsc" } as never);
+    expect(await cli(["plan", "-"], e, doc)).toMatchObject({ code: 2, out: "", err: expect.stringContaining(`<=${MAX_BASKET_ITEMS} items`) });
   });
 
   it("changes are exit code 1, on stdout; a file that is wrong is 2, with the place and nothing on stdout", async () => {

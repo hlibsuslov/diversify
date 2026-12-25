@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LIQUIDITY_LADDER_USD, LIQUIDITY_REFRESH_MS, liquidityProfile, type ChainKey, type Tradability } from "@diversify/shared";
+import { LIQUIDITY_LADDER_USD, LIQUIDITY_REFRESH_MS, liquidityProfile, MAX_BASKET_ITEMS, type ChainKey, type Tradability } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type App } from "../../src/app.ts";
 import { NoRouteError } from "../../src/chains/evm/errors.ts";
@@ -417,6 +417,56 @@ describe("a day's budget", () => {
     await w.step();
     expect(assess.mock.calls.map((x) => x[0].token)).toEqual([bought]);
     expect(w.isQueued("ethereum", looked)).toBe(true);
+  });
+});
+
+describe("a full basket (60 tokens: 30 stocks on Solana, 18 on BNB Smart Chain, 12 on Ethereum)", () => {
+  /** Steps the queue on its own clock until `done`; returns the minutes it took. */
+  async function run(w: LiquidityWatch, done: () => boolean): Promise<number> {
+    const start = clock.getTime();
+    for (let i = 0; i < 20_000 && !done(); i++) clock = new Date(clock.getTime() + Math.max(1_000, await w.step()));
+    return Math.round((clock.getTime() - start) / 60_000);
+  }
+  const sol = (i: number) => `So${"ABCDEFGHJK"[Math.floor(i / 10)]}${"ABCDEFGHJK"[i % 10]}${"1".repeat(40)}`;
+  function basket(w: LiquidityWatch): void {
+    for (let i = 0; i < 30; i++) w.enqueue({ chain: "solana", address: token("solana", sol(i), true), buyUsd: 3 }, { priority: PRIORITY.basket });
+    for (let i = 0; i < 18; i++) w.enqueue({ chain: "bsc", address: token("bsc", addr(0x900 + i), true), buyUsd: 3 }, { priority: PRIORITY.basket });
+    for (let i = 0; i < 12; i++) w.enqueue({ chain: "ethereum", address: token("ethereum", addr(0x900 + i), true), buyUsd: 3 }, { priority: PRIORITY.basket });
+  }
+
+  it.each([
+    ["without a Jupiter key: 100 minutes, and four rounds a day take 90% of the day's budget", false, 100, 0.9],
+    ["with a key: 50 minutes and 30% of it", true, 50, 0.3],
+  ])("is measured once %s (Solana sets the time)", async (_, keyed, minutes, ofDay) => {
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => keyed });
+    const w = watch(assessing(measure), { budget });
+    basket(w);
+    expect(w.pending()).toBe(MAX_BASKET_ITEMS);
+    // 30 stocks at five sizes (the ladder and the buy's own) are 30 requests each: 900 at 9 a minute, or at 18.
+    const took = await run(w, () => w.pending() === 0);
+    expect(took).toBeGreaterThanOrEqual(minutes - 5);
+    expect(took).toBeLessThanOrEqual(minutes + 5);
+    expect(budget.usedToday("jupiter", clock.getTime())).toBe(900);
+    // The EVM chains' 30 tokens are done in 45 minutes beside it (900 requests at 20 a minute).
+    expect(budget.usedToday("evm", clock.getTime())).toBe(900);
+    // Thin tokens are measured every 6 h: four rounds a day. Without a key that leaves 400 requests for everything else on Solana.
+    expect((4 * 900) / MEASURE_BUDGET.jupiter[keyed ? "keyed" : "keyless"].perDay).toBe(ofDay);
+  });
+
+  it("doesn't keep a token about to be bought waiting: it is next, after the pace of the one measurement before it", async () => {
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const assess = assessing(measure);
+    const w = watch(assess, { budget });
+    basket(w);
+    await run(w, () => assess.mock.calls.filter((c) => c[0].chain === "solana").length === 3);
+    const soon = token("solana", sol(99), true);
+    w.enqueue({ chain: "solana", address: soon, buyUsd: 3 }, { priority: PRIORITY.buySoon });
+    expect(w.position("solana", soon)).toBe(1);
+    const waited = await run(w, () => !w.isQueued("solana", soon));
+    // One stock's 30 requests at 9 a minute: at most 3.3 minutes, with 27 of the basket's Solana tokens still queued behind it.
+    expect(waited).toBeLessThanOrEqual(4);
+    expect(assess.mock.calls.filter((c) => c[0].chain === "solana").at(-1)![0].token).toBe(soon);
+    expect(w.pending()).toBeGreaterThan(27);
   });
 });
 

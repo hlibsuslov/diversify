@@ -59,6 +59,7 @@ import {
   Placement,
   PlacementRequest,
   CrossChainSettingsPatch,
+  ReclaimRentSettings,
   KeySendChange,
   Deposit,
   EventEntry,
@@ -403,6 +404,15 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
       { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "PATCH /settings/reclaim-rent": {
+    declared: "Settings",
+    schema: Settings,
+    input: ReclaimRentSettings,
+    samples: () => [
+      { path: "/settings/reclaim-rent", body: { enabled: true } },
+      { path: "/settings/reclaim-rent", body: { enabled: false } },
     ],
   },
   "PATCH /settings/key-sends": {

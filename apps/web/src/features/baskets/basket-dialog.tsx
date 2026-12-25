@@ -12,6 +12,7 @@ import {
   type ChainKey,
   type PlacementOption,
   type Token,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,6 @@ import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBa
 import { copyBasketForm } from "./duplicate";
 import { BasketPlaces } from "./basket-places";
 import { SaveProblem } from "./save-problem";
-import { SameCompany } from "./same-company";
 import { useBasketDeposit } from "./use-basket-deposit";
 import {
   basketBase,
@@ -83,7 +83,7 @@ import {
 } from "./basket-rows";
 import { notRecommendedText, RowPlacement } from "./row-placement";
 import { useTypicalBatchUsd } from "./use-typical-batch";
-import { StockMixNote } from "./stock-mix-note";
+import { BasketNotes } from "./basket-notes";
 import { allocationColor, WeightBar } from "./weight-bar";
 import {
   addAlternative,
@@ -108,7 +108,7 @@ export interface BasketTarget {
   copy?: { of: Basket; name: string };
 }
 
-const MAX_ITEMS = 20;
+const MAX_ITEMS = MAX_BASKET_ITEMS;
 /** From this many rows the list tightens up so a long basket still fits on a screen or two. */
 const LONG_BASKET = 8;
 const LABEL = "text-sm font-normal text-muted-foreground";
@@ -640,21 +640,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   const placed = !cash && row.token.length >= 20 && !CHAINS[rowChain].testnet;
                   const notes = (placed || lookedAt || flags || alternatives.length > 0) && (
                     <>
-                      {placed && (
+                      {row.token.length >= 20 && (
                         <RowPlacement
                           named={multi}
+                          compared={placed}
+                          home={chain}
                           chain={rowChain}
                           token={row.token}
                           buyUsd={rowBuyUsd(row)}
                           deposit={deposit}
-                          onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
-                        />
-                      )}
-                      {rowChain !== chain && row.token.length >= 20 && (
-                        <SameCompany
-                          token={{ chain: rowChain, address: row.token }}
-                          home={chain}
-                          buyUsd={rowBuyUsd(row)}
                           onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
                         />
                       )}
@@ -842,7 +836,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 })}
                 selection={{ mode: "single", value: null, onPick: pickAlternative }}
               />
-              <StockMixNote tokens={known} />
+              <BasketNotes chain={chain} rows={rows} tokens={known} />
               {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
               {!ready && (
                 <p role="status" className="text-sm text-warning">

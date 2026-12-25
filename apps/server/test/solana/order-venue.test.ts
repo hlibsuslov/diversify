@@ -165,6 +165,26 @@ describe("choosing the order venue", () => {
     expect((await venueDriver({ jupiterOrder: () => ({ enabled: true, minAdvantageBps: 0 }) }).quote(requestFor(USDC_SOL))).venue).toBe("jupiter-order");
   });
 
+  it("counts what each leaves after its network fee where the coin can be priced in the output: the maker pays the order's, the wallet a swap's signature", async () => {
+    at(USDC_SOL);
+    // Metis pays 2,134 lamports more than the order, and costs the wallet a 5,000-lamport signature the order does not.
+    network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_590_000n) });
+    const exact = venueDriver({ jupiterOrder: () => ({ enabled: true, minAdvantageBps: 0 }) });
+    expect((await exact.quote(requestFor(USDC_SOL))).venue).toBeUndefined();
+    // The output is SOL: one lamport of fee is one unit of output.
+    const net = await exact.quote({ ...requestFor(USDC_SOL), outPerNative: 1 });
+    expect(net).toMatchObject({ venue: "jupiter-order", expectedOut: 174_587_866n, networkFee: 0n, gasEstimate: null });
+    // The margin still has to be beaten: 2,866 lamports are 0.16 bps of the output.
+    expect(
+      (await venueDriver({ jupiterOrder: () => ({ enabled: true, minAdvantageBps: 1 }) }).quote({ ...requestFor(USDC_SOL), outPerNative: 1 })).venue,
+    ).toBeUndefined();
+    // A swap of ours is counted at its signature only, whatever it turns out to pay: Metis is not made dearer than it is.
+    network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_592_867n) });
+    expect((await exact.quote({ ...requestFor(USDC_SOL), outPerNative: 1 })).venue).toBeUndefined();
+    network({ c: USDC_SOL, metis: metisQuote(USDC_SOL, 174_592_865n) });
+    expect((await exact.quote({ ...requestFor(USDC_SOL), outPerNative: 1 })).venue).toBe("jupiter-order");
+  });
+
   it("resolves lookup tables for an Ondo fill and prices a token Metis cannot route", async () => {
     at(ONDO);
     const net = network({ c: ONDO, metis: json({ error: "The token is not tradable", errorCode: "TOKEN_NOT_TRADABLE" }, 400) });

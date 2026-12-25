@@ -79,7 +79,7 @@ nothing. Contract: `packages/shared/src/basket-check.ts`; the server's part: `ap
   weights alone are taken as they are; with a cash share, a cap or a floor they are proportions.
 - **Market cap** is the asset's own: a coin's from CoinGecko, a company's from SEC EDGAR, at most a week old. One that isn't known refuses the
   mode (`market_cap_unknown`). Funds and metals have none here.
-- **A read key's bounds**: 20 items, 60 checks a minute, at most 10 tokens the catalog doesn't know (read on their chains, each once). It queues no
+- **A read key's bounds**: 60 items (`MAX_BASKET_ITEMS`), 60 checks a minute, at most 10 tokens the catalog doesn't know (read on their chains, each once). It queues no
   measurement and refreshes no price: what is not stored is unknown, and `get_liquidity` has it measured.
 - **New baskets only.** An edit also meets the conditions of the strategies that buy the basket (wallets, destinations, promises): that check
   comes with the proposals (PR 10).

@@ -28,7 +28,7 @@ The order is **lexicographic**, not a weighted score, so liquidity and volume ca
    the company named exactly ("apple" for every issuer's AAPL, so trust decides between it and a memecoin called APPLE); 2 exact
    token name; 3 symbol or ticker prefix; 4 name or company prefix; 5 prefix of a word of the name or company ("gold" in "Tether
    Gold"); 6 substring, only from 3 characters. No match, not listed. Unverified tokens, when listed at all, come after the rest.
-2. **Trust tier**: vouched (a stock from an issuer list — xStocks, Ondo, bStocks — not halted; a CoinGecko rank or id; an address
+2. **Trust tier**: vouched (a stock from an issuer list — xStocks, Ondo, bStocks, Backpack — not halted; a CoinGecko rank or id; an address
    pinned in code: wrapped coins, stablecoins, gold) > listed (a curated list, or the owner's favorite) > unverified. A search hides
    unverified tokens unless the exact address is typed (`unverified=true` lists them, last; the catalog page asks for that unless
    its "Verified" filter is on, since it is where anything is inspected). Freeze authority is not held against a

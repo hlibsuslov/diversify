@@ -1,7 +1,7 @@
 import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
-import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
-import type { TokenCatalog } from "../tokens/catalog.ts";
+import type { AssetHoldDetail, SeenFee, StrategyRow } from "../db/store.ts";
+import { mintSaysHalt, type TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
 import type { PricingCheck } from "../tokens/pricing-check.ts";
@@ -104,6 +104,8 @@ const refuse = (
  * A buy refused because the aggregator pays less than our own prices say may only be too small: a route's fixed costs (an account,
  * a hop's minimum fee) weigh more on a tiny buy. When the shortfall is a few cents on a small buy, about the buy at which that cost
  * stays within the limit; null when it doesn't look like a fixed cost (a large buy, a large shortfall: the price itself is off).
+ * An estimate for the owner, kept on the token's hold: a price that was off for a moment reads the same, so the buy is asked again
+ * when the hold is over, whatever its size (docs/research/2026-12-24-scenarios.md, finding 3).
  */
 export function smallBuyMinimum(inUsd: number, outUsd: number, maxImpactBps: number): number | null {
   const shortfall = inUsd - outUsd;
@@ -136,6 +138,14 @@ export interface QuoteCheckInput {
  * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), the
  * pool's liquidity, and an on-chain quote against our own prices. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
  */
+/** Why a share can't be bought now. A halt the mint itself carries is read here, before anything is signed; any other is the issuer's list's, as stored. */
+async function haltedNow(catalog: TokenCatalog, token: Token): Promise<string | null> {
+  const stock = token.stock;
+  if (!stock) return null;
+  const halted = stock.halted || (mintSaysHalt(token.chain, stock.provider) && (await catalog.issuerHalt(token)));
+  return halted ? `${stock.ticker}: the issuer halted trading` : null;
+}
+
 export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
   const { quote } = i;
   if (quote.expectedOut <= 0n) {
@@ -202,8 +212,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   let reference: ReferenceRecord | undefined;
   if (i.token?.assetClass === "stock") {
     const stock = i.token.stock;
-    if (stock?.halted) {
-      const reason = `${stock.ticker}: the issuer halted trading`;
+    const reason = await haltedNow(deps.catalog, i.token);
+    if (reason) {
       return refuse("halted", reason, { scope: "asset", code: "halted", class: "market" }, reason, undefined, { check: "issuer_halt" });
     }
     const strategy = i.strategy;
@@ -366,6 +376,11 @@ export async function checkFee(
     approved?: boolean;
     /** Gas the swap was seen to use (buyFee). */
     gas?: bigint;
+    /** What the strategy's swaps were built to pay lately, and this buy's own built swap (buyFee). */
+    seen?: readonly SeenFee[];
+    swapFee?: bigint;
+    /** Approvals the built transactions hold (buyFee). */
+    approvals?: number;
     /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
     paid?: bigint;
     maxFeePct: number;
@@ -381,6 +396,9 @@ export async function checkFee(
     ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
     approved: i.approved ?? false,
     ...(i.gas !== undefined ? { gas: i.gas } : {}),
+    ...(i.seen !== undefined ? { seen: i.seen } : {}),
+    ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
+    ...(i.approvals !== undefined ? { approvals: i.approvals } : {}),
   }).catch(() => null);
   const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);

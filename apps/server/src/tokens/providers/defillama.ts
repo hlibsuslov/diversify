@@ -1,4 +1,4 @@
-import type { ChainKey } from "@diversify/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { z } from "zod";
 import { getJson, type ProviderOptions } from "./http.ts";
 
@@ -15,7 +15,7 @@ export const LLAMA_BATCH = 50;
 /** Its own measure, 0 to 1. Below this the sources behind the price disagree, or the pool is thin. */
 const MIN_CONFIDENCE = 0.9;
 
-const LLAMA_CHAIN: Partial<Record<ChainKey, string>> = { ethereum: "ethereum", bsc: "bsc", solana: "solana" };
+const llamaChain = (chain: ChainKey): string | undefined => CHAINS[chain].slugs?.defillama;
 
 const Prices = z.object({ coins: z.record(z.string(), z.unknown()) });
 const Coin = z.object({ price: z.number().positive(), timestamp: z.number().positive(), confidence: z.number() });
@@ -31,10 +31,10 @@ export interface LlamaPrice {
 /** Prices of at most LLAMA_BATCH tokens in one request. Null on failure (reported through `onError`); a token without a price is absent. */
 export async function fetchLlamaPrices(tokens: readonly { chain: ChainKey; address: string }[], opts: ProviderOptions = {}): Promise<LlamaPrice[] | null> {
   const byId = new Map(
-    tokens.slice(0, LLAMA_BATCH).flatMap((t) => (LLAMA_CHAIN[t.chain] ? [[`${LLAMA_CHAIN[t.chain]}:${t.address}`.toLowerCase(), t] as const] : [])),
+    tokens.slice(0, LLAMA_BATCH).flatMap((t) => (llamaChain(t.chain) ? [[`${llamaChain(t.chain)}:${t.address}`.toLowerCase(), t] as const] : [])),
   );
   if (byId.size === 0) return [];
-  const ids = [...byId.values()].map((t) => `${LLAMA_CHAIN[t.chain]}:${t.address}`);
+  const ids = [...byId.values()].map((t) => `${llamaChain(t.chain)}:${t.address}`);
   const res = await getJson(`${BASE_URL}/${ids.join(",")}`, Prices, "defillama", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   if (!res.ok) {
     opts.onError?.(res.error);
@@ -76,7 +76,7 @@ export async function fetchLlamaCloses(
   days: number,
   opts: ProviderOptions = {},
 ): Promise<LlamaClose[] | null> {
-  const known = tokens.flatMap((t) => (LLAMA_CHAIN[t.chain] ? [{ id: `${LLAMA_CHAIN[t.chain]}:${t.address}`, t }] : []));
+  const known = tokens.flatMap((t) => (llamaChain(t.chain) ? [{ id: `${llamaChain(t.chain)}:${t.address}`, t }] : []));
   if (known.length === 0) return [];
   const query = new URLSearchParams({ start: String(Date.parse(`${from}T00:00:00Z`) / 1000 + DAY_SEC), span: String(days), period: "1d", searchWidth: "6h" });
   const res = await getJson(`${CHART_URL}/${known.map((k) => k.id).join(",")}?${query}`, Chart, "defillama-chart", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);

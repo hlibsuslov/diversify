@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
+import { MAX_BASKET_ITEMS, NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -231,23 +231,26 @@ describe("a shared fee budget (feePolicy portfolio): issue #26's $4.40 over 7 to
 });
 
 describe('maxAssetsPerBuy "auto"', () => {
-  it("is saved and read back as auto, and makes as many legs as the fee limit allows", async () => {
+  it("is saved and read back as auto, and makes as many legs as are worth making", async () => {
     issueFees();
     const w = await wallet();
     const s = await strategy(w, { maxAssetsPerBuy: "auto" });
     expect(s.maxAssetsPerBuy).toBe("auto");
     expect(app.store.getStrategy(s.id)!.maxAssetsPerBuy).toBe("auto");
-    // $4.40 at $1.20 a buy: two legs, as in the issue.
-    expect((await deposit(w, mUSD, usd(4.4))).map((e) => e.assetOut)).toEqual([AAVE, UNI]);
-    // $20 pays for all seven at their weights (the smallest, 6.8%, is $1.36).
+    // $4.40 at $1.20 a buy paid for two legs; neither is worth making ($4.80, a fee of a quarter of the limit), so one is bought (ADR 0024).
+    expect((await deposit(w, mUSD, usd(4.4))).map((e) => e.assetOut)).toEqual([AAVE]);
+    // $20 buys three worth making, and never the token just bought ahead of the ones behind.
     const legs = await deposit(w, mUSD, usd(20));
-    expect(legs).toHaveLength(7);
-    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    expect(legs).toHaveLength(3);
+    expect(legs.map((e) => e.assetOut)).not.toContain(AAVE);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(4.8);
+    // $140 pays for all seven at their weights (the smallest, 6.8%, is $9.52).
+    expect(await deposit(w, mUSD, usd(140))).toHaveLength(7);
   });
 
   it("is refused in any other spelling, and numbers keep their range", async () => {
     const w = await wallet();
-    for (const maxAssetsPerBuy of ["Auto", "max", 0, 21, 2.5]) {
+    for (const maxAssetsPerBuy of ["Auto", "max", 0, MAX_BASKET_ITEMS + 1, 2.5]) {
       const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items: BASKET });
       const res = await call("POST", "/api/strategies", {
         name: `Bad ${seq}`,
@@ -586,35 +589,28 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
     expect(b.report.balanced).toBe(true);
   });
 
-  it("a token whose last buy was too small for the price check is kept for until it reaches the size that check passes", async () => {
+  it("a token whose last buy was too small for the price check waits out its hold, and is asked again when the hold is over", async () => {
     issueFees();
     const w = await wallet();
     const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
-    // AAVE's last buy came back: the route's fixed cost made it fail the price check; about $5 would pass. Its wait is over.
-    app.executor.health.recordFailure(
-      "mock",
-      AAVE!,
-      { code: "independent_price", class: "market", reason: "Quote pays $0.39 for $0.44", detail: { minUsd: 5 } },
-      Date.now() - 6 * 3_600_000,
-    );
-    // $14.40: AAVE's $3.24 share is worth its fee but not the $5 the check needs: kept for it, not tried again.
+    // AAVE's last buy came back: the price check read the shortfall as the route's fixed cost; about $5 would pass.
+    const failure = { code: "independent_price", class: "market" as const, reason: "Quote pays $0.39 for $0.44", detail: { minUsd: 5 } };
+    app.executor.health.recordFailure("mock", AAVE!, failure);
+    // $14.40 while the hold is on: AAVE's $3.24 share is kept for it, not tried.
     const first = await deposit(w, mUSD, usd(14.4));
     expect(first.map((e) => e.assetOut)).not.toContain(AAVE);
     expect(keptFor(s.id, AAVE!)).toBe(usd(3.24));
     await driveAll(first);
     await app.scheduler.tick();
-    const pendingAave = app.store
-      .listExecutions({ kind: "auto_buy", status: "pending", limit: 100, offset: 0 })
-      .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
-    expect(pendingAave).toEqual([]);
-    // +$10: its share ($2.25) joins what is kept ($5.49 in all): now worth the check, it is bought once.
-    const second = await deposit(w, mUSD, usd(10));
-    await driveAll(second);
+    const aaveBuys = () =>
+      app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    expect(aaveBuys()).toEqual([]);
+    // The hold is over: what is kept is asked again as it is, below the $5 the check named (a price off for a moment is not a size).
+    app.executor.health.release("mock", [AAVE!], new Set(["independent_price"]));
     await app.scheduler.tick();
-    const aave = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    const aave = aaveBuys();
     expect(aave).toHaveLength(1);
-    expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24) + usd(2.25));
-    // A confirmed buy clears the floor: the tests after this one see AAVE as any other token.
+    expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24));
     expect(await app.executor.drive(aave[0]!.id)).toMatchObject({ status: "confirmed" });
     expect(app.store.getAssetStatus("mock", AAVE!)).toMatchObject({ state: "available", detail: null });
     expect(books(s.id).unexplained).toBe(0n);
@@ -814,7 +810,8 @@ describe("one approval for the buys of a batch through one router", () => {
     share();
     mainnetFees();
     const w = await wallet(1000n * E18);
-    const s = await strategy(w, { maxAssetsPerBuy: "auto", ...patch }, items);
+    // A number of tokens: as many legs as the fee limit allows, which is where an approval decides. "auto" counts fewer (ADR 0024).
+    const s = await strategy(w, patch, items);
     const first = await deposit(w, mUSD, usd(100));
     expect(first).toHaveLength((items ?? BASKET).length);
     const done = await drive(first);
@@ -854,6 +851,22 @@ describe("one approval for the buys of a batch through one router", () => {
     const done = now();
     expect(done.map(labels)).toEqual([["approve", "swap"], ["swap"]]);
     expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it('"auto" counts a buy worth making by the same approval: $18.50 buys both tokens, $4.70 one', async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w } = await known({ maxAssetsPerBuy: "auto" }, items);
+    // A quarter of the 2% limit: $5.76 for a swap with its own approval, $5.40 for one that uses another's. $12.95 and $5.55.
+    const legs = await deposit(w, mUSD, usd(18.5));
+    expect(legs.map(amountUsd)).toEqual([expect.closeTo(12.95, 2), expect.closeTo(5.55, 2)]);
+    expect(planOf(legs[0]!).feeEstimateUsd).toBeCloseTo(2 * 0.0216 + 0.0072, 10);
+    expect((await drive(legs)).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+    // $4.70 paid for two legs within the limit; neither part is worth making, so one token gets all of it, the one behind.
+    const one = await deposit(w, mUSD, usd(4.7));
+    expect(one.map(amountUsd)).toEqual([expect.closeTo(4.7, 2)]);
   });
 
   it("a fee that rose by a fifth since the plan still lets every leg through; by a half it returns the money", async () => {

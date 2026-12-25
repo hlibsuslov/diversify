@@ -9,12 +9,19 @@ import { ChainComparison } from "@/components/common/chain-comparison";
 import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
 import { RetryLine } from "@/components/common/states";
 import { useDebounced } from "@/hooks/use-debounced";
+import { useOnScreen } from "@/hooks/use-on-screen";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT, type Translate } from "@/lib/i18n";
+import { SameCompany } from "./same-company";
 import { cn } from "@/lib/utils";
 
 type Line = { tone: "muted" | "warning"; text: string };
+/** A row's place on screen, watched once for everything the row asks. */
+interface Seen {
+  anchor: (element: HTMLElement | null) => void;
+  onScreen: boolean;
+}
 
 /** Why the engine wouldn't choose this token now, for one it doesn't recommend: the rule it fails, or what isn't known yet. */
 export function notRecommendedText(o: PlacementOption, t: Translate): string {
@@ -66,42 +73,56 @@ interface PlacedToken {
 
 /**
  * A basket row's chain. When the basket spans chains (`named`): a chip with its name and the engine's reason. Either way the
- * comparison of every chain and issuer is one click away.
+ * comparison of every chain and issuer is one click away. With `home`, a token off the basket's chain also says what the same company
+ * costs there. `compared: false` leaves only that. A row out of sight asks nothing: 60 rows would be 90 requests at once.
  */
-export function RowPlacement({ named, ...placed }: PlacedToken & { named: boolean }) {
-  return named ? (
+export function RowPlacement({ named, home, compared, ...placed }: PlacedToken & { named: boolean; home?: ChainKey; compared?: boolean }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const seen = useOnScreen(anchor);
+  const offHome = home !== undefined && placed.chain !== home && placed.token.length >= 20;
+  return (
     <>
-      <ChainBadge chain={placed.chain} />
-      <PlacementReason {...placed} />
+      {compared !== false && named && <ChainBadge chain={placed.chain} />}
+      {compared !== false && <PlacementReason {...placed} markOnly={!named} seen={{ anchor: setAnchor, onScreen: seen }} />}
+      {offHome && (
+        <SameCompany
+          token={{ chain: placed.chain, address: placed.token }}
+          home={home}
+          buyUsd={placed.buyUsd}
+          ask={compared === false || seen}
+          {...(placed.onUse && { onUse: placed.onUse })}
+        />
+      )}
     </>
-  ) : (
-    <PlacementReason {...placed} markOnly />
   );
 }
 
-/** The placement of a row's asset. A slider dragged over many weights asks once it holds still. */
-function useRowPlacement({ chain, token, buyUsd, deposit }: PlacedToken) {
+/** The placement of a row's asset. A slider dragged over many weights asks once it holds still, and a row out of sight doesn't ask. */
+function useRowPlacement({ chain, token, buyUsd, deposit }: PlacedToken, ask = true) {
   const buy = useDebounced(buyUsd, 400);
-  return usePlacement(token.length >= 20 ? compareRequest({ chain, address: token }, buy, deposit) : null);
+  return usePlacement(ask && token.length >= 20 ? compareRequest({ chain, address: token }, buy, deposit) : null);
 }
 
 /** The engine's reason for a token's chain, in one line that opens the comparison. `markOnly`: said only for one it doesn't recommend. */
-export function PlacementReason({ markOnly = false, ...placed }: PlacedToken & { markOnly?: boolean }) {
+export function PlacementReason({ markOnly = false, seen, ...placed }: PlacedToken & { markOnly?: boolean; seen?: Seen }) {
   const t = useT();
-  const placement = useRowPlacement(placed);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const own = useOnScreen(seen ? null : anchor);
+  const placement = useRowPlacement(placed, seen ? seen.onScreen : own);
   if (placed.token.length < 20) return null;
   const mine = placement.data?.options.find((o) => sameToken(o, { chain: placed.chain, address: placed.token }));
   const line = markOnly && mine?.eligible === true ? null : placementLine(placement.data, placed.chain, placed.token, t);
-  return <CompareChains {...placed} line={line} />;
+  return <CompareChains {...placed} line={line} anchor={seen?.anchor ?? setAnchor} />;
 }
 
-function CompareChains({ line, ...placed }: PlacedToken & { line: Line | null }) {
+function CompareChains({ line, anchor, ...placed }: PlacedToken & { line: Line | null; anchor: (element: HTMLElement | null) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          ref={anchor}
           type="button"
           variant="ghost"
           size="xs"

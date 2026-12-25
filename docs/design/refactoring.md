@@ -145,6 +145,7 @@ its `exceptions.json`:
 | A function's complexity is at most 25 | 221, each with its number, which may only go down |
 | A function is at most 120 lines, a panel component 250 | 51, each with its number: it may not grow |
 | No `biome-ignore` for these rules | none |
+| No line compares a chain with `"ethereum"` or `"bsc"`, or lists two of the mainnets: a chain's facts are rows (`docs/design/new-chains.md`, Phase 0) | 6 lines in 5 files, a count per file |
 
 The list was written again once, on 2026-12-24: #128 and #132 were made beside these rules and merged after them (33 more hard functions and 5
 more long ones, nearly all of the CLI).

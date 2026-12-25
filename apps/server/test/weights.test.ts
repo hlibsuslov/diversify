@@ -1,4 +1,4 @@
-import { weightLimitsRefusal, weightsWithin, type WeightLimits } from "@diversify/shared";
+import { BasketInput, MAX_BASKET_ITEMS, MaxAssetsPerBuy, weightLimitsRefusal, weightsWithin, type WeightLimits } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 
 /** Weights shared out within a cap, a floor and a stablecoin share (packages/shared/src/weights.ts). */
@@ -12,6 +12,23 @@ describe("weightsWithin", () => {
     expect(weightsWithin([3, 1], none)).toEqual([7500, 2500]);
     expect(weightsWithin([1, 1, 1], { ...none, cashBps: 1000 })).toEqual([3000, 3000, 3000]);
     expect(weightsWithin([5], none)).toEqual([10_000]);
+  });
+
+  it("a full basket: an equal split adds up to exactly 100%, a skewed one leaves every token a basis point, and both can be saved", () => {
+    const token = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;
+    const saves = (w: number[]) =>
+      BasketInput.safeParse({ name: "Full", chain: "ethereum", items: w.map((weightBps, i) => ({ token: token(i), weightBps })) }).success;
+    const equal = weightsWithin(new Array<number>(MAX_BASKET_ITEMS).fill(1), none)!;
+    expect([total(equal), Math.min(...equal), Math.max(...equal)]).toEqual([10_000, 166, 167]);
+    const skewed = weightsWithin(
+      Array.from({ length: MAX_BASKET_ITEMS }, (_, i) => 1e9 / 10 ** i),
+      none,
+    )!;
+    expect([total(skewed), Math.min(...skewed)]).toEqual([10_000, 1]);
+    expect([saves(equal), saves(skewed)]).toEqual([true, true]);
+    // One more is refused, as a batch of more tokens than a basket holds is.
+    expect(saves(weightsWithin(new Array<number>(MAX_BASKET_ITEMS + 1).fill(1), none)!)).toBe(false);
+    expect([MaxAssetsPerBuy.safeParse(MAX_BASKET_ITEMS).success, MaxAssetsPerBuy.safeParse(MAX_BASKET_ITEMS + 1).success]).toEqual([true, false]);
   });
 
   it("passes what a cap takes to the others in proportion, again when that brings one of them to it", () => {

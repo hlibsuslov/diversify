@@ -19,11 +19,49 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Paused until {at} UTC: {why:say}", "Пауза до {at} UTC: {why}"],
   [
+    "Waiting for a cheaper network fee on {chain}: {now:num} gwei now; it buys at {line:num} or lower, or at {at:time} UTC at the latest",
+    "Чекаємо дешевшої комісії мережі {chain}: зараз {now} gwei; купимо за {line} або нижче, найпізніше о {at} UTC",
+    "Waiting for cheaper gas on {chain}: {now} gwei now; buys at {line} or lower, or at {at} UTC at the latest",
+  ],
+  [
     "Not enough {coin} for network fees: the wallet holds {amount:name}",
     "Не вистачає {coin} на комісії мережі: на гаманці {amount}",
     "Not enough {coin} for network fees: the wallet holds {amount}",
   ],
   ["Not enough {coin} for network fees", "Не вистачає {coin} на комісії мережі", "Not enough {coin} for network fees"],
+  [
+    "Waiting for {coin} for network fees: a buy starts with {floor} {_} on the wallet, it holds {have}, and a refill may take {pct:num}% of the pot, which brings {brings}. Send {more} {_} or more to the wallet, or lower the gas reserve",
+    "Не вистачає {coin} на комісії: купівля починається з {floor}, на гаманці {have}, поповнення з депозиту додасть лише {brings}. Надішліть від {more} {coin} на гаманець або зменште запас на комісії.",
+    "Not enough {coin} for fees: a buy starts with {floor}, the wallet holds {have}, and a refill from the deposit adds only {brings}. Send {more} {coin} or more to the wallet, or lower the fee reserve.",
+  ],
+  [
+    "Waiting for {coin}: one buy must find {need} {_} on the wallet when it is signed at this network fee; it will have {have}, and {why:say}",
+    "Не вистачає {coin} на комісії: для купівлі зараз потрібно {need}, а буде {have}; {why}",
+    "Not enough {coin} for fees: a buy needs {need} right now, and there will be {have}; {why}",
+  ],
+  ["the refill setting allows {max}", "налаштування дозволяє поповнити до {max}", "the refill setting allows up to {max}"],
+  ["refills are off", "поповнення вимкнене"],
+  // ---- the network fee against the last days (readiness)
+  [
+    "The network fee on {chain} is in the dearest quarter of the last 7 days: {now:num} gwei now, {usual:num} as a rule. A small batch buys fewer tokens at it",
+    "Комісія мережі {chain} зараз висока: {now} gwei, зазвичай {usual}. З малого депозиту купиться менше токенів.",
+    "The {chain} network fee is high now: {now} gwei, usually {usual}. A small deposit buys fewer tokens.",
+  ],
+  [
+    "Nothing has to be done: a batch buys within the strategy's fee limit, and a later one may fit more tokens",
+    "Нічого робити не треба: ліміт комісії діє, а згодом може купитися більше токенів.",
+    "Nothing has to be done: the fee limit holds, and a later buy may fit more tokens.",
+  ],
+  [
+    "Over these 7 days the fee of {hours} was {n:num} times that of the other hours: run times outside them buy more tokens with a small batch",
+    "За 7 днів комісія у {hours} була в {n} раза вищою, ніж в інші години. Краще купувати поза ними.",
+    "Over 7 days the fee in {hours} was {n} times that of other hours. Buying outside them is cheaper.",
+  ],
+  [
+    "Over these 7 days the fee of {hours} was {n:num} times that of the other hours: a calendar schedule with run times outside them buys more tokens with a small batch",
+    "За 7 днів комісія у {hours} була в {n} раза вищою, ніж в інші години. Виберіть розклад за календарем поза ними.",
+    "Over 7 days the fee in {hours} was {n} times that of other hours. Pick a calendar schedule outside them.",
+  ],
   ["no asset pays for buys here", "тут немає активу, яким можна платити"],
   [
     "retry storm: {n:num} buys planned in the last hour and none went through; the money stays in the pot",
@@ -37,6 +75,11 @@ export const ENGINE: ServerTextTable = [
   ],
   ["The active basket no longer exists", "Кошика стратегії вже немає. Виберіть інший.", "The strategy's basket no longer exists. Pick another one."],
   ["The active basket has no tokens on {chain}", "У кошику немає токенів мережі {chain}", "The basket has no tokens on {chain}"],
+  [
+    "No basket of this strategy has tokens on {chain}: {pot:say} stays on this wallet until it is withdrawn or a basket buys here again",
+    "У кошиках стратегії немає токенів мережі {chain}: {pot} лишаються на цьому гаманці, їх можна вивести",
+    "No basket has tokens on {chain}: {pot} stays on this wallet and can be withdrawn",
+  ],
   ["{n:num} tokens ({names}, ...)", "{n} {n|токен|токени|токенів} ({names}…)", "{n} tokens ({names}…)"],
   [
     "Waiting for the US market session: the pot's money is kept for {who:name}; next check {at:time} UTC",
@@ -106,6 +149,7 @@ export const ENGINE: ServerTextTable = [
     "Зараз не купити жодного токена: {why}. Гроші лишаються у стратегії.",
     "No token can be bought right now: {why}. The money stays in the strategy.",
   ],
+  ["and {n:num} more", "і ще {n}", "and {n} more"],
   [
     "{n:num} token(s) wait for {coin} for their accounts",
     "{n} {n|токен чекає|токени чекають|токенів чекають} на {coin} для своїх рахунків",
@@ -509,6 +553,26 @@ export const ENGINE: ServerTextTable = [
   ["This network has no token accounts to close", "У цій мережі немає токен-рахунків, які можна закрити"],
   ["No token accounts to close", "Немає токен-рахунків, які можна закрити"],
   ["Nothing left to close: {why:say}", "Закривати вже нічого: {why}"],
+  [
+    "The automatic return of rent was switched off: not signed",
+    "Автоматичне повернення застави вимкнено: не підписано",
+    "Automatic reclaim was switched off: not signed",
+  ],
+  ["Not closed: live trading is off", "Не закрито: торгівлю наживо вимкнено"],
+  [
+    "Not closed: it waited more than a day; the accounts are looked at again",
+    "Не закрито: очікування тривало понад добу, рахунки буде перевірено знову",
+    "Not closed: it waited more than a day; the accounts will be checked again",
+  ],
+  [
+    "Not closed: the rent returned ({rent:num}) is less than {n:num} times the network fee ({fee:num})",
+    "Не закрито: застава менша за {n} комісій мережі",
+    "Not closed: the deposit is less than {n} times the network fee",
+  ],
+  ["it is a coin buys are paid in", "цією монетою оплачуються купівлі"],
+  ["it has a delegate", "рахунком може розпоряджатися інша адреса", "another address may move its tokens"],
+  ["the wallet has received this token as a deposit", "цей токен надходив на гаманець як депозит"],
+  ["the wallet traded or sent this token in the last 7 days", "гаманець купував, продавав або надсилав цей токен за останні 7 днів"],
   ["it is not one of this wallet's token accounts (any more)", "це вже не рахунок цього гаманця", "it is no longer an account of this wallet"],
   ["Operator {operator:short} needs {coin} for network fees", "Оператору {operator} потрібно {coin} на комісії"],
   ["Vault balance is zero", "У сховищі порожньо", "The vault is empty"],
@@ -542,6 +606,11 @@ export const ENGINE: ServerTextTable = [
   ["the shared one fails", "спільна не проходить перевірку", "the shared one fails its check"],
   ["Signed, not sent: {why:say}", "Підписано, але не надіслано: {why}"],
   ["Waiting for the approval another buy of this batch sends first", "Чекаємо на дозвіл (approve) з іншої купівлі", "Waiting for another buy's approval"],
+  [
+    "The swap as built pays more than this buy's fee limit allows; building it once more",
+    "Комісія зібраної транзакції вища за ліміт цієї купівлі; збираємо ще раз",
+    "The built swap's fee is over this buy's limit; building it again",
+  ],
   ["Waiting for the other work of this batch", "Чекаємо на інші операції цієї закупівлі", "Waiting for the rest of this batch"],
   ["Goes in a transaction of its own: {why:say}", "Піде окремою транзакцією: {why}"],
   [
@@ -780,6 +849,11 @@ export const ENGINE: ServerTextTable = [
     "Останні спроби переказу ({n}) не вдалися, наступна трохи згодом",
     "The last {n} moves failed; the next try waits a little",
   ],
+  [
+    "Relay returned the last {n:num} transfers; the next try waits",
+    "Relay повернув останні перекази ({n}), наступна спроба трохи згодом",
+    "Relay returned the last {n} transfers; the next try waits a little",
+  ],
   ["Relay's quote failed: {why:say}", "Relay не дав котирування: {why}", "Relay gave no quote: {why}"],
   ["An error: {why:say}", "Помилка: {why}"],
   [
@@ -840,6 +914,36 @@ export const ENGINE: ServerTextTable = [
     "Waiting: another transaction of the source wallet is in flight",
     "Чекаємо: гаманець-відправник виконує іншу транзакцію",
     "Waiting: the source wallet has another transaction under way",
+  ],
+  [
+    "Waiting: the {_} of another transfer from this wallet is not mined yet",
+    "Чекаємо: попередній переказ із цього гаманця ще не підтверджено в мережі",
+    "Waiting: an earlier transfer from this wallet is not confirmed on the network yet",
+  ],
+  [
+    "Waits for the {_} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it",
+    "Чекаємо, доки мережа підтвердить попередній переказ із цього гаманця: до того з нього нічого не надсилається",
+    "Waits until an earlier transfer from this wallet is confirmed: nothing else is sent from the wallet before that",
+  ],
+  [
+    "{chain} does not answer right now: nothing is moved there until it does",
+    "Мережа {chain} зараз не відповідає: туди нічого не переказуємо, доки не відповість",
+    "{chain} isn't answering right now: nothing is moved there until it does",
+  ],
+  [
+    "Waiting: another transfer of this coin from this wallet has its approval out and its deposit not mined yet",
+    "Чекаємо: інший переказ цієї монети з цього гаманця ще не завершив свій депозит",
+    "Waiting: another transfer of this coin from this wallet hasn't finished its deposit yet",
+  ],
+  [
+    "The approval was mined, but its allowance is gone: something else from this wallet spent or replaced it",
+    "Дозвіл підтверджено, але його вже витрачено або замінено чимось іншим із цього гаманця",
+    "The approval was confirmed, but something else from this wallet spent or replaced it",
+  ],
+  [
+    "Waiting: the approval is mined but the node does not show the allowance yet",
+    "Чекаємо: дозвіл підтверджено, але вузол мережі ще не показує його",
+    "Waiting: the approval is confirmed, but the node doesn't show it yet",
   ],
   [
     "Waiting: another transaction of the destination wallet is in flight",
@@ -1311,7 +1415,7 @@ export const ENGINE: ServerTextTable = [
   ["Price impact unknown", "Вплив на ціну невідомий"],
   ["Thin liquidity ({n:usd}): large buys may move the price", "Мала ліквідність ({n}): велика купівля може зрушити ціну"],
   [
-    'maxAssetsPerBuy {_} limits each batch to {n:num} of the basket\'s {all:num} tokens; the fee limit would allow {can:num} with {money:say} (smallest buy {min:usd}). Setting it to "auto" lets one batch buy them all; otherwise the others go first in the next batches.',
+    'maxAssetsPerBuy {_} limits each batch to {n:num} of the basket\'s {all:num} tokens; the fee limit would allow {can:num} with {money:say} (smallest buy {min:usd}). "auto" buys as many as are worth making; otherwise the others go first in the next batches.',
     "За раз купується {n} із {all} токенів кошика, хоча комісії дозволяють {can}. Виберіть «авто», щоб купувати більше.",
     "Each buy takes {n} of the basket's {all} tokens, though the fees allow {can}. Set it to auto to buy more at once.",
   ],
@@ -1324,6 +1428,11 @@ export const ENGINE: ServerTextTable = [
     "The tokens whose share is below it are kept in the pot for them and bought once what is kept for each is worth a buy.",
     "На решту токенів гроші накопичуються.",
     "Money for the other tokens is saved up.",
+  ],
+  [
+    '"auto" counts buys of {min:usd} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.',
+    "«Авто» купує частинами від {min}; решта токенів піде першою наступного разу.",
+    "Auto buys in parts of {min} or more; the other tokens go first next time.",
   ],
   [
     "More money, or a higher fee limit, buys more tokens per batch.",
@@ -1507,6 +1616,11 @@ export const ENGINE: ServerTextTable = [
     "Waits until {need:usd}: moving {have:usd} costs {n:num}%, the bridge fee limit (Settings › Cross-chain) is {pct:num}%",
     "Збираємо до {need}: переказ {have} коштує {n}%, а ліміт {pct}%",
     "Saving up to {need}: moving {have} costs {n}%, the limit is {pct}%",
+  ],
+  [
+    "Waits until {need:usd}: moving {have:usd} costs {n:num}%, too close to the {pct:num}% bridge fee limit (Settings › Cross-chain) to be signed safely",
+    "Збираємо до {need}: переказ {have} коштує {n}%, а для підпису потрібен запас до ліміту {pct}%",
+    "Saving up to {need}: moving {have} costs {n}%, and signing needs room under the {pct}% limit",
   ],
   ["fetch failed", "немає зв’язку", "no connection"],
   ["empty response", "порожня відповідь", "an empty answer"],

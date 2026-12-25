@@ -94,6 +94,12 @@ export class BridgeRefusal extends Error {
   }
 }
 
+/**
+ * The node asked doesn't show yet what a transaction of ours that has a receipt did (the allowance of a mined approval). Not a failure:
+ * the next transaction waits a moment and the node is asked again.
+ */
+export class NodeBehind extends Error {}
+
 /** The next source transaction must not be signed (a quote that no longer verifies): nothing was sent, so it ends the operation before the money moves. */
 export class SourceRefusal extends BridgeRefusal {
   constructor(message: string) {

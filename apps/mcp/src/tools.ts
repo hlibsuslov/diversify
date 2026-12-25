@@ -111,7 +111,11 @@ export { ToolError } from "./toolkit.ts";
 /** What the pot waits for, and each wallet that can't pay network fees. */
 function potLines(r: StrategyReadiness): string[] {
   const pot = `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`;
-  return [pot, ...(r.needsGas ?? []).map((n) => `needs_gas: ${n.message}. Next: ${n.nextAction}`)];
+  return [
+    pot,
+    ...(r.needsGas ?? []).map((n) => `needs_gas: ${n.message}. Next: ${n.nextAction}`),
+    ...(r.gasAdvice ?? []).map((g) => `gas_advice: ${g.message}. ${g.nextAction}`),
+  ];
 }
 
 /** What it takes to buy the whole basket in one batch (readiness basketMinimum). */
@@ -269,7 +273,7 @@ function readTools(): Tool[] {
       name: "list_token_accounts",
       title: "Token accounts",
       description:
-        "Solana wallets only. The wallet's token accounts: which are empty and can be closed (each holds a rent deposit of about 0.002 SOL that comes back to the wallet itself), what closing them all returns and costs, and why the others stay (they hold tokens, a strategy still buys or pays with the token, a buy of it is open, Token-2022 fees are withheld). Read-only: only the owner can close accounts, in the panel; there is no tool for it.",
+        "Solana wallets only. The wallet's token accounts: which are empty and can be closed (each holds a rent deposit of 0.00075 SOL or more that comes back to the wallet itself), what closing them all returns and costs, and why the others stay (they hold tokens, a strategy still buys or pays with the token, a buy of it is open, Token-2022 fees are withheld). Read-only: only the owner can close accounts, in the panel; there is no tool for it.",
       inputSchema: { walletId: idField("Wallet") },
       annotations: READ_ONLY,
       async run({ walletId }, { api }) {
@@ -441,7 +445,7 @@ function readTools(): Tool[] {
         query: z.string().max(100).optional().describe("Free text: symbol, name, ticker, company name or address."),
         chain: ChainKey.optional().describe("Restrict to one chain."),
         assetClass: z.enum(["crypto", "stock"]).optional().describe("crypto or tokenized stock."),
-        issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo or bstocks."),
+        issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo, bstocks or backpack."),
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
         includeUnverified: z.boolean().optional().describe("Also list unverified tokens in a search (ranked last); they are easy to fake."),
         minLiquidityUsd: z.number().min(0).optional().describe("Minimum liquidity of the top pair, in USD."),

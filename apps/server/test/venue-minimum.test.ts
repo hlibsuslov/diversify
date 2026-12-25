@@ -73,6 +73,20 @@ describe("a token whose only venue takes no order under $1", () => {
     });
   });
 
+  it('"auto": a pot worth one buy, whose token of choice is under its venue\'s minimum, still buys the others (ADR 0024)', async () => {
+    const items = [
+      { token: GOLD, weightBps: 5_000 },
+      { token: A, weightBps: 2_500 },
+      { token: B, weightBps: 2_500 },
+    ];
+    const { w, s } = await setup({ maxAssetsPerBuy: "auto", maxFeePct: 2 }, items);
+    // A buy costs $0.0008: the smallest is $0.04, one worth making $0.16. $0.15 would go to the stock alone, which its venue won't take.
+    await deposit(w, s, 0.15);
+    expect([...spentOn(s).keys()]).toEqual([A]);
+    expect(spentOn(s).get(A)).toBeCloseTo(0.05, 4);
+    expect(keptFor(s, GOLD)).toBeCloseTo(0.1, 4);
+  });
+
   it("a pot of such tokens alone waits as a whole, with the figures", async () => {
     const { w, s } = await setup({}, [
       { token: GOLD, weightBps: 6_000 },

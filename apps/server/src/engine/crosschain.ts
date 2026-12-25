@@ -2,6 +2,7 @@ import {
   CHAINS,
   CHAIN_STABLES,
   NATIVE,
+  OWNER_PICKED_STOCK_PROVIDERS,
   buyCostPct,
   normalizeAsset,
   type BridgeSpeed,
@@ -441,6 +442,8 @@ export interface PreviewDeps {
   now?: () => Date;
 }
 
+const ownerPicked = (provider: string | null): boolean => (OWNER_PICKED_STOCK_PROVIDERS as readonly string[]).includes(provider ?? "");
+
 function resolveReps(store: Store, target: CrossChainPreviewRequest["target"]): { underlying: string | null; reps: PlanRep[] } {
   const toRep = (g: RepresentationGroup["representations"][number], requested: boolean): PlanRep => ({
     chain: g.chain as ChainKey,
@@ -458,7 +461,15 @@ function resolveReps(store: Store, target: CrossChainPreviewRequest["target"]): 
     const group = groups.find((g) => g.underlying === wanted) ?? (isCoinSymbol(store, wanted) ? undefined : groups[0]);
     if (!group)
       throw new PreviewError("not_found", `No tokenized share matches ${target.underlying}`, "Search the catalog (search_tokens), or name the token itself.");
-    return { underlying: group.underlying, reps: group.representations.map((r) => toRep(r, true)) };
+    // A token of an issuer the owner picks (ADR 0027) is no answer to "this share": it is compared only when named itself.
+    const reps = group.representations.filter((r) => !ownerPicked(r.provider)).map((r) => toRep(r, true));
+    if (reps.length === 0)
+      throw new PreviewError(
+        "not_found",
+        `${group.underlying} has only tokens of an issuer the engine never chooses`,
+        "Name the token itself, by chain and address, if the owner picked it.",
+      );
+    return { underlying: group.underlying, reps };
   }
   const chain = target.chain!;
   const address = normalizeAsset(chain, target.token!);
@@ -471,7 +482,9 @@ function resolveReps(store: Store, target: CrossChainPreviewRequest["target"]): 
     );
   const ticker = shareTicker(token) || null;
   const group = ticker ? representationsOf(store, ticker).find((g) => g.underlying === ticker) : undefined;
-  const reps = (group?.representations ?? []).map((r) => toRep(r, r.chain === chain && r.address === address));
+  const reps = (group?.representations ?? [])
+    .map((r) => toRep(r, r.chain === chain && r.address === address))
+    .filter((r) => r.requested || !ownerPicked(r.provider));
   if (!reps.some((r) => r.requested)) {
     reps.unshift({
       chain,

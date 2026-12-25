@@ -1,23 +1,28 @@
 import {
   CASH,
-  LANE_RUNNABLE,
+  CHAINS,
+  LANE_SWITCH_WAIT,
   laneCoinAddress,
-  laneRoutes,
+  laneSwitchOff,
+  movableOwed,
   planOwed,
   StableCoin,
   waitRecord,
   type ChainKey,
   type CrossChainSettings,
+  type LaneOwed,
+  type LaneSwitch,
   type LaneTransfer,
   type WaitRecord,
 } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
-import { failedMovesInARow, policyHashOf } from "../db/bridge-store.ts";
+import { failedMovesInARow, nonceHolder, policyHashOf } from "../db/bridge-store.ts";
 import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Vault } from "../vault/vault.ts";
 import { isRelayChain } from "./bridge-relay.ts";
+import { laneRoutesHeld, laneRoutesNow } from "./lane-route-gas.ts";
 import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason } from "./lanes.ts";
 import type { BatchScheduler } from "./scheduler.ts";
 
@@ -50,7 +55,7 @@ type LaneRef = { chain: ChainKey; walletId: string };
 
 export interface GateDeps {
   store: Store;
-  chains: { enabled(chain: ChainKey): boolean };
+  chains: { enabled(chain: ChainKey): boolean; down?(chain: ChainKey, nowMs: number): string | null };
   config: Pick<Config, "allowLive">;
   vault: Pick<Vault, "unlocked">;
 }
@@ -98,56 +103,111 @@ export interface PotNeed {
 }
 
 /**
- * For each destination lane (real money and test money apart): what its pot plus everything owed to it, from every wallet and coin of
- * the strategy, still falls short of. On a threshold schedule that is the minimum batch; on any other, what the lane's own plan needs to
- * buy one token (ADR 0016), with the owed money counted as if moving it cost all the owner allows. Read once before any transfer starts,
- * so the groups of one lane are judged on the same sum and move together.
+ * For each group, what its destination lane's pot (real money and test money apart) still falls short of, when that holds it. On a
+ * threshold schedule that is the minimum batch; on any other, what the lane's own plan needs to buy one token (ADR 0016), with the owed
+ * money counted as if moving it cost all the owner allows. Read once before any transfer starts, so the groups of one lane are judged on
+ * the same sum and move together.
+ *
+ * The sum is the pot plus what is owed to the lane from every wallet and coin of the strategy. When that is enough, it is read again
+ * with only the groups that can move now (each above the smallest transfer the fee limit allows): a group too small to move justifies
+ * no move of the others, or a lane would be sent a part it can't spend while the rest stays behind. The groups that could move then
+ * wait for the pot; the others say their own reason (their size), and all of them go once the next deposits make up the sum.
  */
 export async function potShortfalls(
-  store: Store,
-  scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
+  deps: { store: Store; chains: GateDeps["chains"]; scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival"> },
   s: StrategyRow,
   lanes: LaneRef[],
   groups: Group[],
 ): Promise<Map<string, PotNeed>> {
-  const owed = new Map<string, { toChain: ChainKey; simulated: boolean; usd: number }>();
-  for (const g of groups) {
-    const chain = store.getWallet(g.walletId)?.chain;
-    const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, usd: 0 };
-    row.usd += (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
-    owed.set(laneKeyOf(g), row);
-  }
+  const { store, scheduler } = deps;
+  const limitPct = store.getSettings().crossChain.maxBridgeFeePct;
+  const routes = await laneRoutesNow(
+    deps.chains,
+    lanes.map((l) => l.chain),
+  );
+  const owed = owedByLane(store, groups);
   const out = new Map<string, PotNeed>();
-  for (const [key, o] of owed) {
+  for (const o of owed.values()) {
     const lane = lanes.find((l) => l.chain === o.toChain);
     const view = lane ? laneView(s, lane) : null;
     if (!view) continue;
-    if (view.schedule.mode !== "threshold") {
-      const arriving = o.usd * (1 - store.getSettings().crossChain.maxBridgeFeePct / 100);
-      const need = await scheduler.shortOnArrival(view, o.simulated, arriving);
-      if (need) out.set(key, need);
+    const short = await potNeed(scheduler, view, o.simulated, o.usd, limitPct);
+    if (short) {
+      for (const key of o.keys) out.set(key, short);
       continue;
     }
-    // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
-    const potUsd = (await scheduler.potUsd(view, o.simulated)) ?? 0;
-    const min = fundingWaitsForPot(view, potUsd, o.usd);
-    if (min !== null) out.set(key, { minUsd: min, haveUsd: potUsd + o.usd });
+    const movable = movableOwed(o.parts, routes, limitPct);
+    if (movable.length === o.keys.length) continue;
+    const alone = await potNeed(
+      scheduler,
+      view,
+      o.simulated,
+      movable.reduce((sum, m) => sum + m.usd, 0),
+      limitPct,
+    );
+    if (alone) for (const m of movable) out.set(m.key, alone);
   }
   return out;
 }
 
-export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(laneKeyOf(g)) ?? null;
+interface LaneDebt {
+  toChain: ChainKey;
+  simulated: boolean;
+  /** Every group owed to the lane. */
+  keys: string[];
+  usd: number;
+  /** The groups in a coin that moves, as the route model reads them. */
+  parts: (LaneOwed & { key: string })[];
+}
+
+/** What is owed to each destination lane, real money and test money apart, from every wallet and coin. */
+function owedByLane(store: Store, groups: Group[]): Map<string, LaneDebt> {
+  const owed = new Map<string, LaneDebt>();
+  for (const g of groups) {
+    const chain = store.getWallet(g.walletId)?.chain;
+    const usd = (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
+    const coin = chain ? StableCoin.options.find((c) => laneCoinAddress(chain, c) === g.asset) : undefined;
+    const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, keys: [], usd: 0, parts: [] };
+    row.keys.push(g.key);
+    row.usd += usd;
+    if (chain && coin) row.parts.push({ key: g.key, from: { chain, coin }, toChain: g.toChain, usd });
+    owed.set(laneKeyOf(g), row);
+  }
+  return owed;
+}
+
+/** What a lane's pot is short of with `owedUsd` more on its way, or null when it has what it needs. */
+async function potNeed(
+  scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
+  view: StrategyRow,
+  simulated: boolean,
+  owedUsd: number,
+  limitPct: number,
+): Promise<PotNeed | null> {
+  // What arrives is the owed part less the move's cost, taken at the most the owner allows: a sum that only just reaches the
+  // minimum would land below it, a paid move that buys nothing.
+  const arrivesUsd = owedUsd * (1 - limitPct / 100);
+  if (view.schedule.mode !== "threshold") return scheduler.shortOnArrival(view, simulated, arrivesUsd);
+  // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
+  const potUsd = (await scheduler.potUsd(view, simulated)) ?? 0;
+  const min = fundingWaitsForPot(view, potUsd, arrivesUsd);
+  return min === null ? null : { minUsd: min, haveUsd: potUsd + arrivesUsd };
+}
+
+export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(g.key) ?? null;
+
+const SWITCH_REASON: Record<LaneSwitch, string> = {
+  crossChain: "cross-chain execution is off",
+  autoLanes: "automatic lane transfers are off",
+  killSwitch: "the emergency stop is on",
+  live: "live trading is off",
+  vault: "the vault is locked",
+};
 
 /** What the owner's switches say right now, or why nothing may start. */
 export function startBlock(store: Store, config: Pick<Config, "allowLive">, vault: Pick<Vault, "unlocked">, paper: boolean): WaitNote | null {
-  const s = store.getSettings();
-  if (!s.crossChain.enabled) return { reason: "cross-chain execution is off", wait: waitRecord("off") };
-  if (!s.crossChain.autoLanes) return { reason: "automatic lane transfers are off", wait: waitRecord("off") };
-  if (s.killSwitch) return { reason: "the emergency stop is on", wait: waitRecord("stopped") };
-  if (paper) return null;
-  if (!(config.allowLive && s.tradingMode === "live")) return { reason: "live trading is off", wait: waitRecord("paper") };
-  if (!vault.unlocked) return { reason: "the vault is locked", wait: waitRecord("locked") };
-  return null;
+  const off = laneSwitchOff(store.getSettings(), { paper, allowLive: config.allowLive, vaultUnlocked: vault.unlocked });
+  return off ? { reason: SWITCH_REASON[off], wait: waitRecord(LANE_SWITCH_WAIT[off]) } : null;
 }
 
 /**
@@ -203,14 +263,52 @@ export function proposalHold(store: Store, strategyId: string, nowMs: number): W
 const FAILED_PAUSE_MS = 60_000;
 const FAILED_PAUSE_CAP_MS = 30 * 60_000;
 
-/** After one failed transfer the next starts at once; after more in a row each waits longer, so a lane that keeps failing isn't tried every round. */
+/**
+ * After one transfer that failed or was refunded the next starts at once; after more in a row each waits longer, so a lane that keeps
+ * failing, or one Relay keeps refunding (each try pays the origin's fees again), isn't tried every round.
+ */
 function failurePause(store: Store, strategyId: string, g: Group, nowMs: number): WaitNote | null {
-  const { count, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
+  const { count, refunded, endedAt } = failedMovesInARow(store, [strategyId, g.walletId, g.asset, g.toChain]);
   if (count < 2 || endedAt === null) return null;
   const again = Date.parse(endedAt) + backoffMs(FAILED_PAUSE_MS, count - 1, FAILED_PAUSE_CAP_MS, 0);
   if (again <= nowMs) return null;
-  return { reason: `The last ${count} moves failed; the next try waits`, wait: waitRecord("other", { at: new Date(again).toISOString() }) };
+  const reason = refunded === count ? `Relay returned the last ${count} transfers; the next try waits` : `The last ${count} moves failed; the next try waits`;
+  return { reason, wait: waitRecord("provider", { at: new Date(again).toISOString() }) };
 }
+
+/**
+ * A transaction this long in flight may stay there (network fees rose above what it may pay, engine/bridge.ts waitForTx), and nothing
+ * else of the wallet is signed before it is mined. Younger than this it is about to be mined, and a transfer started now signs right after it.
+ */
+export const NONCE_HELD_AFTER_MS = 60_000;
+
+/**
+ * Why nothing new starts from this wallet: an earlier transfer's transaction holds its nonce and is not mined. Started all the same,
+ * the transfer would wait unsigned until its quote grew old, end, and be started again, for as long as the first one is stuck.
+ */
+function nonceHeld(store: Store, g: Group, nowMs: number): WaitNote | null {
+  const held = nonceHolder(store, g.walletId, null);
+  if (!held || (held.tx.sentAt !== undefined && nowMs - held.tx.sentAt < NONCE_HELD_AFTER_MS)) return null;
+  return {
+    reason: `Waits for the ${held.tx.label} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it`,
+    wait: waitRecord("other"),
+  };
+}
+
+/**
+ * The destination's node doesn't answer, by the monitor's last look: nothing is started towards it. The money is safe either way,
+ * but on a chain that is down it can be neither bought with nor withdrawn, and where it landed it still can. A transfer already
+ * started is not asked: it finishes. The monitor's answer grows old (ChainRegistry.down), so this never waits on a monitor that stopped.
+ */
+function destinationDown(chains: GateDeps["chains"], g: Group, nowMs: number): WaitNote | null {
+  const error = chains.down?.(g.toChain, nowMs);
+  if (!error) return null;
+  return { reason: `${CHAINS[g.toChain].name} does not answer right now: nothing is moved there until it does`, wait: waitRecord("other") };
+}
+
+/** Why a live transfer of this group would not start yet though its sum is enough: its chain is down, the wallet's nonce is held, or the lane keeps failing. */
+const startPause = (deps: GateDeps, strategyId: string, g: Group, nowMs: number): WaitNote | null =>
+  destinationDown(deps.chains, g, nowMs) ?? nonceHeld(deps.store, g, nowMs) ?? failurePause(deps.store, strategyId, g, nowMs);
 
 export type Gate =
   | { open: false; blocked: boolean; note: WaitNote }
@@ -275,14 +373,14 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
 
   // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
   // Below that nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
-  const routes = laneRoutes((chain) => chains.enabled(chain), LANE_RUNNABLE);
+  const routes = laneRoutesHeld(chains);
   const plan = planOwed([{ from: { chain: source.chain, coin }, toChain: g.toChain, usd }], routes, cc.maxBridgeFeePct, undefined, true);
   const transfer = plan.transfers[0];
   if (!transfer) {
     const w = plan.waits[0];
     return waits({ reason: w?.reason ?? "No route this engine can run", wait: w?.wait ?? waitRecord("noRoute", { haveUsd: usd }) });
   }
-  const pause = paper ? null : failurePause(store, s.id, g, nowMs);
+  const pause = paper ? null : startPause(deps, s.id, g, nowMs);
   if (pause) return waits({ ...pause, wait: { ...pause.wait, haveUsd: usd } });
   const cap = paper ? null : laneCapWait(store, cc, usd, nowMs);
   if (cap) return waits(cap);
@@ -336,7 +434,7 @@ export async function groupWaits(
   const lanes = deps.store.lanesOf(s);
   const groups = owedGroups(deps.store, s);
   if (groups.length === 0) return [];
-  const short = await potShortfalls(deps.store, deps.scheduler, s, lanes, groups);
+  const short = await potShortfalls(deps, s, lanes, groups);
   return groups.map((group) => {
     const gate = gateOf(deps, s, lanes, group, shortfallOf(short, group), nowMs);
     if (!gate.open) return { group, note: gate.note };

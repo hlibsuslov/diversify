@@ -41,6 +41,11 @@ export const EVENTS: ServerTextTable = [
   ],
   // Records kept from before amounts named their coin.
   ["Bridge planned: {_} USDC base units {from} → {to} ({_})", "Заплановано переказ USDC: {from} → {to}", "USDC transfer planned: {from} → {to}"],
+  [
+    "Relay refunded {back} of {sent}: {short} less, more than the transfer was quoted to cost",
+    "Relay повернув {back} із {sent}: на {short} менше, ніж мав би. Це більше, ніж коштував сам переказ.",
+    "Relay gave back {back} of {sent}: {short} less than it should, more than the transfer itself was to cost.",
+  ],
   ["Bridge {id:short} approved by {_}", "Переказ {id} схвалено", "Transfer {id} approved"],
   ["Bridge {id:short} cancelled by {_}", "Переказ {id} скасовано", "Transfer {id} cancelled"],
   ["Bridge {id:short} resumed by {_} into {_}", "Переказ {id} продовжено", "Transfer {id} resumed"],
@@ -452,6 +457,12 @@ export const EVENTS: ServerTextTable = [
     "You confirmed convert and send to the new address {address}",
   ],
   [
+    "Closing {n:num} empty token account{_} on {wallet}: the rent returns to the wallet",
+    "Закриваємо порожні токен-рахунки на {wallet}: {n}. Застава повернеться на гаманець.",
+    "Closing {n} empty token {n|account|accounts} on {wallet}; the deposit returns to the wallet",
+  ],
+  ["Rent not reclaimed on {wallet}: {why:say}", "Заставу на {wallet} не повернуто: {why}", "Deposits on {wallet} were not reclaimed: {why}"],
+  [
     "Closing {n:num} token account{_} on {wallet}; the rent returns to the wallet",
     "Закриваємо токен-рахунки на {wallet}: {n}. Застава повернеться на гаманець.",
     "Closing {n} token {n|account|accounts} on {wallet}; the deposit returns to the wallet",
@@ -509,6 +520,11 @@ export const EVENTS: ServerTextTable = [
     "Cross-chain {how:say} (max bridge fee {fee:num}%, min gain {_}%; automatic lane transfers {auto:say}, in transit up to {max:usd}, {day:usd} a day)",
     "Перекази між мережами {how}: комісія до {fee}%, автоматичні {auto}, у дорозі до {max}, за день до {day}",
     "Moves between chains {how}: fee up to {fee}%, automatic {auto}, up to {max} in transit, {day} a day",
+  ],
+  [
+    "Automatic return of Solana token-account rent {how:say}",
+    "Автоматичне повернення застави рахунків Solana {how}",
+    "Automatic reclaim of Solana account deposits {how}",
   ],
   ["Daily limit for {_} by API keys: {n:usd}", "Денний ліміт API-ключів: {n}", "Daily limit of API keys: {n}"],
   ["Trading mode set to {mode:say} by {_}", "Режим торгівлі: {mode}", "Trading mode: {mode}"],
@@ -595,9 +611,19 @@ export const EVENTS: ServerTextTable = [
   ["{strategy}: money set aside for another chain is spent where it is", "{strategy}: гроші, відкладені для іншої мережі, витратимо там, де вони є"],
   ["Settling what lanes owe each other failed: {why:say}", "Не вдалося звести борги між мережами: {why}", "Debts between chains could not be settled: {why}"],
   [
-    "{strategy}: {a} and {b} owed each other {n:usd} in {coin}; each keeps its own",
+    "{strategy}: {a} and {b} owed each other {n:money} in {coin}; each keeps its own",
     "{strategy}: {a} і {b} були винні одна одній {n} у {coin}, тож переказ не потрібен",
     "{strategy}: {a} and {b} owed each other {n} in {coin}, so nothing has to move",
+  ],
+  [
+    "{strategy}: {a} owed {b} {n:money} in {coin} and was owed it in {other}; each keeps its own",
+    "{strategy}: {a} і {b} були винні одна одній {n} ({coin} і {other}), тож переказ не потрібен",
+    "{strategy}: {a} and {b} owed each other {n} ({coin} and {other}), so nothing has to move",
+  ],
+  [
+    "{strategy}: {b} keeps {n:money} in {kept} it owed {c}; {a} now owes {c} its {_} in {coin}",
+    "{strategy}: {b} залишає собі {n} {kept}, які мала переказати в {c}; {a} переказує свої {n} {coin} в {c}",
+    "{strategy}: {b} keeps the {n} {kept} it owed {c}; {a} sends its {n} {coin} to {c} instead",
   ],
   [
     "{wallet}: {asset:short} arrived from your own {kind:say} {hash:short}; not counted as a deposit",
@@ -639,9 +665,9 @@ export const EVENTS: ServerTextTable = [
   ["no data", "немає даних"],
   ["Token lists for {chain}: {n:num} tokens", "Список токенів {chain} оновлено: {n}", "Token list of {chain} updated: {n}"],
   [
-    "Tokenized stocks synced: {a:num} xStocks, {b:num} Ondo deployments, {c:num} bStocks",
-    "Токенізовані акції оновлено: xStocks {a}, Ondo {b}, bStocks {c}",
-    "Tokenized stocks updated: {a} xStocks, {b} Ondo, {c} bStocks",
+    "Tokenized stocks synced: {a:num} xStocks, {b:num} Ondo deployments, {c:num} bStocks, {d:num} Backpack",
+    "Токенізовані акції оновлено: xStocks {a}, Ondo {b}, bStocks {c}, Backpack {d}",
+    "Tokenized stocks updated: {a} xStocks, {b} Ondo, {c} bStocks, {d} Backpack",
   ],
   [
     "Market-cap ranks not updated, keeping the previous ones: {why:say}",
@@ -753,6 +779,30 @@ export const EVENTS: ServerTextTable = [
   ["{asset} has no verified token to buy", "для {asset} немає перевіреного токена"],
   ["{asset} had no quote for two days", "для {asset} два дні немає котирувань"],
   ["a known look-alike", "відома підробка", "a known fake"],
+  [
+    "{n:num} contracts CoinGecko lists as Backpack Securities' are not taken: {what:say}",
+    "Не прийнято контрактів, які CoinGecko приписує Backpack Securities: {n}. {what}",
+    "{n} {n|contract|contracts} CoinGecko lists as Backpack Securities' not taken. {what}",
+  ],
+  ["{symbol} at {token:short} ({why:say})", "{symbol} ({token}): {why}", "{symbol} ({token}): {why}"],
+  [
+    "{ticker} has only tokens of an issuer the engine never chooses",
+    "Для {ticker} є лише токени емітента, якого застосунок сам не обирає",
+    "{ticker} has only tokens of an issuer the engine never chooses for you",
+  ],
+  ["not a token mint", "за цією адресою немає токена", "no token at this address"],
+  ["its freeze authority is not the issuer's key", "заморожувати його може не ключ емітента", "the key that can freeze it is not the issuer's"],
+  ["another key controls it", "ним керує сторонній ключ", "a key that is not the issuer's controls it"],
+  ["not a US ticker", "це не тикер американської біржі", "not a US ticker"],
+  ["the mint calls itself {symbol}", "сам токен називає себе {symbol}", "the token calls itself {symbol}"],
+  ["the mints could not be read on Solana: {why:say}", "не вдалося прочитати токени в мережі Solana: {why}", "the tokens could not be read on Solana: {why}"],
+  ["coingecko-list: only {n:num} coins", "список CoinGecko неповний: монет лише {n}", "CoinGecko's list is cut: only {n} coins"],
+  [
+    "{symbol} on {chain}: its issuer paused transfers, buys wait",
+    "{symbol} ({chain}): емітент призупинив перекази, купівлі чекають",
+    "{symbol} on {chain}: the issuer paused transfers; buys wait",
+  ],
+  ["{symbol} on {chain}: its issuer resumed transfers", "{symbol} ({chain}): емітент відновив перекази", "{symbol} on {chain}: the issuer resumed transfers"],
   ["already {symbol} of {issuer}", "ця адреса вже належить {symbol} від {issuer}", "this address already belongs to {symbol} of {issuer}"],
   ["already known as {symbol}", "ця адреса вже відома як {symbol}", "this address is already known as {symbol}"],
   [

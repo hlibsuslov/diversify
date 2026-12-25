@@ -12,6 +12,7 @@ import {
   stateText,
 } from "../src/components/common/chain-comparison-model.ts";
 import { placementLine } from "../src/features/baskets/row-placement.tsx";
+import { homeOption } from "../src/features/baskets/same-company.tsx";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -83,7 +84,22 @@ describe("state", () => {
   });
 });
 
+describe("same company on your chain", () => {
+  const placed = (options: PlacementOption[]) => ({ kind: "stock", options }) as Placement;
+  it("offers the first passing option the engine may choose, never an issuer the owner picks (ADR 0027)", () => {
+    const backpack = option({ chain: "solana", symbol: "DKNG", issuer: "backpack", ownerPicked: true });
+    const ondo = option({ chain: "solana", symbol: "DKNGon", address: addr(7) });
+    expect(homeOption(placed([backpack]), "solana")).toBeUndefined();
+    expect(homeOption(placed([backpack, ondo]), "solana")?.symbol).toBe("DKNGon");
+  });
+});
+
 describe("note", () => {
+  it("says an issuer the engine never chooses", () => {
+    expect(noteText(option({ ownerPicked: true }), t)).toBe("Not vetted: your pick only");
+    expect(noteText(option({}), t)).toBeNull();
+  });
+
   it("says a premium past the noise and a venue that is off, else nothing", () => {
     expect(noteText(option({ premiumPct: 0.1 }), t)).toBeNull();
     expect(noteText(option({ unlisted: true }), t)).toBe("Not on the issuer's list any more");

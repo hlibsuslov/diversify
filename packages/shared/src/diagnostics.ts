@@ -268,6 +268,17 @@ export const NeedsGas = z.object({
 });
 export type NeedsGas = z.infer<typeof NeedsGas>;
 
+/** The network fee of a chain is high against its own last 7 days. An advice: nothing waits for it. */
+export const GasAdvice = z.object({
+  chain: ChainKey,
+  /** The base fee read last and the median of the last 7 days of samples, in gwei. */
+  baseFeeGwei: z.number(),
+  medianGwei: z.number(),
+  message: z.string(),
+  nextAction: z.string(),
+});
+export type GasAdvice = z.infer<typeof GasAdvice>;
+
 export const StrategyReadiness = z.object({
   strategyId: z.string(),
   /** The basket holds a stock: when its policy lets the next stock buy run, and how its price is checked then. */
@@ -276,6 +287,8 @@ export const StrategyReadiness = z.object({
   potReason: z.string().nullable(),
   /** The strategy's wallets (one per lane) whose buys would be refused for want of coin for fees; left out when there is none. */
   needsGas: z.array(NeedsGas).optional(),
+  /** The strategy's chains whose network fee is in the dearest quarter of their last 7 days; left out when there is none. */
+  gasAdvice: z.array(GasAdvice).optional(),
   /**
    * Per input asset: what the pot holds (available) and what open buys hold (reserved). Of a strategy with lanes also per chain, which
    * it then names: "native" is another coin on each. Without `chain` on such a strategy (an older server) the amounts can't be told.
