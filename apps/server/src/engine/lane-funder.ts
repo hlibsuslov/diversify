@@ -348,8 +348,10 @@ export class LaneFunder {
   }
 
   /**
-   * A deposit was split between lanes, or a transfer's transaction is proven never to have landed: what one lane owes another is looked at
-   * now. Any other transfer that failed or was refunded waits for the next tick, so it can't start again in a circle.
+   * What one lane owes another is looked at now: a deposit was split between lanes, a transfer arrived (deposits held for it are
+   * released) or was refunded (its money is owed again), its transaction is proven never to have landed, or the owner answered a
+   * proposal. A pass wakes nothing by itself, and a lane that fails or is refunded twice in a row pauses (lane-waits.ts), so a wake
+   * can't start transfers in a circle. A transfer that failed any other way waits for the next tick.
    */
   wake(): void {
     this.loop?.wake();

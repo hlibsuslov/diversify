@@ -280,6 +280,35 @@ describe("how soon a lane transfer goes on", () => {
     expect(await during(600_000)).toBeLessThanOrEqual(12);
   });
 
+  it("credits a fill the moment the monitor has recorded it, however far the next look at Relay is", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    await until(6 * 60_000, () => false); // by now Relay is asked once a minute
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    engine.arrivalSeen(w.bsc.id);
+    expect(await until(60_000, () => op(id).state === "DELIVERED")).toBeLessThanOrEqual(500);
+  });
+
+  it("looks once when a payment was recorded that Relay does not call the fill yet, then keeps its own pace: a wake starts no circle", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    await until(6 * 60_000, () => false);
+    const asked = vi.spyOn(relay, "status");
+    fill(op(id));
+    engine.arrivalSeen(w.bsc.id);
+    engine.arrivalSeen(w.eth.id);
+    await until(5_000, () => false);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await until(175_000, () => false);
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(4);
+    // A wallet nothing waits on wakes nothing.
+    asked.mockClear();
+    engine.arrivalSeen("no-such-wallet");
+    await until(1_000, () => false);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("does not spin on an operation whose step changes nothing", async () => {
     const id = await running();
     const steps = vi.spyOn(engine, "step").mockResolvedValue(undefined);
@@ -1035,8 +1064,24 @@ describe("deposits while a transfer is under way", () => {
   });
 
   it("are not held when no transfer is under way", async () => {
+    const seen = vi.spyOn(w.rig.app.bridge, "arrivalSeen");
     await scan("bsc", [{ txHash: FILL, asset: "0x55d398326f99059ff775485246999027b3197955", amount: 10n * 10n ** 18n }]);
     expect(stored(FILL).status).toBe("confirmed");
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("make the transfer that waits on that wallet due at once when one is held, once per scan that found one", async () => {
+    const seen = vi.spyOn(w.rig.app.bridge, "arrivalSeen");
+    const { id } = await started();
+    await toPending(id);
+    await step(id); // Relay says pending: looked at again in 2 s
+    expect(op(id).nextCheckAt).toBeGreaterThan(clock.now);
+    await scan("bsc", [{ txHash: FILL, asset: op(id).destAsset, amount: BigInt(op(id).plan.lane!.quote.outAmount) }]);
+    expect(seen).toHaveBeenCalledExactlyOnceWith(w.bsc.id);
+    expect(op(id).nextCheckAt).toBe(0);
+    // The same deposit read again is known already: nothing is held anew, nobody is woken.
+    await scan("bsc", [{ txHash: FILL, asset: op(id).destAsset, amount: BigInt(op(id).plan.lane!.quote.outAmount) }]);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1125,6 +1170,17 @@ describe("the owner settles a transfer that asked for recovery", () => {
     expect(credits().filter((c) => c.transferred_from === id)).toEqual([
       expect.objectContaining({ wallet_id: w.eth.id, asset: ethUsdc(), amount: back.amount, reserved_for_lane: "bsc" }),
     ]);
+  });
+
+  it("wakes who spends an arrival and who moves a refund again: the app's own engine, over the API", async () => {
+    const funded = vi.spyOn(w.rig.app.laneFunder, "wake");
+    const planned = vi.spyOn(w.rig.app.scheduler, "wake");
+    const id = await stopped();
+    const back = held(w.eth, ethUsdc(), usd(16), REFUND);
+    const body = { confirm: true, outcome: "refunded", amount: back.amount, txHash: REFUND };
+    expect(await w.rig.call("POST", `/api/crosschain/bridges/${id}/resolve`, body)).toMatchObject({ status: 200 });
+    expect(funded).toHaveBeenCalledTimes(1);
+    expect(planned).toHaveBeenCalledTimes(1);
   });
 
   it("writes the money off when the owner says it is lost: no credit, and the deposits held for it are released", async () => {

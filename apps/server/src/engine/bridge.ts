@@ -15,6 +15,7 @@ import { relayStable } from "../chains/relay/contracts.ts";
 import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/types.ts";
 import type { Config } from "../config.ts";
 import {
+  hastenAwaited,
   moveRetry,
   nonceHolder,
   bridgeHeldWallets,
@@ -202,6 +203,14 @@ export class BridgeEngine {
 
   async tick(): Promise<void> {
     await Promise.all(this.startSteps());
+  }
+
+  /**
+   * The monitor recorded a payment held on this wallet: the transfers that wait for one there read it now, not at their next poll.
+   * No circle: a step never makes the monitor record anything, and a transfer Relay still calls pending goes back to its own pace.
+   */
+  arrivalSeen(walletId: string): void {
+    if (hastenAwaited(this.store, walletId) > 0) this.loop?.wake();
   }
 
   private startSteps(): Promise<void>[] {

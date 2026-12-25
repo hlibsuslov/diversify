@@ -299,6 +299,19 @@ export function dueBridgeOps(store: Store, nowMs: number): BridgeOpRow[] {
   ).map(bridgeRow);
 }
 
+/**
+ * Makes the lane transfers that wait for a payment on this wallet (a fill on their destination, a refund on their source) due now
+ * instead of at their next poll. How many there were.
+ */
+export function hastenAwaited(store: Store, walletId: string): number {
+  const res = store.db
+    .prepare(
+      "UPDATE bridge_ops SET next_check_at = 0 WHERE kind = 'lane' AND state = 'BRIDGE_PENDING' AND next_check_at > 0 AND (dest_wallet_id = ? OR source_wallet_id = ?)",
+    )
+    .run(walletId, walletId);
+  return Number(res.changes);
+}
+
 /** Operations whose wallets must not take part in anything else: a transaction of theirs may be in a node's hands. */
 export function bridgeHeldWallets(store: Store): Set<string> {
   const held = new Set<string>();
