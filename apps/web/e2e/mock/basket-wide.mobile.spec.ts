@@ -19,7 +19,8 @@ test("phone: a full basket's list and editor fit the width, with the total and S
   const last = dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n: MAX_BASKET_ITEMS }), { exact: true });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(dialog.getByText(t("baskets.dialog.total", { pct: "100.00%" }))).toBeInViewport();
+  await expect(dialog.getByTestId("basket-total")).toContainText("100%");
+  await expect(dialog.getByTestId("basket-total")).toBeInViewport();
   await expect(dialog.getByRole("button", { name: t("baskets.dialog.save") })).toBeInViewport();
   expect(await page.evaluate(sideways), "the editor scrolls the page sideways").toBeLessThanOrEqual(0);
   // No row of the editor is wider than the screen.

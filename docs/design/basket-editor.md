@@ -1,6 +1,6 @@
 # Basket editor: "Edit basket" / "New basket"
 
-Status: accepted for building 2026-12-25. Scope: the one window `apps/web/src/features/baskets/basket-dialog.tsx` opens, in the panel only. No
+Status: tasks 1 to 3 built 2026-12-25; task 4 (phone strip, filters, polish) not built. Scope: the one window `apps/web/src/features/baskets/basket-dialog.tsx` opens, in the panel only. No
 server, contract, money rule or saved field changes: `BasketInput` and what Save sends stay byte for byte.
 
 Mock-up (static HTML, the panel's tokens, light and dark) and before/after screenshots were handed over with this document; they

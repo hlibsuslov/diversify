@@ -26,5 +26,6 @@ test("a stock row offers the same share from other issuers as fallbacks, and one
   // Listed now: shown as the row's alternative, removable, and no longer offered.
   await expect(row.getByRole("button", { name: t("baskets.dialog.removeAlternative", { name: "NVDAon" }) })).toBeVisible();
   await expect(addOndo).toHaveCount(0);
-  await expect(row.getByText(tPlural("baskets.editor.fallbacks", 1)).first()).toBeVisible();
+  // A narrow asset cell shows "+1" and keeps the words for screen readers.
+  await expect(row.getByText(tPlural("baskets.editor.fallbacks", 1)).filter({ visible: true })).toHaveCount(1);
 });
