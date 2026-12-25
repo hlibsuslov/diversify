@@ -6,7 +6,7 @@
  * against 0.08 gwei over 7 days, 0.28 against 0.08 over 14; block headers to 2026-12-24, publicnode RPC, 1008 samples), and a
  * small batch buys fewer tokens at the higher fee.
  */
-import type { ChainKey, StrategyReadiness } from "@diversify/shared";
+import { CHAINS, ChainKey, type StrategyReadiness } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 
@@ -14,8 +14,8 @@ import type { Store } from "../db/store.ts";
 export type GasSample = [number, number];
 type GasAdvice = NonNullable<StrategyReadiness["gasAdvice"]>[number];
 
-/** The chains whose base fee is recorded: where a fee is a visible part of a small buy. */
-export const GAS_HISTORY_CHAINS: readonly ChainKey[] = ["ethereum"];
+/** The chains whose base fee is recorded: where a fee is a visible part of a small buy (ChainMeta.costlyGas). */
+export const GAS_HISTORY_CHAINS: readonly ChainKey[] = ChainKey.options.filter((chain) => CHAINS[chain].costlyGas === true);
 const SAMPLE_EVERY_S = 600;
 const WINDOW_S = 7 * 86_400;
 /** One per 10 minutes over the window the advice reads: the stored list never grows past this. */
@@ -86,6 +86,44 @@ export function gasStanding(samples: GasSample[], nowS: number): GasStanding | n
     dearHoursRatio: ratio >= DEAR_RATIO ? ratio : null,
   };
 }
+
+/** The longest a batch is held for a cheaper fee, hours, whatever a strategy asks for (ADR 0025). */
+export const MAX_GAS_WAIT_HOURS = 12;
+
+export interface GasWait {
+  /** When the batch is bought at the latest, epoch ms. */
+  until: number;
+  gwei: number;
+  /** It is bought once the fee is at or under this: the median of the last 7 days. */
+  lineGwei: number;
+}
+
+/**
+ * Whether a batch that has been due since `since` waits for a cheaper fee (ADR 0025): only while the base fee is above the median of the
+ * last 7 days, and never past `maxHours` (12 at most) after it was due, nor past `latest`. Null: it is bought now. So is a batch on a
+ * chain with less than a day of samples or no reading of the last half hour (gasStanding): what is not known is not waited for.
+ * `read`: the driver's own last reading, which decides when it is newer than the last sample kept.
+ */
+export function gasWait(
+  samples: GasSample[],
+  o: { now: number; since: number; maxHours: number; latest?: number | null; read?: { at: number; gwei: number } | null },
+): GasWait | null {
+  const hours = Math.min(MAX_GAS_WAIT_HOURS, o.maxHours);
+  if (!(hours > 0)) return null;
+  // A start in the future is a clock that was set back: the wait counts from now, so it still ends.
+  const until = Math.min(Math.min(o.since, o.now) + hours * 3_600_000, o.latest ?? Number.POSITIVE_INFINITY);
+  if (until <= o.now) return null;
+  const last = samples.at(-1);
+  const readS = o.read ? Math.floor(o.read.at / 1000) : 0;
+  const newer = o.read && o.read.gwei > 0 && readS <= o.now / 1000 && (!last || readS > last[0]);
+  const standing = gasStanding(newer ? [...samples, [readS, o.read!.gwei]] : samples, Math.floor(o.now / 1000));
+  if (!standing || !(standing.gwei > standing.medianGwei)) return null;
+  return { until, gwei: standing.gwei, lineGwei: standing.medianGwei };
+}
+
+/** What a lane says while it waits. */
+export const gasWaitReason = (chain: ChainKey, w: GasWait): string =>
+  `Waiting for a cheaper network fee on ${CHAINS[chain].name}: ${gweiText(w.gwei)} gwei now; it buys at ${gweiText(w.lineGwei)} or lower, or at ${new Date(w.until).toISOString().slice(0, 16).replace("T", " ")} UTC at the latest`;
 
 const gweiText = (g: number): string => (g >= 10 ? g.toFixed(0) : g >= 1 ? g.toFixed(1) : g.toFixed(2));
 
