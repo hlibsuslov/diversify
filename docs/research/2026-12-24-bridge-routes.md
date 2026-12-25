@@ -19,9 +19,114 @@ steps come first: the Relay key before 2027-01-09, and a route model that follow
 | MEMORY | only the author's memory (knowledge to mid-2026) supports it: check before building on it |
 | NOT FOUND | looked for, not found |
 
-This container could not reach `docs.relay.link`, `api.relay.link`, `developers.circle.com` or `iris-api.circle.com` (refused by the
+**Later the same day the network was opened: the next section is measured and read directly, and where it differs from the
+rest of the document it is the one to trust.** At first this container could not reach `docs.relay.link`, `api.relay.link`, `developers.circle.com` or `iris-api.circle.com` (refused by the
 network policy), so **no page was read directly and no fresh quote was taken**: the 12-17 and 12-18 recordings are the only
 measurements. Every DOCUMENTED figure below should be read once on the page itself before code depends on it.
+
+## Measured again, 2026-12-24 23:42 to 2026-12-25 00:23 UTC
+
+The network was opened after the first version of this document. 96 keyless `/quote/v2` quotes, read-only, 20 s apart, nothing
+signed: every pair of the six stablecoins between the three chains, and Base USDC to and from Solana USDC, BNB USDT, BNB USDC and
+Ethereum USDC, each at $10, $100 and $1,000. Recorded cut to the fields of the 12-17 file in
+`apps/server/test/fixtures/relay-quotes-2026-12-24.jsonl` (added per row: the time, Relay's gas and service parts, the origin
+coin's price). Relay still answers without a key; every answer carries `Sunset: Tue, 23 Feb 2027` and `throttledFrom 2027-01-09`.
+No 429 was met.
+
+At the moment of measuring (MEASURED): Ethereum `eth_gasPrice` 0.067 gwei at the start and 0.070 gwei at the end
+(ethereum-rpc.publicnode.com); Base 0.006 gwei (mainnet.base.org); BNB Smart Chain's node was not reachable from here; prices
+inside the quotes: ETH $1,557 to $1,563, BNB $462 to $464, SOL $60.7 to $61.6. The 12-17 fit holds about 0.25 gwei.
+
+Cost = in − out + origin gas. Fixed and share are the line through $10 and $1,000, as on 12-17; "service" is the slope of
+Relay's own service fee, without the price between the coins. The last four columns hold the model in `lane-routes.ts` against
+this measurement (model − measured, USD).
+
+| From → to | $10 | $100 | $1,000 | Fixed | Share, bps | Service, bps | Model: fixed + bps | at $10 | at $100 | at $1,000 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| base.USDC → bsc.USDC | $0.030 | $0.093 | $0.72 | $0.023 | 7.0 | 7.0 | no row | | | |
+| base.USDC → bsc.USDT | $0.028 | $0.071 | $0.54 | $0.022 | 5.2 | 8.0 | no row | | | |
+| base.USDC → eth.USDC | $0.035 | $0.045 | $0.12 | $0.034 | 0.8 | 0.8 | no row | | | |
+| base.USDC → sol.USDC | $0.026 | $0.053 | $0.32 | $0.023 | 3.0 | 3.0 | no row | | | |
+| bsc.USDC → base.USDC | $0.033 | $0.123 | $1.02 | $0.023 | 10.0 | 10.0 | no row | | | |
+| bsc.USDC → eth.USDC | $0.046 | $0.140 | $1.04 | $0.036 | 10.0 | 10.0 | $0.064 + 9.9 | +0.028 | +0.024 | +0.02 |
+| bsc.USDC → eth.USDT | $0.039 | $0.120 | $0.85 | $0.031 | 8.2 | 11.0 | $0.061 + 3.9 | +0.026 | -0.020 | -0.40 |
+| bsc.USDC → sol.USDC | $0.035 | $0.145 | $1.22 | $0.023 | 12.0 | 12.0 | $0.022 + 12.0 | -0.001 | -0.003 | -0.00 |
+| bsc.USDC → sol.USDT | $0.033 | $0.122 | $1.04 | $0.022 | 10.2 | 13.0 | $0.022 + 5.9 | -0.005 | -0.040 | -0.43 |
+| bsc.USDT → base.USDC | $0.039 | $0.186 | $1.66 | $0.023 | 16.4 | 11.0 | no row | | | |
+| bsc.USDT → eth.USDC | $0.050 | $0.203 | $1.67 | $0.034 | 16.4 | 11.0 | $0.060 + 20.2 | +0.030 | +0.059 | +0.41 |
+| bsc.USDT → eth.USDT | $0.041 | $0.140 | $1.03 | $0.031 | 10.0 | 10.0 | $0.057 + 10.0 | +0.026 | +0.017 | +0.03 |
+| bsc.USDT → sol.USDC | $0.042 | $0.207 | $1.82 | $0.024 | 18.0 | 13.0 | $0.022 + 22.2 | +0.002 | +0.038 | +0.42 |
+| bsc.USDT → sol.USDT | $0.034 | $0.142 | $1.22 | $0.022 | 12.0 | 12.0 | $0.022 + 12.0 | -0.001 | -0.000 | -0.00 |
+| eth.USDC → base.USDC | $0.041 | $0.051 | $0.14 | $0.040 | 1.0 | 1.0 | no row | | | |
+| eth.USDC → bsc.USDC | $0.044 | $0.110 | $0.74 | $0.037 | 7.0 | 7.0 | $0.066 + 7.1 | +0.029 | +0.026 | +0.03 |
+| eth.USDC → bsc.USDT | $0.043 | $0.091 | $0.56 | $0.037 | 5.2 | 8.0 | $0.065 + 1.0 | +0.023 | -0.016 | -0.40 |
+| eth.USDC → sol.USDC | $0.039 | $0.072 | $0.34 | $0.036 | 3.0 | 3.0 | $0.064 + 3.0 | +0.028 | +0.022 | +0.03 |
+| eth.USDC → sol.USDT | $0.036 | $0.051 | $0.16 | $0.035 | 1.2 | 4.0 | $0.064 + 0.0 | +0.028 | +0.013 | -0.09 |
+| eth.USDT → bsc.USDC | $0.037 | $0.162 | $1.32 | $0.024 | 13.0 | 8.0 | $0.064 + 17.3 | +0.044 | +0.075 | +0.47 |
+| eth.USDT → bsc.USDT | $0.031 | $0.101 | $0.73 | $0.024 | 7.0 | 7.0 | $0.069 + 7.0 | +0.045 | +0.039 | +0.04 |
+| eth.USDT → sol.USDC | $0.034 | $0.123 | $0.92 | $0.025 | 9.0 | 4.0 | $0.064 + 13.3 | +0.044 | +0.074 | +0.47 |
+| eth.USDT → sol.USDT | $0.026 | $0.059 | $0.33 | $0.023 | 3.0 | 3.0 | $0.064 + 3.0 | +0.042 | +0.035 | +0.04 |
+| sol.USDC → base.USDC | $0.024 | $0.044 | $0.25 | $0.021 | 2.2 | 2.2 | no row | | | |
+| sol.USDC → bsc.USDC | $0.030 | $0.105 | $0.85 | $0.022 | 8.2 | 8.2 | $0.022 + 8.3 | -0.001 | -0.001 | +0.00 |
+| sol.USDC → bsc.USDT | $0.029 | $0.084 | $0.67 | $0.022 | 6.4 | 9.2 | $0.021 + 2.2 | -0.005 | -0.041 | -0.43 |
+| sol.USDC → eth.USDC | $0.033 | $0.046 | $0.12 | $0.032 | 0.8 | 0.8 | $0.060 + 0.9 | +0.028 | +0.023 | +0.03 |
+| sol.USDC → eth.USDT | $0.029 | $0.025 | $-0.07 | $0.030 | -1.0 | 1.8 | $0.058 + 0.0 | +0.029 | +0.032 | +0.13 |
+| sol.USDT → bsc.USDC | $0.039 | $0.194 | $1.72 | $0.022 | 17.0 | 12.0 | $0.023 + 21.2 | +0.005 | +0.041 | +0.43 |
+| sol.USDT → bsc.USDT | $0.033 | $0.132 | $1.12 | $0.022 | 11.0 | 11.0 | $0.023 + 11.0 | +0.001 | +0.001 | +0.00 |
+| sol.USDT → eth.USDC | $0.043 | $0.150 | $1.17 | $0.032 | 11.4 | 6.0 | $0.061 + 15.2 | +0.033 | +0.063 | +0.41 |
+| sol.USDT → eth.USDT | $0.035 | $0.089 | $0.53 | $0.030 | 5.0 | 5.0 | $0.059 + 5.0 | +0.029 | +0.020 | +0.02 |
+
+Which rows of `lane-routes.ts` are wrong, and by how much:
+
+- **Every row that touches Ethereum: the fixed part is too high by $0.024 to $0.045** (model $0.058 to $0.069, measured $0.023
+  to $0.037), because gas was 0.07 gwei, not 0.25. At $10 the model says 0.58 to 0.81% where the quote says 0.26 to 0.50%; the
+  smallest transfer to Ethereum within 0.5% is $6.5 to $7.8 today, the model says $12 to $13. The fixed part of rows between Solana and BNB is
+  right to $0.002.
+- **The eight USDT → USDC rows: the share is too high by 4.1 to 4.3 bps** ($0.41 to $0.47 at $1,000). USDT → USDC cost 5 bps
+  over Relay's service on 12-24, against 9 to 10 on 12-17.
+- **The eight USDC → USDT rows: the share is too low by 4.2 to 4.3 bps** ($0.40 to $0.43 at $1,000): the model still holds the
+  7 bps gain of 12-17, the quote gave 2.8. `solana.USDC>ethereum.USDT` is the one row still better than the model (a gain of
+  1 bps, kept at 0).
+- **The eight same-coin rows: the share is right to 0.1 bps.** Relay's service fee per route did not move in a week, to the
+  hundredth of a basis point: Ethereum → BNB 7, BNB → Ethereum 10, BNB → Solana 12, Solana → BNB 11 (USDT) and 8.25 (USDC),
+  Ethereum → Solana 3, Solana → Ethereum 5 (USDT) and 0.8 (USDC). Another coin on arrival adds 1 bps (the documented 0.01%).
+  It is a price list, and it can sit in the model as one.
+- **The line is right**: the $100 quote lies within $0.009 of the line through $10 and $1,000 on every pair.
+- **Base** (no row yet): fixed $0.021 to $0.040, service 0.8 bps to Ethereum, 3 to Solana, 7 to BNB; into Base 1.0 from
+  Ethereum, 2.25 from Solana, 10 from BNB. Moving $10 between Base and Solana costs $0.024 to $0.026.
+
+Two things the run showed besides prices:
+
+- Relay simulates the fill when it quotes. Quotes that would pay USDC to the public address the 12-17 run used
+  (`0x28C6…1d60`) on Ethereum or Base were refused with `DESTINATION_TX_FAILED`, "Blacklistable: account is blacklisted";
+  the same 27 quotes passed with another public address as recipient. Only the recipient differs in those rows.
+- Relay's own origin-gas figure is not a measure: for Ethereum USDT it gave $0.003 to $0.008 where USDC in the same minutes
+  gave $0.015 to $0.019 (the USDT deposit carried no gas limit). The engine already counts the larger of Relay's figure and
+  its own (`engine/lane-gas.ts`); the model should take the driver's figure too.
+
+What the owner of the first table pays with this fit (same arithmetic, basket 60/20/20): $20 a week $0.13 to $0.28 a month;
+$100 a week $0.30 to $0.86; $1,000 a month $0.20 to $1.46. **The verdict does not change.**
+
+### Read directly on 2026-12-24, replacing the summaries below
+
+| Item | What the page or API says | Was |
+|---|---|---|
+| Relay fees (docs.relay.link/references/api/api_core_concepts/fees) | $0.02 flat, always; destination gas always; platform fee 0% token bridge, 0.01% stablecoin swap, 0.06% major, 0.15% minor; "solver cross-chain rebalancing fees" are a named swap cost | confirmed; the 7 to 12 bps on BNB pairs is that rebalancing fee |
+| Relay `/quote/v2` (migration guide) | deprecated 2026-11-25; keyless calls throttled from 2026-12-11; rate cut in stages from 2027-01-09; retired 2027-02-23 with `/quote`, `/price` and the old status endpoints | confirmed |
+| Relay limits (api-keys page) | `/quote` 50 requests a minute per app by default; `/quote/v3` without a key or token answers 401 `UNAUTHORIZED_QUOTE` | confirmed |
+| Relay changelog, 2026-12-14 newest entry | no fee change in November or December; `POST /currencies/v2` now labels `isStablecoin` and `rwa` (stock, etf, commodity, issuer) | new |
+| Relay `/chains` | all pins of `chains/relay/contracts.ts` equal today's answer (depository, both routers, Solana program and vault, every solver of the three chains). Base, Arbitrum and Robinhood Chain use the same depository and routers. Robinhood Chain carries **USDG only** | Robinhood's USDG was "unconfirmed" |
+| CCTP chain table (developers.circle.com/cctp/concepts/supported-chains-and-domains) | "BNB Smart Chain (USYC only)", domain 17, no forwarding, no upfront fees; the fee API answers "Invalid source/destination domain id" for 0→17 and 5→17. Solana: standard, fast, forwarding destination, no upfront fees. No Robinhood Chain | confirmed |
+| CCTP fees (fee API, live) | standard 0 everywhere; fast 1 bps from Ethereum and from Solana, 1.3 from Base, 1.4 from Arbitrum | confirmed |
+| CCTP times (finality page) | standard: Ethereum, Base, Arbitrum about 15 to 19 minutes, Solana about 17 s; fast: Ethereum about 20 s, Base and Arbitrum about 8 s, Solana under a second | the model's 25 s from Solana is close |
+| Forwarding service (page and fee API, live) | service fee $0.05 on our routes ($0.20 to $1.20 is HyperCore only). Whole forwarding fee now: to Solana $0.072, $0.118 with the recipient's token account made; to Base $0.053; **to Ethereum $0.49 to $0.88** | the third-party $0.20 / $0.50 / $1.20 was HyperCore's |
+| CCTP on Solana, rent | Circle's V2 page: the `MessageSent` account is created by the sender and "there is a 5 day window" before `reclaim_event_account`. No amount on the page. A 428-byte account is rent-exempt at **0.0014317 SOL** today (`getMinimumBalanceForRentExemption`, mainnet): $0.09 at SOL $61. The 428 bytes are the message's 376 plus the account's header, by our own count, not Circle's figure | "0.003 to 0.004 SOL" was stale |
+| Gateway | Circle's table: no BNB Smart Chain; USDC 0.5 bps; the per-chain gas fee is served only by an API that needs a burn intent, not read | the $1.00 / $0.15 figures stay SECONDARY |
+
+What this changes below: CCTP from Solana locks about $0.09 for five days, not $0.25, so without a reclaim it loses to Relay
+below about $1,000 a transfer (not $3,000); having Circle mint on Ethereum for us costs $0.49 or more, eight times our own
+mint, so the forwarding service is of no use toward Ethereum and of little toward Solana ($0.07 against a Solana
+transaction's fraction of a cent). CCTP's saving stays $0.02 to $0.18 a month.
 
 ## What Relay costs today, taken apart
 

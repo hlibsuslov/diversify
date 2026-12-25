@@ -322,8 +322,12 @@ None of these changes a guarantee. C2 and C5 are visible outside (a contract and
 - Every duration in section 2 is worked out from constants and block times, not timed on a network. The fill times are Relay's
   own estimates from the 2026-12-17 quotes.
 - The simulation uses the fitted cost model of 2026-12-17, face-value coins, and deposits of one size per run; it has no
-  schedule (money is needed at once) and no failures. Fresh quotes of 2026-12-24 were being taken by the bridge-routes research
-  and are not used here.
+  schedule (money is needed at once) and no failures. The quotes of 2026-12-24
+  (`apps/server/test/fixtures/relay-quotes-2026-12-24.jsonl`, `docs/research/2026-12-24-bridge-routes.md`, "Measured again") are
+  not used here. Against them the model's fixed part of every Ethereum row is $0.024 to $0.045 too high, and the share of
+  USDT to USDC rows about 4 bps too high, of USDC to USDT rows about 4 bps too low. So the absolute costs above are somewhat
+  high for Ethereum pairs and the smallest transfers to and from Ethereum somewhat lower than modelled; the comparisons between
+  netting rules count transfers and moved money and do not depend on it.
 - F3's failure needs a node that reports a stale pending nonce; not reproduced.
 - Permit support of the BNB Smart Chain stablecoins: not found. Relay's permit flow was read from its documentation only.
 - The peg band of B2 (0.2%) is a placeholder for the owner, not a measured figure.
