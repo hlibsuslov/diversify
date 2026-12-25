@@ -34,6 +34,7 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
     "executionMode",
     "maxFeePct",
     "minBatchUsd",
+    "gasWaitHours",
     "feePolicy",
     "maxLegFeePct",
     "slippagePct",

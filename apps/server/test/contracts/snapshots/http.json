@@ -11200,6 +11200,7 @@
               "ready",
               "market",
               "cooldown",
+              "gas",
               "other"
              ],
              "type": "string"
@@ -18025,6 +18026,12 @@
       ],
       "type": "string"
      },
+     "gasWaitHours": {
+      "default": 0,
+      "maximum": 12,
+      "minimum": 0,
+      "type": "integer"
+     },
      "id": {
       "minLength": 1,
       "type": "string"
@@ -18554,6 +18561,7 @@
                  "ready",
                  "market",
                  "cooldown",
+                 "gas",
                  "other"
                 ],
                 "type": "string"
@@ -18650,6 +18658,7 @@
                 "ready",
                 "market",
                 "cooldown",
+                "gas",
                 "other"
                ],
                "type": "string"
@@ -19113,6 +19122,7 @@
      "minBatchUsd",
      "maxFeePct",
      "retryMinutes",
+     "gasWaitHours",
      "feePolicy",
      "maxLegFeePct",
      "feeLevel",
@@ -19355,6 +19365,12 @@
       "hybrid"
      ],
      "type": "string"
+    },
+    "gasWaitHours": {
+     "default": 0,
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
     },
     "id": {
      "minLength": 1,
@@ -19885,6 +19901,7 @@
                 "ready",
                 "market",
                 "cooldown",
+                "gas",
                 "other"
                ],
                "type": "string"
@@ -19981,6 +19998,7 @@
                "ready",
                "market",
                "cooldown",
+               "gas",
                "other"
               ],
               "type": "string"
@@ -20444,6 +20462,7 @@
     "minBatchUsd",
     "maxFeePct",
     "retryMinutes",
+    "gasWaitHours",
     "feePolicy",
     "maxLegFeePct",
     "feeLevel",
@@ -31469,6 +31488,7 @@
              "ready",
              "market",
              "cooldown",
+             "gas",
              "other"
             ],
             "type": "string"
@@ -35008,6 +35028,11 @@
      ],
      "type": "string"
     },
+    "gasWaitHours": {
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
+    },
     "laneTransfers": {
      "default": false,
      "type": "boolean"
@@ -35829,6 +35854,12 @@
        ],
        "type": "string"
       },
+      "gasWaitHours": {
+       "default": 0,
+       "maximum": 12,
+       "minimum": 0,
+       "type": "integer"
+      },
       "id": {
        "minLength": 1,
        "type": "string"
@@ -36358,6 +36389,7 @@
                   "ready",
                   "market",
                   "cooldown",
+                  "gas",
                   "other"
                  ],
                  "type": "string"
@@ -36454,6 +36486,7 @@
                  "ready",
                  "market",
                  "cooldown",
+                 "gas",
                  "other"
                 ],
                 "type": "string"
@@ -36917,6 +36950,7 @@
       "minBatchUsd",
       "maxFeePct",
       "retryMinutes",
+      "gasWaitHours",
       "feePolicy",
       "maxLegFeePct",
       "feeLevel",
@@ -37952,6 +37986,7 @@
               "ready",
               "market",
               "cooldown",
+              "gas",
               "other"
              ],
              "type": "string"
@@ -38056,6 +38091,7 @@
              "ready",
              "market",
              "cooldown",
+             "gas",
              "other"
             ],
             "type": "string"
@@ -41595,6 +41631,11 @@
       "hybrid"
      ],
      "type": "string"
+    },
+    "gasWaitHours": {
+     "maximum": 12,
+     "minimum": 0,
+     "type": "integer"
     },
     "maxAssetsPerBuy": {
      "anyOf": [

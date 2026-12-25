@@ -381,6 +381,9 @@ carries the 36 kB above), anything on a real chain.
 
 ## 8. Tokens per buy
 
+*Built 2026-12-25 as ADR 0024. Measured on the engine: $10 a day into 55 tokens from Solana, 20 days, 744 transactions and 1.26% in costs
+before, 607 and 0.69% after; the table below came out as 5 / 27 / 40 / 46 / 55 tokens for $2 to $1,000.*
+
 "auto" already buys as many tokens as pass the fee limit, so the fee limit is never broken. What it doesn't weigh is that a buy of
 $0.04 to $0.30 is a transaction, a quote, a rate-limit slot and, on a real route, a fixed cost the stub doesn't have. A sensible
 default counts buys worth making: a buy whose network fee is at most a quarter of the limit (0.5% at the default 2%). With the fees of

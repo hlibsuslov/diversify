@@ -231,18 +231,21 @@ describe("a shared fee budget (feePolicy portfolio): issue #26's $4.40 over 7 to
 });
 
 describe('maxAssetsPerBuy "auto"', () => {
-  it("is saved and read back as auto, and makes as many legs as the fee limit allows", async () => {
+  it("is saved and read back as auto, and makes as many legs as are worth making", async () => {
     issueFees();
     const w = await wallet();
     const s = await strategy(w, { maxAssetsPerBuy: "auto" });
     expect(s.maxAssetsPerBuy).toBe("auto");
     expect(app.store.getStrategy(s.id)!.maxAssetsPerBuy).toBe("auto");
-    // $4.40 at $1.20 a buy: two legs, as in the issue.
-    expect((await deposit(w, mUSD, usd(4.4))).map((e) => e.assetOut)).toEqual([AAVE, UNI]);
-    // $20 pays for all seven at their weights (the smallest, 6.8%, is $1.36).
+    // $4.40 at $1.20 a buy paid for two legs; neither is worth making ($4.80, a fee of a quarter of the limit), so one is bought (ADR 0024).
+    expect((await deposit(w, mUSD, usd(4.4))).map((e) => e.assetOut)).toEqual([AAVE]);
+    // $20 buys three worth making, and never the token just bought ahead of the ones behind.
     const legs = await deposit(w, mUSD, usd(20));
-    expect(legs).toHaveLength(7);
-    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    expect(legs).toHaveLength(3);
+    expect(legs.map((e) => e.assetOut)).not.toContain(AAVE);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(4.8);
+    // $140 pays for all seven at their weights (the smallest, 6.8%, is $9.52).
+    expect(await deposit(w, mUSD, usd(140))).toHaveLength(7);
   });
 
   it("is refused in any other spelling, and numbers keep their range", async () => {
@@ -807,7 +810,8 @@ describe("one approval for the buys of a batch through one router", () => {
     share();
     mainnetFees();
     const w = await wallet(1000n * E18);
-    const s = await strategy(w, { maxAssetsPerBuy: "auto", ...patch }, items);
+    // A number of tokens: as many legs as the fee limit allows, which is where an approval decides. "auto" counts fewer (ADR 0024).
+    const s = await strategy(w, patch, items);
     const first = await deposit(w, mUSD, usd(100));
     expect(first).toHaveLength((items ?? BASKET).length);
     const done = await drive(first);
@@ -847,6 +851,22 @@ describe("one approval for the buys of a batch through one router", () => {
     const done = now();
     expect(done.map(labels)).toEqual([["approve", "swap"], ["swap"]]);
     expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it('"auto" counts a buy worth making by the same approval: $18.50 buys both tokens, $4.70 one', async () => {
+    const items = [
+      { token: AAVE!, weightBps: 7_000 },
+      { token: UNI!, weightBps: 3_000 },
+    ];
+    const { w } = await known({ maxAssetsPerBuy: "auto" }, items);
+    // A quarter of the 2% limit: $5.76 for a swap with its own approval, $5.40 for one that uses another's. $12.95 and $5.55.
+    const legs = await deposit(w, mUSD, usd(18.5));
+    expect(legs.map(amountUsd)).toEqual([expect.closeTo(12.95, 2), expect.closeTo(5.55, 2)]);
+    expect(planOf(legs[0]!).feeEstimateUsd).toBeCloseTo(2 * 0.0216 + 0.0072, 10);
+    expect((await drive(legs)).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+    // $4.70 paid for two legs within the limit; neither part is worth making, so one token gets all of it, the one behind.
+    const one = await deposit(w, mUSD, usd(4.7));
+    expect(one.map(amountUsd)).toEqual([expect.closeTo(4.7, 2)]);
   });
 
   it("a fee that rose by a fifth since the plan still lets every leg through; by a half it returns the money", async () => {

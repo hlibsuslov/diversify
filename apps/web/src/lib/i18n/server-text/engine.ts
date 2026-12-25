@@ -19,6 +19,11 @@ export const ENGINE: ServerTextTable = [
   ],
   ["Paused until {at} UTC: {why:say}", "Пауза до {at} UTC: {why}"],
   [
+    "Waiting for a cheaper network fee on {chain}: {now:num} gwei now; it buys at {line:num} or lower, or at {at:time} UTC at the latest",
+    "Чекаємо дешевшої комісії мережі {chain}: зараз {now} gwei; купимо за {line} або нижче, найпізніше о {at} UTC",
+    "Waiting for cheaper gas on {chain}: {now} gwei now; buys at {line} or lower, or at {at} UTC at the latest",
+  ],
+  [
     "Not enough {coin} for network fees: the wallet holds {amount:name}",
     "Не вистачає {coin} на комісії мережі: на гаманці {amount}",
     "Not enough {coin} for network fees: the wallet holds {amount}",
@@ -1405,7 +1410,7 @@ export const ENGINE: ServerTextTable = [
   ["Price impact unknown", "Вплив на ціну невідомий"],
   ["Thin liquidity ({n:usd}): large buys may move the price", "Мала ліквідність ({n}): велика купівля може зрушити ціну"],
   [
-    'maxAssetsPerBuy {_} limits each batch to {n:num} of the basket\'s {all:num} tokens; the fee limit would allow {can:num} with {money:say} (smallest buy {min:usd}). Setting it to "auto" lets one batch buy them all; otherwise the others go first in the next batches.',
+    'maxAssetsPerBuy {_} limits each batch to {n:num} of the basket\'s {all:num} tokens; the fee limit would allow {can:num} with {money:say} (smallest buy {min:usd}). "auto" buys as many as are worth making; otherwise the others go first in the next batches.',
     "За раз купується {n} із {all} токенів кошика, хоча комісії дозволяють {can}. Виберіть «авто», щоб купувати більше.",
     "Each buy takes {n} of the basket's {all} tokens, though the fees allow {can}. Set it to auto to buy more at once.",
   ],
@@ -1418,6 +1423,11 @@ export const ENGINE: ServerTextTable = [
     "The tokens whose share is below it are kept in the pot for them and bought once what is kept for each is worth a buy.",
     "На решту токенів гроші накопичуються.",
     "Money for the other tokens is saved up.",
+  ],
+  [
+    '"auto" counts buys of {min:usd} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.',
+    "«Авто» купує частинами від {min}; решта токенів піде першою наступного разу.",
+    "Auto buys in parts of {min} or more; the other tokens go first next time.",
   ],
   [
     "More money, or a higher fee limit, buys more tokens per batch.",

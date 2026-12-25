@@ -402,6 +402,7 @@
   "funds.directory",
   "funds.triedAt",
   "gasHistory:*",
+  "gasWait:*",
   "lane-waits:*",
   "liquidity-budget",
   "liquidity-pace:*:*:*",

@@ -1842,6 +1842,8 @@ function strategyRow(r: Row): StrategyRow {
     onClose: config.onClose ?? "ask",
     // Saved before the setting existed. It loosens no limit: only how long a refused swap is tried again within them.
     retryMinutes: config.retryMinutes ?? 30,
+    // Saved before the setting existed: a batch never waited for a cheaper network fee.
+    gasWaitHours: config.gasWaitHours ?? 0,
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,

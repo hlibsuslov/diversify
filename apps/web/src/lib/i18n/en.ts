@@ -1019,7 +1019,7 @@ export const en = {
       catchUp: "Catch-up {speed}",
       upTo: "{mode} · up to {count} token | {mode} · up to {count} tokens",
       upToUnknown: "{mode} · up to ? tokens",
-      upToAuto: "{mode} · as many tokens as the fee limit allows",
+      upToAuto: "{mode} · as many tokens as are worth their fee",
       upToAll: "{mode} · every token each batch",
       costs: "≤{fee}% fee · {level}",
       protection: "{slippage}% slippage · ≤{impact}% impact",
@@ -1236,6 +1236,8 @@ export const en = {
       market: "Market closed",
       cooldownUntil: "Trying again {time}",
       cooldown: "Trying again shortly",
+      gasUntil: "Waiting for cheaper gas. Buys by {time}",
+      gas: "Waiting for cheaper gas",
       stopped: "Emergency stop: nothing moves",
       paused: "The strategy is paused",
       inTransitCap: "Waits for the money already moving",
@@ -1484,6 +1486,8 @@ export const en = {
       maxLegFee: "Most one buy may pay",
       maxLegFeeHelp: "The most one buy's fee may be, as a share of it. Blank: three times the limit.",
       minBatch: "Smallest batch",
+      gasWait: "Wait for cheaper gas",
+      gasWaitHelp: "On Ethereum a buy waits up to {hours} hours for a lower network fee.",
       slippage: "Slippage",
       maxImpact: "Highest price impact",
       retryMinutes: "Keep trying, minutes",
@@ -1801,7 +1805,7 @@ export const en = {
     },
     help: {
       mostTokens:
-        'The most tokens one batch may buy, from 1 to {max}. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
+        'The most tokens one batch may buy, from 1 to {max}. Blank: as many as are worth their fee (a quarter of the fee limit a buy, or one token). "all": every token of the basket gets its share of every batch.',
       executionMode:
         'With a set number of tokens, or "all", Adaptive keeps the money of shares not yet worth their network fee for their tokens. Instant drops them. With Auto, both buy as many tokens as the money is worth, and the rest go first next time. Economy waits until the fee is within half of your limit.',
       maxFee: "A smaller buy waits in the pot until its fee fits.",

@@ -709,6 +709,7 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
+- `--gas-wait-hours <number>`: How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits…
 - `--fee-policy <individual|portfolio|hybrid>`: What maxFeePct is held to.
 - `--max-leg-fee-pct <number>`: With feePolicy portfolio or hybrid.
 - `--fee-level <economy|standard|fast>`: Network fee level.
@@ -744,6 +745,7 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
+- `--gas-wait-hours <number>`: How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits…
 - `--fee-policy <individual|portfolio|hybrid>`: What maxFeePct is held to.
 - `--max-leg-fee-pct <number>`: With feePolicy portfolio or hybrid.
 - `--fee-level <economy|standard|fast>`: Network fee level.

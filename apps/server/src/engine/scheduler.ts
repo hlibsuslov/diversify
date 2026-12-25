@@ -23,7 +23,7 @@ import { withRpcPriority } from "../lib/rpc-priority.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
-import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees } from "./execution-mode.ts";
+import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees, worthFeePct } from "./execution-mode.ts";
 import type { EventBus } from "../db/events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
 import { relayStable } from "../chains/relay/contracts.ts";
@@ -46,7 +46,7 @@ import {
 } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers, sameAddress } from "./delivery.ts";
-import { stockLegWaits, utcMinute } from "./market-hours.ts";
+import { isUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
@@ -68,7 +68,8 @@ import {
 import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { type CoinBudget, coinInFlight, feeReserve, legsCoinPaysFor } from "./fee-coin.ts";
-import { recordBaseFees } from "./gas-history.ts";
+import { gasWaitReason, recordBaseFees } from "./gas-history.ts";
+import { gasHold } from "./gas-wait.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -256,6 +257,8 @@ export class BatchScheduler {
   private coded = new Map<string, WaitNote>();
   /** The views only asked about (shortOnArrival) and the reason named for each: never mixed with why a lane really waits. */
   private asked = new WeakMap<StrategyRow, WaitNote | null>();
+  /** The lanes whose plan in the making bought fewer tokens for counting only buys worth making (planWorth). */
+  private fewer = new WeakSet<StrategyRow>();
   /** The pot (its credits) each lane's looks find, and since when it has been the same: see runLane. */
   private looked = new Map<string, { money: string; since: number }>();
   private loop: Loop | null = null;
@@ -458,6 +461,12 @@ export class BatchScheduler {
         this.wait(s, plan);
         continue;
       }
+      // On its own schedule only: a run the owner or a key asks for buys now.
+      const dear = force === false && !group.simulated ? this.gasHeld(s, plan) : null;
+      if (dear) {
+        this.wait(s, dear);
+        continue;
+      }
       // A batch of kept money alone brings no refill with it, so a wallet that can't pay its fees would refuse every buy and plan it again
       // after the pause for as long as the coin is missing (seen 2026-12: 37 refused buys of one token). It waits instead.
       const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await read(() => this.outOfGas(s)) : null;
@@ -476,6 +485,24 @@ export class BatchScheduler {
       this.wait(s, null);
     }
     return created;
+  }
+
+  /** Why a batch that is ready waits for a cheaper network fee, with the time it is bought at the latest (ADR 0025); null: it is bought now. */
+  private gasHeld(s: StrategyRow, plan: BatchPlan): string | null {
+    const bought = [...plan.legs.map((l) => l.token).filter((t) => !plan.held.includes(t)), ...plan.reserved.keys()];
+    const stocks = bought.some((t) => this.store.getToken(s.chain, plan.substitutes?.get(t) ?? t)?.assetClass === "stock");
+    // A policy with no hours of its own still buys stocks best while the market is open: the wait ends before it closes either way.
+    const open = (at: Date) => {
+      const window = stockWindow(s.pricingPolicy, at, { extendedSource: this.catalog.references.hasExtendedSource() });
+      return window.nextCheckAt === null && (window.effective === "STRICT_MARKET_HOURS" || window.effective === "EXTENDED_HOURS" || isUsMarketOpen(at));
+    };
+    const last = s.lane ? this.store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : this.store.lastBatchAt(s.id);
+    const wait = gasHold({ store: this.store, chains: this.chains }, s, laneKey(s), {
+      lastBatchAt: last ? Date.parse(last) : null,
+      stocksOpen: stocks ? open : null,
+    });
+    if (!wait) return null;
+    return this.because(s, gasWaitReason(s.chain, wait), "gas", { haveUsd: plan.totalUsd, at: new Date(wait.until).toISOString() });
   }
 
   /** The executor's own floor for paying fees (clampToBalance), in its words, asked before a batch is planned; null: the wallet can pay. */
@@ -855,7 +882,7 @@ export class BatchScheduler {
     // of basket, weights or rules it is free money again, split by the current configuration.
     const stale = new Set(staleReservations(this.store, s, group.credits).map((c) => c.id));
     const reservedAll = group.credits.filter((c) => c.reservedFor !== null && !stale.has(c.id));
-    if (reservedAll.length === 0) return this.planFree(s, group, force, ownerForced, keep);
+    if (reservedAll.length === 0) return this.planWorth(s, group, force, ownerForced, keep);
     const active = safeActive(s, new Date());
     const basket = active ? laneBasket(this.store, s, active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
@@ -866,7 +893,7 @@ export class BatchScheduler {
     const freeCredits = group.credits.filter((c) => c.reservedFor === null || stale.has(c.id) || !listed.has(c.reservedFor) || c.reservedFor === CASH);
     const base =
       freeCredits.length > 0
-        ? await this.planFree(s, await this.potOf(s, freeCredits, group.simulated), force, ownerForced, keep, reservedAll)
+        ? await this.planWorth(s, await this.potOf(s, freeCredits, group.simulated), force, ownerForced, keep, reservedAll)
         : "The pot is empty";
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
     const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
@@ -1117,6 +1144,54 @@ export class BatchScheduler {
     return this.because(s, reason, "other", { haveUsd: usd });
   }
 
+  /**
+   * "auto" counts only buys worth making (ADR 0024). Where that leaves a pot waiting that the count of ADR 0016 would spend (the one token
+   * it chose can't be bought now: its venue's smallest order, its account's rent), the pot is planned by that count: nothing that bought
+   * before waits, and a move between chains is asked for no more than it was.
+   */
+  private async planWorth(
+    s: StrategyRow,
+    group: PotGroup,
+    force: boolean,
+    ownerForced: boolean,
+    keep: boolean,
+    reserved: CreditRow[] = [],
+  ): Promise<PlanDraft | string> {
+    const worth = s.maxAssetsPerBuy === "auto" && !group.simulated;
+    this.fewer.delete(s);
+    const plan = await this.planFree(s, group, force, ownerForced, keep, reserved, worth);
+    return typeof plan === "string" && this.fewer.delete(s) ? this.planFree(s, group, force, ownerForced, keep, reserved, false) : plan;
+  }
+
+  /** A split, noted when counting only buys worth making left it fewer legs than it would have had. */
+  private split(s: StrategyRow, input: SplitInput): Leg[] {
+    const legs = splitBatch(input);
+    if (input.worth && legs.length < splitBatch({ ...input, worth: undefined }).length) this.fewer.add(s);
+    return legs;
+  }
+
+  /**
+   * The smallest legs of a batch for what it spends: each token's own where buys share approvals (sharedApprovals) and, with `worth`, the
+   * larger ones of a buy worth making, whose network fee is a quarter of the limit the mode plans with.
+   */
+  private legMinimums(s: StrategyRow, routes: (fees: AssetFee[] | null, feePct?: number) => Pick<SplitInput, "needs">, worth: boolean) {
+    return (fees: AssetFee[] | null): Pick<SplitInput, "needs" | "worth"> => {
+      if (!worth || !fees) return routes(fees);
+      const feePct = worthFeePct(s);
+      return { ...routes(fees), worth: { minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(fees, feePct)), ...routes(fees, feePct) } };
+    };
+  }
+
+  /**
+   * "auto": a token whose money could only be kept now (set aside, or a buy its venue finds too small) takes no place in the batch while
+   * what is due to it is itself below the smallest buy. It is owed it, and the money buys the others (ADR 0016).
+   */
+  private withoutLater(input: SplitInput, cantBuy: (token: string, dueUsd: number) => boolean): SplitInput {
+    const due = splitBatch({ ...input, hold: true, maxLegs: Number.POSITIVE_INFINITY });
+    const later = due.filter((l) => l.small && l.token !== CASH && cantBuy(l.token, (l.shareBps / 10_000) * (input.batchUsd ?? 0))).map((l) => l.token);
+    return later.length > 0 && later.length < due.length ? { ...input, later: new Set(later) } : input;
+  }
+
   private async planFree(
     s: StrategyRow,
     group: PotGroup,
@@ -1124,6 +1199,7 @@ export class BatchScheduler {
     ownerForced: boolean,
     keep: boolean,
     reserved: CreditRow[] = [],
+    worth = false,
   ): Promise<PlanDraft | string> {
     const usd = group.usd;
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
@@ -1217,7 +1293,7 @@ export class BatchScheduler {
     const credits = spend ? group.credits.filter((c) => spend.has(c.asset)) : group.credits;
     const spendFees = fees?.filter((f) => spend?.has(f.asset)) ?? null;
     const batchUsd = spendFees ? spendFees.reduce((sum, f) => sum + f.usd, 0) : usd;
-    const needsOf = this.sharedApprovals(s, basket.items, substitutes, exclude, ownerForced);
+    const needsOf = this.legMinimums(s, this.sharedApprovals(s, basket.items, substitutes, exclude, ownerForced), worth);
     // Catch-up off has no holdings to remember a token the floor left out: what it is owed does (real money only).
     const owes = spendFees !== null && s.catchUpBps === 0;
     let input: SplitInput = {
@@ -1239,15 +1315,11 @@ export class BatchScheduler {
     const pooledLegFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
     const sharing = pooled && batchUsd !== null && pooledLegFeeUsd > 0;
     if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
-    // "auto": a token whose money could only be kept now (set aside, or a buy its venue finds too small) takes no
-    // place in the batch while what is due to it is itself below the smallest buy. It is owed it, and the money buys the others (ADR 0016).
     if (s.maxAssetsPerBuy === "auto" && !group.simulated) {
       const cantBuy = (token: string, dueUsd: number) => exclude.has(token) || this.venueNeed(s, substitutes.get(token) ?? token, dueUsd) !== null;
-      const due = splitBatch({ ...input, hold: true, maxLegs: Number.POSITIVE_INFINITY });
-      const later = due.filter((l) => l.small && l.token !== CASH && cantBuy(l.token, (l.shareBps / 10_000) * (batchUsd ?? 0))).map((l) => l.token);
-      if (later.length > 0 && later.length < due.length) input = { ...input, later: new Set(later) };
+      input = this.withoutLater(input, cantBuy);
     }
-    let legs = splitBatch(input);
+    let legs = this.split(s, input);
     // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
     // of what they spend are bought (larger legs have more room, so it is the longest such run from the largest), the rest kept.
     if (sharing && hold) {
@@ -1321,7 +1393,7 @@ export class BatchScheduler {
     if (typeof rentOf === "string") return rentOf;
     const rentWanted = rentOf ? buyingOf(legs).reduce((sum, l) => sum + (rentOf.get(l.token) ?? 0n), 0n) : 0n;
     if (spendFees && !sizeOnly && batchUsd !== null && buyingOf(legs).length > 0) {
-      const replan = (next: SplitInput, spent: AssetFee[]) => holdForVenue(splitBatch(next), spent);
+      const replan = (next: SplitInput, spent: AssetFee[]) => holdForVenue(this.split(s, next), spent);
       const fitted = await this.fitCoin(s, { input, legs, pot, spendFees, batchUsd, rent: rentWanted, replan, needsOf });
       if (typeof fitted === "string") return fitted;
       if (fitted) ({ input, spentNow, legs, minimums, short, gasTopUp, refillFeeUsd, refillNative } = fitted);
@@ -1441,7 +1513,7 @@ export class BatchScheduler {
     substitutes: ReadonlyMap<string, string>,
     exclude: ReadonlySet<string>,
     ownerForced: boolean,
-  ): (fees: AssetFee[] | null) => Pick<SplitInput, "needs"> {
+  ): (fees: AssetFee[] | null, feePct?: number) => Pick<SplitInput, "needs"> {
     if (!this.sharesApprovals(s)) return () => ({});
     const last = this.store.lastSwapRoutes(s.id, s.walletId);
     const feeRatios = this.feeRatios(s);
@@ -1456,7 +1528,7 @@ export class BatchScheduler {
       const alone = exclude.has(token) || (stocksWait && this.store.getToken(s.chain, bought)?.assetClass === "stock");
       routes.set(token, { router: alone ? null : router, feeRatio: feeRatios.get(bought) ?? 1, ...this.seenRoute(s, router, last.get(bought)) });
     }
-    return (fees) => (fees && routes.size > 0 ? { needs: legNeeds(fees, legFeePct(s), s.minTradeUsd ?? 0, routes) } : {});
+    return (fees, feePct = legFeePct(s)) => (fees && routes.size > 0 ? { needs: legNeeds(fees, feePct, s.minTradeUsd ?? 0, routes) } : {});
   }
 
   /** What a token's last quote spares its next leg: the send, when that buy was paid to the recipient, and a second approval. */

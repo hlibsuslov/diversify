@@ -145,6 +145,21 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
 }
 
 /**
+ * Buys the money pays for: as many smallest buys as fit and, for "auto", only those worth making (`worth`), or one token when it pays for
+ * a smallest buy and none of those (ADR 0024). Null: the fee or the money isn't known.
+ */
+function buysWithin(forUsd: number | null, smallest: number | null, worth: number | null): number | null {
+  if (!smallest || !forUsd) return null;
+  const within = Math.max(0, Math.floor(forUsd / smallest));
+  return worth && within ? Math.max(1, Math.floor(forUsd / worth)) : within;
+}
+
+const moreTokens = (worth: number | null): string =>
+  worth
+    ? `"auto" counts buys of $${worth.toFixed(4)} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.`
+    : "More money, or a higher fee limit, buys more tokens per batch.";
+
+/**
  * How many of the basket's tokens one batch can buy, and what limits that: the strategy's maxAssetsPerBuy, or the fee limit for
  * the money at hand (the smallest buy is one buy's network fee over maxFeePct), or the basket itself. Advice, not a decision:
  * the setting is the owner's.
@@ -152,7 +167,7 @@ async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promi
 async function allocationOf(app: App, s: StrategyRow, funding: Preflight["funding"]): Promise<NonNullable<Preflight["allocation"]>> {
   const { activeBasket } = await import("../engine/allocator.ts");
   const { buyFee, minBuyUsd } = await import("../engine/fees.ts");
-  const { holdsSmallLegs, planFeePct } = await import("../engine/execution-mode.ts");
+  const { holdsSmallLegs, planFeePct, worthFeePct } = await import("../engine/execution-mode.ts");
   let items = 0;
   try {
     // A run is one lane's: the tokens of that lane's chain (the strategy's own, unless it pays from another lane's wallet).
@@ -171,7 +186,8 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
   const feePct = planFeePct(s);
   const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, feePct);
-  const byFees = smallest && forUsd ? Math.max(0, Math.floor(forUsd / smallest)) : null;
+  const worth = s.maxAssetsPerBuy === "auto" && feeUsd !== null ? minBuyUsd(feeUsd, worthFeePct(s)) : null;
+  const byFees = buysWithin(forUsd, smallest, worth);
   const setting = typeof s.maxAssetsPerBuy === "number" ? s.maxAssetsPerBuy : items;
   const feasible = byFees === null ? null : Math.min(items, byFees);
   const limitedBy: NonNullable<Preflight["allocation"]>["limitedBy"] =
@@ -179,12 +195,12 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const money = forUsd === null ? "the money at hand" : `$${forUsd.toFixed(2)}`;
   const note =
     limitedBy === "setting"
-      ? `maxAssetsPerBuy ${setting} limits each batch to ${setting} of the basket's ${items} tokens; the fee limit would allow ${feasible} with ${money} (smallest buy $${smallest!.toFixed(4)}). Setting it to "auto" lets one batch buy them all; otherwise the others go first in the next batches.`
+      ? `maxAssetsPerBuy ${setting} limits each batch to ${setting} of the basket's ${items} tokens; the fee limit would allow ${feasible} with ${money} (smallest buy $${smallest!.toFixed(4)}). "auto" buys as many as are worth making; otherwise the others go first in the next batches.`
       : limitedBy === "fees"
         ? `The fee limit (${feePct}%) allows ${feasible} of the basket's ${items} tokens with ${money}: the smallest buy is $${smallest!.toFixed(4)}. ${
             holdsSmallLegs(s)
               ? "The tokens whose share is below it are kept in the pot for them and bought once what is kept for each is worth a buy."
-              : "More money, or a higher fee limit, buys more tokens per batch."
+              : moreTokens(worth)
           }`
         : limitedBy === "basket"
           ? `One batch can buy all ${items} tokens of the basket with ${money}.`

@@ -91,6 +91,8 @@ export interface StrategyDraft extends CalendarDraft {
   maxImpactPct: string;
   /** How long a buy the market refused is tried again, minutes. */
   retryMinutes: string;
+  /** How long a batch may wait for a cheaper network fee on Ethereum, hours; 0: it never waits. The switch sets 12. */
+  gasWaitHours: number;
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
@@ -176,6 +178,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   slippagePct: "1",
   maxImpactPct: "3",
   retryMinutes: "30",
+  gasWaitHours: 0,
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
@@ -248,6 +251,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     slippagePct: String(bpsToPct(s.slippageBps)),
     maxImpactPct: String(bpsToPct(s.maxPriceImpactBps)),
     retryMinutes: String(s.retryMinutes),
+    gasWaitHours: s.gasWaitHours ?? 0,
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
@@ -398,6 +402,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     slippageBps: pctToBps(slippage),
     maxPriceImpactBps: pctToBps(impact),
     retryMinutes,
+    gasWaitHours: d.gasWaitHours,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
     onClose: d.onClose,

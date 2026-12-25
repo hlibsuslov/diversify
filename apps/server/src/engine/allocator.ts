@@ -85,6 +85,11 @@ export interface SplitInput {
    * get more, and owedAfter writes down both sides.
    */
   later?: ReadonlySet<string>;
+  /**
+   * "auto" only (ADR 0024): the smallest leg worth making, where a buy's network fee is a quarter of the fee limit, and the same per token.
+   * The legs are counted against it. A batch that can't make one such leg buys one token, at the usual minimum.
+   */
+  worth?: { minLegUsd: number; needs?: ReadonlyMap<string, LegNeed> } | undefined;
 }
 
 /** Sum of what counts as held: the basket's tokens in basket order, then anything held outside the basket. */
@@ -166,6 +171,17 @@ function dropSmall(raw: Scored[], batch: number, min: number, needs: SplitInput[
 }
 
 /**
+ * The legs a batch buys: those that clear the usual minimum, and with `worth` only those worth making (ADR 0024). A batch that would buy
+ * and can't make one leg worth making buys its first leg alone, so nothing waits that bought before.
+ */
+function legsWorth(raw: Scored[], batch: number, min: number, input: SplitInput): Scored[] {
+  const usual = dropSmall(raw, batch, min, input.needs);
+  if (!input.worth || usual.length <= 1) return usual;
+  const worth = dropSmall(raw, batch, Math.max(min, input.worth.minLegUsd), input.worth.needs ?? input.needs);
+  return worth.length > 0 ? worth : usual.slice(0, 1);
+}
+
+/**
  * Splits a batch of `batchUsd` across basket items: (1 − k) by target weight and k to the tokens under target, where
  * k = catchUpBps / 10000. Buy-only: the target value of a token after the buy is w·(H+B) and its deficit is
  * max(0, w·(H+B) − h), with H everything that counts as held, tokens out of the basket included (they have no target
@@ -213,7 +229,7 @@ export function splitBatch(input: SplitInput): Leg[] {
   }
   const hold = input.hold === true;
   if (input.maxLegs !== undefined && !hold) raw = raw.slice(0, Math.max(1, input.maxLegs));
-  if (min !== null && !hold) raw = dropSmall(raw, batch!, min, input.needs);
+  if (min !== null && !hold) raw = legsWorth(raw, batch!, min, input);
   const sum = raw.reduce((s, r) => s + r.score, 0);
   const legs: Leg[] = raw.map((r) => ({
     token: r.token,

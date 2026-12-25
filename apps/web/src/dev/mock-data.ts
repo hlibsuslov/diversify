@@ -1330,6 +1330,7 @@ export function buildStrategies(): Strategy[] {
     slippageBps: 100,
     maxPriceImpactBps: 300,
     retryMinutes: 30,
+    gasWaitHours: 0,
     minLiquidityUsd: null,
     dex: "auto" as const,
     destination: { mode: "hold" as const },
