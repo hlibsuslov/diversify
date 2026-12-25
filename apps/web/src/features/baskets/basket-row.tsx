@@ -162,7 +162,8 @@ export const lineColumns = (long: boolean) => cn(LINE, long ? LINE_SHARE : LINE_
 /** On two lines the weight and the pin span both. */
 const BOTH_LINES = "@max-[559px]/ledger:row-span-2 @max-[559px]/ledger:row-start-1";
 /** On two lines the expander (or, for a row without details, the menu) ends the first one, after the name. */
-const NAME_END = "@max-[559px]/ledger:col-start-1 @max-[559px]/ledger:row-start-1 @max-[559px]/ledger:justify-self-end";
+const NAME_END =
+  "@max-[559px]/ledger:relative @max-[559px]/ledger:z-[1] @max-[559px]/ledger:col-start-1 @max-[559px]/ledger:row-start-1 @max-[559px]/ledger:justify-self-end";
 
 /** What the row holds: the token with its kind, one flag and its fallbacks; the stablecoin share by name; "Choose token" until there is one. */
 function RowAsset({ editor, row, facts, actions }: RowProps & { facts: RowFacts; actions: RowActions }) {
@@ -228,12 +229,15 @@ function RowAsset({ editor, row, facts, actions }: RowProps & { facts: RowFacts;
   );
 }
 
+/** Cut with an ellipsis only when it really doesn't fit: the spare pixel takes a width rounded down by a fraction. */
+const SNUG = "truncate pr-px";
+
 /** The chain as the engine's choice: text, never a control. `nameless`: on two lines a warning keeps the room for its words. */
 function RowChain({ chain, nameless }: { chain: ChainKey; nameless: boolean }) {
   return (
-    <span className="flex min-w-3.5 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @max-[559px]/ledger:shrink-[100] @min-[560px]/ledger:text-[0.8125rem]">
+    <span className="flex min-w-3.5 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @max-[559px]/ledger:shrink-[100000] @min-[560px]/ledger:text-[0.8125rem]">
       <ChainIcon chain={chain} size={14} />
-      <span className={cn("truncate", nameless && "@max-[559px]/ledger:sr-only")}>{chainShortName(chain)}</span>
+      <span className={cn(SNUG, nameless && "@max-[559px]/ledger:sr-only")}>{chainShortName(chain)}</span>
     </span>
   );
 }
@@ -265,7 +269,7 @@ function RowBuy({ facts, onToggle }: { facts: RowFacts; onToggle: () => void }) 
       ) : (
         <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
       )}
-      <span className="truncate">
+      <span className={SNUG}>
         {status.text}
         {status.detail && <span className={cn(status.tone === "ok" && "text-muted-foreground")}> · {status.detail}</span>}
       </span>
@@ -316,6 +320,7 @@ export function BasketRow({ editor, row, i, pos, actions }: RowProps & { pos: nu
             size="icon-xs"
             aria-expanded={open}
             aria-controls={detailsId(i)}
+            data-row-details-of={i}
             aria-label={t("baskets.editor.details", { name })}
             className={cn("text-muted-foreground", NAME_END)}
             onClick={actions.onToggle}

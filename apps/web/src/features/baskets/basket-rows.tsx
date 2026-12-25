@@ -62,10 +62,11 @@ function useRowEscape(root: React.RefObject<HTMLDivElement | null>, close: (i: n
         e.stopPropagation();
         return;
       }
-      const details = at.closest<HTMLElement>("[data-row-details]");
-      if (!details) return;
+      // In the details, or on the expander of a row that is open.
+      const from = at.closest<HTMLElement>("[data-row-details]") ?? at.closest<HTMLElement>("[data-row-details-of][aria-expanded=true]");
+      if (!from) return;
       e.stopPropagation();
-      const i = Number(details.dataset.rowDetails);
+      const i = Number(from.dataset.rowDetails ?? from.dataset.rowDetailsOf);
       onClose.current(i);
       document.getElementById(expanderId(i))?.focus();
     };
