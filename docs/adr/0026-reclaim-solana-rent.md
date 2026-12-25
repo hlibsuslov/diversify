@@ -56,7 +56,8 @@ automatically.
 
 **7. The rent is not a deposit.** It arrives in a transaction the wallet itself signed, and the scan counts nothing in such a
 transaction (`chains/solana/balances.ts`, `extractDeposits`). The execution has no strategy, deposit or credit, so reconciliation's
-identity has no term for it. It is free balance of the wallet, as after the button. History shows "Rent returned" with the amount.
+identity has no term for it. It is free balance of the wallet, as after the button. History shows it as the button's close, "Reclaimed account rent" with
+the amount; its route reads "Rent back: close N empty token accounts".
 
 ## Consequences
 

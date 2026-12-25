@@ -79,7 +79,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on. A message is accepted only on the host
   it names.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
-  mode, the withdrawal route (`/api/withdraw`), the daily limits for sends and for buying by keys, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
+  mode, the withdrawal route (`/api/withdraw`), the daily limits for sends and for buying by keys, closing token accounts and the switch that lets the engine close them by itself (ADR 0026), address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
@@ -150,6 +150,10 @@ can undo each other's work. A key without bounds reaches all of it, as before.
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy
   signed but not yet sent is parked. Transactions already sent are tracked to completion; forwards and withdrawals
   go on, except those an API key started: they wait unsigned until the owner turns the stop off.
+- The engine's own close of empty Solana token accounts (ADR 0026) is one more owner switch, off by default and refused to every API key.
+  It is queued only in live mode with the vault unlocked, waits out the kill switch (the owner's own close goes on), and `assertLiveAllowed`
+  refuses it once the switch is off, also in the last look before the key is used. It can only close the wallet's own empty accounts with
+  the rent returned to the wallet (`assertSafeCloseAccountsTx`); a deposit that lands first makes the token program refuse the whole close.
 
 ### Limits (`engine/limits.ts`, `engine/executor.ts`, `engine/scheduler.ts`)
 

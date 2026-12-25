@@ -322,6 +322,12 @@ One setting, `DIVERSIFY_RECLAIM_RENT`, off by default like ADR 0015's.
 - Files: `chains/solana/driver.ts`, `chains/solana/swap-guard.ts`, `engine/token-accounts.ts`, `engine/scheduler.ts`,
   `engine/executor.ts`, the panel's token-accounts view.
 
+**Built (2026-12-25), narrower: [ADR 0026](../adr/0026-reclaim-solana-rent.md).** The setting is the owner's switch in the panel
+(`settings.reclaimRent`, off by default), not an environment variable. The engine closes, through the existing `close_accounts` path,
+only accounts nothing will need soon: `tokensInUse`'s strategy rule is **kept**, and payment coins, deposited tokens and tokens traded
+in the last 7 days stay too. At most one transaction of 20 accounts a day per wallet, rent at least 20 times the fee. Not built: the
+close inside the forward (with the strategy rule waived and the float in `fitRent`), and `WithdrawExcessLamports`.
+
 ### P6. Rent constants and texts
 
 `SPEND_RENT_ALLOWANCE_LAMPORTS` becomes `2 × rentOf(179) + 100,000`, read at use. Texts show the node's figure or say "a refundable
