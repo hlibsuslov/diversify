@@ -61,7 +61,7 @@ export function placementText(p: PlacementT): string {
     `Recommendation: ${untrusted(p.reason, 300)}`,
     ...(p.session ? [`US stock market now: ${p.session}.`] : []),
     ...p.options.map((o) => {
-      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
+      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? (o.ownerPicked ? "passes every rule, but the engine never chooses this issuer: only the owner may pick it" : "passes every rule") : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
       const failed = o.checks.filter((c) => c.ok !== true).map((c) => `    ${c.ok === false ? "fails" : "unknown"} ${c.code}: ${untrusted(c.text, 160)}`);
       return [head, ...comparisonText(o), ...failed].join("\n");
     }),

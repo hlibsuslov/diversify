@@ -9,7 +9,7 @@ export const CATALOG_SOURCE_NAME: Record<CatalogSource, string> = {
   xstocks: "xStocks",
   ondo: "Ondo",
   bstocks: "bStocks",
-  backpack: "Backpack Securities",
+  backpack: "Backpack",
   funds: "Nasdaq Trader",
 };
 

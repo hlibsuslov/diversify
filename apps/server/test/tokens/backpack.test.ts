@@ -236,7 +236,7 @@ describe("in the catalog", () => {
       stock: { provider: "backpack", ticker: "TSLA", halted: false, multiplier: 1 },
     });
     expect(isTrustedIssuer(at(TSLA)!)).toBe(false);
-    expect(catalog.sources().find((s) => s.id === "backpack")).toMatchObject({ label: "Backpack Securities", state: "healthy", consecutiveFailures: 0 });
+    expect(catalog.sources().find((s) => s.id === "backpack")).toMatchObject({ label: "Backpack", state: "healthy", consecutiveFailures: 0 });
     // Its controls keep their full weight: a freeze and a permanent delegate are dangers, as for any issuer nobody vouched for.
     const flags = [
       { code: "freeze_authority", severity: "danger" as const, message: "" },

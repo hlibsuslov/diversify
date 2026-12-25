@@ -44,6 +44,9 @@ The placement rules (`packages/shared/src/placement.ts`, `rankPlacements`) decid
 5. **Cost within limits**: impact and venue fees at most `maxOneWayCostPct`; the network fee within the strategy's `maxFeePct`.
 6. **The money can reach the chain** within the bridge fee limit.
 
+A token of an issuer the owner picks by name (Backpack Securities, ADR 0027) passes or fails the same rules and is never
+recommended: the owner adds it by hand.
+
 Among tokens that pass every rule the cheapest expected buy wins: impact + network fee + moving the money there. A buy's cost
 is the larger of half the quoted round trip and the buy's own impact. An option with missing data is measured (looking queues
 the measurement; placement queues only its two best options that break no rule), then ranked; it is never recommended on a

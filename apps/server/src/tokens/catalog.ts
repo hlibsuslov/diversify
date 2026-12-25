@@ -760,9 +760,9 @@ export class TokenCatalog {
     const current = this.store.getToken(token.chain, token.address)?.stock;
     if (current && current.halted !== mint.paused) {
       this.store.setTokenStock(token.chain, token.address, { ...current, halted: mint.paused });
-      this.bus.log(mint.paused ? "warn" : "info", "tokens.stocks", `${token.symbol} on ${CHAINS[token.chain].name}: its issuer ${mint.paused ? "paused" : "resumed"} transfers`, {
-        address: token.address,
-      });
+      const chain = CHAINS[token.chain].name;
+      if (mint.paused) this.bus.log("warn", "tokens.stocks", `${token.symbol} on ${chain}: its issuer paused transfers, buys wait`, { address: token.address });
+      else this.bus.log("info", "tokens.stocks", `${token.symbol} on ${chain}: its issuer resumed transfers`, { address: token.address });
     }
     return mint.paused;
   }
