@@ -83,7 +83,7 @@ export interface ReferenceProvider {
   fetch(token: Token): Promise<RawQuote | null>;
 }
 
-/** The xStocks symbol whose price stands for this token's share: its own (xStocks) or `${ticker}x` (Ondo, bStocks). */
+/** The xStocks symbol whose price stands for this token's share: its own (xStocks) or `${ticker}x` (Ondo, bStocks, Backpack). */
 function issuerSymbol(token: Token): string | null {
   const stock = token.stock;
   if (!stock) return null;

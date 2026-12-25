@@ -167,7 +167,7 @@ export const AssetRepresentationGroup = z.object({
 export type AssetRepresentationGroup = z.infer<typeof AssetRepresentationGroup>;
 
 /**
- * For each tokenized stock of a basket, the other tokens of the same share on the same chain (another issuer: xStocks, Ondo, bStocks)
+ * For each tokenized stock of a basket, the other tokens of the same share on the same chain (another issuer: xStocks, Ondo, bStocks, Backpack)
  * that are not listed for the item yet: what may be added as its fallbacks (BasketItem.alternatives). The strategy buys the first
  * listed token that is not set aside, so a fallback only buys while the item's own token can't. Read from the catalog, no quotes.
  */

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** The lists the asset catalog is built from, each with how often it is read. */
-export const CatalogSource = z.enum(["coingecko", "xstocks", "ondo", "bstocks", "funds"]);
+export const CatalogSource = z.enum(["coingecko", "xstocks", "ondo", "bstocks", "backpack", "funds"]);
 export type CatalogSource = z.infer<typeof CatalogSource>;
 
 export const CATALOG_SOURCE_NAME: Record<CatalogSource, string> = {
@@ -9,6 +9,7 @@ export const CATALOG_SOURCE_NAME: Record<CatalogSource, string> = {
   xstocks: "xStocks",
   ondo: "Ondo",
   bstocks: "bStocks",
+  backpack: "Backpack Securities",
   funds: "Nasdaq Trader",
 };
 

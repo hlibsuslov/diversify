@@ -1,7 +1,7 @@
 import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { AssetHoldDetail, SeenFee, StrategyRow } from "../db/store.ts";
-import type { TokenCatalog } from "../tokens/catalog.ts";
+import { mintSaysHalt, type TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
 import type { PricingCheck } from "../tokens/pricing-check.ts";
@@ -204,7 +204,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   let reference: ReferenceRecord | undefined;
   if (i.token?.assetClass === "stock") {
     const stock = i.token.stock;
-    if (stock?.halted) {
+    // A halt the mint itself carries is read now, before anything is signed; any other is the issuer's list's, as stored.
+    if (stock?.halted || (stock && mintSaysHalt(i.chain, stock.provider) && (await deps.catalog.issuerHalt(i.token)))) {
       const reason = `${stock.ticker}: the issuer halted trading`;
       return refuse("halted", reason, { scope: "asset", code: "halted", class: "market" }, reason, undefined, { check: "issuer_halt" });
     }

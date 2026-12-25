@@ -9,6 +9,7 @@ import {
   normalizeHeld,
   pinnedTokenKeys,
   searchText,
+  OWNER_PICKED_STOCK_PROVIDERS,
   TRUSTED_RANK_MAX,
   TRUSTED_STOCK_PROVIDERS,
   TrustTier,
@@ -27,12 +28,13 @@ const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 
 /**
  * The trusted universe (TokenQuery.trusted): rank within TRUSTED_RANK_MAX, or a stock from a trusted issuer that is not halted.
- * Never NULL, so `NOT` of it is exactly everything else (TokenQuery.untrusted).
+ * A token of an issuer the owner picks by name (OWNER_PICKED_STOCK_PROVIDERS) is never in it, whatever CoinGecko ranks it: SpaceX by
+ * Backpack was 802nd on 2026-12-25. Never NULL, so `NOT` of it is exactly everything else (TokenQuery.untrusted).
  */
 export function trustedCondition(): SqlPart {
   return {
-    sql: `COALESCE(mcap_rank <= ? OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN (${marks(TRUSTED_STOCK_PROVIDERS.length)}) AND COALESCE(json_extract(stock, '$.halted'), 0) = 0), 0)`,
-    args: [TRUSTED_RANK_MAX, ...TRUSTED_STOCK_PROVIDERS],
+    sql: `COALESCE((mcap_rank <= ? AND COALESCE(json_extract(stock, '$.provider'), '') NOT IN (${marks(OWNER_PICKED_STOCK_PROVIDERS.length)})) OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN (${marks(TRUSTED_STOCK_PROVIDERS.length)}) AND COALESCE(json_extract(stock, '$.halted'), 0) = 0), 0)`,
+    args: [TRUSTED_RANK_MAX, ...OWNER_PICKED_STOCK_PROVIDERS, ...TRUSTED_STOCK_PROVIDERS],
   };
 }
 
