@@ -247,9 +247,14 @@ export class TokenCatalog {
     });
     // A read that failed says nothing about what was refused before.
     if (read && this.tries.tell("backpack:refused", refused.length > 0 ? refused.join() : null))
-      this.bus.log("warn", "tokens.stocks", `${refused.length} contracts CoinGecko lists as Backpack Securities' are not taken: ${refused.slice(0, 10).join("; ")}`, {
-        refused,
-      });
+      this.bus.log(
+        "warn",
+        "tokens.stocks",
+        `${refused.length} contracts CoinGecko lists as Backpack Securities' are not taken: ${refused.slice(0, 10).join("; ")}`,
+        {
+          refused,
+        },
+      );
     return seeds;
   }
 
@@ -516,9 +521,14 @@ export class TokenCatalog {
     );
     const at = new Date().toISOString();
     if (whole.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, { ...this.stocksSynced(), ...Object.fromEntries(whole.map((s) => [s, at])) });
-    this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks, ${bp.length} Backpack`, {
-      added,
-    });
+    this.bus.log(
+      "info",
+      "tokens.stocks",
+      `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks, ${bp.length} Backpack`,
+      {
+        added,
+      },
+    );
     return added;
   }
 

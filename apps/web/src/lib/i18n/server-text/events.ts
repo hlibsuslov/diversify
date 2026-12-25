@@ -774,11 +774,7 @@ export const EVENTS: ServerTextTable = [
   ["another key controls it", "ним керує сторонній ключ", "a key that is not the issuer's controls it"],
   ["not a US ticker", "це не тикер американської біржі", "not a US ticker"],
   ["the mint calls itself {symbol}", "сам токен називає себе {symbol}", "the token calls itself {symbol}"],
-  [
-    "the mints could not be read on Solana: {why:say}",
-    "не вдалося прочитати токени в мережі Solana: {why}",
-    "the tokens could not be read on Solana: {why}",
-  ],
+  ["the mints could not be read on Solana: {why:say}", "не вдалося прочитати токени в мережі Solana: {why}", "the tokens could not be read on Solana: {why}"],
   ["coingecko-list: only {n:num} coins", "список CoinGecko неповний: монет лише {n}", "CoinGecko's list is cut: only {n} coins"],
   [
     "{symbol} on {chain}: its issuer paused transfers, buys wait",

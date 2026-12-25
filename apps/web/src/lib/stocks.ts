@@ -1,4 +1,4 @@
-import { sharesPerToken, type StockInfo, type Token } from "@diversify/shared";
+import { compareIssuerTokens, OWNER_PICKED_STOCK_PROVIDERS, sharesPerToken, type ChainKey, type StockInfo, type Token } from "@diversify/shared";
 
 export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks", backpack: "Backpack" };
 
@@ -34,4 +34,21 @@ export function stockPremiumPct(token: Pick<Token, "chain" | "stock" | "market">
   const price = token.market?.priceUsd;
   if (!shares || !price) return null;
   return premiumPct(price / shares, token.stock?.referencePriceUsd);
+}
+
+/**
+ * The same share from other issuers on the basket's chain, not listed yet: at most two, in the server's fallback order (compareIssuerTokens).
+ * Never an issuer the owner picks (ADR 0027): its token is added through the token picker, by the owner's own search.
+ */
+export function fallbackOptions<R extends Parameters<typeof compareIssuerTokens>[0] & { chain: string; address: string; provider: string; halted: boolean }>(
+  representations: readonly R[],
+  chain: ChainKey,
+  listed: readonly string[],
+): R[] {
+  const taken = new Set(listed.map((a) => a.toLowerCase()));
+  const ownerPicked = (provider: string) => (OWNER_PICKED_STOCK_PROVIDERS as readonly string[]).includes(provider);
+  return representations
+    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()) && !ownerPicked(r.provider))
+    .sort(compareIssuerTokens)
+    .slice(0, 2);
 }

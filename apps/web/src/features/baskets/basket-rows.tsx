@@ -1,6 +1,14 @@
 import type { ReactNode } from "react";
 import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { CHAINS, compareIssuerTokens, MAX_ALTERNATIVES, OWNER_PICKED_STOCK_PROVIDERS, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
+import {
+  CHAINS,
+  compareIssuerTokens,
+  MAX_ALTERNATIVES,
+  OWNER_PICKED_STOCK_PROVIDERS,
+  type ChainKey,
+  type LiquidityAdvice,
+  type Token,
+} from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,7 +30,7 @@ import { MAINNET_KEYS } from "@/lib/chains";
 import { ContractCheckItems } from "@/components/common/contract-check";
 import { normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { PROVIDER_NAME } from "@/lib/stocks";
+import { fallbackOptions, PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable } from "@/lib/token-check";
 import { useRepresentations } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
@@ -192,19 +200,11 @@ export function Alternatives({
   );
 }
 
-/** The same share from other issuers on the basket's chain, not listed yet: at most two, in the server's fallback order (compareIssuerTokens). */
-/** An issuer the engine never offers by itself (ADR 0027): its token is added through the token picker, by the owner's own search. */
-const ownerPicked = (provider: string) => (OWNER_PICKED_STOCK_PROVIDERS as readonly string[]).includes(provider);
-
 function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
   const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
   const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
   if (!ticker || full) return [];
-  const taken = new Set(listed.map((a) => a.toLowerCase()));
-  return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
-    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()) && !ownerPicked(r.provider))
-    .sort(compareIssuerTokens)
-    .slice(0, 2);
+  return fallbackOptions(groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [], chain, listed);
 }
 
 /**

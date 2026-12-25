@@ -138,6 +138,14 @@ export interface QuoteCheckInput {
  * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), the
  * pool's liquidity, and an on-chain quote against our own prices. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
  */
+/** Why a share can't be bought now. A halt the mint itself carries is read here, before anything is signed; any other is the issuer's list's, as stored. */
+async function haltedNow(catalog: TokenCatalog, token: Token): Promise<string | null> {
+  const stock = token.stock;
+  if (!stock) return null;
+  const halted = stock.halted || (mintSaysHalt(token.chain, stock.provider) && (await catalog.issuerHalt(token)));
+  return halted ? `${stock.ticker}: the issuer halted trading` : null;
+}
+
 export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
   const { quote } = i;
   if (quote.expectedOut <= 0n) {
@@ -204,9 +212,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   let reference: ReferenceRecord | undefined;
   if (i.token?.assetClass === "stock") {
     const stock = i.token.stock;
-    // A halt the mint itself carries is read now, before anything is signed; any other is the issuer's list's, as stored.
-    if (stock?.halted || (stock && mintSaysHalt(i.chain, stock.provider) && (await deps.catalog.issuerHalt(i.token)))) {
-      const reason = `${stock.ticker}: the issuer halted trading`;
+    const reason = await haltedNow(deps.catalog, i.token);
+    if (reason) {
       return refuse("halted", reason, { scope: "asset", code: "halted", class: "market" }, reason, undefined, { check: "issuer_halt" });
     }
     const strategy = i.strategy;

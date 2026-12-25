@@ -84,6 +84,11 @@ describe("state", () => {
 });
 
 describe("note", () => {
+  it("says an issuer the engine never chooses", () => {
+    expect(noteText(option({ ownerPicked: true }), t)).toBe("Not vetted: your pick only");
+    expect(noteText(option({}), t)).toBeNull();
+  });
+
   it("says a premium past the noise and a venue that is off, else nothing", () => {
     expect(noteText(option({ premiumPct: 0.1 }), t)).toBeNull();
     expect(noteText(option({ unlisted: true }), t)).toBe("Not on the issuer's list any more");

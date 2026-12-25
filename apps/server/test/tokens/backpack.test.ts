@@ -48,7 +48,9 @@ const controls = (accounts: Record<string, Account>, mints: readonly string[]): 
   );
 /** TSLA's mint as the chain has it, with something changed. */
 function mintLike(change: (info: Record<string, unknown>, ext: Map<string, Record<string, unknown>>) => void, owner = TOKEN_2022): Account {
-  const data = structuredClone(MINTS[TSLA]!.data) as { parsed: { info: Record<string, unknown> & { extensions: { extension: string; state: Record<string, unknown> }[] } } };
+  const data = structuredClone(MINTS[TSLA]!.data) as {
+    parsed: { info: Record<string, unknown> & { extensions: { extension: string; state: Record<string, unknown> }[] } };
+  };
   change(data.parsed.info, new Map(data.parsed.info.extensions.map((e) => [e.extension, e.state])));
   return { owner, data };
 }
@@ -58,7 +60,12 @@ const listed = (symbol: string, address: string, id = `${symbol.toLowerCase()}-b
   name: `${symbol} (Backpack Securities)`,
   address,
 });
-const coin = (symbol: string, address: string, id = `${symbol}-backpack-securities`) => ({ id, symbol, name: `${symbol} (Backpack Securities)`, platforms: { solana: address } });
+const coin = (symbol: string, address: string, id = `${symbol}-backpack-securities`) => ({
+  id,
+  symbol,
+  name: `${symbol} (Backpack Securities)`,
+  platforms: { solana: address },
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -71,7 +78,12 @@ describe("which mints are Backpack's", () => {
     const contracts = listedContracts(COINS, "solana", BACKPACK_COINGECKO_ID);
     expect(contracts).toHaveLength(78);
     expect(contracts.map((c) => c.coingeckoId)).not.toContain("backpack");
-    expect(contracts.find((c) => c.address === TSLA)).toEqual({ coingeckoId: "tesla-backpack-securities", symbol: "tsla", name: "Tesla (Backpack Securities)", address: TSLA });
+    expect(contracts.find((c) => c.address === TSLA)).toEqual({
+      coingeckoId: "tesla-backpack-securities",
+      symbol: "tsla",
+      name: "Tesla (Backpack Securities)",
+      address: TSLA,
+    });
   });
 
   it("the five mints read on chain that day are stocks: six decimals, the bare ticker, the mint's multiplier as shares", () => {
@@ -133,7 +145,10 @@ describe("which mints are Backpack's", () => {
   });
 
   it("a ticker that is not a US one is refused", () => {
-    const { seeds, refused } = backpackSeeds([listed("00700", FAKE)], controls({ [FAKE]: mintLike((_, ext) => (ext.get("tokenMetadata")!.symbol = "00700")) }, [FAKE]));
+    const { seeds, refused } = backpackSeeds(
+      [listed("00700", FAKE)],
+      controls({ [FAKE]: mintLike((_, ext) => (ext.get("tokenMetadata")!.symbol = "00700")) }, [FAKE]),
+    );
     expect([seeds, refused.length]).toEqual([[], 1]);
   });
 
@@ -223,7 +238,10 @@ describe("in the catalog", () => {
   const prices = { limitValueUsd: async () => null, lastValueUsd: async () => null, inConflict: () => false } as never;
   /** The executor's checks of a $10 buy, as it runs them between the quote and the signature. */
   const check = (mint: string, out: bigint, maxPremiumPct: number | null = 2) =>
-    checkQuote({ prices, catalog }, { chain: "solana", quote: quote(mint, out), usdIn: 10, token: at(mint)!, strategy: null, maxImpactBps: 300, minLiquidityUsd: null, maxPremiumPct });
+    checkQuote(
+      { prices, catalog },
+      { chain: "solana", quote: quote(mint, out), usdIn: 10, token: at(mint)!, strategy: null, maxImpactBps: 300, minLiquidityUsd: null, maxPremiumPct },
+    );
 
   it("the five become stocks of an issuer that is listed and not trusted", async () => {
     expect(await sync()).toBe(5);
@@ -258,7 +276,17 @@ describe("in the catalog", () => {
 
   it("Jupiter's tag lists nothing: a verified mint tagged backpack, under the issuer's key, stays what it was", async () => {
     accounts[TAGGED] = mintLike((_, ext) => (ext.get("tokenMetadata")!.symbol = "NFLX"));
-    store.upsertTokenSeed({ chain: "solana", address: TAGGED, symbol: "NFLX", name: "Netflix - Backpack Securities", decimals: 6, logoUrl: null, source: "jupiter", verified: true, tags: ["verified", "backpack"] });
+    store.upsertTokenSeed({
+      chain: "solana",
+      address: TAGGED,
+      symbol: "NFLX",
+      name: "Netflix - Backpack Securities",
+      decimals: 6,
+      logoUrl: null,
+      source: "jupiter",
+      verified: true,
+      tags: ["verified", "backpack"],
+    });
     const before = at(TAGGED);
     await sync();
     expect(at(TAGGED)).toEqual(before);
@@ -270,8 +298,26 @@ describe("in the catalog", () => {
     // TSLAx is xStocks' token: a list that names its address as Backpack's changes nothing about it.
     const TSLAX = "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB";
     accounts[TSLAX] = mintLike((_, ext) => (ext.get("tokenMetadata")!.symbol = "AMZN"));
-    store.upsertTokenSeed({ chain: "solana", address: TSLAX, symbol: "TSLAx", name: "Tesla xStock", decimals: 8, logoUrl: null, source: "xstocks", verified: true, tags: [] });
-    store.setTokenStock("solana", TSLAX, { provider: "xstocks", ticker: "TSLA", isin: null, halted: false, multiplier: 1, referencePriceUsd: null, referenceAt: null });
+    store.upsertTokenSeed({
+      chain: "solana",
+      address: TSLAX,
+      symbol: "TSLAx",
+      name: "Tesla xStock",
+      decimals: 8,
+      logoUrl: null,
+      source: "xstocks",
+      verified: true,
+      tags: [],
+    });
+    store.setTokenStock("solana", TSLAX, {
+      provider: "xstocks",
+      ticker: "TSLA",
+      isin: null,
+      halted: false,
+      multiplier: 1,
+      referencePriceUsd: null,
+      referenceAt: null,
+    });
     const xstock = at(TSLAX);
     coins = [...coins!, coin("nvda", FAKE, "nvidia-backpack-securities"), coin("amzn", TSLAX, "amazon-backpack-securities")];
     await sync();
@@ -386,6 +432,11 @@ describe("in the catalog", () => {
     await sync();
     sharePrice = {}; // xStocks has no CYPHx, and Pyth has no key here
     expect(await check(CYPH, 7_426_841n)).toMatchObject({ ok: false, code: "no_reference_price", check: "reference_price" });
-    expect(catalog.references.status().filter((s) => s.configured).map((s) => s.id)).toEqual(["xstocks"]);
+    expect(
+      catalog.references
+        .status()
+        .filter((s) => s.configured)
+        .map((s) => s.id),
+    ).toEqual(["xstocks"]);
   });
 });
