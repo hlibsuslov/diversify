@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MAX_GAS_WAIT_HOURS } from "@diversify/shared";
 import type { ChainRegistry } from "../src/chains/registry.ts";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
@@ -13,7 +14,6 @@ import {
   gasStanding,
   gasWait,
   MAX_GAS_SAMPLES,
-  MAX_GAS_WAIT_HOURS,
   recordBaseFees,
   withSample,
 } from "../src/engine/gas-history.ts";

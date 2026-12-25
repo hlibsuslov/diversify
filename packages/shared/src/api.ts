@@ -628,6 +628,9 @@ export const MAX_ALTERNATIVES = 5;
  */
 export const MAX_BASKET_ITEMS = 60;
 
+/** The longest a batch may wait for a cheaper network fee, hours, whatever a strategy asks for (ADR 0025; the wait itself: engine/gas-history.ts). */
+export const MAX_GAS_WAIT_HOURS = 12;
+
 export const BasketItem = z.object({
   token: z.union([z.literal("cash"), z.string().min(20, "must be the token's address, not its symbol")]),
   weightBps: z.number().int().min(1).max(10_000),
@@ -811,6 +814,12 @@ export const StrategyInput = z.object({
    * limits, before its money returns to the pot, minutes. Left out: 30 for a new strategy, an edit keeps the strategy's.
    */
   retryMinutes: z.number().int().min(5).max(360).optional(),
+  /**
+   * How long a batch that is due may wait for a cheaper network fee on a chain where gas is costly (Ethereum), hours: it is bought once
+   * the base fee is at or under the median of the last 7 days, and when the hours are up whatever the fee (ADR 0025). 0: never waits.
+   * Left out: 0 for a new strategy, an edit keeps the strategy's. Only a batch on its own schedule waits, and no limit changes.
+   */
+  gasWaitHours: z.number().int().min(0).max(MAX_GAS_WAIT_HOURS).optional(),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -986,6 +995,8 @@ export const Strategy = StrategyInput.extend({
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
   retryMinutes: z.number().int().min(5).max(360).default(30),
+  /** Always set: 0 for a strategy saved before the setting existed. */
+  gasWaitHours: z.number().int().min(0).max(MAX_GAS_WAIT_HOURS).default(0),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */

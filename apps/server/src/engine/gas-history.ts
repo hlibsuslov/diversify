@@ -6,7 +6,7 @@
  * against 0.08 gwei over 7 days, 0.28 against 0.08 over 14; block headers to 2026-12-24, publicnode RPC, 1008 samples), and a
  * small batch buys fewer tokens at the higher fee.
  */
-import { CHAINS, ChainKey, type StrategyReadiness } from "@diversify/shared";
+import { CHAINS, ChainKey, MAX_GAS_WAIT_HOURS, type StrategyReadiness } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 
@@ -86,9 +86,6 @@ export function gasStanding(samples: GasSample[], nowS: number): GasStanding | n
     dearHoursRatio: ratio >= DEAR_RATIO ? ratio : null,
   };
 }
-
-/** The longest a batch is held for a cheaper fee, hours, whatever a strategy asks for (ADR 0025). */
-export const MAX_GAS_WAIT_HOURS = 12;
 
 export interface GasWait {
   /** When the batch is bought at the latest, epoch ms. */

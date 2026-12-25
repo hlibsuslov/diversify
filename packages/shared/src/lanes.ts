@@ -73,7 +73,7 @@ export type LaneTransfer = z.infer<typeof LaneTransfer>;
  * `stopped` (emergency stop), `paused` (the strategy isn't active), `cap` and `inTransitCap` (the owner's transfer limits), `approval`,
  * `declined` ("Not now"), `locked` (the vault), `provider` (no quote, or one that wasn't safe to use), `paper` (real money while live
  * trading is off), `wallet` (a lane wallet is off or can't sign), `ready` (moves in the next round). A lane's pot uses `size` (below its
- * smallest buy or minimum batch), `nextBuy`, `paused`, `locked`, `wallet`, `market` (the session is closed) and `cooldown`.
+ * smallest buy or minimum batch), `nextBuy`, `paused`, `locked`, `wallet`, `market` (the session is closed), `cooldown` and `gas` (a cheaper network fee is waited for until `at`, ADR 0025).
  * `other`: only `reason` says it.
  */
 export const WaitCode = z.enum([
@@ -96,6 +96,7 @@ export const WaitCode = z.enum([
   "ready",
   "market",
   "cooldown",
+  "gas",
   "other",
 ]);
 export type WaitCode = z.infer<typeof WaitCode>;

@@ -46,7 +46,7 @@ import {
 } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers, sameAddress } from "./delivery.ts";
-import { stockLegWaits, utcMinute } from "./market-hours.ts";
+import { isUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
@@ -68,7 +68,8 @@ import {
 import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { type CoinBudget, coinInFlight, feeReserve, legsCoinPaysFor } from "./fee-coin.ts";
-import { recordBaseFees } from "./gas-history.ts";
+import { gasWaitReason, recordBaseFees } from "./gas-history.ts";
+import { gasHold } from "./gas-wait.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -460,6 +461,12 @@ export class BatchScheduler {
         this.wait(s, plan);
         continue;
       }
+      // On its own schedule only: a run the owner or a key asks for buys now.
+      const dear = force === false && !group.simulated ? this.gasHeld(s, plan) : null;
+      if (dear) {
+        this.wait(s, dear);
+        continue;
+      }
       // A batch of kept money alone brings no refill with it, so a wallet that can't pay its fees would refuse every buy and plan it again
       // after the pause for as long as the coin is missing (seen 2026-12: 37 refused buys of one token). It waits instead.
       const noGas = force === false && !group.simulated && plan.credits.length === 0 ? await read(() => this.outOfGas(s)) : null;
@@ -478,6 +485,24 @@ export class BatchScheduler {
       this.wait(s, null);
     }
     return created;
+  }
+
+  /** Why a batch that is ready waits for a cheaper network fee, with the time it is bought at the latest (ADR 0025); null: it is bought now. */
+  private gasHeld(s: StrategyRow, plan: BatchPlan): string | null {
+    const bought = [...plan.legs.map((l) => l.token).filter((t) => !plan.held.includes(t)), ...plan.reserved.keys()];
+    const stocks = bought.some((t) => this.store.getToken(s.chain, plan.substitutes?.get(t) ?? t)?.assetClass === "stock");
+    // A policy with no hours of its own still buys stocks best while the market is open: the wait ends before it closes either way.
+    const open = (at: Date) => {
+      const window = stockWindow(s.pricingPolicy, at, { extendedSource: this.catalog.references.hasExtendedSource() });
+      return window.nextCheckAt === null && (window.effective === "STRICT_MARKET_HOURS" || window.effective === "EXTENDED_HOURS" || isUsMarketOpen(at));
+    };
+    const last = s.lane ? this.store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : this.store.lastBatchAt(s.id);
+    const wait = gasHold({ store: this.store, chains: this.chains }, s, laneKey(s), {
+      lastBatchAt: last ? Date.parse(last) : null,
+      stocksOpen: stocks ? open : null,
+    });
+    if (!wait) return null;
+    return this.because(s, gasWaitReason(s.chain, wait), "gas", { haveUsd: plan.totalUsd, at: new Date(wait.until).toISOString() });
   }
 
   /** The executor's own floor for paying fees (clampToBalance), in its words, asked before a batch is planned; null: the wallet can pay. */

@@ -67,7 +67,7 @@
     "apps/server/src/api/routes-replan.ts computePlanState": 29,
     "apps/server/src/api/routes-runs.ts allocationOf": 31,
     "apps/server/src/api/routes-runs.ts batch": 36,
-    "apps/server/src/api/routes-strategies.ts r.put(\"/api/strategies/:id\", { schema: { params: IdParam, body: StrategyInput, r": 43,
+    "apps/server/src/api/routes-strategies.ts r.put(\"/api/strategies/:id\", { schema: { params: IdParam, body: StrategyInput, r": 41,
     "apps/server/src/api/routes-token-accounts.ts (req) => {": 26,
     "apps/server/src/api/routes-trading.ts created": 74,
     "apps/server/src/api/routes-transfer-requests.ts checkTransfer": 29,
