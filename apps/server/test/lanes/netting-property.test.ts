@@ -4,7 +4,7 @@ import { netDebts, type PegReader } from "../../src/engine/lane-netting.ts";
 import { booksOf, directWorld, type DirectWorld } from "./direct-rig.ts";
 import { stable } from "./rig.ts";
 
-// ADR 0023 as properties: whatever debts, lanes, coins and decimals, netting keeps every unit where it was and never adds a debt.
+// ADR 0028 as properties: whatever debts, lanes, coins and decimals, netting keeps every unit where it was and never adds a debt.
 
 /** A linear congruential generator: the same books on every run. */
 function rng(seed: number) {

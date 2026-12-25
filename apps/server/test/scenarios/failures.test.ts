@@ -171,7 +171,7 @@ describe("deposits while transfers are under way", () => {
     await w.check();
     expect(transfers().map((op) => `${op.sourceChain}>${op.destChain} $${op.usdValue}`)).toEqual([
       // BNB Smart Chain owed Solana $50 in USDT and Ethereum $20; Solana owed BNB Smart Chain $12 and Ethereum $8 in USDC. Solana keeps
-      // its $20 (ADR 0023): $12 against what BNB Smart Chain owed it, and its $8 for Ethereum is BNB Smart Chain's to send instead.
+      // its $20 (ADR 0028): $12 against what BNB Smart Chain owed it, and its $8 for Ethereum is BNB Smart Chain's to send instead.
       "bsc>solana $30",
       "bsc>ethereum $28",
       "bsc>solana $50",

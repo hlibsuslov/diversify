@@ -2,7 +2,7 @@ import type { ChainKey } from "./chains.ts";
 import type { StableCoin } from "./lanes.ts";
 
 /**
- * Which debts between a strategy's lanes cancel in the books (ADR 0023). Pure: the server reads the debts and the prices, applies one
+ * Which debts between a strategy's lanes cancel in the books (ADR 0028). Pure: the server reads the debts and the prices, applies one
  * step at a time in a database transaction (`engine/lane-netting.ts`) and asks again.
  *
  * A step takes two debts that meet in a lane: `passes` is owed to it, `keeps` is what it owes on. The lane keeps its own money, up to
@@ -38,7 +38,7 @@ export interface PegPrice {
 /**
  * How far from $1, and from each other, USDT and USDC may be for one to cancel the other at face value, percent. Just above what the
  * price source wanders on a quiet day: six readings of the two coins on Ethereum, BNB Smart Chain and Solana lay between $0.9985 and
- * $1.0004, 0.19% apart at most (DexScreener `tokens/v1`, 2026-12-25). Half the default bridge fee limit. ADR 0023.
+ * $1.0004, 0.19% apart at most (DexScreener `tokens/v1`, 2026-12-25). Half the default bridge fee limit. ADR 0028.
  */
 export const PEG_BAND_PCT = 0.25;
 /** The oldest price the band is judged on: the age every limit that rests on a price allows (`engine/prices.ts`). */

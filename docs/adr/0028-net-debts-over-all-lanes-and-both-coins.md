@@ -1,4 +1,4 @@
-# ADR 0023: debts between lanes are netted over all lanes, and USDT against USDC while both hold their peg
+# ADR 0028: debts between lanes are netted over all lanes, and USDT against USDC while both hold their peg
 
 - Status: accepted. The owner left the decision to the orchestrating agent on 2026-12-25 ("decide yourself"), which took it
 - Date: 2026-12-25

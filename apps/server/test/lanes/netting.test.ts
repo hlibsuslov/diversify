@@ -244,7 +244,7 @@ describe("the funder's round", () => {
   });
 });
 
-// ---- ADR 0023: over all lanes, and USDT against USDC inside the peg band
+// ---- ADR 0028: over all lanes, and USDT against USDC inside the peg band
 
 type Lane = "sol" | "bnb" | "eth";
 const CHAIN: Record<Lane, ChainKey> = { sol: "solana", bnb: "bsc", eth: "ethereum" };

@@ -492,7 +492,7 @@ export class LaneFunder {
   }
 
   /**
-   * USDT cancels USDC only while both hold their peg (ADR 0023): the prices of the coins that could are read like the deposits'
+   * USDT cancels USDC only while both hold their peg (ADR 0028): the prices of the coins that could are read like the deposits'
    * values, before the books are touched. Returns whether it waited for any, so the books are read again. A price that can't be
    * read stays unknown for this round, and unknown nets nothing.
    */

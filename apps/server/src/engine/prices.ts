@@ -36,7 +36,7 @@ export class PriceService {
   }
 
   /**
-   * What a stablecoin trades at, with the time it was read: not the $1 every sum counts it as, but whether it holds it (ADR 0023). The
+   * What a stablecoin trades at, with the time it was read: not the $1 every sum counts it as, but whether it holds it (ADR 0028). The
    * believed market price alone; null when there is none. Its age is the caller's to judge.
    */
   async pegPrice(chain: ChainKey, asset: string): Promise<PegPrice | null> {

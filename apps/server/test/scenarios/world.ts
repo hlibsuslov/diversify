@@ -330,7 +330,7 @@ export async function world(o: WorldOptions): Promise<World> {
       const coin = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;
       return coin ? Number(amount) / 10 ** STABLE_DECIMALS[c] : (Number(amount) / 1e18) * 10;
     });
-    // USDT and USDC hold their peg, read a second ago: what one lane owes in one cancels what it is owed in the other (ADR 0023).
+    // USDT and USDC hold their peg, read a second ago: what one lane owes in one cancels what it is owed in the other (ADR 0028).
     vi.spyOn(rig.app.prices, "pegPrice").mockImplementation(async () => ({ usd: 1, readAt: Date.now() - 1_000 }));
     // The route model reads the stubs' network fees from here on, not what the chains answered before they were stubbed.
     followRouteGas(rig.app.chains, rig.app.prices);

@@ -17,7 +17,7 @@ import { isRelayChain } from "./bridge-relay.ts";
 import { owedGroups, type Group } from "./lane-waits.ts";
 
 /**
- * Debts between a strategy's lanes, settled in the books (docs/CHAIN_LANES.md, ADR 0023). A deposit on Solana owes BNB Smart Chain its
+ * Debts between a strategy's lanes, settled in the books (docs/CHAIN_LANES.md, ADR 0028). A deposit on Solana owes BNB Smart Chain its
  * share, a deposit on BNB Smart Chain owes Solana its: moving both pays two fees to end where a smaller move, or none, would. A lane
  * that holds money for a second lane while a third holds money for it keeps its own, and the third lane's debt is pointed at the
  * second; when the third is the second, both keep their own. Nothing moves on any chain and nothing is signed.
