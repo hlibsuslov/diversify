@@ -69,7 +69,7 @@ import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { type CoinBudget, coinInFlight, feeReserve, legsCoinPaysFor } from "./fee-coin.ts";
 import { gasWaitReason, recordBaseFees } from "./gas-history.ts";
-import { gasHold } from "./gas-wait.ts";
+import { gasHold, newMoneySince } from "./gas-wait.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { buyableAs, wrongTokens } from "./representations.ts";
 import { allocationFingerprint, configFingerprint, staleReservations, venueHoldsOf } from "./replan.ts";
@@ -499,6 +499,7 @@ export class BatchScheduler {
     const last = s.lane ? this.store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : this.store.lastBatchAt(s.id);
     const wait = gasHold({ store: this.store, chains: this.chains }, s, laneKey(s), {
       lastBatchAt: last ? Date.parse(last) : null,
+      newMoneyAt: newMoneySince([...plan.credits, ...[...plan.reserved.values()].flat()]),
       stocksOpen: stocks ? open : null,
     });
     if (!wait) return null;
@@ -1157,7 +1158,8 @@ export class BatchScheduler {
     keep: boolean,
     reserved: CreditRow[] = [],
   ): Promise<PlanDraft | string> {
-    const worth = s.maxAssetsPerBuy === "auto" && !group.simulated;
+    // Only with the ledger of what each token is owed (catch-up off): it is what gives a token left out its turn.
+    const worth = s.maxAssetsPerBuy === "auto" && s.catchUpBps === 0 && !group.simulated;
     this.fewer.delete(s);
     const plan = await this.planFree(s, group, force, ownerForced, keep, reserved, worth);
     return typeof plan === "string" && this.fewer.delete(s) ? this.planFree(s, group, force, ownerForced, keep, reserved, false) : plan;

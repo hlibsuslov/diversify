@@ -24,6 +24,8 @@ export const MAX_GAS_SAMPLES = WINDOW_S / SAMPLE_EVERY_S;
 const MIN_SPAN_S = 86_400;
 /** A reading older than this is not "now". */
 const FRESH_S = 1800;
+/** A median is taken of readings from at least this many different hours: a day's worth, however far apart the first and last are. */
+const MIN_HOURS_READ = 24;
 const DEAR_HOURS = { from: 13, to: 18 };
 /** The hours are called dear when their median is this many times that of the others, with enough samples of both. */
 const DEAR_RATIO = 1.5;
@@ -65,12 +67,16 @@ export interface GasStanding {
   dearHoursRatio: number | null;
 }
 
-/** Where the last reading stands in the last 7 days; null without a day of samples or a fresh reading. */
+/**
+ * Where the last reading stands in the last 7 days; null without a fresh reading or a day of samples: readings a day apart or more, from
+ * 24 different hours or more (two old readings and a new one are no history).
+ */
 export function gasStanding(samples: GasSample[], nowS: number): GasStanding | null {
   const window = samples.filter(([t]) => t > nowS - WINDOW_S && t <= nowS);
   const first = window[0];
   const last = window.at(-1);
   if (!first || !last || last[0] - first[0] < MIN_SPAN_S || nowS - last[0] > FRESH_S) return null;
+  if (new Set(window.map(([t]) => Math.floor(t / 3600))).size < MIN_HOURS_READ) return null;
   const sorted = window.map(([, g]) => g).sort((a, b) => a - b);
   const inDear = ([t]: GasSample) => {
     const hour = new Date(t * 1000).getUTCHours();

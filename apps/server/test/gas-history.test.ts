@@ -182,6 +182,24 @@ describe("whether a batch waits for a cheaper fee", () => {
     expect(gasWait(dear, { now: now + H, since: now + H, maxHours: 12 })).toBeNull();
   });
 
+  it("three readings, two of them two days old, are not a day of samples: it takes readings from 24 different hours", () => {
+    const now = Date.now();
+    const s0 = Math.floor(now / 1000);
+    const hourly = (hours: number): GasSample[] => Array.from({ length: hours }, (_, h) => [s0 - 2 * 86_400 + h * 3600, 0.05]);
+    expect(
+      gasWait(
+        [
+          [s0 - 2 * 86_400, 0.05],
+          [s0 - 2 * 86_400 + 600, 0.05],
+          [s0, 0.5],
+        ],
+        { now, since: now, maxHours: 12 },
+      ),
+    ).toBeNull();
+    expect(gasWait([...hourly(22), [s0, 0.5]], { now, since: now, maxHours: 12 })).toBeNull();
+    expect(gasWait([...hourly(23), [s0, 0.5]], { now, since: now, maxHours: 12 })).toMatchObject({ gwei: 0.5, lineGwei: 0.05 });
+  });
+
   it("ends when its time is up, whatever the fee, and is never longer than 12 hours", () => {
     const now = nowOf(dear);
     expect(gasWait(dear, { now, since: now - 12 * H, maxHours: 12 })).toBeNull();

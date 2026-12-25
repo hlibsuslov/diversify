@@ -5,7 +5,7 @@
  */
 import { CHAINS, firstMinuteWhere } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
-import type { Store, StrategyRow } from "../db/store.ts";
+import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
 import { gasSamples, type GasWait, gasWait } from "./gas-history.ts";
 
 /** Since when a lane's batch has been ready and held, epoch ms. Kept in the database, so a restart starts no new wait. */
@@ -24,21 +24,33 @@ export function beforeMarketCloses(open: (at: Date) => boolean, now: Date): numb
 }
 
 /**
+ * When the oldest new money of a batch arrived, epoch ms; null when it spends none. New: a deposit's share or a transfer that arrived.
+ * Money a refused buy gave back, a share kept for a token, the rest of a slice (ADR 0004) or of an earlier batch was in a batch already.
+ */
+export function newMoneySince(credits: readonly Pick<CreditRow, "sourceExecutionId" | "sourceBatchId" | "createdAt">[]): number | null {
+  const fresh = credits.filter((c) => !c.sourceExecutionId && !c.sourceBatchId).map((c) => Date.parse(c.createdAt));
+  return fresh.length > 0 ? Math.min(...fresh) : null;
+}
+
+/**
  * Whether the batch a lane is about to buy waits. `lastBatchAt`: the lane's last batch, which ends the wait before it. `stocksOpen`: set
- * when the batch buys stocks, the sessions they may be bought in.
+ * when the batch buys stocks, the sessions they may be bought in. `newMoneyAt` (newMoneySince): money waits once, so a batch that only
+ * goes on with money of an earlier batch is bought now.
  */
 export function gasHold(
   deps: { store: Store; chains: ChainRegistry },
   s: StrategyRow,
   lane: string,
-  o: { lastBatchAt: number | null; stocksOpen: ((at: Date) => boolean) | null; now?: number },
+  o: { lastBatchAt: number | null; newMoneyAt: number | null; stocksOpen: ((at: Date) => boolean) | null; now?: number },
 ): GasWait | null {
   const hours = s.gasWaitHours ?? 0;
-  if (!(hours > 0) || CHAINS[s.chain].costlyGas !== true) return null;
+  if (!(hours > 0) || CHAINS[s.chain].costlyGas !== true || o.newMoneyAt === null) return null;
   const now = o.now ?? Date.now();
   const stored = deps.store.getKv<{ since: number }>(waitKey(lane))?.since;
-  // A wait belongs to one batch: after a batch of the lane, or stamped ahead of the clock, it starts over.
-  const since = stored !== undefined && stored <= now && stored > (o.lastBatchAt ?? 0) ? stored : now;
+  // A wait belongs to one batch. It starts over after a batch of the lane, when it is stamped ahead of the clock, and when the pot it
+  // stood for is gone (withdrawn, moved away): all the new money here came after it began.
+  const mine = stored !== undefined && stored <= now && stored > (o.lastBatchAt ?? 0) && o.newMoneyAt <= stored;
+  const since = mine ? stored : now;
   const read = deps.chains.get(s.chain).lastBaseFee?.();
   const wait = gasWait(gasSamples(deps.store, s.chain), {
     now,

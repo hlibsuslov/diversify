@@ -186,7 +186,7 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
   const feePct = planFeePct(s);
   const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, feePct);
-  const worth = s.maxAssetsPerBuy === "auto" && feeUsd !== null ? minBuyUsd(feeUsd, worthFeePct(s)) : null;
+  const worth = s.maxAssetsPerBuy === "auto" && s.catchUpBps === 0 && feeUsd !== null ? minBuyUsd(feeUsd, worthFeePct(s)) : null;
   const byFees = buysWithin(forUsd, smallest, worth);
   const setting = typeof s.maxAssetsPerBuy === "number" ? s.maxAssetsPerBuy : items;
   const feasible = byFees === null ? null : Math.min(items, byFees);

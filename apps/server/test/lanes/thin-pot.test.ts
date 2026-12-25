@@ -133,6 +133,14 @@ describe("a pot too thin for every token's share", () => {
     ).toEqual([AWAY[1]]);
   });
 
+  it("with a catch-up speed it buys four, as before ADR 0024: without the ledger a token left out would get no turn", async () => {
+    await rig.close();
+    await world({ catchUpBps: 3_000 });
+    arrived(2.475531);
+    await rig.app.scheduler.tick();
+    expect(buys("bsc")).toHaveLength(4);
+  });
+
   it("buys four of five once four are worth making", async () => {
     arrived(4 * 2.44);
     await rig.app.scheduler.tick();
