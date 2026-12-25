@@ -69,4 +69,16 @@ describe("TokenCatalog.refreshMarket", () => {
     expect(requestedUrls(fetchMock)[0]).toContain("/tokens/v1/");
     expect(app.store.getToken("ethereum", XAUT)?.market).toMatchObject({ poolsUsd: 1_250_000, poolCount: 2 });
   });
+
+  it("everyone who needs a price that is due waits for one request", async () => {
+    const fetchMock = mockFetch(() => json([pool(1, 1_000_000)]));
+    const prices = await Promise.all([XAUT, XAUT.toLowerCase(), XAUT].map((a) => app.catalog.marketPrice("ethereum", a, 0)));
+    expect(new Set(prices).size).toBe(1);
+    expect(prices[0]).not.toBeNull();
+    const asked = () => requestedUrls(fetchMock).filter((u) => u.includes("/tokens/v1/")).length;
+    expect(asked()).toBe(1);
+    // Asked again once answered: the next reader who finds it due sends its own request.
+    await app.catalog.marketPrice("ethereum", XAUT, 0);
+    expect(asked()).toBe(2);
+  });
 });

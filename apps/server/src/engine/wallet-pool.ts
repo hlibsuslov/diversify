@@ -96,8 +96,9 @@ function isRecipient(store: Store, w: WalletRow): boolean {
 /** Whether something on the wallet, or on its way to it, has not ended: strategies' money, a trade, transfer or move, a held deposit. */
 export function isBusy(store: Store, w: WalletRow): boolean {
   const any = (sql: string) => store.db.prepare(sql).get(w.id) !== undefined;
+  // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
   const ended = store.db
-    .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
+    .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
     .all(w.id) as { id: string }[];
   return (
     any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1") ||

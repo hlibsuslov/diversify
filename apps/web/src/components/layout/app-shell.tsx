@@ -1,4 +1,5 @@
-import { Link, Outlet } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
+import { PageBoundary } from "@/components/common/page-boundary";
 import { useSettings } from "@/hooks/use-settings";
 import { LiveNotifications } from "@/features/live/live-notifications";
 import { useLiveStream } from "@/hooks/use-live-stream";
@@ -14,6 +15,7 @@ import { BottomTabs, TopTabs } from "./top-nav";
 export function AppShell() {
   useLiveStream();
   const { data: settings } = useSettings();
+  const { pathname } = useLocation();
   const t = useT();
   return (
     <div className="flex min-h-dvh flex-col">
@@ -43,7 +45,9 @@ export function AppShell() {
       </header>
       {settings?.killSwitch && <KillBanner />}
       <main id="main" tabIndex={-1} className={cn(FRAME, "flex min-w-0 flex-1 flex-col gap-6 pt-6 pb-28 outline-none md:gap-8 md:pt-10 md:pb-16")}>
-        <Outlet />
+        <PageBoundary at={pathname}>
+          <Outlet />
+        </PageBoundary>
       </main>
       <BottomTabs />
       <LiveNotifications />

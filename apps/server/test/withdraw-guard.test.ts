@@ -46,6 +46,7 @@ async function call<T = unknown>(method: string, url: string, body?: unknown, he
 
 let w: Wallet;
 let s: Strategy;
+let requestId: string;
 
 /** A wallet holding 10 mUSD, 6 of it credited to a strategy: 3 to buy with here, 3 owed to its BSC lane. Free: 4. */
 async function setup(): Promise<void> {
@@ -354,6 +355,27 @@ describe("POST /api/withdraw takes only the free balance", () => {
     ]);
     expect(two.status).toBe(409);
     expect(two.body.error).toBe("fee_not_free");
+  });
+
+  it.each([
+    ["rejected", () => call("POST", `/api/transfer-requests/${requestId}/reject`), "request_rejected"],
+    ["stopped", async () => void app.store.updateSettings({ killSwitch: true }), "kill_switch"],
+  ])("a transfer %s while its approval waits for the network fee sends nothing", async (_what, meanwhile, error) => {
+    const hold = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Hold" })).body;
+    requestId = (
+      await call<{ id: string }>("POST", "/api/transfer-requests", { fromWalletId: w.id, toWalletId: hold.id, assets: [{ asset: mUSD, amount: "1" }] })
+    ).body.id;
+    const estimate = app.chains.mock.estimateTransferFee.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "estimateTransferFee").mockImplementationOnce(async (...args) => {
+      await meanwhile();
+      return estimate(...args);
+    });
+    const before = executions();
+    const approve = await call<Err>("POST", `/api/transfer-requests/${requestId}/approve`);
+    expect(approve.status).toBe(409);
+    expect(approve.body.error).toBe(error);
+    expect(executions()).toBe(before);
+    expect((await call<{ status: string }>("GET", `/api/transfer-requests/${requestId}`)).body.status).not.toBe("approved");
   });
 
   it("the coin with less free than its fee: what strategies' coin pays toward the fee is taken with the amount", async () => {

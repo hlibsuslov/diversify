@@ -359,6 +359,9 @@ export function toBaseUnits(input: { amount?: string | undefined; amountBaseUnit
     if (!info) {
       throw new ToolError(`Cannot convert amount: the decimals of ${asset} are unknown (token not in the catalog). Pass amountBaseUnits instead.`);
     }
+    // parseUnits drops commas as thousands separators: "0,25", as half the world writes it, would be 25.
+    if (input.amount.includes(","))
+      throw new ToolError(`"${input.amount}" has a comma: write a decimal point and no thousands separators, e.g. 0.25 or 1250.5.`);
     try {
       base = parseUnits(input.amount, info.decimals).toString();
     } catch (error) {

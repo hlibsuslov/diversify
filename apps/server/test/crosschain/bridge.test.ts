@@ -386,6 +386,31 @@ describe("a bridge from approval to delivery", () => {
   });
 });
 
+describe("waiting for Circle", () => {
+  it("asks every 15 seconds for five minutes, then once a minute", async () => {
+    const w = fresh();
+    const { id } = await approved(w);
+    vi.useFakeTimers({ toFake: ["Date"], now: w.clock.now }); // the rows are dated by the wall clock, the engine by the harness's
+    try {
+      await throughBurn(w, id);
+      await stepOnce(w, id); // SOURCE_CONFIRMED -> BRIDGE_PENDING
+      const asked: number[] = [];
+      const from = w.clock.now;
+      while (w.clock.now - from < 60 * 60_000) {
+        vi.setSystemTime(w.clock.now);
+        const o = await stepOnce(w, id);
+        asked.push(w.clock.now - from);
+        w.clock.now = Math.max(o.nextCheckAt, w.clock.now + 1_000);
+      }
+      expect(op(w, id).state).toBe("BRIDGE_PENDING");
+      expect(asked.filter((at) => at < 5 * 60_000).length).toBeGreaterThanOrEqual(20);
+      expect(asked.length).toBeLessThan(80);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("the owner's switches", () => {
   it("signs nothing while cross-chain execution is off, the emergency stop is on, live is off or the vault is locked", async () => {
     const w = fresh();

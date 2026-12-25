@@ -42,11 +42,27 @@ interface BuyRow {
 
 const A_PURCHASE = `AND kind IN ('auto_buy','manual_buy') AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
-/** The kept stablecoin share counts too: a strategy that only kept money so far is real all the same. */
-function countBuys(store: Store): Portfolio["buys"] {
-  const rows = store.db.prepare(`SELECT mode, COUNT(*) AS n FROM executions WHERE status = 'confirmed' ${A_PURCHASE} GROUP BY mode`).all();
-  const of = (mode: PortfolioMode) => Number(rows.find((r) => r.mode === mode)?.n ?? 0) + keptCash(store, mode).length;
-  return { live: of("live"), paper: of("paper") };
+/** Who bought in which mode, from one read of the purchases. The kept stablecoin share counts too: a strategy that only kept money so far is real all the same. */
+function countBuys(store: Store): { buys: Portfolio["buys"]; modes: Map<string, PortfolioMode> } {
+  const buys = { live: 0, paper: 0 };
+  const modes = new Map<string, PortfolioMode>();
+  const note = (id: unknown, mode: PortfolioMode) => {
+    if (typeof id === "string" && modes.get(id) !== "live") modes.set(id, mode);
+  };
+  const rows = store.db
+    .prepare(`SELECT strategy_id AS id, mode, COUNT(*) AS n FROM executions WHERE status = 'confirmed' ${A_PURCHASE} GROUP BY strategy_id, mode`)
+    .all();
+  for (const r of rows) {
+    const mode = r.mode === "live" ? "live" : "paper";
+    buys[mode] += Number(r.n);
+    note(r.id, mode);
+  }
+  for (const mode of ["live", "paper"] as const) {
+    const kept = keptCash(store, mode);
+    buys[mode] += kept.length;
+    for (const t of kept) note(t.strategyId, mode);
+  }
+  return { buys, modes };
 }
 
 /** A chain's coin and its wrapped token are one asset: a basket buys SOL as wSOL, and it is sold as SOL. */
@@ -163,20 +179,15 @@ function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode): Portfo
 
 const usualMode = (buys: Portfolio["buys"]): PortfolioMode => (buys.live > 0 ? "live" : "paper");
 
-/** The one mode everything is counted in when nobody asked for another: real trades when there are any. */
-export const portfolioMode = (store: Store): PortfolioMode => usualMode(countBuys(store));
-
-/** The mode of each strategy's own results: real once it bought anything real, else test. A strategy that bought nothing is absent. */
-export function strategyModes(store: Store): Map<string, PortfolioMode> {
-  const out = new Map<string, PortfolioMode>();
-  const note = (id: unknown, mode: PortfolioMode) => {
-    if (typeof id === "string" && out.get(id) !== "live") out.set(id, mode);
-  };
-  const rows = store.db.prepare(`SELECT DISTINCT strategy_id AS id, mode FROM executions WHERE status = 'confirmed' ${A_PURCHASE}`).all();
-  for (const r of rows) note(r.id, r.mode === "live" ? "live" : "paper");
-  for (const mode of ["live", "paper"] as const) for (const t of keptCash(store, mode)) note(t.strategyId, mode);
-  return out;
+/**
+ * The one mode everything is counted in when nobody asked for another: real trades when there are any. And the mode of each strategy's own
+ * results: real once it bought anything real, else test. A strategy that bought nothing is absent.
+ */
+export function portfolioModes(store: Store): { usual: PortfolioMode; of: ReadonlyMap<string, PortfolioMode> } {
+  const { buys, modes } = countBuys(store);
+  return { usual: usualMode(buys), of: modes };
 }
+export const portfolioMode = (store: Store): PortfolioMode => portfolioModes(store).usual;
 
 interface Scope {
   mode?: PortfolioMode | undefined;
@@ -184,8 +195,8 @@ interface Scope {
 }
 
 /** A strategy asked for without a mode is shown in its own: it may have made only test trades beside others' real ones. */
-const modeAskedFor = (store: Store, { mode, strategyId }: Scope): PortfolioMode =>
-  mode ?? (strategyId ? strategyModes(store).get(strategyId) : undefined) ?? portfolioMode(store);
+const modeAskedFor = ({ mode, strategyId }: Scope, { buys, modes }: ReturnType<typeof countBuys>): PortfolioMode =>
+  mode ?? (strategyId ? modes.get(strategyId) : undefined) ?? usualMode(buys);
 
 /**
  * What was bought since a moment and what it is worth now, by the same model as the portfolio page: every profit the API gives comes
@@ -196,13 +207,14 @@ export function boughtSince(app: Pick<App, "store" | "prices">, mode: PortfolioM
 }
 
 export function portfolio(app: Pick<App, "store" | "prices">, opts: Scope & { groupBy?: PortfolioGroupBy | undefined; days?: number | undefined }): Portfolio {
-  const mode = modeAskedFor(app.store, opts);
+  const counted = countBuys(app.store);
+  const mode = modeAskedFor(opts, counted);
   const input = gather(app, mode);
   const used = new Set(input.trades.map((t) => t.strategyId));
   return {
     generatedAt: new Date(input.now).toISOString(),
     mode,
-    buys: countBuys(app.store),
+    buys: counted.buys,
     strategies: app.store
       .listStrategies()
       .filter((s) => used.has(s.id))
@@ -212,5 +224,5 @@ export function portfolio(app: Pick<App, "store" | "prices">, opts: Scope & { gr
 }
 
 export function portfolioAsset(app: Pick<App, "store" | "prices">, opts: Scope & { id: string }): PortfolioAssetHistory {
-  return assetHistory(gather(app, modeAskedFor(app.store, opts)), opts.id, opts.strategyId);
+  return assetHistory(gather(app, opts.mode ?? modeAskedFor(opts, countBuys(app.store))), opts.id, opts.strategyId);
 }

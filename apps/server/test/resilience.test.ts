@@ -167,11 +167,24 @@ describe("RpcPool retries and pacing", () => {
         (async () => {
           calls.push(Date.now());
           n++;
-          return n < 3 ? { error: { code: -32020, message: "server is busy" } } : { result: "ok" };
+          // The real transport reads whole numbers as bigint.
+          return n < 3 ? { error: { code: -32020n, message: "server is busy" } } : { result: "ok" };
         }) as never,
     });
     expect(await p.transport({ payload: {} } as never)).toEqual({ result: "ok" });
     expect(n).toBe(3);
+  });
+
+  it("takes -32020 that says a transaction is not found for the node's answer, not for a refusal", async () => {
+    let n = 0;
+    const answer = { error: { code: -32020n, message: "Transaction 5x not found" } };
+    const p = new RpcPool(["https://a.example/", "https://b.example/"], {
+      retryBaseMs: 0,
+      minIntervalMs: 0,
+      create: () => (async () => (n++, answer)) as never,
+    });
+    expect(await p.transport({ payload: {} } as never)).toEqual(answer);
+    expect(n).toBe(1);
   });
 
   it("gives up after its rounds with the last refusal: the caller's own retry schedule takes over", async () => {

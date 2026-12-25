@@ -1,10 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { Settings, StreamEvent } from "@diversify/shared";
 import { createNotifier } from "@/features/live/notify";
 import { wasOwn } from "@/features/live/own-actions";
+import { AFTER_DEPOSIT, AFTER_EXECUTION, AFTER_GAP, AFTER_MOVE, createRefresher } from "@/features/live/refresh";
+import { keepStreamOpen } from "@/features/live/stream";
 import { tNow } from "@/lib/i18n";
 import { qk } from "@/lib/query-keys";
 
@@ -28,13 +30,6 @@ export function useStreamStatus(): StreamStatus {
   );
 }
 
-function refreshAfterExecution(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: qk.executionsAll });
-  void qc.invalidateQueries({ queryKey: qk.overview });
-  void qc.invalidateQueries({ queryKey: qk.analyticsAll });
-  void qc.invalidateQueries({ queryKey: qk.wallets });
-}
-
 /** Subscribes to the server event stream and keeps cached data fresh. Mount once inside the shell. */
 export function useLiveStream() {
   const qc = useQueryClient();
@@ -42,49 +37,34 @@ export function useLiveStream() {
 
   useEffect(() => {
     const notify = createNotifier(qc, navigate);
-    const source = new EventSource("/api/stream");
-    source.onopen = () => setStatus("open");
-    source.onerror = () => {
-      const closed = source.readyState === EventSource.CLOSED;
-      setStatus(closed ? "closed" : "connecting");
-      // Closed for good means the server refused it, most likely because the session ended while the page sat idle.
-      if (closed) void qc.invalidateQueries({ queryKey: qk.session });
-    };
-    source.onmessage = (msg: MessageEvent<string>) => {
+    const { refresh, stop } = createRefresher(qc);
+    const onMessage = (data: string) => {
       let event: StreamEvent;
       try {
-        event = JSON.parse(msg.data) as StreamEvent;
+        event = JSON.parse(data) as StreamEvent;
       } catch {
         return;
       }
       switch (event.type) {
-        case "deposit": {
-          void qc.invalidateQueries({ queryKey: qk.depositsAll });
-          void qc.invalidateQueries({ queryKey: qk.activityFeedAll });
-          void qc.invalidateQueries({ queryKey: qk.overview });
-          void qc.invalidateQueries({ queryKey: qk.wallets });
+        case "deposit":
+          refresh(AFTER_DEPOSIT);
           notify.deposit(event.deposit);
           break;
-        }
-        case "execution": {
-          refreshAfterExecution(qc);
+        case "execution":
+          refresh(AFTER_EXECUTION);
           notify.execution(event.execution);
           break;
-        }
         case "move":
-          void qc.invalidateQueries({ queryKey: qk.bridges });
-          void qc.invalidateQueries({ queryKey: qk.activityFeedAll });
-          void qc.invalidateQueries({ queryKey: qk.overview });
+          refresh(AFTER_MOVE);
           notify.move(event.move);
           break;
         case "event":
-          void qc.invalidateQueries({ queryKey: qk.eventsAll });
-          if (/^(books|operation|reconcile|bridge)\./.test(event.event.type)) void qc.invalidateQueries({ queryKey: qk.books });
+          refresh([{ queryKey: qk.eventsAll }, ...(/^(books|operation|reconcile|bridge)\./.test(event.event.type) ? [{ queryKey: qk.books }] : [])]);
           break;
         case "state": {
           const prev = qc.getQueryData<Settings>(qk.settings);
           qc.setQueryData<Settings>(qk.settings, (old) => (old ? { ...old, tradingMode: event.tradingMode, killSwitch: event.killSwitch } : old));
-          void qc.invalidateQueries({ queryKey: qk.overview });
+          refresh([{ queryKey: qk.overview }]);
           if (prev && prev.killSwitch !== event.killSwitch && !wasOwn("kill")) {
             if (event.killSwitch) toast.warning(tNow("killSwitch.bannerTitle"), { description: tNow("live.heldUntilResume") });
             else toast.success(tNow("live.resumed"));
@@ -93,8 +73,24 @@ export function useLiveStream() {
         }
       }
     };
+    const close = keepStreamOpen({
+      open: (again) => {
+        setStatus("open");
+        if (!again) return;
+        refresh(AFTER_GAP);
+        // What failed to load while the server was away stays failed until it is asked for again.
+        void qc.invalidateQueries({ predicate: (q) => q.state.status === "error" });
+      },
+      down: (refused) => {
+        setStatus(refused ? "closed" : "connecting");
+        // The server refused it, most likely because the session ended while the page sat idle.
+        if (refused) void qc.invalidateQueries({ queryKey: qk.session });
+      },
+      message: onMessage,
+    });
     return () => {
-      source.close();
+      close();
+      stop();
       notify.stop();
       setStatus("connecting");
     };

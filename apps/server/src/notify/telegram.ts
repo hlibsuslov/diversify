@@ -103,6 +103,8 @@ const BIND_TTL_MS = 15 * 60_000;
 const BIND_CODE_BYTES = 18;
 const LOCKED = "Vault is locked";
 const TELL_TIMEOUT_MS = 10_000;
+/** One call without a limit of its own. Messages go out one by one: an answer that never comes would hold every later alert (Node waits 5 min). */
+const CALL_TIMEOUT_MS = 15_000;
 const DAY = "day";
 const DAY_MS = 86_400_000;
 
@@ -143,6 +145,8 @@ export interface TelegramOptions {
   minIntervalMs?: number;
   /** How long related events wait to be merged into one message. */
   burstMs?: number;
+  /** How long one call may take (three times as long with a picture). */
+  callTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
 }
@@ -209,6 +213,7 @@ export class TelegramBot {
   private apiBase: string;
   private minIntervalMs: number;
   private burstMs: number;
+  private callTimeoutMs: number;
   private sleep: (ms: number) => Promise<void>;
   private now: () => Date;
 
@@ -218,6 +223,8 @@ export class TelegramBot {
   private lastError: string | null = null;
   private abort: AbortController | null = null;
   private loop: Promise<void> | null = null;
+  /** Ends the polling loop's wait after a failure. */
+  private wakeLoop: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
   private timers: NodeJS.Timeout[] = [];
   private outbox: Promise<unknown> = Promise.resolve();
@@ -233,6 +240,7 @@ export class TelegramBot {
     this.apiBase = opts.apiBase ?? API_BASE;
     this.minIntervalMs = opts.minIntervalMs ?? 1100;
     this.burstMs = opts.burstMs ?? 3000;
+    this.callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.now = opts.now ?? (() => new Date());
     this.questions = new OwnerQuestions(deps.store);
@@ -454,12 +462,14 @@ export class TelegramBot {
     this.bursts.clear();
     this.polling = false;
     this.abort?.abort();
+    this.wakeLoop?.();
     this.token = null;
   }
 
   private async halt(): Promise<void> {
     this.polling = false;
     this.abort?.abort();
+    this.wakeLoop?.();
     await this.loop?.catch(() => undefined);
     this.loop = null;
   }
@@ -575,7 +585,8 @@ export class TelegramBot {
             ? "Another program is reading this bot's updates (webhook or a second server)."
             : `Polling failed: ${this.clean(err)}`;
         this.deps.bus.logThrottled("telegram.poll", 300_000, "warn", "telegram", this.lastError);
-        await this.sleep(backoff);
+        // Cut short by halt(): a new token or an unlink doesn't wait the backoff out.
+        await Promise.race([this.sleep(backoff), new Promise<void>((resolve) => (this.wakeLoop = resolve))]);
         backoff = Math.min(60_000, backoff * 2);
       }
     }
@@ -1332,7 +1343,8 @@ export class TelegramBot {
         res = await this.fetchImpl(`${this.apiBase}/bot${token}/${method}`, {
           method: "POST",
           ...(file ? { body: withFile(params, file) } : { headers: { "content-type": "application/json" }, body: JSON.stringify(params) }),
-          signal: signal ?? null,
+          // Per attempt: waiting out a 429 doesn't count.
+          signal: signal ?? AbortSignal.timeout(file ? this.callTimeoutMs * 3 : this.callTimeoutMs),
         });
       } catch (err) {
         throw new Error(this.clean(err, token));

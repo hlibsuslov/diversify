@@ -1128,6 +1128,22 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM executions WHERE id = ?").get(id) as Row | undefined;
     return row ? executionRow(row) : null;
   }
+  /**
+   * The buys a strategy's pot paid for, oldest first, each with what it gave back to the pot ("0" when nothing). Without their stored
+   * quote, most of a row, and one at a time: the books read years of them every few minutes (engine/reconcile.ts).
+   */
+  *potBuys(strategyId: string): Generator<{ buy: Omit<ExecutionRow, "quote">; returned: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT ${COLUMNS_BUT_QUOTE}, (SELECT amount FROM credits WHERE source_execution_id = executions.id) AS returned
+         FROM executions WHERE strategy_id = ? AND kind IN ('auto_buy', 'gas_topup') AND parent_id IS NULL ORDER BY created_at`,
+      )
+      .iterate(strategyId) as Iterable<Row>;
+    for (const row of rows) {
+      const { quote: _q, ...buy } = executionRow(row);
+      yield { buy, returned: str(row.returned) ?? "0" };
+    }
+  }
   /** The buy a transfer delivers, also when it sends what an earlier transfer of the same buy kept back; null for anything else. */
   buyBehind(e: Pick<ExecutionRow, "parentId">): ExecutionRow | null {
     let p = e.parentId ? this.getExecution(e.parentId) : null;
@@ -1181,7 +1197,7 @@ export class Store {
     return Number(this.db.prepare(`UPDATE executions SET ${cols.join(", ")} WHERE id = ?${guard}`).run(...args, id, ...(from ?? [])).changes) > 0;
   }
   /** Executions due for processing, oldest first. */
-  dueExecutions(statuses: ExecutionStatus[], limit = 50): ExecutionRow[] {
+  dueExecutions(statuses: ExecutionStatus[], limit = -1): ExecutionRow[] {
     return (
       this.db
         .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at, rowid LIMIT ?`)
@@ -1190,14 +1206,15 @@ export class Store {
   }
   /**
    * The wallet's buys that may still spend `asset` (planned, being prepared, or with a transaction in flight), `exceptId` left out:
-   * what a router's allowance has to keep covering for them (Executor.allowanceTarget).
+   * what a router's allowance has to keep covering for them (Executor.allowanceTarget). `+kind` keeps SQLite on the status index: by kind
+   * it would read every buy ever made, at every step of every buy.
    */
   openBuysFrom(walletId: string, asset: string, exceptId: string): ExecutionRow[] {
     return (
       this.db
         .prepare(
           `SELECT * FROM executions WHERE wallet_id = ? AND lower(asset_in) = lower(?) AND id != ?
-             AND kind IN ('auto_buy', 'manual_buy', 'gas_topup') AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')
+             AND +kind IN ('auto_buy', 'manual_buy', 'gas_topup') AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')
            ORDER BY created_at`,
         )
         .all(walletId, asset, exceptId) as Row[]
@@ -1439,6 +1456,11 @@ export class Store {
 
   // ---------------- activity: batches and their paths ----------------
 
+  /** The plans of a strategy's batches, one at a time: years of them are read together only by the books (engine/reconcile.ts). */
+  *plansOfStrategy(strategyId: string): Generator<BatchRow["plan"]> {
+    const rows = this.db.prepare("SELECT plan FROM batches WHERE strategy_id = ?").iterate(strategyId) as Iterable<Row>;
+    for (const row of rows) yield json(row.plan, {});
+  }
   getBatch(id: string): BatchRow | null {
     const row = this.db.prepare("SELECT * FROM batches WHERE id = ?").get(id) as Row | undefined;
     return row
@@ -1941,6 +1963,9 @@ export interface ExecutionRow extends Execution {
   /** Planned now, may not run before this time (ISO); the daily caps count it on this day. Null: may run at once. */
   notBefore: string | null;
 }
+export const COLUMNS_BUT_QUOTE = `id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in,
+  expected_out, min_out, actual_out, to_address, dex, route, price_impact_bps, usd_value, tx_hash, fee_native, fee_usd, error, attempts, created_at,
+  updated_at, delivery, params, txs, next_attempt_at, not_before`;
 function executionRow(r: Row): ExecutionRow {
   return {
     id: String(r.id),

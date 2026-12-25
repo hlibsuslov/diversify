@@ -95,6 +95,39 @@ batch the executor, a finished step the wallet's next one, a filled transfer the
 8 forwards on the simulator: over 45 s before, 3 s now. `GET /api/diagnostics/books` lists each loop with the seconds since its
 last round and how long its oldest step is open.
 
+**Long histories (2026-12-24).** Measured in a Linux container with 4 cores (Node 26.15) on a synthetic three-year database: 43,840 executions, 4,384
+batches, 40,000 events, 7,000 tokens. The books and 69 read answers of a damaged copy of it (5,299 rows failed, returned, expired, simulated or
+unsettled) are the same with the old and the new code.
+
+| | before | after |
+|---|---|---|
+| One round of the books (every 5 min, on the engine's event loop) | 2,890 ms, all of it blocking | ~600 ms, longest block ~150 ms |
+| SQL statements prepared in it | 92,120 | under 100 |
+| `GET /api/diagnostics/reconciliation` | 2,850 ms | ~490 ms |
+| 40 buys: CPU time / of it SQL | 1,760 / 1,250 ms | 960 / 410 ms |
+| `GET /api/wallets/:id/residuals`, `/api/strategies/:id/funding` | 45, 62 ms | 16, 18 ms |
+
+* The books read a strategy's buys in one pass (`Store.potBuys`) and give the event loop back between strategies.
+* A question about open buys names `+kind`: without statistics SQLite prefers the index on `kind` and reads every buy ever made. The unary plus
+  keeps it on the status index (`test/db-performance.test.ts` holds the plans).
+
+**The panel's requests (2026-12-24).** Built panel, real server on the simulator, 5 wallets, one deposit bought as three tokens. Each step of a buy
+made every open page ask again for all it shows; now the first news refreshes at once and the rest together, once a second
+(`features/live/refresh.ts`).
+
+| page | requests before | after |
+|---|---|---|
+| Wallets (two in three of them chain reads) | 484 | 30 |
+| Home | 118-238 | 12 |
+| Activity / Portfolio / Strategies | 82 / 44 / 41 | 8 / 6 / 5 |
+
+**The panel's files (2026-12-24).** The build leaves a `.br` and a `.gz` beside each script and style, and files under `/assets/` are kept by the
+browser for good (their names carry a hash). First load of Home: 2,437 KB before, 847 KB now; at 4 Mbit/s and 100 ms, 6.0 s before and 2.9 s now
+(measured with the same settings before they were built in). On the same machine there is nothing to notice.
+
+**Prices (2026-12-24).** Requests for one token's price share one read (`TokenCatalog.refreshPrice`). Three analytics ranges over three strategies and
+ten stale tokens: about 90 DexScreener requests in 22.5 s before, about 10 in 2.3 s now; a buy's own price read, which waits in the same queue, waited 22.4 s.
+
 **Database.**
 * Migration 6 (applied automatically, 0.6 s and +9 MB on the 164 MB history): `executions_strategy`,
   `executions_unbatched`, `executions_kind`, `executions_acquired` (covering), `executions_cash`, `credits_batch`,
@@ -160,9 +193,17 @@ Solana's per-token-account calls are what they dislike most.
    *did* happen in a long gap still read blocks (300 per scan); a provider with archive state could bisect instead.
 3. **Executions rows are ~4 KB** (quote + raw transaction kept forever). Shrinking them in place does not shrink the
    file (SQLite needs a `VACUUM`, or the payloads moved to a side table that is pruned). Not worth it below ~1 GB.
-4. **Activity feed** (166 ms at 3 years of 30 trades a day): the "child of a batch" check reads the parent trade row;
+4. **Activity feed** (55-70 ms for 50-100 rows on 2026-12-24, about 7 queries a row; 166 ms before at 3 years of 30 trades a day): the "child of a batch" check reads the parent trade row;
    needs a stored flag or a per-branch top-N query. A page load, not the engine's hot path.
 5. **Image**: `node:26-slim` is 359 MB of the ~470 MB; Alpine would save ~150 MB but changes the libc under `node:sqlite`
    and DNS; viem's `_cjs`/`_types` (15 MB) could be pruned as well. Neither was done without being able to build here.
 6. Boot is now dominated by loading viem (0.27 s), fastify, zod and `@solana/kit`; lazy-loading a chain family that is not
    enabled would save up to ~0.1 s.
+7. **`GET /api/portfolio` and `/api/analytics`** compute from every confirmed buy each time: ~290 ms with 43,840 executions, on the engine's event
+   loop. The panel now asks at most once a second. A covering index was tried and the planner did not take it; the next step is keeping each
+   strategy's sums as buys confirm, which has to stay equal to the books.
+8. **Both languages are in the panel's first script** (56 and 73 KB of its 419 KB gzip). Loading one makes switching the language asynchronous;
+   the opening animation covers more than the time it would save.
+9. **A read slower than a second lands only when the news stops.** During a batch each round of the panel cancels a running read and starts it
+   again (`features/live/refresh.ts`; before 2026-12-25 each piece of news did). Balances of an EVM wallet with a wide basket are read three
+   assets at a time and can take longer. The fix is to let a running read end and ask once more after it.

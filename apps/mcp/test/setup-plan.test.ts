@@ -56,6 +56,13 @@ describe("the file", () => {
 });
 
 describe("what would change", () => {
+  it("what changes is not listed as unchanged, however its name is written", () => {
+    const state = engine();
+    const plan = planSetup(file({ baskets: [{ name: " core ", chain: "ethereum", items }] }), state);
+    expect(plan.steps.map((s) => s.id)).toContain("b1");
+    expect(plan.unchanged.map((r) => r.id)).not.toContain("b1");
+  });
+
   it("only what differs, however it is written", () => {
     const same = file({
       baskets: [{ name: "Core", chain: "ethereum", items: [...items].reverse() }],

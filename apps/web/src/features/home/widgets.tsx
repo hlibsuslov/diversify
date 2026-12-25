@@ -22,6 +22,7 @@ import { useBaskets } from "@/hooks/use-baskets";
 import { useOverview } from "@/hooks/use-overview";
 import { useStrategies } from "@/hooks/use-strategies";
 import { useT } from "@/lib/i18n";
+import { pageFile } from "@/lib/page-file";
 import { ChainHealth } from "./chain-health";
 import { DepositAddresses } from "./deposit-addresses";
 import { FeeSpend } from "./fee-spend";
@@ -90,7 +91,7 @@ export const WIDGETS: Record<WidgetId, WidgetDef> = {
   gas: { icon: FuelIcon, Component: GasList },
   watchlist: { icon: StarIcon, Component: Watchlist },
   // The chart library is only fetched once this block is on Home.
-  buysChart: { icon: ChartColumnIcon, Component: lazy(() => import("./buys-chart")) },
+  buysChart: { icon: ChartColumnIcon, Component: lazy(() => pageFile(() => import("./buys-chart"))) },
   pots: { icon: PiggyBankIcon, Component: PotsWaiting },
   nextBuys: { icon: CalendarClockIcon, Component: NextBuys },
   feeSpend: { icon: CoinsIcon, Component: FeeSpend },

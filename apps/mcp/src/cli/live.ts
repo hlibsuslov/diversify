@@ -149,6 +149,8 @@ export class Live {
   readonly #told = new Set<string>();
   /** Somebody else's: what went on already when the thing we follow was started. */
   readonly #others = new Set<string>();
+  /** Where the first reading's page ended: what is over and older than that is history, not news, when it comes into sight. */
+  #floor: string | null = null;
   #resting = false;
   readonly #since = new Map<string, { status: string; at: number }>();
   /** What the stream said last of a transaction, and when: a reading that began before that is older than it. */
@@ -255,30 +257,49 @@ export class Live {
     this.#on.settled?.();
   }
 
+  /** The newest operations of the feed that are ours. */
+  async #feed(limit: number): Promise<ActivityFeedItem[]> {
+    const { strategyId } = this.#target;
+    const query = new URLSearchParams({ limit: String(limit), ...(strategyId && { strategyId }) });
+    const { items } = await this.#api.get(`/api/activity/feed?${query}`, Feed);
+    if (!this.#ready) this.#floor = items.at(-1)?.at ?? null;
+    return items.filter((i) => this.#mine(i));
+  }
+
+  /** The first look takes the whole feed; later ones only what is followed already: the rest was there before us. */
+  async #furtherDown(newest: ActivityFeedItem[], found: ReadonlySet<string>): Promise<ActivityFeedItem[]> {
+    const first = !this.#ready;
+    const whole = await this.#feed(WHOLE_FEED);
+    return first ? whole : [...newest, ...whole.filter((i) => !found.has(keyOf(i)) && this.#items.has(keyOf(i)))];
+  }
+
+  /** Nothing to tell: somebody else's, told already, or over before we came and in sight only now because something newer left the page. */
+  #isKnown(item: ActivityFeedItem): boolean {
+    const key = keyOf(item);
+    if (this.#others.has(key)) return true;
+    if (this.#told.has(key)) {
+      // Over, and started again: a buy the owner retried.
+      if (overAlready(item)) return true;
+      this.#told.delete(key);
+    }
+    if (!this.#ready || this.#floor === null || this.#target.ids) return false;
+    return item.at < this.#floor && !this.#items.has(key) && overAlready(item);
+  }
+
   async #readOnce(): Promise<void> {
     this.#readingSince = performance.now();
-    const { strategyId, ids } = this.#target;
-    const feed = async (limit: number) => {
-      const query = new URLSearchParams({ limit: String(limit), ...(strategyId && { strategyId }) });
-      return (await this.#api.get(`/api/activity/feed?${query}`, Feed)).items.filter((i) => this.#mine(i));
-    };
-    let wanted = await feed(FEED);
+    let wanted = await this.#feed(FEED);
     const found = new Set(wanted.map(keyOf));
     // A batch can be read by its id; a single transaction or a move is only in the feed, further down.
     const lost = () => [...this.#items.keys()].filter((key) => !key.startsWith("batch:") && !found.has(key));
-    if (lost().length > 0 || (!this.#ready && ids && wanted.length === 0)) {
-      wanted = await feed(WHOLE_FEED);
+    if (lost().length > 0 || (!this.#ready && this.#target.ids && wanted.length === 0)) {
+      wanted = await this.#furtherDown(wanted, found);
       for (const item of wanted) found.add(keyOf(item));
     }
     const now: LiveItem[] = [];
     for (const item of wanted) {
       const key = keyOf(item);
-      if (this.#others.has(key)) continue;
-      if (this.#told.has(key)) {
-        // Over, and started again: a buy the owner retried.
-        if (overAlready(item)) continue;
-        this.#told.delete(key);
-      }
+      if (this.#isKnown(item)) continue;
       if (overAlready(item) && !this.#ready && !this.#target.ids) {
         this.#told.add(key);
         if (!this.last && item.kind === "batch") this.last = await this.#batch(item.batch.id, item.batch);

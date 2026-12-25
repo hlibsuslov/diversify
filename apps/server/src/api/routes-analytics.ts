@@ -10,7 +10,7 @@ import {
   type PriceBasis,
   rollup,
 } from "@diversify/shared";
-import { boughtSince, portfolioMode, strategyModes } from "../engine/portfolio.ts";
+import { boughtSince, portfolioModes } from "../engine/portfolio.ts";
 import type { App } from "../app.ts";
 import { NOT_CONVERSION, type StrategyRow } from "../db/store.ts";
 import type { ZodApi } from "./request.ts";
@@ -179,9 +179,9 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
   const daily = boughtByDay(app, since, modeFilter);
 
   // Real and test trades are never added up: each strategy counts in its own mode, the totals in the portfolio's.
-  const totalsMode = includePaper ? portfolioMode(app.store) : "live";
-  const modes = includePaper ? strategyModes(app.store) : new Map<string, PortfolioMode>();
-  const modeOfStrategy = (id: string): PortfolioMode => modes.get(id) ?? totalsMode;
+  const modes = includePaper ? portfolioModes(app.store) : null;
+  const totalsMode = modes?.usual ?? "live";
+  const modeOfStrategy = (id: string): PortfolioMode => modes?.of.get(id) ?? totalsMode;
 
   const rows = boughtRows(app, since, modeFilter);
 

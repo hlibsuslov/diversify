@@ -357,6 +357,42 @@ describe("what a reading may miss", () => {
     expect([live.going, live.last?.state]).toEqual([[], "stopped"]);
     live.stop();
   });
+  it("a long history that comes into sight is not news, whatever happens to what is followed", async () => {
+    const at = (hoursAgo: number) => new Date(Date.parse("2026-12-24T00:00:00Z") - hoursAgo * 3_600_000).toISOString();
+    const send = (id: string, status: string, hoursAgo: number) =>
+      buy({ id, kind: "withdraw", batchId: null, status, error: status === "failed" ? "no" : null, createdAt: at(hoursAgo), updatedAt: at(hoursAgo) });
+    // 450: more than the feed gives a first look, and more than is remembered as told.
+    const past = Array.from({ length: 450 }, (_, i) => send(`old${i}`, i % 10 ? "confirmed" : "failed", i + 1));
+    const e = liveEngine();
+    let list = [send("mine", "pending", 0), ...past];
+    const over: string[] = [];
+    const live = new Live(
+      createClient(config, (async (u: string, i?: RequestInit) => {
+        const url = new URL(String(u));
+        if (!url.pathname.endsWith("/feed")) return e.fetch(u, i);
+        const page = list.slice(0, Number(url.searchParams.get("limit")));
+        return new Response(JSON.stringify({ items: page.map((x) => ({ kind: "execution", at: x.createdAt, execution: x })), total: list.length }));
+      }) as typeof fetch),
+      {},
+      { over: (i) => over.push(`${i.id} ${i.state}`) },
+    );
+    await live.read();
+    // Pushed out of the newest by 60 sends that came and went, it is still found further down.
+    const fresh = Array.from({ length: 60 }, (_, i) => send(`new${i}`, "confirmed", -1));
+    list = [...fresh.slice(0, 45), ...list];
+    await live.read();
+    list = [...fresh.slice(45), ...list];
+    await live.read();
+    expect(live.going.map((i) => i.id)).toEqual(["mine"]);
+    expect(over.filter((x) => !x.startsWith("new"))).toEqual([]);
+    expect(over).toHaveLength(60);
+    // Gone from the feed altogether: that alone is told.
+    list = list.filter((x) => x.id !== "mine");
+    await live.read();
+    await live.read();
+    expect(over.slice(60)).toEqual(["mine stopped"]);
+    live.stop();
+  });
   it("a send that waits for the vault waits, and says for what", async () => {
     const e = liveEngine();
     e.single(buy({ id: "s1", kind: "withdraw", batchId: null, error: "Waiting for the vault to be unlocked" }));

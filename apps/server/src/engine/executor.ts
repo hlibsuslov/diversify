@@ -410,7 +410,8 @@ export class Executor {
 
   private startSteps(only?: ReadonlySet<string>): Promise<void>[] {
     const killSwitch = this.store.getSettings().killSwitch;
-    const due = this.store.dueExecutions(ACTIVE, 200);
+    // All of them: buys the emergency stop holds stay due, and a limit would let them hide the owner's withdrawal behind them.
+    const due = this.store.dueExecutions(ACTIVE);
     const inFlight = this.store.executionsByStatus(IN_FLIGHT);
     const heldByOthers = this.walletsHeldByOthers();
     const byWallet = new Map<string, ExecutionRow[]>();

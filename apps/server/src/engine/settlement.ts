@@ -30,12 +30,12 @@ import {
  */
 
 /** Pot money: a strategy's batch buy or gas top-up. Manual buys, withdrawals and forwards spend the wallet, not a pot. */
-export function isPotFunded(e: ExecutionRow): boolean {
+export function isPotFunded(e: Pick<ExecutionRow, "kind" | "strategyId" | "parentId">): boolean {
   return (e.kind === "auto_buy" || e.kind === "gas_topup") && e.strategyId !== null && e.parentId === null;
 }
 
 /** The transaction that moves the input: a buy's swap; every transaction of a withdrawal or a forward is its transfer. */
-export function movesMoney(e: ExecutionRow, t: { label: string }): boolean {
+export function movesMoney(e: Pick<ExecutionRow, "kind">, t: { label: string }): boolean {
   return t.label === "swap" || e.kind === "withdraw" || e.kind === "forward";
 }
 
@@ -45,7 +45,7 @@ export type SpendState = { kind: "spent"; amount: bigint } | { kind: "uncertain"
  * How much of the input a buy has spent, as far as can be proven. A swap that landed spent its amount; a paper fill spent it
  * on paper. A reverted swap, an expired one, an approval or an account opened for the recipient spend none of the input.
  */
-export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } = {}): SpendState {
+export function spendState(e: Pick<ExecutionRow, "kind" | "status" | "amountIn" | "txs">, opts: { expiredVerified?: boolean } = {}): SpendState {
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
@@ -66,12 +66,12 @@ export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } 
 }
 
 /** What the pot handed this buy: recorded when it was planned, or (older rows) its amount before anything changed it. */
-export function potAmount(e: ExecutionRow): bigint {
+export function potAmount(e: Pick<ExecutionRow, "params" | "amountIn">): bigint {
   const planned = e.params.potAmountIn;
   return typeof planned === "string" && /^\d+$/.test(planned) ? BigInt(planned) : BigInt(e.amountIn);
 }
 
-export function unbackedAmount(e: ExecutionRow): bigint {
+export function unbackedAmount(e: Pick<ExecutionRow, "params">): bigint {
   const v = e.params.unbackedAmount;
   return typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n;
 }
@@ -81,9 +81,10 @@ export function unbackedAmount(e: ExecutionRow): bigint {
  * more, and not free either (it may be back, or gone). Per wallet, or of every wallet.
  */
 export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
+  // +kind: found by status, the few that failed. By kind SQLite would read every buy ever made.
   const rows = store.db
     .prepare(
-      `SELECT id FROM executions WHERE status IN ('failed', 'skipped', 'cancelled') AND txs != '[]' AND kind IN ('auto_buy', 'gas_topup')
+      `SELECT id FROM executions WHERE status IN ('failed', 'skipped', 'cancelled') AND txs != '[]' AND +kind IN ('auto_buy', 'gas_topup')
        AND parent_id IS NULL AND strategy_id IS NOT NULL ${walletId ? "AND wallet_id = ?" : ""}`,
     )
     .all(...(walletId ? [walletId] : [])) as { id: string }[];

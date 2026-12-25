@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OFFSET_KV } from "../../src/notify/telegram.ts";
 import { configureAndBind, harness, message, OWNER, STRANGER, type Harness } from "./helpers.ts";
@@ -37,6 +38,40 @@ describe("long polling", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(h.tg.of("getUpdates").length).toBe(calls);
     expect(h.tg.of("deleteWebhook")).toHaveLength(1);
+  });
+});
+
+describe("a connection that hangs or fails", () => {
+  it("a message Telegram never answers is given up, so the next one goes out", async () => {
+    const answered: string[] = [];
+    const bot = h.newBot({
+      callTimeoutMs: 30,
+      fetch: (async (url: string, init?: RequestInit) => {
+        if (answered.length || !String(url).endsWith("/sendPhoto")) return h.tg.fetch(url, init);
+        answered.push("never");
+        return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("timed out"))));
+      }) as typeof fetch,
+    });
+    const before = h.tg.sent().length;
+    await expect(bot.handleUpdate(message(OWNER, "/help"))).rejects.toThrow("timed out");
+    await bot.handleUpdate(message(OWNER, "/help"));
+    expect(h.tg.sent().length - before).toBe(1);
+  });
+
+  it("removing the bot doesn't wait out the pause after a failed poll", async () => {
+    let paused = false;
+    const bot = h.newBot({
+      sleep: () => {
+        paused = true;
+        return new Promise<void>(() => undefined);
+      },
+    });
+    h.app.telegram = bot;
+    h.tg.next.set("getUpdates", [{ status: 409, body: { ok: false, error_code: 409, description: "Conflict" } }]);
+    bot.start();
+    await vi.waitFor(() => expect(paused).toBe(true));
+    const removed = h.call("DELETE", "/api/integrations/telegram").then((r) => r.status);
+    expect(await Promise.race([removed, pause(1000, "still waiting")])).toBe(200);
   });
 });
 
