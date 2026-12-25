@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgeOp, Strategy } from "@diversify/shared";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
@@ -62,7 +62,10 @@ beforeEach(async () => {
     now: () => clock.now,
   });
 });
-afterEach(() => w.rig.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  return w.rig.close();
+});
 
 describe("approving a proposal", () => {
   it("is refused to an API key of any scope: nothing is recorded", async () => {
@@ -149,6 +152,44 @@ describe("approving a proposal", () => {
     const res = await call<Err>("POST", `/api/crosschain/bridges/${p.id}/approve`, { planHash: "x".repeat(64), confirm: true });
     expect(res.status).toBe(409);
     expect(approvals()).toHaveLength(0);
+  });
+});
+
+describe("the owner's answer to a proposal", () => {
+  // Without it the strategy's other transfers, or the fresh proposal, waited for the funder's next 30 s tick.
+  const woken = () => vi.spyOn(w.rig.app.laneFunder, "wake");
+
+  it("wakes the funder when it approves", async () => {
+    const p = await proposal();
+    const wake = woken();
+    expect((await approve(p)).status).toBe(200);
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it("wakes the funder when the proposal ended instead (a stale quote): a fresh one follows now", async () => {
+    const p = await proposal();
+    store()
+      .db.prepare("UPDATE bridge_ops SET plan = json_set(plan, '$.lane.quote.quotedAt', ?) WHERE id = ?")
+      .run(Date.now() - 11 * 60_000, p.id);
+    const wake = woken();
+    expect((await approve(p)).body.error).toBe("quote_expired");
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('wakes the funder on "Not now": the money is owed again and the books are settled', async () => {
+    const p = await proposal();
+    const wake = woken();
+    expect((await call<BridgeOp>("POST", `/api/crosschain/bridges/${p.id}/cancel`)).body.state).toBe("FAILED");
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it("wakes nobody for a key that may not answer", async () => {
+    const p = await proposal();
+    const key = await apiKey("admin");
+    const wake = woken();
+    expect((await approve(p, key)).status).toBe(403);
+    expect((await call("POST", `/api/crosschain/bridges/${p.id}/cancel`, undefined, key)).status).toBe(403);
+    expect(wake).not.toHaveBeenCalled();
   });
 });
 

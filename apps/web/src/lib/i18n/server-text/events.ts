@@ -41,6 +41,11 @@ export const EVENTS: ServerTextTable = [
   ],
   // Records kept from before amounts named their coin.
   ["Bridge planned: {_} USDC base units {from} → {to} ({_})", "Заплановано переказ USDC: {from} → {to}", "USDC transfer planned: {from} → {to}"],
+  [
+    "Relay refunded {back} of {sent}: {short} less, more than the transfer was quoted to cost",
+    "Relay повернув {back} із {sent}: на {short} менше, ніж мав би. Це більше, ніж коштував сам переказ.",
+    "Relay gave back {back} of {sent}: {short} less than it should, more than the transfer itself was to cost.",
+  ],
   ["Bridge {id:short} approved by {_}", "Переказ {id} схвалено", "Transfer {id} approved"],
   ["Bridge {id:short} cancelled by {_}", "Переказ {id} скасовано", "Transfer {id} cancelled"],
   ["Bridge {id:short} resumed by {_} into {_}", "Переказ {id} продовжено", "Transfer {id} resumed"],

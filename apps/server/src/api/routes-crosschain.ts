@@ -132,6 +132,10 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
       } catch (err) {
         if (err instanceof LaneApprovalError) throw new HttpError(err.status, err.code, err.message);
         throw err;
+      } finally {
+        // Approved: the strategy's other transfers may start. Ended (a stale quote, changed limits): its money is owed again, and a
+        // fresh proposal follows. Either way now, not at the funder's next tick.
+        app.laneFunder.wake();
       }
     }
     try {
@@ -144,7 +148,10 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/cancel", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "cancelling a bridge");
     try {
-      return publicBridgeOp(app.store, app.bridge.cancel(req.params.id, who(req)));
+      const op = app.bridge.cancel(req.params.id, who(req));
+      // The money of a lane transfer the owner cancelled, or said "Not now" to, is owed again: the books are settled now.
+      if (op.kind === "lane") app.laneFunder.wake();
+      return publicBridgeOp(app.store, op);
     } catch (err) {
       return asHttp(err);
     }

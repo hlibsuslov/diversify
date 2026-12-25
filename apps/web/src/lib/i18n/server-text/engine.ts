@@ -780,6 +780,11 @@ export const ENGINE: ServerTextTable = [
     "Останні спроби переказу ({n}) не вдалися, наступна трохи згодом",
     "The last {n} moves failed; the next try waits a little",
   ],
+  [
+    "Relay returned the last {n:num} transfers; the next try waits",
+    "Relay повернув останні перекази ({n}), наступна спроба трохи згодом",
+    "Relay returned the last {n} transfers; the next try waits a little",
+  ],
   ["Relay's quote failed: {why:say}", "Relay не дав котирування: {why}", "Relay gave no quote: {why}"],
   ["An error: {why:say}", "Помилка: {why}"],
   [
@@ -840,6 +845,16 @@ export const ENGINE: ServerTextTable = [
     "Waiting: another transaction of the source wallet is in flight",
     "Чекаємо: гаманець-відправник виконує іншу транзакцію",
     "Waiting: the source wallet has another transaction under way",
+  ],
+  [
+    "Waiting: the {_} of another transfer from this wallet is not mined yet",
+    "Чекаємо: попередній переказ із цього гаманця ще не підтверджено в мережі",
+    "Waiting: an earlier transfer from this wallet is not confirmed on the network yet",
+  ],
+  [
+    "Waits for the {_} of an earlier transfer from this wallet to be mined: nothing else is sent from the wallet before it",
+    "Чекаємо, доки мережа підтвердить попередній переказ із цього гаманця: до того з нього нічого не надсилається",
+    "Waits until an earlier transfer from this wallet is confirmed: nothing else is sent from the wallet before that",
   ],
   [
     "Waiting: another transaction of the destination wallet is in flight",

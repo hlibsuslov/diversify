@@ -11,16 +11,18 @@ import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bri
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { gateOf, groupWaits } from "../../src/engine/lane-waits.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile, reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { stuckOperations } from "../../src/engine/stuck.ts";
 import { FakeChain } from "../crosschain/harness.ts";
 import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
-import { depositOf } from "./rig.ts";
+import { depositOf, stable } from "./rig.ts";
 
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 const FILL = `0x${"f1".repeat(32)}`;
 const REFUND = `0x${"e2".repeat(32)}`;
+const NEVER_MINED = "The deposit was replaced by another transaction and can never be mined. Nothing was deposited.";
 /** The address Relay's solver pays from on EVM chains. */
 const SOLVER = "0xf70da97812cb96acdf810712aa562db8dfa3dbef";
 /** A payment of Relay's as the monitor stores it while the transfer is under way. */
@@ -278,6 +280,57 @@ describe("how soon a lane transfer goes on", () => {
     expect(await during(600_000)).toBeLessThanOrEqual(12);
   });
 
+  it("credits a fill the moment the monitor has recorded it, however far the next look at Relay is", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    await until(6 * 60_000, () => false); // by now Relay is asked once a minute
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    engine.arrivalSeen(w.bsc.id);
+    expect(await until(60_000, () => op(id).state === "DELIVERED")).toBeLessThanOrEqual(500);
+  });
+
+  it("looks once when a payment was recorded that Relay does not call the fill yet, then keeps its own pace: a wake starts no circle", async () => {
+    const id = await running();
+    await until(30_000, () => op(id).state === "BRIDGE_PENDING");
+    await until(6 * 60_000, () => false);
+    const asked = vi.spyOn(relay, "status");
+    fill(op(id));
+    engine.arrivalSeen(w.bsc.id);
+    engine.arrivalSeen(w.eth.id);
+    await until(5_000, () => false);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await until(175_000, () => false);
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(4);
+    // A wallet nothing waits on wakes nothing.
+    asked.mockClear();
+    engine.arrivalSeen("no-such-wallet");
+    await until(1_000, () => false);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("signs the deposit in the step that sees the approval mined: no second look, no fixed wait", async () => {
+    const { id } = await started();
+    await step(id);
+    expect(eth.labels()).toEqual(["approve"]);
+    eth.confirm(eth.last().hash);
+    expect((await step(id)).note).toBe("deposit signed");
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect(eth.sent).toContain(eth.last().hash);
+  });
+
+  it("still signs no deposit after a mined approval while a switch is off, and signs it once the switch is back", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    store().updateSettings({ killSwitch: true });
+    expect((await step(id)).note).toBe("Waiting: the emergency stop is on");
+    expect(eth.labels()).toEqual(["approve"]);
+    store().updateSettings({ killSwitch: false });
+    await step(id);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+  });
+
   it("does not spin on an operation whose step changes nothing", async () => {
     const id = await running();
     const steps = vi.spyOn(engine, "step").mockResolvedValue(undefined);
@@ -307,6 +360,226 @@ describe("a lane transfer that is refunded", () => {
     clock.now += 61_000;
     expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
   });
+});
+
+describe("a lane whose transfers Relay keeps refunding", () => {
+  /** The clock of the engine and of the rows it writes, moved together. */
+  const later = (ms: number) => {
+    clock.now += ms;
+    vi.setSystemTime(clock.now);
+  };
+  const deposit = (total: number) => planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total)));
+  /** One funder round: the transfer it started, or why the money waits. */
+  async function round(): Promise<{ id: string } | { reason: string }> {
+    const [r] = await funder.tick();
+    if (r?.outcome === "started") return { id: r.opId };
+    return { reason: r && "reason" in r ? r.reason : "nothing owed" };
+  }
+  async function pending(id: string): Promise<void> {
+    await step(id); // approval signed
+    eth.confirm(eth.last().hash);
+    await step(id); // approval seen, deposit signed
+    if (eth.labels().at(-1) !== "deposit") await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id);
+    expect(op(id).state).toBe("BRIDGE_PENDING");
+  }
+  let refunds = 0;
+  /** Relay gives back 99% of a transfer on the source wallet; the transfer ends delivered, its money owed again. */
+  async function refund(id: string): Promise<void> {
+    await pending(id);
+    const hash = `0x${(0xa0 + refunds++).toString(16).repeat(32)}`;
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [hash]);
+    depositOf(w.rig.app, w.eth, ethUsdc(), (BigInt(op(id).amount) * 99n) / 100n, relayPaid(hash));
+    expect((await step(id)).state).toBe("SETTLED");
+    expect((await step(id)).state).toBe("DELIVERED");
+  }
+  async function arrive(id: string): Promise<void> {
+    await pending(id);
+    const hash = `0x${(0xa0 + refunds++).toString(16).repeat(32)}`;
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [hash]);
+    fill(op(id), undefined, hash);
+    await step(id);
+    await step(id);
+    expect((await step(id)).state).toBe("DELIVERED");
+  }
+  const startedId = async (): Promise<string> => {
+    const r = await round();
+    if (!("id" in r)) throw new Error(`not started: ${r.reason}`);
+    return r.id;
+  };
+
+  beforeEach(() => {
+    refunds = 0;
+    vi.useFakeTimers({ now: T0, toFake: ["Date"] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is tried again at once after the first refund, and waits longer after each further one", async () => {
+    deposit(4_000);
+    const waited: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const from = clock.now;
+      for (;;) {
+        const r = await round();
+        if ("id" in r) {
+          await refund(r.id);
+          break;
+        }
+        expect(r.reason).toMatch(/^Relay returned the last \d+ transfers; the next try waits$/);
+        later(30_000);
+      }
+      waited.push((clock.now - from) / 60_000);
+    }
+    expect(waited).toEqual([0, 0, 1, 2, 4]);
+    const [waiting] = await groupWaits(
+      { store: store(), chains: w.rig.app.chains, config, vault, scheduler: w.rig.app.scheduler },
+      store().getStrategy(w.strategy.id)!,
+      clock.now,
+    );
+    expect(waiting?.note.wait).toMatchObject({ code: "provider", at: new Date(clock.now + 8 * 60_000).toISOString() });
+  });
+
+  it("starts at once again after a transfer that arrived: one refund, then a success, is no row of refunds", async () => {
+    deposit(4_000);
+    await refund(await startedId());
+    await arrive(await startedId());
+    deposit(4_000);
+    await refund(await startedId());
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("does not count a transfer the owner cancelled: the row of refunds ends there", async () => {
+    deposit(4_000);
+    await refund(await startedId());
+    expect(engine.cancel(await startedId(), "owner").state).toBe("FAILED");
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("does not hold the first retry of a transfer whose deposit never landed", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    if (eth.labels().at(-1) !== "deposit") await step(id);
+    const sent = op(id).sourceTxs.map((t) => (t.label === "deposit" ? { ...t, state: "expired" } : t));
+    store().db.prepare("UPDATE bridge_ops SET state = 'FAILED', source_txs = ?, error = ? WHERE id = ?").run(JSON.stringify(sent), NEVER_MINED, id);
+    store().db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ?").run(`lane:${id}`);
+    expect(await round()).toHaveProperty("id");
+  });
+
+  it("tells the owner when a refund is short by more than the transfer was quoted to cost", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await refund(id);
+    const [event] = store().listEvents({ type: "lanes.refund_short", limit: 5 });
+    expect(event).toMatchObject({ level: "error" });
+    expect(event?.message).toBe(`Relay refunded 1,584 USDC of 1,600 USDC: 16 USDC less, more than the transfer was quoted to cost`);
+  });
+
+  it("says nothing of a refund that is short by no more than the quoted cost", async () => {
+    deposit(4_000);
+    const id = await startedId();
+    await pending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    depositOf(w.rig.app, w.eth, ethUsdc(), BigInt(op(id).amount) - usd(1), relayPaid(REFUND));
+    expect((await step(id)).state).toBe("SETTLED");
+    expect(store().listEvents({ type: "lanes.refund_short", limit: 5 })).toHaveLength(0);
+  });
+});
+
+describe("two transfers from one wallet", () => {
+  /** A deposit in each coin on the Ethereum wallet: two groups owed to BNB Smart Chain, started in one round. */
+  async function startedTwo(): Promise<[string, string]> {
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(40)));
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", "USDT"), usd(50)));
+    const started = (await funder.tick()).flatMap((r) => (r.outcome === "started" ? [r.opId] : []));
+    expect(started).toHaveLength(2);
+    return started as [string, string];
+  }
+  const unmined = () => eth.signed.filter((s) => !eth.statuses.has(s.signed.hash));
+  const HELD = /^Waiting: the approve of another transfer from this wallet is not mined yet$/;
+
+  it("never have two transactions in flight: the second signs only once the first one's is mined", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    expect((await step(b)).note).toMatch(HELD);
+    expect(op(b)).toMatchObject({ state: "APPROVED", sourceTxs: [] });
+    for (let turn = 0; turn < 30 && !(op(a).state === "BRIDGE_PENDING" && op(b).state === "BRIDGE_PENDING"); turn++) {
+      await step(a);
+      await step(b);
+      expect(unmined().length).toBeLessThanOrEqual(1);
+      if (turn % 2) for (const s of unmined()) eth.confirm(s.signed.hash);
+    }
+    expect([op(a).state, op(b).state]).toEqual(["BRIDGE_PENDING", "BRIDGE_PENDING"]);
+    expect(eth.labels().sort()).toEqual(["approve", "approve", "deposit", "deposit"]);
+  });
+
+  it("waits the same after a restart: what holds the wallet is read from the stored transactions", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    engine = makeEngine();
+    expect((await step(b)).note).toMatch(HELD);
+    expect(eth.signed).toHaveLength(1);
+    eth.confirm(eth.last().hash);
+    await step(a);
+    if (unmined().length === 0) await step(b);
+    expect(unmined()).toHaveLength(1);
+  });
+
+  it("a transaction stuck for half an hour holds the wallet: the other transfer waits, ends unsigned, and no new one is started until it is mined", async () => {
+    const [a, b] = await startedTwo();
+    await step(a);
+    await step(b);
+    const asked = relay.asked.length;
+    // Inside the first minute the funder still starts: the transaction is about to be mined, and the new transfer signs right after it.
+    clock.now += 59_000;
+    expect(gateNote()).toBeNull();
+    clock.now += 31 * 60_000;
+    expect((await step(a)).note).toMatch(/^The approve is not mined after 30 minutes/);
+    // Its quote is long stale: nothing was signed for it, so it ends and its money is owed again.
+    expect(await step(b)).toMatchObject({ state: "FAILED", error: expect.stringMatching(/^Not started in time \(Waiting: the approve of another transfer/) });
+    expect(eth.signed).toHaveLength(1);
+    for (let round = 0; round < 3; round++) {
+      expect(await funder.tick()).toMatchObject([
+        { outcome: "waiting", reason: expect.stringMatching(/^Waits for the approve of an earlier transfer from this wallet to be mined/) },
+      ]);
+      clock.now += 30_000;
+    }
+    expect(relay.asked).toHaveLength(asked);
+    expect(gateNote()).toMatchObject({ code: "other" });
+    // Mined at last: the wallet is free, and the money that waited moves.
+    eth.confirm(eth.last().hash);
+    await step(a);
+    await step(a);
+    expect(op(a).state).toBe("FAILED"); // its own quote grew old meanwhile; only the approval was mined
+    expect((await funder.tick()).map((r) => r.outcome)).toEqual(["started", "started"]);
+  });
+
+  it("does not hold a wallet whose transactions carry no nonce (Solana): both sign side by side", async () => {
+    const driver = eth.driver.bind(eth);
+    eth.driver = () => {
+      const d = driver();
+      return { ...d, sign: async (...args: Parameters<ChainDriver["sign"]>) => ({ ...(await d.sign(...args)), validity: { lastValidHeight: "1" } }) };
+    };
+    engine = makeEngine();
+    const [a, b] = await startedTwo();
+    await step(a);
+    await step(b);
+    expect(unmined()).toHaveLength(2);
+    clock.now += 31 * 60_000;
+    expect(gateNote()).toBeNull();
+  });
+
+  /** Why the funder would not start a group of the Ethereum wallet right now, if the wallet's nonce is what holds it. */
+  function gateNote(): { code: string } | null {
+    const s = store().getStrategy(w.strategy.id)!;
+    const group = { key: "probe", walletId: w.eth.id, asset: ethUsdc(), toChain: "bsc" as const, simulated: false, credits: [], amount: usd(20) };
+    const gate = gateOf({ store: store(), chains: w.rig.app.chains, config, vault }, s, store().lanesOf(s), group, null, clock.now);
+    return gate.open || !/earlier transfer from this wallet/.test(gate.note.reason) ? null : gate.note.wait;
+  }
 });
 
 describe("a refund Relay's order names on the destination chain", () => {
@@ -552,7 +825,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.afterSign = () => store().updateSettings({ killSwitch: true });
     await step(id);
     eth.afterSign = null;
@@ -616,7 +888,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.broadcastError = new Error("node unreachable");
     await step(id);
     eth.broadcastError = null;
@@ -642,7 +913,6 @@ describe("a deposit that was signed but held back", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.broadcastError = new Error("node unreachable");
     await step(id); // signed, the first send is tried (and fails): from now on a node may hold it
     eth.broadcastError = null;
@@ -684,7 +954,6 @@ describe("the owner's switches", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.afterSign = () => store().updateSettings({ killSwitch: true });
     await step(id);
     eth.afterSign = null;
@@ -813,8 +1082,24 @@ describe("deposits while a transfer is under way", () => {
   });
 
   it("are not held when no transfer is under way", async () => {
+    const seen = vi.spyOn(w.rig.app.bridge, "arrivalSeen");
     await scan("bsc", [{ txHash: FILL, asset: "0x55d398326f99059ff775485246999027b3197955", amount: 10n * 10n ** 18n }]);
     expect(stored(FILL).status).toBe("confirmed");
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("make the transfer that waits on that wallet due at once when one is held, once per scan that found one", async () => {
+    const seen = vi.spyOn(w.rig.app.bridge, "arrivalSeen");
+    const { id } = await started();
+    await toPending(id);
+    await step(id); // Relay says pending: looked at again in 2 s
+    expect(op(id).nextCheckAt).toBeGreaterThan(clock.now);
+    await scan("bsc", [{ txHash: FILL, asset: op(id).destAsset, amount: BigInt(op(id).plan.lane!.quote.outAmount) }]);
+    expect(seen).toHaveBeenCalledExactlyOnceWith(w.bsc.id);
+    expect(op(id).nextCheckAt).toBe(0);
+    // The same deposit read again is known already: nothing is held anew, nobody is woken.
+    await scan("bsc", [{ txHash: FILL, asset: op(id).destAsset, amount: BigInt(op(id).plan.lane!.quote.outAmount) }]);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -903,6 +1188,17 @@ describe("the owner settles a transfer that asked for recovery", () => {
     expect(credits().filter((c) => c.transferred_from === id)).toEqual([
       expect.objectContaining({ wallet_id: w.eth.id, asset: ethUsdc(), amount: back.amount, reserved_for_lane: "bsc" }),
     ]);
+  });
+
+  it("wakes who spends an arrival and who moves a refund again: the app's own engine, over the API", async () => {
+    const funded = vi.spyOn(w.rig.app.laneFunder, "wake");
+    const planned = vi.spyOn(w.rig.app.scheduler, "wake");
+    const id = await stopped();
+    const back = held(w.eth, ethUsdc(), usd(16), REFUND);
+    const body = { confirm: true, outcome: "refunded", amount: back.amount, txHash: REFUND };
+    expect(await w.rig.call("POST", `/api/crosschain/bridges/${id}/resolve`, body)).toMatchObject({ status: 200 });
+    expect(funded).toHaveBeenCalledTimes(1);
+    expect(planned).toHaveBeenCalledTimes(1);
   });
 
   it("writes the money off when the owner says it is lost: no credit, and the deposits held for it are released", async () => {
@@ -1095,7 +1391,6 @@ describe("a lane deposit that looks expired", () => {
     const { id } = await started();
     await step(id);
     eth.confirm(eth.last().hash);
-    await step(id);
     eth.native = 0n; // no gas for the deposit
     await step(id);
     expect(op(id).state).toBe("SOURCE_SUBMITTED");
