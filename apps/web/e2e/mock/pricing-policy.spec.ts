@@ -101,17 +101,18 @@ test("When to buy stocks: a card per policy with its name and when it buys, the 
 
 test("the cards are an accessible radio group: reachable by keyboard, arrows move the choice", async ({ page }) => {
   const dialog = await openSettings(page);
-  // A key held for a moment, as a hand does: the group moves focus after the key goes down and checks what takes it while it is held.
-  const press = (key: string) => page.keyboard.press(key, { delay: 80 });
+  // The group moves focus after the key goes down and checks what takes it while the key is held: held until then, however slow the machine.
+  const press = async (key: string, to: Policy) => {
+    await page.keyboard.down(key);
+    await expect(card(dialog, to)).toBeFocused();
+    await page.keyboard.up(key);
+    await expect(card(dialog, to)).toBeChecked();
+  };
   await card(dialog, "ANY_TIME_DEX").focus();
   await expect(card(dialog, "ANY_TIME_DEX")).toBeFocused();
-  await press("ArrowDown");
-  await expect(card(dialog, "EXTENDED_HOURS")).toBeChecked();
-  await expect(card(dialog, "EXTENDED_HOURS")).toBeFocused();
-  await press("ArrowDown");
-  await expect(card(dialog, "STRICT_MARKET_HOURS")).toBeChecked();
-  await press("ArrowUp");
-  await expect(card(dialog, "EXTENDED_HOURS")).toBeChecked();
+  await press("ArrowDown", "EXTENDED_HOURS");
+  await press("ArrowDown", "STRICT_MARKET_HOURS");
+  await press("ArrowUp", "EXTENDED_HOURS");
   // The group is one tab stop: Tab leaves it for the next field, which is the premium limit.
   await page.keyboard.press("Tab");
   await expect(premium(dialog)).toBeFocused();
