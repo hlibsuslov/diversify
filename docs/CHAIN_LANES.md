@@ -484,12 +484,16 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
   `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
   4... minutes, up to 30.
-- **Opposite debts are netted first** (`engine/lane-netting.ts`), before any quote and in one transaction: what two lanes owe each other
-  is given back to the lane it sits on, and only the difference stays owed. Nothing moves on a chain, so it runs with the switches
-  for moves off too (the strategy's own must be on, the emergency stop off). Only the same coin (USDT and USDC are not worth exactly the
-  same), real and test money apart, rounded down to the coarser of the two decimals with the rest still owed. A credit is split in two
-  where the sums meet; one the books find by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is taken
-  whole or not at all. Pairs only, no circles over three chains.
+- **Debts are netted first** (`engine/lane-netting.ts`, ADR 0028), before any quote and in one transaction. A lane that is owed money
+  and owes money keeps its own: between two lanes each keeps what it owed the other, and where a debt passes through a lane
+  (Solana owes BNB Smart Chain, which owes Ethereum) the lane in the middle keeps its money and Solana's debt points at Ethereum.
+  Every lane ends with the same total, no debt grows and two debts never become three. Nothing moves on a chain and nothing is
+  signed, so it runs with the switches for moves off too (the strategy's own must be on, the emergency stop off); it is no approval
+  of a first transfer. The same coin first; USDT against USDC at face value only while both believed prices (ADR 0017) are at most
+  15 minutes old, within 0.25% of $1 and of each other, else not at all. Each lane keeps the coin it holds. Real and test money
+  apart, in whole millionths of a dollar with the rest still owed. A credit is split in two where the sums meet; one the books find
+  by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is freed whole or not at all and never
+  pointed at another lane.
 - **Why it waits** is told in one place (`engine/lane-waits.ts`): `gateOf` reads what can be read again (switches, the strategy's state,
   an open proposal, the schedule, the sum, the caps) and nothing of it is stored; what an attempt found out (a quote over the limit, no
   answer) is kept per group under `lane-waits:<strategy>`, with the sum and the policy it was found under, and stops counting when either
@@ -636,7 +640,7 @@ Phase 6, delivery per chain family (**built**, above) and the strategy configura
 | A solver never fills (Relay) | the intent's refund to the source wallet; money in transit is capped (`maxInTransitUsd`) |
 | A provider's API returns a harmful transaction | the checks before signing; pinned contracts and programs; exact approvals |
 | Circle or Relay is down | transfers wait; local buys go on; nothing is retried blindly |
-| A de-peg between USDT and USDC | the price between the coins is in the quote; a quote over the limit waits |
+| A de-peg between USDT and USDC | the price between the coins is in the quote; a quote over the limit waits. Debts in two coins are netted only inside the peg band (ADR 0028): at its edge a lane holds $0.025 less per $10 netted |
 | Fees jump (Ethereum gas) | the fresh quote is checked against the limit before every transfer |
 | The model is stale | it only decides when to ask for a quote; it never sets an amount or a minimum |
 

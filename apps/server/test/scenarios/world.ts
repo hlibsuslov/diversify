@@ -102,7 +102,7 @@ function scenarioVerdict(q: ScenarioQuote, asked: { maxFeePct: number; ownGasUsd
  * | Ethereum | $0.0288, an approval $0.0072 | docs/design/evm-small-buys.md (0.1 gwei, ETH at $1,440, 2026-12-11) |
  * | a move | the route model of packages/shared/src/lane-routes.ts at the stub's network fees | Relay's price list and the fees of both sides, quotes read 2026-12-24 (docs/CHAIN_LANES.md) |
  *
- * A token is $10 with 18 decimals on every chain; USDT and USDC are $1 (6 decimals, 18 on BNB Smart Chain).
+ * A token is $10 with 18 decimals on every chain; USDT and USDC are $1 (6 decimals, 18 on BNB Smart Chain) and hold their peg.
  */
 
 export type Chain3 = "solana" | "bsc" | "ethereum";
@@ -250,6 +250,8 @@ export interface World {
 }
 
 const START = "2026-12-21T15:00:00Z"; // a Monday, the US session open
+/** Every transfer of a run, however long: the list answers 200 unless told. */
+const EVERY = 1_000_000;
 /** What the source chain takes to confirm a deposit before the solver is paid: about 2.5 minutes on Ethereum (docs/CHAIN_LANES.md, phase 4). */
 const CONFIRM_SEC: Record<Chain3, number> = { solana: 0, bsc: 0, ethereum: 150 };
 const ENDED = ["confirmed", "failed", "skipped", "cancelled"];
@@ -328,6 +330,8 @@ export async function world(o: WorldOptions): Promise<World> {
       const coin = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;
       return coin ? Number(amount) / 10 ** STABLE_DECIMALS[c] : (Number(amount) / 1e18) * 10;
     });
+    // USDT and USDC hold their peg, read a second ago: what one lane owes in one cancels what it is owed in the other (ADR 0028).
+    vi.spyOn(rig.app.prices, "pegPrice").mockImplementation(async () => ({ usd: 1, readAt: Date.now() - 1_000 }));
     // The route model reads the stubs' network fees from here on, not what the chains answered before they were stubbed.
     followRouteGas(rig.app.chains, rig.app.prices);
     funder = new LaneFunder({
@@ -383,7 +387,8 @@ export async function world(o: WorldOptions): Promise<World> {
   store.updateSettings({ tradingMode: "paper" });
 
   const fresh = store.getStrategy(strategy.id)!;
-  const laneWallet = (chain: Chain3) => store.getWallet(store.lanesOf(fresh).find((l) => l.chain === chain)!.walletId)!;
+  // A basket whose mix leaves a chain out has no lane there: its wallet is never asked for.
+  const laneWallet = (chain: Chain3) => store.getWallet(store.lanesOf(fresh).find((l) => l.chain === chain)?.walletId ?? "")!;
   const wallets = { solana: laneWallet("solana"), bsc: laneWallet("bsc"), ethereum: laneWallet("ethereum") };
   const deposited: { at: number; id: string }[] = [];
 
@@ -505,7 +510,7 @@ export async function world(o: WorldOptions): Promise<World> {
         buyFeeUsd += SWAP_FEE_USD[chain];
         last = Math.max(last, Date.parse(e.updatedAt));
       }
-      const ops = listBridgeOps(store, {}).filter((op) => op.kind === "lane" && op.state === "DELIVERED");
+      const ops = listBridgeOps(store, { limit: EVERY }).filter((op) => op.kind === "lane" && op.state === "DELIVERED");
       let moveCost = 0n;
       let moveGasUsd = 0;
       let txs = done.length;
@@ -624,7 +629,7 @@ export async function checkInvariants(w: World, depositIds: string[]): Promise<v
 
   // 1b. Where every unit is now.
   const open = credits.filter((c) => c.batch_id === null).reduce((n, c) => n + wei(chainOf(c.wallet_id), c.amount), 0n);
-  const ops = listBridgeOps(store, {}).filter((op) => op.kind === "lane");
+  const ops = listBridgeOps(store, { limit: EVERY }).filter((op) => op.kind === "lane");
   let moveCost = 0n;
   let inTransit = 0n;
   for (const op of ops) {

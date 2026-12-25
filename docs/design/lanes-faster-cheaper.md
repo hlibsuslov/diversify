@@ -267,6 +267,18 @@ net). Circles alone add nothing worth a separate feature: with shares 1/3 each a
 
 ADR 0011 point 7 describes netting as between two lanes: amend its wording in the same change. No rule of `AGENTS.md` changes.
 
+**Built** (2026-12-25, ADR 0028), as steps rather than positions: two debts that meet in a lane cancel one at a time
+(`packages/shared/src/lane-netting.ts` `nextNetting`), so a credit that can't be split or pointed elsewhere only shortens a step.
+Measured through the real engine (`apps/server/test/scenarios/savings.test.ts`, `SCENARIOS=full`: 200 deposits, seed 1, the
+same shares and places, one coin; before > after):
+
+| Deposit | Transfers per 100 deposits | Cost, % of deposits | Waiting money, $ |
+|--------:|---------------------------:|--------------------:|-----------------:|
+| $5 | 13 > 11 | 0.098 > 0.085 | 10.0 > 5.9 |
+| $10 | 29 > 25.5 | 0.112 > 0.101 | 10.5 > 6.3 |
+| $50 | 169.5 > 142.5 | 0.156 > 0.135 | 5.4 > 3.4 |
+| $100 | 200 > 200 | 0.119 > 0.119 | 0 |
+
 ### B2. Net USDT against USDC (OWNER)
 
 Rule today: same coin only (ADR 0011 point 7), because a netted debt means the lane keeps a coin other than the one a transfer
@@ -286,6 +298,19 @@ Numbers (same simulation; "natural coins": USDC on Solana and Ethereum, USDT on 
 
 Risk: a de-peg between netting and the buy leaves a lane holding the weaker coin; the band and the existing price checks of a
 buy bound it. It is the owner's call because it changes which coin a lane ends up with.
+
+**Built** (2026-12-25, ADR 0028; the owner left the decision to the orchestrator). The band is 0.25%, not the 0.2% above: the
+six coins read $0.9984 to $1.0004 that day. Measured through the real engine (same test; "today" is same-coin pairs, the third
+column is what is built; transfers per 100 deposits in brackets):
+
+| Case | Cost before, % | With B1 + B2, % |
+|------|---------------:|----------------:|
+| 2 lanes 70/30, $5 deposits | 0.204 (34.5) | 0.080 (13) |
+| 2 lanes 70/30, $10 | 0.206 (69.5) | 0.131 (43) |
+| 3 lanes 60/20/20, $10 | 0.187 (51) | 0.112 (29.5) |
+| 3 lanes 60/20/20, $50 | 0.156 (175) | 0.128 (142.5) |
+| Split-deposit rounds, 2 lanes, $10 a round | 0.192 (33) | 0.000 (0) |
+| Split-deposit rounds, 2 lanes, $100 a round, seen together | 0.088 (100) | 0.000 (0) |
 
 "Split a deposit by the other lanes' actual shortfall" was asked for. It reduces to B1 + B2: a debt owed to a lane that itself
 owes money is cancelled at settle time, which is the same arithmetic done on the books instead of at the split, and keeps
@@ -377,7 +402,7 @@ in each coin (the case the tests use). **Fixed** (F3).
 | C3 | `other` is used for the failure pause | `lane-waits.ts:212` | use `provider` (F1 does this); `other` then has no producer left in the funder and can go once the panel does not match on it. **Built** for the pause. `other` still has producers in the funder (no gas, money not free, a refusal inside the start transaction, a thrown error, a held nonce), so it stays |
 | C4 | Gas and balance are read by the funder, then again by the stepper before each signature | `lane-gas.ts`, `bridge.ts:653`, `bridge-relay.ts` `verify` | keep the stepper's (it guards the signature); the funder's `hasMoveGas` stays only as the reason for a wait, read from the same cached snapshot within one round |
 | C5 | Two global switches for one thing | `crossChain.enabled` and `crossChain.autoLanes` (`db/bridge-store.ts:472`) | OWNER: one switch "moves between chains", if no screen needs them apart; otherwise leave |
-| C6 | Pair netting | `lane-netting.ts` | replaced by B1's one rule; no second code path |
+| C6 | Pair netting | `lane-netting.ts` | replaced by B1's one rule; no second code path. **Built** (2026-12-25) |
 
 None of these changes a guarantee. C2 and C5 are visible outside (a contract and a setting).
 
@@ -394,4 +419,4 @@ None of these changes a guarantee. C2 and C5 are visible outside (a contract and
   netting rules count transfers and moved money and do not depend on it.
 - F3's failure needs a node that reports a stale pending nonce; not reproduced.
 - Permit support of the BNB Smart Chain stablecoins: not found. Relay's permit flow was read from its documentation only.
-- The peg band of B2 (0.2%) is a placeholder for the owner, not a measured figure.
+- The peg band of B2 was a placeholder (0.2%); built as 0.25% with its reason in ADR 0028.

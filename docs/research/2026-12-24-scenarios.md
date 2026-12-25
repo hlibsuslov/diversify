@@ -299,7 +299,8 @@ Not bugs, worth knowing:
   the quote would keep it where it could still be withdrawn or re-planned. **Built** (2026-12-25): nothing is started towards a chain
   the monitor's last look found down; section 4's row describes the behaviour before it.
 - **USDT against USDC is never netted.** BNB Smart Chain's USDT and Solana's USDC owing each other $50 and $12 make two moves where one
-  of $38 would do: about $0.05 lost per pair. By design (`lane-netting.ts:13-15`).
+  of $38 would do: about $0.05 lost per pair. **Built** (2026-12-25, ADR 0028): they cancel at face value while both hold their peg,
+  and section 4's row describes the behaviour before it.
 - **A move at the smallest size costs the whole limit.** That is what "smallest" means, and small daily deposits therefore pay about
   0.5% on whatever crosses. Waiting for twice the smallest transfer halves it.
 

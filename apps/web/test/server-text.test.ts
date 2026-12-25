@@ -251,6 +251,17 @@ describe("serverText", () => {
     expect(en(note)).toBe("0.0013 SOL stays on the wallet for network fees for now, sent later");
   });
 
+  it("says what was netted between chains: who kept what, and which debt now goes where", () => {
+    const pair = "Lanes: Solana and BNB Smart Chain owed each other $2.10 in USDT; each keeps its own";
+    expect(en(pair)).toBe("Lanes: Solana and BNB Smart Chain owed each other $2.10 in USDT, so nothing has to move");
+    const coins = "Lanes: BNB Smart Chain owed Solana $2.10 in USDT and was owed it in USDC; each keeps its own";
+    expect(en(coins)).toBe("Lanes: BNB Smart Chain and Solana owed each other $2.10 (USDT and USDC), so nothing has to move");
+    expect(uk(coins)).toBe("Lanes: BNB Smart Chain і Solana були винні одна одній 2,10 $ (USDT і USDC), тож переказ не потрібен");
+    const chain = "Lanes: BNB Smart Chain keeps $4.00 in USDT it owed Ethereum; Solana now owes Ethereum its $4.00 in USDC";
+    expect(en(chain)).toBe("Lanes: BNB Smart Chain keeps the $4.00 USDT it owed Ethereum; Solana sends its $4.00 USDC to Ethereum instead");
+    expect(uk(chain)).toBe("Lanes: BNB Smart Chain залишає собі 4,00 $ USDT, які мала переказати в Ethereum; Solana переказує свої 4,00 $ USDC в Ethereum");
+  });
+
   it("gives a coin amount as the server wrote it, and words one it can't tell", () => {
     expect(uk("Only 2.5 USDT are free in the pot; 4 USDT was asked")).toBe("Вільно лише 2.5 USDT, а ви вказали 4 USDT");
     expect(uk("The network fee needs an unknown amount of 0x1111111111111111111111111111111111111111 more than is free")).toMatch(

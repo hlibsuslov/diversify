@@ -600,9 +600,19 @@ export const EVENTS: ServerTextTable = [
   ["{strategy}: money set aside for another chain is spent where it is", "{strategy}: гроші, відкладені для іншої мережі, витратимо там, де вони є"],
   ["Settling what lanes owe each other failed: {why:say}", "Не вдалося звести борги між мережами: {why}", "Debts between chains could not be settled: {why}"],
   [
-    "{strategy}: {a} and {b} owed each other {n:usd} in {coin}; each keeps its own",
+    "{strategy}: {a} and {b} owed each other {n:money} in {coin}; each keeps its own",
     "{strategy}: {a} і {b} були винні одна одній {n} у {coin}, тож переказ не потрібен",
     "{strategy}: {a} and {b} owed each other {n} in {coin}, so nothing has to move",
+  ],
+  [
+    "{strategy}: {a} owed {b} {n:money} in {coin} and was owed it in {other}; each keeps its own",
+    "{strategy}: {a} і {b} були винні одна одній {n} ({coin} і {other}), тож переказ не потрібен",
+    "{strategy}: {a} and {b} owed each other {n} ({coin} and {other}), so nothing has to move",
+  ],
+  [
+    "{strategy}: {b} keeps {n:money} in {kept} it owed {c}; {a} now owes {c} its {_} in {coin}",
+    "{strategy}: {b} залишає собі {n} {kept}, які мала переказати в {c}; {a} переказує свої {n} {coin} в {c}",
+    "{strategy}: {b} keeps the {n} {kept} it owed {c}; {a} sends its {n} {coin} to {c} instead",
   ],
   [
     "{wallet}: {asset:short} arrived from your own {kind:say} {hash:short}; not counted as a deposit",

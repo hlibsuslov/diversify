@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey } from "@diversify/shared";
+import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey, type PegPrice } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -15,7 +15,8 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "../db/events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
-import { netOppositeDebts } from "./lane-netting.ts";
+import { netDebts, nettedText, pegsToRead } from "./lane-netting.ts";
+import type { PriceService } from "./prices.ts";
 import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
@@ -71,7 +72,8 @@ export interface LaneQuoter {
 export interface LaneFunderDeps {
   store: Store;
   chains: { enabled(chain: ChainKey): boolean } & OriginGasDeps["chains"];
-  prices: OriginGasDeps["prices"];
+  /** `pegPrice`: what USDT and USDC trade at; without it only the same coin is netted. */
+  prices: OriginGasDeps["prices"] & Partial<Pick<PriceService, "pegPrice">>;
   vault: Pick<Vault, "unlocked">;
   bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
@@ -465,6 +467,7 @@ export class LaneFunder {
    */
   private async settleBooks(id: string): Promise<{ strategy: StrategyRow; groups: Group[] } | null> {
     const values = new Map<string, number | null>();
+    const pegs = new Map<string, PegPrice | null>();
     for (;;) {
       const s = this.store.getStrategy(id);
       if (!s || s.lifecycle !== "active" || this.store.lanesOf(s).length < 2 || this.store.getSettings().killSwitch) return null;
@@ -480,16 +483,26 @@ export class LaneFunder {
         }
         continue;
       }
+      if (await this.readPegs(s, pegs)) continue;
       for (const d of owed) setAsideDust(this.store, this.deps.bus, s, d, values.get(d) ?? null);
-      for (const n of netOppositeDebts(this.store, s)) {
-        const [a, b] = n.between.map((c) => CHAINS[c].name);
-        this.deps.bus.log("info", "lanes.netted", `${s.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
-          strategyId: s.id,
-          ...n,
-        });
-      }
+      const netted = netDebts(this.store, s, (chain, asset) => pegs.get(`${chain}:${asset}`) ?? null, this.now());
+      for (const n of netted) this.deps.bus.log("info", "lanes.netted", nettedText(s.name, n), { strategyId: s.id, ...n });
       return { strategy: s, groups: owedGroups(this.store, s) };
     }
+  }
+
+  /**
+   * USDT cancels USDC only while both hold their peg (ADR 0028): the prices of the coins that could are read like the deposits'
+   * values, before the books are touched. Returns whether it waited for any, so the books are read again. A price that can't be
+   * read stays unknown for this round, and unknown nets nothing.
+   */
+  private async readPegs(s: StrategyRow, pegs: Map<string, PegPrice | null>): Promise<boolean> {
+    const coins = s.laneTransfers ? pegsToRead(this.store, s).filter((c) => !pegs.has(`${c.chain}:${c.asset}`)) : [];
+    for (const c of coins) {
+      const read = this.deps.prices.pegPrice?.(c.chain, c.asset);
+      pegs.set(`${c.chain}:${c.asset}`, read ? await read.catch(() => null) : null);
+    }
+    return coins.length > 0;
   }
 
   /** A group whose attempt came to nothing: why is stored, and it is not asked again before `waitMs` (or a growing pause) has passed. */
