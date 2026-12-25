@@ -1,6 +1,6 @@
 # New chains: what it costs in this code, and the plan
 
-Written 2026-12-24 against branch `claude/quirky-hopper-udp8pm`. Nothing here is built. `docs/CHAINS.md` stays the driver contract;
+Written 2026-12-24 against branch `claude/quirky-hopper-udp8pm`. Phase 0 is built (2026-12-25, see its section); nothing else is. `docs/CHAINS.md` stays the driver contract;
 this document is the inventory of what a new chain touches today, what the EVM driver does not handle on L2s, and a phased plan.
 
 Tags on outside facts: **MEASURED** (read-only calls on 2026-12-24, about 23:30 UTC, to `https://mainnet.base.org`, Circle's
@@ -260,7 +260,7 @@ waits for the owner's approval of its quote (ADR 0005) with no new code.
 
 | Phase | What | Behaviour | Gate | Size | Owner decision |
 |---|---|---|---|---|---|
-| **0** | Chain facts as data | none | `pnpm behavior` same, contracts untouched | M (a day) | no |
+| **0** | Chain facts as data (**built** 2026-12-25) | none | `pnpm behavior` same, contracts untouched | M (a day) | no |
 | **1** | Base, paper: rows, L1 fee, tip floor, polling and confirmations as data, `base-sepolia` | new chain, off unless in `DIVERSIFY_CHAINS` | unit tests; a week of paper on Base mainnet (fee estimates against receipts, a node that serves logs); Base Sepolia end to end | M | confirmations: 40 s cap or the `safe` tag |
 | **2** | Base stocks: issuer provider, `uiMultiplier` on EVM, precompile answer in `analyzeToken`, KyberSwap pinned for 8453, measurement | placement can recommend Base | liquidity profiles of 20 tickers at $10-$1k through the pinned route and through Kyber; `self-check` rows; tiny live buy by the owner | M | no, if the issuer publishes a list; yes, if addresses must be pinned by hand (rule 1) |
 | **3** | Base lanes: Relay tables for Base, 12 measured fits, CCTP rows | money can reach Base | forged-quote tests; paper lane; first live transfer approved by the owner | M | no |
@@ -270,7 +270,29 @@ waits for the owner's approval of its quote (ADR 0005) with no new code.
 
 After Phase 0 and 1, a further OP Stack or plain EVM chain is rows and tests: about a day, plus the hand verification of addresses.
 
-### Phase 0, to build today: chain facts as data
+### Phase 0: chain facts as data
+
+**Built 2026-12-25** on branch `wave2/chains`, six commits, one per step, in the order below. No chain was added, `pnpm contracts:update`
+was not run, both `snapshots/` directories and the README's pictures are untouched, and `pnpm behavior` finds all 15 scenarios `same`
+against the commit before it. What differs from the text below, which is left as it was specified:
+
+- **`coin-text.ts` does not call `stableOf`.** It keeps its exact comparison (`s.address === asset`) and takes `stable.decimals` from the
+  row. `stableOf` lower-cases an EVM address first, so a message about a mixed-case address would name the coin where today it says
+  "an unknown amount of 0x…": a change of text, so not Phase 0's. `stableOf` is exported and tested, and has no caller yet.
+- **Step 3**: the slugs are an exported `ChainSlugs` interface; `asset-tools.ts` builds the three-chain enum once as `MainnetChain`
+  (the line was too long otherwise); `key-providers.ts` has one helper, `pinnedOn(routers)`, for both router tables; `BLOCK_TIME_MS`
+  stays an exported record, derived from `blockTimeMs`. The two places the plan was unsure of were checked first: the MCP contract
+  snapshot is byte-identical with `ChainKey` and the derived enum, and the behaviour check is `same` with the `key-providers.ts` rows.
+- **Step 4 was kept**: the types did not fight back. A template type (`EnvSuffix`) keeps `e.DIVERSIFY_RPC_BSC_TESTNET` typed; the four
+  EVM keys of the factory variables are still named once, in that type. `loadConfig` was compared with the old one on four
+  environments (defaults, overrides, deprecated names, unknown variables): the same object, keys in the same order.
+- **Step 5**: `ICONS` is not exported, so the panel's test (`apps/web/test/chain-icon.test.ts`, where the panel's unit tests live)
+  renders `ChainIcon` and looks for the simulator's flask.
+- **Step 6**: the rule counts lines, comments left out, and the list must equal what is found (as `signing` does), so it fails both
+  when a file gains a line and when it loses one. The first run found 6 lines in 5 files: `chains.ts` (the enum), `relay/contracts.ts`
+  (`RELAY_CHAINS`), `cctp/config.ts`, `catalog.ts:234` and `venues-card.tsx` (2). `chain-lanes-dialog.tsx`, `xstocks.ts` and `ondo.ts`
+  have no such line.
+- `EvmDriver.pollMs` is now always assigned (`undefined` where the chain has no row), where it was left unset before.
 
 A refactoring in the sense of `docs/design/refactoring.md`: no route, schema, text, request or transaction changes for the seven
 existing chains. It never runs `pnpm contracts:update`. It adds no chain. Six steps, each a commit that passes on its own; stop after
